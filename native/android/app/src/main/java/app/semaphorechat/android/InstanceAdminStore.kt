@@ -738,6 +738,8 @@ class InstanceAdminStore(
     private val scope: CoroutineScope,
 ) {
     private val lock = Any()
+    /** A read's snapshot and its store must not interleave with another read's; always before [lock]. */
+    private val readLock = Any()
     private val state = MutableStateFlow(InstanceAdminState())
     val model: StateFlow<InstanceAdminState> = state
     private var base: SettingsValues? = null
@@ -758,11 +760,13 @@ class InstanceAdminStore(
     private var pendingRole: Pair<String, Boolean>? = null
 
     fun read() {
-        val rights = backend.rights()
-        synchronized(lock) {
-            state.value = state.value.copy(rights = rights)
+        synchronized(readLock) {
+            val rights = backend.rights()
+            synchronized(lock) {
+                state.value = state.value.copy(rights = rights)
+            }
+            readOpen()
         }
-        readOpen()
     }
 
     /** The page [section] is shown: read it now and from here on. */
@@ -810,39 +814,41 @@ class InstanceAdminStore(
 
     /** Core's burst named [views] ([requested]: a refresh asks for everything). */
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
-        val all = requested || ViewKey.Session in views || ViewKey.InstancePermissions in views
-        if (all || state.value.rights == null) {
-            val rights = backend.rights()
-            synchronized(lock) { state.value = state.value.copy(rights = rights) }
+        synchronized(readLock) {
+            val all = requested || ViewKey.Session in views || ViewKey.InstancePermissions in views
+            if (all || state.value.rights == null) {
+                val rights = backend.rights()
+                synchronized(lock) { state.value = state.value.copy(rights = rights) }
+            }
+            val current = state.value
+            when (current.section) {
+                InstanceAdminSection.Dashboard -> if (all || ViewKey.AdminDashboard in views) readDashboard()
+                InstanceAdminSection.Users -> {
+                    if (all || views.any { it is ViewKey.AdminUsers && it.query == coreQuery(current.users.query) }) readUsers()
+                }
+                InstanceAdminSection.Communities -> {
+                    if (all || views.any { it is ViewKey.AdminCommunities && it.search == current.communities.search }) readCommunities()
+                }
+                InstanceAdminSection.Invites -> {
+                    if (all || ViewKey.AdminInvites in views) readInvites()
+                    if (all || ViewKey.Communities in views) readInviteCommunities()
+                }
+                InstanceAdminSection.Roles -> if (all || ViewKey.InstanceRoles in views) readRoles()
+                InstanceAdminSection.Storage -> {
+                    if (all || views.any { it is ViewKey.AdminStorage && it.minPercent.toInt() == current.storage.filter.minPercent }) readStorage()
+                }
+                InstanceAdminSection.Settings -> if (all || ViewKey.InstanceSettings in views) readSettings()
+                null -> Unit
+            }
+            val open = current.openUserId
+            if (open != null && (all || views.any { (it is ViewKey.AdminUser && it.userId == open) || (it is ViewKey.AdminUserRoles && it.userId == open) })) {
+                readUser()
+            }
+            val community = current.openCommunityId
+            if (community != null && (all || views.any { it is ViewKey.AdminCommunity && it.communityId == community })) readCommunity()
+            val roleUsers = current.roles.usersRoleId
+            if (roleUsers != null && (all || views.any { it is ViewKey.InstanceRoleUsers && it.roleId == roleUsers })) readRoleUsers()
         }
-        val current = state.value
-        when (current.section) {
-            InstanceAdminSection.Dashboard -> if (all || ViewKey.AdminDashboard in views) readDashboard()
-            InstanceAdminSection.Users -> {
-                if (all || views.any { it is ViewKey.AdminUsers && it.query == coreQuery(current.users.query) }) readUsers()
-            }
-            InstanceAdminSection.Communities -> {
-                if (all || views.any { it is ViewKey.AdminCommunities && it.search == current.communities.search }) readCommunities()
-            }
-            InstanceAdminSection.Invites -> {
-                if (all || ViewKey.AdminInvites in views) readInvites()
-                if (all || ViewKey.Communities in views) readInviteCommunities()
-            }
-            InstanceAdminSection.Roles -> if (all || ViewKey.InstanceRoles in views) readRoles()
-            InstanceAdminSection.Storage -> {
-                if (all || views.any { it is ViewKey.AdminStorage && it.minPercent.toInt() == current.storage.filter.minPercent }) readStorage()
-            }
-            InstanceAdminSection.Settings -> if (all || ViewKey.InstanceSettings in views) readSettings()
-            null -> Unit
-        }
-        val open = current.openUserId
-        if (open != null && (all || views.any { (it is ViewKey.AdminUser && it.userId == open) || (it is ViewKey.AdminUserRoles && it.userId == open) })) {
-            readUser()
-        }
-        val community = current.openCommunityId
-        if (community != null && (all || views.any { it is ViewKey.AdminCommunity && it.communityId == community })) readCommunity()
-        val roleUsers = current.roles.usersRoleId
-        if (roleUsers != null && (all || views.any { it is ViewKey.InstanceRoleUsers && it.roleId == roleUsers })) readRoleUsers()
     }
 
     /** Core retries what failed; the read after it asks again. */
@@ -867,12 +873,14 @@ class InstanceAdminStore(
     // ----- dashboard -----------------------------------------------------------------------------
 
     private fun readDashboard() {
-        val rights = state.value.rights ?: return
-        if (!rights.dashboard) return
-        val dashboard = backend.dashboard(rights)
-        synchronized(lock) {
-            if (state.value.section != InstanceAdminSection.Dashboard) return
-            state.value = state.value.copy(dashboard = dashboard)
+        synchronized(readLock) {
+            val rights = state.value.rights ?: return
+            if (!rights.dashboard) return
+            val dashboard = backend.dashboard(rights)
+            synchronized(lock) {
+                if (state.value.section != InstanceAdminSection.Dashboard) return
+                state.value = state.value.copy(dashboard = dashboard)
+            }
         }
     }
 
@@ -922,10 +930,7 @@ class InstanceAdminStore(
         state.value = state.value.copy(users = state.value.users.copy(query = state.value.users.query.copy(role = role)))
     }.also { readUsers() }
 
-    /** One read at a time: a read that started earlier must not land after a later one's answer. */
-    private val usersReadLock = Any()
-
-    private fun readUsers(): Unit = synchronized(usersReadLock) {
+    private fun readUsers(): Unit = synchronized(readLock) {
         val rights = state.value.rights ?: return
         if (!rights.usersRead) return
         if (state.value.section != InstanceAdminSection.Users) return
@@ -958,28 +963,30 @@ class InstanceAdminStore(
     }
 
     private fun readUser() {
-        val id = state.value.openUserId ?: return
-        val user = backend.user(id)
-        val roles = backend.userRoles(id)
-        synchronized(lock) {
-            if (state.value.openUserId != id) return
-            val current = state.value.user
-            // The role rows' own progress and failures survive a re-read.
-            val merged = when (val fresh = roles) {
-                is Load.Ready -> Load.Ready(
-                    fresh.value.copy(
-                        held = fresh.value.held.map { role -> role.merge(current.roles, held = true) },
-                        available = fresh.value.available.map { role -> role.merge(current.roles, held = false) },
-                    ),
-                )
-                else -> fresh
+        synchronized(readLock) {
+            val id = state.value.openUserId ?: return
+            val user = backend.user(id)
+            val roles = backend.userRoles(id)
+            synchronized(lock) {
+                if (state.value.openUserId != id) return
+                val current = state.value.user
+                // The role rows' own progress and failures survive a re-read.
+                val merged = when (val fresh = roles) {
+                    is Load.Ready -> Load.Ready(
+                        fresh.value.copy(
+                            held = fresh.value.held.map { role -> role.merge(current.roles, held = true) },
+                            available = fresh.value.available.map { role -> role.merge(current.roles, held = false) },
+                        ),
+                    )
+                    else -> fresh
+                }
+                val owner = (user as? Load.Ready)?.value?.isOwner == true
+                val rolesWithOwner = when (merged) {
+                    is Load.Ready -> Load.Ready(merged.value.copy(owner = owner))
+                    else -> merged
+                }
+                state.value = state.value.copy(user = current.copy(user = user, roles = rolesWithOwner))
             }
-            val owner = (user as? Load.Ready)?.value?.isOwner == true
-            val rolesWithOwner = when (merged) {
-                is Load.Ready -> Load.Ready(merged.value.copy(owner = owner))
-                else -> merged
-            }
-            state.value = state.value.copy(user = current.copy(user = user, roles = rolesWithOwner))
         }
     }
 
@@ -1212,16 +1219,18 @@ class InstanceAdminStore(
     }
 
     private fun readCommunities() {
-        val rights = state.value.rights ?: return
-        if (!rights.communitiesRead) return
-        if (state.value.section != InstanceAdminSection.Communities) return
-        val search = state.value.communities.search
-        val read = backend.adminCommunities(search)
-        synchronized(lock) {
-            if (state.value.communities.search != search) return
-            state.value = state.value.copy(
-                communities = state.value.communities.copy(rows = read.rows, more = read.more, loadingMore = false),
-            )
+        synchronized(readLock) {
+            val rights = state.value.rights ?: return
+            if (!rights.communitiesRead) return
+            if (state.value.section != InstanceAdminSection.Communities) return
+            val search = state.value.communities.search
+            val read = backend.adminCommunities(search)
+            synchronized(lock) {
+                if (state.value.communities.search != search) return
+                state.value = state.value.copy(
+                    communities = state.value.communities.copy(rows = read.rows, more = read.more, loadingMore = false),
+                )
+            }
         }
     }
 
@@ -1277,11 +1286,13 @@ class InstanceAdminStore(
     }
 
     private fun readCommunity() {
-        val id = state.value.openCommunityId ?: return
-        val read = backend.community(id)
-        synchronized(lock) {
-            if (state.value.openCommunityId != id) return
-            state.value = state.value.copy(community = read)
+        synchronized(readLock) {
+            val id = state.value.openCommunityId ?: return
+            val read = backend.community(id)
+            synchronized(lock) {
+                if (state.value.openCommunityId != id) return
+                state.value = state.value.copy(community = read)
+            }
         }
     }
 
@@ -1358,26 +1369,28 @@ class InstanceAdminStore(
     // ----- instance roles ------------------------------------------------------------------------
 
     private fun readRoles() {
-        val rights = state.value.rights ?: return
-        if (!rights.rolesRead) {
-            settlePendingRole()
-            return
-        }
-        val read = backend.instanceRoles()
-        synchronized(lock) {
-            val rows = when (val fresh = read.rows) {
-                is Load.Ready -> Load.Ready(
-                    fresh.value.map { row ->
-                        row.copy(busy = row.id in busyRoles, error = roleDeleteErrors[row.id])
-                    },
-                )
-                else -> fresh
+        synchronized(readLock) {
+            val rights = state.value.rights ?: return
+            if (!rights.rolesRead) {
+                settlePendingRole()
+                return
             }
-            state.value = state.value.copy(
-                roles = state.value.roles.copy(rows = rows, grantable = read.grantable, groups = read.groups),
-            )
+            val read = backend.instanceRoles()
+            synchronized(lock) {
+                val rows = when (val fresh = read.rows) {
+                    is Load.Ready -> Load.Ready(
+                        fresh.value.map { row ->
+                            row.copy(busy = row.id in busyRoles, error = roleDeleteErrors[row.id])
+                        },
+                    )
+                    else -> fresh
+                }
+                state.value = state.value.copy(
+                    roles = state.value.roles.copy(rows = rows, grantable = read.grantable, groups = read.groups),
+                )
+            }
+            settlePendingRole()
         }
-        settlePendingRole()
     }
 
     /**
@@ -1619,12 +1632,14 @@ class InstanceAdminStore(
     }
 
     private fun readRoleUsers() {
-        val id = state.value.roles.usersRoleId ?: return
-        if (state.value.rights?.rolesRead != true) return
-        val read = backend.roleUsers(id)
-        synchronized(lock) {
-            if (state.value.roles.usersRoleId != id) return
-            state.value = state.value.copy(roles = state.value.roles.copy(users = read))
+        synchronized(readLock) {
+            val id = state.value.roles.usersRoleId ?: return
+            if (state.value.rights?.rolesRead != true) return
+            val read = backend.roleUsers(id)
+            synchronized(lock) {
+                if (state.value.roles.usersRoleId != id) return
+                state.value = state.value.copy(roles = state.value.roles.copy(users = read))
+            }
         }
     }
 
@@ -1648,24 +1663,26 @@ class InstanceAdminStore(
     }
 
     private fun readStorage() {
-        val rights = state.value.rights ?: return
-        if (!rights.storage) return
-        if (state.value.section != InstanceAdminSection.Storage) return
-        val filter = state.value.storage.filter
-        val read = backend.storage(filter.minPercent)
-        synchronized(lock) {
-            if (state.value.storage.filter != filter) return
-            val rows = when (val fresh = read.rows) {
-                is Load.Ready -> Load.Ready(
-                    fresh.value.map { row ->
-                        row.copy(busy = row.userId in recalculating, error = storageErrors[row.userId])
-                    },
+        synchronized(readLock) {
+            val rights = state.value.rights ?: return
+            if (!rights.storage) return
+            if (state.value.section != InstanceAdminSection.Storage) return
+            val filter = state.value.storage.filter
+            val read = backend.storage(filter.minPercent)
+            synchronized(lock) {
+                if (state.value.storage.filter != filter) return
+                val rows = when (val fresh = read.rows) {
+                    is Load.Ready -> Load.Ready(
+                        fresh.value.map { row ->
+                            row.copy(busy = row.userId in recalculating, error = storageErrors[row.userId])
+                        },
+                    )
+                    else -> fresh
+                }
+                state.value = state.value.copy(
+                    storage = state.value.storage.copy(rows = rows, total = read.total, more = read.more, loadingMore = false),
                 )
-                else -> fresh
             }
-            state.value = state.value.copy(
-                storage = state.value.storage.copy(rows = rows, total = read.total, more = read.more, loadingMore = false),
-            )
         }
     }
 
@@ -1799,52 +1816,58 @@ class InstanceAdminStore(
     // ----- invites -------------------------------------------------------------------------------
 
     private fun readInvites() {
-        val rights = state.value.rights ?: return
-        if (!rights.invitesRead) return
-        val invites = backend.invites(rights)
-        synchronized(lock) {
-            if (state.value.section != InstanceAdminSection.Invites) return
-            val current = state.value.invites
-            val merged = when (val fresh = invites) {
-                is Load.Ready -> Load.Ready(fresh.value.map { row ->
-                    val old = (current.invites as? Load.Ready)?.value?.firstOrNull { it.code == row.code }
-                    row.copy(deleting = old?.deleting == true)
-                })
-                else -> fresh
+        synchronized(readLock) {
+            val rights = state.value.rights ?: return
+            if (!rights.invitesRead) return
+            val invites = backend.invites(rights)
+            synchronized(lock) {
+                if (state.value.section != InstanceAdminSection.Invites) return
+                val current = state.value.invites
+                val merged = when (val fresh = invites) {
+                    is Load.Ready -> Load.Ready(fresh.value.map { row ->
+                        val old = (current.invites as? Load.Ready)?.value?.firstOrNull { it.code == row.code }
+                        row.copy(deleting = old?.deleting == true)
+                    })
+                    else -> fresh
+                }
+                state.value = state.value.copy(invites = current.copy(invites = merged))
             }
-            state.value = state.value.copy(invites = current.copy(invites = merged))
         }
     }
 
     fun openCreate() {
-        val read = backend.communities()
-        synchronized(lock) {
-            state.value = state.value.copy(
-                invites = state.value.invites.copy(
-                    create = InviteCreateModel(
-                        communities = read.choices,
-                        communitiesState = read.state,
-                        picked = defaultInvitePicks(read.choices),
+        synchronized(readLock) {
+            val read = backend.communities()
+            synchronized(lock) {
+                state.value = state.value.copy(
+                    invites = state.value.invites.copy(
+                        create = InviteCreateModel(
+                            communities = read.choices,
+                            communitiesState = read.state,
+                            picked = defaultInvitePicks(read.choices),
+                        ),
+                        error = null,
+                        createdLink = null,
                     ),
-                    error = null,
-                    createdLink = null,
-                ),
-            )
+                )
+            }
         }
     }
 
     /** The admin's communities changed while the dialog is open: fill them in, with the default picks unless they chose. */
     private fun readInviteCommunities() {
-        if (state.value.invites.create == null) return
-        val read = backend.communities()
-        synchronized(lock) {
-            val create = state.value.invites.create ?: return
-            val picked = if (create.pickedByHand) create.picked else defaultInvitePicks(read.choices)
-            state.value = state.value.copy(
-                invites = state.value.invites.copy(
-                    create = create.copy(communities = read.choices, communitiesState = read.state, picked = picked),
-                ),
-            )
+        synchronized(readLock) {
+            if (state.value.invites.create == null) return
+            val read = backend.communities()
+            synchronized(lock) {
+                val create = state.value.invites.create ?: return
+                val picked = if (create.pickedByHand) create.picked else defaultInvitePicks(read.choices)
+                state.value = state.value.copy(
+                    invites = state.value.invites.copy(
+                        create = create.copy(communities = read.choices, communitiesState = read.state, picked = picked),
+                    ),
+                )
+            }
         }
     }
 
@@ -1963,25 +1986,27 @@ class InstanceAdminStore(
     // ----- instance settings ---------------------------------------------------------------------
 
     private fun readSettings() {
-        val rights = state.value.rights ?: return
-        if (!rights.settingsRead) return
-        val load = backend.settings()
-        synchronized(lock) {
-            if (state.value.section != InstanceAdminSection.Settings) return
-            when (load) {
-                is Load.Failed -> state.value = state.value.copy(settings = load)
-                Load.Loading -> if (base == null) state.value = state.value.copy(settings = Load.Loading)
-                is Load.Ready -> {
-                    val values = load.value
-                    val current = base
-                    val form = (state.value.settings as? Load.Ready)?.value
-                    val untouched = current == null || form == null || form.untouched(current)
-                    if (untouched) {
-                        val keepSaved = form?.saved == true
-                        base = values
-                        state.value = state.value.copy(settings = Load.Ready(formOf(values, rights, saved = keepSaved)))
-                    } else {
-                        state.value = state.value.copy(settings = Load.Ready(form.copy(canWrite = rights.settingsWrite)))
+        synchronized(readLock) {
+            val rights = state.value.rights ?: return
+            if (!rights.settingsRead) return
+            val load = backend.settings()
+            synchronized(lock) {
+                if (state.value.section != InstanceAdminSection.Settings) return
+                when (load) {
+                    is Load.Failed -> state.value = state.value.copy(settings = load)
+                    Load.Loading -> if (base == null) state.value = state.value.copy(settings = Load.Loading)
+                    is Load.Ready -> {
+                        val values = load.value
+                        val current = base
+                        val form = (state.value.settings as? Load.Ready)?.value
+                        val untouched = current == null || form == null || form.untouched(current)
+                        if (untouched) {
+                            val keepSaved = form?.saved == true
+                            base = values
+                            state.value = state.value.copy(settings = Load.Ready(formOf(values, rights, saved = keepSaved)))
+                        } else {
+                            state.value = state.value.copy(settings = Load.Ready(form.copy(canWrite = rights.settingsWrite)))
+                        }
                     }
                 }
             }
