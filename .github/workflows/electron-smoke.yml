@@ -121,7 +121,9 @@ jobs:
         timeout-minutes: 1
         continue-on-error: true
         run: |
-          sudo apt-get update && sudo apt-get install -y xvfb
+          # A 403 from a repository we don't use must not fail this (see e2e-tests.yml).
+          sudo apt-get update || echo "apt-get update failed; trying the install anyway"
+          sudo apt-get install -y xvfb
           # --no-sandbox: the unpacked --dir build never runs the .deb postinst
           # (deb-after-install.sh) that installs the AppArmor profile Electron's
           # Linux sandbox needs, so a sandboxed launch would fail here even on a

@@ -127,12 +127,14 @@ jobs:
 
       # ffprobe measures soundboard clips on upload (FileUploadService); the
       # backend runs on the runner here, not in its image, so install it. A
-      # bounded retry, as apt-get can stall on the runner.
+      # bounded retry, as apt-get can stall on the runner. A failed `update` is
+      # only a warning: the runner image also lists Microsoft's repository, and a
+      # 403 from it fails the update though ffmpeg comes from Ubuntu's.
       - name: Install ffmpeg
         timeout-minutes: 8
         run: |
           for attempt in 1 2 3; do
-            if timeout 150 sh -c 'sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends ffmpeg'; then
+            if timeout 150 sh -c 'sudo apt-get update -qq || echo "apt-get update failed; trying the install anyway"; sudo apt-get install -y -qq --no-install-recommends ffmpeg'; then
               ffprobe -version | head -1; exit 0
             fi
             echo "ffmpeg install attempt $attempt failed or stalled; retrying"; sleep 5
