@@ -72,10 +72,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
-- **Deleting a voice channel ends its call.** Before, people could keep talking in a channel that no longer existed. (#1416)
-- **A message that fails to send while you are scrolled back is no longer lost in the web app.** It says so and puts your text back. (#1416)
-- **Messages you missed while disconnected no longer stay missing in the web app** when a new one arrives during the reload. (#1416)
-- **Removing a community picture or banner also deletes the old file from storage.** (#1416)
 - **Pins and reactions keep what you chose, in the native apps.** On a slow connection, a message you unpinned right after pinning it could stay pinned, and tapping two reactions quickly could make one of yours disappear from your screen. (#1402)
 - **Android: joining a call right after leaving one keeps the new call running in the background.** The last call's stop could take the new call's background service down, and a slow hang-up could end the new call. The app also no longer crashes when that service, or the one that keeps it connected, is stopped and started within a few milliseconds. (#1399)
 - **A DM call you already declined or answered no longer rings a second time** when its other alert (push or live) arrives late, in the native apps. (#1395)
