@@ -6,9 +6,9 @@ import { useOptimisticSendMessage } from "./useOptimisticSendMessage";
 import { useFileCache } from "../contexts/AvatarCacheContext";
 import { describeError, sendMessageWithAttachments } from "../utils/attachmentSend";
 import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
-import { messagesQueryKeyFor } from "../utils/optimisticSend";
+import { findSavedByNonce, messagesQueryKeyFor, type MessagesInfiniteData } from "../utils/optimisticSend";
 import { isDeletedWhileSending } from "../utils/sendAck";
-import { restoreComposerDraftIfEmpty } from "./useComposerDraft";
+import { beginComposerSend, takeRetryNonce } from "./useComposerDraft";
 import type { Span } from "../types/message.type";
 
 interface UseMessageFileUploadOptions {
@@ -52,6 +52,9 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
   const draftKey = `${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`;
 
   const handleSendMessage = async (messageContent: string, spans: Span[], files?: File[], replyToId?: string) => {
+    const restore = beginComposerSend(draftKey);
+    const content = { text: messageContent, files: files ?? [], replyToId };
+    const retryNonce = takeRetryNonce(draftKey, content);
     const msg = {
       ...(contextType === VoiceSessionType.Channel
         ? { channelId: contextId }
@@ -63,10 +66,19 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
       reactions: [],
       sentAt: new Date().toISOString(),
       ...(replyToId ? { replyToId } : {}),
+      ...(retryNonce ? { clientNonce: retryNonce } : {}),
     };
 
+    // In a list detached from the live edge there is no optimistic row to show
+    // a failure on: report it and put the text and files back into the
+    // composer. A live-edge failure surfaces inline via the row's 'failed'
+    // sendStatus (Retry/Delete, the files wait), with no extra toast.
+    const queryKey = messagesQueryKeyFor(contextType, contextId);
+    const detached = isDetachedFromLiveEdge(queryClient.getQueryData<MessagesInfiniteData>(queryKey));
+
     if (files && files.length > 0) {
-      await sendMessageWithAttachments({
+      // Reports its own detached failure, through notifyError.
+      const result = await sendMessageWithAttachments({
         runtime: {
           queryClient,
           contextType,
@@ -78,22 +90,20 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
         files,
         send: rawSendMessage,
       });
+      if (detached && !result.success && !isDeletedWhileSending(result.error)) {
+        const { clientNonce } = result;
+        restore(messageContent, files, clientNonce ? { clientNonce, replyToId } : undefined);
+      }
       return;
     }
 
-    // In a list detached from the live edge there is no optimistic row to show
-    // the failure on, so report it like the attachment sender does and put the
-    // text back into the composer (never over newer text). A live-edge failure
-    // still surfaces inline via the row's 'failed' sendStatus (Retry/Delete),
-    // with no extra toast.
-    const detached = isDetachedFromLiveEdge(
-      queryClient.getQueryData(messagesQueryKeyFor(contextType, contextId)),
-    );
     const result = await sendOptimisticMessage(msg);
-    if (detached && !result.success && !isDeletedWhileSending(result.error)) {
-      onError(describeError(result.error, "Failed to send message"));
-      restoreComposerDraftIfEmpty(draftKey, messageContent);
-    }
+    if (!detached || result.success || isDeletedWhileSending(result.error)) return;
+    const { clientNonce } = result;
+    // An ack can time out for a message the server did save.
+    if (clientNonce && findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)) return;
+    onError(describeError(result.error, "Failed to send message"));
+    restore(messageContent, [], clientNonce ? { clientNonce, replyToId } : undefined);
   };
 
   return { handleSendMessage };

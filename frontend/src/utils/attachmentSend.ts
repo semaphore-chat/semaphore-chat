@@ -47,6 +47,7 @@ import {
   updateMessageInInfinite,
 } from "./messageCacheUpdaters";
 import {
+  findSavedByNonce,
   inFlightClientIds,
   messagesQueryKeyFor,
   reconcileAfterSend,
@@ -244,10 +245,10 @@ export async function sendMessageWithAttachments({
   payload,
   files,
   send,
-}: SendMessageWithAttachmentsOptions): Promise<SendMessageResult> {
+}: SendMessageWithAttachmentsOptions): Promise<SendMessageResult & { clientNonce?: string }> {
   const { queryClient } = runtime;
   const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
-  const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX);
+  const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX, payload.clientNonce ?? undefined);
   const wirePayload: NewMessagePayload = { ...payload, clientNonce, attachments: [], pendingAttachments: files.length };
   register(runtime, clientId, files, flattenText(payload.spans).trim() !== "");
 
@@ -278,6 +279,11 @@ export async function sendMessageWithAttachments({
   }
 
   if (!detached) reconcileAfterSend(queryClient, queryKey, clientId, optimisticMessage, result);
+  else if (!result.success) {
+    // An ack can time out for a message the server did save: then its files still go up.
+    const saved = findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce);
+    if (saved) result = { success: true, messageId: saved.id };
+  }
   if (result.success && result.messageId) {
     startAttachmentUploads(clientId, result.messageId);
   } else if (isDeletedWhileSending(result.error)) {
@@ -287,7 +293,8 @@ export async function sendMessageWithAttachments({
     runtime.notifyError?.(describeError(result.error, "Failed to send message"));
     forget(clientId);
   }
-  return result;
+  // The nonce is for a caller resending a message that no row can retry.
+  return detached && !result.success ? { ...result, clientNonce } : result;
 }
 
 export interface SendUnlistedWithAttachmentsOptions {

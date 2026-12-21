@@ -1,8 +1,8 @@
 /**
  * Issue #833: a text-only send in a list detached from the live edge has no
  * optimistic row. A failed send must not disappear: it reports through the
- * same onError path attachments use and puts the text back into the composer
- * when the composer is still empty (never overwriting newer text).
+ * same onError path attachments use and puts the text back into the composer,
+ * ahead of anything typed since (never overwriting it).
  */
 import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import React from 'react';
@@ -108,7 +108,7 @@ describe('useMessageFileUpload — failed text-only send in a detached list', ()
     expect(cacheMessages().map((m) => m.id)).toEqual(['stale-1']);
   });
 
-  it('never overwrites newer text typed while the failed send was in flight', async () => {
+  it('puts the text before newer text typed while the failed send was in flight', async () => {
     seedDetached();
     let ack!: (answer: unknown) => void;
     mockSocket.emit.mockImplementation((_event, _payload, ackFn) => {
@@ -130,7 +130,32 @@ describe('useMessageFileUpload — failed text-only send in a detached list', ()
     });
 
     expect(onErrorSpy).toHaveBeenCalledWith('Server down');
-    expect(result.current.text).toBe('a newer draft');
+    expect(result.current.text).toBe('hello\na newer draft');
+  });
+
+  it('brings back every failed text, in the order sent, whichever fails first', async () => {
+    seedDetached();
+    const acks: ((answer: unknown) => void)[] = [];
+    mockSocket.emit.mockImplementation((_event, _payload, ack) => {
+      acks.push(ack as (answer: unknown) => void);
+    });
+    const { result } = renderComposer();
+    const refused = { ok: false, error: { errorCode: 'INTERNAL', message: 'Server down' } };
+
+    let first!: Promise<unknown>;
+    let second!: Promise<unknown>;
+    act(() => {
+      first = result.current.handleSendMessage('one', spans);
+      second = result.current.handleSendMessage('two', spans);
+    });
+    await act(async () => {
+      acks[1](refused);
+      await second;
+      acks[0](refused);
+      await first;
+    });
+
+    expect(result.current.text).toBe('one\ntwo');
   });
 
   it('a live-edge failure keeps its failed row with Retry, with no toast and no restored draft', async () => {

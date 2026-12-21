@@ -6,7 +6,7 @@ import type {
 import { threadsControllerGetRepliesQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import type { ThreadRepliesResponseDto } from '../../api-client';
 import type { SocketEventHandler } from './types';
-import { cancelBeforeWrite } from './cancelBeforeWrite';
+import { writeFromEvent } from './cancelBeforeWrite';
 
 function getRepliesQueryKey(parentMessageId: string) {
   return threadsControllerGetRepliesQueryKey({
@@ -20,8 +20,7 @@ export const handleNewThreadReply: SocketEventHandler<typeof ServerEvents.NEW_TH
   queryClient: QueryClient,
 ) => {
   const queryKey = getRepliesQueryKey(payload.parentMessageId);
-  const writeDone = await cancelBeforeWrite(queryClient, queryKey);
-  queryClient.setQueryData(queryKey, (old: ThreadRepliesResponseDto | undefined) => {
+  await writeFromEvent<ThreadRepliesResponseDto>(queryClient, queryKey, (old) => {
     if (!old) return old;
     if (old.replies.some((r) => r.id === payload.reply.id)) return old;
     return {
@@ -29,5 +28,4 @@ export const handleNewThreadReply: SocketEventHandler<typeof ServerEvents.NEW_TH
       replies: [...old.replies, payload.reply],
     };
   });
-  writeDone();
 };

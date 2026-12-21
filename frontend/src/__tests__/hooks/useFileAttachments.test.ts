@@ -231,4 +231,16 @@ describe('useFileAttachments', () => {
       }
     });
   });
+
+  it('puts back only as many files of a failed send as fit under the limit', () => {
+    const { result } = renderHook(() => useFileAttachments(), {
+      wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+    });
+    const files = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => new File(['x'], `${prefix}${i}.txt`));
+    act(() => result.current.handleFileDrop(files('new', 8)));
+    act(() => result.current.restoreFiles(files('old', 3)));
+
+    expect(result.current.selectedFiles).toHaveLength(10);
+    expect(result.current.validationError).toBe('Maximum 10 files per message');
+  });
 });

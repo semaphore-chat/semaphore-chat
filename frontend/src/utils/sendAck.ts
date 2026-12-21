@@ -89,7 +89,6 @@ export function isDeletedWhileSending(error: Error | undefined): boolean {
  * A new send's identity: the nonce the server echoes, and the optimistic row's
  * id. A retry reuses both, which is what makes it safe.
  */
-export function newSendIdentity(prefix: string) {
-  const clientNonce = randomUuid();
+export function newSendIdentity(prefix: string, clientNonce: string = randomUuid()) {
   return { clientNonce, clientId: `${prefix}${clientNonce}` };
 }

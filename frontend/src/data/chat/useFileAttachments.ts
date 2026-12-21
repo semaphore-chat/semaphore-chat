@@ -22,6 +22,8 @@ export interface UseFileAttachmentsReturn {
   clearFiles: () => void;
   /** Takes these files (by identity) out of the queue, leaving any added since. */
   removeFiles: (files: readonly File[]) => void;
+  /** Puts back the files of a failed send: as many as still fit under the limit. */
+  restoreFiles: (files: File[]) => void;
   validationError: string | null;
   clearValidationError: () => void;
 }
@@ -113,6 +115,12 @@ export function useFileAttachments(): UseFileAttachmentsReturn {
     addFiles(files);
   }, [addFiles]);
 
+  const restoreFiles = useCallback((files: File[]) => {
+    const room = MAX_FILES_PER_MESSAGE - fileCountRef.current;
+    addFiles(files.slice(0, Math.max(0, room)));
+    if (files.length > room) setValidationError(`Maximum ${MAX_FILES_PER_MESSAGE} files per message`);
+  }, [addFiles]);
+
   const handleRemoveFile = useCallback((index: number) => {
     fileCountRef.current = Math.max(0, fileCountRef.current - 1);
     const removed = selectedRef.current[index];
@@ -174,6 +182,7 @@ export function useFileAttachments(): UseFileAttachmentsReturn {
     handleFileButtonClick,
     clearFiles,
     removeFiles,
+    restoreFiles,
     validationError,
     clearValidationError,
   };

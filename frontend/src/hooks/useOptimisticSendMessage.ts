@@ -34,7 +34,8 @@ import { isDeletedWhileSending, newSendIdentity } from "../utils/sendAck";
 // shared with the attachment sender (utils/attachmentSend.ts).
 
 export interface UseOptimisticSendMessageResult {
-  sendMessage: (payload: NewMessagePayload) => Promise<SendMessageResult>;
+  /** `clientNonce` comes back for a send with no optimistic row (a detached list). */
+  sendMessage: (payload: NewMessagePayload) => Promise<SendMessageResult & { clientNonce?: string }>;
   canSend: boolean;
 }
 
@@ -72,7 +73,7 @@ export function useOptimisticSendMessage(
   const queryKey = messagesQueryKeyFor(contextType, contextId);
 
   const sendMessage = useCallback(
-    async (payload: NewMessagePayload): Promise<SendMessageResult> => {
+    async (payload: NewMessagePayload): Promise<SendMessageResult & { clientNonce?: string }> => {
       const authorId = payload.authorId ?? currentUser?.id ?? null;
       const existing = queryClient.getQueryData<MessagesInfiniteData>(queryKey);
 
@@ -80,11 +81,11 @@ export function useOptimisticSendMessage(
       // edge (prependMessageToInfinite would no-op anyway, but skipping here
       // also avoids creating a 'pending'/'failed' row that would never be
       // visible until a reset — see the doc comment above).
-      const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX);
+      const { clientNonce, clientId } = newSendIdentity(OPTIMISTIC_ID_PREFIX, payload.clientNonce ?? undefined);
       const wirePayload: NewMessagePayload = { ...payload, clientNonce };
 
       if (isDetachedFromLiveEdge(existing)) {
-        return rawSendMessage(wirePayload);
+        return { ...(await rawSendMessage(wirePayload)), clientNonce };
       }
 
       const optimisticMessage: Message = {

@@ -71,7 +71,7 @@ import { SpanType } from "../../types/message.type";
 import { VoiceSessionType } from "../../contexts/VoiceContext";
 import { useComposerAvailability } from "../../hooks/useComposerAvailability";
 import type { ComposerAvailability } from "../../hooks/useComposerAvailability";
-import { restoreComposerDraftIfEmpty, useComposerDraft } from "../../hooks/useComposerDraft";
+import { beginComposerSend, useComposerDraft, useComposerFileRestore } from "../../hooks/useComposerDraft";
 import { clipboardFiles } from "../../data/chat/clipboardFiles";
 
 export interface MessageInputProps {
@@ -168,10 +168,6 @@ export default function MessageInput({
   // composer unmounting (e.g. switching screens on mobile).
   const draftKey = `${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`;
   const [text, setText, clearDraft] = useComposerDraft(draftKey);
-  const draftKeyRef = useRef(draftKey);
-  useEffect(() => {
-    draftKeyRef.current = draftKey;
-  }, [draftKey]);
   // LOAD-BEARING for optimistic-send correctness: `sending` serializes
   // composer submits until the current send's ack/timeout settles, which is
   // what makes two same-author PENDING rows with identical content
@@ -250,7 +246,9 @@ export default function MessageInput({
     clearFiles,
     validationError,
     clearValidationError,
+    restoreFiles,
   } = useFileAttachments();
+  useComposerFileRestore(draftKey, restoreFiles);
 
   // Attaching files can be turned off per channel (ATTACH_FILES)
   const canAttach = availability.canAttach ?? true;
@@ -444,11 +442,11 @@ export default function MessageInput({
       closeDmMentions();
     }
 
+    const restore = beginComposerSend(draftKey);
     const sent = await sendMessageContent(messageText, filesToSend);
     if (!sent) {
       // The send was refused outright: give the text and the files back.
-      restoreComposerDraftIfEmpty(draftKey, messageText);
-      if (filesToSend.length > 0 && draftKeyRef.current === draftKey) handleFileDrop(filesToSend);
+      restore(messageText, filesToSend);
       return;
     }
 

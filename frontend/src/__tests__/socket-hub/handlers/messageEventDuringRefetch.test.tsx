@@ -6,12 +6,13 @@
  * reset-based behaviour (see messageEventDuringFirstLoad).
  */
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { act, renderHook, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
 import { QueryClientProvider, QueryObserver } from '@tanstack/react-query';
 import type { QueryClient } from '@tanstack/react-query';
 import { useMessages } from '../../../hooks/useMessages';
 import { handleNewMessage } from '../../../socket-hub/handlers/messageHandlers';
+import { RESTART_MAX_WAIT_MS, RESTART_QUIET_MS } from '../../../socket-hub/handlers/cancelBeforeWrite';
 import { handleNewThreadReply } from '../../../socket-hub/handlers/threadHandlers';
 import { messagesControllerFindAllForChannel } from '../../../api-client/sdk.gen';
 import { threadsControllerGetRepliesQueryKey } from '../../../api-client/@tanstack/react-query.gen';
@@ -45,12 +46,18 @@ function deferred<T>(): Deferred<T> {
   return { promise, resolve };
 }
 
+/** Lets fetches and notifications run, and `ms` of debounce pass. */
+const advance = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
 function renderChannelMessages(queryClient: QueryClient) {
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
   return renderHook(() => useMessages('channel', 'chan-1'), { wrapper });
 }
+
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => vi.useRealTimers());
 
 describe('a channel event during a refetch of loaded messages (#839)', () => {
   beforeEach(() => {
@@ -68,26 +75,30 @@ describe('a channel event during a refetch of loaded messages (#839)', () => {
     });
     const queryClient = createTestQueryClient();
     const hook = renderChannelMessages(queryClient);
-    await waitFor(() => expect(hook.result.current.messages.map((m) => m.id)).toEqual(['history-1']));
+    await advance();
+    expect(hook.result.current.messages.map((m) => m.id)).toEqual(['history-1']);
 
     // A refetch of the loaded list is in flight.
     void queryClient.invalidateQueries({
       queryKey: channelMessagesQueryKey('chan-1'),
       exact: true,
     });
-    await waitFor(() => expect(calls).toBe(2));
+    await advance();
+    expect(calls).toBe(2);
 
     // An event arrives while that refetch is still open.
     await handleNewMessage({ message: live as never }, queryClient);
+    await advance(RESTART_QUIET_MS - 1);
+    expect(calls).toBe(2);
+    await advance(1);
+    await advance(10);
 
-    await waitFor(() =>
-      expect(hook.result.current.messages.map((m) => m.id)).toEqual([
+    expect(hook.result.current.messages.map((m) => m.id)).toEqual([
         'live-1',
         'gap-2',
         'gap-1',
         'history-1',
-      ]),
-    );
+      ]);
     expect(calls).toBe(3);
 
     // The cancelled refetch's late answer is ignored.
@@ -113,22 +124,22 @@ describe('a channel event during a refetch of loaded messages (#839)', () => {
     });
     const queryClient = createTestQueryClient();
     const hook = renderChannelMessages(queryClient);
-    await waitFor(() => expect(hook.result.current.messages.map((m) => m.id)).toEqual(['history-1']));
+    await advance();
+    expect(hook.result.current.messages.map((m) => m.id)).toEqual(['history-1']);
 
     const query = queryClient.getQueryCache().find({ queryKey: channelMessagesQueryKey('chan-1'), exact: true });
     void (query?.observers[0] as unknown as { fetchNextPage: () => Promise<unknown> }).fetchNextPage();
-    await waitFor(() => expect(calls).toBe(2));
+    await advance();
+    expect(calls).toBe(2);
 
     await handleNewMessage({ message: live as never }, queryClient);
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-    });
+    await advance(RESTART_MAX_WAIT_MS);
 
     expect(calls).toBe(2);
     expect(hook.result.current.messages.map((m) => m.id)).toEqual(['live-1', 'history-1']);
   });
 
-  it('collapses rapid events into one final refetch with no loop', async () => {
+  function holdRefetches() {
     const held: Deferred<never>[] = [];
     let calls = 0;
     fetchPage.mockImplementation(() => {
@@ -138,45 +149,81 @@ describe('a channel event during a refetch of loaded messages (#839)', () => {
       held.push(next);
       return next.promise;
     });
+    return held;
+  }
+
+  const ids = (hook: ReturnType<typeof renderChannelMessages>) => hook.result.current.messages.map((m) => m.id);
+  const liveMessage = (n: number) => createMessage({ id: `live-${n}`, channelId: 'chan-1' });
+  const send = (queryClient: QueryClient, n: number) =>
+    act(() => handleNewMessage({ message: liveMessage(n) as never }, queryClient) as Promise<void>);
+
+  it('completes one refetch in a conversation that never pauses, keeping the newer events', async () => {
+    const held = holdRefetches();
     const queryClient = createTestQueryClient();
     const hook = renderChannelMessages(queryClient);
-    await waitFor(() => expect(hook.result.current.messages.map((m) => m.id)).toEqual(['history-1']));
+    await advance();
+    void queryClient.invalidateQueries({ queryKey: channelMessagesQueryKey('chan-1'), exact: true });
+    await advance();
+    expect(held).toHaveLength(1);
 
-    void queryClient.invalidateQueries({
-      queryKey: channelMessagesQueryKey('chan-1'),
-      exact: true,
-    });
-    await waitFor(() => expect(held).toHaveLength(1));
+    // An event every half second: no quiet second, so the refetch waits for the maximum, and only once.
+    let n = 0;
+    for (let at = 0; at < RESTART_MAX_WAIT_MS; at += 500) {
+      await send(queryClient, ++n);
+      expect(held).toHaveLength(1);
+      await advance(500);
+    }
+    expect(held).toHaveLength(2);
 
-    const live2 = createMessage({ id: 'live-2', channelId: 'chan-1' });
-    await handleNewMessage({ message: live as never }, queryClient);
-    await waitFor(() => expect(held).toHaveLength(2));
-    await handleNewMessage({ message: live2 as never }, queryClient);
-    await waitFor(() => expect(held).toHaveLength(3));
+    // Events during that refetch neither cancel it nor wait for it to show.
+    await send(queryClient, ++n);
+    await advance(RESTART_QUIET_MS * 2);
+    expect(held).toHaveLength(2);
+    expect(ids(hook)[0]).toBe(`live-${n}`);
 
-    // Events stop: the last refetch is the one that completes.
-    held[2].resolve(page([live2, live, gap1, history]));
-    await waitFor(() =>
-      expect(hook.result.current.messages.map((m) => m.id)).toEqual([
-        'live-2',
-        'live-1',
-        'gap-1',
-        'history-1',
-      ]),
-    );
-    // Earlier cancelled refetches resolving late do not overwrite or restart.
-    held[0].resolve(page([history]));
-    held[1].resolve(page([history]));
-    await act(async () => {
-      await Promise.resolve();
-    });
-    expect(calls).toBe(4);
-    expect(hook.result.current.messages.map((m) => m.id)).toEqual([
-      'live-2',
-      'live-1',
-      'gap-1',
-      'history-1',
-    ]);
+    // Its answer was read before that last event.
+    const answered = Array.from({ length: n - 1 }, (_, i) => liveMessage(n - 1 - i));
+    held[1].resolve(page([...answered, gap1, history]));
+    await advance();
+    expect(ids(hook)).toEqual([`live-${n}`, ...answered.map((m) => m.id), 'gap-1', 'history-1']);
+    expect(held).toHaveLength(2);
+  });
+
+  it('keeps a list nobody views marked stale without fetching it', async () => {
+    holdRefetches();
+    const queryClient = createTestQueryClient();
+    const viewed = renderChannelMessages(queryClient);
+    await advance();
+    viewed.unmount();
+    const key = channelMessagesQueryKey('chan-1');
+    // What a reconnect does to it.
+    await queryClient.invalidateQueries({ queryKey: key });
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+
+    await send(queryClient, 1);
+    await send(queryClient, 2);
+    await advance(RESTART_MAX_WAIT_MS * 2);
+
+    expect(queryClient.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(fetchPage).toHaveBeenCalledTimes(1);
+    renderChannelMessages(queryClient);
+    await advance();
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the waiting restart when the client is cleared', async () => {
+    holdRefetches();
+    const queryClient = createTestQueryClient();
+    const hook = renderChannelMessages(queryClient);
+    await advance();
+    void queryClient.invalidateQueries({ queryKey: channelMessagesQueryKey('chan-1'), exact: true });
+    await advance();
+    await send(queryClient, 1);
+    hook.unmount();
+    queryClient.clear();
+    await advance();
+
+    expect(vi.getTimerCount()).toBe(0);
   });
 });
 
@@ -212,18 +259,19 @@ describe('a thread reply during a refetch of loaded replies (#839)', () => {
     const unsubscribe = observer.subscribe(() => {});
     try {
       void observer.refetch();
-      await waitFor(() => expect(calls).toBe(1));
+      await advance();
+      expect(calls).toBe(1);
 
       await handleNewThreadReply(
         { reply: reply('event-reply'), parentMessageId: 'parent-1' },
         queryClient,
       );
+      await advance(RESTART_QUIET_MS);
 
-      await waitFor(() =>
-        expect(
+      await advance();
+      expect(
           queryClient.getQueryData<ThreadRepliesResponseDto>(key)?.replies.map((r) => r.id),
-        ).toEqual(['gap-reply', 'event-reply', 'r1']),
-      );
+        ).toEqual(['gap-reply', 'event-reply', 'r1']);
       expect(calls).toBe(2);
 
       heldResolve({ replies: [reply('r1')], continuationToken: undefined });
