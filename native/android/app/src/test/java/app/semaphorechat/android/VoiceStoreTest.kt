@@ -154,9 +154,13 @@ class VoiceStoreTest {
                 .copy(channelId = null, room = VoiceRoom.Dm(dmGroupId))
         }
 
+        /** The rest of a leave, after the room is free: the media's goodbye and the server's. */
+        var leaveGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
         override suspend fun leave() {
             leaves++
             view = disconnected()
+            leaveGate?.await()
         }
 
         override suspend fun setMuted(muted: Boolean) {
@@ -1774,6 +1778,60 @@ class VoiceStoreTest {
         assertEquals(1, core.leaves)
         assertEquals(1, platform.stops)
         assertNull(voice.call.value)
+    }
+
+    /** Leaves a DM call, slowly, and joins the next one meanwhile; [joinGate] holds that join back. */
+    private fun TestScope.joinDuringASlowLeave(
+        joinGate: kotlinx.coroutines.CompletableDeferred<Unit>?,
+        leave: (VoiceStore) -> Unit,
+    ): FakePlatform {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        val slow = kotlinx.coroutines.CompletableDeferred<Unit>()
+        core.leaveGate = slow
+        leave(voice)
+        runCurrent()
+        core.joinGate = joinGate
+        voice.pressDmJoin("dm-sam", "Sam", video = false, permissions = allGranted)
+        runCurrent()
+        slow.complete(Unit)
+        runCurrent()
+        assertEquals("both calls were joined", listOf("dm-priya", "dm-sam"), core.dmJoins.map { it.first })
+        return platform
+    }
+
+    @Test
+    fun aSlowLeaveKeepsTheServiceOfTheCallJoinedMeanwhile() = runTest {
+        assertEquals(0, joinDuringASlowLeave(null) { it.leave() }.stops)
+        assertEquals(0, joinDuringASlowLeave(null) { it.leaveDm("dm-priya") }.stops)
+    }
+
+    @Test
+    fun aSlowLeaveKeepsTheServiceOfTheCallStillJoining() = runTest {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        assertEquals(0, joinDuringASlowLeave(gate) { it.leave() }.stops)
+        assertEquals(0, joinDuringASlowLeave(gate) { it.leaveDm("dm-priya") }.stops)
+        gate.complete(Unit)
+        runCurrent()
+    }
+
+    @Test
+    fun leavingACallThatIsStillConnectingStopsItsServiceAtOnce() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        core.joinGate = gate
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        voice.leave()
+        runCurrent()
+        assertEquals("not only when the join gives up", 1, platform.stops)
+        gate.complete(Unit)
+        runCurrent()
     }
 
     @Test

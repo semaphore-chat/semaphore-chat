@@ -1090,6 +1090,7 @@ class VoiceStore(
     fun leaveDm(dmGroupId: String) {
         work.launch {
             val room = DmCallRef(dmGroupId)
+            val left = attempt.value?.takeIf { it.room == room }
             listOfNotNull(attempt.value, waiting).filter { it.room == room }.forEach { it.left = true }
             if (!joining && pendingJoinMuted != null && dmJoin?.room == room) {
                 pendingJoinMuted = null
@@ -1098,8 +1099,18 @@ class VoiceStore(
             if ((core.view().room as? VoiceRoom.Dm)?.dmGroupId != dmGroupId) return@launch
             runCatching { core.leave() }
             refresh()
-            if (callState.value == null) stopService()
+            stopServiceUnlessJoinedAgain(left)
         }
+    }
+
+    /**
+     * A leave is over. Core frees the room at once and takes its time for the rest, so another
+     * call may be joined or joining by now: the service is that call's then. [left] is the join
+     * that was left, if it was still on its way.
+     */
+    private suspend fun stopServiceUnlessJoinedAgain(left: JoinAttempt?) {
+        val next = attempt.value
+        if (callState.value == null && (next == null || next === left)) stopService()
     }
 
     /** Keeps the join the pressed button asked for while the permission dialog is up. */
@@ -1500,9 +1511,10 @@ class VoiceStore(
             prejoinState.value = null
             prejoinRoom = null
             deferredStart = null
+            val left = attempt.value
             runCatching { core.leave() }
             refresh()
-            stopService()
+            stopServiceUnlessJoinedAgain(left)
         }
     }
 
@@ -1824,7 +1836,8 @@ class VoiceStore(
         scheduleReplayRetry(view.replayRetryAtMs)
         if (view.status == VoiceStatus.DISCONNECTED) {
             if (inCall) {
-                stopService()
+                // A join on its way has started the service for itself, and stops it if it fails.
+                if (!joining) stopService()
                 runCatching { AppLog.d(TAG, "call connection disconnected ${currentRoom?.let(::callRoomFields) ?: "room=none"}") }
             }
             inCall = false

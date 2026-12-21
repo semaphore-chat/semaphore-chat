@@ -18,8 +18,8 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
-import androidx.core.content.ContextCompat
 import java.net.URI
+import java.util.concurrent.atomic.AtomicInteger
 import org.unifiedpush.android.connector.UnifiedPush
 
 /**
@@ -31,18 +31,30 @@ import org.unifiedpush.android.connector.UnifiedPush
  * Started only from the visible activity (`onStart`, or right after sign-in or the permission),
  * never at boot, and `START_NOT_STICKY`: a process the system ends stays ended until the app opens.
  */
-class ConnectionService : Service() {
+open class ConnectionService : Service() {
+    /** The command delivered last, for [end]. */
+    private var lastStartId = 0
+
+    /** Stopped, but a later command was on its way (see [end]). */
+    private var ending = false
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        lastStartId = startId
         when (intent?.action) {
             ACTION_DISCONNECT, ACTION_STOP -> {
+                if (ending) {
+                    end()
+                    return START_NOT_STICKY
+                }
                 AppLog.i(TAG, if (intent.action == ACTION_DISCONNECT) "disconnect asked" else "stop asked")
                 AppLog.d(TAG, "connection service stop reason=${if (intent.action == ACTION_DISCONNECT) "disconnect" else "stop"}")
                 stop()
                 return START_NOT_STICKY
             }
         }
+        ending = false
         val host = intent?.getStringExtra(EXTRA_HOST).orEmpty()
         AndroidNotifier.createChannels(this)
         val foregroundType = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
@@ -57,12 +69,12 @@ class ConnectionService : Service() {
             // POST_NOTIFICATIONS revoked between the check and now, or a start the system no longer
             // allows: a notification that cannot be shown must not end the app.
             AppLog.w(TAG, "not starting: ${failed.javaClass.simpleName}")
-            starting = false
-            stopSelf()
+            startAnswered()
+            end()
             return START_NOT_STICKY
         }
-        starting = false
         running = true
+        startAnswered()
         SemaphoreHost.keepConnected(true)
         AppLog.i(TAG, "running")
         AppLog.d(TAG, "connection service started")
@@ -77,13 +89,22 @@ class ConnectionService : Service() {
         // Stopped as of now: the system's `onDestroy` follows, and `stop` must not send a second
         // command meanwhile.
         running = false
-        starting = false
-        stopSelf()
+        end()
     }
+
+    /**
+     * Ends the service, unless a later command is on its way: that may be a start, which would go
+     * down with it. The start then takes over, and any other command ends the service in its turn.
+     */
+    private fun end() {
+        ending = !stopSelfLatest(lastStartId)
+    }
+
+    /** `stopSelfResult`, overridable so a test can have a later command on its way. */
+    internal open fun stopSelfLatest(startId: Int): Boolean = stopSelfResult(startId)
 
     override fun onDestroy() {
         running = false
-        starting = false
         SemaphoreHost.keepConnected(false)
         AppLog.i(TAG, "stopped")
         AppLog.d(TAG, "connection service stopped")
@@ -104,16 +125,23 @@ class ConnectionService : Service() {
             private set
 
         /**
-         * `startForegroundService` returned and its command has not run yet (read by [stop]).
-         * `startForeground` is owed until it does.
+         * Starts asked for whose `startForeground` has not run yet (read by [stop]). A count, and
+         * only [startAnswered] takes from it: a stop or an old instance's `onDestroy` can run
+         * after the next start was asked for, and must not forget that one.
          */
-        @Volatile
-        private var starting = false
+        private val startsOwed = AtomicInteger()
+
+        /** Held while a command is sent: a stop must not decide on a count another thread's start is changing. */
+        private val commands = Any()
+
+        private fun startAnswered() {
+            startsOwed.updateAndGet { owed -> maxOf(0, owed - 1) }
+        }
 
         /** For tests: forget a start or run a previous test left (Robolectric keeps statics). */
         internal fun resetForTest() {
             running = false
-            starting = false
+            startsOwed.set(0)
         }
 
         /** The host part of a server URL, for the notification ("Connected to chat.example.org"). */
@@ -189,16 +217,22 @@ class ConnectionService : Service() {
                 stop(context)
                 return
             }
-            starting = true
-            try {
-                ContextCompat.startForegroundService(
-                    context,
-                    Intent(context, ConnectionService::class.java).putExtra(EXTRA_HOST, hostOf(server)),
-                )
-            } catch (refused: IllegalStateException) {
-                // Android 12+ refuses a start from the background (ForegroundServiceStartNotAllowedException).
-                starting = false
-                AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+            synchronized(commands) {
+                startsOwed.incrementAndGet()
+                try {
+                    val started = context.startForegroundService(
+                        Intent(context, ConnectionService::class.java).putExtra(EXTRA_HOST, hostOf(server)),
+                    )
+                    // Null: the system dropped the start without a word, so none is owed.
+                    if (started == null) {
+                        startAnswered()
+                        AppLog.w(TAG, "not starting: the system dropped the start")
+                    }
+                } catch (refused: IllegalStateException) {
+                    // Android 12+ refuses a start from the background (ForegroundServiceStartNotAllowedException).
+                    startAnswered()
+                    AppLog.w(TAG, "not starting: ${refused.javaClass.simpleName}")
+                }
             }
         }
 
@@ -209,9 +243,9 @@ class ConnectionService : Service() {
          * what Android kills the app for (ForegroundServiceDidNotStartInTimeException), an immediate
          * `stopService` included.
          */
-        fun stop(context: Context) {
+        fun stop(context: Context): Unit = synchronized(commands) {
             val intent = Intent(context, ConnectionService::class.java).setAction(ACTION_STOP)
-            if (running || starting) {
+            if (running || startsOwed.get() > 0) {
                 try {
                     context.startService(intent)
                     return
