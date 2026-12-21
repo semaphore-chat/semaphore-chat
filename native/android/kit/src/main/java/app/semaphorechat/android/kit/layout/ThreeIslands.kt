@@ -245,11 +245,11 @@ internal fun PaneHost(
         modifier = Modifier
             .then(semantics)
             .focusRequester(focus.requesters[index])
-            .focusProperties {
-                canFocus = shown && (focus.moving[index].value || focus.hasFocus[index].value)
-            }
+            // Kept while it holds focus, though hidden: dropped before the shown pane has taken it,
+            // focus would be nowhere for a frame, and Android may then give it to the first field.
+            .focusProperties { canFocus = focus.moving[index].value || focus.hasFocus[index].value }
             .onFocusChanged { focus.onFocus(index, it.hasFocus) }
-            .focusable(enabled = shown, interactionSource = interaction),
+            .focusable(enabled = shown || focus.hasFocus[index].value, interactionSource = interaction),
         content = { Box(Modifier.fillMaxSize()) { content() } },
     ) { measurables, constraints ->
         if (!shown) {
