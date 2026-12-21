@@ -3352,3 +3352,29 @@ fn a_failed_send_says_why() {
     assert_eq!(reason("INTERNAL", "Failed to send", None), "Failed to send");
     assert_eq!(reason("UNKNOWN", "", None), "Failed to send");
 }
+
+#[gpui_kit::test]
+fn a_page_on_its_way_is_said_over_the_list_without_moving_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    settle(cx);
+    let tops = row_tops(&view, cx);
+    let shown = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.try_find(id).is_some())
+    };
+    for (page, id) in [
+        (super::view::Page::Older, "loading-older"),
+        (super::view::Page::Newer, "loading-newer"),
+    ] {
+        view.update(cx, |view, cx| view.set_loading_page(page, true, cx));
+        draw(cx);
+        assert!(shown(id, cx), "{id}");
+        assert_eq!(
+            max_shift(&tops, &row_tops(&view, cx)).1,
+            0.,
+            "{id} moved rows"
+        );
+        view.update(cx, |view, cx| view.set_loading_page(page, false, cx));
+        draw(cx);
+        assert!(!shown(id, cx), "{id} stayed");
+    }
+}

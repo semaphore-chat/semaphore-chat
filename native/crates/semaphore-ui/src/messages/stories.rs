@@ -7,7 +7,7 @@ use super::format::TimeFormat;
 use super::media::{MediaRef, MediaSource};
 use super::row::ReplyPreview;
 use super::selection::{Pos, Selection};
-use super::view::{ListData, ListOptions, ListStatus, MessageList, init};
+use super::view::{ListData, ListOptions, ListStatus, MessageList, Page, init};
 use crate::stories::{Story, StoryEnv};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -319,6 +319,18 @@ impl MediaSource for SentPicture {
             _ => None,
         }
     }
+}
+
+/// An older and a newer page both on their way (only one is at a time, in the app).
+fn loading_pages(cx: &mut App) -> AnyView {
+    let view = StoryList::new(fixture::long_content()).view(cx);
+    if let Ok(list) = view.clone().downcast::<MessageList>() {
+        list.update(cx, |list, cx| {
+            list.set_loading_page(Page::Older, true, cx);
+            list.set_loading_page(Page::Newer, true, cx);
+        });
+    }
+    view
 }
 
 /// A link preview with its third-party image, which the app loads only when allowed. The fixture
@@ -1217,6 +1229,7 @@ fn base_stories() -> Vec<Story> {
         Story::new("messages-links-bidi", |_, _, cx| links_bidi(cx)),
         Story::new("messages-mentions", |_, _, cx| mentions(cx)),
         Story::new("messages-channel-mentions", |_, _, cx| channel_mentions(cx)),
+        Story::new("messages-loading-pages", |_, _, cx| loading_pages(cx)),
         Story::new("messages-load-failed", |_, _, cx| {
             StoryList {
                 status: ListStatus::Failed(OpenFailure::Other),

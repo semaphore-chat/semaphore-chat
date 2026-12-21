@@ -67,7 +67,7 @@ pub use semaphore_core::commands::messages::OpenFailure;
 pub(crate) use text::plain_text_with_links;
 pub use view::{
     ClearSelection, CopySelection, ListData, ListOptions, ListStatus, MessageList,
-    MessageListEvent, SelectAll, init, jump_control, with_list_frame_policy,
+    MessageListEvent, Page, SelectAll, init, jump_control, with_list_frame_policy,
 };
 
 #[cfg(feature = "stories")]

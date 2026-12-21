@@ -16,7 +16,10 @@ use super::seen;
 use super::selection::{self, Motion, Pos, Selection, Unit, UnitDrag};
 use super::store::{RowChange, RowStore};
 use super::text;
-use crate::kit::{Button as KitButton, Dialog, JumpToLatest, TextField, live_node, text_state};
+use crate::kit::{
+    Button as KitButton, Dialog, JumpToLatest, Pill, PillSize, Surface, TextField, live_node,
+    text_state,
+};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::{AutoScroll, TestSupportExt as _};
@@ -25,7 +28,7 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ListOp, MessageRow, ReactionUsers, SendState, UnreadMarker};
-use semaphore_design::lounge::BREAKPOINT_PHONE;
+use semaphore_design::lounge::{BREAKPOINT_PHONE, SPACE_XS};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -215,6 +218,42 @@ pub enum MessageListEvent {
     RetryLoad,
 }
 
+/// Which page of history: the one before the rows loaded, or the one after.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Older,
+    Newer,
+}
+
+/// The small "loading" pill over the list's top or bottom edge. Still: it asks for no frames.
+fn loading_page(page: Page) -> AnyElement {
+    let (id, label) = match page {
+        Page::Older => ("loading-older", "Loading older messages…"),
+        Page::Newer => ("loading-newer", "Loading newer messages…"),
+    };
+    div()
+        .absolute()
+        .left_0()
+        .right_0()
+        .when(page == Page::Older, |pill| pill.top(px(SPACE_XS)))
+        .when(page == Page::Newer, |pill| pill.bottom(px(SPACE_XS)))
+        .flex()
+        .justify_center()
+        .child(
+            div()
+                .id(id)
+                .test_support()
+                .role(Role::Status)
+                .aria_label(label)
+                .child(
+                    Pill::new(label)
+                        .size(PillSize::Sm)
+                        .on_surface(Surface::Ground),
+                ),
+        )
+        .into_any_element()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListStatus {
     Loading,
@@ -284,6 +323,9 @@ pub struct MessageList {
     goal_x: Option<Pixels>,
     held: Option<(i64, i64)>,
     asked_older: bool,
+    /// An older, or newer, page is on its way (`set_loading_page`).
+    loading_older: bool,
+    loading_newer: bool,
     /// The rows loaded don't reach the newest: see `Core::at_live_edge`.
     detached: bool,
     asked_newer: bool,
@@ -387,6 +429,18 @@ impl MessageList {
         self.bottom_room = room;
         self.shared.bottom_room.set(room);
         cx.notify();
+    }
+
+    /// An older or newer page is being fetched (or has arrived). The list says so over its
+    /// rows, at the end the page is for, so nothing in it moves.
+    pub fn set_loading_page(&mut self, page: Page, loading: bool, cx: &mut Context<Self>) {
+        let flag = match page {
+            Page::Older => &mut self.loading_older,
+            Page::Newer => &mut self.loading_newer,
+        };
+        if std::mem::replace(flag, loading) != loading {
+            cx.notify();
+        }
     }
 
     pub fn set_third_party_media(&mut self, on: bool, cx: &mut Context<Self>) {
@@ -563,6 +617,8 @@ impl MessageList {
             goal_x: None,
             held: None,
             asked_older: false,
+            loading_older: false,
+            loading_newer: false,
             detached: false,
             asked_newer: false,
             new_while_away: 0,
@@ -2105,6 +2161,8 @@ impl Render for MessageList {
                 .absolute()
                 .size_0(),
             )
+            .children(self.loading_older.then(|| loading_page(Page::Older)))
+            .children(self.loading_newer.then(|| loading_page(Page::Newer)))
             .when(self.scrollbar, |root| root.vertical_scrollbar(&self.list))
             .children(menu)
             .children(remove_dialog)
