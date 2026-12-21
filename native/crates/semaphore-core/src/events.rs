@@ -1101,12 +1101,19 @@ impl Core {
     /// A burst from the transport, as one change: a host draining its channel on wakeup gets one
     /// `MessagesChanged` per conversation, however many events there were.
     pub fn ingest_batch(&self, events: Vec<RealtimeEvent>) {
+        let lost = events
+            .iter()
+            .any(|event| matches!(event, RealtimeEvent::AuthLost { .. }));
         self.write(|state, now| {
             for event in events {
                 state.apply_realtime(event, now);
             }
             state.trim_windows();
         });
+        // Ending the session forgot idle here; the transport must not carry it into the next one.
+        if lost && let Some(services) = self.services() {
+            services.realtime.set_idle(false);
+        }
     }
 
     /// Who's typing here now, by wall clock: expiry needs no timer in core, but a UI that wants it

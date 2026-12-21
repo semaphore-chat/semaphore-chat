@@ -7,10 +7,20 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.Presence
+
 /**
  * What the screens draw, as plain Kotlin: the app's CoreStore builds these from core's views,
  * and the stories build them by hand.
  */
+
+/** A person's presence dot: online is [Presence.Online], online but idle is [Presence.Away]. */
+fun presenceOf(online: Boolean?, idle: Boolean = false): Presence? = when {
+    online == null -> null
+    !online -> Presence.Offline
+    idle -> Presence.Away
+    else -> Presence.Online
+}
 
 /** A list that may not have arrived yet (core's `LoadState` with the value). */
 sealed interface Load<out T> {

@@ -397,6 +397,15 @@ class AndroidNotifier(
             ConnectionService.stop(context)
             return
         }
+        // The server sends a push too while a call or the connection service keeps the socket
+        // open in the background, so the same message can arrive twice. One notification per
+        // conversation: don't add a message it already holds or alert for it again.
+        val previous = previousStyle(plan.tag)
+        val messageId = plan.extras[TapExtras.MESSAGE]
+        if (messageId != null && previous?.messages?.any { it.extras.getString(TapExtras.MESSAGE) == messageId } == true) {
+            AppLog.d(TAG, "notification already shown channel=${plan.channel} id=${notification.id} tag=${plan.tag} kind=${plan.kind}")
+            return
+        }
         val sender = person(plan, avatars.icon(notification.sender))
         // The conversation's shortcut first: a notification naming a shortcut that isn't there
         // is shown as a plain one.
@@ -407,7 +416,7 @@ class AndroidNotifier(
         // Which message it is and when it was sent, so Mark as read and a read push can keep newer ones.
         plan.extras[TapExtras.MESSAGE]?.let { message.extras.putString(TapExtras.MESSAGE, it) }
         notification.sentAtMs?.let { message.extras.putLong(TapExtras.SENT_AT, it) }
-        val style = (previousStyle(plan.tag) ?: NotificationCompat.MessagingStyle(me()))
+        val style = (previous ?: NotificationCompat.MessagingStyle(me()))
             .setConversationTitle(plan.conversationTitle)
             .setGroupConversation(plan.isGroup)
             .addMessage(message)

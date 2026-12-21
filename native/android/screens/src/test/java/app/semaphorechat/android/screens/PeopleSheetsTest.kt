@@ -156,6 +156,25 @@ class PeopleSheetsTest {
     }
 
     @Test
+    fun aOneToOnesIdleDetailsSayIdle() {
+        themed {
+            DmDetailsSheet(
+                true,
+                DmDetailsModel(
+                    "Priya",
+                    false,
+                    listOf(DmMember("u-priya", "Priya", "priya"), DmMember("u-me", "Alex", "alex", you = true)),
+                    online = true,
+                    idle = true,
+                ),
+                DmDetailsActions(),
+            )
+        }
+        rule.onNodeWithText("Idle").assertExists()
+        rule.onNodeWithText("Online").assertDoesNotExist()
+    }
+
+    @Test
     fun theLeaveDialogConfirmsCancelsAndShowsItsFailure() {
         var confirmed = 0
         var cancelled = 0

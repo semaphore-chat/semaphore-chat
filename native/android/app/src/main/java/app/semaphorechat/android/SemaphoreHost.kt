@@ -147,6 +147,9 @@ object SemaphoreHost {
      */
     private val state = HostLifecycle()
 
+    /** Sends core's current idle state, serialized so a late background send can't overwrite foreground. */
+    private val idleSender = IdleSender { synchronized(lifecycle) { state.idle } }
+
     /** Started already, or null. */
     fun current(): Session? = session
 
@@ -252,8 +255,10 @@ object SemaphoreHost {
     fun foregrounded(window: Any) {
         windows.started(window)
         AppLog.d(TAG, "app foreground")
-        val resume = synchronized(lifecycle) {
-            if (state.foregrounded() == HostLifecycle.Action.Resume) session else null
+        var resume = false
+        val started = synchronized(lifecycle) {
+            resume = state.foregrounded() == HostLifecycle.Action.Resume
+            session
         }
         // A call service start put off while in the background is made now, while visible.
         session?.voice?.foregrounded()
@@ -261,10 +266,14 @@ object SemaphoreHost {
         session?.incoming?.setForeground(true)
         // An unreachable restore tries again now that the app is on screen.
         session?.model?.appForegrounded()
-        if (resume == null) return
-        resume.host.core().resume()
-        // The views went stale while the socket was closed; read them again.
-        resume.model.store.refresh()
+        if (started == null) return
+        if (resume) {
+            started.host.core().resume()
+            // The views went stale while the socket was closed; read them again.
+            started.model.store.refresh()
+        }
+        // Back on screen: no longer idle, whether or not the socket was closed meanwhile.
+        idleSender.sync { started.host.core().setIdle(it) }
     }
 
     /**
@@ -278,8 +287,10 @@ object SemaphoreHost {
         if (!windows.stopped(window, recreating)) return
         AppLog.d(TAG, "app background")
         var suspend = false
+        var idle = false
         val started = synchronized(lifecycle) {
             suspend = state.backgrounded() == HostLifecycle.Action.Suspend
+            idle = state.idle
             session
         } ?: return
         val core = started.host.core()
@@ -292,8 +303,11 @@ object SemaphoreHost {
         // No conversation is on screen now, so its messages notify again.
         core.setFocused(false)
         // While ConnectionService runs or a call does, the socket stays open and core's
-        // notifications arrive.
-        if (suspend) core.suspend()
+        // notifications arrive. Core connected in the background is idle (a call does not stop it).
+        when {
+            suspend -> core.suspend()
+            idle -> idleSender.sync { core.setIdle(it) }
+        }
         runBlocking(Dispatchers.IO) { started.host.flush(FLUSH_BOUND_MS) }
     }
 
@@ -319,8 +333,10 @@ object SemaphoreHost {
 
     private fun applyLifecycle(change: () -> HostLifecycle.Action) {
         var action = HostLifecycle.Action.None
+        var idle = false
         val started = synchronized(lifecycle) {
             action = change()
+            idle = state.idle
             session
         } ?: return
         when (action) {
@@ -329,8 +345,9 @@ object SemaphoreHost {
                 started.host.core().resume()
                 // The views went stale while the socket was closed; read them again.
                 started.model.store.refresh()
+                if (idle) idleSender.sync { started.host.core().setIdle(it) }
             }
-            HostLifecycle.Action.None -> Unit
+            HostLifecycle.Action.None -> if (idle) idleSender.sync { started.host.core().setIdle(it) }
         }
     }
 
@@ -557,6 +574,7 @@ object SemaphoreHost {
         var call: CallTap? = null
         var appLink: String? = null
         var browserSignInExpired = false
+        var idle = false
         val suspend = synchronized(lifecycle) {
             session = startedSession
             browserSignInExpired = pendingBrowserSignInExpired
@@ -567,9 +585,14 @@ object SemaphoreHost {
             pendingAppLink = null
             call = pendingCall
             pendingCall = null
-            state.started() == HostLifecycle.Action.Suspend
+            val suspended = state.started() == HostLifecycle.Action.Suspend
+            idle = state.idle
+            suspended
         }
-        if (suspend) core.suspend()
+        when {
+            suspend -> core.suspend()
+            idle -> idleSender.sync { core.setIdle(it) }
+        }
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
         call?.let(model::callTapped)
         appLink?.let(model::openAppLink)

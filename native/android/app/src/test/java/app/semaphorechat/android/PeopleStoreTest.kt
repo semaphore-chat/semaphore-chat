@@ -2,12 +2,14 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.MessagePhase
 import app.semaphorechat.android.screens.PeopleText
 import app.semaphorechat.android.screens.PickPerson
 import app.semaphorechat.android.screens.PickerMode
 import app.semaphorechat.android.screens.SearchStatus
+import app.semaphorechat.android.screens.presenceOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
@@ -382,6 +384,14 @@ class PeopleStoreTest {
         assertEquals(listOf("Sam"), one.members.map { it.name })
         assertEquals("Sam", one.name)
         assertEquals(true, one.online)
+        assertFalse("not idle", one.idle)
+
+        val idle = dmDetails(row.copy(isGroup = false, members = listOf(user("u-sam", "sam", "Sam")), online = true, idle = true), null)
+        assertEquals(true, idle.online)
+        assertTrue(idle.idle)
+        assertEquals(Presence.Away, presenceOf(idle.online, idle.idle))
+        val groupIdle = dmDetails(row.copy(idle = true), null)
+        assertFalse("a group has no idle state", groupIdle.idle)
     }
 
     @Test

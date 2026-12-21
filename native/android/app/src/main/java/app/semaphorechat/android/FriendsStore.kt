@@ -70,7 +70,7 @@ fun friendPerson(user: UserView): FriendPerson = FriendPerson(user.id, personNam
 /** Core's friends view as the screen's lists: what it has wins over a reload or a failure, as the inbox's lists. */
 fun friendsData(view: FriendsView): Load<FriendsData> {
     val data = FriendsData(
-        friends = view.friends.map { FriendItem(it.friendshipId, friendPerson(it.user), it.online, it.status, it.busy) },
+        friends = view.friends.map { FriendItem(it.friendshipId, friendPerson(it.user), it.online, it.status, it.busy, idle = it.idle) },
         incoming = view.incoming.map { RequestItem(it.friendshipId, friendPerson(it.user), it.busy) },
         outgoing = view.outgoing.map { RequestItem(it.friendshipId, friendPerson(it.user), it.busy) },
         blocked = view.blocked.map { BlockedItem(friendPerson(it.user), it.busy) },

@@ -7,13 +7,20 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.groupMembers
+import app.semaphorechat.android.screens.memberStateLabel
+import app.semaphorechat.android.screens.onlineCount
+import app.semaphorechat.android.screens.presenceOf
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
@@ -48,8 +55,20 @@ class CoreStoreMembersJvmTest {
         }
     }
 
-    private fun member(id: String, online: Boolean) =
-        MemberView(UserView(id, id, null, null), status = null, online = online, idle = false, displayRole = null, roles = emptyList(), joinedAtMs = null)
+    private fun member(id: String, online: Boolean, idle: Boolean = false) =
+        MemberView(UserView(id, id, null, null), status = null, online = online, idle = idle, displayRole = null, roles = emptyList(), joinedAtMs = null)
+
+    @Test
+    fun idleMembersStayOnlineWithTheAwayPresence() {
+        val model = CoreStore.membersOf(MemberList(listOf(member("u-idle", online = true, idle = true)), truncated = false), emptyList())
+        val item = (model.members as Load.Ready).value.single()
+        assertTrue(item.online)
+        assertTrue(item.idle)
+        assertEquals(Presence.Away, presenceOf(item.online, item.idle))
+        assertEquals(1, onlineCount(model))
+        assertEquals(listOf("Online — 1"), groupMembers(listOf(item)).map { "${it.title} — ${it.members.size}" })
+        assertEquals("idle", memberStateLabel(item))
+    }
 
     @Test
     fun theNextAccountNeverSeesThePreviousAccountsMembers() {

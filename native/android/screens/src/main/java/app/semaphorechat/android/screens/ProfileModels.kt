@@ -21,6 +21,7 @@ object ProfileText {
     const val MESSAGE = "Message"
     const val EDIT = "Edit profile"
     const val ONLINE = "Online"
+    const val IDLE = "Idle"
     const val OFFLINE = "Offline"
     const val NOT_FOUND = "This user no longer exists"
     const val NOT_FOUND_BODY = "Their account was deleted, or it never existed."
@@ -74,6 +75,8 @@ data class ProfileModel(
     val roles: List<String> = emptyList(),
     val memberSince: String? = null,
     val message: MessagePhase = MessagePhase.Idle,
+    /** Online but idle: the away dot and "Idle". */
+    val idle: Boolean = false,
 )
 
 /** The sheet's actions. */
@@ -86,10 +89,11 @@ class ProfileSheetActions(
 
 /** The line under the name: their status, else Online or Offline when known. */
 fun profileLine(model: ProfileModel, card: ProfileCard): String? =
-    card.status?.takeIf { it.isNotBlank() } ?: when (model.online) {
-        true -> ProfileText.ONLINE
-        false -> ProfileText.OFFLINE
-        null -> null
+    card.status?.takeIf { it.isNotBlank() } ?: when {
+        model.online == true && model.idle -> ProfileText.IDLE
+        model.online == true -> ProfileText.ONLINE
+        model.online == false -> ProfileText.OFFLINE
+        else -> null
     }
 
 /**
@@ -102,11 +106,16 @@ fun profileModel(
     dmOnline: Boolean?,
     message: MessagePhase,
     format: ChatFormat,
-): ProfileModel = ProfileModel(
-    state = state,
-    online = member?.online ?: dmOnline,
-    // The roles core lists, else the members row's one role (a row built without them).
-    roles = (member?.roles?.takeIf { it.isNotEmpty() } ?: listOfNotNull(member?.role)).filter { it.isNotBlank() },
-    memberSince = member?.joinedAtMs?.let(format::date),
-    message = message,
-)
+    dmIdle: Boolean = false,
+): ProfileModel {
+    val online = member?.online ?: dmOnline
+    return ProfileModel(
+        state = state,
+        online = online,
+        // The roles core lists, else the members row's one role (a row built without them).
+        roles = (member?.roles?.takeIf { it.isNotEmpty() } ?: listOfNotNull(member?.role)).filter { it.isNotBlank() },
+        memberSince = member?.joinedAtMs?.let(format::date),
+        message = message,
+        idle = online == true && (member?.idle ?: dmIdle),
+    )
+}

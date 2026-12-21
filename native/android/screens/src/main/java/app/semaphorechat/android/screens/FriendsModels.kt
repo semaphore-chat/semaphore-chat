@@ -33,6 +33,7 @@ object FriendsText {
     const val FAILED = "Couldn't load your friends"
     const val TRY_AGAIN = "Try again"
     const val ONLINE = "Online"
+    const val IDLE = "Idle"
     const val OFFLINE = "Offline"
     const val USERNAME = "Username"
     const val SEARCH_BY_USERNAME = "Search by username"
@@ -95,6 +96,8 @@ data class FriendItem(
     val status: String? = null,
     /** A removal or block is on its way. */
     val busy: Boolean = false,
+    /** Online but idle: still in the Online tab and count, with the away dot. */
+    val idle: Boolean = false,
 )
 
 /** A request waiting on you ([FriendsData.incoming]) or on them ([FriendsData.outgoing]). */

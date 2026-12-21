@@ -200,4 +200,49 @@ class HostLifecycleTest {
         windows.started(after)
         assertTrue("one window, however often it says so", windows.stopped(after, recreating = false))
     }
+
+    @Test
+    fun backgroundedButConnectedIsIdleAndForegroundClearsIt() {
+        state.started()
+        assertFalse("in front, not idle", state.idle)
+        state.keepConnected(true)
+        assertEquals(Action.None, state.backgrounded())
+        assertTrue("the service keeps core connected in the background", state.idle)
+        assertEquals(Action.None, state.foregrounded())
+        assertFalse("back on screen, not idle", state.idle)
+    }
+
+    @Test
+    fun aCallInTheBackgroundIsIdleAndSuspendingIsNot() {
+        state.started()
+        state.inCall(true)
+        assertEquals(Action.None, state.backgrounded())
+        assertTrue("a call does not stop idle", state.idle)
+        assertEquals(Action.Suspend, state.inCall(false))
+        assertFalse("suspended core is offline, not idle", state.idle)
+        assertEquals(Action.Resume, state.inCall(true))
+        assertEquals(Action.None, state.backgrounded())
+        assertTrue("resumed in the background because of the call", state.idle)
+    }
+
+    @Test
+    fun aSuspendedBackgroundIsNotIdleEvenWhenResumedForAnAction() {
+        state.started()
+        assertEquals(Action.Suspend, state.backgrounded())
+        assertFalse(state.idle)
+        assertEquals(Action.Resume, state.notificationAction(true))
+        assertTrue(state.idle)
+        assertEquals(Action.Suspend, state.notificationAction(false))
+        assertFalse(state.idle)
+    }
+
+    @Test
+    fun aSessionStartedInTheBackgroundWhileConnectedIsIdle() {
+        state.keepConnected(true)
+        state.backgrounded()
+        assertEquals(Action.None, state.started())
+        assertTrue(state.idle)
+        state.ended()
+        assertFalse("no session, nothing idle", state.idle)
+    }
 }

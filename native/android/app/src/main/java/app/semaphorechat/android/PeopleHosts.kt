@@ -160,6 +160,7 @@ fun ProfileSheetHost(
     communityId: String?,
     dmOnline: Boolean?,
     format: ChatFormat,
+    dmIdle: Boolean = false,
     onClose: () -> Unit,
     /** The 1:1 with this person is the conversation under the sheet: Message only closes it. */
     inTheirDm: Boolean = false,
@@ -203,7 +204,7 @@ fun ProfileSheetHost(
     val sheet = @Composable {
         ProfileSheet(
             open = true,
-            model = profileModel(profile, member, dmOnline, phase, format),
+            model = profileModel(profile, member, dmOnline, phase, format, dmIdle),
             actions = actions,
             moreActions = more,
         )

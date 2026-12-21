@@ -29,7 +29,6 @@ import app.semaphorechat.android.kit.Avatar
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.ListRowSize
 import app.semaphorechat.android.kit.Pill
-import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
@@ -120,7 +119,7 @@ private fun MemberRow(member: MemberItem, onLongPress: (() -> Unit)?, onOpen: ()
                 Avatar(
                     member.name,
                     colour = personColour(member.id),
-                    presence = if (offline) Presence.Offline else Presence.Online,
+                    presence = presenceOf(member.online, member.idle),
                     decorative = true,
                     picture = member.avatarFileId,
                 )

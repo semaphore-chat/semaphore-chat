@@ -57,6 +57,7 @@ fun dmItem(row: DmRow, meId: String?): DmItem {
         atMs = last?.sentAtMs,
         unread = row.unread.toInt(),
         online = if (row.isGroup) null else row.online,
+        idle = if (row.isGroup) false else row.idle,
     )
 }
 
@@ -65,6 +66,7 @@ fun dmHeader(row: DmRow): DmHeaderModel = DmHeaderModel(
     isGroup = row.isGroup,
     people = row.members.map { DmPerson(it.id, personName(it), it.avatarFileId) },
     online = if (row.isGroup) null else row.online,
+    idle = if (row.isGroup) false else row.idle,
 )
 
 /**

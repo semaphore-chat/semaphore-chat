@@ -1368,11 +1368,15 @@ impl Core {
 
     pub(crate) fn queue_idle(&self, idle: bool) {
         self.write(|state, _| {
-            if state.w2.idle == idle || state.me.is_none() {
+            if state.w2.idle == idle {
                 return;
             }
+            // Kept before sign-in too, as the transport keeps it: coming back after signing in while
+            // away is then a change, and sent at once.
             state.w2.idle = idle;
-            state.push_effect(Effect::Idle(idle));
+            if state.me.is_some() {
+                state.push_effect(Effect::Idle(idle));
+            }
         });
         if let Some(services) = self.services() {
             services.realtime.set_idle(idle);

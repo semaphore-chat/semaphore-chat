@@ -293,7 +293,7 @@ private fun DmRow(dm: DmItem, format: ChatFormat, selected: Boolean, onClick: ()
         secondary = dm.preview ?: InboxText.NO_MESSAGES_YET,
         size = ListRowSize.Lg,
         unread = dm.unread > 0,
-        leading = { DmLeading(DmHeaderModel(dm.isGroup, dm.people, dm.online)) },
+        leading = { DmLeading(DmHeaderModel(dm.isGroup, dm.people, dm.online, dm.idle)) },
         trailing = {
             // The kit's ListRow draws a `trailingLabel` as text: the row's spoken state goes on the slot instead.
             val spoken = listOfNotNull(dm.atMs?.takeIf { dm.preview != null }?.let(format::listTime), dmTrailingLabel(dm)).joinToString(", ")

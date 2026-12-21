@@ -28,7 +28,6 @@ import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Pill
-import app.semaphorechat.android.kit.Presence
 import app.semaphorechat.android.kit.ProfileCover
 import app.semaphorechat.android.kit.ProfileCoverSkeleton
 import app.semaphorechat.android.kit.personColour
@@ -98,11 +97,17 @@ private fun ColumnScope.Profile(
         colour = personColour(card.id),
         avatarFileId = card.avatarFileId,
         bannerFileId = card.bannerFileId,
-        presence = model.online?.let { if (it) Presence.Online else Presence.Offline },
+        presence = presenceOf(model.online, model.idle),
     )
     Column(
         Modifier.semantics(mergeDescendants = true) {
-            model.online?.let { stateDescription = if (it) "online" else "offline" }
+            model.online?.let {
+                stateDescription = when {
+                    !it -> "offline"
+                    model.idle -> "idle"
+                    else -> "online"
+                }
+            }
         },
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs),
     ) {

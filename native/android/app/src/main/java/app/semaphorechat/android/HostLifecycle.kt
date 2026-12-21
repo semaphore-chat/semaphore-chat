@@ -150,6 +150,26 @@ class HostLifecycle {
 
     /** Whether the app is in the foreground: the window has started and not stopped. */
     val foreground: Boolean get() = !backgrounded
+
+    /**
+     * Whether core, if connected, should be marked idle: the app is in the background while a
+     * call, the connection service or an action keeps core connected. A suspended core is offline,
+     * not idle; the foreground marks core active again.
+     */
+    val idle: Boolean get() = hasSession && backgrounded && !suspended
+}
+
+/**
+ * Sends core's current idle state, serialized with every other send. The state is re-read under
+ * the caller's lifecycle lock while this sender's own lock is held, so a send delayed behind a
+ * foreground transition sends the foreground's value, never a stale background one.
+ */
+class IdleSender(private val idle: () -> Boolean) {
+    private val lock = Any()
+
+    fun sync(send: (Boolean) -> Unit) {
+        synchronized(lock) { send(idle()) }
+    }
 }
 
 /**

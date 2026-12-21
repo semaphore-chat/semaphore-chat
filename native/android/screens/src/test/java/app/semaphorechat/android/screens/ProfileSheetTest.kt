@@ -127,6 +127,16 @@ class ProfileSheetTest {
     }
 
     @Test
+    fun anIdleMemberShowsTheAwayDotAndIdleText() {
+        val member = MemberItem("u-ann", "Ann Lee", online = true, idle = true, joinedAtMs = joined)
+        val model = profileModel(ProfileState.Ready(ann.copy(status = null)), member, null, MessagePhase.Idle, format)
+        sheet(model)
+        rule.onNodeWithText(ProfileText.IDLE).assertExists()
+        // The kit's dot keeps its own "away" word; the screen's text says "Idle".
+        rule.onNodeWithContentDescription("Ann Lee").assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "away"))
+    }
+
+    @Test
     fun yourOwnProfileOffersEditInsteadOfMessage() {
         var edits = 0
         sheet(ProfileModel(ProfileState.Ready(ann.copy(isMe = true))), ProfileSheetActions(onEdit = { edits++ }))

@@ -1063,6 +1063,7 @@ class CoreStore(
                             rolePosition = member.displayRole?.position,
                             roles = member.roles.map { it.name },
                             online = member.online,
+                            idle = member.idle,
                             status = member.status,
                             inRoom = rooms.firstOrNull { room -> room.voiceUsers.any { it.id == user.id } }?.name,
                             joinedAtMs = member.joinedAtMs,
