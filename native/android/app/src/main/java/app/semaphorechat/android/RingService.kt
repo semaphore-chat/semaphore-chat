@@ -41,7 +41,10 @@ class RingService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
-            stop()
+            // A newer ring may have started after this stop was sent: its startForegroundService
+            // must still be answered by us, not stopped under it.
+            if (rings.isNotEmpty()) return START_NOT_STICKY
+            stop(startId)
             return START_NOT_STICKY
         }
         AndroidNotifier.createChannels(this)
@@ -74,15 +77,16 @@ class RingService : Service() {
         return START_NOT_STICKY
     }
 
-    private fun stop() {
+    private fun stop(startId: Int) {
         handler.removeCallbacks(timeout)
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        stopSelfResult(startId)
     }
 
     override fun onDestroy() {
         handler.removeCallbacks(timeout)
-        rings.clear()
+        // Rings are owned by their callers (start/stop), not this service instance: a later ring's
+        // entry must survive an earlier stop's destroy.
         AppLog.i(TAG, "ring service stopped")
         super.onDestroy()
     }

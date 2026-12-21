@@ -150,6 +150,9 @@ class TelecomCallController(
 
         /** What a hold took away, until the resume; gone with the call. */
         var beforeHold: MuteState? = null
+
+        /** Held before the answer has joined: there is no call to mute yet, so it joins muted. */
+        var holdWhileAnswering: Boolean = false
     }
 
     private val calls = LinkedHashMap<String, Slot>()
@@ -183,6 +186,9 @@ class TelecomCallController(
     private val endedRings = mutableMapOf<String, Ring>()
 
     private var currentRing: Ring? = null
+
+    /** The last app state pushed in: applied again when a system answer ends. */
+    private var lastInputs: TelecomInputs? = null
 
     /** The current app state, as the [TelecomInputs] description says. */
     fun update(inputs: TelecomInputs) {
@@ -228,8 +234,12 @@ class TelecomCallController(
                 return@enqueue
             }
             slot.bySystem = false
+            // The room may have gone while the answer was still on its way: apply the inputs now
+            // that the room-gone check is no longer skipped for a system answer.
+            lastInputs?.let { apply(it) }
+            if (!current(slot)) return@enqueue
             slot.entered = true
-            if (slot.phase == Phase.ANSWERING) active(slot)
+            if (slot.phase == Phase.ANSWERING) joined(slot)
         }
     }
 
@@ -247,7 +257,8 @@ class TelecomCallController(
         }
     }
 
-    private fun apply(inputs: TelecomInputs) {
+    private suspend fun apply(inputs: TelecomInputs) {
+        lastInputs = inputs
         val ring = inputs.ring
         currentRing = ring
         endedRings.values.removeAll { !it.sameRing(ring) }
@@ -289,7 +300,7 @@ class TelecomCallController(
         }
 
         val slot = roomDm?.let(calls::get) ?: return
-        if (slot.phase == Phase.ANSWERING && !slot.bySystem && inputs.connected) active(slot)
+        if (slot.phase == Phase.ANSWERING && !slot.bySystem && inputs.connected) joined(slot)
         if (slot.phase == Phase.DIALING && inputs.othersInRoom > 0) {
             slot.phase = Phase.ACTIVE
             // Refused: the next input asks again.
@@ -301,6 +312,21 @@ class TelecomCallController(
         slot.phase = Phase.ACTIVE
         core.release(slot.dmGroupId)
     }
+
+    /** The answer joined: the call goes active, or held if the system held it meanwhile. */
+    private suspend fun joined(slot: Slot) {
+        if (!slot.holdWhileAnswering) return active(slot)
+        slot.holdWhileAnswering = false
+        slot.phase = Phase.HELD
+        core.hold()
+        // It joined muted only because of the hold.
+        slot.beforeHold = MuteState(muted = false, deafened = false)
+        core.release(slot.dmGroupId)
+    }
+
+    /** [ring]'s answer joins muted: the system held the call already. Asked on [dispatcher]. */
+    fun joinsHeld(ring: Ring): Boolean =
+        calls[ring.dmGroupId]?.let { ring.sameRing(it.ring) && it.holdWhileAnswering } == true
 
     private fun addIncoming(ring: Ring, inputs: TelecomInputs) {
         val slot = Slot(ring.dmGroupId, Direction.INCOMING, ring, Phase.RINGING)
@@ -485,13 +511,17 @@ class TelecomCallController(
         when (slot.phase) {
             // Some surfaces answer a ringing call by making it active.
             Phase.RINGING -> return onSystemAnswer(slot, video = false)
-            Phase.ANSWERING -> Unit
+            Phase.ANSWERING -> slot.holdWhileAnswering = false
             else -> unhold(slot)
         }
         return true
     }
 
     private suspend fun onSystemSetInactive(slot: Slot): Boolean {
+        if (slot.phase == Phase.ANSWERING) {
+            slot.holdWhileAnswering = true
+            return true
+        }
         slot.phase = Phase.HELD
         // A second hold keeps what the first one took away.
         if (slot.beforeHold == null) slot.beforeHold = core.hold()

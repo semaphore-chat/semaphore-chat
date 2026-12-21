@@ -45,7 +45,13 @@ class SessionAnswerActions(
     override fun closeScreen(ring: Ring) = IncomingCallNotification.withdrawAnswering(context, ring.dmGroupId)
 
     override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin =
-        voice.joinAnsweredDm(ring.dmGroupId, ring.name, video, micAllowed = micGranted())
+        voice.joinAnsweredDm(
+            ring.dmGroupId,
+            ring.name,
+            video,
+            micAllowed = micGranted(),
+            held = controller?.joinsHeld(ring) == true,
+        )
 
     override fun leave(dmGroupId: String) = voice.leaveDm(dmGroupId)
 

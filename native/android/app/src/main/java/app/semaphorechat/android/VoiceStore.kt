@@ -937,8 +937,15 @@ class VoiceStore(
      * on screen and the microphone is granted, so nothing is asked, whatever Bluetooth's permission
      * says, and no join is left waiting for a dialog. After a join already on its way, not instead
      * of it. Unlike a press, it joins only once the call service has started (with the microphone).
+     * [held]: the system put the call on hold already, so it starts muted.
      */
-    suspend fun joinAnsweredDm(dmGroupId: String, name: String, video: Boolean, micAllowed: Boolean): AnsweredJoin = work.async {
+    suspend fun joinAnsweredDm(
+        dmGroupId: String,
+        name: String,
+        video: Boolean,
+        micAllowed: Boolean,
+        held: Boolean = false,
+    ): AnsweredJoin = work.async {
         val room = DmCallRef(dmGroupId)
         val mine = JoinAttempt(room)
         waiting = mine
@@ -952,7 +959,7 @@ class VoiceStore(
         prejoinState.value = null
         prejoinRoom = null
         dmJoin = DmJoin(room, name, video)
-        join(muted = !micAllowed, micAllowed = micAllowed, answered = mine)
+        join(muted = !micAllowed || held, micAllowed = micAllowed, answered = mine)
     }.await()
 
     /**
