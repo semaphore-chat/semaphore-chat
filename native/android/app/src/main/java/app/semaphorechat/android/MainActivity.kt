@@ -40,6 +40,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
 import app.semaphorechat.android.kit.chat.RemotePictures
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -71,6 +73,7 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.AudioOutputSheet
 import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.kit.voice.IncomingCallBanner
@@ -475,21 +478,21 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         if (voice.pressJoin(muted, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) askPermissions()
     }
     // A DM's call (its header, a ring's Join, a notification's Answer): no sheet, the mic asked on the press.
-    val joinDm: (String, String, Boolean) -> Unit = { id, name, video ->
-        if (voice.pressDmJoin(id, name, video, context.voicePermissionState()) == VoiceJoinDecision.RequestPermissions) {
+    val joinDm: (String, String, Boolean, Boolean) -> Unit = { id, name, video, held ->
+        if (voice.pressDmJoin(id, name, video, context.voicePermissionState(), held) == VoiceJoinDecision.RequestPermissions) {
             askPermissions()
         }
     }
     // A ring's Join is an answer, which goes through Telecom's controller when it holds the call;
     // the controller then asks for the join below (`answer`).
     val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
-        if (model.telecom != null && ring?.dmGroupId == id) model.answerRing(id, name, video) else joinDm(id, name, video)
+        if (model.telecom != null && ring?.dmGroupId == id) model.answerRing(id, name, video) else joinDm(id, name, video, false)
     }
     LaunchedEffect(answer) {
         val request = answer ?: return@LaunchedEffect
         AppLog.i("SemaphoreRing", "answering")
         model.answerHandled()
-        joinDm(request.dmGroupId, request.name, request.video)
+        joinDm(request.dmGroupId, request.name, request.video, request.held)
     }
     // The mic button of a listen-only call asks for the microphone; otherwise it mutes.
     val onMute: () -> Unit = {
@@ -783,10 +786,13 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // The overlays, after the content so they draw above it: the outputs of the call on screen,
     // then the pre-join sheet.
     if (audioOpen && call != null) {
+        val outputs = rememberCallOutputs(call, voice.outputChanges) {
+            CallOutputs(voice.audioOutputs(), voice.selectedOutputId())
+        }
         AudioOutputSheet(
             open = true,
-            options = remember(call) { voice.audioOutputs() },
-            selectedId = voice.selectedOutputId(),
+            options = outputs.options,
+            selectedId = outputs.selectedId,
             onSelect = voice::selectOutput,
             onClose = { audioOpen = false },
         )
@@ -1066,3 +1072,20 @@ internal fun rememberChatFormat(context: Context): ChatFormat = remember(context
 /** The in-app ring's banner shows over every screen but its own DM's (which has the prompt) and a call's. */
 fun incomingBannerVisible(route: Route, dmGroupId: String): Boolean =
     route != Route.Dm(dmGroupId) && route !is Route.DmCall && route !is Route.Voice
+
+/** The output sheet's rows and tick. */
+internal data class CallOutputs(val options: List<AudioOutputOption>, val selectedId: String?)
+
+/**
+ * The call's outputs as state: read again whenever [changes] fires while [call]'s sheet is open,
+ * so a headset plugged in or disconnected shows up in a sheet already on screen.
+ */
+@Composable
+internal fun rememberCallOutputs(call: Any?, changes: Flow<Unit>, read: () -> CallOutputs): CallOutputs {
+    var outputs by remember(call) { mutableStateOf(read()) }
+    LaunchedEffect(call, changes) {
+        // Read once more when listening starts: a change since the first read was not heard.
+        changes.onStart { emit(Unit) }.collect { outputs = read() }
+    }
+    return outputs
+}

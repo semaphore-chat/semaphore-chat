@@ -43,6 +43,12 @@ interface TelecomCallbacks {
     /** Telecom ended the call itself (headset hang-up, car, dialer). */
     suspend fun onDisconnect(cause: EndCause)
 
+    /**
+     * The call is gone from Telecom after it was accepted, without Telecom calling [onDisconnect]
+     * (its addCall returned or threw): our handle no longer exists, the app's call goes on.
+     */
+    suspend fun onGone()
+
     /** Resume from hold. */
     suspend fun onSetActive(): Boolean
 

@@ -779,6 +779,9 @@ export class VoicePresenceService {
       // A new call: any decline left over from a previous one is void, and
       // it gets its own id (push decline tokens are bound to it)
       const callId = randomUUID();
+      // One start for both copies of the ring: the socket event and the push
+      // built from the domain event, so a device can recognise its other copy.
+      const startedAt = Date.now();
       await this.redis
         .multi()
         .del(this.dmDeclinesKey(dmGroupId))
@@ -803,12 +806,13 @@ export class VoicePresenceService {
             displayName: user.displayName,
             avatarUrl: user.avatarUrl,
           },
+          startedAt,
         },
       );
       this.eventEmitter.emit(DM_CALL_STARTED, {
         dmGroupId,
         callId,
-        startedAt: Date.now(),
+        startedAt,
         starter: {
           id: user.id,
           username: user.username,

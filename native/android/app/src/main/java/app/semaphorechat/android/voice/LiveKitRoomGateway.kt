@@ -64,8 +64,6 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.receiveAsFlow
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import livekit.org.webrtc.RTCStatsReport
@@ -125,6 +123,15 @@ class LiveKitRoomGateway(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
+    /** Follows the audio owner while a room may be up: Telecom's mode or LiveKit's switch handler. */
+    private val audioFollower = AudioOwnerFollower(
+        handler = audioHandler,
+        owner = ownership.owner,
+        scope = scope,
+        connecting = { connecting },
+        roomLive = { room.state != Room.State.DISCONNECTED },
+    )
+
     /** The connectivity callback [watchMetered] registered, to unregister on [release]. */
     @Volatile private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -183,14 +190,6 @@ class LiveKitRoomGateway(
         scope.launch {
             room.events.collect { onEvent(it) }
         }
-        scope.launch {
-            ownership.owner.collectLatest { owner ->
-                // Hanging up ends Telecom's call a moment before the room: wait for the room to
-                // close, or the last words would jump to the speaker.
-                if (owner == null) delay(AUDIO_FALLBACK_MS)
-                followAudioOwner(owner != null)
-            }
-        }
         watchMetered()
     }
 
@@ -198,37 +197,21 @@ class LiveKitRoomGateway(
         mic.newCall()
         val live = liveRoom()
         connecting = true
-        // The mode must be right before Room.connect: its CONNECTING state calls start().
-        if (ownership.owner.value != null) {
-            audioHandler.setMode(SwitchableAudioHandler.Mode.TELECOM)
-            audioHandler.stop()
-        } else {
-            audioHandler.setMode(SwitchableAudioHandler.Mode.SWITCH)
-        }
+        audioFollower.beforeConnect()
         // Streams are opt-in: nothing downloads until the engine subscribes it (see
         // [subscriptions]), so a camera or a share nobody watches costs nothing.
+        var connected = false
         try {
             live.connect(url, token, ConnectOptions(autoSubscribe = false))
+            connected = true
         } finally {
             // From here the room's state says whether there is a call.
             connecting = false
+            if (!connected) audioFollower.connectFailed()
         }
         // The permission event may have arrived during the connect handshake; read it again.
         val granted = live.localParticipant.permissions
         permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
-    }
-
-    /** Follows a change of audio owner while a room may be up: stop the switch handler or start it. */
-    @Synchronized
-    private fun followAudioOwner(telecom: Boolean) {
-        val wasTelecom = audioHandler.mode == SwitchableAudioHandler.Mode.TELECOM
-        audioHandler.setMode(if (telecom) SwitchableAudioHandler.Mode.TELECOM else SwitchableAudioHandler.Mode.SWITCH)
-        when {
-            // Telecom takes the call over after the connect began: stop LiveKit's handler.
-            telecom -> audioHandler.stop()
-            // Telecom gave the call back while the room goes on: start LiveKit's handler now.
-            wasTelecom && (connecting || room.state != Room.State.DISCONNECTED) -> audioHandler.start()
-        }
     }
 
     override fun disconnect() {
@@ -729,9 +712,6 @@ internal fun liveKitAudioOptions(
     audioProcessorOptions = AudioProcessorOptions(capturePostProcessor = mic, renderPreProcessor = render),
     disableAudioPrewarming = true,
 )
-
-/** How long a room may outlive its Telecom call before LiveKit's handler takes the sound over. */
-private const val AUDIO_FALLBACK_MS = 700L
 
 /** LiveKit's own defaults for the handler it would have built, copied onto ours. */
 private fun AudioSwitchHandler.configureFor(type: AudioType) {
