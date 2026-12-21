@@ -64,6 +64,26 @@ def read_ids(path):
     return [line.strip() for line in read_lines(path) if line.strip()]
 
 
+def read_story_sizes(path):
+    """Map each listed story id to its declared sizes, or None when it lists every size.
+
+    A line `<story>\t<size>,<size>` declares the sizes that story renders at; a line without a
+    tab (the desktop listing) declares every size.
+    """
+    stories = {}
+    for line in read_lines(path):
+        if "\t" in line:
+            story, sizes = line.split("\t", 1)
+            story = story.strip()
+            if story:
+                stories[story] = {name.strip() for name in sizes.split(",") if name.strip()}
+        else:
+            story = line.strip()
+            if story:
+                stories[story] = None
+    return stories
+
+
 def write(path, text):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
@@ -86,29 +106,34 @@ def size_label(spec):
 
 
 def cmd_jobs(args):
-    base = set(read_ids(args.base_stories))
-    head = set(read_ids(args.head_stories))
+    base = read_story_sizes(args.base_stories)
+    head = read_story_sizes(args.head_stories)
+    stories = sorted(set(base) | set(head))
     lines = []
     not_rendered = 0
     for size in size_names(args.sizes):
-        for story in sorted(base | head):
-            sides = []
-            for known, directory in (
-                (base, args.base_dir),
-                (head, args.head_dir),
-                (head, args.head2_dir),
-            ):
-                path = os.path.join(directory, size, f"{story}.png") if story in known else "absent"
-                sides.append(path if path != "absent" and os.path.isfile(path) else "absent")
-            # A story that renders at only some sizes has no shot at the others on either side:
-            # that size is not rendered, not removed or new.
-            if sides[0] == "absent" and sides[1] == "absent":
+        for story in stories:
+            base_declares = story in base and (base[story] is None or size in base[story])
+            head_declares = story in head and (head[story] is None or size in head[story])
+            # Only a size that neither side declares is not rendered. A side that declares the
+            # size gets its shot path even when the PNG is missing, so the comparison reports a
+            # failed render instead of treating it as absent.
+            if not base_declares and not head_declares:
                 not_rendered += 1
                 continue
+            sides = []
+            for declares, directory in (
+                (base_declares, args.base_dir),
+                (head_declares, args.head_dir),
+                (head_declares, args.head2_dir),
+            ):
+                sides.append(
+                    os.path.join(directory, size, f"{story}.png") if declares else "absent"
+                )
             lines.append("\t".join([story, size] + sides))
     write(args.out, "\n".join(lines) + ("\n" if lines else ""))
     print(
-        f"{len(lines)} job(s), {len(base | head)} stories at {len(size_names(args.sizes))} size(s)"
+        f"{len(lines)} job(s), {len(stories)} stories at {len(size_names(args.sizes))} size(s)"
         + (f", {not_rendered} size(s) not rendered" if not_rendered else "")
     )
 

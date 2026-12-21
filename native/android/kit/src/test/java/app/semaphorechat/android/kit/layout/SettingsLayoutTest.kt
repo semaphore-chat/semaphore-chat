@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -29,8 +30,10 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.KitRoot
@@ -333,5 +336,107 @@ class SettingsLayoutTest {
         assertEquals(288f, (nav.right - nav.left).value, 1f)
         assertTrue("content is beside the nav island", content.left.value >= nav.right.value - 1f)
         assertTrue("call slot is under the nav island", call.top.value >= nav.bottom.value - 1f)
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w360dp-h800dp-xhdpi")
+    fun focusInAHiddenPanesLazyFieldGoesToTheShownPane() {
+        var range by mutableStateOf(WidthRange.Compact)
+        var phonePane by mutableStateOf(PhonePane.Centre)
+        lateinit var hiddenField: FocusRequester
+        lateinit var shownField: FocusRequester
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    ProvideWidthRange(range) {
+                        SettingsLayout(
+                            nav = {
+                                LazyColumn(Modifier.fillMaxSize()) {
+                                    item {
+                                        val requester = remember { FocusRequester() }
+                                        hiddenField = requester
+                                        BasicTextField(
+                                            value = "",
+                                            onValueChange = {},
+                                            modifier = Modifier.testTag("nav-field").focusRequester(requester),
+                                        )
+                                    }
+                                }
+                            },
+                            navLabel = "Settings sections",
+                            content = {
+                                val requester = remember { FocusRequester() }
+                                shownField = requester
+                                BasicTextField(
+                                    value = "",
+                                    onValueChange = {},
+                                    modifier = Modifier.testTag("content-field").focusRequester(requester),
+                                )
+                            },
+                            contentLabel = "Roles",
+                            phonePane = phonePane,
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        compose.runOnIdle { shownField.requestFocus() }
+        compose.waitForIdle()
+        compose.onNodeWithTag("content-field").assertIsFocused()
+
+        compose.runOnIdle { range = WidthRange.Phone }
+        compose.waitForIdle()
+        compose.onNodeWithTag("content-field").assertIsFocused()
+
+        compose.runOnIdle { hiddenField.requestFocus() }
+        compose.waitForIdle()
+
+        pane("Roles").assertIsFocused()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w1280dp-h130dp-xhdpi")
+    fun aShortWindowKeepsEveryShownSlotInsideEveryRange() {
+        var range by mutableStateOf(WidthRange.Phone)
+        val oversized: @Composable () -> Unit = {
+            Box(Modifier.fillMaxWidth().height(400.dp).testTag("call"))
+        }
+        compose.setContent {
+            SemaphoreTheme(palette) {
+                KitRoot {
+                    ProvideWidthRange(range) {
+                        SettingsLayout(
+                            nav = { Text("Nav pane") },
+                            navLabel = "Settings sections",
+                            content = { Text("Content pane") },
+                            contentLabel = "Roles",
+                            callSlot = oversized,
+                            phonePane = PhonePane.Centre,
+                        )
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        assertShortWindowSlotsFit("Phone")
+
+        compose.runOnIdle { range = WidthRange.Compact }
+        compose.waitForIdle()
+        assertShortWindowSlotsFit("Compact")
+
+        compose.runOnIdle { range = WidthRange.Wide }
+        compose.waitForIdle()
+        assertShortWindowSlotsFit("Wide")
+    }
+
+    private fun assertShortWindowSlotsFit(range: String) {
+        val rootBottom = compose.onRoot().getUnclippedBoundsInRoot().bottom.value
+        val slots = mutableListOf("call" to bounds("call").bottom.value)
+        slots += "content" to pane("Roles").getUnclippedBoundsInRoot().bottom.value
+        if (range != "Phone") slots += "nav" to pane("Settings sections").getUnclippedBoundsInRoot().bottom.value
+        for ((name, bottom) in slots) {
+            assertTrue("$range: $name bottom $bottom is past the window ($rootBottom)", bottom <= rootBottom + 1f)
+        }
     }
 }

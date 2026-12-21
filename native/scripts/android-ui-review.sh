@@ -18,8 +18,8 @@
 # including phone-landscape 800x360, foldable 673x841, tablet 800x1280 and tablet-landscape
 # 1280x800). One story id here is `<story>-<theme>`, e.g. `kit-button-dark-violet`. The
 # comparison is exact: Robolectric renders the same pixels every time, so there is no fuzz and
-# no second render of the head. A size a story does not render on either side is "not rendered",
-# never removed or new.
+# no second render of the head. A size a story does not render at on either side is "not
+# rendered", never removed or new.
 #
 # Output (gitignored, under native/android/.ui-review/):
 #   shots/{base,head}/<size>/<story>-<theme>.png   the renders
@@ -164,9 +164,12 @@ render() { # <checkout-root> <shots-dir>
   fi
 }
 
-# The story ids a render produced: `<story>-<theme>`, the same at every size.
-ids() { # <shots-dir>
-  find "$1" -name '*.png' -printf '%f\n' | sed 's/\.png$//' | sort -u
+# What a render produced, one line per story: `<story>-<theme>\t<size>,<size>`. Taken from the
+# PNGs: a story that fails to render fails its test, and Gradle stops this script before here.
+listing() { # <shots-dir>
+  find "$1" -mindepth 2 -name '*.png' -printf '%P\n' | sort | awk -F/ '
+    { id = $NF; sub(/\.png$/, "", id); sizes[id] = (id in sizes ? sizes[id] "," : "") $1 }
+    END { for (id in sizes) print id "\t" sizes[id] }' | sort
 }
 
 rm -rf "$WORK" "$OUT"
@@ -192,7 +195,7 @@ if (( HAS_BASE )); then
   git -C "$REPO_ROOT" worktree add --detach --quiet "$BASE_DIR" "$MERGE_BASE"
   BASE_WORKTREE=1
   render "$BASE_DIR" "$SHOTS/base"
-  ids "$SHOTS/base" >"$WORK/base-stories.txt"
+  listing "$SHOTS/base" >"$WORK/base-stories.txt"
 else
   rm -rf "$SHOTS/base"
   mkdir -p "$SHOTS/base"
@@ -200,7 +203,7 @@ fi
 
 log "rendering the working tree"
 render "$REPO_ROOT" "$SHOTS/head"
-ids "$SHOTS/head" >"$WORK/head-stories.txt"
+listing "$SHOTS/head" >"$WORK/head-stories.txt"
 [[ -s "$WORK/head-stories.txt" ]] || die "the working tree rendered no stories"
 log "$(wc -l <"$WORK/head-stories.txt") stories at $(tr ',' '\n' <<<"$SIZES" | wc -l) sizes"
 

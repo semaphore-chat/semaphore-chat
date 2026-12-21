@@ -49,8 +49,14 @@ val LocalDetailBeside = staticCompositionLocalOf { false }
  *   beside the centre island, gutters `layout.gutter`.
  * - Phone: the shown pane fills the frame, then the call slot, then the dock as the bottom bar.
  *   The hidden pane stays composed but is not measured or placed, so its remembered state
- *   (scroll, fields) survives and nothing in it can be reached or focused. When the pane holding
- *   focus is hidden, focus moves to the pane now shown.
+ *   (scroll, fields) survives and nothing in it can be reached or focused.
+ *
+ * Focus follows a hidden pane like the web's `useFollowFocus`: when the pane holding focus is
+ * hidden, or content in a hidden pane asks for focus (a field in a lazily composed row, say),
+ * focus goes to the shown pane, unless something in it took focus itself. It goes to the pane and
+ * not to a field in it: a field would open the keyboard on every switch. A pane container is not a
+ * tab stop: it can take focus only while this layout moves focus to it (or while it holds it), so
+ * a hardware keyboard's Next goes to real content.
  *
  * The left island is a navigation landmark named [leftLabel], the centre the main named
  * [centreLabel]. Each content is placed inside an [Island]: the left padded (`md`), the centre
@@ -97,18 +103,20 @@ fun ThreeIslands(
         val totalWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
         val totalHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else constraints.minHeight
         if (phone) {
-            val call = callSlot?.let {
-                callMeasurable.measure(
-                    Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = 0, maxHeight = totalHeight),
-                )
-            }
             val dockBar = dock?.let {
+                val height = minOf(dockHeight, totalHeight)
                 dockMeasurable.measure(
-                    Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = dockHeight, maxHeight = dockHeight),
+                    Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = height, maxHeight = height),
                 )
             }
-            val gaps = gutter * ((if (call != null) 1 else 0) + (if (dockBar != null) 1 else 0))
-            val paneHeight = (totalHeight - (call?.height ?: 0) - (dockBar?.height ?: 0) - gaps).coerceAtLeast(0)
+            val gaps = gutter * ((if (callSlot != null) 1 else 0) + (if (dockBar != null) 1 else 0))
+            val call = callSlot?.let {
+                val maxHeight = (totalHeight - (dockBar?.height ?: 0) - gaps).coerceAtLeast(0)
+                callMeasurable.measure(
+                    Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = 0, maxHeight = maxHeight),
+                )
+            }
+            val paneHeight = (totalHeight - (dockBar?.height ?: 0) - (call?.height ?: 0) - gaps).coerceAtLeast(0)
             val shown = if (phonePane == PhonePane.Left) leftMeasurable else centreMeasurable
             val pane = shown.measure(
                 Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = paneHeight, maxHeight = paneHeight),
@@ -127,17 +135,19 @@ fun ThreeIslands(
                 }
             }
         } else {
-            val call = callSlot?.let {
-                callMeasurable.measure(
-                    Constraints(minWidth = leftWidth, maxWidth = leftWidth, minHeight = 0, maxHeight = totalHeight),
-                )
-            }
             val dockBar = dock?.let {
+                val height = minOf(dockHeight, totalHeight)
                 dockMeasurable.measure(
-                    Constraints(minWidth = leftWidth, maxWidth = leftWidth, minHeight = dockHeight, maxHeight = dockHeight),
+                    Constraints(minWidth = leftWidth, maxWidth = leftWidth, minHeight = height, maxHeight = height),
                 )
             }
-            val gaps = gutter * ((if (dockBar != null) 1 else 0) + (if (call != null) 1 else 0))
+            val gaps = gutter * ((if (dockBar != null) 1 else 0) + (if (callSlot != null) 1 else 0))
+            val call = callSlot?.let {
+                val maxHeight = (totalHeight - (dockBar?.height ?: 0) - gaps).coerceAtLeast(0)
+                callMeasurable.measure(
+                    Constraints(minWidth = leftWidth, maxWidth = leftWidth, minHeight = 0, maxHeight = maxHeight),
+                )
+            }
             val leftHeight = (totalHeight - (dockBar?.height ?: 0) - (call?.height ?: 0) - gaps).coerceAtLeast(0)
             val leftPane = leftMeasurable.measure(
                 Constraints(minWidth = leftWidth, maxWidth = leftWidth, minHeight = leftHeight, maxHeight = leftHeight),
@@ -174,7 +184,9 @@ internal fun Slot(content: (@Composable () -> Unit)?) {
 @Stable
 internal class PaneFocus(count: Int) {
     val requesters = List(count) { FocusRequester() }
-    val hasFocus = BooleanArray(count)
+    val hasFocus = List(count) { mutableStateOf(false) }
+    /** True while this layout is moving focus to the pane, until the pane loses focus. */
+    val moving = List(count) { mutableStateOf(false) }
     var moveTo by mutableStateOf<Int?>(null)
     var onFocus: (Int, Boolean) -> Unit = { _, _ -> }
 }
@@ -182,22 +194,29 @@ internal class PaneFocus(count: Int) {
 @Composable
 internal fun rememberPaneFocus(shown: List<Boolean>, target: Int): PaneFocus {
     val state = remember { PaneFocus(shown.size) }
-    val holder = shown.indices.firstOrNull { state.hasFocus[it] }
+    val holder = shown.indices.firstOrNull { state.hasFocus[it].value }
     val shownKey = shown.joinToString(separator = "") { if (it) "1" else "0" }
+    fun requestPane(to: Int) {
+        if (to !in shown.indices || !shown[to] || state.hasFocus[to].value) return
+        state.moving[to].value = true
+        val focused = runCatching { state.requesters[to].requestFocus() }.getOrDefault(false)
+        if (!focused) state.moving[to].value = false
+    }
     LaunchedEffect(shownKey, target) {
         if (holder != null && !shown[holder]) {
             withFrameNanos { }
-            runCatching { state.requesters[target].requestFocus() }
+            requestPane(target)
         }
     }
     LaunchedEffect(state.moveTo) {
         val to = state.moveTo ?: return@LaunchedEffect
         withFrameNanos { }
-        runCatching { state.requesters[to].requestFocus() }
+        requestPane(to)
         state.moveTo = null
     }
     state.onFocus = { index, focused ->
-        state.hasFocus[index] = focused
+        state.hasFocus[index].value = focused
+        if (!focused) state.moving[index].value = false
         if (focused && !shown[index]) state.moveTo = target
     }
     return state
@@ -226,7 +245,9 @@ internal fun PaneHost(
         modifier = Modifier
             .then(semantics)
             .focusRequester(focus.requesters[index])
-            .focusProperties { canFocus = shown }
+            .focusProperties {
+                canFocus = shown && (focus.moving[index].value || focus.hasFocus[index].value)
+            }
             .onFocusChanged { focus.onFocus(index, it.hasFocus) }
             .focusable(enabled = shown, interactionSource = interaction),
         content = { Box(Modifier.fillMaxSize()) { content() } },

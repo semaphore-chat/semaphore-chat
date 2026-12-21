@@ -24,7 +24,10 @@ import app.semaphorechat.android.kit.SurfacePadding
  * - Phone: one pane ([phonePane]: [PhonePane.Left] for the nav, [PhonePane.Centre] for the
  *   content), then the call slot. The hidden pane stays composed but is not measured or placed,
  *   so a half-edited form survives; it is invisible to screen readers and cannot take focus.
- *   Focus moves to the pane now shown when the pane holding it is hidden.
+ *
+ * Focus follows a hidden pane as in [ThreeIslands]: it goes to the shown pane, unless something in
+ * it took focus itself. A hidden pane never keeps focus, even when something inside it asks for
+ * it. A pane container is not a tab stop.
  *
  * Render inside a `KitRoot`.
  */
@@ -65,12 +68,13 @@ fun SettingsLayout(
         val totalWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
         val totalHeight = if (constraints.hasBoundedHeight) constraints.maxHeight else constraints.minHeight
         if (phone) {
+            val gap = if (callSlot != null) gutter else 0
             val call = callSlot?.let {
+                val maxHeight = (totalHeight - gap).coerceAtLeast(0)
                 callMeasurable.measure(
-                    Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = 0, maxHeight = totalHeight),
+                    Constraints(minWidth = totalWidth, maxWidth = totalWidth, minHeight = 0, maxHeight = maxHeight),
                 )
             }
-            val gap = if (call != null) gutter else 0
             val paneHeight = (totalHeight - (call?.height ?: 0) - gap).coerceAtLeast(0)
             val shown = if (phonePane == PhonePane.Left) navMeasurable else contentMeasurable
             val pane = shown.measure(
@@ -81,12 +85,13 @@ fun SettingsLayout(
                 if (call != null) call.placeRelative(0, paneHeight + gutter)
             }
         } else {
+            val gap = if (callSlot != null) gutter else 0
             val call = callSlot?.let {
+                val maxHeight = (totalHeight - gap).coerceAtLeast(0)
                 callMeasurable.measure(
-                    Constraints(minWidth = navWidth, maxWidth = navWidth, minHeight = 0, maxHeight = totalHeight),
+                    Constraints(minWidth = navWidth, maxWidth = navWidth, minHeight = 0, maxHeight = maxHeight),
                 )
             }
-            val gap = if (call != null) gutter else 0
             val navHeight = (totalHeight - (call?.height ?: 0) - gap).coerceAtLeast(0)
             val navPane = navMeasurable.measure(
                 Constraints(minWidth = navWidth, maxWidth = navWidth, minHeight = navHeight, maxHeight = navHeight),
