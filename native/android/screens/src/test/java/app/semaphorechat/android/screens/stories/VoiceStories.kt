@@ -60,7 +60,7 @@ private val none: () -> Unit = {}
 
 @Composable
 private fun Call(model: VoiceCallModel, focused: String? = null, soundboard: (() -> Unit)? = null) =
-    VoiceCallScreen(model, none, none, none, none, none, focusedShare = focused, onSoundboard = soundboard)
+    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, onSoundboard = soundboard)
 
 private val SOUNDS = listOf(
     CallSound("s1", "Airhorn", "\uD83D\uDCEF"),
@@ -309,13 +309,28 @@ val VOICE_STORIES: List<Story> = listOf(
             onDeafen = none,
             onLeave = none,
             onStopWatching = none,
+            onResume = none,
+        )
+    },
+    // A DM call the phone put on hold, its share fullscreen: "On hold" under the name, Resume where Mute is.
+    Story("screen-dm-call-fullscreen-on-hold") {
+        val people = sharing(CLEAN(2), 1)
+        FullscreenShare(
+            call(people = people, name = "Priya Raman").copy(muted = true, deafened = true, onHold = true),
+            people[1],
+            onExit = none,
+            onMute = none,
+            onDeafen = none,
+            onLeave = none,
+            onResume = none,
+            onStopWatching = none,
         )
     },
     // At tablet sizes the share covers the whole window, dock and list included, as on a phone.
     Story("screen-voice-share-fullscreen-wide", ALL_STORY_SIZES) {
         val people = sharing(CLEAN(3), 1)
         WideLounge(phonePane = PhonePane.Centre) {
-            VoiceCallScreen(call(people = people), none, none, none, none, none, focusedShare = people[1].id, fullscreenOpen = true)
+            VoiceCallScreen(call(people = people), none, none, none, none, none, onResume = none, focusedShare = people[1].id, fullscreenOpen = true)
         }
     },
     Story("screen-voice-share-fullscreen-no-controls") {
@@ -328,6 +343,7 @@ val VOICE_STORIES: List<Story> = listOf(
             onDeafen = none,
             onLeave = none,
             controlsVisible = false,
+            onResume = none,
         )
     },
     // Watch / Stop watching (#1125): streams are opt-in, so someone else's camera or share shows
@@ -453,11 +469,11 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     // Call details (#1185): the overflow, the sheet in its states, and the failed-join alert.
     Story("screen-voice-overflow") {
-        VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onMore = none)
+        VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onResume = none, onMore = none)
     },
     Story("screen-voice-call-menu") {
         Box(Modifier.fillMaxSize()) {
-            VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onMore = none)
+            VoiceCallScreen(call(people = CLEAN(4)), none, none, none, none, none, onResume = none, onMore = none)
             CallMenuSheet(open = true, onCallDetails = none, onClose = none)
         }
     },

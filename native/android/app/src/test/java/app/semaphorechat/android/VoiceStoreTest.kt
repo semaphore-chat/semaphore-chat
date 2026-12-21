@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.ParticipantSheetState
+import app.semaphorechat.android.screens.RESUME_REFUSED_TEXT
 import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.JoinMode
 import app.semaphorechat.android.screens.Route
@@ -42,6 +43,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -363,6 +365,12 @@ class VoiceStoreTest {
         override suspend fun decline(dm: String, token: String?) = Unit
         override suspend fun leave(dm: String) = Unit
         override suspend fun setMuted(muted: Boolean) = core.setMuted(muted)
+        /** The store the notice goes to, as the app's TelecomCoreActions does. */
+        var voice: VoiceStore? = null
+
+        override fun resumeNotice(dm: String, shown: Boolean) {
+            voice?.resumeNotice(dm, shown)
+        }
         override suspend fun systemAnswered(ring: Ring, video: Boolean) = Unit
         override fun keepAlive(ring: Ring, refused: () -> Unit) = Unit
         override fun release(dm: String) = Unit
@@ -400,7 +408,7 @@ class VoiceStoreTest {
         runCurrent()
         core.view = core.view.copy(muted = mutedBefore, deafened = deafenedBefore)
         val telecom = FakeTelecomPlatform()
-        val actions = FakeCoreActions(core)
+        val actions = FakeCoreActions(core).also { it.voice = voice }
         val controller = TelecomCallController(
             platform = telecom,
             core = actions,
@@ -2053,6 +2061,47 @@ class VoiceStoreTest {
             "dm-priya" to VoiceJoinOptions(muted = false, deafened = true),
             held.core.dmJoins.last(),
         )
+    }
+
+    @Test
+    fun aRefusedOrTimedOutResumeSaysSoAndALaterOneClearsIt() = runTest {
+        val held = heldDm(mutedBefore = false, deafenedBefore = false)
+        val handle = held.telecom.handle("dm-priya")!!
+        handle.setActiveResult = false
+
+        held.voice.resumeHeld()
+        runCurrent()
+        assertTrue("still held", held.voice.call.value!!.onHold)
+        assertEquals(RESUME_REFUSED_TEXT, held.voice.call.value!!.error)
+
+        handle.setActiveResult = true
+        handle.hangSetActive = true
+        held.voice.resumeHeld()
+        runCurrent()
+        advanceTimeBy(TelecomCallController.TELECOM_MS + 1)
+        runCurrent()
+        assertTrue("still held after a timeout", held.voice.call.value!!.onHold)
+        assertEquals(RESUME_REFUSED_TEXT, held.voice.call.value!!.error)
+
+        handle.hangSetActive = false
+        held.voice.resumeHeld()
+        runCurrent()
+        assertFalse(held.voice.call.value!!.onHold)
+        assertNull("no stale notice after a Resume that worked", held.voice.call.value!!.error)
+    }
+
+    @Test
+    fun theRefusedNoticeGoesWhenTheSystemResumesTheCall() = runTest {
+        val held = heldDm(mutedBefore = false, deafenedBefore = false)
+        held.telecom.handle("dm-priya")!!.setActiveResult = false
+        held.voice.resumeHeld()
+        runCurrent()
+        assertEquals(RESUME_REFUSED_TEXT, held.voice.call.value!!.error)
+
+        assertTrue(held.telecom.fireSetActive("dm-priya") == true)
+        runCurrent()
+        assertFalse(held.voice.call.value!!.onHold)
+        assertNull(held.voice.call.value!!.error)
     }
 
     @Test

@@ -80,7 +80,7 @@ class ParticipantSheetTest {
         rule.setContent {
             SemaphoreTheme(STORY_THEMES.first().palette) {
                 KitRoot {
-                    VoiceCallScreen(model, none, none, none, none, none, focusedShare = focused, participants = actions)
+                    VoiceCallScreen(model, none, none, none, none, none, onResume = none, focusedShare = focused, participants = actions)
                 }
             }
         }

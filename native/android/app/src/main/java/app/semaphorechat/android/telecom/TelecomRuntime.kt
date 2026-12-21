@@ -42,6 +42,9 @@ object TelecomSwitch {
     /** Telecom takes the next ring or call: registered, and the switch on now. Read live by the feed. */
     fun enabled(context: Context): Boolean = TelecomRuntime.registered && isOn(context)
 
+    /** What the feed reads at each push: [enabled] now, never a value taken once at the session's start. */
+    fun feedEnabled(context: Context): () -> Boolean = { enabled(context) }
+
     /**
      * Stores the choice (Settings > Voice & video). It counts from the next ring or call: a call
      * already in Telecom goes on, and registration is not undone.
@@ -107,6 +110,11 @@ object TelecomRuntime {
         registered = false
         if (!on) return
         if (make != null) init(context, make) else init(context)
+    }
+
+    /** For tests: removes the stored choice, so the feature is not offered again (off stores false, which counts as offered). */
+    internal fun forgetForTest(context: Context) {
+        context.getSharedPreferences(TelecomSwitch.FILE, Context.MODE_PRIVATE).edit().remove(TelecomSwitch.KEY).commit()
     }
 
     /** Whether Telecom holds a call now: [app.semaphorechat.android.CallService] takes the `phoneCall` type for it. */

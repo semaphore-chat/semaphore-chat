@@ -135,6 +135,8 @@ class TelecomCoreActions(
         }
     }
 
+    override fun resumeNotice(dm: String, shown: Boolean) = voice.resumeNotice(dm, shown)
+
     override suspend fun setMuted(muted: Boolean) {
         runCatching { core.setMuted(muted) }
     }

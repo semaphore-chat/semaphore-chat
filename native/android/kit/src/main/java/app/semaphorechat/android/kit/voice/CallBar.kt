@@ -101,7 +101,7 @@ fun CallBar(
     cameraOn: Boolean = false,
     onFlipCamera: (() -> Unit)? = null,
     onHold: Boolean = false,
-    onResume: () -> Unit = {},
+    onResume: () -> Unit,
 ) {
     val palette = Kit.palette
     val shape = RoundedCornerShape(Tokens.Radius.Card)

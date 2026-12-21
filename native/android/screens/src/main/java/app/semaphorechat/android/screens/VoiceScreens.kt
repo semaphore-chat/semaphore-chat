@@ -147,7 +147,7 @@ fun VoiceCallScreen(
     /** A story opens on the focused share fullscreen. */
     fullscreenOpen: Boolean = false,
     /** Resume a DM call the phone put on hold ([VoiceCallModel.onHold]). */
-    onResume: () -> Unit = {},
+    onResume: () -> Unit,
 ) {
     var focusedId by rememberSaveable { mutableStateOf(focusedShare) }
     var fullscreen by rememberSaveable { mutableStateOf(fullscreenOpen) }
@@ -193,6 +193,7 @@ fun VoiceCallScreen(
                 onMute = onMute,
                 onDeafen = onDeafen,
                 onLeave = onLeave,
+                onResume = onResume,
                 modifier = modifier,
                 onVideoTiles = onVideoTiles,
                 onStopWatching = stopWatching,
@@ -267,6 +268,8 @@ fun FullscreenShare(
     onMute: () -> Unit,
     onDeafen: () -> Unit,
     onLeave: () -> Unit,
+    /** Resume a DM call the phone put on hold: it takes the mic button's place. */
+    onResume: () -> Unit,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
     /** The controls start up; a story shows the share alone with false. */
@@ -328,13 +331,15 @@ fun FullscreenShare(
                             onExit()
                         },
                     )
-                    Text(
-                        sharer.shownName(),
-                        variant = TextVariant.Title,
-                        heading = true,
-                        truncate = true,
-                        modifier = Modifier.weight(1f),
-                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
+                        Text(sharer.shownName(), variant = TextVariant.Title, heading = true, truncate = true)
+                        if (model.onHold) {
+                            Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
+                                Text(voiceStatusLine(model), variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = true)
+                            }
+                            callErrorLine(model)?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Danger) }
+                        }
+                    }
                     onStopWatching?.let { stop ->
                         IconButton(
                             icon = Icons.EyeOff,
@@ -356,19 +361,26 @@ fun FullscreenShare(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.Top,
                 ) {
-                    CallControlButton(
-                        icon = if (off) Icons.MicOff else Icons.Mic,
-                        label = micButtonLabel(model),
-                        caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
-                        style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
-                        stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
-                        enabled = ready && !model.serverMuted,
-                        dimWhenDisabled = !model.serverMuted,
-                        onClick = {
+                    if (model.onHold) {
+                        ResumeButton {
                             touched++
-                            onMute()
-                        },
-                    )
+                            onResume()
+                        }
+                    } else {
+                        CallControlButton(
+                            icon = if (off) Icons.MicOff else Icons.Mic,
+                            label = micButtonLabel(model),
+                            caption = if (off) VoiceCallText.MUTED else VoiceCallText.MUTE,
+                            style = if (off) CallControlStyle.Active else CallControlStyle.Normal,
+                            stateDescription = if (off) VoiceCallText.MUTED else VoiceCallText.LIVE,
+                            enabled = ready && !model.serverMuted,
+                            dimWhenDisabled = !model.serverMuted,
+                            onClick = {
+                                touched++
+                                onMute()
+                            },
+                        )
+                    }
                     CallControlButton(
                         icon = if (model.deafened) Icons.HeadphoneOff else Icons.Headphones,
                         label = if (model.deafened) VoiceCallText.UNDEAFEN else VoiceCallText.DEAFEN,
@@ -478,6 +490,17 @@ fun callingLine(model: VoiceCallModel): String? {
     return "Calling $waiting…"
 }
 
+/** Resume, where Mute is, while the phone holds the call; before push to talk, listen-only and a moderator's mute. */
+@Composable
+private fun ResumeButton(onResume: () -> Unit) {
+    CallControlButton(
+        icon = Icons.Play,
+        label = VoiceCallText.RESUME,
+        caption = VoiceCallText.RESUME,
+        onClick = onResume,
+    )
+}
+
 @Composable
 private fun CallControls(
     model: VoiceCallModel,
@@ -499,12 +522,7 @@ private fun CallControls(
     ) {
         if (model.onHold) {
             // Held by the phone: Resume takes Mute's place (the deafen button resumes too).
-            CallControlButton(
-                icon = Icons.Play,
-                label = VoiceCallText.RESUME,
-                caption = VoiceCallText.RESUME,
-                onClick = onResume,
-            )
+            ResumeButton(onResume)
         } else if (model.pushToTalk) {
             if (pushToTalkCanHold(model)) {
                 // Hold to talk, as Discord's mobile call bar has it: a release or a cancel closes it.

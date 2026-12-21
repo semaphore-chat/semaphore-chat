@@ -491,7 +491,7 @@ object SemaphoreHost {
                     it.answering.refresh()
                 },
                 // Read live: Settings' switch counts from the next ring or call; one in Telecom goes on.
-                enabled = { TelecomSwitch.enabled(app) },
+                enabled = TelecomSwitch.feedEnabled(app),
                 answerable = it::answerable,
                 room = { voice.room.value },
                 // Of the room above: while a join moves us, the call model is still the last call's.

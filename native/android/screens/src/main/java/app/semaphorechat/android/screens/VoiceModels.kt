@@ -180,6 +180,9 @@ fun shareButtonState(model: VoiceCallModel): String = if (model.sharing) "On" el
 fun shareButtonEnabled(model: VoiceCallModel): Boolean =
     model.status != CallStatus.Connecting && !model.shareStarting && (model.sharing || model.mayShare)
 
+/** The call screen's line when Telecom would not resume a held call. */
+const val RESUME_REFUSED_TEXT = "Couldn't resume. End the other call first."
+
 /** The error line the call shows: the call's own first, then a share that failed. */
 fun callErrorLine(model: VoiceCallModel): String? =
     model.error ?: model.shareError?.let { "Couldn't share your screen: $it" }
