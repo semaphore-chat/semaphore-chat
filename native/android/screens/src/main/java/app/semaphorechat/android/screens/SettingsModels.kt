@@ -574,7 +574,7 @@ object VoiceSettingsText {
     const val SENDING = "Sending"
     const val GATED = "Too quiet to send"
     const val DM_CALLS = "DM calls"
-    const val TELECOM = "Use the phone's call system for DM calls"
+    const val TELECOM = "Use the phone's call system"
     const val TELECOM_DESCRIPTION = "Answer from a headset, car or watch. A cellular call puts your DM call on hold."
     const val CALL_SOUNDS = "Call sounds"
     const val PLAY_CALL_SOUNDS = "Play call sounds"

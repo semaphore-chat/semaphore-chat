@@ -561,7 +561,7 @@ sign-outs and accounts, never sent to the server.
 | Microphone quality | `audioTrackPublishDefaults` (48 kbps DTX, 96 kbps DTX, 128 kbps) | next join |
 | Data saver on metered connections | `videoTrackCaptureDefaults` and `videoTrackPublishDefaults`: 360p, 15 fps, one layer of 400 kbps on a metered network (mobile data, hotspots) | when the camera turns on, and mid-call when the network turns metered or unmetered (a default-network callback; the engine sizes the camera again) |
 
-**DM calls (the phone's call system, #1008).** The switch "Use the phone's call system for DM calls"
+**DM calls (the phone's call system, #1008).** The switch "Use the phone's call system"
 sits in its own group after the input mode, and only while the feature is offered
 (`TelecomSwitch.offered`: `TelecomSwitch.DEFAULT` is on, or a choice is stored, as the device tests
 and a debug build's `shared_prefs/telecom.xml` do) and Telecom registered. `DEFAULT` is false until
