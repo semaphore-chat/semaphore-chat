@@ -575,7 +575,7 @@ describe('CommunityLeft (connected)', () => {
     const { user } = renderLeft();
     expect(await screen.findByRole('heading', { name: "You're not a member of this community" })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Go to your communities' }));
-    await waitFor(() => expect(location).toBe('/'));
+    await waitFor(() => expect(location).toBe('/communities'));
   });
 
   it('channels that fail to load show the error with Try again, which loads them', async () => {

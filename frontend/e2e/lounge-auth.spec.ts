@@ -71,7 +71,7 @@ test.describe('The Lounge sign-in screen', () => {
       await page.locator('input[name="password"]').fill(TEST_USER.password);
       await signIn(page).click();
 
-      await expect(page).toHaveURL(/#\/$/);
+      await expect(page).toHaveURL(/#\/direct-messages$/);
       await expect(page.locator(`[data-lounge-auth="${MARKER}"]`)).toHaveCount(0);
       await expect.poll(() => isAuthenticated(page)).toBe(true);
       expect(await page.evaluate(() => sessionStorage.getItem('semaphore-design-preview'))).toBe('lounge');
@@ -156,7 +156,7 @@ test.describe('The Lounge registration screen', () => {
       await page.locator('input[name="code"]').fill(code);
       await page.getByRole('button', { name: 'Register' }).click();
 
-      await expect(page).toHaveURL(/#\/$/);
+      await expect(page).toHaveURL(/#\/direct-messages$/);
       await expect.poll(() => isAuthenticated(page)).toBe(true);
       await shot(page, testInfo, '2-registered-and-signed-in');
     } finally {
@@ -247,7 +247,7 @@ test.describe('The Lounge invite screen', () => {
       await page.locator('input[name="confirmPassword"]').fill('Lounge123!@#');
       await page.getByRole('button', { name: 'Join the community' }).click();
 
-      await expect(page).toHaveURL(/#\/$/);
+      await expect(page).toHaveURL(/#\/direct-messages$/);
       await expect.poll(() => isAuthenticated(page)).toBe(true);
       await shot(page, testInfo, '2-registered-through-the-invite');
     } finally {
@@ -286,7 +286,7 @@ test.describe('The Lounge invite screen', () => {
       await shot(page, testInfo, '3-lounge-invite-signed-in');
 
       await accept.click();
-      await expect(page).toHaveURL(/#\/$/);
+      await expect(page).toHaveURL(/#\/direct-messages$/);
       await shot(page, testInfo, '4-invite-accepted');
     } finally {
       await context.close();

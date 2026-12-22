@@ -213,7 +213,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await openFixture(member.page, elsewhere.id);
       await expect(member.page.getByRole('heading', { name: "You're not a member of this community" })).toBeVisible(EVENTUAL);
       await member.page.getByRole('button', { name: 'Go to your communities' }).click();
-      await expect(member.page).toHaveURL(/#\/(\?.*)?$/);
+      await expect(member.page).toHaveURL(/#\/communities(\?.*)?$/);
     } finally {
       await member.context.close();
       await owner.context.close();

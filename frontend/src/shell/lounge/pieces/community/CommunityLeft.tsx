@@ -16,7 +16,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { Button, Stack, Text, useQueryLoadState, useToasts, useWidthRange, type RowActionsRequest } from '../../../../kit';
 import { useCommunity } from '../../../../data/communities';
 import { hasCommunitySettings, useCommunitySettingsAccess } from '../../../../data/communitySettings';
-import { communitySettingsPath } from '../../../loungeRoutes';
+import { COMMUNITIES_PATH, communitySettingsPath } from '../../../loungeRoutes';
 import { sortCommunityChannels, useCommunityChannels } from '../../../../data/channels';
 import { useMutedChannels } from '../../../../data/channelNotifications';
 import type { Channel } from '../../../../types/channel.type';
@@ -250,7 +250,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
         <VoiceRoomCardConnected key={room.id} room={room} communityId={communityId} onEdit={rights.update ? openEdit : undefined} />
       ))}
       onCreateRoom={rights.create ? onCreateRoom : undefined}
-      onLeave={() => startTransition(() => navigate('/'))}
+      onLeave={() => startTransition(() => navigate(COMMUNITIES_PATH))}
       dialogs={rights.create || rights.update ? dialogs : undefined}
     />
     {/* Outside the view: the island turns to "not a member" when the server agrees, mid-question. */}

@@ -7,10 +7,16 @@ import { describe, it, expect } from 'vitest';
 import { createRoutesFromChildren, matchPath, matchRoutes, type RouteObject } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { AppRoutes } from '../../routes';
+import { AuthRoute } from '../../shell/AuthRoute';
 import { chooseShell } from '../../shell/chooseShell';
 import {
   CHANNEL_CHAT_PATH,
   CHANNEL_SEARCH_PATH,
+  COMMUNITY_EDIT_PATH,
+  HOME_PATH,
+  OWN_PROFILE_EDIT_PATH,
+  OWN_PROFILE_PATH,
+  USER_PROFILE_PATH,
   CLASSIC_STATIC_PATHS,
   COMMUNITIES_PATH,
   COMMUNITY_HOME_PATH,
@@ -83,36 +89,32 @@ describe('chooseShell', () => {
     }
   });
 
-  const REAL_SCREENS = [
-    '/community/x-communityId',
-    '/community/x-communityId/channel/x-channelId',
-    '/community/x-communityId/channel/x-channelId/search',
-    '/some/unknown/page',
-    COMMUNITIES_PATH,
-    INBOX_PATH,
-    MENTIONS_PATH,
-    '/friends',
-    '/direct-messages/x-dmGroupId',
-    '/settings',
-    '/settings/x-section',
-    '/community/create',
-    '/community/x-communityId/settings',
-    '/community/x-communityId/settings/x-section',
-    '/admin',
-    '/admin/users',
-    '/admin/communities',
-    '/admin/invites',
-    '/admin/roles',
-    '/admin/storage',
-    '/admin/settings',
-  ];
 
-  it('with the new design on, a route that is not registered is the old shell', () => {
+  /** The pages that may keep the old look: developers' and admins' debug pages. */
+  const DEBUG = /^\/(debug\/|admin\/debug$)/;
+
+  /**
+   * The pages outside the app shell: routes.tsx gives them an `AuthRoute` (their own switch to the new design, see
+   * AuthRoute.test.tsx), so `chooseShell` never sees them.
+   */
+  function authPaths(routes: RouteObject[] = appRoutes()): string[] {
+    return routes.flatMap((route) => {
+      const element = route.element as ReactElement<{ children?: ReactElement }> | undefined;
+      const inner = element?.props.children ?? element;
+      const own = inner?.type === AuthRoute && route.path !== undefined ? [`/${route.path.replace(/^\//, '')}`] : [];
+      return [...own, ...authPaths(route.children ?? [])];
+    });
+  }
+
+  it('with the new design on, only a debug page stays the old shell (every route of routes.tsx)', () => {
+    const auth = authPaths().map((path) => path.replace(/:(\w+)/g, 'x-$1'));
+    expect(auth).toContain('/login');
+    const classic = (width: WidthRange) =>
+      paths.filter((pathname) => !auth.includes(pathname) && chooseShell({ pathname, enabled: true, width }).kind === 'classic');
     for (const width of WIDTHS) {
-      for (const pathname of paths) {
-        if (REAL_SCREENS.includes(pathname)) continue;
-        expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
-      }
+      expect(classic(width).filter((pathname) => !DEBUG.test(pathname)), width).toEqual([]);
+      // The walk saw the debug pages, so the filter above is not hiding an empty list.
+      expect(classic(width).sort(), width).toEqual(['/admin/debug', '/debug/design', '/debug/notifications', '/debug/pwa']);
     }
   });
 
@@ -151,12 +153,20 @@ describe('chooseShell', () => {
     const search = chooseShell({ pathname: '/community/c-1/channel/ch-2/search', enabled: true, width });
     expect(search.kind === 'lounge' && search.route.path).toBe(CHANNEL_SEARCH_PATH);
     expect(search.kind === 'lounge' && search.params).toEqual({ communityId: 'c-1', channelId: 'ch-2' });
-    expect(chooseShell({ pathname: '/community/c-1/edit', enabled: true, width })).toEqual({ kind: 'classic' });
   });
 
-  it('/community/:id/edit stays classic at every width (the sections not converted yet open there)', () => {
+  it.each([
+    ['/', HOME_PATH],
+    ['/profile', OWN_PROFILE_PATH],
+    ['/profile/edit', OWN_PROFILE_EDIT_PATH],
+    ['/profile/u-1', USER_PROFILE_PATH],
+    ['/community/c-1/edit', COMMUNITY_EDIT_PATH],
+  ])('the old address %s: the new shell at every width with the design on, else the old one', (pathname, path) => {
     for (const width of WIDTHS) {
-      expect(chooseShell({ pathname: '/community/x/edit', enabled: true, width })).toEqual({ kind: 'classic' });
+      const choice = chooseShell({ pathname, enabled: true, width });
+      expect(choice.kind === 'lounge' && choice.route.path, width).toBe(path);
+      expect(chooseShell({ pathname, enabled: false, width }), width).toEqual({ kind: 'classic' });
+      expect(chooseShell({ pathname, enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
     }
   });
 
@@ -392,6 +402,11 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       INSTANCE_ADMIN_STORAGE_PATH,
       INSTANCE_ADMIN_SETTINGS_PATH,
       COMMUNITIES_PATH,
+      HOME_PATH,
+      OWN_PROFILE_PATH,
+      OWN_PROFILE_EDIT_PATH,
+      USER_PROFILE_PATH,
+      COMMUNITY_EDIT_PATH,
       NOT_FOUND_PATH,
     ]);
     for (const path of [
@@ -521,7 +536,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
 
   it('the not-found fallback never takes a known old-shell route, a fixture, or a path in Electron', () => {
     for (const width of WIDTHS) {
-      for (const pathname of ['/profile/edit', '/login', '/community/x-1/edit']) {
+      for (const pathname of ['/debug/notifications', '/login', '/debug/design']) {
         expect(chooseShell({ pathname, enabled: true, width }), `${pathname} at ${width}`).toEqual({ kind: 'classic' });
       }
       const admin = chooseShell({ pathname: '/admin/users', enabled: true, width });

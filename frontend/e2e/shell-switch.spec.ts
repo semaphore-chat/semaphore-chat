@@ -288,15 +288,16 @@ test.describe('Shell switch', () => {
     }
   });
 
-  test('"Back to the app" leads to the old shell at /', async ({ browser }) => {
+  test('"Back to the app" leads from / to the inbox, still in the preview', async ({ browser }) => {
     const { context, page, token } = await openSession(browser, TEST_USER);
     try {
       await setAccountNewDesign(page, token, false);
       await page.goto('/#/__lounge?design=lounge');
       await expect(marker(page)).toBeVisible();
       await page.getByRole('button', { name: 'Back to the app' }).click();
-      await expect(page).toHaveURL(/#\/$/);
-      await expect(oldShell(page)).toBeAttached();
+      await expect(page).toHaveURL(/#\/direct-messages$/);
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
+      await expect(oldShell(page)).toHaveCount(0);
       await expect(marker(page)).toHaveCount(0);
     } finally {
       await context.close();

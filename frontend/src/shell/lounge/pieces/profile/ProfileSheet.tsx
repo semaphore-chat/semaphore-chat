@@ -21,7 +21,8 @@ interface ProfileBodyProps {
   onLeave: () => void;
 }
 
-function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyProps): JSX.Element {
+/** The profile with its loading, not-found and failed states. Also the `/profile/:userId` screen's body. */
+export function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyProps): JSX.Element {
   const load = useProfile(userId);
   const presence = useUserPresence(userId, open && load.state === 'ready');
   const { pending: membershipPending, membership } = useProfileMembership(communityId, userId, open);

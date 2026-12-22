@@ -76,7 +76,6 @@ test.describe('The Lounge search, communities and not-found page', () => {
       await expect(lounge(page)).toBeAttached(EVENTUAL);
       await expect(page.getByRole('heading', { name: 'Page not found' })).toBeVisible(EVENTUAL);
       await expect(page.getByRole('button', { name: 'Go to inbox' })).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Go home' })).toBeVisible();
       await shot(page, testInfo, 'not-found-phone');
     } finally {
       await context.close();

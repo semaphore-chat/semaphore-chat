@@ -121,4 +121,42 @@ test.describe('Profiles on the Lounge', () => {
       await context.close();
     }
   });
+
+  test('old addresses: signing in lands on the inbox, a profile link opens the profile, the community edit page its settings', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    await setNewDesign(request, world.member.token);
+    const context = await browser.newContext({ viewport: WIDE, storageState: { cookies: [], origins: [] } });
+    const page = await context.newPage();
+    try {
+      // Sign-in goes to `/`, which the inbox replaces once the account's design is known.
+      await page.goto('/#/login');
+      await page.locator('input[name="username"]').fill(world.member.username);
+      await page.locator('input[name="password"]').fill(world.member.password);
+      await page.locator('button[type="submit"]').click();
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
+
+      // Going to `/` again replaces it: Back returns to where it was opened from, never to `/`.
+      await page.goto('/#/friends');
+      await page.goto('/#/');
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      await page.goBack();
+      await expect(page).toHaveURL(/#\/friends$/, EVENTUAL);
+
+      await page.goto(`/#/profile/${world.owner.id}`);
+      await expect(page.getByRole('heading', { name: 'Profile', level: 1 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('button', { name: 'Message' })).toBeVisible(EVENTUAL);
+      await shot(page, testInfo, 'old-profile-link');
+
+      await page.goto(`/#/profile/${world.member.id}`);
+      await expect(page).toHaveURL(/#\/settings\/profile$/, EVENTUAL);
+
+      await page.goto(`/#/community/${world.c1.id}/edit?tab=members`);
+      await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/settings/members$`), EVENTUAL);
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
+      await shot(page, testInfo, 'old-community-edit-link');
+    } finally {
+      await context.close();
+    }
+  });
 });
