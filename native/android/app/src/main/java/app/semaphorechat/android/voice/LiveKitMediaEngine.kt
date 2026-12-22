@@ -142,6 +142,15 @@ class LiveKitMediaEngine(
     private var lastReport: MediaReport? = null
     private var rejoin: Job? = null
 
+    /**
+     * Puts the mic and camera back after the SDK's own reconnect (see [startSettle]). The SDK holds
+     * a change made before it has republished our tracks, so this can wait, off the event loop.
+     */
+    private var settle: Job? = null
+
+    /** A flip pressed while there was no camera track to take it; [cameraFacing] already says it. */
+    private var flipHeld = false
+
     /** The byte totals of the last [diagnostics], for its bitrates; a new call starts again. */
     private var statsTotals: StatsTotals? = null
 
@@ -198,6 +207,9 @@ class LiveKitMediaEngine(
         leaving = false
         rejoin?.cancel()
         rejoin = null
+        settle?.cancel()
+        settle = null
+        flipHeld = false
         this@LiveKitMediaEngine.call = call
         this@LiveKitMediaEngine.url = url
         link = Link.Connecting
@@ -240,6 +252,9 @@ class LiveKitMediaEngine(
         leaving = true
         rejoin?.cancel()
         rejoin = null
+        settle?.cancel()
+        settle = null
+        flipHeld = false
         call = null
         url = null
         link = Link.Disconnected(null)
@@ -333,6 +348,12 @@ class LiveKitMediaEngine(
     override fun switchCamera() {
         launchEngine("the camera could not be switched") {
             val next = cameraFacing.other()
+            // With the camera on but its track not back yet, the flip is kept for when it is.
+            if (cameraOn && (link is Link.Reconnecting || joining != null || settle?.isActive == true)) {
+                cameraFacing = next
+                flipHeld = true
+                return@launchEngine
+            }
             // Only a switch the room made is the call's camera: no track, or a failed switch,
             // leaves the next flip where it was.
             if (gateway.switchCamera(next)) cameraFacing = next
@@ -371,14 +392,26 @@ class LiveKitMediaEngine(
         if (on) {
             gateway.cameraUnavailable()?.let { throw MediaException.Unavailable(what = it) }
         }
+        // Our own rejoin has no room to tell yet: [restore] publishes what the user chose.
+        if (joining != null || (rejoin?.isActive == true && link is Link.Reconnecting)) {
+            cameraOn = on
+            publish()
+            return@onEngine
+        }
+        // Set before the call, which can wait out a reconnect: a later choice must win.
+        val before = cameraOn
+        val mine = call
+        cameraOn = on
         try {
             gateway.setCameraEnabled(on)
         } catch (cancelled: CancellationException) {
+            if (call == mine) cameraOn = before
             throw cancelled
         } catch (failed: Exception) {
+            if (call == mine) cameraOn = before
             throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
         }
-        cameraOn = on
+        if (call != mine) return@onEngine
         // The camera's track may have been replaced (another size): the call keeps its camera.
         if (on && cameraFacing != CameraFacing.Front) runCatching { gateway.switchCamera(cameraFacing) }
         publish()
@@ -554,10 +587,16 @@ class LiveKitMediaEngine(
         when (event) {
             // Not cancelling a rejoin here: the SDK emits Connected from inside its connect, and
             // the rejoin still has the mic, the deafen and the volumes to put back.
-            is RoomGateway.Event.Connected -> link = Link.Connected
+            is RoomGateway.Event.Connected -> {
+                link = Link.Connected
+                if (joining == null) startSettle()
+            }
             is RoomGateway.Event.Reconnecting ->
                 link = Link.Reconnecting((link as? Link.Reconnecting)?.attempt ?: 1u)
-            is RoomGateway.Event.Reconnected -> link = Link.Connected
+            is RoomGateway.Event.Reconnected -> {
+                link = Link.Connected
+                startSettle()
+            }
             is RoomGateway.Event.Disconnected -> {
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
@@ -566,6 +605,8 @@ class LiveKitMediaEngine(
                     // another: the rejoin comes back without it, and core shows it ended.
                     endShare()
                     endSound()
+                    settle?.cancel()
+                    settle = null
                     startRejoin()
                     return
                 } else if (event.serverEnded &&
@@ -589,7 +630,7 @@ class LiveKitMediaEngine(
             // The SDK's own full reconnect takes our mic down and publishes it again as it was, live:
             // a mute or deafen in between found no track to mute, so it is set again here.
             is RoomGateway.Event.AudioPublished ->
-                if (event.identity == gateway.snapshot().localIdentity) syncMic()
+                if (event.identity.isNotEmpty() && event.identity == gateway.snapshot().localIdentity) syncMic()
             // Data saver follows the network mid-call: the gateway sizes the camera again.
             is RoomGateway.Event.MeteredChanged ->
                 if (settings.dataSaver && cameraOn && link is Link.Connected) gateway.setCameraEnabled(true)
@@ -598,6 +639,25 @@ class LiveKitMediaEngine(
         applyAudio()
         applySubscriptions()
         publish()
+    }
+
+    /**
+     * The SDK is connected again after a reconnect of its own, and republishes our tracks as it
+     * saved them. Puts on them what the user chose meanwhile, and what the room now allows.
+     */
+    private fun startSettle() {
+        if (call == null) return
+        if (!gateway.snapshot().permissions.canPublishMicrophone) endSound()
+        settle?.cancel()
+        settle = launchEngine("the mic and camera were not restored after a reconnect") {
+            syncMic()
+            if (cameraOn) gateway.setCameraEnabled(true)
+            while (flipHeld) {
+                flipHeld = false
+                gateway.switchCamera(cameraFacing)
+            }
+            publish()
+        }
     }
 
     /**
@@ -670,10 +730,12 @@ class LiveKitMediaEngine(
     /** What this call sends: on unless the user muted, deafened, or the room won't allow it. */
     private suspend fun syncMic() {
         if (call == null || joining != null) return
-        val maySpeak = gateway.snapshot().permissions.canPublishMicrophone
-        // Only while connected: the gateway answers "no permission" until a room is joined again
-        // (every rejoin), and that is not a loss.
-        if (!maySpeak && !muted && link is Link.Connected) {
+        val snapshot = gateway.snapshot()
+        val maySpeak = snapshot.permissions.canPublishMicrophone
+        // Only while connected, and in a room: the gateway answers "no permission" until a room is
+        // joined again (every rejoin), and that is not a loss. A dropped room has no identity
+        // before the drop's event is handled.
+        if (!maySpeak && !muted && link is Link.Connected && snapshot.localIdentity.isNotEmpty()) {
             // Without the right to speak the mic shows muted, so that lifting the mute (or a
             // timeout) doesn't open it by itself: the user unmutes.
             muted = true
@@ -751,6 +813,8 @@ class LiveKitMediaEngine(
         syncMic()
         applyAudio()
         applySubscriptions()
+        // The camera below is put on [cameraFacing], whatever was pressed during the join.
+        flipHeld = false
         if (cameraOn) {
             gateway.setCameraEnabled(true)
             // A rejoin makes a new track, on the front camera: put the call's camera back.

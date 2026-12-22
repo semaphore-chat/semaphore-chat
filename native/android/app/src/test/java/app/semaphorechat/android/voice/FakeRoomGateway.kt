@@ -88,6 +88,16 @@ class FakeRoomGateway : RoomGateway {
     var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
 
+    /**
+     * While set, a mic or camera call waits on it, as the SDK holds them until a reconnect has
+     * republished our tracks. Each source's calls go one at a time, as under the SDK's lock: a
+     * call is recorded when its turn comes.
+     */
+    var micHold: CompletableDeferred<Unit>? = null
+    var cameraHold: CompletableDeferred<Unit>? = null
+    private val micLock = Mutex()
+    private val cameraLock = Mutex()
+
     /** Null: follows [canPublish]. False: a server mute that keeps video (no MICROPHONE source). */
     var canPublishMicrophone: Boolean? = null
     var localIdentity = "me"
@@ -364,8 +374,9 @@ class FakeRoomGateway : RoomGateway {
         return switchCameraSucceeds
     }
 
-    override suspend fun setCameraEnabled(on: Boolean) {
+    override suspend fun setCameraEnabled(on: Boolean) = cameraLock.withLock {
         cameras += on
+        cameraHold?.await()
         val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
         camera.muted = !on
         emit(RoomGateway.Event.MutedChanged(localIdentity, !on))
@@ -426,13 +437,15 @@ class FakeRoomGateway : RoomGateway {
         onStop?.invoke()
     }
 
-    override suspend fun setMicrophoneEnabled(on: Boolean) {
+    override suspend fun setMicrophoneEnabled(on: Boolean) = micLock.withLock {
         if (failMic > 0) {
             failMic--
             throw IllegalStateException("the mic refused")
         }
         mic += on
         calls += if (on) "mic on" else "mic off"
+        micHold?.await()
+        Unit
     }
 
     override fun micState(): MicState? = micStateNow

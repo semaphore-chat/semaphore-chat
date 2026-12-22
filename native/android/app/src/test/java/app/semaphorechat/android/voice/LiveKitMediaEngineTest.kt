@@ -1132,6 +1132,231 @@ class LiveKitMediaEngineTest {
         assertEquals("and a rejoin does not publish it", false, gateway.mic.last())
     }
 
+    // ----- reconnects (#1426) ----------------------------------------------------------------------
+
+    /** A connected call, unmuted, with the camera on when [camera]. */
+    private suspend fun kotlinx.coroutines.test.TestScope.inCall(
+        gateway: FakeRoomGateway,
+        core: FakeCore = FakeCore(),
+        camera: Boolean = false,
+    ): LiveKitMediaEngine {
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        if (camera) engine.setCamera(true)
+        runCurrent()
+        return engine
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.emit(gateway: FakeRoomGateway, vararg events: RoomGateway.Event) {
+        events.forEach(gateway::emit)
+        runCurrent()
+    }
+
+    @Test
+    fun aCameraAndMicTurnedOffDuringAReconnectStayOff() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = inCall(gateway, core, camera = true)
+
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        engine.setCamera(false)
+        engine.setMuted(true)
+        runCurrent()
+        gateway.mic.clear()
+        gateway.cameras.clear()
+        emit(gateway, RoomGateway.Event.Reconnected)
+
+        assertFalse("the mic came back on: ${gateway.mic}", gateway.mic.contains(true))
+        assertEquals("the camera came back on", emptyList<Boolean>(), gateway.cameras)
+        assertTrue(core.reports.last().second.muted)
+        assertFalse(core.reports.last().second.local.cameraOn)
+    }
+
+    @Test
+    fun aCameraTurnedOffWhileTheMicIsStillBeingRestoredStaysOff() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = inCall(gateway, camera = true)
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        gateway.cameras.clear()
+        val held = CompletableDeferred<Unit>()
+        gateway.micHold = held
+        emit(gateway, RoomGateway.Event.Reconnected)
+
+        engine.setCamera(false)
+        held.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(false), gateway.cameras)
+    }
+
+    @Test
+    fun aCameraTurnedOffWhileItsRestoreIsHeldStaysOff() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = inCall(gateway, core, camera = true)
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        gateway.cameras.clear()
+        val held = CompletableDeferred<Unit>()
+        gateway.cameraHold = held
+        emit(gateway, RoomGateway.Event.Reconnected)
+
+        val off = launch { engine.setCamera(false) }
+        runCurrent()
+        held.complete(Unit)
+        off.join()
+        runCurrent()
+
+        assertEquals("the off comes after the restore", listOf(true, false), gateway.cameras)
+        assertFalse(core.reports.last().second.local.cameraOn)
+        // And it is what the call remembers: the next reconnect leaves the camera off.
+        emit(gateway, RoomGateway.Event.Reconnecting, RoomGateway.Event.Reconnected)
+        assertEquals(listOf(true, false), gateway.cameras)
+    }
+
+    @Test
+    fun aMuteWhileTheMicRestoreIsHeldWinsAndBlocksNoEvents() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = inCall(gateway, core)
+        engine.setMuted(true)
+        runCurrent()
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        val held = CompletableDeferred<Unit>()
+        gateway.micHold = held
+        emit(gateway, RoomGateway.Event.Reconnected)
+
+        engine.setMuted(false)
+        engine.setMuted(true)
+        gateway.addParticipant("bob", "Bob")
+        gateway.subscribe("bob")
+        runCurrent()
+        assertTrue(
+            "the event loop waits for no mic",
+            core.reports.last().second.participants.any { it.identity == "bob" },
+        )
+        held.complete(Unit)
+        runCurrent()
+
+        assertFalse(gateway.mic.last())
+    }
+
+    @Test
+    fun aCameraOnIsPublishedAgainAfterAReconnect() = runTest {
+        val gateway = FakeRoomGateway()
+        inCall(gateway, camera = true)
+        emit(gateway, RoomGateway.Event.Reconnecting, RoomGateway.Event.Reconnected)
+        assertEquals(listOf(true, true), gateway.cameras)
+    }
+
+    @Test
+    fun aFlipDuringAReconnectIsMadeWhenTheCameraIsBack() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = inCall(gateway, camera = true)
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        engine.switchCamera()
+        runCurrent()
+        assertEquals("no track to switch yet", emptyList<CameraFacing>(), gateway.cameraSwitches)
+
+        emit(gateway, RoomGateway.Event.Reconnected)
+        assertEquals(listOf(CameraFacing.Back), gateway.cameraSwitches)
+    }
+
+    /** A call dropped and in its rejoin's connect, which [held] releases. */
+    private fun kotlinx.coroutines.test.TestScope.inRejoinConnect(gateway: FakeRoomGateway, held: CompletableDeferred<Unit>) {
+        gateway.duringConnect = { held.await() }
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals("in the rejoin's connect", 2, gateway.connects.size)
+    }
+
+    @Test
+    fun aCameraTurnedOnDuringARejoinIsPublishedOnceTheRoomIsBack() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = inCall(gateway)
+        val held = CompletableDeferred<Unit>()
+        inRejoinConnect(gateway, held)
+
+        engine.setCamera(true)
+        runCurrent()
+        assertEquals("no room to tell yet", emptyList<Boolean>(), gateway.cameras)
+        held.complete(Unit)
+        runCurrent()
+        assertEquals(listOf(true), gateway.cameras)
+    }
+
+    @Test
+    fun aCameraTurnedOnAndOffDuringARejoinStaysOff() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = inCall(gateway)
+        val held = CompletableDeferred<Unit>()
+        inRejoinConnect(gateway, held)
+
+        engine.setCamera(true)
+        engine.setCamera(false)
+        held.complete(Unit)
+        runCurrent()
+
+        assertFalse(gateway.cameras.contains(true))
+    }
+
+    @Test
+    fun aHeldCameraOnDoesNotFollowIntoTheNextCall() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = inCall(gateway)
+        val held = CompletableDeferred<Unit>()
+        gateway.cameraHold = held
+        val on = launch { engine.setCamera(true) }
+        runCurrent()
+
+        engine.disconnect()
+        engine.connect("wss://livekit.example", "second", 2u)
+        held.complete(Unit)
+        on.join()
+        runCurrent()
+        // A rejoin of the second call publishes what that call has on: no camera.
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+
+        assertEquals(listOf(true), gateway.cameras)
+    }
+
+    @Test
+    fun aMicAllowedDuringAReconnectCanBeUnmutedAfterIt() = runTest {
+        val gateway = FakeRoomGateway().apply { canPublish = false }
+        val core = FakeCore()
+        val engine = inCall(gateway, core)
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        gateway.canPublish = true
+        emit(gateway, RoomGateway.Event.Reconnected)
+        engine.setMuted(false)
+        runCurrent()
+
+        assertTrue(gateway.mic.last())
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    /** The gateway forgets a dropped room's identity and permissions before the drop is handled. */
+    @Test
+    fun aRoomGoneButNotYetReportedDoesNotMuteTheUser() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = inCall(gateway, core)
+        gateway.localIdentity = ""
+        gateway.canPublish = false
+
+        emit(gateway, RoomGateway.Event.AudioPublished("", "TR_gone"))
+        engine.setDeafened(true)
+        engine.setDeafened(false)
+        runCurrent()
+
+        assertFalse("the user was muted", core.reports.last().second.muted)
+    }
+
     private fun share(audio: Boolean = false, resolution: ShareResolution = ShareResolution.P1080, fps: UInt = 30u) =
         ScreenShareRequest(null, resolution, fps, audio)
 

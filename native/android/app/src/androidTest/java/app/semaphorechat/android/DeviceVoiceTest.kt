@@ -685,6 +685,53 @@ class DeviceVoiceTest {
         shell("logcat -d -s MediaProjection:* MediaProjectionManagerService:* ScreenCapturerAndroid:* AndroidRuntime:E")
             .lines().takeLast(30).joinToString(" | ").ifEmpty { "none logged" }
 
+    /**
+     * A full reconnect, as the server orders one when it moves the room, against the real server
+     * (#1426): an unmute pressed while it runs must end with our mic published, unmuted and heard.
+     * A mock server cannot show how it queues a second AddTrack for the same track.
+     */
+    @Test
+    fun anUnmuteDuringAFullReconnectIsHeard() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            awaitPublishedMic()
+            compose.onNode(hasContentDescription("Mute")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().muted }
+
+            session.forceFullReconnectForTest()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status != VoiceStatus.CONNECTED }
+            compose.onNode(hasContentDescription("Unmute")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                core.voice().status == VoiceStatus.CONNECTED && !core.voice().muted
+            }
+
+            val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var live = false
+            while (System.currentTimeMillis() < deadline && !live) {
+                val mic = LiveKitAdmin.micTrack(waitForServerParticipant(identity))
+                live = mic != null && !mic.optBoolean("muted", false)
+                if (!live) Thread.sleep(250)
+            }
+            assertTrue("LiveKit lists our mic unmuted. Room: ${liveKit.describe(room)}; ${engineErrors()}", live)
+            // Heard, not only listed: the emulator's mic is silent, so a soundboard sound goes
+            // into the published track and LiveKit must report us speaking.
+            compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, SOUND_WAIT_MS) {
+                core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
+            }
+        } finally {
+            leaveAndClose(scenario)
+        }
+    }
+
     @Test
     fun muteVisibleToServer() {
         val server = requireArgument("server")

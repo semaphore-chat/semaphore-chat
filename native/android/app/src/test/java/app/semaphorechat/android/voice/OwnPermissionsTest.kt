@@ -5,6 +5,8 @@ package app.semaphorechat.android.voice
 import android.app.Application
 import app.semaphorechat.android.NativeSharingTestRunner
 import io.livekit.android.events.RoomEvent
+import io.livekit.android.events.collect
+import io.livekit.android.room.ReconnectType
 import io.livekit.android.test.MockE2ETest
 import io.livekit.android.test.events.EventCollector
 import io.livekit.android.test.mock.TestData
@@ -12,6 +14,7 @@ import io.livekit.android.webrtc.peerconnection.overrideExecutorAndDispatcher
 import java.util.concurrent.Executors
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import livekit.LivekitModels
 import livekit.LivekitRtc
 import org.junit.Assert.assertEquals
@@ -89,5 +92,42 @@ class OwnPermissionsTest : MockE2ETest() {
 
         assertFalse("the mic is taken", granted!!.canPublishMicrophone)
         assertTrue("the rest is not", granted.canPublish)
+    }
+
+    /**
+     * A permission changed while the SDK reconnects from scratch arrives in the join response and
+     * raises no event: the gateway reads it when the room says Reconnected.
+     */
+    @Test
+    fun aMuteDuringAFullReconnectIsReadNotReported() = runTest {
+        room.setReconnectionType(ReconnectType.FORCE_FULL_RECONNECT)
+        connect()
+        val events = EventCollector(room.events, coroutineRule.scope)
+        var mayPublishAtReconnected: List<String>? = null
+        val watch = coroutineRule.scope.launch {
+            room.events.collect { event ->
+                if (event is RoomEvent.Reconnected) {
+                    mayPublishAtReconnected = room.localParticipant.permissions?.canPublishSources?.map { it.name }
+                }
+            }
+        }
+        val muted = TestData.JOIN.join.participant.toBuilder().setPermission(
+            TestData.JOIN.join.participant.permission.toBuilder()
+                .clearCanPublishSources()
+                .addCanPublishSources(LivekitModels.TrackSource.CAMERA),
+        )
+
+        disconnectPeerConnection()
+        testScheduler.advanceTimeBy(1000)
+        wsFactory.listener.onOpen(wsFactory.ws, createOpenResponse(wsFactory.request))
+        simulateMessageFromServer(TestData.JOIN.toBuilder().setJoin(TestData.JOIN.join.toBuilder().setParticipant(muted)).build())
+        connectPeerConnection()
+        testScheduler.advanceUntilIdle()
+        watch.cancel()
+
+        val seen = events.stopCollecting()
+        assertTrue("reconnected: $seen", seen.any { it is RoomEvent.Reconnected })
+        assertTrue("no permission event", seen.none { it is RoomEvent.ParticipantPermissionsChanged })
+        assertEquals(listOf("CAMERA"), mayPublishAtReconnected)
     }
 }

@@ -166,6 +166,11 @@ class LiveKitRoomGateway(
      */
     fun release() = lifetime.release()
 
+    /** Has the server order a full reconnect, as it does when it moves the room (for the device tests). */
+    internal fun forceFullReconnectForTest() {
+        liveRoom().sendSimulateScenario(Room.SimulateScenario.SERVER_LEAVE_FULL_RECONNECT)
+    }
+
     /** Whether [release] has run (for the device tests). */
     internal val released: Boolean get() = lifetime.isReleased
 
@@ -211,6 +216,14 @@ class LiveKitRoomGateway(
             if (!connected) audioFollower.connectFailed()
         }
         // The permission event may have arrived during the connect handshake; read it again.
+        readPermissions(live)
+    }
+
+    /**
+     * Our permissions as [live] holds them. The SDK sends no permission event while the room is
+     * not connected, so a change during a reconnect is only seen by reading it.
+     */
+    private fun readPermissions(live: Room) {
         val granted = live.localParticipant.permissions
         permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
     }
@@ -507,9 +520,16 @@ class LiveKitRoomGateway(
 
     private fun onEvent(event: RoomEvent) {
         when (event) {
-            is RoomEvent.Connected -> send(RoomGateway.Event.Connected)
+            // An ICE flicker can end a reconnect with Connected rather than Reconnected.
+            is RoomEvent.Connected -> {
+                lifetime.whileLive { readPermissions(room) }
+                send(RoomGateway.Event.Connected)
+            }
             is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
-            is RoomEvent.Reconnected -> send(RoomGateway.Event.Reconnected)
+            is RoomEvent.Reconnected -> {
+                lifetime.whileLive { readPermissions(room) }
+                send(RoomGateway.Event.Reconnected)
+            }
             is RoomEvent.Disconnected -> {
                 // Nothing the room said about who is in it or who is talking outlives the room.
                 speakers.clear()
