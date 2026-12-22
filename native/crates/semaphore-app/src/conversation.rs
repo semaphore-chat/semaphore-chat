@@ -871,6 +871,8 @@ impl ConversationPane {
             CoreEvent::ConnectionChanged {
                 state: ConnectionState::Connected,
             } => {
+                // A read mark that could not be sent goes now, if it still holds.
+                self.mark_read(cx);
                 if !self.hidden && self.load_failure(cx) == Some(OpenFailure::Other) {
                     let window = self.window;
                     let this = cx.entity().downgrade();
@@ -1026,7 +1028,7 @@ impl ConversationPane {
 
     /// Marks the newest message read while the window has focus and the list is at the live edge,
     /// as the web does for what's on screen.
-    fn mark_read(&mut self, _: &mut Context<Self>) {
+    fn mark_read(&mut self, cx: &mut Context<Self>) {
         let Some(conversation) = self.conversation.clone() else {
             return;
         };
@@ -1041,11 +1043,25 @@ impl ConversationPane {
         }
         self.marked_read = Some(newest.clone());
         let core = self.core.clone();
-        self.exec.fire(async move {
-            if let Err(error) = core.mark_read(conversation, newest).await {
-                log::debug!("marking read: {error}");
-            }
+        let message_id = newest.clone();
+        let sent = self.exec.task(cx, async move {
+            core.mark_read(conversation, message_id)
+                .await
+                .map_err(|error| error.to_string())
         });
+        cx.spawn(async move |this, cx| {
+            if let Err(error) = sent.await {
+                log::debug!("marking read: {error}");
+                // Not sent (no socket yet): the next chance marks it again.
+                this.update(cx, |this, _| {
+                    if this.marked_read.as_ref() == Some(&newest) {
+                        this.marked_read = None;
+                    }
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Escape that the list, the composer, the search field and every dialog left alone:
@@ -1295,6 +1311,32 @@ mod tests {
     use semaphore_core::model::{AttachmentKind, MessageDraft};
     use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
+
+    /// No backend here, so every read mark fails, as one does while the socket is connecting.
+    #[gpui_kit::test]
+    fn a_read_mark_that_failed_is_sent_again_once_connected(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        open_with_rows(&rig, cx, channel("ch"), vec![message_row(1, "m1")]);
+        let marked =
+            |cx: &mut TestAppContext| rig.pane.read_with(cx, |pane, _| pane.marked_read.clone());
+        rig.pane.update(cx, |pane, cx| pane.set_focused(true, cx));
+        assert_eq!(marked(cx).as_deref(), Some("m1"));
+        rig.run_commands(cx);
+        assert_eq!(marked(cx), None, "the failure is not kept as sent");
+
+        let connected = CoreEvent::ConnectionChanged {
+            state: ConnectionState::Connected,
+        };
+        rig.pane.update(cx, |pane, cx| pane.on_core(&connected, cx));
+        assert_eq!(marked(cx).as_deref(), Some("m1"), "marked again");
+
+        rig.run_commands(cx);
+        rig.pane.update(cx, |pane, cx| {
+            pane.hide(cx);
+            pane.on_core(&connected, cx);
+        });
+        assert_eq!(marked(cx), None, "nothing is read while hidden");
+    }
 
     fn message_row(seq: i64, id: &str) -> MessageRow {
         MessageRow {

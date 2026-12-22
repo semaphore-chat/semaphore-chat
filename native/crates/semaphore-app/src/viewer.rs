@@ -502,9 +502,10 @@ mod tests {
             cx.update(|window, _| window.try_find("media-viewer-loading").is_some()),
             "on its way first"
         );
-        let stored = rig
-            .store
-            .finish(&file_path("file-a.png", false), Err("gone".into()));
+        let stored = rig.store.finish(
+            &file_path("file-a.png", false),
+            Err(crate::files::FetchFailure::refused("gone")),
+        );
         assert!(matches!(stored, crate::files::Stored::Unavailable(_)));
         draw(cx);
         draw(cx);

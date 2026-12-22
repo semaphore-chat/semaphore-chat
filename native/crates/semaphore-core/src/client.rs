@@ -57,7 +57,6 @@ pub(crate) enum Effect {
     ResyncWindow(Conversation),
     ResetWindow(Conversation),
     Send(String),
-    RefreshToken,
     /// The media engine ended the call, so the server should hear this client has left it.
     LeavePresence(String),
     /// The session ended under a live call: the engine leaves the room. No presence call, because
@@ -864,7 +863,6 @@ impl Core {
             Effect::ResyncWindow(conversation) => self.resync_window(conversation).await,
             Effect::ResetWindow(conversation) => self.reset_window(conversation).await,
             Effect::Send(nonce) => self.run_send(nonce).await,
-            Effect::RefreshToken => self.refresh_token().await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
             Effect::Upload(nonce) => self.run_uploads(nonce).await,
             Effect::ReleaseSlot { message_id, .. } => self.release_slot(message_id).await,

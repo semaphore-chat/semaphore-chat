@@ -84,6 +84,7 @@ impl TokenSource for HttpTokens {
             Refresh::Refreshed(_) => "refreshed",
             Refresh::Rejected(_) => "rejected",
             Refresh::Unavailable => "unavailable",
+            Refresh::Ended => "ended",
         };
         let _ = self
             .out

@@ -21,7 +21,7 @@ use semaphore_core::model::{
     VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
-use semaphore_core::{Core, CoreEvent};
+use semaphore_core::{ConnectionState, Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
 use semaphore_ui::auth::{AuthEvent, AuthScreen, AuthStep};
@@ -1055,6 +1055,13 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
             } if self.call_memory.waiting() => cx.notify(),
+            // Back online: pictures that failed for want of it are asked for as they're drawn.
+            CoreEvent::ConnectionChanged {
+                state: ConnectionState::Connected,
+            } => {
+                files::store().retry_failed();
+                cx.notify();
+            }
             _ => {}
         }
         self.inbox_on_core(event, cx);

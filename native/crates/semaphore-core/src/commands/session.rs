@@ -1,6 +1,6 @@
 //! Sign-in, session restore and sign-out, and token refresh.
 
-use super::{REAUTHENTICATE_TIMEOUT_MS, jwt_expiry_ms};
+use super::jwt_expiry_ms;
 use crate::ConnectionState;
 use crate::backend::{BackendError, SessionStorage, client_codes};
 use crate::cache::{CacheValue, keys};
@@ -10,48 +10,16 @@ use crate::model::{
     ProbeOutcome, RestoreOutcome, ServerInfo, SessionState, SignOutReason, ViewKey,
 };
 use crate::platform::CoreError;
-use crate::realtime::RealtimeEvent;
 use crate::resync::{failed, unavailable};
-use semaphore_wire::events::REAUTHENTICATE;
 use semaphore_wire::types as wire;
-use serde_json::json;
 
 impl Core {
-    /// `tokenExpiring`: a new token, then give it to the live socket so it outlives the old one.
-    /// Failing is left to the expiry: the server ends the session, and the transport recovers.
-    pub(crate) async fn refresh_token(&self) {
-        let Some(services) = self.services() else {
-            return;
-        };
-        let body = wire::RefreshRequestDto {
-            refresh_token: None,
-        };
-        let token = match services.backend.auth_controller_refresh(body).await {
-            Ok(response) => response.access_token,
-            Err(error) => {
-                log::warn!("token refresh failed: {error}");
-                return;
-            }
-        };
-        if let Some(expiry) = jwt_expiry_ms(&token) {
-            self.set_token_expiry(expiry);
-        }
-        let payload = json!({ "token": format!("Bearer {token}") });
-        let result = services
-            .realtime
-            .emit_with_ack(
-                REAUTHENTICATE.to_owned(),
-                payload,
-                REAUTHENTICATE_TIMEOUT_MS,
-            )
-            .await;
-        match result {
-            Ok(args) => {
-                if let Some(result) = args.into_iter().next() {
-                    self.ingest(RealtimeEvent::Reauthenticated { result });
-                }
-            }
-            Err(error) => log::warn!("reauthenticating the socket failed: {error}"),
+    /// Before another sign-in points the backend elsewhere: the established session's socket
+    /// ends with it, so nothing of the next one can reach it.
+    fn end_live_socket(&self, services: &crate::client::Services) {
+        if self.read(|state| state.me.is_some()) {
+            services.realtime.disconnect();
+            self.write(|state, _| state.socket_ended());
         }
     }
 
@@ -81,6 +49,7 @@ impl Core {
                 Some(state.sign_in_attempt)
             })
             .expect("a sign-in always changes state");
+        self.end_live_socket(&services);
         services.backend.set_server_url(server_url);
         let body = wire::LoginRequestDto { password, username };
         let signed_in = async {
@@ -191,6 +160,7 @@ impl Core {
         }) else {
             return Ok(RestoreOutcome::NoSession);
         };
+        self.end_live_socket(&services);
         services.backend.set_server_url(server_url.clone());
         if !services.backend.has_stored_session() {
             return Ok(RestoreOutcome::NoSession);
