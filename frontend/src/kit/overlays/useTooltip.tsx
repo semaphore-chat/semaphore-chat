@@ -62,6 +62,10 @@ export interface TooltipTriggerOptions {
    * its Close button would open one, and the first Escape would only close that.
    */
   navigationOnly?: boolean;
+  /** A layer of the overlay stack, which takes the Escape (the `Tooltip` component). Otherwise Escape carries on. */
+  layered?: boolean;
+  /** The control is disabled: a tooltip that focus opened goes away (no blur may come). */
+  disabled?: boolean;
   /** The element the panel sits beside; default: the one that got the event. */
   anchorOf?: () => Element | null;
 }
@@ -76,13 +80,19 @@ export function useTooltip({
   onOpen,
   blocked = false,
   navigationOnly = false,
+  layered = false,
+  disabled = false,
   anchorOf,
 }: TooltipTriggerOptions) {
   const id = useId();
   const [anchor, setAnchor] = useState<Element | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  // Hidden by Escape, a press or the open popup: hidden until the pointer or focus leaves the control.
+  // Hidden by Escape, a press or the open popup: hidden until the pointer or focus leaves the control. For a
+  // control's own tooltip a new pointerenter clears it too: one disabled or moved may never have said it was left.
   const suppressed = useRef(false);
+  const hovered = useRef(false);
+  const focused = useRef(false);
+  const openedByFocus = useRef(false);
   // Read when a pending timer fires.
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
@@ -99,36 +109,61 @@ export function useTooltip({
   useEffect(() => watchInput(document), []);
   useEffect(() => () => clearTimeout(timer.current), []);
   useEffect(() => {
-    if (blocked) dismiss();
-  }, [blocked, dismiss]);
+    if (!blocked) return;
+    // Only a control still under the pointer or holding focus stays hidden afterwards.
+    suppressed.current = hovered.current || focused.current;
+    hide();
+  }, [blocked, hide]);
+  useEffect(() => {
+    if (!disabled) return;
+    // A disabled control holds no focus, whether or not it said so.
+    focused.current = false;
+    if (openedByFocus.current) {
+      openedByFocus.current = false;
+      suppressed.current = false;
+      hide();
+    }
+  }, [disabled, hide]);
 
   // The anchor is read when the tooltip opens, so a child that swapped its element is followed.
-  const show = (target: Element) => {
+  const show = (target: Element, byFocus: boolean) => {
     if (suppressed.current || blockedRef.current || !label) return;
     const next = anchorOf ? anchorOf() : target;
     if (next === null) return;
+    openedByFocus.current = byFocus;
     setAnchor(next);
     onOpen?.();
   };
   const leave = () => {
     suppressed.current = false;
+    openedByFocus.current = false;
     hide();
   };
 
   const triggers = {
     onPointerEnter: (event: PointerEvent<Element>) => {
       if (event.pointerType === 'touch') return;
+      hovered.current = true;
+      // Not the `Tooltip` component's: rule 4 keeps that one hidden until it has seen the pointer leave.
+      if (!layered) suppressed.current = false;
       clearTimeout(timer.current);
       const target = event.currentTarget;
-      timer.current = setTimeout(() => show(target), tokens.motion.slow);
+      timer.current = setTimeout(() => show(target, false), tokens.motion.slow);
     },
-    onPointerLeave: leave,
+    onPointerLeave: () => {
+      hovered.current = false;
+      leave();
+    },
     onFocus: (event: FocusEvent<Element>) => {
+      focused.current = true;
       if (touched || (navigationOnly && !navigated) || !isFocusVisible(event.target)) return;
       clearTimeout(timer.current);
-      show(event.currentTarget);
+      show(event.currentTarget, true);
     },
-    onBlur: leave,
+    onBlur: () => {
+      focused.current = false;
+      leave();
+    },
   };
 
   const open = anchor !== null && !blocked && Boolean(label);
@@ -138,6 +173,7 @@ export function useTooltip({
       anchor={anchor}
       label={label as string}
       placement={placement}
+      layered={layered}
       onDismiss={(escape) => (escape ? dismiss() : hide())}
     />
   ) : null;

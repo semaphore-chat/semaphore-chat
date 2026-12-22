@@ -271,7 +271,9 @@ describe('ShellCall: the controls are the classic bar functions', () => {
     m.media = { ...m.media, isMicrophoneEnabled: false };
     renderWithKit(<ShellCall />);
     expect(screen.getByRole('button', { name: 'Mute' })).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.getByText('Hold V to talk', { exact: true })).toBeInTheDocument();
+    // The call bar's line (the mic's description holds the same words, hidden).
+    expect(screen.getByText('Hold V to talk', { exact: true, ignore: '[hidden]' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Mute' })).toHaveAccessibleDescription('Hold V to talk');
     click('Mute');
     expect(actions.toggleMute).not.toHaveBeenCalled();
   });

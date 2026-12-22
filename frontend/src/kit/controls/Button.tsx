@@ -1,5 +1,6 @@
 import {
   useContext,
+  useId,
   type AriaAttributes,
   type JSX,
   type MouseEvent,
@@ -195,14 +196,14 @@ export function Button({
   const wrapped = useContext(TooltipDescriptionContext) !== null;
   const hint = useTooltip({
     label: wrapped ? undefined : tip,
-    blocked: ariaExpanded === true || ariaExpanded === 'true',
+    blocked: disabled || ariaExpanded === true || ariaExpanded === 'true',
     navigationOnly: true,
+    disabled,
   });
-  const describedBy = joinIds(
-    useDescribedBy(ariaDescribedBy),
-    // Words that only repeat the name are not read a second time.
-    hint.open && tip !== (ariaLabel ?? children) ? hint.id : undefined,
-  );
+  // As IconButton's: a `tip` that says more than the name describes the button all the time.
+  const tipId = useId();
+  const description = !wrapped && tip !== (ariaLabel ?? children) ? tip : undefined;
+  const describedBy = joinIds(useDescribedBy(ariaDescribedBy), description === undefined ? undefined : tipId);
   // Disabled wins over loading: a disabled button shows no spinner.
   const spinnerInIconSlot = busy && startIcon !== undefined;
   const spinnerOverLabel = busy && startIcon === undefined;
@@ -236,7 +237,7 @@ export function Button({
         aria-describedby={describedBy}
         id={id}
         title={title}
-      {...(tip !== undefined && hint.triggers)}
+        {...(tip !== undefined && hint.triggers)}
         disableRipple
         $variant={variant}
         $size={size}
@@ -253,6 +254,11 @@ export function Button({
           </SpinnerOverlay>
         )}
       </Root>
+      {description !== undefined && (
+        <span id={tipId} hidden>
+          {description}
+        </span>
+      )}
       {hint.tooltip}
     </>
   );

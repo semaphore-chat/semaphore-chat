@@ -1,7 +1,7 @@
-import { createRef, useState } from 'react';
+import { createRef, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { act, fireEvent, screen } from '@testing-library/react';
-import { Button, Icon, IconButton, Menu, Tooltip } from '../../kit';
+import { Button, Dialog, ESCAPE_PRIORITY, Icon, IconButton, Menu, Tooltip, useScreenEscape } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { renderWithKit } from '../test-utils/renderWithKit';
 
@@ -78,19 +78,58 @@ describe('IconButton tooltip', () => {
     expect(inbox).not.toHaveAttribute('aria-describedby');
   });
 
-  it('shows `tip` instead, as a description, keeping the name and any other description', () => {
+  it('shows `tip` instead, described all the time, keeping the name and any other description', () => {
     renderWithKit(
       <>
         <IconButton icon="MicOff" label="Mute" tip="Muted by a moderator" aria-describedby="hint" />
         <span id="hint">Call bar</span>
       </>,
     );
+    // Before any hover, and unchanged while the tooltip shows: never twice.
+    expect(button()).toHaveAccessibleDescription('Call bar Muted by a moderator');
     hover(button());
-    const tip = tooltip()!;
-    expect(tip).toHaveTextContent('Muted by a moderator');
-    expect(button()).toHaveAttribute('aria-describedby', `hint ${tip.id}`);
+    expect(tooltip()).toHaveTextContent('Muted by a moderator');
+    expect(button()).toHaveAccessibleDescription('Call bar Muted by a moderator');
     fireEvent.pointerLeave(button());
-    expect(button()).toHaveAttribute('aria-describedby', 'hint');
+    expect(button()).toHaveAccessibleDescription('Call bar Muted by a moderator');
+  });
+
+  it('describes a Button by a `tip` that differs from its name, also while disabled', () => {
+    renderWithKit(
+      <Button disabled tip="Waiting for the upload">
+        Send
+      </Button>,
+    );
+    expect(button('Send')).toHaveAccessibleDescription('Waiting for the upload');
+    hover(button('Send'));
+    expect(tooltip()).not.toBeInTheDocument();
+  });
+
+  it('shows again after a popup that opened while the pointer and focus were elsewhere', () => {
+    const view = renderWithKit(<IconButton icon="Ellipsis" label="More" aria-expanded={false} />);
+    view.rerender(<IconButton icon="Ellipsis" label="More" aria-expanded />);
+    view.rerender(<IconButton icon="Ellipsis" label="More" aria-expanded={false} />);
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => button('More').focus());
+    expect(tooltip()).toHaveTextContent('More');
+  });
+
+  it('shows on a new hover after a press with no leave (the control moved or was disabled)', () => {
+    renderWithKit(<IconButton icon="Mic" label="Mute" />);
+    hover(button());
+    fireEvent.click(button());
+    expect(tooltip()).not.toBeInTheDocument();
+    hover(button());
+    expect(tooltip()).toHaveTextContent('Mute');
+  });
+
+  it('puts away a focus-opened tooltip when the button becomes disabled', () => {
+    const view = renderWithKit(<IconButton icon="Mic" label="Mute" />);
+    fireEvent.keyDown(document.body, { key: 'Tab' });
+    act(() => button().focus());
+    expect(tooltip()).toBeInTheDocument();
+    view.rerender(<IconButton icon="Mic" label="Mute" disabled />);
+    expect(tooltip()).not.toBeInTheDocument();
   });
 
   it('shows on focus reached with the keyboard, but not on focus the app moved there', () => {
@@ -178,6 +217,63 @@ describe('IconButton tooltip', () => {
     hover(button());
     expect(screen.getAllByRole('tooltip')).toHaveLength(1);
     expect(tooltip()).toHaveTextContent('Outer');
+  });
+});
+
+function Screen({ onEscape, children }: { onEscape: () => boolean; children: ReactNode }) {
+  useScreenEscape(onEscape, ESCAPE_PRIORITY.panel);
+  return <>{children}</>;
+}
+
+describe('Escape with a control tooltip showing', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+
+  const escape = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
+
+  it.each([
+    ['IconButton', <IconButton icon="Mic" label="Mute" />, () => button()],
+    ['Button tip', <Button tip="Mute your microphone">Mute</Button>, () => button()],
+    ['Icon', <Icon name="Lock" label="Private" />, () => screen.getByRole('img', { name: 'Private' })],
+  ])('closes the %s tooltip and the dialog with one press', (_kind, control, target) => {
+    const onClose = vi.fn();
+    renderWithKit(
+      <Dialog open onClose={onClose} title="Call" actions={<Button>Done</Button>}>
+        {control}
+      </Dialog>,
+    );
+    hover(target());
+    expect(tooltip()).toBeInTheDocument();
+    escape();
+    expect(onClose).toHaveBeenCalledWith('escape');
+    expect(tooltip()).not.toBeInTheDocument();
+  });
+
+  it('lets the screen step (a thread) have the same press', () => {
+    const onEscape = vi.fn(() => true);
+    renderWithKit(
+      <Screen onEscape={onEscape}>
+        <IconButton icon="Mic" label="Mute" />
+      </Screen>,
+    );
+    hover(button());
+    escape();
+    expect(onEscape).toHaveBeenCalledTimes(1);
+    expect(tooltip()).not.toBeInTheDocument();
+  });
+
+  it('goes with the dialog it is in', () => {
+    const dialog = (open: boolean) => (
+      <Dialog open={open} onClose={() => {}} title="Call" actions={<Button>Done</Button>}>
+        <IconButton icon="Mic" label="Mute" />
+      </Dialog>
+    );
+    const view = renderWithKit(dialog(true));
+    hover(button());
+    expect(tooltip()).toBeInTheDocument();
+    view.rerender(dialog(false));
+    expect(tooltip()).not.toBeInTheDocument();
   });
 });
 

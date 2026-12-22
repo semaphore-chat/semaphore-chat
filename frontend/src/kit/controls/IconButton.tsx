@@ -2,6 +2,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useRef,
   type AriaAttributes,
   type JSX,
@@ -259,12 +260,13 @@ export function IconButton({
     label: wrapped ? undefined : words,
     blocked: ariaExpanded === true || ariaExpanded === 'true',
     navigationOnly: true,
+    disabled,
   });
-  // Words that only repeat the name are not read a second time as a description.
-  const describedBy = joinIds(
-    useDescribedBy(ariaDescribedBy),
-    hint.open && words !== label && words !== name ? hint.id : undefined,
-  );
+  // A `tip` that says more than the name describes the button all the time, not only while the tooltip shows.
+  // Words that only repeat the name are not read a second time.
+  const tipId = useId();
+  const description = !wrapped && words !== label && words !== name ? words : undefined;
+  const describedBy = joinIds(useDescribedBy(ariaDescribedBy), description === undefined ? undefined : tipId);
   // A disabled button is not in the list: no tab stop, no clicks to report.
   const roving = disabled ? undefined : rowFocusProps(focus);
   const rovingRef = roving?.ref;
@@ -388,6 +390,12 @@ export function IconButton({
           </BadgeSlot>
         )}
       </Root>
+      {/* `hidden`: read as the button's description only, never a second time on its own. */}
+      {description !== undefined && (
+        <span id={tipId} hidden>
+          {description}
+        </span>
+      )}
       {hint.tooltip}
     </>
   );

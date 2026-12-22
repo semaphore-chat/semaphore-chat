@@ -43,7 +43,7 @@ export function Tooltip({ label, children, placement = 'top', onOpen }: TooltipP
     const first = wrapper.current?.firstElementChild;
     return first instanceof HTMLElement ? first : null;
   };
-  const { id, open, triggers, tooltip } = useTooltip({ label, placement, onOpen, anchorOf });
+  const { id, open, triggers, tooltip } = useTooltip({ label, placement, onOpen, anchorOf, layered: true });
 
   const claim = useCallback(() => {
     claims.current += 1;

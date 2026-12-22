@@ -210,7 +210,10 @@ on hover and keyboard focus, also while disabled, `aria-disabled` or loading.
 The tooltip leaves out ", current" and the badge's words. `tip` puts other words
 there (why it is off, a shorter name). While the menu or panel the button opened
 is showing, there is no tooltip (web: `aria-expanded`; native: `popupOpen`).
-Never wrap an IconButton in a second tooltip. On the web a press also puts the
+Never wrap an IconButton in a second tooltip.
+On the web, Escape closes this tooltip and carries on (one press still closes the
+dialog or panel underneath), and a `tip` that differs from the name describes the
+button all the time. On the web a press also puts the
 tooltip away, and focus the app moves itself (a dialog's first control, focus
 coming back after Escape) does not open it: only Tab, the arrows, Home and End
 do.
@@ -2908,7 +2911,8 @@ lists below say what each overlay still gets from MUI and the browser.
 - Escape closes it wherever focus is, and goes no further: a dialog under it
   stays open and the screen does not get the key. It then stays hidden until
   the pointer or focus leaves the control and comes back. That is the overlay
-  stack's rule.
+  stack's rule. It is for the Tooltip component: the tooltip a control brings
+  itself lets the key carry on.
 - While it is open, the control is linked to it as a description, merged with any
   description the control has. The control keeps its own name.
 - A tap on a text field, and a touch press on any control, never open it.
