@@ -9,6 +9,7 @@ import { registerRoute, NavigationRoute } from 'workbox-routing';
 import { CacheFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { swDbGet, swDbSet, SW_DB_KEYS } from './utils/swDb';
+import { askPageToOpen } from './utils/notificationOpen';
 import {
   buildCallRingOptions,
   buildMissedCallNotification,
@@ -17,7 +18,6 @@ import {
   getDeclineRequest,
   getMarkReadRequest,
   handleFriendRequestPush,
-  clearsBadgeOnClick,
   shouldShowRing,
   getNavigationHash,
   supportsNotificationActions,
@@ -242,20 +242,19 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
   const hash = getNavigationHash(data);
   const targetUrl = new URL(`/${hash}`, self.location.origin).href;
 
-  // Clear the SW-set badge flag (not for a friend request), then focus an existing same-origin window
-  // or open a new one; once the app opens, useAppBadge takes over with the
-  // exact unread count.
+  // Focus an existing same-origin window or open a new one. The app-icon badge is left
+  // alone: other messages or friend requests may still count, and the app (useAppBadge)
+  // knows the exact number.
   event.waitUntil(
-    (clearsBadgeOnClick(data) ? setBadgeFlag(false) : Promise.resolve()).then(() =>
-      self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
-    ).then(async (clients) => {
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (clients) => {
       const existing = clients.find(
         (c) => new URL(c.url).origin === self.location.origin,
       );
       if (existing) {
         try {
           await existing.focus();
-          if (existing.url !== targetUrl) {
+          if (!(await askPageToOpen(existing, hash))) {
+            // Only the hash differs from a page of the app's, so this reloads nothing (nor drops a call)
             await (existing as WindowClient).navigate(targetUrl);
           }
           return;

@@ -107,6 +107,15 @@ describe('useAppBadge', () => {
     expect(document.title).toBe('(3) Semaphore Chat');
   });
 
+  it('sets the badge again on focus, over the countless flag a push set meanwhile', () => {
+    renderWithUnreadCount(0);
+    mockClearAppBadge.mockClear();
+
+    window.dispatchEvent(new Event('focus'));
+
+    expect(mockClearAppBadge).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the plain base title before any count is cached', () => {
     renderWithUnreadCount(null, 'My Instance');
     expect(document.title).toBe('My Instance');

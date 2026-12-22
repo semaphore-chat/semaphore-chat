@@ -85,16 +85,19 @@ function getAudioCache(): Map<string, HTMLAudioElement> {
 // Standalone playSound (for use outside React components / in action files)
 // ---------------------------------------------------------------------------
 
-export function playSound(name: SoundName): void {
+/** Resolves to whether it played: a browser may refuse before the first click or key press. */
+export function playSound(name: SoundName): Promise<boolean> {
   const cache = getAudioCache();
   const audio = cache.get(name);
-  if (!audio) return;
+  if (!audio) return Promise.resolve(false);
 
   // Reset so rapid re-triggers work (e.g. multiple messages in quick succession)
   audio.currentTime = 0;
-  audio.play().catch(() => {
-    // Swallow autoplay restriction errors — user hasn't interacted yet
-  });
+  // Autoplay restriction errors are not thrown on: the user hasn't interacted yet
+  return Promise.resolve(audio.play()).then(
+    () => true,
+    () => false,
+  );
 }
 
 export function stopSound(name: SoundName): void {
@@ -112,7 +115,7 @@ export function stopSound(name: SoundName): void {
 
 export function useSound() {
   const play = useCallback((name: SoundName) => {
-    playSound(name);
+    void playSound(name);
   }, []);
 
   return { playSound: play };

@@ -17,7 +17,6 @@ import {
   getDeclineRequest,
   DECLINE_TOKEN_TTL_MS,
   handleFriendRequestPush,
-  clearsBadgeOnClick,
 } from '../../utils/swPush';
 
 const db = vi.hoisted(() => new Map<string, unknown>());
@@ -435,9 +434,4 @@ describe('handleFriendRequestPush', () => {
     expect(sw.show).not.toHaveBeenCalled();
   });
 
-  it('keeps the app icon flag on a friend request click only', () => {
-    expect(clearsBadgeOnClick(push.data)).toBe(false);
-    expect(clearsBadgeOnClick({ directMessageGroupId: 'g1' })).toBe(true);
-    expect(clearsBadgeOnClick(undefined)).toBe(true);
-  });
 });
