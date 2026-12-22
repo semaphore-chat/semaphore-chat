@@ -4,6 +4,7 @@ package io.livekit.android.room.participant
 
 import android.Manifest
 import android.app.Application
+import android.content.Intent
 import app.semaphorechat.android.NativeSharingTestRunner
 import io.livekit.android.room.DefaultsManager
 import io.livekit.android.room.ReconnectType
@@ -12,6 +13,7 @@ import io.livekit.android.room.track.video.CaptureDispatchObserver
 import io.livekit.android.room.track.LocalVideoTrack
 import io.livekit.android.room.track.LocalVideoTrackOptions
 import io.livekit.android.room.track.Track
+import io.livekit.android.room.track.screencapture.ScreenCaptureParams
 import io.livekit.android.room.track.VideoCaptureParameter
 import io.livekit.android.test.MockE2ETest
 import io.livekit.android.test.mock.MockEglBase
@@ -27,6 +29,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.runBlocking
+import livekit.LivekitModels
 import livekit.LivekitRtc
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.VideoCapturer
@@ -48,7 +52,8 @@ import org.robolectric.annotation.Config
 
 /**
  * The LiveKit patch's republish gate (#1426): while the SDK reconnects from scratch, a mic or
- * camera change waits until our tracks have been republished, and one turned off stays off.
+ * camera change waits until our tracks have been republished, and one turned off stays off, as
+ * does a screen share.
  * Unpatched (livekit-android 2.31.0) every case fails:
  * `-Psemaphore.livekitPatch=off --tests '*ReconnectPublishTest'`.
  *
@@ -87,6 +92,8 @@ class ReconnectPublishTest : MockE2ETest() {
 
     private val mic get() = local.getTrackPublication(Track.Source.MICROPHONE)
 
+    private val share get() = local.getTrackPublication(Track.Source.SCREEN_SHARE)
+
     private val camera get() = local.getTrackPublication(Track.Source.CAMERA)
 
     @Before
@@ -97,6 +104,11 @@ class ReconnectPublishTest : MockE2ETest() {
         wsFactory.registerSignalRequestHandler { request ->
             if (!request.hasAddTrack()) return@registerSignalRequestHandler false
             added += request.addTrack
+            if (request.addTrack.source == LivekitModels.TrackSource.SCREEN_SHARE && !holdAdds) {
+                // The harness answers every video track as a camera.
+                wsFactory.receiveMessage(published(request.addTrack))
+                return@registerSignalRequestHandler true
+            }
             holdAdds
         }
     }
@@ -148,12 +160,20 @@ class ReconnectPublishTest : MockE2ETest() {
     }
 
     private fun answer(request: LivekitRtc.AddTrackRequest) {
-        simulateMessageFromServer(
-            TestData.LOCAL_TRACK_PUBLISHED.toBuilder()
-                .setTrackPublished(TestData.LOCAL_TRACK_PUBLISHED.trackPublished.toBuilder().setCid(request.cid))
-                .build(),
-        )
+        simulateMessageFromServer(published(request))
         settle()
+    }
+
+    private fun published(request: LivekitRtc.AddTrackRequest): LivekitRtc.SignalResponse {
+        val track = when (request.source) {
+            LivekitModels.TrackSource.SCREEN_SHARE ->
+                TestData.LOCAL_VIDEO_TRACK.toBuilder().setSid("TR_local_share").setSource(request.source).build()
+            LivekitModels.TrackSource.CAMERA -> TestData.LOCAL_VIDEO_TRACK
+            else -> TestData.LOCAL_AUDIO_TRACK
+        }
+        return LivekitRtc.SignalResponse.newBuilder()
+            .setTrackPublished(LivekitRtc.TrackPublishedResponse.newBuilder().setCid(request.cid).setTrack(track))
+            .build()
     }
 
     /** [change] as the app makes it, without waiting; a refusal by exception reads as false. */
@@ -312,12 +332,175 @@ class ReconnectPublishTest : MockE2ETest() {
         assertEquals(false, mic?.muted)
     }
 
-    private fun cameraTrack() = LocalVideoTrack(
-        capturer = MockVideoCapturer(),
+    /** Publishes the mic and a screen share, whose capture [capturer] is. */
+    private suspend fun publishShare(capturer: CountingCapturer): LocalVideoTrack {
+        assertTrue(local.setMicrophoneEnabled(true))
+        val track = videoTrack(capturer, screencast = true)
+        assertTrue(local.publishVideoTrack(track))
+        assertNotNull(share)
+        component.rtcEngine().negotiatePublisher()
+        settle()
+        added.clear()
+        return track
+    }
+
+    private fun sharesAdded() = added.count { it.source == LivekitModels.TrackSource.SCREEN_SHARE }
+
+    @Test
+    fun aScreenShareStoppedDuringTheDropIsNotRepublished() = runTest {
+        connect()
+        val capturer = CountingCapturer()
+        publishShare(capturer)
+        drop()
+        val stop = change { local.setScreenShareEnabled(false) }
+        settle()
+
+        assertDone(stop, true)
+        assertTrue("the capture ends at once", capturer.stops > 0)
+        reconnect()
+
+        assertEquals("never published, not even for a moment", 0, sharesAdded())
+        assertNull(share)
+        assertNotNull("the mic comes back", mic)
+    }
+
+    @Test
+    fun aScreenShareLeftOnIsRepublished() = runTest {
+        connect()
+        publishShare(CountingCapturer())
+        drop()
+        reconnect()
+
+        assertEquals(1, sharesAdded())
+        assertEquals(false, share?.muted)
+    }
+
+    @Test
+    fun aScreenShareStoppedWhileItIsBeingRepublishedEndsUnpublished() = runTest {
+        connect()
+        val capturer = CountingCapturer()
+        val track = publishShare(capturer)
+        assertTrue(local.setMicrophoneEnabled(false))
+        drop()
+        holdAdds = true
+        reconnect()
+        val republish = added.single()
+
+        val stop = change { local.setScreenShareEnabled(false) }
+        settle()
+        assertFalse("sends nothing from now on", track.enabled)
+        assertFalse("waits for the publish in flight", stop.isCompleted)
+        holdAdds = false
+        answer(republish)
+
+        assertDone(stop, true)
+        assertNull(share)
+        assertTrue("the capture ended", capturer.stops > 0)
+    }
+
+    @Test
+    fun aScreenShareStartHeldByTheReconnectThenStoppedNeverStarts() = runTest {
+        connect()
+        drop()
+        var stopped = false
+        val start = coroutineRule.scope.async {
+            runCatching { local.setScreenShareEnabled(true, ScreenCaptureParams(Intent(), onStop = { stopped = true })) }
+        }
+        val stop = change { local.setScreenShareEnabled(false) }
+        reconnect()
+
+        assertTrue(start.isCompleted)
+        assertEquals("refused, before any capture began", Result.success(false), start.await())
+        assertFalse(stopped)
+        assertDone(stop, true)
+        assertEquals(0, added.size)
+    }
+
+    @Test
+    fun aClosingRoomStartsNothingForTheEnablesThatWaited() = runTest {
+        connect()
+        publish()
+        assertTrue(local.setMicrophoneEnabled(false))
+        // The server's answer to the leave would close the connection before the cleanup.
+        val ignoreLeave: (LivekitRtc.SignalRequest) -> Boolean = { it.hasLeave() }
+        wsFactory.registerSignalRequestHandler(ignoreLeave)
+        drop()
+        rejoin()
+        subscriberUp()
+        assertEquals("connected, but not republished yet", Room.State.CONNECTED, room.state)
+        // The first waits for the republish, the second for the first.
+        val enables = List(2) { coroutineRule.scope.async { runCatching { local.setMicrophoneEnabled(true) } } }
+        settle()
+        // Making a mic track now throws, so an enable that tries is seen, whatever disposes it later.
+        val app = Shadows.shadowOf(context as Application)
+        app.denyPermissions(Manifest.permission.RECORD_AUDIO)
+
+        room.disconnect()
+        settle()
+
+        enables.forEach { assertEquals(Result.success(false), it.await()) }
+        assertEquals("nothing is published on a closing room", emptyList<LivekitRtc.AddTrackRequest>(), added)
+        // The next connect works again.
+        app.grantPermissions(Manifest.permission.RECORD_AUDIO)
+        wsFactory.unregisterSignalRequestHandler(ignoreLeave)
+        connect()
+        assertTrue(local.setMicrophoneEnabled(true))
+    }
+
+    @Test
+    fun aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed() = runTest {
+        connect()
+        val capturer = CountingCapturer()
+        assertTrue(local.publishVideoTrack(videoTrack(capturer)))
+        assertTrue(local.setMicrophoneEnabled(true))
+        // The server's answer to the leave would end the republish before the cleanup.
+        wsFactory.registerSignalRequestHandler { it.hasLeave() }
+        component.rtcEngine().negotiatePublisher()
+        settle()
+        added.clear()
+        drop()
+        holdAdds = true
+        reconnect()
+        answer(added.single())
+        assertNotNull("the camera is back", camera)
+        assertEquals("and the mic is being republished", 2, added.size)
+        // The user's off lands in the middle of the cleanup, right after the camera's dispose.
+        capturer.onDispose = { runBlocking { local.setCameraEnabled(false) } }
+
+        room.disconnect()
+        settle()
+
+        assertTrue("the room's end disposes the camera", capturer.disposed)
+        assertEquals("a disposed capture was stopped", 0, capturer.stopsAfterDispose)
+    }
+
+    /** A capture that counts its stops, and says whether one came after its dispose. */
+    private class CountingCapturer : VideoCapturer by MockVideoCapturer() {
+        var stops = 0
+        var stopsAfterDispose = 0
+        var disposed = false
+        var onDispose: () -> Unit = {}
+
+        override fun stopCapture() {
+            stops++
+            if (disposed) stopsAfterDispose++
+        }
+
+        override fun dispose() {
+            if (disposed) return
+            disposed = true
+            onDispose()
+        }
+    }
+
+    private fun cameraTrack() = videoTrack(MockVideoCapturer())
+
+    private fun videoTrack(capturer: VideoCapturer, screencast: Boolean = false) = LocalVideoTrack(
+        capturer = capturer,
         source = MockVideoSource(),
         name = "",
         options = LocalVideoTrackOptions(
-            isScreencast = false,
+            isScreencast = screencast,
             deviceId = null,
             position = null,
             captureParams = VideoCaptureParameter(width = 1280, height = 720, maxFps = 30),

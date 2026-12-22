@@ -383,12 +383,21 @@ and upstream main (checked 2026-12-12); no upstream issue yet.
 `republishTracks()` puts them back later, from a copy it saved; `Reconnected` is posted before
 that, and nothing public says when it is over. A mic or camera changed in between went wrong: one
 never published was added before the new connection existed (a track the server lists with no
-sound), an unmute that got through was torn down again by the republish, and a camera turned off
-had no publication to mute, so it came back live. Now `setTrackEnabled`, for a source with no
-publication, waits until `republishTracks()` returns (false, publishing nothing, if the room is
-cleaned up first). A disable does not queue for that: it mutes the saved publication at once, so
-the republish skips it, and an enable still waiting gives way to it. Not covered: a first publish
-cut off by a quick (resume) reconnect, and the screen share, which only waits.
+sound), an unmute that got through was torn down again by the republish, and a camera or screen
+share turned off had no publication to act on, so it came back live. Now `setTrackEnabled`, for a
+source with no publication:
+
+- **on** waits until `republishTracks()` returns. It gives way to an off that came after it (a
+  screen share that never started returns false), and returns false, starting nothing, if the room
+  is cleaned up first;
+- **off** marks the saved publication muted at once, so the republish skips it, and ends the
+  camera's or the share's capture. It waits only if that publication is being republished at that
+  moment: nothing more is sent on it, and it ends muted, or for a share unpublished.
+
+`cleanup()` marks the participant closed until the next connect and takes the saved list before it
+disposes any track, so an off can't touch a disposed one; it opens the gate last, so an on that was
+waiting finds the room closed. It also ends the tracks the reconnect had not republished yet. Not
+covered: a first publish cut off by a quick (resume) reconnect.
 
 How the patch is built:
 
@@ -433,10 +442,13 @@ How the patch is built:
   dispose lands inside the read in both held cases, the late-disposed track's id is read, and a
   disposed published track makes `publishTracksInfo()` throw.
 - `app/src/test/.../io/livekit/android/room/participant/ReconnectPublishTest.kt` runs full
-  reconnects over the same harness and changes the mic and camera during them, watching which
-  tracks the client asks the server to add. Without the patch every case fails.
+  reconnects over the same harness and changes the mic, camera and screen share during them,
+  watching which tracks the client asks the server to add. Without the patch every case fails but
+  two: `aScreenShareLeftOnIsRepublished` guards what already worked, and
+  `aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed` guards the patch's own code.
   `DeviceVoiceTest.anUnmuteDuringAFullReconnectIsHeard` does one case against a real LiveKit
-  server.
+  server, which it makes forget us (`NODE_FAILURE`): the open-source server ignores the SDK's
+  `SERVER_LEAVE_FULL_RECONNECT` scenario.
 - They run without the patch with:
 
   ```
@@ -467,7 +479,7 @@ On a LiveKit bump, for each file:
 
 - if the new release has the fix (for `PeerConnectionTransport`, #1091 or another fix for #1090;
   for `LocalParticipant`, every `rtcTrack.id()` in the file read inside `withRTCTrack`, and a
-  change made during a full reconnect held until the republish): delete the
+  change made during a full reconnect held until the republish, an off never republished): delete the
   file and its `.patch`, its entry in `LiveKitPatch.FILES` and its sha256 property, and check that
   its test passes on the plain SDK (keep the test). With both files gone, delete `livekit-patch/`,
   its `include` in `settings.gradle.kts`, the transform section of `app/build.gradle.kts` and the
