@@ -82,8 +82,9 @@ pub struct Timeouts {
     pub refresh_total: Duration,
     /// For a caller waiting on its own write to the secret store, which stays queued after that.
     pub store_wait: Duration,
-    /// An upload fails when the connection takes none of the file for this long. There is no limit
-    /// on the whole upload: a large file on a slow link takes as long as it takes.
+    /// An upload fails when the connection takes none of the file for this long, or the file takes
+    /// this long to open. This client sets no limit on the whole upload, so a large file on a slow
+    /// link isn't cut off here; the server, or a proxy in front of it, may have one.
     pub upload_stall: Duration,
     /// For the answer, once the last of the file has been taken.
     pub upload_reply: Duration,

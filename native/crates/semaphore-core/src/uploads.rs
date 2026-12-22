@@ -28,7 +28,7 @@ pub(crate) struct UploadFile {
     name: String,
     mime_type: String,
     source: UploadSource,
-    /// Measured when the job was made.
+    /// Measured before the job was made.
     size: u64,
     sent: u64,
     failed: Option<ErrorView>,
@@ -58,20 +58,20 @@ impl UploadJob {
     pub fn new(
         conversation: Conversation,
         client_id: String,
-        files: Vec<OutgoingFile>,
+        files: Vec<(OutgoingFile, u64)>,
         has_text: bool,
         next: &mut u64,
     ) -> Self {
         let files = files
             .into_iter()
-            .map(|file| {
+            .map(|(file, size)| {
                 *next += 1;
                 let source = UploadSource::new(file.body);
                 UploadFile {
                     id: *next,
                     name: file.name,
                     mime_type: file.mime_type,
-                    size: source.size(),
+                    size,
                     source,
                     sent: 0,
                     failed: None,
@@ -346,7 +346,9 @@ impl Core {
             {
                 let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
                 let step = (total / PROGRESS_EVERY_FRACTION).max(1);
-                if sent < total && sent < last.0 + step && now < last.1 + PROGRESS_EVERY_MS {
+                // Less than last time is a file starting over, which the row hears at once.
+                let onward = sent >= last.0 && sent < last.0 + step;
+                if sent < total && onward && now < last.1 + PROGRESS_EVERY_MS {
                     return;
                 }
                 *last = (sent, now);

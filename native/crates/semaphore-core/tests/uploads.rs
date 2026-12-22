@@ -687,6 +687,35 @@ async fn late_progress_after_removal_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_file_that_starts_over_shows_it_at_once() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 100)]).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    let progress = rig
+        .backend
+        .upload_progress
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("progress callback");
+
+    progress(60);
+    rig.sync();
+    assert_eq!(rig.row("real").uploads[0].sent_bytes, 60);
+    // The clock hasn't moved: only going backwards gets this past the throttle.
+    progress(0);
+    rig.sync();
+    assert_eq!(rig.row("real").uploads[0].sent_bytes, 0);
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_refused_delete_releases_the_slot() {
     let mut rig = Rig::new()
         .signed_in()

@@ -85,15 +85,6 @@ impl UploadSource {
             })),
         }
     }
-
-    /// The size now, for what the row shows; 0 for a file that can't be read, which the upload
-    /// then says. An attempt measures the file again itself.
-    pub fn size(&self) -> u64 {
-        match self {
-            Self::Bytes(bytes) => bytes.len() as u64,
-            Self::File(file) => std::fs::metadata(&file.path).map_or(0, |meta| meta.len()),
-        }
-    }
 }
 
 /// A file on disk to upload.

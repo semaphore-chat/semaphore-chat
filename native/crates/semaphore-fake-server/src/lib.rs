@@ -239,6 +239,10 @@ pub(crate) struct Inner {
     /// `set_count_uploads`: uploads are hashed as they arrive and not kept.
     pub count_uploads: std::sync::atomic::AtomicBool,
     pub upload_digests: Mutex<Vec<UploadDigest>>,
+    /// `set_refuse_before_reading`, and what then came of the refused body.
+    pub refuse_before_reading: std::sync::atomic::AtomicBool,
+    pub refused_bytes: std::sync::atomic::AtomicU64,
+    pub refused_ended: std::sync::atomic::AtomicBool,
     inflight: AtomicUsize,
     /// Responses whose handler has run and that `hold_responses` is holding now.
     held: AtomicUsize,
@@ -669,6 +673,9 @@ impl FakeServer {
             next_receipt: std::sync::atomic::AtomicU64::new(0),
             count_uploads: Default::default(),
             upload_digests: Mutex::new(Vec::new()),
+            refuse_before_reading: Default::default(),
+            refused_bytes: Default::default(),
+            refused_ended: Default::default(),
             inflight: AtomicUsize::new(0),
             held: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
@@ -868,6 +875,22 @@ impl FakeServer {
         self.inner
             .count_uploads
             .store(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// An expired token is then refused before the request's body is read, rather than after.
+    pub fn set_refuse_before_reading(&self, early: bool) {
+        self.inner
+            .refuse_before_reading
+            .store(early, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bytes of a body refused early that arrived, and whether the sending of it is over.
+    pub fn refused_body(&self) -> (u64, bool) {
+        let order = std::sync::atomic::Ordering::Relaxed;
+        (
+            self.inner.refused_bytes.load(order),
+            self.inner.refused_ended.load(order),
+        )
     }
 
     /// The uploads received while counting, in order.

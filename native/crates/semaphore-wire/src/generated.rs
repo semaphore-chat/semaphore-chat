@@ -1598,6 +1598,16 @@ pub mod types {
         #[serde(rename = "communityId")]
         pub community_id: ::std::string::String,
     }
+    ///`ChannelReadPositionDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ChannelReadPositionDto {
+        #[serde(rename = "channelId")]
+        pub channel_id: ::std::string::String,
+        #[serde(rename = "lastReadAt")]
+        pub last_read_at: ::jiff::Timestamp,
+        #[serde(rename = "lastReadMessageId")]
+        pub last_read_message_id: ::std::string::String,
+    }
     ///`ChannelUpdatedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ChannelUpdatedPayloadDto {

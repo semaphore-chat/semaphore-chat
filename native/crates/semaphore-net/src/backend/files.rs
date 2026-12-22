@@ -77,6 +77,8 @@ impl FilesBackend for HttpBackend {
             }
             refreshed = true;
             self.refresh_shared(seen, None).await?;
+            // The file starts over.
+            progress(0);
         }
     }
 

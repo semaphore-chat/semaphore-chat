@@ -1178,13 +1178,14 @@ fn read_files(files: Vec<FileSource>) -> Result<Vec<OutgoingFile>, semaphore_cor
         .map(|file| {
             let (name, body) = match file {
                 FileSource::Path(name, path) => {
-                    let regular = std::fs::File::open(&path)
-                        .and_then(|file| file.metadata())
+                    // Looked at before it is opened: opening a FIFO waits for a writer.
+                    let regular = std::fs::metadata(&path)
                         .and_then(|meta| {
                             meta.is_file()
                                 .then_some(())
                                 .ok_or_else(|| std::io::Error::other("not a file"))
-                        });
+                        })
+                        .and_then(|()| std::fs::File::open(&path).map(drop));
                     if let Err(error) = regular {
                         return Err(semaphore_core::CoreError::Failed {
                             message: format!("couldn't read {name}: {error}"),
@@ -1324,6 +1325,26 @@ mod tests {
             pane.on_core(&connected, cx);
         });
         assert_eq!(marked(cx), None, "nothing is read while hidden");
+    }
+
+    /// Opening a FIFO waits for a writer, so it must be turned away before that.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_being_opened() {
+        let path = std::env::temp_dir().join(format!("semaphore-app-fifo-{}", std::process::id()));
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        let (answer, answered) = std::sync::mpsc::channel();
+        let source = FileSource::Path("pipe".into(), path.clone());
+        std::thread::spawn(move || answer.send(read_files(vec![source]).map(drop)));
+        let result = answered.recv_timeout(std::time::Duration::from_secs(10));
+        // Lets a blocked open go.
+        let _writer = result
+            .is_err()
+            .then(|| std::fs::File::options().write(true).open(&path));
+        let _ = std::fs::remove_file(&path);
+        let error = result.expect("read_files returns").expect_err("not a file");
+        assert!(error.to_string().contains("not a file"), "{error}");
     }
 
     fn message_row(seq: i64, id: &str) -> MessageRow {

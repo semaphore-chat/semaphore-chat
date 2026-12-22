@@ -33,6 +33,17 @@ pub enum FileBody {
     },
 }
 
+impl FileBody {
+    /// The size now, for what the row shows; 0 for a file that can't be read, which the upload
+    /// then says. An attempt measures the file again itself. Asks the disk, which can block.
+    pub(crate) fn size(&self) -> u64 {
+        match self {
+            Self::Bytes(bytes) => bytes.len() as u64,
+            Self::Path { path, .. } => std::fs::metadata(path).map_or(0, |meta| meta.len()),
+        }
+    }
+}
+
 impl Default for FileBody {
     fn default() -> Self {
         Self::Bytes(Vec::new())
