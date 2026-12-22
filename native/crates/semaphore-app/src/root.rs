@@ -1206,10 +1206,21 @@ impl AppRoot {
             },
         };
         let prefill = self.config.server_url.clone();
+        let imported = self
+            .config
+            .imported_server
+            .clone()
+            .filter(|_| prefill.is_none() && self.server.is_none());
         let auth = cx.new(|cx| {
             let mut auth = AuthScreen::new(step, window, cx);
             if let Some(url) = &prefill {
                 auth.set_server_url(url, window, cx);
+            }
+            if let Some(server) = imported {
+                auth.set_server_url(&server.url, window, cx);
+                if let Some(name) = &server.name {
+                    auth.set_server_name(name, window, cx);
+                }
             }
             auth
         });

@@ -519,6 +519,20 @@ impl AuthScreen {
         cx.notify();
     }
 
+    /// Fills in the connect step's name, for an address brought over with one.
+    pub fn set_server_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let name = name.to_owned();
+        self.server_name
+            .update(cx, |field, cx| field.set_value(name, window, cx));
+        cx.notify();
+    }
+
+    /// What the connect step's address and name fields hold.
+    pub fn server_fields(&self, cx: &App) -> (String, String) {
+        let value = |field: &Entity<InputState>| field.read(cx).value().to_string();
+        (value(&self.server_url), value(&self.server_name))
+    }
+
     /// Empties the connect step's name: it was typed for another server.
     pub fn clear_server_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.server_name

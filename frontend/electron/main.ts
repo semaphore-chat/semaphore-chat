@@ -21,6 +21,8 @@ import { BrowserLoginSessions, type BrowserLoginAttempt, type BrowserLoginResult
 import { choosePasswordStore, probeSecretService } from './passwordStore';
 import log from 'electron-log/main';
 import { formatVoiceLogEntry } from './voiceLog';
+import { withNativeBlock } from './native-handover';
+import { writeSettingsFile } from './settings-file';
 import { createAppUrlPolicy, type AppUrlPolicy } from './navigation-policy';
 
 // The app's log file (electron-log's default location: Linux
@@ -56,7 +58,13 @@ function getSetting<K extends keyof AppSettings>(key: K): AppSettings[K] {
 function setSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
   const settings = loadSettings();
   settings[key] = value;
-  fs.writeFileSync(getSettingsPath(), JSON.stringify(settings, null, 2));
+  saveSettings(settings);
+}
+
+function saveSettings(settings: AppSettings): void {
+  writeSettingsFile(getSettingsPath(), settings, (error) =>
+    log.warn('Could not save settings.json', error),
+  );
 }
 
 // Linux: Chromium only uses a keyring for safeStorage on desktops it knows
@@ -711,13 +719,19 @@ function setupIpcHandlers() {
   });
 
   handleTrusted('settings:set', (_event, key: string, value: unknown) => {
-    const current = loadSettings();
-    if (!Object.prototype.hasOwnProperty.call(current, key)) {
+    // The known settings only: the file also holds the `native` block, which
+    // only `handover:save` writes.
+    if (!Object.prototype.hasOwnProperty.call(settingsDefaults, key)) {
       throw new Error(`Invalid settings key: ${key}`);
     }
     setSetting(key as keyof AppSettings, value as AppSettings[keyof AppSettings]);
     rebuildMenus();
     return loadSettings();
+  });
+
+  // What the native desktop app reads on its first run (see native-handover.ts)
+  handleTrusted('handover:save', (_event, input: unknown) => {
+    saveSettings(withNativeBlock(loadSettings(), input));
   });
 
   // Secure storage handlers — encrypt refresh token via OS keychain

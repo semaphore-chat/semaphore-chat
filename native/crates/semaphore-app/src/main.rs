@@ -235,10 +235,8 @@ fn main() -> ExitCode {
             identity::register(&data_dir);
             // First run only: the Electron app's non-secret settings, when it has a file.
             match semaphore_app::electron_import::import_once(&data_dir) {
-                semaphore_app::electron_import::Import::Imported { close_to_tray } => {
-                    log::info!(
-                        "imported the Electron app's settings: close to tray = {close_to_tray}"
-                    );
+                semaphore_app::electron_import::Import::Imported(_) => {
+                    log::info!("imported the Electron app's settings");
                 }
                 semaphore_app::electron_import::Import::Failed(error) => {
                     log::warn!("importing the Electron app's settings failed: {error}");
@@ -246,6 +244,12 @@ fn main() -> ExitCode {
                 semaphore_app::electron_import::Import::Nothing(_) => {}
             }
             let settings = semaphore_app::settings::SettingsStore::load(&data_dir);
+            // Until the first sign-in: the server the Electron app used, in the address field.
+            let imported_server = semaphore_app::electron_import::server_to_prefill(
+                &data_dir,
+                server_url.as_deref(),
+                semaphore_app::electron_import::electron_user_data_dir().as_deref(),
+            );
             // W13: the updater runs only if this build has a feed and this install can update;
             // `update` also carries why not, for the settings row.
             let update = semaphore_app::update::start();
@@ -324,6 +328,7 @@ fn main() -> ExitCode {
                 secrets: Arc::new(KeyringSecrets::new()),
                 clock: Arc::new(SystemClock),
                 server_url,
+                imported_server,
                 time: TimeFormat::default(),
                 scrollbar: true,
                 settings,

@@ -11,6 +11,7 @@ import { contextBridge, ipcRenderer, IpcRendererEvent } from 'electron';
 import type { SecureStorageAvailability, SecureStorageStoreResult } from './secure-storage.types';
 import type { DeepLinkRoute } from './deep-link-parser';
 import type { BrowserLoginResult } from './browser-login';
+import type { NativeHandover } from './native-handover';
 
 /**
  * Update information passed from main process
@@ -191,6 +192,12 @@ const electronAPI = {
 
   setSetting: (key: string, value: unknown) => {
     return ipcRenderer.invoke('settings:set', key, value);
+  },
+
+  // Server address and settings for the native desktop app (validated by
+  // main, see native-handover.ts). Never anything of the session.
+  saveNativeHandover: (handover: NativeHandover): Promise<void> => {
+    return ipcRenderer.invoke('handover:save', handover);
   },
 
   // Secure token storage (OS keychain via safeStorage)
