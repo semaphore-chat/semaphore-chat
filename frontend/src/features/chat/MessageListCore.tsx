@@ -90,7 +90,7 @@ export interface MessageListCoreProps {
   onLoadMore?: () => Promise<void>;
 
   // Newer pagination (anchored mode)
-  onLoadNewer?: () => Promise<void>;
+  onLoadNewer?: () => Promise<unknown>;
   isLoadingNewer?: boolean;
   hasNewer?: boolean;
 

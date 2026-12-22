@@ -52,6 +52,9 @@ const touchTarget = {
   minHeight: TOUCH_TARGETS.MINIMUM,
 } as const;
 
+/** How close to the bottom (px) still counts as reading the newest replies. */
+const AT_END_PX = 40;
+
 export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   parentMessage,
   channelId,
@@ -62,6 +65,12 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
 }) => {
   const theme = useTheme();
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  // Whether new replies scroll into view: the reader is at the end, or asked for more (sent a reply, loaded a page).
+  const atEndRef = useRef(true);
+  // The sends and page loads still on their way: new replies are followed meanwhile.
+  const asksRef = useRef(new Set<object>());
+  const lastScrollTopRef = useRef(0);
   const parentMessageId = parentMessage.id;
   const { closeThread } = useThreadPanel();
   // Tablet keeps the side drawer, but it is still a touch layout: header
@@ -88,12 +97,18 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     if (openedThreadRef.current !== parentMessageId) {
       if (isLoading || error) return;
       openedThreadRef.current = parentMessageId;
+      asksRef.current.clear();
       seenReplyCountRef.current = replies.length;
+      const scroller = scrollRef.current;
+      atEndRef.current =
+        !fullScreen || !scroller || scroller.scrollHeight - scroller.clientHeight < AT_END_PX;
       if (fullScreen) return;
     } else if (replies.length === seenReplyCountRef.current) {
       return;
     }
     seenReplyCountRef.current = replies.length;
+    // A reader who scrolled up is not moved, e.g. by replies missed during a disconnect (#839).
+    if (!atEndRef.current && asksRef.current.size === 0) return;
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [replies.length, isLoading, error, parentMessageId, fullScreen]);
 
@@ -101,7 +116,32 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     closeThread();
   };
 
-  const handleLoadMore = useCallback(() => void loadMore(), [loadMore]);
+  // Follows the end while what the reader asked for is on its way (a sent reply can arrive before its ack). The
+  // returned function settles it: a success leaves them following, a failure leaves them where they were.
+  const followNext = useCallback(() => {
+    const ask = {};
+    asksRef.current.add(ask);
+    return (succeeded: boolean) => {
+      // Gone already if the reader scrolled up meanwhile: their scroll wins.
+      if (asksRef.current.delete(ask) && succeeded) atEndRef.current = true;
+    };
+  }, []);
+
+  const handleLoadMore = useCallback(() => {
+    const done = followNext();
+    void loadMore().then(done);
+  }, [loadMore, followNext]);
+
+  // Only scrolling up leaves the end: a smooth scroll on its way down has not.
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
+    if (scrollHeight - scrollTop - clientHeight < AT_END_PX) atEndRef.current = true;
+    else if (scrollTop < lastScrollTopRef.current) {
+      atEndRef.current = false;
+      asksRef.current.clear();
+    }
+    lastScrollTopRef.current = scrollTop;
+  };
 
   const contextId = channelId || directMessageGroupId || "";
 
@@ -297,6 +337,8 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
       {/* Replies */}
       <Box
         data-testid="thread-scroll"
+        ref={scrollRef}
+        onScroll={handleScroll}
         sx={{
           flex: 1,
           minHeight: 0,
@@ -326,7 +368,12 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
           }),
         }}
       >
-        <ThreadMessageInput parentMessageId={parentMessageId} communityId={communityId} channelId={channelId} />
+        <ThreadMessageInput
+          parentMessageId={parentMessageId}
+          communityId={communityId}
+          channelId={channelId}
+          onSend={followNext}
+        />
       </Box>
     </Box>
   );

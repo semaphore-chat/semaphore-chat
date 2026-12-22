@@ -1,6 +1,11 @@
-/** Reading one page of a channel's or DM's message list: shared by the query (useMessages) and the resync. */
+/** Reading one page of a channel's or DM's message list, or of a thread's replies: shared with the resync. */
 import type { QueryKey } from '@tanstack/react-query';
-import { messagesControllerFindAllForChannel, messagesControllerFindAllForGroup } from '../api-client/sdk.gen';
+import {
+  messagesControllerFindAllForChannel,
+  messagesControllerFindAllForGroup,
+  threadsControllerGetReplies,
+} from '../api-client/sdk.gen';
+import type { ThreadRepliesResponseDto } from '../api-client/types.gen';
 import type { MessagesPage } from './messageCacheUpdaters';
 
 export interface MessageList {
@@ -28,4 +33,36 @@ export function messageListFromKey(queryKey: QueryKey): MessageList | undefined 
   if (_id === 'messagesControllerFindAllForChannel' && path?.channelId) return { type: 'channel', id: path.channelId };
   if (_id === 'messagesControllerFindAllForGroup' && path?.groupId) return { type: 'dm', id: path.groupId };
   return undefined;
+}
+
+export interface ThreadList {
+  parentMessageId: string;
+  limit: number;
+}
+
+export async function fetchThreadPage({
+  parentMessageId,
+  limit,
+  continuationToken,
+  signal,
+}: ThreadList & { continuationToken: string; signal: AbortSignal }): Promise<ThreadRepliesResponseDto> {
+  const { data } = await threadsControllerGetReplies({
+    path: { parentMessageId },
+    query: { limit, continuationToken },
+    throwOnError: true,
+    signal,
+  });
+  return data;
+}
+
+/** The thread a query key reads from its start: the entry every writer uses, not a later page's. */
+export function threadFromKey(queryKey: QueryKey): ThreadList | undefined {
+  const { _id, path, query } = (queryKey[0] ?? {}) as {
+    _id?: string;
+    path?: { parentMessageId?: string };
+    query?: { limit?: number; continuationToken?: string };
+  };
+  if (_id !== 'threadsControllerGetReplies' || !path?.parentMessageId || !query?.limit) return undefined;
+  if (query.continuationToken) return undefined;
+  return { parentMessageId: path.parentMessageId, limit: query.limit };
 }

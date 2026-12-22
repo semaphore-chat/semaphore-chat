@@ -34,6 +34,7 @@ import { ALL_CAPS, timedOutCaps, type Caps } from '../fixtures/channelPermission
 import { composerDraftStorageKey } from '../../hooks/useComposerDraft';
 import { RECENT_EMOJI_STORAGE_KEY } from '../../data/chat/useEmojiPicker';
 import { showcaseGifHandlers } from '../fixtures/showcaseGifs';
+import { threadCatchUp } from '../fixtures/threadCatchUp';
 
 const chat = LOUNGE_ROUTES.find((route) => route.path === LOUNGE_CHAT_FIXTURE_PATH)!;
 const CHANNEL = 'ch-general';
@@ -232,7 +233,10 @@ function Frame({
   search,
   steps = NO_STEPS,
   recent,
+  extra,
 }: {
+  /** Rendered beside the chat (it draws nothing). */
+  extra?: JSX.Element;
   mode: ModeName;
   /** The emoji picker's recently used list (cleared when not given, so stories do not share it). */
   recent?: string[];
@@ -257,7 +261,14 @@ function Frame({
     setReady(true);
   }, [search, navigate]);
   useSteps(steps);
-  return ready ? <FrameOnly mode={mode} /> : <></>;
+  return ready ? (
+    <>
+      <FrameOnly mode={mode} />
+      {extra}
+    </>
+  ) : (
+    <></>
+  );
 }
 
 const NO_STEPS: Parameters<typeof useSteps>[0] = [];
@@ -287,11 +298,12 @@ const story = (
     search?: string;
     steps?: Parameters<typeof useSteps>[0];
     recent?: string[];
+    extra?: JSX.Element;
   } = {},
 ) =>
   defineComponent(
     bigCommunityScenario,
-    () => <Frame mode={options.mode ?? 'dark'} draft={options.draft} draftKey={options.draftKey} search={options.search} steps={options.steps} recent={options.recent} />,
+    () => <Frame mode={options.mode ?? 'dark'} draft={options.draft} draftKey={options.draftKey} search={options.search} steps={options.steps} recent={options.recent} extra={options.extra} />,
     {
     maxWidth: false,
     // First match wins: the story's own, then the chat's, then the community's.
@@ -712,6 +724,15 @@ const openRepliesButton = {
 
 /** A thread open over its channel: the parent, "3 replies", the replies, Follow on, the reply composer. */
 export const ThreadOpen = story({ handlers: threadHandlers(), steps: [openRepliesButton] });
+
+const catchUp = threadCatchUp('u-kwam3');
+
+/** A thread that catches up after a reconnect (see `fixtures/threadCatchUp`): 30 replies loaded, followed. */
+export const ThreadMissedReplies = story({
+  handlers: [catchUp.handler, metadataHandler(true)],
+  steps: [openRepliesButton],
+  extra: <catchUp.Events />,
+});
 
 /** The same, light. */
 export const ThreadOpenLight = story({ mode: 'light', handlers: threadHandlers(), steps: [openRepliesButton] });
