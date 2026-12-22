@@ -312,14 +312,20 @@ impl Core {
             Err(error) => Err((error, false)),
         };
         self.write(|state, now| {
-            state.w4_replay_op_done();
             let current = state.call == call
                 && state.w4.replay_live
                 && state.w4.replay_done_for.as_deref() == Some(tracks.video_sid.as_str());
+            // The stop names no session, so what a stale start began is stopped before a waiting
+            // start runs: after it, the stop would end the new share's buffer (#880).
+            if result.is_ok() && !current {
+                state.w4_replay_stop_first();
+            } else {
+                state.w4_replay_op_done();
+            }
             let ended = std::mem::take(&mut state.w4.replay_ended);
             match result {
                 // The share or the call ended while this ran: stop what it started.
-                Ok(_) if !current => state.w4_replay_op(ReplayOp::Stop),
+                Ok(_) if !current => {}
                 Ok(started) => {
                     let ended_already = ended
                         .into_iter()

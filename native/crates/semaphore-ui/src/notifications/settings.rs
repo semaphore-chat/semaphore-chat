@@ -139,8 +139,10 @@ impl SettingsForm {
         None
     }
 
-    /// The fields that changed. A cleared time is sent as "", and changed hours, or hours saved
-    /// without a zone, carry `local_timezone`, so they mean this user's clock.
+    /// The fields that changed. A cleared time is sent as "". The DND hours go as a pair, when
+    /// either changed or DND is turned on: `saved` can be older than the server's, and one time
+    /// alone means all day there. Sent hours, or hours saved without a zone, carry
+    /// `local_timezone`, so they mean this user's clock.
     pub fn patch(
         &self,
         local_timezone: Option<&str>,
@@ -160,19 +162,17 @@ impl SettingsForm {
             dm_notifications: changed(saved.dm_notifications, draft.dm_notifications),
             ..NotificationSettingsPatch::default()
         };
-        let mut hours_changed = false;
-        if saved.dnd_start != draft.dnd_start {
+        let send_hours = saved.dnd_start != draft.dnd_start
+            || saved.dnd_end != draft.dnd_end
+            || (draft.dnd && !saved.dnd);
+        if send_hours {
             patch.dnd_start = Some(time_text(&draft.dnd_start).to_owned());
-            hours_changed = true;
-        }
-        if saved.dnd_end != draft.dnd_end {
             patch.dnd_end = Some(time_text(&draft.dnd_end).to_owned());
-            hours_changed = true;
         }
         // Hours saved without a zone count as UTC (core's `dnd_active`, as the server's
         // `isDndActive`), so any save fills it in. A zone already stored moves only with the hours.
         let zone_missing = saved.dnd_timezone.is_none();
-        if (hours_changed || zone_missing)
+        if (send_hours || zone_missing)
             && draft.dnd_start.is_some()
             && let Some(zone) = local_timezone
             && saved.dnd_timezone.as_deref() != Some(zone)

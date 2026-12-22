@@ -106,6 +106,7 @@ too.
 
 | File | Change | Why |
 |---|---|---|
+| `src/dialog.rs` | `Dialog::label`: written on the host element, which has the dialog role | The kit's panel has no role, so a label there is left out of the accessibility tree and every dialog was unnamed (#1360) |
 | `src/input/base/kind.rs` | `TextareaMode` gets `TextareaExtras`: a list of `TextDecoration`s returned as its decoration layer. An edit drops the decorations it touches and shifts the ones after it; resetting the text clears them | Underlines must never sit on the wrong letters between an edit and the next check (300 ms later) |
 | `src/input/editor/decorations.rs` | `normalize` is `pub(crate)` | `set_text_decorations` clamps the ranges to char boundaries the same way the input does |
 | `src/input/textarea/mod.rs` | `InputBaseState<TextareaMode>::set_text_decorations` and `text_decorations` | The public API. Setting the same list again doesn't redraw |

@@ -3865,3 +3865,35 @@ async fn a_share_that_ends_on_its_own_is_heard_stopping() {
         vec![SoundCue::ScreenShareStopped]
     );
 }
+
+/// The share is replaced while its buffer is still starting: what the stale start began is stopped
+/// before the new share's starts, so the stop can't end the new one (#880).
+#[tokio::test]
+async fn a_stale_starts_stop_runs_before_the_next_shares_start() {
+    let mut rig = in_channel_call(&[ME]).await;
+    replay_answers(&rig);
+    let hold = rig.backend.w4.hold("replay_start");
+    share_published(&mut rig, false).await;
+    let driver = drive(&rig);
+    yields().await;
+    rig.core
+        .ingest_media(1, sharing(tracks("TR_v2", Some("TR_a2")), true));
+    yields().await;
+    hold.send(()).unwrap();
+    driver.await.unwrap();
+    rig.settle().await;
+    let calls: Vec<String> = rig
+        .backend
+        .w4
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("replay_st"))
+        .collect();
+    assert_eq!(calls.len(), 3, "{calls:?}");
+    assert_eq!(calls[1], "replay_stop", "{calls:?}");
+    assert!(calls[2].contains("TR_v2"), "{calls:?}");
+    assert!(matches!(
+        rig.core.voice().replay,
+        ReplayState::Recording { .. }
+    ));
+}

@@ -160,11 +160,16 @@ impl ChannelOverrides {
         let Some(mut choice) = self.choice.clone() else {
             return;
         };
-        if !self.view.editable || self.busy() {
+        if !self.view.editable || self.busy() || (!on && !self.can_turn_off_attach()) {
             return;
         }
         choice.members_can_attach = on;
         self.set_choice(choice, cx);
+    }
+
+    /// Turning attaching off denies it to @everyone, which needs the permission itself.
+    fn can_turn_off_attach(&self) -> bool {
+        missing_for(&self.view.preset_access, Card::Normal).is_empty()
     }
 
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
@@ -476,13 +481,14 @@ impl Render for ChannelOverrides {
         let busy = self.busy();
         let dirty = preset_dirty(&choice, &stored);
         let entity = cx.weak_entity();
+        let locked_on = choice.members_can_attach && !self.can_turn_off_attach();
         let attach = (choice.card == Card::Normal).then(|| {
             Switch::new(
                 "overrides-attach",
                 "Members can attach files",
                 choice.members_can_attach,
             )
-            .disabled(!self.view.editable || busy)
+            .disabled(!self.view.editable || busy || locked_on)
             .on_change(move |on, _, cx| {
                 entity.update(cx, |view, cx| view.set_attach(on, cx)).ok();
             })

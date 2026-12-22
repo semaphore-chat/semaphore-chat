@@ -1035,6 +1035,8 @@ impl State {
         match event {
             RealtimeEvent::Connected { .. } => {
                 log::debug!("socket connected");
+                // Those of changes answered while the socket was down.
+                self.actions.forget_pin_echoes();
                 // The session survived whatever the server said about ending it.
                 self.termination = None;
                 if self.connection != ConnectionState::Suspended {
@@ -1056,6 +1058,7 @@ impl State {
                 log::debug!("socket disconnected: {reason}");
                 // Events missed from here on would make the waiting ones wrong.
                 self.w2.pending_presence.clear();
+                self.actions.forget_pin_echoes();
                 // Offline and suspended win, because they explain the drop and carry their own way back.
                 if self.connection == ConnectionState::Connected {
                     self.set_connection(ConnectionState::Disconnected);

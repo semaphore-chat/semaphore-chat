@@ -69,7 +69,8 @@ test('scrolled up to an older message, a resize to tablet width and back to a ph
   const list = page.getByRole('list', { name: 'Messages' });
   const box = (await list.boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  const older = row(page, 24);
+  // Far enough from the end for the check below with room to spare: at 24 it was one pixel short now and then.
+  const older = row(page, 20);
   // To the very top first, so virtua has measured every row, as the e2e does: the older page's rows are estimated
   // until they render, and the first one moving the day separator up re-measures a row 42 px shorter, which can
   // throw the reader to the bottom (virtua, before and after #930).

@@ -1514,6 +1514,7 @@ impl RenderOnce for Dialog {
         );
         modal(
             self.id,
+            title.clone(),
             LayerKind::Dialog,
             ModalAlign::Centre,
             place_focus,
@@ -1524,7 +1525,6 @@ impl RenderOnce for Dialog {
                 div()
                     .id("dialog-panel")
                     .test_support()
-                    .aria_label(title.clone())
                     .when_some(description.clone(), |panel, description| {
                         panel.aria_description(description)
                     })

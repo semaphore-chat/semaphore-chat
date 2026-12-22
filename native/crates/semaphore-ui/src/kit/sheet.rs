@@ -160,6 +160,7 @@ impl RenderOnce for Sheet {
         };
         modal(
             id,
+            title.clone(),
             LayerKind::Sheet,
             align,
             true,
@@ -202,7 +203,6 @@ impl RenderOnce for Sheet {
                 let panel = div()
                     .id("sheet-panel")
                     .test_support()
-                    .aria_label(title)
                     .occlude()
                     .flex()
                     .flex_col()
@@ -356,6 +356,7 @@ impl RenderOnce for Drawer {
         });
         modal(
             id,
+            label.clone(),
             LayerKind::Sheet,
             ModalAlign::End,
             true,
@@ -366,7 +367,6 @@ impl RenderOnce for Drawer {
                 div()
                     .id("drawer-panel")
                     .test_support()
-                    .aria_label(label)
                     .occlude()
                     .h_full()
                     .map(|panel| {

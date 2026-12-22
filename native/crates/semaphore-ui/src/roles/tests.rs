@@ -1140,3 +1140,43 @@ fn a_search_keeps_the_whole_group_behind_the_narrowed_rows() {
         "the count and the group's state read from the whole group"
     );
 }
+
+#[test]
+fn the_attach_switch_belongs_to_normal() {
+    let read_only = stored_choice(&detected(ChannelPreset::ReadOnly, &["mods"], false));
+    assert!(read_only.members_can_attach, "not carried over to Normal");
+    let normal = choose_card(&read_only, Card::Normal, &[]);
+    assert!(normal.members_can_attach);
+    let off = stored_choice(&detected(ChannelPreset::Normal, &[], false));
+    assert!(!off.members_can_attach, "Normal's own off stays");
+    assert!(!choose_card(&off, Card::Normal, &[]).members_can_attach);
+    let back = choose_card(&choose_card(&off, Card::ReadOnly, &[]), Card::Normal, &[]);
+    assert!(back.members_can_attach);
+    // It is no difference on a card that has no such switch.
+    let mut chosen = read_only.clone();
+    chosen.members_can_attach = false;
+    assert!(!preset_dirty(&chosen, &read_only));
+}
+
+#[gpui_kit::test]
+fn normal_is_open_without_attach_files_but_attaching_cant_be_turned_off(cx: &mut TestAppContext) {
+    let mut view = overrides_view(true, vec![]);
+    view.preset = ChannelPreset::ReadOnly;
+    view.detected = detected(ChannelPreset::ReadOnly, &["mods"], false);
+    view.preset_access = vec![PresetAccess {
+        preset: ChannelPreset::Normal,
+        missing: strings(&["ATTACH_FILES"]),
+    }];
+    let rig = overrides_rig(cx, view);
+    rig.click(cx, "preset-normal");
+    rig.click(cx, "overrides-attach");
+    rig.click(cx, "overrides-save");
+    let events = rig.events();
+    let saved = events.iter().find_map(|event| match event {
+        ChannelOverridesEvent::Save { choice, .. } => Some(choice.clone()),
+        _ => None,
+    });
+    let saved = saved.expect("Normal was chosen and saved");
+    assert_eq!(saved.card, Card::Normal);
+    assert!(saved.members_can_attach);
+}

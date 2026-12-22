@@ -141,12 +141,19 @@ class CoreStoreProfileJvmTest {
             val watchedBo = store.watchProfile("u-bo")
             until("both read on the collector") { (reads["u-ann"]?.get() ?: 0) >= 2 && (reads["u-bo"]?.get() ?: 0) >= 2 }
             store.forgetProfile("u-ann")
+            // The start's burst may still be reading Ann. Bo's first change can show in that same
+            // burst; the second, made after it, only in a later one, begun when Ann was forgotten.
+            for (name in listOf("Bo Two", "Bo Three")) {
+                bo.set(ProfileView(LoadState.Ready, profile(name)))
+                pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Profile("u-bo")))
+                until(name) { (watchedBo.value as? ProfileState.Ready)?.card?.name == name }
+            }
             val annReads = reads.getValue("u-ann").get()
             // A burst that reaches every watched profile: Bo's change lands, Ann is not read.
-            bo.set(ProfileView(LoadState.Ready, profile("Bo Two")))
+            bo.set(ProfileView(LoadState.Ready, profile("Bo Four")))
             pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Profile("u-ann")))
             pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Profile("u-bo")))
-            until("Bo's change") { (watchedBo.value as? ProfileState.Ready)?.card?.name == "Bo Two" }
+            until("Bo's change") { (watchedBo.value as? ProfileState.Ready)?.card?.name == "Bo Four" }
             assertEquals(annReads, reads.getValue("u-ann").get())
         } finally {
             pipe.close()

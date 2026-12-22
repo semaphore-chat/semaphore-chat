@@ -300,10 +300,7 @@ fn a_phone_opens_the_actions_in_the_kit_sheet(cx: &mut TestAppContext) {
         cx.update(|window, _| window.try_find("sheet-panel").is_some()),
         "the kit sheet"
     );
-    assert_eq!(
-        label_of(cx, "sheet-panel").as_deref(),
-        Some("Message actions")
-    );
+    assert_eq!(label_of(cx, "dialog-0").as_deref(), Some("Message actions"));
     assert!(
         cx.update(|window, _| window
             .try_find(ElementId::NamedInteger("quick-reaction".into(), 0))
