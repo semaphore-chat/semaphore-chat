@@ -14,9 +14,9 @@
  * Join is offered only when the classic pre-join screen would offer it (`useChannelPermissions(...).can('connect')`);
  * without it the speaker is a lock and the row only opens the room.
  */
-import { memo, useCallback, useMemo, type JSX } from 'react';
+import { lazy, memo, Suspense, useCallback, useMemo, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useKitPalette, useWidthRange, visuallyHidden } from '../../../../kit';
+import { ActionArea, Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useKitPalette, useWidthRange, visuallyHidden, type RowActionsRequest } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
 import { useVoiceRoomPeople, useJoinVoiceRoom } from '../../../../data/voiceRoom';
 import { useRoomMarks } from '../../../../data/roomMarks';
@@ -25,6 +25,9 @@ import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+
+// The voice user menu loads when a person is first pressed.
+const RoomUserMenu = lazy(() => import('../../screens/room/RoomUserMenu').then((m) => ({ default: m.RoomUserMenu })));
 
 /** The room's stage: the channel route the row opens. */
 function roomRoute(communityId: string, channelId: string): string {
@@ -67,6 +70,8 @@ export interface VoiceRoomCardProps {
   onOpen(): void;
   /** Opens the channel editor (someone with `UPDATE_CHANNEL`): a gear on hover or focus, as Discord's. */
   onEdit?(): void;
+  /** A person's row was pressed (click, right-click, long press, keys): their menu. Keep it stable. */
+  onPersonActions?(person: VoiceRoomPersonView, request: RowActionsRequest): void;
 }
 
 /** A person's row: under the room's name, past the row's icon (native's `PERSON_INDENT`). */
@@ -106,14 +111,21 @@ function InsetRing(): JSX.Element {
   );
 }
 
-function PersonRowView({ person, you, speaking }: { person: VoiceRoomPersonView; you: boolean; speaking: boolean }): JSX.Element {
+interface PersonRowProps {
+  person: VoiceRoomPersonView;
+  you: boolean;
+  speaking: boolean;
+  onActions?(person: VoiceRoomPersonView, request: RowActionsRequest): void;
+}
+
+function PersonRowView({ person, you, speaking, onActions }: PersonRowProps): JSX.Element {
   const loaded = useAuthenticatedImage(person.src === undefined ? (person.avatarFileId ?? null) : null).blobUrl ?? undefined;
   // Native folds a moderator's mute into the same mic-off mark.
   const micOff = person.serverMuted === true || person.muted === true;
   // A muted or deafened person shows no ring (the speaking set can lag their mute by a moment).
   const ring = speaking && !micOff && person.deafened !== true;
-  return (
-    <li style={personRowStyle} data-room-person={person.id}>
+  const row = (
+    <div style={personRowStyle}>
       <span style={faceStyle}>
         <Avatar name={person.name} src={person.src ?? loaded} colour={personColour(person.id)} size="xs" decorative />
         {ring && <InsetRing />}
@@ -133,6 +145,17 @@ function PersonRowView({ person, you, speaking }: { person: VoiceRoomPersonView;
         {micOff && <Icon name="MicOff" size="sm" tone="secondary" label="Muted" />}
         {person.deafened === true && <Icon name="HeadphoneOff" size="sm" tone="secondary" label="Deafened" />}
       </span>
+    </div>
+  );
+  return (
+    <li data-room-person={person.id}>
+      {onActions ? (
+        <ActionArea label={`Options for ${person.name}`} onOpenActions={(request) => onActions(person, request)}>
+          {row}
+        </ActionArea>
+      ) : (
+        row
+      )}
     </li>
   );
 }
@@ -152,6 +175,7 @@ function VoiceRoomCardView({
   onJoin,
   onOpen,
   onEdit,
+  onPersonActions,
 }: VoiceRoomCardProps): JSX.Element {
   // A touch-sized row on a phone; the column's compact rows elsewhere.
   const size = useWidthRange() === 'phone' ? 'md' : 'sm';
@@ -178,7 +202,7 @@ function VoiceRoomCardView({
       {people.length > 0 && (
         <ul style={listStyle} aria-label={`In ${name}`}>
           {people.map((person) => (
-            <PersonRow key={person.id} person={person} you={person.id === youId} speaking={youAreHere && speaking.has(person.id)} />
+            <PersonRow key={person.id} person={person} you={person.id === youId} speaking={youAreHere && speaking.has(person.id)} onActions={onPersonActions} />
           ))}
         </ul>
       )}
@@ -243,8 +267,16 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
     [people, marks],
   );
   const editRoom = useCallback(() => onEdit?.(room), [onEdit, room]);
+  // Kept after closing, so the layer can finish closing; each asking is a fresh one.
+  const [menu, setMenu] = useState<{ person: VoiceRoomPersonView; request: RowActionsRequest; open: boolean; asked: number } | null>(null);
+  const onPersonActions = useCallback(
+    (person: VoiceRoomPersonView, request: RowActionsRequest) =>
+      setMenu((previous) => ({ person, request, open: true, asked: (previous?.asked ?? 0) + 1 })),
+    [],
+  );
 
   return (
+    <>
     <VoiceRoomCard
       name={room.name}
       people={shown}
@@ -257,6 +289,25 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
       onJoin={onJoin}
       onOpen={onOpen}
       onEdit={onEdit ? editRoom : undefined}
+      onPersonActions={onPersonActions}
     />
+    {menu !== null && (
+      <Suspense fallback={null}>
+        <RoomUserMenu
+          key={menu.asked}
+          open={menu.open}
+          identity={menu.person.id}
+          name={menu.person.name}
+          avatarFileId={menu.person.avatarFileId ?? null}
+          communityId={communityId}
+          inYourCall={youAreHere}
+          deafened={menu.person.deafened}
+          anchor={menu.request.anchor}
+          point={menu.request.via === 'keyboard' ? undefined : { x: menu.request.x, y: menu.request.y }}
+          onClose={() => setMenu((current) => current && { ...current, open: false })}
+        />
+      </Suspense>
+    )}
+    </>
   );
 }

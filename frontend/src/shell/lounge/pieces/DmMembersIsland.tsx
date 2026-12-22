@@ -9,7 +9,7 @@
  * it lands). A group that cannot be read (403/404) shows the failure, never a made-up list.
  */
 import { useCallback, useContext, useMemo, type JSX } from 'react';
-import { Avatar, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowFocus } from '../../../kit';
+import { Avatar, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowActionsRequest, type RowFocus } from '../../../kit';
 import { useBulkPresence } from '../../../data/members';
 import { bulkPresenceOf, type PresencePayload, type UserPresence } from '../../../data/presence';
 import { toPublicProfile, useProfile } from '../../../data/profile';
@@ -22,6 +22,7 @@ import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { getDmOtherUser } from '../../../utils/dmHelpers';
 import { getHttpStatus } from '../../../utils/httpError';
 import type { LoungeScreenProps } from '../screen';
+import { usePersonActions } from './moderation/usePersonActions';
 
 const personName = (user: { username: string; displayName?: string | null }) => user.displayName || user.username;
 
@@ -129,6 +130,8 @@ function GroupMemberList({
     [members],
   );
   const list = useListFocus({ rows, selected: null });
+  // A group has no community: the row's actions are View profile and Message.
+  const { ask, element } = usePersonActions(null);
   return (
     <Stack gap="lg">
       <Stack gap="xs">
@@ -142,10 +145,11 @@ function GroupMemberList({
       <div {...list.listProps}>
         <Stack gap="xs">
           {members.map((member) => (
-            <MemberRow key={member.id} member={member} me={me} presence={bulkPresenceOf(presenceData, member.id)} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} />
+            <MemberRow key={member.id} member={member} me={me} presence={bulkPresenceOf(presenceData, member.id)} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} onActions={ask} />
           ))}
         </Stack>
       </div>
+      {element}
     </Stack>
   );
 }
@@ -156,9 +160,10 @@ interface MemberRowProps {
   presence: UserPresence;
   focus: RowFocus;
   onOpen?: (id: string) => void;
+  onActions(target: { userId: string; name: string; request: RowActionsRequest }): void;
 }
 
-function MemberRow({ member, me, presence, focus, onOpen }: MemberRowProps): JSX.Element {
+function MemberRow({ member, me, presence, focus, onOpen, onActions }: MemberRowProps): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(member.avatarUrl ?? null);
   const name = personName(member);
   return (
@@ -169,6 +174,7 @@ function MemberRow({ member, me, presence, focus, onOpen }: MemberRowProps): JSX
       muted={presence === 'offline'}
       leading={<Avatar decorative name={name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={presence} />}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
+      onOpenActions={(request) => onActions({ userId: member.id, name, request })}
       focus={focus}
     />
   );

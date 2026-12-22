@@ -7,14 +7,14 @@
  * more" loads the next page.
  *
  * The header says "N online" only when a source knows the whole community's number
- * (`aroundCount`); otherwise it gives no number. Rows open the existing profile dialog. No
- * moderation action is offered on a row.
+ * (`aroundCount`); otherwise it gives no number. Rows open the existing profile dialog; a right-click, long press or
+ * the menu key asks for the row's actions (`pieces/moderation`).
  *
  * Performance: rows are memoised and the hook keeps an unchanged member's object, so a presence event
  * re-renders only the rows it touched (Profiler test, `__tests__/shell/pieces/MembersIsland.test.tsx`).
  */
 import { memo, useCallback, useContext, useMemo, type JSX } from 'react';
-import { Avatar, Button, ListRow, LoadState, Pill, Skeleton, Stack, Text, personColour, useQueryLoadState, useListFocus, type LoadController, type RowFocus } from '../../../kit';
+import { Avatar, Button, ListRow, LoadState, Pill, Skeleton, Stack, Text, personColour, useQueryLoadState, useListFocus, type LoadController, type RowActionsRequest, type RowFocus } from '../../../kit';
 import { useCommunityMembers, type MemberGroup, type MemberSummary } from '../../../data/members';
 import { presenceWord } from '../../../data/presence';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
@@ -22,6 +22,7 @@ import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { aroundLine } from './community/lines';
 import { memberLine } from './memberLines';
 import { sameRowFocus } from './sameRowFocus';
+import { usePersonActions } from './moderation/usePersonActions';
 
 export interface MembersIslandProps {
   /** The groups to show, in order; empty ones are skipped. */
@@ -34,6 +35,8 @@ export interface MembersIslandProps {
   state: LoadController;
   /** Opens a member's profile; without it the rows only show. */
   onOpenProfile?(id: string): void;
+  /** A row's own actions (right-click, long press, the menu key). */
+  onOpenActions?(id: string, name: string, request: RowActionsRequest): void;
   /** For "Seen 2h ago"; tests and stories pin it. Default: now. */
   now?: number;
 }
@@ -43,12 +46,13 @@ interface MemberRowProps {
   now: number;
   focus: RowFocus;
   onOpen?(id: string): void;
+  onActions?(id: string, name: string, request: RowActionsRequest): void;
 }
 
 /** An offline member's avatar (the kit's disabled opacity, `tokens.state.disabled`); the name is dimmed by `muted`. */
 const OFFLINE_AVATAR_OPACITY = 0.5;
 
-function MemberRowView({ member, now, focus, onOpen }: MemberRowProps): JSX.Element {
+function MemberRowView({ member, now, focus, onOpen, onActions }: MemberRowProps): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(member.avatarFileId);
   const offline = member.presence === 'offline';
   return (
@@ -65,6 +69,7 @@ function MemberRowView({ member, now, focus, onOpen }: MemberRowProps): JSX.Elem
       trailing={member.role ? <Pill size="sm">{member.role}</Pill> : undefined}
       trailingLabel={[member.role, presenceWord(member.presence)].filter(Boolean).join(', ')}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
+      onOpenActions={onActions ? (request) => onActions(member.id, member.name, request) : undefined}
       focus={focus}
     />
   );
@@ -73,7 +78,7 @@ function MemberRowView({ member, now, focus, onOpen }: MemberRowProps): JSX.Elem
 /** Re-renders only when its member, its tab stop or the clock changed. Exported for the render-count test. */
 export const MemberRow = memo(
   MemberRowView,
-  (a, b) => a.member === b.member && a.now === b.now && a.onOpen === b.onOpen && sameRowFocus(a.focus, b.focus),
+  (a, b) => a.member === b.member && a.now === b.now && a.onOpen === b.onOpen && a.onActions === b.onActions && sameRowFocus(a.focus, b.focus),
 );
 
 function MembersSkeleton(): JSX.Element {
@@ -99,6 +104,7 @@ export function MembersIsland({
   loadingMore,
   state,
   onOpenProfile,
+  onOpenActions,
   now = Date.now(),
 }: MembersIslandProps): JSX.Element {
   const rows = useMemo(
@@ -143,7 +149,7 @@ export function MembersIsland({
                     {`${title} — ${members.length.toLocaleString()}`}
                   </Text>
                   {members.map((member) => (
-                    <MemberRow key={member.id} member={member} now={minute} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} />
+                    <MemberRow key={member.id} member={member} now={minute} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} onActions={onOpenActions} />
                   ))}
                 </Stack>
               ),
@@ -184,15 +190,21 @@ export function MembersIslandConnected({ communityId }: MembersIslandConnectedPr
     resetKey: communityId,
     isEmpty: noMemberships,
   });
+  const { ask, element } = usePersonActions(communityId);
+  const onOpenActions = useCallback((userId: string, name: string, request: RowActionsRequest) => ask({ userId, name, request }), [ask]);
   return (
-    <MembersIsland
-      groups={members.groups}
-      aroundCount={members.aroundCount}
-      allLoaded={members.allLoaded}
-      onLoadMore={members.loadMore}
-      loadingMore={members.loadingMore}
-      state={state}
-      onOpenProfile={openProfile ? onOpenProfile : undefined}
-    />
+    <>
+      <MembersIsland
+        groups={members.groups}
+        aroundCount={members.aroundCount}
+        allLoaded={members.allLoaded}
+        onLoadMore={members.loadMore}
+        loadingMore={members.loadingMore}
+        state={state}
+        onOpenProfile={openProfile ? onOpenProfile : undefined}
+        onOpenActions={onOpenActions}
+      />
+      {element}
+    </>
   );
 }

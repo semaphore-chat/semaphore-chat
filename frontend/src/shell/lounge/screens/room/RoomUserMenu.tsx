@@ -1,14 +1,15 @@
 /**
- * The voice user menu on the Lounge's stage: the header (picture and name),
+ * The voice user menu on the Lounge's stage and on the people listed under a voice room: the header (picture and name),
  * "Mute for me", "User volume", "Stream volume" when they share audio, "View
  * profile", and "Server mute"/"Server unmute" for a moderator. Yours has only
- * "View profile", as classic's menu does.
+ * "View profile", as classic's menu does. A moderator gets Kick, Time out (or Remove timeout) and Ban after the server
+ * mute (`moderationEntries`, the native client's order); server mute is only for your own call.
  *
  * `RoomUserMenuView` is the arrangement (stories and tests feed it a model);
  * `RoomUserMenu` reads the person's volume (`useParticipantVolume`) and the
  * server-side half (`useVoiceUserMenu`) and opens in `RoomOverlay`: a Popover
  * at the row button or the right-click point, a Sheet on a phone or a
- * touch-first layout. Kick, Timeout and Ban are moderation's (M1/M2), not here.
+ * touch-first layout.
  *
  * The kit Menu cannot hold a slider, so this is a Popover, not a Menu.
  */
@@ -27,8 +28,12 @@ import {
 import { useParticipantVolume, type ParticipantVolume } from '../../../../data/participantVolume';
 import { useSoundboardMute } from '../../../../data/soundboard';
 import { useVoiceUserMenu } from '../../../../data/voiceUserMenu';
+import { useMemberModeration } from '../../../../data/memberModeration';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { RoomOverlay } from './RoomOverlay';
+import { moderationEntries, type ModerationEntry } from '../../pieces/moderation/moderationEntries';
+import { useModerationRequest } from '../../pieces/moderation/moderationRequest';
 
 export interface RoomUserMenuViewProps {
   name: string;
@@ -46,6 +51,8 @@ export interface RoomUserMenuViewProps {
   volume?: Pick<ParticipantVolume, 'percent' | 'muted' | 'setPercent' | 'toggleMuted'>;
   /** Your volume for their share's audio; absent unless they share with audio. */
   stream?: Pick<ParticipantVolume, 'percent' | 'muted' | 'setPercent' | 'toggleMuted'>;
+  /** Kick, Time out and Ban, as this user may (`moderationEntries`). */
+  moderation?: readonly ModerationEntry[];
   onViewProfile(): void;
   onToggleServerMute(): void;
 }
@@ -64,6 +71,7 @@ export function RoomUserMenuView({
   volume,
   stream,
   onViewProfile,
+  moderation = [],
   onToggleServerMute,
 }: RoomUserMenuViewProps): JSX.Element {
   return (
@@ -129,6 +137,20 @@ export function RoomUserMenuView({
             )}
           </>
         )}
+
+        {!isLocal &&
+          moderation.map((entry) => (
+            <Button
+              key={entry.id}
+              variant={entry.disabled || entry.id === 'remove-timeout' ? 'ghost' : 'quietDanger'}
+              size="md"
+              fullWidth
+              disabled={entry.disabled}
+              onClick={entry.onSelect}
+            >
+              {entry.label}
+            </Button>
+          ))}
       </Stack>
     </div>
   );
@@ -140,6 +162,8 @@ export interface RoomUserMenuProps {
   name: string;
   avatarFileId: string | null;
   communityId: string | null;
+  /** You are in this room's call (the server mute acts on your call). Default: true. */
+  inYourCall?: boolean;
   deafened?: boolean;
   /** The row button, or the tile the right-click opened on; focus returns here. */
   anchor: HTMLElement | null;
@@ -148,35 +172,71 @@ export interface RoomUserMenuProps {
   onClose(): void;
 }
 
-export function RoomUserMenu({
+interface UserMenuProps extends RoomUserMenuProps {
+  /** The row is your own account (a room you are not in has no local participant to say so). */
+  isYou?: boolean;
+  moderation?: readonly ModerationEntry[];
+}
+
+export function RoomUserMenu(props: RoomUserMenuProps): JSX.Element {
+  const moderate = useModerationRequest();
+  return moderate === null ? <UserMenu {...props} /> : <ModeratedUserMenu {...props} moderate={moderate} />;
+}
+
+/** The menu where a moderation host is mounted: it asks what you may do to this person. */
+function ModeratedUserMenu({
+  moderate,
+  ...props
+}: RoomUserMenuProps & { moderate: NonNullable<ReturnType<typeof useModerationRequest>> }): JSX.Element {
+  const { identity, name, communityId, open } = props;
+  const { user: me } = useCurrentUser();
+  const moderation = useMemberModeration(communityId, identity, open);
+  const entries = moderationEntries(moderation, (kind) => {
+    if (communityId !== null) moderate({ kind, communityId, userId: identity, name });
+  });
+  return <UserMenu {...props} isYou={me?.id === identity} moderation={entries} />;
+}
+
+function UserMenu({
   open,
   identity,
   name,
   avatarFileId,
   communityId,
+  inYourCall = true,
   deafened = false,
   anchor,
   point,
   onClose,
-}: RoomUserMenuProps): JSX.Element {
+  isYou = false,
+  moderation = [],
+}: UserMenuProps): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(avatarFileId);
   const volume = useParticipantVolume(identity, 'voice');
   const stream = useParticipantVolume(identity, 'share');
   const user = useVoiceUserMenu(identity, communityId);
   const soundboard = useSoundboardMute(identity);
+  const isLocal = user.isLocal || isYou;
   return (
     <RoomOverlay open={open} anchor={anchor} point={point} title={`Options for ${name}`} onClose={onClose}>
       <RoomUserMenuView
         name={name}
         avatarSrc={blobUrl ?? undefined}
-        isLocal={user.isLocal}
+        isLocal={isLocal}
         deafened={deafened}
-        serverMuted={user.serverMuted}
-        canServerMute={user.canServerMute}
+        serverMuted={inYourCall && user.serverMuted}
+        canServerMute={inYourCall && user.canServerMute}
         serverMuteFailed={user.muteFailed}
-        volume={user.isLocal ? undefined : volume}
-        stream={!user.isLocal && stream.hasTrack ? stream : undefined}
-        soundboard={user.isLocal || communityId === null ? undefined : soundboard}
+        volume={isLocal ? undefined : volume}
+        stream={!isLocal && stream.hasTrack ? stream : undefined}
+        soundboard={isLocal || communityId === null ? undefined : soundboard}
+        moderation={moderation.map((entry) => ({
+          ...entry,
+          onSelect: () => {
+            onClose();
+            entry.onSelect();
+          },
+        }))}
         onViewProfile={() => {
           onClose();
           user.openProfile();

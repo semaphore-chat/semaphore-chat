@@ -1,8 +1,8 @@
 /**
  * Community settings > Members (#848 C4, U3b): everyone in the community, searched by name or username, each row with
  * their picture, handle and role tags, and a More menu for what the user's actions allow: change roles
- * (`UPDATE_MEMBER`), remove (`DELETE_MEMBER`), kick (`KICK_USER`), time out (`TIMEOUT_USER`) and ban (`BAN_USER`), each
- * asking first with the kit's confirm. Add member (`CREATE_MEMBER`) lists the instance's accounts not in the community
+ * (`UPDATE_MEMBER`), remove (`DELETE_MEMBER`, asked with the kit's confirm), and kick, time out and ban as the server
+ * would allow on that person (`pieces/moderation`, the same actions and dialogs as the member list). Add member (`CREATE_MEMBER`) lists the instance's accounts not in the community
  * yet, as the classic tab does. Everything acts at once.
  */
 import { useMemo, useState, type JSX } from 'react';
@@ -28,7 +28,6 @@ import {
   type MenuEntry,
 } from '../../../../kit';
 import {
-  TIMEOUT_SECONDS,
   memberMatches,
   memberName,
   memberRoles,
@@ -42,6 +41,10 @@ import {
   type MemberAdminRights,
 } from '../../../../data/communityPeople';
 import type { MembershipResponseDto, RoleDto } from '../../../../api-client/types.gen';
+import { useMemberModeration, useModerationRank, type ModerationOptions } from '../../../../data/memberModeration';
+import { moderationEntries } from '../../pieces/moderation/moderationEntries';
+import { ModerationHost } from '../../pieces/moderation/ModerationHost';
+import { useModerationRequest, type ModerationKind } from '../../pieces/moderation/moderationRequest';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { getErrorMessage } from '../../../../utils/format';
 import { logger } from '../../../../utils/logger';
@@ -241,13 +244,16 @@ function AddMemberDialog({ communityId, members, open, onClose }: AddMemberDialo
 }
 
 interface MemberRowProps {
+  communityId: string;
   member: MembershipResponseDto;
   rights: MemberAdminRights;
+  /** What the rank rule lets the reader do to this member. */
+  allowed: ModerationOptions;
   onChangeRoles(member: MembershipResponseDto): void;
-  onModerate(kind: 'remove' | 'kick' | 'ban' | 'timeout', member: MembershipResponseDto): void;
+  onRemove(member: MembershipResponseDto): void;
 }
 
-function MemberRow({ member, rights, onChangeRoles, onModerate }: MemberRowProps): JSX.Element {
+function MemberRow({ communityId, member, rights, allowed, onChangeRoles, onRemove }: MemberRowProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const phone = useWidthRange() === 'phone';
@@ -258,13 +264,15 @@ function MemberRow({ member, rights, onChangeRoles, onModerate }: MemberRowProps
     username: member.user?.username ?? '',
     avatarFileId: member.user?.avatarUrl ?? null,
   };
+  const moderate = useModerationRequest();
+  const moderation = useMemberModeration(communityId, member.userId, open);
+  const actions = moderationEntries(moderation, (kind: ModerationKind) => moderate?.({ kind, communityId, userId: member.userId, name }));
+  const mayModerate = allowed.kick || allowed.timeout || allowed.ban;
   const items: MenuEntry[] = [
     ...(rights.update ? [{ id: 'roles', label: 'Change roles', icon: 'Shield' as const, onSelect: () => onChangeRoles(member) }] : []),
-    ...(rights.remove ? [{ id: 'remove', label: 'Remove from community', icon: 'X' as const, onSelect: () => onModerate('remove', member) }] : []),
-    ...((rights.update || rights.remove) && (rights.kick || rights.timeout || rights.ban) ? [{ id: 'divide', divider: true as const }] : []),
-    ...(rights.kick ? [{ id: 'kick', label: 'Kick', icon: 'LogOut' as const, onSelect: () => onModerate('kick', member) }] : []),
-    ...(rights.timeout ? [{ id: 'timeout', label: 'Time out', icon: 'CircleAlert' as const, onSelect: () => onModerate('timeout', member) }] : []),
-    ...(rights.ban ? [{ id: 'ban', label: 'Ban', icon: 'Lock' as const, tone: 'danger' as const, onSelect: () => onModerate('ban', member) }] : []),
+    ...(rights.remove ? [{ id: 'remove', label: 'Remove from community', icon: 'X' as const, onSelect: () => onRemove(member) }] : []),
+    ...((rights.update || rights.remove) && mayModerate && actions.length > 0 ? [{ id: 'divide', divider: true as const }] : []),
+    ...(mayModerate ? actions : []),
   ];
   return (
     <div role="listitem">
@@ -276,7 +284,7 @@ function MemberRow({ member, rights, onChangeRoles, onModerate }: MemberRowProps
         trailing={
           <>
             <RoleTags roles={memberRoles(member)} />
-            {items.length > 0 && (
+            {(items.length > 0 || mayModerate) && (
               <IconButton
                 ref={setAnchor}
                 icon="Ellipsis"
@@ -312,61 +320,30 @@ function MemberRow({ member, rights, onChangeRoles, onModerate }: MemberRowProps
   );
 }
 
-export function MembersSection({ communityId, rights }: { communityId: string; rights: MemberAdminRights }): JSX.Element {
+function MembersList({ communityId, rights }: { communityId: string; rights: MemberAdminRights }): JSX.Element {
   const { members, query } = useCommunityMembers(communityId);
-  const { remove, kick, ban, timeout } = useMemberAdmin(communityId);
+  const { remove } = useMemberAdmin(communityId);
   const toasts = useToasts();
+  const rank = useModerationRank(communityId);
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const [assignee, setAssignee] = useState<MembershipResponseDto | null>(null);
-  const [action, setAction] = useState<{ kind: 'remove' | 'kick' | 'ban' | 'timeout'; member: MembershipResponseDto } | null>(null);
+  const [removing, setRemoving] = useState<MembershipResponseDto | null>(null);
   const shown = members.filter((member) => memberMatches(member, search));
-  const name = action ? memberName(action.member) : 'them';
-
-  const texts: Record<'remove' | 'kick' | 'ban' | 'timeout', { title: string; description: string; label: string; done: string }> = {
-    remove: {
-      title: `Remove ${name}?`,
-      description: 'They lose their roles and leave the community. They can join again with an invite.',
-      label: 'Remove member',
-      done: `Removed ${name}`,
-    },
-    kick: {
-      title: `Kick ${name}?`,
-      description: 'They leave the community now. They can join again with a new invite.',
-      label: 'Kick',
-      done: `Kicked ${name}`,
-    },
-    ban: {
-      title: `Ban ${name}?`,
-      description: "They can't rejoin unless someone unbans them.",
-      label: 'Ban',
-      done: `Banned ${name}`,
-    },
-    timeout: {
-      title: `Time out ${name}?`,
-      description: `They can't send messages for ${TIMEOUT_SECONDS / 60} minutes. They stay in the community.`,
-      label: 'Time out',
-      done: `Timed out ${name}`,
-    },
-  };
+  const name = removing ? memberName(removing) : 'them';
   const confirm = useConfirmDestructive({
-    title: action ? texts[action.kind].title : 'Remove this member?',
-    description: action ? texts[action.kind].description : 'They leave the community.',
-    confirmLabel: action ? texts[action.kind].label : 'Remove member',
+    title: `Remove ${name}?`,
+    description: 'They lose their roles and leave the community. They can join again with an invite.',
+    confirmLabel: 'Remove member',
     run: async () => {
-      if (action === null) return;
-      const { kind, member } = action;
-      if (kind === 'remove') await remove(member.userId);
-      else if (kind === 'kick') await kick(member.userId);
-      else if (kind === 'ban') await ban(member.userId);
-      else await timeout(member.userId);
+      if (removing !== null) await remove(removing.userId);
     },
     errorMessage: (error) => {
-      logger.error('Failed to moderate a member:', error);
+      logger.error('Failed to remove a member:', error);
       return getErrorMessage(error, "Couldn't finish that. Try again.");
     },
     onDone: () => {
-      if (action !== null) toasts.show({ id: 'member-moderated', tone: 'positive', message: texts[action.kind].done });
+      if (removing !== null) toasts.show({ id: 'member-moderated', tone: 'positive', message: `Removed ${name}` });
     },
   });
 
@@ -397,11 +374,13 @@ export function MembersSection({ communityId, rights }: { communityId: string; r
         {shown.map((member) => (
           <MemberRow
             key={member.id}
+            communityId={communityId}
             member={member}
             rights={rights}
+            allowed={rank({ userId: member.userId, roles: member.roles, instanceRole: member.user?.role })}
             onChangeRoles={setAssignee}
-            onModerate={(kind, target) => {
-              setAction({ kind, member: target });
+            onRemove={(target) => {
+              setRemoving(target);
               confirm.request();
             }}
           />
@@ -436,5 +415,13 @@ export function MembersSection({ communityId, rights }: { communityId: string; r
       )}
       {confirm.dialog}
     </Stack>
+  );
+}
+
+export function MembersSection(props: { communityId: string; rights: MemberAdminRights }): JSX.Element {
+  return (
+    <ModerationHost>
+      <MembersList {...props} />
+    </ModerationHost>
   );
 }

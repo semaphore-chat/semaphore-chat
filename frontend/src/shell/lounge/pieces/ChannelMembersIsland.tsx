@@ -4,13 +4,14 @@
  * view is the members island's own.
  */
 import { useCallback, useContext, type JSX } from 'react';
-import { useQueryLoadState } from '../../../kit';
+import { useQueryLoadState, type RowActionsRequest } from '../../../kit';
 import { useCommunityChannels } from '../../../data/channels';
 import { useChannelMembers } from '../../../data/members';
 import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import type { LoungeScreenProps } from '../screen';
 
 import { MembersIsland } from './MembersIsland';
+import { usePersonActions } from './moderation/usePersonActions';
 
 function isEmpty(data: unknown): boolean {
   if (Array.isArray(data)) return data.length === 0;
@@ -45,15 +46,21 @@ function ChannelMembersList({
     resetKey: `${communityId}/${channelId}/${found?.isPrivate === true ? 'private' : 'public'}`,
     isEmpty,
   });
+  const { ask, element } = usePersonActions(communityId);
+  const onOpenActions = useCallback((userId: string, name: string, request: RowActionsRequest) => ask({ userId, name, request }), [ask]);
   return (
-    <MembersIsland
-      groups={members.groups}
-      aroundCount={members.aroundCount}
-      allLoaded={members.allLoaded}
-      onLoadMore={members.loadMore}
-      loadingMore={members.loadingMore}
-      state={state}
-      onOpenProfile={openProfile ? onOpenProfile : undefined}
-    />
+    <>
+      <MembersIsland
+        groups={members.groups}
+        aroundCount={members.aroundCount}
+        allLoaded={members.allLoaded}
+        onLoadMore={members.loadMore}
+        loadingMore={members.loadingMore}
+        state={state}
+        onOpenProfile={openProfile ? onOpenProfile : undefined}
+        onOpenActions={onOpenActions}
+      />
+      {element}
+    </>
   );
 }
