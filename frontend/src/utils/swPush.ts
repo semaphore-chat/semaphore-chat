@@ -129,14 +129,6 @@ export async function handleFriendRequestPush(
 }
 
 /**
- * Whether a click on the notification takes the app-icon flag off. Not for a
- * friend request: looking at it answers nothing, so it still counts.
- */
-export function clearsBadgeOnClick(data: PushNotificationData['data']): boolean {
-  return data?.type !== 'FRIEND_REQUEST';
-}
-
-/**
  * Whether to show a ring as an OS notification. Not when a window of the
  * app is visible (the app rings in-app over the socket), and not when it is
  * long past its ring window.

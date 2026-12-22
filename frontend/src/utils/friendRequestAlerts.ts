@@ -5,6 +5,7 @@
 import { friendRequestPushTag } from '@semaphore-chat/shared';
 import type { FriendRequestPushPayload } from '@semaphore-chat/shared';
 import { clearNotificationsByTag, showNotification } from './notifications';
+import { closeWorkerAlerts, showThroughWorker } from './osAlerts';
 import { isElectron } from './platform';
 import { buildFriendRequestOptions, SUPPORTED_FRIEND_REQUEST_PUSH_VERSION } from './swPush';
 
@@ -18,31 +19,8 @@ const raised = new Map<string, { at: number; notification: Notification | null }
 export const raisedFriendRequestAlerts = (): [string, number][] => [...raised].map(([id, alert]) => [id, alert.at]);
 
 /** Closes the friend request notifications on the service worker's registration that `matches` picks. */
-export async function closeRegistrationAlerts(matches: (notification: Notification) => boolean): Promise<void> {
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    const open = (await registration?.getNotifications?.()) ?? [];
-    open.filter((n) => n.tag.startsWith(FRIEND_REQUEST_TAG_PREFIX) && matches(n)).forEach((n) => n.close());
-  } catch {
-    // Best effort: an alert that stays is taken down by a click.
-  }
-}
-
-/**
- * On the web the alert goes through the service worker's registration when there is one: the same kind of
- * notification as the push, so the shared tag makes one of the two (and of several tabs'). Its click is the
- * worker's. False when there is no registration to use.
- */
-async function showThroughWorker(payload: FriendRequestPushPayload): Promise<boolean> {
-  try {
-    const registration = await navigator.serviceWorker?.getRegistration();
-    if (!registration?.showNotification) return false;
-    await registration.showNotification(payload.title, buildFriendRequestOptions(payload));
-    return true;
-  } catch {
-    return false;
-  }
-}
+export const closeRegistrationAlerts = (matches: (notification: Notification) => boolean): Promise<void> =>
+  closeWorkerAlerts((n) => n.tag.startsWith(FRIEND_REQUEST_TAG_PREFIX) && matches(n));
 
 export async function raiseFriendRequestAlert(request: {
   friendshipId: string;
@@ -57,21 +35,21 @@ export async function raiseFriendRequestAlert(request: {
   const alert = { at: Date.now(), notification: null as Notification | null };
   raised.set(friendshipId, alert);
 
-  const shown =
-    !isElectron() &&
-    (await showThroughWorker({
-      title: name,
-      body: BODY,
-      tag,
-      data: {
-        type: 'FRIEND_REQUEST',
-        v: SUPPORTED_FRIEND_REQUEST_PUSH_VERSION,
-        friendshipId,
-        senderId,
-        senderName: name,
-        sentAt: alert.at,
-      },
-    }));
+  const payload: FriendRequestPushPayload = {
+    title: name,
+    body: BODY,
+    tag,
+    data: {
+      type: 'FRIEND_REQUEST',
+      v: SUPPORTED_FRIEND_REQUEST_PUSH_VERSION,
+      friendshipId,
+      senderId,
+      senderName: name,
+      sentAt: alert.at,
+    },
+  };
+  // Through the worker when there is one, like the push
+  const shown = !isElectron() && (await showThroughWorker(name, buildFriendRequestOptions(payload)));
   if (!shown) {
     alert.notification = await showNotification({
       title: name,

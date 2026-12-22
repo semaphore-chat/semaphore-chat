@@ -11,19 +11,26 @@
 
 import { useEffect, useCallback, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ServerEvents, NotificationType } from '@semaphore-chat/shared';
-import type { NewNotificationPayload } from '@semaphore-chat/shared';
+import type {
+  NewNotificationPayload,
+  NotificationDismissedPayload,
+  NotificationReadPayload,
+  NotificationsReadPayload,
+} from '@semaphore-chat/shared';
 import { notificationsControllerGetSettingsOptions } from '../api-client/@tanstack/react-query.gen';
 import { useServerEvent } from '../socket-hub/useServerEvent';
 import { isDndActive } from '../utils/dnd';
 import { plainSpanText } from '../utils/notificationHelpers';
+import { formatNotificationContent, getNotificationPermission } from '../utils/notifications';
 import {
-  showNotification,
-  formatNotificationContent,
-  isNotificationPermissionGranted,
-  getNotificationPermission,
-} from '../utils/notifications';
+  closeMessageAlerts,
+  dropMessageAlert,
+  expectMessageAlert,
+  isMessageAlertPending,
+  raiseMessageAlert,
+} from '../utils/messageAlerts';
 import { isNotificationShown, markNotificationAsShown } from '../utils/notificationTracking';
 import { getActiveDmGroupId } from '../utils/activeDmTracking';
 import { useElectronAPI } from '../contexts/ElectronContext';
@@ -62,17 +69,22 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
   const electronAPI = useElectronAPI();
   const notificationsRef = useRef<Map<string, NewNotificationPayload>>(new Map());
 
-  // Notification settings for Do-Not-Disturb evaluation (cache is updated
-  // when the user saves settings, so this rarely refetches)
-  const { data: notificationSettings } = useQuery(notificationsControllerGetSettingsOptions());
+  const queryClient = useQueryClient();
+  // Keeps the Do-Not-Disturb settings fetched and current; an alert that beats them waits for them below
+  useQuery(notificationsControllerGetSettingsOptions());
+  const unmounted = useRef(false);
+  useEffect(() => {
+    unmounted.current = false;
+    return () => {
+      unmounted.current = true;
+    };
+  }, []);
 
   // Use refs to avoid stale closures in the useServerEvent callback
   const isFocusedRef = useRef(isFocused);
   isFocusedRef.current = isFocused;
   const locationRef = useRef(location);
   locationRef.current = location;
-  const settingsRef = useRef(notificationSettings);
-  settingsRef.current = notificationSettings;
 
   const navigateToNotification = useCallback(
     (notification: { communityId?: string | null; channelId?: string | null; directMessageGroupId?: string | null }) => {
@@ -112,7 +124,7 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
     onNotificationReceived?.(payload);
 
     // Suppress sound + desktop notification when actively viewing the same channel/DM
-    const isViewingContext = (() => {
+    const isViewingContext = () => {
       if (!isFocusedRef.current) return false;
       const { pathname } = locationRef.current;
       if (payload.channelId && payload.communityId) {
@@ -122,55 +134,77 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
         return getActiveDmGroupId() === payload.directMessageGroupId;
       }
       return false;
-    })();
+    };
 
-    if (isViewingContext) return;
+    if (isViewingContext()) return;
+
+    const data = {
+      notificationId: payload.notificationId,
+      type: payload.type,
+      messageId: payload.messageId,
+      channelId: payload.channelId,
+      communityId: payload.communityId,
+      directMessageGroupId: payload.directMessageGroupId,
+    };
+    expectMessageAlert(data);
 
     // Do-Not-Disturb suppresses sounds + desktop notifications (cache/unread
-    // updates in notificationHandlers.ts are unaffected)
-    const settings = settingsRef.current;
-    if (settings && isDndActive(settings)) {
-      logger.dev('[Notifications] DND active — suppressing side effects');
+    // updates in notificationHandlers.ts are unaffected). Settings not loaded yet
+    // are not "no DND": wait for them, and stay quiet if they can't be had.
+    const settings = await queryClient.ensureQueryData(notificationsControllerGetSettingsOptions()).catch(() => null);
+    if (!settings || isDndActive(settings)) {
+      logger.dev('[Notifications] DND active or unknown — suppressing side effects');
+      dropMessageAlert(payload.notificationId);
+      return;
+    }
+    // While waiting: read elsewhere, opened, or signed out
+    if (unmounted.current || isViewingContext() || !isMessageAlertPending(payload.notificationId)) {
+      dropMessageAlert(payload.notificationId);
       return;
     }
 
-    // Sound — pick the right sound based on notification type
-    if (playSound) {
-      const soundName = NOTIFICATION_SOUND_MAP[payload.type] || Sounds.channelMessage;
-      playSoundEffect(soundName);
-    }
+    const messageText = payload.message ? plainSpanText(payload.message.spans) : undefined;
+    const { title, body } = formatNotificationContent({
+      type: payload.type,
+      authorUsername: payload.author?.username || 'Unknown',
+      messageText,
+      channelName: payload.channelName ?? undefined,
+    });
+    // The sound of the notification's type
+    const soundName = NOTIFICATION_SOUND_MAP[payload.type] || Sounds.channelMessage;
+    const desktop = showDesktopNotifications && !isNotificationShown(payload.notificationId);
+    if (desktop) markNotificationAsShown(payload.notificationId);
 
-    // Desktop notification (skip if already shown via push handler)
-    if (showDesktopNotifications && isNotificationPermissionGranted() && !isNotificationShown(payload.notificationId)) {
-      const messageText = payload.message ? plainSpanText(payload.message.spans) : undefined;
-
-      const { title, body } = formatNotificationContent({
-        type: payload.type,
-        authorUsername: payload.author?.username || 'Unknown',
-        messageText,
-        channelName: payload.channelName ?? undefined,
-      });
-
-      await showNotification({
-        title,
-        body,
-        icon: payload.author?.avatarUrl ?? undefined,
-        tag: payload.notificationId,
-        data: {
-          notificationId: payload.notificationId,
-          messageId: payload.messageId,
-          channelId: payload.channelId,
-          communityId: payload.communityId,
-          directMessageGroupId: payload.directMessageGroupId,
-        },
-        onClick: () => {
-          handleNotificationClicked(payload.notificationId);
-        },
-      });
-
-      markNotificationAsShown(payload.notificationId);
-    }
+    await raiseMessageAlert({
+      title,
+      body,
+      icon: payload.author?.avatarUrl ?? undefined,
+      data,
+      desktop,
+      playSound: playSound ? () => playSoundEffect(soundName) : undefined,
+      onClick: () => {
+        window.focus();
+        handleNotificationClicked(payload.notificationId);
+      },
+    });
   });
+
+  // Read or dismissed, here or on another device: take the alert down
+  useServerEvent(ServerEvents.NOTIFICATION_READ, ({ notificationId }: NotificationReadPayload) =>
+    closeMessageAlerts((d) => d.notificationId === notificationId),
+  );
+  useServerEvent(ServerEvents.NOTIFICATION_DISMISSED, ({ notificationId }: NotificationDismissedPayload) =>
+    closeMessageAlerts((d) => d.notificationId === notificationId),
+  );
+  useServerEvent(ServerEvents.NOTIFICATIONS_READ, (read: NotificationsReadPayload) =>
+    closeMessageAlerts(
+      (d) =>
+        read.scope === 'all' ||
+        // Reading a channel leaves its thread replies unread (backend CHANNEL_READ_TYPES)
+        (read.scope === 'channel' && d.channelId === read.channelId && d.type !== NotificationType.THREAD_REPLY) ||
+        (read.scope === 'directMessage' && d.directMessageGroupId === read.directMessageGroupId),
+    ),
+  );
 
   // Electron notification click handler
   useEffect(() => {

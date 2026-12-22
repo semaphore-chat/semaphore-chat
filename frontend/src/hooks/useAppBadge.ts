@@ -21,7 +21,8 @@ export function useAppBadge(baseTitle: string): void {
   // As Discord does: friend requests waiting on you count too, whatever the alert settings say
   const unreadCount = (data?.count ?? 0) + incoming.length;
 
-  // PWA icon badge
+  // PWA icon badge. Set again on focus: the service worker sets a countless flag on a push,
+  // which would stay if the count here does not change (read elsewhere meanwhile).
   useEffect(() => {
     if (!('setAppBadge' in navigator)) {
       return;
@@ -30,11 +31,16 @@ export function useAppBadge(baseTitle: string): void {
       setAppBadge: (count?: number) => Promise<void>;
       clearAppBadge: () => Promise<void>;
     };
-    if (unreadCount > 0) {
-      nav.setAppBadge(unreadCount).catch(() => {});
-    } else {
-      nav.clearAppBadge().catch(() => {});
-    }
+    const apply = () => {
+      if (unreadCount > 0) {
+        nav.setAppBadge(unreadCount).catch(() => {});
+      } else {
+        nav.clearAppBadge().catch(() => {});
+      }
+    };
+    apply();
+    window.addEventListener('focus', apply);
+    return () => window.removeEventListener('focus', apply);
   }, [unreadCount]);
 
   // Tab title unread prefix
