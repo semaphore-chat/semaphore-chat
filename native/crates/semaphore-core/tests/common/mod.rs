@@ -202,6 +202,11 @@ pub fn user_json(id: &str) -> Value {
     json!({ "id": id, "username": id, "role": "USER", "displayName": null })
 }
 
+/// The number an id such as `m-12` ends in.
+fn number(id: &str) -> Option<u32> {
+    id.rsplit_once('-')?.1.parse().ok()
+}
+
 /// Serves messages the way the backend does: newest first, the token a message id.
 #[derive(Default)]
 pub struct FakeBackend {
@@ -386,7 +391,13 @@ impl FakeBackend {
             .cloned()
             .unwrap_or_default();
         let end = token
-            .and_then(|token| rows.iter().position(|row| row.id == token))
+            .and_then(|token| {
+                rows.iter().position(|row| row.id == token).or_else(|| {
+                    let gone = number(&token)?;
+                    rows.iter()
+                        .position(|row| number(&row.id).is_some_and(|n| n < gone))
+                })
+            })
             .unwrap_or(rows.len());
         let limit = limit.unwrap_or(25) as usize;
         let start = end.saturating_sub(limit);
@@ -417,6 +428,13 @@ impl FakeBackend {
                 rows.iter()
                     .position(|row| row.id == token)
                     .map(|index| index + 1)
+                    // The token's message was deleted: carry on from where it was.
+                    .or_else(|| {
+                        let gone = number(&token)?;
+                        rows.iter()
+                            .position(|row| number(&row.id).is_some_and(|n| n < gone))
+                            .or(Some(rows.len()))
+                    })
             })
             .unwrap_or(0);
         let limit = limit.unwrap_or(25) as usize;

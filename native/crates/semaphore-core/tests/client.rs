@@ -2328,3 +2328,149 @@ async fn our_message_acked_during_a_resync_is_shown_once() {
     rig.settle().await;
     assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "sent"]);
 }
+
+/// Drops the socket, changes what the server holds, and reconnects.
+fn gap(rig: &Rig, len: usize) {
+    rig.core.ingest(dropped());
+    rig.backend.set_messages(history("m", len));
+    rig.core.ingest(connected());
+}
+
+/// Runs what is queued while some other read is still held.
+async fn run_beside(rig: &mut Rig) {
+    let core = rig.core.clone();
+    let done = tokio::spawn(async move { core.run_until_idle().await });
+    for _ in 0..200 {
+        tokio::task::yield_now().await;
+    }
+    rig.sync();
+    drop(done);
+}
+
+#[tokio::test]
+async fn a_resync_from_before_a_second_gap_changes_nothing() {
+    let (mut rig, release, running) = held_resync().await;
+    rig.backend.set_messages(history("m", 4));
+    rig.core.ingest(new_message("m-3", "someone", "m 3"));
+    gap(&rig, 5);
+    run_beside(&mut rig).await;
+    let all = ["m-0", "m-1", "m-2", "m-3", "m-4"];
+    assert_eq!(rig.ids(), all, "the second resync is in");
+    release.send(()).unwrap();
+    running.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids(), all);
+}
+
+#[tokio::test]
+async fn a_resync_from_before_a_gap_and_a_reopen_changes_nothing() {
+    let (mut rig, release, running) = held_resync().await;
+    rig.backend.set_messages(history("m", 4));
+    rig.core.ingest(new_message("m-3", "someone", "m 3"));
+    rig.core.close_conversation(channel());
+    gap(&rig, 5);
+    run_beside(&mut rig).await;
+    rig.rows.clear();
+    let core = rig.core.clone();
+    let open = tokio::spawn(async move { core.open_conversation(channel()).await });
+    run_beside(&mut rig).await;
+    open.await.unwrap().unwrap();
+    let all = ["m-0", "m-1", "m-2", "m-3", "m-4"];
+    assert_eq!(rig.ids(), all, "the reopen read them");
+    release.send(()).unwrap();
+    running.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids(), all);
+}
+
+#[tokio::test]
+async fn older_rows_loaded_during_a_resync_are_kept() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 60))
+        .await;
+    rig.core.run_until_idle().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let requests = page_requests(&rig);
+    gap(&rig, 60);
+    let core = rig.core.clone();
+    let running = tokio::spawn(async move { core.run_until_idle().await });
+    while page_requests(&rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    rig.core.load_older(channel()).await.unwrap();
+    rig.sync();
+    assert_eq!(rig.ids().len(), 50);
+    release.send(()).unwrap();
+    running.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids().len(), 50, "the resync cut the history");
+    rig.core.load_older(channel()).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids().len(), 60);
+}
+
+#[tokio::test]
+async fn a_message_deleted_in_a_gap_does_not_survive_because_a_slow_fetch_saw_it() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 60))
+        .await;
+    rig.core.run_until_idle().await;
+    // A slow older page is out.
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let requests = page_requests(&rig);
+    let core = rig.core.clone();
+    let older = tokio::spawn(async move { core.load_older(channel()).await });
+    while page_requests(&rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    rig.core
+        .ingest(new_message("fleeting", "someone", "deleted in the gap"));
+    gap(&rig, 60);
+    run_beside(&mut rig).await;
+    assert!(
+        !rig.ids().iter().any(|id| id == "fleeting"),
+        "{:?}",
+        rig.ids()
+    );
+    release.send(()).unwrap();
+    older.await.unwrap().unwrap();
+    rig.settle().await;
+    assert!(!rig.ids().iter().any(|id| id == "fleeting"));
+}
+
+#[tokio::test]
+async fn an_older_page_read_before_a_gap_is_read_again() {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 60))
+        .await;
+    rig.core.run_until_idle().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    let requests = page_requests(&rig);
+    let core = rig.core.clone();
+    let older = tokio::spawn(async move { core.load_older(channel()).await });
+    while page_requests(&rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    // Deleted unheard, in the range the older page is reading.
+    rig.core.ingest(dropped());
+    let mut held = history("m", 60);
+    held.retain(|message| message.id != "m-20");
+    rig.backend.set_messages(held);
+    rig.core.ingest(connected());
+    run_beside(&mut rig).await;
+    release.send(()).unwrap();
+    older.await.unwrap().unwrap();
+    rig.settle().await;
+    let ids = rig.ids();
+    assert!(!ids.iter().any(|id| id == "m-20"), "{ids:?}");
+    assert_eq!(ids.len(), 50, "{ids:?}");
+}

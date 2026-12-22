@@ -118,31 +118,43 @@ impl Core {
 
     /// Loads older rows, sent as `ListOp::Insert { index: 0, .. }`. A no-op at the start.
     pub async fn load_older(&self, conversation: Conversation) -> Result<(), CoreError> {
-        let begun = self.write(|state, _| {
-            let window = state.windows.get_mut(&conversation)?;
-            if window.loading_older {
-                return None;
-            }
-            let cursor = window.older_cursor()?;
-            window.loading_older = true;
-            Some((window.begin_fetch(), cursor))
-        });
-        let Some((epoch, cursor)) = begun else {
-            return Ok(());
-        };
-        let page = self.fetch_page(&conversation, cursor).await;
-        self.write(|state, _| {
-            if let Some(window) = state.windows.get_mut(&conversation) {
+        // Asked again while a gap opens under it.
+        loop {
+            let begun = self.write(|state, _| {
+                let window = state.windows.get_mut(&conversation)?;
+                if window.loading_older {
+                    return None;
+                }
+                let cursor = window.older_cursor()?;
+                window.loading_older = true;
+                Some((window.begin_fetch(), window.gaps, cursor))
+            });
+            let Some((epoch, gaps, cursor)) = begun else {
+                return Ok(());
+            };
+            let page = self.fetch_page(&conversation, cursor).await;
+            let again = self.write(|state, _| {
+                let Some(window) = state.windows.get_mut(&conversation) else {
+                    return false;
+                };
+                let mut again = false;
                 if let Ok((rows, token)) = &page
                     && window.epoch == epoch
                 {
-                    window.apply_older_page(rows.clone(), token.clone());
+                    // Read before a gap, it could bring back what was changed unheard.
+                    again = window.gaps != gaps;
+                    if !again {
+                        window.apply_older_page(rows.clone(), token.clone());
+                    }
                 }
                 window.loading_older = false;
                 window.end_fetch();
+                again
+            });
+            if !again {
+                return page.map(|_| ());
             }
-        });
-        page.map(|_| ())
+        }
     }
 
     /// Loads newer rows into a window that has moved away from the live edge, sent as a `ListOp::Insert`
