@@ -70,7 +70,7 @@ function DmRowView({ dm, href, focus, marker, now, busy = false, selected = fals
       leading={leading}
       trailing={
         <Trailing time={dm.preview === null ? '' : inboxTime(dm.at, new Date(now))}>
-          {dm.inCall && <Icon name="Volume2" size="sm" />}
+          {dm.inCall && <Icon name="Volume2" size="sm" tip="In a call" />}
           {dm.unread > 0 && <Badge count={dm.unread} tone="danger" label={newMessages(dm.unread)} />}
         </Trailing>
       }
@@ -112,7 +112,7 @@ function MentionRowView({ mention, href, focus, marker, now, busy = false }: Men
       }
       trailing={
         <Trailing time={inboxTime(mention.at, new Date(now))}>
-          {unread && mention.isMention && <Icon name="AtSign" size="sm" tone="accent" />}
+          {unread && mention.isMention && <Icon name="AtSign" size="sm" tone="accent" tip="Mentioned you" />}
         </Trailing>
       }
       href={href}

@@ -26,7 +26,7 @@ export function MicControl({
         ref={buttonRef}
         icon={live ? 'Mic' : 'MicOff'}
         label={mic.label}
-        title={mic.description ?? undefined}
+        tip={mic.description ?? undefined}
         size={size}
         variant={mic.transmitting ? 'primary' : 'soft'}
         // Server-muted: a hold would transmit nothing (the model refuses it), so pressing only says why.
@@ -48,7 +48,7 @@ export function MicControl({
       ref={buttonRef}
       icon={live ? 'Mic' : 'MicOff'}
       label={mic.label}
-      title={mic.description ?? undefined}
+      tip={mic.description ?? undefined}
       size={size}
       // The name stays "Mute"; pressed means muted (as the classic bar's aria-pressed).
       selected={!mic.on}

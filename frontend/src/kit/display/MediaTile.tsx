@@ -370,7 +370,7 @@ export function MediaTile({
         {status.length > 0 && (
           <StatusChip>
             {status.map((key) => (
-              <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} />
+              <Icon key={key} name={STATUS[key].icon} size="sm" label={pressable ? undefined : STATUS[key].label} tip={STATUS[key].label} />
             ))}
           </StatusChip>
         )}

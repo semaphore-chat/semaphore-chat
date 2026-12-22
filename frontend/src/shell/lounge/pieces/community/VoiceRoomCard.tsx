@@ -169,7 +169,7 @@ function VoiceRoomCardView({
         label={label}
         selected={open}
         strong={elsewhere}
-        leading={<Icon name={icon} tone={elsewhere ? 'positive' : undefined} />}
+        leading={<Icon name={icon} tone={elsewhere ? 'positive' : undefined} tip={icon === 'Lock' ? "You can't join this room" : undefined} />}
         // Joining: a spinner, but the row still opens the room (ListRow's `busy` would ignore the press).
         trailing={joining ? <Spinner size="sm" label={`Joining ${name}`} /> : undefined}
         hoverTrailing={onEdit && <IconButton icon="Settings" label={`Edit ${name}`} size="sm" onClick={onEdit} />}

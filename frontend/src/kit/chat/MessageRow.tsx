@@ -558,7 +558,7 @@ export function MessageRow({
       {edited && <Meta>(edited)</Meta>}
       {pinned && (
         <Meta>
-          <Icon name="Pin" size="xs" />
+          <Icon name="Pin" size="xs" tip="Pinned" />
           <Hidden>Pinned</Hidden>
         </Meta>
       )}

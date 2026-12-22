@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { IconButton, Text, type IconButtonSize, type IconButtonVariant } from '../../kit';
+import { IconButton, Menu, Text, type IconButtonSize, type IconButtonVariant } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
+import { tokens } from '../../theme/generated/tokens';
 
 const VARIANTS: IconButtonVariant[] = ['ghost', 'soft', 'primary', 'danger'];
 const SIZES: IconButtonSize[] = ['sm', 'md', 'lg'];
@@ -142,7 +143,7 @@ function UnavailableDemo() {
         label="Mute"
         selected
         aria-disabled
-        title="Muted by a moderator"
+        tip="Muted by a moderator"
         onUnavailablePress={() => setSaid((n) => n + 1)}
       />
       <IconButton icon="MicOff" label="Mute" selected disabled />
@@ -211,5 +212,59 @@ export const Hold = () => (
 export const HoldLight = () => (
   <KitStage mode="light">
     <HoldDemo />
+  </KitStage>
+);
+
+/** Hovers every button in the box, as a mouse would, so the tooltips show without a visitor. */
+function useHovered() {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    box.current?.querySelectorAll('button').forEach((button) => {
+      button.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
+    });
+  }, []);
+  return box;
+}
+
+function TooltipDemo() {
+  const box = useHovered();
+  return (
+    <div ref={box} style={{ display: 'flex', flexWrap: 'wrap', gap: tokens.space['3xl'] * 4, padding: `${tokens.space['3xl']}px ${tokens.space['3xl'] * 2}px` }}>
+      <IconButton icon="Mic" label="Mute" variant="soft" />
+      <IconButton icon="MicOff" label="Mute" tip="Muted by a moderator" variant="soft" aria-disabled />
+      <IconButton icon="Trash2" label="Delete channel" variant="soft" disabled />
+    </div>
+  );
+}
+
+/** The tooltip: the label by default, `tip` instead of it, and on a disabled button. */
+export const Tooltips = () => (
+  <KitStage mode="dark">
+    <TooltipDemo />
+  </KitStage>
+);
+
+export const TooltipsLight = () => (
+  <KitStage mode="light">
+    <TooltipDemo />
+  </KitStage>
+);
+
+function MenuOpenDemo() {
+  const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
+  const [open, setOpen] = useState(true);
+  const box = useHovered();
+  return (
+    <div ref={box} style={{ padding: tokens.space['3xl'] }}>
+      <IconButton ref={setAnchor} icon="Ellipsis" label="More" variant="soft" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(true)} />
+      <Menu open={open && anchor !== null} anchor={anchor} onClose={() => setOpen(false)} label="More" items={[{ id: 'rename', label: 'Rename', onSelect: () => {} }]} />
+    </div>
+  );
+}
+
+/** Hovered while its menu is open: no tooltip over it. */
+export const TooltipMenuOpen = () => (
+  <KitStage mode="dark">
+    <MenuOpenDemo />
   </KitStage>
 );

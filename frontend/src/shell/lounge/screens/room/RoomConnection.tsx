@@ -49,6 +49,7 @@ export function RoomConnectionView({
         variant="ghost"
         size="lg"
         aria-label={`${LABEL}: ${info.label}`}
+        tip={`${LABEL}: ${info.label}`}
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={(event) => onOpen(event.currentTarget)}
