@@ -22,6 +22,7 @@ import { choosePasswordStore, probeSecretService } from './passwordStore';
 import log from 'electron-log/main';
 import { formatVoiceLogEntry } from './voiceLog';
 import { withNativeBlock } from './native-handover';
+import { writeSettingsFile } from './settings-file';
 import { createAppUrlPolicy, type AppUrlPolicy } from './navigation-policy';
 
 // The app's log file (electron-log's default location: Linux
@@ -57,7 +58,13 @@ function getSetting<K extends keyof AppSettings>(key: K): AppSettings[K] {
 function setSetting<K extends keyof AppSettings>(key: K, value: AppSettings[K]): void {
   const settings = loadSettings();
   settings[key] = value;
-  fs.writeFileSync(getSettingsPath(), JSON.stringify(settings, null, 2));
+  saveSettings(settings);
+}
+
+function saveSettings(settings: AppSettings): void {
+  writeSettingsFile(getSettingsPath(), settings, (error) =>
+    log.warn('Could not save settings.json', error),
+  );
 }
 
 // Linux: Chromium only uses a keyring for safeStorage on desktops it knows
@@ -724,7 +731,7 @@ function setupIpcHandlers() {
 
   // What the native desktop app reads on its first run (see native-handover.ts)
   handleTrusted('handover:save', (_event, input: unknown) => {
-    fs.writeFileSync(getSettingsPath(), JSON.stringify(withNativeBlock(loadSettings(), input), null, 2));
+    saveSettings(withNativeBlock(loadSettings(), input));
   });
 
   // Secure storage handlers — encrypt refresh token via OS keychain

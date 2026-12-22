@@ -113,6 +113,7 @@ describe('the handover to the native app', () => {
           inputMode: 'always',
           voiceActivityThreshold: 101,
           pushToTalkKey: 'Space',
+          micQuality: 'lossless',
         },
       }),
     ).toEqual({
@@ -140,6 +141,26 @@ describe('the handover to the native app', () => {
       MAX_VOLUME_ENTRIES,
     );
     expect(file.length).toBeLessThan(64 * 1024);
+  });
+
+  it.each([
+    ['chat.example.org', 'https://chat.example.org', undefined],
+    ['Chat.Example.ORG', 'https://chat.example.org:8443', undefined],
+    ['Home', 'https://chat.example.org', 'Home'],
+    ['example.org', 'https://chat.example.org', 'example.org'],
+  ])('hands over the name %s of %s as %s', (name, url, expected) => {
+    localStorage.setItem(
+      'semaphore:servers',
+      JSON.stringify([{ id: 's1', name, url, isActive: true }]),
+    );
+    localStorage.setItem('semaphore:activeServerId', 's1');
+    expect(buildNativeBlock(collectNativeHandover())!.server?.name).toBe(expected);
+  });
+
+  it('cuts a long name between characters, not inside one', () => {
+    const name = `${'a'.repeat(99)}\u{1F600}tail`;
+    const block = buildNativeBlock({ server: { url: 'https://chat.example.org', name } });
+    expect(block!.server!.name).toBe(`${'a'.repeat(99)}\u{1F600}`);
   });
 
   it('sends no voice settings that were never saved', () => {

@@ -193,7 +193,7 @@ that both apps' tests use.
 |---|---|---|
 | `closeToTray` | `close_to_tray` | first run only (no native `settings.json` yet) |
 | `native.userVolumes`, `native.screenShareVolumes` | volume per person and per share | first run only |
-| `native.voice` | echo cancellation, noise suppression, automatic gain, input mode, sensitivity, push-to-talk key | first run only |
+| `native.voice` | echo cancellation, noise suppression, automatic gain, input mode, sensitivity, push-to-talk key, microphone quality (`standard`, `high`, `music`) | first run only |
 | `native.server` (`url`, `name`) | filled into the address and name fields; the person presses Connect | while there is no `last-server` and no `--server` |
 
 An existing native `settings.json` is never touched. The file is size-capped at 64 KiB; a top-level

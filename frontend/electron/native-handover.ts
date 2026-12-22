@@ -27,6 +27,7 @@ export interface NativeHandover {
     voiceActivityThreshold?: number;
     /** A `KeyboardEvent.code`. */
     pushToTalkKey?: string;
+    micQuality?: 'standard' | 'high' | 'music';
   };
 }
 
@@ -70,8 +71,11 @@ function server(value: unknown): NativeHandover['server'] {
   const object = asObject(value);
   const url = serverUrl(object?.url);
   if (!object || !url) return undefined;
+  // Cut by code point: half an emoji would leave a lone surrogate.
   const name =
-    typeof object.name === 'string' ? object.name.trim().slice(0, MAX_SERVER_NAME) : '';
+    typeof object.name === 'string'
+      ? Array.from(object.name.trim()).slice(0, MAX_SERVER_NAME).join('')
+      : '';
   return name ? { url, name } : { url };
 }
 
@@ -91,12 +95,15 @@ function voice(value: unknown): NativeHandover['voice'] {
     const flag = object[key];
     if (typeof flag === 'boolean') result[key] = flag;
   }
-  const { inputMode, voiceActivityThreshold, pushToTalkKey } = object;
+  const { inputMode, voiceActivityThreshold, pushToTalkKey, micQuality } = object;
   if (inputMode === 'voice_activity' || inputMode === 'push_to_talk') result.inputMode = inputMode;
   if (isIntegerIn(voiceActivityThreshold, 100)) result.voiceActivityThreshold = voiceActivityThreshold;
   // A `KeyboardEvent.code`; native maps it to its own key names.
   if (typeof pushToTalkKey === 'string' && /^[A-Za-z0-9]{1,32}$/.test(pushToTalkKey)) {
     result.pushToTalkKey = pushToTalkKey;
+  }
+  if (micQuality === 'standard' || micQuality === 'high' || micQuality === 'music') {
+    result.micQuality = micQuality;
   }
   return Object.keys(result).length ? result : undefined;
 }

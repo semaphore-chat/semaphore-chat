@@ -19,7 +19,8 @@
       "autoGainControl": false,
       "inputMode": "push_to_talk",
       "voiceActivityThreshold": 22,
-      "pushToTalkKey": "KeyV"
+      "pushToTalkKey": "KeyV",
+      "micQuality": "music"
     }
   }
 }

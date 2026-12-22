@@ -25,11 +25,24 @@ function storedVolumes(prefix: string, source: string): Record<string, number> {
   return volumes;
 }
 
+/**
+ * The name to hand over. A server saved with the name left blank is stored under
+ * its hostname (see ConnectionWizard), which native must not take as chosen.
+ */
+function chosenName(url: string, name: string): string | undefined {
+  try {
+    if (name.trim().toLowerCase() === new URL(url).hostname.toLowerCase()) return undefined;
+  } catch {
+    // Not a URL: nothing to compare with.
+  }
+  return name;
+}
+
 export function collectNativeHandover(): NativeHandover {
   const handover: NativeHandover = {};
   try {
     const active = getActiveServer();
-    if (active) handover.server = { url: active.url, name: active.name };
+    if (active) handover.server = { url: active.url, name: chosenName(active.url, active.name) };
     handover.userVolumes = storedVolumes(VOLUME_STORAGE_PREFIX, TRACK_SOURCE.Microphone);
     handover.screenShareVolumes = storedVolumes(
       SCREENSHARE_VOLUME_STORAGE_PREFIX,
@@ -48,6 +61,7 @@ export function collectNativeHandover(): NativeHandover {
       inputMode: voice.inputMode,
       voiceActivityThreshold: voice.voiceActivityThreshold,
       pushToTalkKey: voice.pushToTalkKey,
+      micQuality: voice.micQuality,
     };
   }
   return handover;

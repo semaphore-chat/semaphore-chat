@@ -93,6 +93,7 @@ export interface NativeHandover {
     voiceActivityThreshold?: number;
     /** A `KeyboardEvent.code`. */
     pushToTalkKey?: string;
+    micQuality?: 'standard' | 'high' | 'music';
   };
 }
 

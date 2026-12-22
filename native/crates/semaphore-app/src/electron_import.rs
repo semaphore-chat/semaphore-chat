@@ -20,7 +20,9 @@
 //! build doesn't know is not half-read, and every other bad field is dropped on its own.
 
 use crate::services::read_last_server;
-use crate::settings::{InputMode, MAX_USER_VOLUME, SETTINGS_FILE, Settings, SettingsStore};
+use crate::settings::{
+    InputMode, MAX_USER_VOLUME, MicQuality, SETTINGS_FILE, Settings, SettingsStore,
+};
 use semaphore_core::links::{ServerScheme, canonical_server_url, split_server_input};
 use semaphore_ui::auth::clean_server_name;
 use serde_json::{Map, Value};
@@ -52,6 +54,7 @@ pub struct Carried {
     pub input_mode: Option<InputMode>,
     /// A GPUI key name; `None` also for a key this app has no name for.
     pub push_to_talk_key: Option<String>,
+    pub mic_quality: Option<MicQuality>,
 }
 
 impl Carried {
@@ -78,6 +81,9 @@ impl Carried {
         }
         if let Some(key) = &self.push_to_talk_key {
             voice.push_to_talk_key = Some(key.clone());
+        }
+        if let Some(value) = self.mic_quality {
+            voice.mic_quality = value;
         }
     }
 }
@@ -285,6 +291,10 @@ pub fn map_settings(bytes: &[u8]) -> ElectronSettings {
             .get("pushToTalkKey")
             .and_then(Value::as_str)
             .and_then(gpui_key);
+        // Only the three names the settings file itself spells.
+        carried.mic_quality = voice
+            .get("micQuality")
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
     }
     ElectronSettings::Recognised {
         settings: Box::new(carried),
@@ -510,6 +520,7 @@ mod tests {
                 auto_gain: Some(false),
                 input_mode: Some(InputMode::PushToTalk),
                 push_to_talk_key: Some("v".into()),
+                mic_quality: Some(MicQuality::Music),
             }
         );
     }
@@ -549,6 +560,27 @@ mod tests {
             "a".repeat(65)
         );
         assert_eq!(mapped(&long).0, Carried::default());
+    }
+
+    #[test]
+    fn only_the_three_mic_qualities_are_taken() {
+        let quality = |value: Value| {
+            let block = serde_json::json!(
+                {"native": {"version": 1, "voice": {"micQuality": value}}}
+            );
+            mapped(&block.to_string()).0.mic_quality
+        };
+        for (name, expected) in [
+            ("standard", MicQuality::Standard),
+            ("high", MicQuality::High),
+            ("music", MicQuality::Music),
+        ] {
+            assert_eq!(quality(name.into()), Some(expected), "{name}");
+        }
+        for value in ["High", "lossless", ""] {
+            assert_eq!(quality(value.into()), None, "{value}");
+        }
+        assert_eq!(quality(2.into()), None);
     }
 
     #[test]
