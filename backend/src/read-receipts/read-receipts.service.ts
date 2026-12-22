@@ -316,10 +316,27 @@ export class ReadReceiptsService {
       return existingReceipt;
     }
 
-    return this.databaseService.readReceipt.update({
-      where: { id: existingReceipt.id },
-      data: { lastReadMessageId, lastReadAt: new Date() },
-    });
+    try {
+      return await this.databaseService.readReceipt.update({
+        // Only if nobody moved it since it was read
+        where: {
+          id: existingReceipt.id,
+          lastReadMessageId: existingReceipt.lastReadMessageId,
+        },
+        data: { lastReadMessageId, lastReadAt: new Date() },
+      });
+    } catch (error) {
+      if (!isPrismaError(error, 'P2025')) throw error;
+      const movedReceipt = await this.databaseService.readReceipt.findUnique({
+        where: { id: existingReceipt.id },
+      });
+      if (!movedReceipt) throw error;
+      return this.applyWatermark(
+        movedReceipt,
+        incomingSentAt,
+        lastReadMessageId,
+      );
+    }
   }
 
   /**

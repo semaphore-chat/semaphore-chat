@@ -305,7 +305,10 @@ describe('ReadReceiptsService', () => {
 
       expect(result).toEqual(updatedReceipt);
       expect(mockDatabase.readReceipt.update).toHaveBeenCalledWith({
-        where: { id: existingReceipt.id },
+        where: {
+          id: existingReceipt.id,
+          lastReadMessageId: existingReceipt.lastReadMessageId,
+        },
         data: {
           lastReadMessageId: newMessageId,
           lastReadAt: expect.any(Date),
@@ -451,7 +454,10 @@ describe('ReadReceiptsService', () => {
 
       expect(result).toEqual(updatedReceipt);
       expect(mockDatabase.readReceipt.update).toHaveBeenCalledWith({
-        where: { id: existingReceipt.id },
+        where: {
+          id: existingReceipt.id,
+          lastReadMessageId: existingReceipt.lastReadMessageId,
+        },
         data: {
           lastReadMessageId: newerMessageId,
           lastReadAt: expect.any(Date),
@@ -493,7 +499,10 @@ describe('ReadReceiptsService', () => {
 
       expect(result).toEqual(updatedReceipt);
       expect(mockDatabase.readReceipt.update).toHaveBeenCalledWith({
-        where: { id: existingReceipt.id },
+        where: {
+          id: existingReceipt.id,
+          lastReadMessageId: existingReceipt.lastReadMessageId,
+        },
         data: {
           lastReadMessageId: newMessageId,
           lastReadAt: expect.any(Date),
@@ -518,6 +527,40 @@ describe('ReadReceiptsService', () => {
       await expect(service.markAsRead(userId, dto)).rejects.toThrow(
         BadRequestException,
       );
+    });
+
+    it('keeps a newer mark that landed between the read and the update', async () => {
+      const message = MessageFactory.build({
+        id: 'message-mine',
+        channelId,
+        sentAt: new Date('2024-01-02'),
+      });
+      const receipt = ReadReceiptFactory.build({
+        userId,
+        channelId,
+        lastReadMessageId: 'message-old',
+      });
+      const movedReceipt = { ...receipt, lastReadMessageId: 'message-newest' };
+      mockDatabase.message.findUnique
+        .mockResolvedValueOnce(message)
+        .mockResolvedValueOnce({ sentAt: new Date('2024-01-01') } as any)
+        .mockResolvedValueOnce({ sentAt: new Date('2024-01-03') } as any);
+      mockDatabase.readReceipt.findFirst.mockResolvedValue(receipt);
+      mockDatabase.readReceipt.findUnique.mockResolvedValue(movedReceipt);
+      mockDatabase.readReceipt.update.mockRejectedValueOnce(
+        new Prisma.PrismaClientKnownRequestError('gone', {
+          code: 'P2025',
+          clientVersion: 'test',
+        }),
+      );
+
+      const result = await service.markAsRead(userId, {
+        lastReadMessageId: message.id,
+        channelId,
+      });
+
+      expect(result).toEqual(movedReceipt);
+      expect(mockDatabase.readReceipt.update).toHaveBeenCalledTimes(1);
     });
 
     describe('create race (P2002)', () => {
@@ -572,7 +615,10 @@ describe('ReadReceiptsService', () => {
           where: { userId, channelId },
         });
         expect(mockDatabase.readReceipt.update).toHaveBeenCalledWith({
-          where: { id: racedReceipt.id },
+          where: {
+            id: racedReceipt.id,
+            lastReadMessageId: racedReceipt.lastReadMessageId,
+          },
           data: {
             lastReadMessageId: newMessageId,
             lastReadAt: expect.any(Date),
