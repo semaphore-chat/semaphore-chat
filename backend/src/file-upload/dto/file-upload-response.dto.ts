@@ -1,5 +1,9 @@
 import { FileType, StorageType, ResourceType } from '@prisma/client';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import {
+  ApiHideProperty,
+  ApiProperty,
+  ApiPropertyOptional,
+} from '@nestjs/swagger';
 import { Exclude } from 'class-transformer';
 import {
   FileTypeValues,
@@ -43,9 +47,11 @@ export class FileUploadResponseDto {
   @ApiProperty({ enum: StorageTypeValues, enumName: 'StorageType' })
   storageType: StorageType;
 
+  @ApiHideProperty()
   @Exclude()
   storagePath: string;
 
+  @ApiHideProperty()
   @Exclude()
   thumbnailPath: string | null;
 
