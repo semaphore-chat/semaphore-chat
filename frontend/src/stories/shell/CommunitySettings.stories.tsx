@@ -635,7 +635,7 @@ const roleOfMemberHandler = (roleIdsByUser: Record<string, string[]> = MEMBER_RO
       roles: STORY_PEOPLE_ROLES.filter((role) => (roleIdsByUser[String(params.userId)] ?? ['r-member']).includes(role.id)),
     }),
   );
-const accountsHandler = (list: unknown[]) => http.get('/api/users', () => HttpResponse.json({ users: list }));
+const accountsHandler = (list: unknown[]) => http.get('/api/users/search', () => HttpResponse.json(list));
 const account = (id: string, username: string, displayName: string | null = null) => ({
   id,
   username,
@@ -774,8 +774,23 @@ export const MembersNoAccess = membersStory({ actions: ['READ_MEMBER'] });
 /** Change roles: one switch per role for Samira. */
 export const MemberRoles = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Change roles')] });
 
-/** Add member: the accounts not in the community yet. */
-export const MemberAdd = membersStory({ clicks: () => [click('button', 'Add member')] });
+/** Add member: the people not in the community yet that the search finds. */
+export const MemberAdd = membersStory({ clicks: () => [click('button', 'Add member'), wait(300), fill('Search people', 'n')] });
+
+/** Add member before anything is typed, as a community admin (the server lists nobody for an empty search). */
+export const MemberAddPrompt = membersStory({ handlers: [accountsHandler([])], clicks: () => [click('button', 'Add member')] });
+
+/** Add member: the search finds no one. */
+export const MemberAddNoOne = membersStory({
+  handlers: [accountsHandler([])],
+  clicks: () => [click('button', 'Add member'), wait(300), fill('Search people', 'zzz')],
+});
+
+/** Add member while the search runs. */
+export const MemberAddLoading = membersStory({ handlers: [pending('/api/users/search')], clicks: () => [click('button', 'Add member')] });
+
+/** Add member: the search failed. */
+export const MemberAddError = membersStory({ handlers: [failing('/api/users/search')], clicks: () => [click('button', 'Add member')] });
 
 /** On a phone a member's More menu is the row's own control too. */
 export const MembersPhoneMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
