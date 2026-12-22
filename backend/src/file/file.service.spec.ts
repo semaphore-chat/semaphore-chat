@@ -289,6 +289,28 @@ describe('FileService', () => {
       });
     });
 
+    it('drops the row of a file that is already missing', async () => {
+      databaseService.file.findMany.mockResolvedValue([
+        {
+          id: 'file-gone',
+          storageType: 'LOCAL',
+          storagePath: '/tmp/gone',
+          thumbnailPath: null,
+          deletedAt: new Date(),
+        },
+      ] as any);
+      databaseService.file.delete.mockResolvedValue({} as any);
+      mockProvider.deleteFile.mockRejectedValue(
+        Object.assign(new Error('no such file'), { code: 'ENOENT' }),
+      );
+
+      await service.cleanupOldFiles();
+
+      expect(databaseService.file.delete).toHaveBeenCalledWith({
+        where: { id: 'file-gone' },
+      });
+    });
+
     it('should skip files without storage path', async () => {
       const deletedFiles = [
         {

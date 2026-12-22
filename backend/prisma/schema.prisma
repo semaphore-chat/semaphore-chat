@@ -160,6 +160,7 @@ model MessageAttachment {
 
   @@unique([messageId, fileId])
   @@index([messageId])
+  @@index([fileId])
 }
 
 model Webhook {

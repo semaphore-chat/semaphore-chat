@@ -590,6 +590,11 @@ describe('CommunityService', () => {
   });
 
   describe('remove', () => {
+    beforeEach(() => {
+      // No messages left for the batches that run first
+      mockDatabase.message.findMany.mockResolvedValue([]);
+    });
+
     it('should cascade delete community and all related records', async () => {
       const community = CommunityFactory.build();
 
@@ -721,7 +726,18 @@ describe('CommunityService', () => {
   });
 
   describe('forceRemove', () => {
-    it('tells members the community is gone before deleting it', async () => {
+    it('says nothing when the delete fails', async () => {
+      const community = CommunityFactory.build();
+      mockDatabase.community.findUnique.mockResolvedValue(community);
+      mockDatabase.channel.findMany.mockResolvedValue([]);
+      mockDatabase.community.delete.mockRejectedValue(new Error('timeout'));
+
+      await expect(service.forceRemove(community.id)).rejects.toThrow();
+
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('tells members the community is gone only after deleting it', async () => {
       const community = CommunityFactory.build();
 
       mockDatabase.community.findUnique.mockResolvedValue(community);
@@ -733,9 +749,8 @@ describe('CommunityService', () => {
         RoomEvents.COMMUNITY_DELETED,
         { communityId: community.id },
       );
-      // The room subscription is what carries the event to the members, so
-      // it has to be emitted while the community still exists.
-      expect(eventEmitter.emit.mock.invocationCallOrder[0]).toBeLessThan(
+      // A failed delete must not make clients drop a community that exists
+      expect(eventEmitter.emit.mock.invocationCallOrder[0]).toBeGreaterThan(
         mockDatabase.community.delete.mock.invocationCallOrder[0],
       );
       expect(mockDatabase.community.delete).toHaveBeenCalledWith({

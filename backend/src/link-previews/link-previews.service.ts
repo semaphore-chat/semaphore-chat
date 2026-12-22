@@ -36,10 +36,8 @@ export class LinkPreviewsService {
     // an update) — see LinkPreviewJobData for the same narrowing.
     serverEvent: typeof ServerEvents.UPDATE_MESSAGE,
   ): Promise<void> {
-    const text = flattenSpansToDisplayText(spans);
-    if (!text) return;
-
-    const urls = extractUrls(text);
+    // An edit can leave no text at all: its old previews go too
+    const urls = extractUrls(flattenSpansToDisplayText(spans) ?? '');
 
     // No URLs → clear any stale previews from a previous edit
     if (urls.length === 0) {
@@ -61,21 +59,46 @@ export class LinkPreviewsService {
       }
     }
 
-    if (previews.length === 0) return;
-
-    // Verify message still exists and hasn't been deleted
+    // The fetch can take a while: look at the message as it is now
     const existing = await this.databaseService.message.findUnique({
       where: { id: messageId },
-      select: { id: true, deletedAt: true },
+      select: {
+        deletedAt: true,
+        editedAt: true,
+        linkPreviews: true,
+        spans: { orderBy: { position: 'asc' } },
+      },
     });
 
     if (!existing || existing.deletedAt) return;
 
-    // Store previews and broadcast
-    await this.databaseService.message.update({
-      where: { id: messageId },
-      data: { linkPreviews: previews as unknown as Prisma.InputJsonValue },
+    // Edited to other links meanwhile: that edit's own job handles them
+    const currentUrls = extractUrls(
+      flattenSpansToDisplayText(existing.spans) ?? '',
+    );
+    if (currentUrls.join('\n') !== urls.join('\n')) return;
+
+    // Nothing fetched: drop cards of links that are gone, keep any for a link
+    // that is still there
+    const stored = (existing.linkPreviews ??
+      []) as unknown as LinkPreviewData[];
+    const next =
+      previews.length > 0
+        ? previews
+        : stored.filter((preview) => urls.includes(preview.url));
+    if (previews.length === 0 && next.length === stored.length) return;
+
+    // Matching editedAt: an edit that lands after the read above wins
+    const { count } = await this.databaseService.message.updateMany({
+      where: { id: messageId, editedAt: existing.editedAt, deletedAt: null },
+      data: {
+        linkPreviews:
+          next.length > 0
+            ? (next as unknown as Prisma.InputJsonValue)
+            : Prisma.DbNull,
+      },
     });
+    if (count === 0) return;
 
     await this.broadcastMessage(messageId, roomId, serverEvent);
   }

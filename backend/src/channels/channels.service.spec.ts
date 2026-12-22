@@ -729,6 +729,11 @@ describe('ChannelsService', () => {
   });
 
   describe('remove', () => {
+    beforeEach(() => {
+      // No messages left for the batches that run first
+      mockDatabase.message.findMany.mockResolvedValue([]);
+    });
+
     it('should cascade delete channel and related records', async () => {
       const channel = ChannelFactory.build();
 
@@ -775,6 +780,22 @@ describe('ChannelsService', () => {
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         RoomEvents.CHANNEL_DELETED,
         { channelId: channel.id, type: channel.type },
+      );
+    });
+
+    it('tells clients only once the channel is deleted', async () => {
+      const channel = ChannelFactory.build();
+      mockDatabase.channel.findUnique.mockResolvedValue(channel);
+      mockDatabase.channel.delete.mockRejectedValueOnce(new Error('timeout'));
+
+      await expect(service.remove(channel.id)).rejects.toThrow();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+
+      await service.remove(channel.id);
+      expect(
+        jest.mocked(websocketService.sendToRoom).mock.invocationCallOrder[0],
+      ).toBeGreaterThan(
+        mockDatabase.channel.delete.mock.invocationCallOrder[1],
       );
     });
 

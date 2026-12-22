@@ -1,3 +1,4 @@
+import { encodePageToken } from '@/common/utils/page-token.utils';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { NotificationsService } from '@/notifications/notifications.service';
 import { LinkPreviewsService } from '@/link-previews/link-previews.service';
@@ -698,11 +699,12 @@ describe('ThreadsService', () => {
 
       const result = await service.getThreadReplies(parentMessageId, 2);
 
-      expect(result.continuationToken).toBe(replies[1].id);
+      expect(result.continuationToken).toBe(encodePageToken(replies[1]));
     });
 
     it('should use cursor when continuation token provided', async () => {
-      const token = 'cursor-id-123';
+      const sentAt = new Date('2026-01-01T00:00:00Z');
+      const token = encodePageToken({ sentAt, id: 'cursor-id-123' });
       mockDatabase.message.findUnique.mockResolvedValue({
         id: parentMessageId,
       });
@@ -712,8 +714,14 @@ describe('ThreadsService', () => {
 
       expect(mockDatabase.message.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          cursor: { id: token },
-          skip: 1,
+          where: {
+            parentMessageId,
+            sentAt: { gte: sentAt },
+            OR: [
+              { sentAt: { gt: sentAt } },
+              { sentAt, id: { gt: 'cursor-id-123' } },
+            ],
+          },
         }),
       );
     });
