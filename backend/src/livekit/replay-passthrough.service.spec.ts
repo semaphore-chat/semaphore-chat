@@ -113,6 +113,73 @@ function row(seq: number, over: Record<string, unknown> = {}) {
 describe('ReplayPassthroughService', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  describe('the start lock', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    it('refuses with 429 when it stays taken', async () => {
+      const { service, redis } = setup();
+      redis.set.mockResolvedValue(null);
+      const make = jest.fn();
+
+      const refused = expect(
+        service.withStartLock('user-1', make),
+      ).rejects.toMatchObject({ status: 429 });
+      await jest.advanceTimersByTimeAsync(16_000);
+
+      await refused;
+      expect(make).not.toHaveBeenCalled();
+    });
+
+    it('outlives a holder that died', async () => {
+      const { service, redis } = setup();
+      const diedAt = Date.now();
+      // The dead start's lock lasts as long as any: the one asked for
+      redis.set.mockImplementation((_k, _v, _px, ttl: number) =>
+        Promise.resolve(Date.now() - diedAt >= ttl ? 'OK' : null),
+      );
+
+      const started = expect(
+        service.withStartLock('user-1', () => Promise.resolve('started')),
+      ).resolves.toBe('started');
+      await jest.advanceTimersByTimeAsync(16_000);
+
+      await started;
+    });
+
+    it('is renewed while the start runs, and no longer', async () => {
+      const { service, redis } = setup();
+      let finish!: () => void;
+      const running = service.withStartLock(
+        'user-1',
+        () => new Promise<void>((resolve) => (finish = resolve)),
+      );
+      const renewals = () =>
+        redis.eval.mock.calls.filter(([script]) =>
+          String(script).includes('PEXPIRE'),
+        ).length;
+
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(renewals()).toBe(10);
+
+      finish();
+      await running;
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(renewals()).toBe(10);
+    });
+
+    it('is a 503 when Redis is down', async () => {
+      const { service, redis } = setup();
+      redis.set.mockRejectedValue(new Error('Connection is closed.'));
+
+      await expect(service.withStartLock('user-1', jest.fn())).rejects.toThrow(
+        new ServiceUnavailableException(
+          "Replays can't be recorded right now: the replay recorder isn't running.",
+        ),
+      );
+    });
+  });
+
   it('reads the chunk length from the environment', () => {
     expect((setup().service as any).chunkSeconds).toBe(30);
     expect(
@@ -494,6 +561,24 @@ describe('ReplayPassthroughService', () => {
         ),
       );
       expect(left).toEqual([false, false, false, true, true]);
+    });
+
+    it('keeps the preview a queued clip holds, and its snapshot on discard', async () => {
+      const { service, db, redis } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+      const held = await service.createSnapshot('user-1', session);
+      await fs.writeFile(path.join(held.dir, 'ref-job-1'), '');
+      await age(held.dir, 60_000);
+
+      for (let i = 0; i < 3; i++) {
+        await service.createSnapshot('user-1', session);
+      }
+      await expect(fs.access(held.path)).resolves.toBeUndefined();
+
+      await service.discardSnapshot(held);
+      await expect(fs.access(held.path)).resolves.toBeUndefined();
+      expect(redis.del).not.toHaveBeenCalled();
     });
 
     it('writes no preview when none will be watched, and can discard it', async () => {

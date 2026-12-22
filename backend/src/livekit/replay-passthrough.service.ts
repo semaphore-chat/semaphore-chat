@@ -103,9 +103,16 @@ const CLIP_OUTCOME_TTL_SECONDS = 24 * 3600;
 const CLIP_LATE_WAIT_MS = 2 * 60 * 1000;
 /** One preview snapshot per user at a time (the lock's longest life). */
 const SNAPSHOT_LOCK_MS = 5 * 60 * 1000;
-/** How long one user's start may hold the others back, and how long they wait. */
-const START_LOCK_MS = 60_000;
+/**
+ * One user's start holds the others back with a short lock, renewed while it
+ * runs. They wait longer than the lock lasts, so a start whose process died
+ * doesn't refuse the next one.
+ */
+const START_LOCK_MS = 10_000;
+const START_LOCK_RENEW_MS = 3_000;
 const START_LOCK_WAIT_MS = 15_000;
+const RECORDER_NOT_RUNNING =
+  "Replays can't be recorded right now: the replay recorder isn't running.";
 /** Previews of a session kept when a new one is made (the new one included). */
 const PREVIEWS_KEPT = 2;
 /** Lock that keeps the work-directory sweep to one replica. */
@@ -331,9 +338,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       );
     }
     if (beats.length === 0) {
-      throw new ServiceUnavailableException(
-        "Replays can't be recorded right now: the replay recorder isn't running.",
-      );
+      throw new ServiceUnavailableException(RECORDER_NOT_RUNNING);
     }
     if (!beats.some((b) => b.active < b.capacity)) {
       throw new ServiceUnavailableException(
@@ -473,9 +478,17 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const key = `replay:start-lock:${userId}`;
     const token = randomUUID();
     const deadline = Date.now() + START_LOCK_WAIT_MS;
-    while (
-      (await this.redis.set(key, token, 'PX', START_LOCK_MS, 'NX')) !== 'OK'
-    ) {
+    const take = async () => {
+      try {
+        return await this.redis.set(key, token, 'PX', START_LOCK_MS, 'NX');
+      } catch (error) {
+        this.logger.warn(
+          `Could not take the replay start lock: ${getErrorMessage(error)}`,
+        );
+        throw new ServiceUnavailableException(RECORDER_NOT_RUNNING);
+      }
+    };
+    while ((await take()) !== 'OK') {
       if (Date.now() >= deadline) {
         throw new HttpException(
           'A replay is already being started. Wait for it to finish.',
@@ -484,9 +497,25 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
+    const renewal = setInterval(() => {
+      this.redis
+        .eval(
+          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end return 0",
+          1,
+          key,
+          token,
+          START_LOCK_MS,
+        )
+        .catch((error: unknown) =>
+          this.logger.warn(
+            `Could not renew the replay start lock: ${getErrorMessage(error)}`,
+          ),
+        );
+    }, START_LOCK_RENEW_MS);
     try {
       return await make();
     } finally {
+      clearInterval(renewal);
       await this.releaseLock(key, token);
     }
   }

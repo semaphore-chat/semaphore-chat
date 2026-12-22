@@ -158,21 +158,28 @@ export class LivekitReplayService implements OnModuleDestroy {
       `Starting replay buffer for user ${userId} in room ${roomName}`,
     );
 
-    const participant = await this.findOwnTracksParticipant(
-      roomName,
-      userId,
-      videoTrackId,
-      audioTrackId,
-    );
-    const videoCodec = participant.tracks.find(
-      (t) => t.sid === videoTrackId,
-    )?.mimeType;
-    // Empty is "not listed yet" and allowed; a listed codec must be H.264.
-    assertH264Codec(videoCodec);
+    const checkTracks = async () => {
+      const participant = await this.findOwnTracksParticipant(
+        roomName,
+        userId,
+        videoTrackId,
+        audioTrackId,
+      );
+      const codec = participant.tracks.find(
+        (t) => t.sid === videoTrackId,
+      )?.mimeType;
+      // Empty is "not listed yet" and allowed; a listed codec must be H.264.
+      assertH264Codec(codec);
+      return codec;
+    };
+    await checkTracks();
 
     // One session per user. Looked up and created under one lock, so that two
     // starts at once don't both find none
     return this.passthrough.withStartLock(userId, async () => {
+      // Again: this start may have waited, and a share that has stopped since
+      // must not replace a newer one's recording
+      const videoCodec = await checkTracks();
       const existingSession =
         await this.databaseService.egressSession.findFirst({
           where: {

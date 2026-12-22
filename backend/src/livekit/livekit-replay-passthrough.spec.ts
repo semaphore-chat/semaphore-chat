@@ -90,6 +90,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
 
     expect(order).toEqual(['row', 'recorder', 'files']);
+    expect(db.replayChunk.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1' },
+    });
     expect(db.egressSession.updateMany).toHaveBeenCalledWith({
       where: { id: 'session-1', status: 'active' },
       data: expect.objectContaining({ status: 'stopped_by_user' }),
@@ -119,6 +122,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
       data: expect.objectContaining({ status: 'failed', error: 'no track' }),
     });
     expect(passthrough.stopRecording).toHaveBeenCalledWith('session-1');
+    expect(db.replayChunk.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1' },
+    });
     expect(unitRef.get(WebsocketService).sendToRoom).toHaveBeenCalledWith(
       expect.anything(),
       ServerEvents.REPLAY_BUFFER_FAILED,
@@ -449,7 +455,8 @@ describe('LivekitReplayService (passthrough recording)', () => {
     it('starts anyway: the first chunk tells the codec', async () => {
       roomService.getParticipant.mockResolvedValue(tracks(''));
       await start();
-      expect(roomService.getParticipant).toHaveBeenCalledTimes(1);
+      // Before the lock and again inside it: no retries in either
+      expect(roomService.getParticipant).toHaveBeenCalledTimes(2);
       expect(passthrough.start).toHaveBeenCalledWith(
         expect.objectContaining({ videoCodec: '' }),
       );
@@ -481,6 +488,31 @@ describe('LivekitReplayService (passthrough recording)', () => {
       });
       expect(passthrough.start).not.toHaveBeenCalled();
     });
+  });
+
+  it('start that waited for another is refused when its track is gone by then', async () => {
+    passthrough.withStartLock.mockImplementation(
+      (_user: string, make: () => Promise<unknown>) => {
+        roomService.getParticipant.mockResolvedValue({ tracks: [] });
+        return make();
+      },
+    );
+    db.egressSession.findFirst.mockResolvedValue(session);
+    roomService.getParticipant.mockResolvedValue({
+      tracks: [{ sid: 'TR_v', type: TrackType.VIDEO, mimeType: 'video/h264' }],
+    });
+
+    await expect(
+      service.startReplayBuffer({
+        userId: 'user-1',
+        channelId: 'channel-1',
+        videoTrackId: 'TR_v',
+      }),
+    ).rejects.toThrow('You can only record your own tracks');
+
+    // The newer recording is left running
+    expect(db.egressSession.updateMany).not.toHaveBeenCalled();
+    expect(passthrough.start).not.toHaveBeenCalled();
   });
 
   it('start records the codec the share is published in', async () => {

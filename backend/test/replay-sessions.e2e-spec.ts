@@ -2,6 +2,9 @@
  * Replay sessions against a real database and Redis: two starts at once leave
  * one recording, and a session's chunk rows go when it ends.
  */
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { LivekitReplayService } from '@/livekit/livekit-replay.service';
 import { ReplaySegmentsService } from '@/livekit/replay-segments.service';
 import { REDIS_CLIENT } from '@/redis/redis.constants';
@@ -11,6 +14,8 @@ import { authzFixture, AuthzFixture } from './helpers/authz-fixture';
 describe('Replay sessions (e2e)', () => {
   let f: AuthzFixture<'owner'>;
   let channelId: string;
+  let root: string;
+  const savedRoot = process.env.REPLAY_SEGMENTS_PATH;
   const redis = () => f.app.get<Redis>(REDIS_CLIENT);
   const replay = () => f.app.get(LivekitReplayService);
 
@@ -38,6 +43,9 @@ describe('Replay sessions (e2e)', () => {
     });
 
   beforeAll(async () => {
+    // The default is a path only our containers have
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-sessions-'));
+    process.env.REPLAY_SEGMENTS_PATH = root;
     f = await authzFixture('replay-sessions', ['owner']);
     channelId = (await f.community()).generalChannel;
     // No LiveKit here: the caller has the track they ask for
@@ -65,6 +73,9 @@ describe('Replay sessions (e2e)', () => {
     jest.restoreAllMocks();
     await redis().del('replay:rec:node:e2e', 'replay:rec:want');
     await f.app.close();
+    await fs.rm(root, { recursive: true, force: true });
+    if (savedRoot === undefined) delete process.env.REPLAY_SEGMENTS_PATH;
+    else process.env.REPLAY_SEGMENTS_PATH = savedRoot;
   });
 
   it('two starts at once leave one active session', async () => {

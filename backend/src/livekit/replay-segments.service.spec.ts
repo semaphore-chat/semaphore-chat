@@ -308,6 +308,7 @@ describe('ReplaySegmentsService', () => {
     ) {
       const rows: {
         id: string;
+        seq: number;
         filename: string;
         durationSeconds: number | null;
       }[] = [];
@@ -315,6 +316,7 @@ describe('ReplaySegmentsService', () => {
         await fs.writeFile(path.join(sessionDir, name(seq)), 'x');
         rows.push({
           id: `chunk-${seq}`,
+          seq,
           filename: name(seq),
           durationSeconds: durationSeconds(seq),
         });
@@ -381,6 +383,37 @@ describe('ReplaySegmentsService', () => {
       expect(deletedIds()).toEqual([]);
     });
 
+    it('deletes finished chunks without a row from before the oldest kept', async () => {
+      await chunks(60);
+      // Chunks 3 and 40 lost their rows; 35 is the oldest kept
+      const rows = await databaseService.replayChunk.findMany();
+      databaseService.replayChunk.findMany.mockResolvedValue(
+        rows.filter((r) => r.id !== 'chunk-3' && r.id !== 'chunk-40'),
+      );
+      await fs.writeFile(path.join(sessionDir, `${name(2)}.part`), 'x');
+
+      await service.trimActiveSessions();
+
+      const left = await onDisk();
+      expect(left).not.toContain(name(3));
+      expect(left).toContain(name(40));
+      expect(left).toContain(`${name(2)}.part`);
+    });
+
+    it('trims even when the rows of ended sessions cannot be deleted', async () => {
+      await chunks(60);
+      databaseService.replayChunk.deleteMany.mockImplementation(((args: {
+        where: { session?: unknown };
+      }) =>
+        args.where.session
+          ? Promise.reject(new Error('lock timeout'))
+          : Promise.resolve({ count: 0 })) as never);
+
+      await expect(service.trimActiveSessions()).resolves.toBeUndefined();
+
+      expect(await onDisk()).not.toContain(name(0));
+    });
+
     it('counts a chunk of unknown length as nothing, keeping more', async () => {
       await chunks(30, (seq) => (seq === 29 ? null : 30));
 
@@ -393,8 +426,13 @@ describe('ReplaySegmentsService', () => {
       const outside = path.join(root, 'outside.mkv');
       await fs.writeFile(outside, 'x');
       databaseService.replayChunk.findMany.mockResolvedValue([
-        { id: 'new', filename: name(1), durationSeconds: 800 },
-        { id: 'bad', filename: '../outside.mkv', durationSeconds: 30 },
+        { id: 'new', seq: 1, filename: name(1), durationSeconds: 800 },
+        {
+          id: 'bad',
+          seq: 0,
+          filename: '../outside.mkv',
+          durationSeconds: 30,
+        },
       ] as never);
 
       await service.trimActiveSessions();
