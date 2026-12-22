@@ -3,10 +3,12 @@
  * shell's banner, dialog and settings card, and nothing for a bridge that lacks it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act, render, renderHook, screen } from '@testing-library/react';
+import { act, render, renderHook, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
+import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
+import { clearShellSessionState } from '../../shell/sessionState';
 import { BottomChromeProvider, createBottomChromeStore } from '../../contexts/BottomChromeContext';
 import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
@@ -25,7 +27,6 @@ vi.mock('../../data/connection', async (importOriginal) => ({
   useConnectionState: () => m.connection,
 }));
 vi.mock('../../data/pwa', () => ({ useBrowserOnline: () => true, useWebUpdate: () => null }));
-vi.mock('../../contexts/ThemeContext', () => ({ useNewDesignSwitch: () => null }));
 vi.mock('../../hooks/useAppearance', () => ({
   useAppearance: () => ({ baseColor: '#8E75FF', mode: 'dark', intensity: 'minimal' }),
 }));
@@ -168,6 +169,16 @@ describe('useNativeMoveNotice', () => {
   });
 });
 
+/** The account has the new design on, as the server's settings say (the desktop app keeps its classic shell). */
+function AccountWithNewDesign() {
+  const { applyServerSettings } = useTheme();
+  useEffect(() => {
+    applyServerSettings({ newDesign: true } as Parameters<typeof applyServerSettings>[0]);
+  }, [applyServerSettings]);
+  const { newDesign } = useTheme();
+  return <span>{`new design ${newDesign ? 'on' : 'off'}`}</span>;
+}
+
 describe('the classic shell', () => {
   async function shell() {
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -214,5 +225,43 @@ describe('the classic shell', () => {
     await user.click(await screen.findByRole('button', { name: 'Get the new app' }));
     expect(api.saveNativeHandover).toHaveBeenCalledTimes(1);
     expect(await screen.findByRole('dialog', { name: 'Get the new app' })).toBeInTheDocument();
+  });
+
+  it('shows the notice with the account\'s new design on', async () => {
+    bridge();
+    render(
+      <ThemeProvider>
+        <AccountWithNewDesign />
+        <NativeMoveNudge />
+      </ThemeProvider>,
+      { wrapper },
+    );
+    await settle();
+    expect(screen.getByText('new design on')).toBeInTheDocument();
+    expect(await screen.findByText(OFFER)).toBeInTheDocument();
+  });
+
+  it('hides the banner under its dialog and returns focus to it on close', async () => {
+    bridge();
+    const user = await shell();
+    const opener = await screen.findByRole('button', { name: 'Get the new app' });
+    await user.click(opener);
+    const dialog = await screen.findByRole('dialog', { name: 'Get the new app' });
+    expect(screen.getByTestId('native-move-offer')).toHaveStyle({ opacity: '0', pointerEvents: 'none' });
+    await user.click(within(dialog).getByRole('button', { name: 'Close' }));
+    await settle(500);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.getByTestId('native-move-offer')).not.toHaveStyle({ opacity: '0' });
+    expect(opener).toHaveFocus();
+  });
+
+  it('closes the dialog when the session ends', async () => {
+    bridge();
+    const user = await shell();
+    await user.click(await screen.findByRole('button', { name: 'Get the new app' }));
+    await screen.findByRole('dialog', { name: 'Get the new app' });
+    act(() => clearShellSessionState(new QueryClient()));
+    await settle(500);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

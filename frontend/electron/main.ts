@@ -24,7 +24,8 @@ import { formatVoiceLogEntry } from './voiceLog';
 import { withNativeBlock } from './native-handover';
 import { writeSettingsFile } from './settings-file';
 import {
-  NATIVE_DOWNLOAD_URLS, nativeMoveStatus, shouldClaimLinks, type Machine, type NativeMoveStatus,
+  NATIVE_DOWNLOAD_URLS, createGlibcReader, nativeMoveStatus, shouldClaimLinks,
+  type Machine, type NativeMoveStatus,
 } from './native-move';
 import { createAppUrlPolicy, type AppUrlPolicy } from './navigation-policy';
 
@@ -327,17 +328,16 @@ function saveWindowState(): void {
 
 // ─── Moving to the native app (see native-move.ts) ──────────────────────────
 
-function readNativeMove(): NativeMoveStatus {
-  const report = process.platform === 'linux'
-    ? (process.report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)
-    : undefined;
-  const machine: Machine = {
+const readGlibcVersion = createGlibcReader(process.platform === 'linux' ? process.report : undefined);
+
+function nativeMachine(): Machine {
+  return {
     platform: process.platform,
     arch: process.arch,
     env: process.env,
     resourcesPath: process.resourcesPath,
     homeDir: app.getPath('home'),
-    glibcVersion: report?.header?.glibcVersionRuntime,
+    glibcVersion: readGlibcVersion(),
     readFile: (file) => fs.readFileSync(file, 'utf-8'),
     mtimeMs: (file) => {
       try {
@@ -347,7 +347,10 @@ function readNativeMove(): NativeMoveStatus {
       }
     },
   };
-  return nativeMoveStatus(machine, Date.now());
+}
+
+function readNativeMove(): NativeMoveStatus {
+  return nativeMoveStatus(nativeMachine(), Date.now());
 }
 
 // ─── System Tray ────────────────────────────────────────────────────────────
@@ -1124,11 +1127,10 @@ function flushPendingDeepLinks(): void {
 // Windows/Linux.
 if (!app.isPackaged && process.argv[1]) {
   app.setAsDefaultProtocolClient(DEEP_LINK_PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
-} else if (shouldClaimLinks({
-  moved: readNativeMove().moved,
+} else if (shouldClaimLinks(nativeMachine(), readNativeMove().moved, () => ({
   isDefault: app.isDefaultProtocolClient(DEEP_LINK_PROTOCOL),
   handler: app.getApplicationNameForProtocol(`${DEEP_LINK_PROTOCOL}://`),
-})) {
+}))) {
   app.setAsDefaultProtocolClient(DEEP_LINK_PROTOCOL);
 }
 

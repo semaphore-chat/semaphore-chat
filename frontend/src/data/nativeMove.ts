@@ -16,6 +16,7 @@ import type { ElectronAPI, NativePackage } from '../types/electron-api';
 import { logger } from '../utils/logger';
 import { collectNativeHandover } from '../utils/nativeHandover';
 import { createDismissal, useSettledOffer } from './nativeAppNudge';
+import { isNativeMoveDialogOpen, setNativeMoveDialogOpen, subscribeNativeMoveDialog } from './nativeMoveDialog';
 
 export const NATIVE_MOVE_DISMISS_KEY = 'native-move-dismissed';
 /** "Later" on the finished notice: its own, so having put the offer off does not hide it. */
@@ -34,7 +35,7 @@ const movedDismissal = createDismissal(NATIVE_MOVED_DISMISS_KEY, DISMISS_TTL_MS)
 export function resetNativeMoveMemory(): void {
   offerDismissal.resetMemory();
   movedDismissal.resetMemory();
-  setDialogOpen(false);
+  setNativeMoveDialogOpen(false);
 }
 
 type MoveAPI = ElectronAPI &
@@ -71,22 +72,6 @@ export function useNativeMove(): NativeMove | null {
   return { package: status.package, moved: status.moved };
 }
 
-let dialogOpen = false;
-const dialogListeners = new Set<() => void>();
-
-function setDialogOpen(open: boolean): void {
-  if (open === dialogOpen) return;
-  dialogOpen = open;
-  dialogListeners.forEach((listener) => listener());
-}
-
-function subscribeDialog(listener: () => void): () => void {
-  dialogListeners.add(listener);
-  return () => {
-    dialogListeners.delete(listener);
-  };
-}
-
 /** Opens the dialog, after handing the native app the newest server address and settings. */
 function useOpenNativeMove(): () => void {
   const api = useMoveAPI();
@@ -94,7 +79,7 @@ function useOpenNativeMove(): () => void {
     api?.saveNativeHandover(collectNativeHandover()).catch((error) => {
       logger.warn('[nativeMove] could not save the handover:', error);
     });
-    setDialogOpen(true);
+    setNativeMoveDialogOpen(true);
   }, [api]);
 }
 
@@ -141,12 +126,12 @@ export interface NativeMoveDialogState extends NativeMove {
 export function useNativeMoveDialog(): NativeMoveDialogState | null {
   const api = useMoveAPI();
   const move = useNativeMove();
-  const open = useSyncExternalStore(subscribeDialog, () => dialogOpen, () => false);
+  const open = useSyncExternalStore(subscribeNativeMoveDialog, isNativeMoveDialogOpen, () => false);
   if (!api || !move) return null;
   return {
     ...move,
     open,
-    onClose: () => setDialogOpen(false),
+    onClose: () => setNativeMoveDialogOpen(false),
     onDownload: () => {
       api.openNativeAppDownload().catch((error) => logger.warn('[nativeMove] could not open the download:', error));
     },

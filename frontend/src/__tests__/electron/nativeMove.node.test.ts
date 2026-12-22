@@ -1,13 +1,15 @@
 // @vitest-environment node
 /** electron/native-move.ts: where the native app can run, where its file is, and whether it is in use. */
 import path from 'node:path';
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import {
   MOVED_WINDOW_MS,
+  createGlibcReader,
   NATIVE_DOWNLOAD_URLS,
   NATIVE_MOVE_PLATFORMS,
   detectNativePackage,
   nativeLastServerFile,
+  nativeLinkEntry,
   nativeMoveStatus,
   shouldClaimLinks,
   type Machine,
@@ -122,13 +124,113 @@ describe('nativeMoveStatus', () => {
   });
 });
 
+const ID = 'app.semaphorechat.semaphore.desktop';
+const NAMES_NATIVE = `[Default Applications]\nx-scheme-handler/semaphore=${ID}\n`;
+const entry = (exec: string) => `[Desktop Entry]\nType=Application\nExec=${exec}\n`;
+
+/** A machine whose disk is `files` (path to contents). */
+function disk(files: Record<string, string>, env: Machine['env'] = {}): Machine {
+  return machine({
+    env,
+    readFile: (file) => {
+      if (!(file in files)) throw new Error('ENOENT');
+      return files[file];
+    },
+    mtimeMs: (file) => (file in files ? 0 : null),
+  });
+}
+
+const LIST = '/home/u/.config/mimeapps.list';
+const USER_ENTRY = `/home/u/.local/share/applications/${ID}`;
+const SYSTEM_ENTRY = `/usr/share/applications/${ID}`;
+const APP = '/home/u/My Apps/Semaphore.AppImage';
+const BIN = '/usr/bin/semaphore-chat-native';
+
+describe('nativeLinkEntry', () => {
+  it.each<[string, Record<string, string>, Machine['env']?]>([
+    ['the AppImage entry, quoted', { [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry(`"${APP}" -- %u`), [APP]: '' }],
+    ['the package entry, unquoted', { [LIST]: NAMES_NATIVE, [SYSTEM_ENTRY]: entry(`${BIN} -- %u`), [BIN]: '' }],
+    [
+      'escapes in a quoted path',
+      { [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry('"/a/\\\\$b 100%%" %u'), ['/a/$b 100%']: '' },
+    ],
+    [
+      'a program on PATH',
+      { [LIST]: NAMES_NATIVE, [SYSTEM_ENTRY]: entry('semaphore-chat-native %u'), [BIN]: '' },
+      { PATH: '/bin:/usr/bin' },
+    ],
+    [
+      'XDG folders',
+      { ['/cfg/mimeapps.list']: NAMES_NATIVE, [`/data/applications/${ID}`]: entry(BIN), [BIN]: '' },
+      { XDG_CONFIG_HOME: '/cfg', XDG_DATA_HOME: '/data' },
+    ],
+  ])('working: %s', (_name, files, env) => {
+    expect(nativeLinkEntry(disk(files, env))).toBe('working');
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['the AppImage was deleted', { [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry(`"${APP}" -- %u`) }],
+    ['no entry file', { [LIST]: NAMES_NATIVE }],
+    ['no Exec', { [LIST]: NAMES_NATIVE, [USER_ENTRY]: '[Desktop Entry]\n' }],
+    ['an unclosed quote', { [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry(`"${APP}`), [APP]: '' }],
+    ['a relative path', { [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry('./app'), ['./app']: '' }],
+  ])('broken: %s', (_name, files) => {
+    expect(nativeLinkEntry(disk(files))).toBe('broken');
+  });
+
+  it.each<[string, Record<string, string>]>([
+    ['no mimeapps.list', { [USER_ENTRY]: entry(BIN), [BIN]: '' }],
+    ['another default', { [LIST]: '[Default Applications]\nx-scheme-handler/semaphore=semaphore-chat.desktop\n' }],
+    ['only an added association', { [LIST]: `[Added Associations]\nx-scheme-handler/semaphore=${ID};\n` }],
+    ['garbage', { [LIST]: '\u0000\u0001 = [' }],
+  ])('not named: %s', (_name, files) => {
+    expect(nativeLinkEntry(disk(files))).toBeNull();
+  });
+});
+
 describe('shouldClaimLinks', () => {
+  const working = { [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry(`"${APP}" -- %u`), [APP]: '' };
+  const claims = (files: Record<string, string>, moved: boolean, isDefault: boolean, handler: string) =>
+    shouldClaimLinks(disk(files), moved, () => ({ isDefault, handler }));
+
+  it('claims, without looking anything up, until the person has moved', () => {
+    const lookup = vi.fn(() => ({ isDefault: false, handler: 'semaphore.desktop' }));
+    expect(shouldClaimLinks(disk(working), false, lookup)).toBe(true);
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it('leaves a working native default alone, even when xdg-mime calls this app the default', () => {
+    expect(claims(working, true, true, 'semaphore-chat.desktop')).toBe(false);
+  });
+
+  it('takes the links back when the native program is gone', () => {
+    expect(claims({ [LIST]: NAMES_NATIVE, [USER_ENTRY]: entry(`"${APP}"`) }, true, false, ID)).toBe(true);
+  });
+
   it.each([
-    [{ moved: false, isDefault: false, handler: 'semaphore.desktop' }, true],
-    [{ moved: true, isDefault: false, handler: 'semaphore.desktop' }, false],
-    [{ moved: true, isDefault: true, handler: 'semaphore-chat.desktop' }, true],
-    [{ moved: true, isDefault: false, handler: '' }, true],
-  ])('%o -> %s', (links, expected) => {
-    expect(shouldClaimLinks(links)).toBe(expected);
+    [false, 'semaphore.desktop', false],
+    [true, 'semaphore-chat.desktop', true],
+    [false, '', true],
+  ])('with no native default: isDefault %s, handler %s -> %s', (isDefault, handler, expected) => {
+    expect(claims({}, true, isDefault, handler)).toBe(expected);
+  });
+});
+
+describe('createGlibcReader', () => {
+  it('reads the report once, without network data', () => {
+    const report = {
+      excludeNetwork: false,
+      getReport: vi.fn(function (this: void) {
+        expect(report.excludeNetwork).toBe(true);
+        return { header: { glibcVersionRuntime: '2.39' } };
+      }),
+    };
+    const read = createGlibcReader(report);
+    expect([read(), read()]).toEqual(['2.39', '2.39']);
+    expect(report.getReport).toHaveBeenCalledTimes(1);
+  });
+
+  it('is undefined without a report', () => {
+    expect(createGlibcReader(undefined)()).toBeUndefined();
   });
 });

@@ -645,6 +645,9 @@ async function main() {
     exe: join(debDir, basename(APP)),
     args: ['--host-resolver-rules=MAP github.com ~NOTFOUND, MAP api.github.com ~NOTFOUND'],
   };
+  // The account has the new design on, as anyone who turned it on in a browser: the desktop app keeps its
+  // classic shell and must still show the notice.
+  await api('/appearance-settings', { method: 'PATCH', token: accessToken, body: JSON.stringify({ newDesign: true }) });
   ({ app, win } = await launch('notice', debLaunch));
   await check('native app notice: banner, dialog, and Download opens the .deb of our releases', async () => {
     // The earlier voice call is rejoined at start, and the notice stays away during a call.
@@ -657,6 +660,12 @@ async function main() {
         console.log(results.noticeMissing);
         throw error;
       });
+    const newDesign = await win.waitForFunction(
+      () => Object.values(localStorage).some((value) => /"newDesign":true/.test(value)),
+      undefined,
+      { timeout: 15_000 },
+    ).then(() => true, () => false);
+    assert(newDesign, 'the new design setting did not reach the app');
     await shot(win, '17-native-notice');
     await app.evaluate(({ shell }) => {
       const g = globalThis as unknown as { __openedUrls: string[] };
@@ -668,12 +677,19 @@ async function main() {
     });
     await win.getByRole('button', { name: 'Get the new app' }).click();
     await win.getByRole('dialog', { name: 'Get the new app' }).waitFor({ timeout: 15_000 });
+    const banner = win.getByTestId('native-move-offer');
+    assert((await banner.evaluate((el) => getComputedStyle(el).opacity)) === '0', 'banner shows over its dialog');
     await shot(win, '18-native-dialog');
     await win.getByRole('button', { name: 'Download' }).click();
     await sleep(500);
     const opened = await app.evaluate(() => (globalThis as unknown as { __openedUrls: string[] }).__openedUrls);
     const expected = 'https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.deb';
     assert(opened.length === 1 && opened[0] === expected, `opened ${JSON.stringify(opened)}`);
+    await win.getByRole('button', { name: 'Close' }).click();
+    await win.getByRole('dialog', { name: 'Get the new app' }).waitFor({ state: 'detached', timeout: 15_000 });
+    const focused = await win.evaluate(() => document.activeElement?.textContent ?? '');
+    assert(focused === 'Get the new app', `focus after close is on ${JSON.stringify(focused)}`);
+    await shot(win, '18-native-closed');
   });
   await app.close();
 

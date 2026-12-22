@@ -97,10 +97,114 @@ export function nativeMoveStatus(
   return { package: pkg, moved: changed !== null && now - changed <= MOVED_WINDOW_MS };
 }
 
+/** The native app's desktop entry (APP_ID in native/crates/semaphore-platform-desktop/src/links.rs). */
+const NATIVE_DESKTOP_ID = 'app.semaphorechat.semaphore.desktop';
+
+/** An absolute XDG variable, else its default under the home folder. */
+function xdgHome(machine: Machine, variable: string, fallback: string): string {
+  const value = machine.env[variable];
+  return value && path.isAbsolute(value) ? value : path.join(machine.homeDir, fallback);
+}
+
+function readText(machine: Machine, file: string): string | null {
+  try {
+    return machine.readFile(file);
+  } catch {
+    return null;
+  }
+}
+
+/** The values of `key` in one group of a desktop-style file; the first one, or null. */
+function groupValue(text: string, group: string, key: string): string | null {
+  let inGroup = false;
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (line.startsWith('[')) {
+      inGroup = line === `[${group}]`;
+      continue;
+    }
+    const equals = line.indexOf('=');
+    if (inGroup && equals > 0 && line.slice(0, equals).trim() === key) return line.slice(equals + 1).trim();
+  }
+  return null;
+}
+
+/** The program of an `Exec` value, quoted or not; null when it can't be told. */
+function execProgram(exec: string): string | null {
+  // The value's own string escapes come off first, then those inside the quotes.
+  const value = exec.replace(/\\([sntr\\])/g, (_, c: string) => ({ s: ' ', n: '\n', t: '\t', r: '\r' })[c] ?? '\\');
+  const quoted = /^"((?:[^"\\]|\\.)*)"(?:\s|$)/.exec(value);
+  if (value.startsWith('"') && !quoted) return null;
+  const program = quoted ? quoted[1].replace(/\\(.)/g, '$1') : value.split(/\s/)[0];
+  return program.replace(/%%/g, '%') || null;
+}
+
+function programExists(machine: Machine, program: string): boolean {
+  if (path.isAbsolute(program)) return machine.mtimeMs(program) !== null;
+  if (program.includes('/')) return false;
+  return (machine.env.PATH ?? '')
+    .split(':')
+    .some((dir) => path.isAbsolute(dir) && machine.mtimeMs(path.join(dir, program)) !== null);
+}
+
 /**
- * Whether to register `semaphore://` links at this start: not while the person uses the native app and
- * another app holds them.
+ * What the user's `mimeapps.list` says about the native app and `semaphore://`: null when it doesn't name the
+ * native app, `working` when it does and that entry starts a program that is there, `broken` otherwise.
+ * Read directly: xdg-utils skips an entry with a quoted `Exec`, as the native AppImage writes it, and would
+ * call this app the default.
  */
-export function shouldClaimLinks(links: { moved: boolean; isDefault: boolean; handler: string }): boolean {
-  return !links.moved || links.isDefault || links.handler === '';
+export function nativeLinkEntry(machine: Machine): 'working' | 'broken' | null {
+  const list = readText(machine, path.join(xdgHome(machine, 'XDG_CONFIG_HOME', '.config'), 'mimeapps.list'));
+  const named = list === null ? null : groupValue(list, 'Default Applications', 'x-scheme-handler/semaphore');
+  if (named?.split(';')[0].trim() !== NATIVE_DESKTOP_ID) return null;
+  const dataDirs = [
+    xdgHome(machine, 'XDG_DATA_HOME', path.join('.local', 'share')),
+    ...(machine.env.XDG_DATA_DIRS || '/usr/local/share:/usr/share').split(':').filter((dir) => path.isAbsolute(dir)),
+  ];
+  for (const dir of dataDirs) {
+    const entry = readText(machine, path.join(dir, 'applications', NATIVE_DESKTOP_ID));
+    if (entry === null) continue;
+    const exec = groupValue(entry, 'Desktop Entry', 'Exec');
+    const program = exec === null ? null : execProgram(exec);
+    return program !== null && programExists(machine, program) ? 'working' : 'broken';
+  }
+  return 'broken';
+}
+
+/**
+ * Whether to register `semaphore://` links at this start: not while the person uses the native app and it, or
+ * another app, holds them. `lookup` asks the system and is only called when that decides.
+ */
+export function shouldClaimLinks(
+  machine: Machine,
+  moved: boolean,
+  lookup: () => { isDefault: boolean; handler: string },
+): boolean {
+  if (!moved) return true;
+  const native = nativeLinkEntry(machine);
+  if (native) return native === 'broken';
+  const { isDefault, handler } = lookup();
+  return isDefault || handler === '';
+}
+
+/** `process.report`, as far as it is used here. */
+export interface DiagnosticReport {
+  excludeNetwork?: boolean;
+  getReport(): unknown;
+}
+
+/**
+ * The running glibc's version, read once: the report is built synchronously, and without network data it does
+ * no address lookups.
+ */
+export function createGlibcReader(report: DiagnosticReport | undefined): () => string | undefined {
+  let read: { version: string | undefined } | null = null;
+  return () => {
+    if (!read) {
+      if (report) report.excludeNetwork = true;
+      const header = (report?.getReport() as { header?: { glibcVersionRuntime?: string } } | undefined)?.header;
+      read = { version: header?.glibcVersionRuntime };
+    }
+    return read.version;
+  };
 }

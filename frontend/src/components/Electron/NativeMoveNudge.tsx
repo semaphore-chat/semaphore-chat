@@ -11,7 +11,7 @@ const Notice: React.FC = () => {
   const dialog = useNativeMoveDialog();
   return (
     <>
-      <ClassicOffer wanted={notice !== null} testId="native-move-offer">
+      <ClassicOffer wanted={notice !== null} testId="native-move-offer" covered={dialog?.open}>
         {notice && <NativeMoveClassic kind="offer" notice={notice} />}
       </ClassicOffer>
       {dialog?.open && (
