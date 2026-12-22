@@ -179,6 +179,44 @@ describe('useFileAttachments', () => {
         'File "photo.png" exceeds the 25 MB size limit',
       );
     });
+
+    it('names every refused file of a pick', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const doc = createMockFile('notes.txt', 1024, 'text/plain');
+      act(() => {
+        result.current.handleFileDrop([
+          createMockFile('a.png', 40 * 1024 * 1024, 'image/png'),
+          createMockFile('b.mp3', 60 * 1024 * 1024, 'audio/mpeg'),
+          doc,
+        ]);
+      });
+
+      expect(result.current.selectedFiles).toEqual([doc]);
+      expect(result.current.validationError).toBe(
+        'File "a.png" exceeds the 25 MB size limit. File "b.mp3" exceeds the 50 MB size limit',
+      );
+    });
+
+    it('says both when a pick has a file that is too big and too many others', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const many = Array.from({ length: 11 }, (_, i) => createMockFile(`${i}.txt`, 10, 'text/plain'));
+      act(() => {
+        result.current.handleFileDrop([createMockFile('a.png', 40 * 1024 * 1024, 'image/png'), ...many]);
+      });
+
+      expect(result.current.selectedFiles).toEqual([]);
+      expect(result.current.validationError).toBe(
+        'File "a.png" exceeds the 25 MB size limit. Maximum 10 files per message',
+      );
+    });
   });
 
   describe('without attachmentTypeCaps from an older server', () => {

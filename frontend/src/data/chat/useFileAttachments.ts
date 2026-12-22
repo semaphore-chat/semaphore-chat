@@ -95,25 +95,28 @@ export function useFileAttachments(): UseFileAttachmentsReturn {
     // Validate file sizes: the effective cap is the smaller of the instance
     // limit and the file type's cap. Files that fit in the same pick are kept.
     const accepted: File[] = [];
-    let sizeError: string | null = null;
+    const refused: string[] = [];
     for (const file of files) {
       const typeCap = attachmentTypeCaps
         ? capForAttachmentType(attachmentTypeCaps, file.type)
         : undefined;
       const limit = typeCap === undefined ? maxFileSize : Math.min(maxFileSize, typeCap);
       if (file.size > limit) {
-        sizeError ??= `File "${file.name}" exceeds the ${formatFileSize(limit)} size limit`;
+        refused.push(`File "${file.name}" exceeds the ${formatFileSize(limit)} size limit`);
         continue;
       }
       accepted.push(file);
     }
-    if (sizeError !== null) setValidationError(sizeError);
+    // Every refused file is named: the rest of the pick is attached, so a missing one is easy to overlook.
+    const sizeError = refused.join('. ');
+    if (sizeError) setValidationError(sizeError);
 
     if (accepted.length === 0) return false;
 
     // Validate total file count
     if (fileCountRef.current + accepted.length > MAX_FILES_PER_MESSAGE) {
-      setValidationError(`Maximum ${MAX_FILES_PER_MESSAGE} files per message`);
+      const countError = `Maximum ${MAX_FILES_PER_MESSAGE} files per message`;
+      setValidationError(sizeError ? `${sizeError}. ${countError}` : countError);
       return false;
     }
 
