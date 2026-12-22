@@ -6,7 +6,7 @@
  * scrolled to the newest loaded reply.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, within } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
 import { renderWithProviders } from '../test-utils';
 import { createMessage } from '../test-utils/factories';
 import { ThreadPanel } from '../../components/Thread/ThreadPanel';
@@ -109,6 +109,25 @@ describe('ThreadPanel phone layout (first reply below the original message)', ()
     repliesState.replies = [...replies, createMessage({ id: 'r4' })];
     rerender(<ThreadPanel parentMessage={parent} channelId="ch1" fullScreen />);
 
+    expect(scrollIntoView).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not move a reader who scrolled up when missed replies arrive, until they are back at the end', () => {
+    const view = renderWithProviders(<ThreadPanel parentMessage={parent} channelId="ch1" />);
+    const scroller = screen.getByTestId('thread-scroll');
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 1000 });
+    Object.defineProperty(scroller, 'clientHeight', { configurable: true, value: 400 });
+    fireEvent.scroll(scroller, { target: { scrollTop: 600 } });
+    fireEvent.scroll(scroller, { target: { scrollTop: 200 } });
+    scrollIntoView.mockClear();
+
+    repliesState.replies = [...replies, createMessage({ id: 'r4' })];
+    view.rerender(<ThreadPanel parentMessage={parent} channelId="ch1" />);
+    expect(scrollIntoView).not.toHaveBeenCalled();
+
+    fireEvent.scroll(scroller, { target: { scrollTop: 600 } });
+    repliesState.replies = [...repliesState.replies, createMessage({ id: 'r5' })];
+    view.rerender(<ThreadPanel parentMessage={parent} channelId="ch1" />);
     expect(scrollIntoView).toHaveBeenCalledTimes(1);
   });
 
