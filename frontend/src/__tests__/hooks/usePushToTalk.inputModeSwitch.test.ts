@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { renderHook } from '@testing-library/react';
+import { act, renderHook } from '@testing-library/react';
 
 // --- Mutable mock state -----------------------------------------------------
 
@@ -115,6 +115,25 @@ describe('usePushToTalk input mode transitions (#381)', () => {
 
       setMockInputMode('voice_activity');
       rerender();
+
+      expect(mockRoom!.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+    });
+
+    it('leaves the mic on when a hold is lifted after switching to voice activity', async () => {
+      const { result, rerender } = renderHook(() => usePushToTalk());
+      await act(async () => {
+        await result.current.pttPress();
+      });
+
+      act(() => {
+        setMockInputMode('voice_activity');
+        rerender();
+      });
+      mockRoom!.localParticipant.setMicrophoneEnabled.mockClear();
+
+      await act(async () => {
+        await result.current.pttRelease();
+      });
 
       expect(mockRoom!.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
     });

@@ -178,6 +178,39 @@ describe('useMicLevel', () => {
     expect(result.current).toBe(100);
   });
 
+  it('re-attaches when LiveKit swaps the published track without an event', async () => {
+    const { result } = renderHook(() => useMicLevel(true));
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(result.current).toBe(100);
+    expect(opened).toHaveLength(1);
+
+    const next = { kind: 'audio', enabled: true } as unknown as MediaStreamTrack;
+    publication = { isMuted: false, track: { mediaStreamTrack: next } };
+    const streams: MediaStreamTrack[][] = [];
+    Object.defineProperty(globalThis, 'MediaStream', {
+      configurable: true,
+      value: class {
+        constructor(public readonly tracks: MediaStreamTrack[]) {
+          streams.push(tracks);
+        }
+      },
+    });
+
+    await act(async () => {
+      vi.advanceTimersByTime(50);
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+
+    expect(opened).toHaveLength(2);
+    expect(opened[0].close).toHaveBeenCalledTimes(1);
+    expect(streams[streams.length - 1]).toEqual([next]);
+    expect(result.current).toBe(100);
+  });
+
   it('returns to 0 when the publication goes away', async () => {
     const { result } = renderHook(() => useMicLevel(true));
     await act(async () => {

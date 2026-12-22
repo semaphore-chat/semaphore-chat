@@ -1,6 +1,6 @@
 import type { Room, LocalTrackPublication, Track } from 'livekit-client';
 import { logger } from '../../utils/logger';
-import { TRACK_SOURCE } from './livekitEvents';
+import { CONNECTION_STATE, TRACK_SOURCE } from './livekitEvents';
 
 /**
  * The LiveKit `Track.Source` enum is fixed and cannot be extended, so the
@@ -194,6 +194,10 @@ class SoundboardPlayer {
    * new one.
    */
   async play(room: Room, fileId: string, arrayBuffer: ArrayBuffer): Promise<void> {
+    if (room.state !== CONNECTION_STATE.Connected) {
+      logger.warn('[Soundboard] Room is not connected; dropping clip', fileId, room.state);
+      return;
+    }
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       await ctx.resume();

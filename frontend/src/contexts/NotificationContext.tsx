@@ -2,7 +2,7 @@
 import React, { createContext, useContext, useState, useCallback, useLayoutEffect, useRef } from "react";
 import { Snackbar, Alert, AlertColor } from "@mui/material";
 import { logger } from "../utils/logger";
-import { publishNotice } from "./noticeChannel";
+import { publishNotice, registerNoticeRequester } from "./noticeChannel";
 import { useShownShellKind } from "../shell/shownShellKind";
 
 interface NotificationContextType {
@@ -74,6 +74,7 @@ export const NotificationProvider: React.FC<NotificationProviderProps> = ({
     },
     []
   );
+  useLayoutEffect(() => registerNoticeRequester(showNotification), [showNotification]);
 
   const handleClose = (
     _event?: React.SyntheticEvent | Event,

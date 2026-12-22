@@ -280,6 +280,7 @@ interface VoiceActionDeps {
   getVoiceState: () => VoiceState;
   getRoom: () => Room | null;
   setRoom: (room: Room | null) => void;
+  showNotification?: (message: string, severity?: 'error' | 'warning') => void;
 }
 
 function dispatchSelectedDevice(
@@ -1247,27 +1248,81 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
 // DEVICE SWITCHING ACTIONS
 // =============================================================================
 
+const MICROPHONE_PERMISSION_DENIED_MESSAGE =
+  "Couldn't open your microphone. Check the browser's permission and try again.";
+
+function isMicrophonePermissionDenied(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('name' in error)) return false;
+  return error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError';
+}
+
+async function audioInputDeviceName(deviceId: string): Promise<string> {
+  try {
+    const devices = await navigator.mediaDevices?.enumerateDevices?.();
+    const label = devices
+      ?.find((device) => device.kind === 'audioinput' && device.deviceId === deviceId)
+      ?.label.trim();
+    if (label) return label;
+  } catch (error) {
+    logger.warn('[Voice] Failed to read the audio input device name:', error);
+  }
+  return deviceId === 'default' ? 'System default' : 'Microphone';
+}
+
 export async function switchAudioInputDevice(
   deviceId: string,
   deps: VoiceActionDeps
 ) {
-  const { dispatch, getVoiceState, getRoom } = deps;
-  const { currentChannelId, currentDmGroupId } = getVoiceState();
+  const { dispatch, getVoiceState, getRoom, showNotification } = deps;
+  const state = getVoiceState();
+  const { currentChannelId, currentDmGroupId } = state;
   const room = getRoom();
 
   if (!room || (!currentChannelId && !currentDmGroupId)) return;
 
-  try {
-    await room.switchActiveDevice('audioinput', deviceId);
-    dispatch({ type: VoiceActionType.SetSelectedAudioInputId, payload: deviceId });
+  const rememberInput = (id: string) => {
+    dispatch({ type: VoiceActionType.SetSelectedAudioInputId, payload: id });
     // Persist so the preference survives page refresh
     const saved = getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY);
-    setCachedItem(DEVICE_PREFERENCES_KEY, { ...saved, audioInputDeviceId: deviceId });
+    setCachedItem(DEVICE_PREFERENCES_KEY, { ...saved, audioInputDeviceId: id });
+  };
+
+  try {
+    await room.switchActiveDevice('audioinput', deviceId);
+    rememberInput(deviceId);
     logger.info('[Voice] Switched audio input device:', deviceId);
+    return;
   } catch (error) {
     logger.error("Failed to switch audio input device:", error);
-    throw error;
+    if (isMicrophonePermissionDenied(error)) {
+      showNotification?.(MICROPHONE_PERMISSION_DENIED_MESSAGE, 'error');
+      return;
+    }
   }
+
+  const previousDeviceId = state.selectedAudioInputId ?? room.getActiveDevice('audioinput');
+  const candidates = [previousDeviceId, 'default'].filter(
+    (candidate, index, all): candidate is string =>
+      Boolean(candidate) && candidate !== deviceId && all.indexOf(candidate) === index,
+  );
+  for (const candidate of candidates) {
+    try {
+      await room.switchActiveDevice('audioinput', candidate);
+      rememberInput(candidate);
+      const name = await audioInputDeviceName(candidate);
+      logger.info('[Voice] Switched back to audio input device:', candidate, name);
+      showNotification?.(`That microphone isn't available. Switched back to ${name}.`, 'error');
+      return;
+    } catch (error) {
+      logger.warn('[Voice] Fallback audio input device failed:', candidate, error);
+      if (isMicrophonePermissionDenied(error)) {
+        showNotification?.(MICROPHONE_PERMISSION_DENIED_MESSAGE, 'error');
+        return;
+      }
+    }
+  }
+
+  showNotification?.("That microphone isn't available, and no other one could be started.", 'error');
 }
 
 export async function switchAudioOutputDevice(

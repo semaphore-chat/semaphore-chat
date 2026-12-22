@@ -35,6 +35,9 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
   useEffect(() => {
     canSpeakRef.current = canSpeak;
   }, [canSpeak]);
+  // Ref so release knows whether push-to-talk is still the active mode.
+  const isPushToTalkRef = useRef(isPushToTalk);
+  isPushToTalkRef.current = isPushToTalk;
 
   // Track if PTT is active (connected to voice AND in PTT mode)
   const isActive = voiceState.isConnected && isPushToTalk;
@@ -81,12 +84,19 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
   // Core "stop transmitting" logic, shared by keyboard keyup, window blur, and
   // the programmatic (touch) release path.
   const pttRelease = useCallback(async () => {
+    isKeyHeldRef.current = false;
+    setIsKeyHeld(false);
+    // A hold that began in push-to-talk may be released after switching to
+    // voice activity: the mic now belongs to voice activity and must be left
+    // as the user (or the server) has it.
+    if (!isPushToTalkRef.current) {
+      logger.dev('[PTT] Released after switching to voice activity; microphone left as is');
+      return;
+    }
     const room = getRoom();
     if (!room) return;
 
     try {
-      isKeyHeldRef.current = false;
-      setIsKeyHeld(false);
       await room.localParticipant.setMicrophoneEnabled(false);
       logger.dev('[PTT] Released, microphone disabled');
     } catch (error) {
@@ -147,8 +157,10 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
       window.removeEventListener('keyup', handleKeyUp);
       window.removeEventListener('blur', handleBlur);
 
-      // Ensure mic is disabled when hook unmounts while key is held
-      if (isKeyHeldRef.current) {
+      // Ensure mic is disabled when hook unmounts while key is held. A
+      // switch to voice activity also ends this effect: only mute on unmount
+      // if push-to-talk is still the active mode.
+      if (isKeyHeldRef.current && isPushToTalkRef.current) {
         const room = getRoom();
         if (room) {
           room.localParticipant.setMicrophoneEnabled(false);

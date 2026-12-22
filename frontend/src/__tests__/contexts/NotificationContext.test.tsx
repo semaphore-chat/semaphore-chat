@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, it, expect, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider } from '@mui/material/styles';
 import { generateTheme } from '../../theme/themeConfig';
@@ -8,6 +8,7 @@ import {
   NotificationProvider,
   useNotification,
 } from '../../contexts/NotificationContext';
+import { showNotice } from '../../contexts/noticeChannel';
 
 const theme = generateTheme('dark', 'blue', 'balanced');
 
@@ -57,6 +58,18 @@ describe('NotificationContext', () => {
 
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Error occurred');
+  });
+
+  it('shows a notice requested from outside React', async () => {
+    renderWithTheme(
+      <NotificationProvider>
+        <span />
+      </NotificationProvider>,
+    );
+    act(() => showNotice('Microphone unavailable', 'error'));
+
+    expect(await screen.findByText('Microphone unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent('Microphone unavailable');
   });
 
   it('throws when useNotification is used outside provider', () => {
