@@ -1,6 +1,6 @@
 import { useSyncExternalStore, useCallback, useEffect, useMemo, useState } from 'react';
 import { isElectron, isDesktopBrowser } from '../utils/platform';
-import { detectNativeAppPlatform } from '../utils/nativeApps';
+import { detectNativeAppPlatform } from '../utils/nativeAppPlatform';
 import {
   canInstall as canInstallStore,
   isStandalone,

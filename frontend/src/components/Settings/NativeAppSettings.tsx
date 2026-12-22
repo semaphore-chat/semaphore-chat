@@ -1,17 +1,17 @@
 import React, { lazy, Suspense } from 'react';
-import { useNativeAppDownload } from '../../data/nativeAppNudge';
+import { useNativeAppPlatform } from '../../hooks/useNativeAppPlatform';
 
-const NativeAppCard = lazy(() => import('../PWA/NativeAppCard'));
+const NativeAppSettingsCard = lazy(() => import('./NativeAppSettingsCard'));
 
 /** The settings page's permanent download of the native app for this device. */
 const NativeAppSettings: React.FC = () => {
-  const download = useNativeAppDownload();
-  if (!download) return null;
+  const platform = useNativeAppPlatform();
+  if (!platform) return null;
 
   return (
     <div id="settings-app" style={{ scrollMarginTop: 24, marginBottom: 24 }}>
       <Suspense fallback={null}>
-        <NativeAppCard download={download} />
+        <NativeAppSettingsCard platform={platform} />
       </Suspense>
     </div>
   );

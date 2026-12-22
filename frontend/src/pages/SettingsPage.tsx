@@ -30,7 +30,7 @@ import axios from 'axios';
 import NotificationSettings from '../components/Settings/NotificationSettings';
 import InstallAppSettings from '../components/Settings/InstallAppSettings';
 import NativeAppSettings from '../components/Settings/NativeAppSettings';
-import { useNativeAppDownload } from '../data/nativeAppNudge';
+import { useNativeAppPlatform } from '../hooks/useNativeAppPlatform';
 import VoiceSettings from '../components/Settings/VoiceSettings';
 import SessionsSettings from '../components/Settings/SessionsSettings';
 import SettingsCardSkeleton from '../components/Settings/SettingsCardSkeleton';
@@ -283,7 +283,7 @@ const SettingsPage: React.FC = () => {
   // Same (shared) query as PrivacySettings, so the nav and the card agree.
   const { supported: showPrivacy } = usePrivacySettings();
 
-  const nativeApp = useNativeAppDownload();
+  const nativeApp = useNativeAppPlatform();
 
   // Section nav for the desktop form shell; the Electron-only section only when present.
   const sections: FormPageSection[] = [

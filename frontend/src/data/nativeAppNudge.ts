@@ -11,10 +11,10 @@
  * after the connection banner's grace period.
  */
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { useElectronAPI } from '../contexts/ElectronContext';
 import { useIncomingCall } from '../contexts/IncomingCallContext';
+import { useNativeAppPlatform } from '../hooks/useNativeAppPlatform';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
-import { detectNativeAppPlatform, nativeAppDownload, type NativeAppDownload } from '../utils/nativeApps';
+import { nativeAppDownload, type NativeAppDownload } from '../utils/nativeApps';
 import { CONNECTION_GRACE_MS, useConnectionState } from './connection';
 import { useBrowserOnline } from './pwa';
 
@@ -64,9 +64,7 @@ export function resetNativeAppNudgeMemory(): void {
 
 /** The download for this device (the settings entry): null in Electron and where there is no native app. */
 export function useNativeAppDownload(): NativeAppDownload | null {
-  const electron = useElectronAPI() !== null;
-  if (electron || typeof navigator === 'undefined') return null;
-  const platform = detectNativeAppPlatform({ userAgent: navigator.userAgent, platform: navigator.platform });
+  const platform = useNativeAppPlatform();
   return platform && nativeAppDownload(platform);
 }
 
