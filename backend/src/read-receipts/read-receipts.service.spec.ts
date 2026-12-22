@@ -66,6 +66,64 @@ describe('ReadReceiptsService', () => {
     jest.clearAllMocks();
   });
 
+  describe('markCommunityReadAndAnnounce', () => {
+    const lastReadAt = new Date('2024-06-01T00:00:00Z');
+
+    beforeEach(() => {
+      channelAccessService.visibleChannelIds.mockResolvedValue([
+        'ch-1',
+        'ch-2',
+      ]);
+    });
+
+    it('moves only the channels the user can see and announces each moved one', async () => {
+      const moved = [
+        { channelId: 'ch-1', lastReadMessageId: 'msg-1', lastReadAt },
+      ];
+      mockDatabase.$queryRaw.mockResolvedValue(moved);
+
+      await expect(
+        service.markCommunityReadAndAnnounce('user-1', 'community-1'),
+      ).resolves.toEqual(moved);
+
+      expect(channelAccessService.visibleChannelIds).toHaveBeenCalledWith(
+        'user-1',
+        'community-1',
+      );
+      expect(mockDatabase.$queryRaw).toHaveBeenCalledTimes(1);
+      // ch-2 didn't move (empty or already read): its notifications still are
+      expect(
+        notifications.markChannelsNotificationsAsRead,
+      ).toHaveBeenCalledWith('user-1', ['ch-1', 'ch-2']);
+      expect(websocket.sendToRoom.mock.calls).toEqual([
+        [
+          'user:user-1',
+          ServerEvents.READ_RECEIPT_UPDATED,
+          {
+            channelId: 'ch-1',
+            directMessageGroupId: null,
+            lastReadMessageId: 'msg-1',
+            lastReadAt: lastReadAt.toISOString(),
+          },
+        ],
+      ]);
+    });
+
+    it('does nothing when the user can see no channel', async () => {
+      channelAccessService.visibleChannelIds.mockResolvedValue([]);
+
+      await expect(
+        service.markCommunityReadAndAnnounce('user-1', 'community-1'),
+      ).resolves.toEqual([]);
+
+      expect(mockDatabase.$queryRaw).not.toHaveBeenCalled();
+      expect(
+        notifications.markChannelsNotificationsAsRead,
+      ).not.toHaveBeenCalled();
+      expect(websocket.sendToRoom).not.toHaveBeenCalled();
+    });
+  });
+
   describe('markReadAndAnnounce', () => {
     const user = {
       id: 'user-1',

@@ -2403,6 +2403,72 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('markChannelsNotificationsAsRead', () => {
+    it('reads them in one update, then signals each channel that had unread ones once', async () => {
+      mockDatabase.notification.updateManyAndReturn.mockResolvedValue([
+        { channelId: 'ch1' },
+        { channelId: 'ch1' },
+      ] as never);
+
+      await service.markChannelsNotificationsAsRead('user-1', ['ch1', 'ch2']);
+      await new Promise(setImmediate);
+
+      expect(
+        mockDatabase.notification.updateManyAndReturn,
+      ).toHaveBeenCalledWith({
+        where: {
+          userId: 'user-1',
+          read: false,
+          channelId: { in: ['ch1', 'ch2'] },
+          type: {
+            in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'],
+          },
+        },
+        data: { read: true },
+        select: { channelId: true },
+      });
+      expect(notificationsGateway.emitNotificationsRead.mock.calls).toEqual([
+        ['user-1', { scope: 'channel', channelId: 'ch1' }],
+      ]);
+      expect(notificationReadPushService.conversationRead.mock.calls).toEqual([
+        ['user-1', { channelId: 'ch1' }],
+      ]);
+    });
+
+    it('signals nothing when nothing was unread', async () => {
+      mockDatabase.notification.updateManyAndReturn.mockResolvedValue([]);
+
+      await service.markChannelsNotificationsAsRead('user-1', ['ch1']);
+      await new Promise(setImmediate);
+
+      expect(notificationsGateway.emitNotificationsRead).not.toHaveBeenCalled();
+      expect(
+        notificationReadPushService.conversationRead,
+      ).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getChannelOverrides', () => {
+    it('returns only overrides of channels the user can still see', async () => {
+      const rows = [{ id: 'o1', channelId: 'ch1', level: 'none' }];
+      mockDatabase.channelNotificationOverride.findMany.mockResolvedValue(rows);
+
+      await expect(service.getChannelOverrides('user-1')).resolves.toEqual(
+        rows,
+      );
+
+      expect(channelAccessService.visibleChannelIds).toHaveBeenCalledWith(
+        'user-1',
+        ['c1'],
+      );
+      expect(
+        mockDatabase.channelNotificationOverride.findMany,
+      ).toHaveBeenCalledWith({
+        where: { userId: 'user-1', channelId: { in: ['ch1'] } },
+      });
+    });
+  });
+
   describe('markAllAsRead', () => {
     it('should mark all notifications as read', async () => {
       const userId = 'user-1';

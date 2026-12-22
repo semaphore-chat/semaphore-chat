@@ -90,6 +90,13 @@ export type NotificationAccess = Awaited<
   ReturnType<NotificationsService['accessFilter']>
 >;
 
+/** What reading a channel marks read (thread replies notify separately). */
+const CHANNEL_READ_TYPES: NotificationType[] = [
+  NotificationType.USER_MENTION,
+  NotificationType.SPECIAL_MENTION,
+  NotificationType.CHANNEL_MESSAGE,
+];
+
 @Injectable()
 export class NotificationsService {
   private readonly logger = new Logger(NotificationsService.name);
@@ -1137,11 +1144,7 @@ export class NotificationsService {
           NotificationType.SPECIAL_MENTION,
           NotificationType.DIRECT_MESSAGE,
         ]
-      : [
-          NotificationType.USER_MENTION,
-          NotificationType.SPECIAL_MENTION,
-          NotificationType.CHANNEL_MESSAGE,
-        ];
+      : CHANNEL_READ_TYPES;
 
     const result = await this.databaseService.notification.updateMany({
       where: {
@@ -1177,6 +1180,44 @@ export class NotificationsService {
     }
 
     return result.count;
+  }
+
+  /**
+   * markContextNotificationsAsRead for many channels at once (marking a whole
+   * community read): one update, then the same per-channel events and read
+   * pushes, only for channels that had something unread.
+   */
+  async markChannelsNotificationsAsRead(
+    userId: string,
+    channelIds: string[],
+  ): Promise<void> {
+    const rows = await this.databaseService.notification.updateManyAndReturn({
+      where: {
+        userId,
+        read: false,
+        channelId: { in: channelIds },
+        type: { in: CHANNEL_READ_TYPES },
+      },
+      data: { read: true },
+      select: { channelId: true },
+    });
+
+    const affected = [...new Set(rows.map((r) => r.channelId!))];
+    for (const channelId of affected) {
+      this.notificationsGateway.emitNotificationsRead(userId, {
+        scope: 'channel',
+        channelId,
+      });
+    }
+
+    // One at a time: each read push does its own queries
+    this.sendReadPush(userId, async () => {
+      for (const channelId of affected) {
+        await this.notificationReadPushService.conversationRead(userId, {
+          channelId,
+        });
+      }
+    });
   }
 
   /**
@@ -1280,6 +1321,26 @@ export class NotificationsService {
     return this.databaseService.userNotificationSettings.update({
       where: { userId },
       data: dto,
+    });
+  }
+
+  /**
+   * All of the user's channel overrides, limited to channels they can still
+   * see (so a channel that became hidden isn't revealed).
+   */
+  async getChannelOverrides(
+    userId: string,
+  ): Promise<ChannelNotificationOverride[]> {
+    const memberships = await this.databaseService.membership.findMany({
+      where: { userId },
+      select: { communityId: true },
+    });
+    const channelIds = await this.channelAccessService.visibleChannelIds(
+      userId,
+      memberships.map((m) => m.communityId),
+    );
+    return this.databaseService.channelNotificationOverride.findMany({
+      where: { userId, channelId: { in: channelIds } },
     });
   }
 
