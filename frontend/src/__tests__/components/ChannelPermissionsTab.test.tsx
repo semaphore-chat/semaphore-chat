@@ -37,7 +37,7 @@ const ROLES = [ADMIN, MOD, HELPER, MEMBER];
 interface Setup {
   me?: 'OWNER' | 'USER';
   myRoles?: ReturnType<typeof role>[];
-  stored?: { preset: string; overwrites: unknown[] };
+  stored?: { preset: string; overwrites: unknown[]; revision?: string };
 }
 
 function setup({ me = 'USER', myRoles = [MOD], stored = { preset: 'NORMAL', overwrites: [] } }: Setup = {}) {
@@ -197,12 +197,13 @@ describe('ChannelPermissionsTab', () => {
   });
 
   it('saves the private switch through PATCH /channels/:id', async () => {
-    const { user, patches, puts } = setup({ me: 'OWNER', myRoles: [] });
+    const { user, patches, puts, onSaved } = setup({ me: 'OWNER', myRoles: [] });
     await user.click(await screen.findByRole('switch', { name: /private channel/i }));
     await user.click(screen.getByRole('button', { name: /save permissions/i }));
     await waitFor(() => expect(patches).toEqual([{ isPrivate: true }]));
-    // The (unchanged) preset is written too
-    await waitFor(() => expect(puts).toHaveLength(1));
+    // The untouched preset is not written: that would undo another admin's change
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(puts).toEqual([]);
   });
 
   it('shows an error when saving fails', async () => {
@@ -237,5 +238,150 @@ describe('ChannelPermissionsTab', () => {
     await waitFor(() =>
       expect(getAllByRole('alert').some((a) => within(a).queryByText(/couldn't load/i))).toBe(true),
     );
+  });
+
+  it('sends the revision it opened with; on a 409 the draft stays and the stored set reloads', async () => {
+    const { user, onSaved } = setup({ me: 'OWNER', myRoles: [], stored: { preset: 'NORMAL', overwrites: [], revision: 'r1' } });
+    await user.click(await card('ANNOUNCEMENT'));
+    const puts: { expectedRevision?: string }[] = [];
+    server.use(
+      http.get(`${BASE}/api/channels/:id/overwrites`, () =>
+        HttpResponse.json({
+          channelId: channel.id,
+          preset: 'CUSTOM',
+          overwrites: [{ targetType: 'EVERYONE', roleId: null, allow: [], deny: ['CREATE_REACTION'] }],
+          revision: 'r2',
+        })),
+      http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
+        const body = (await request.json()) as { expectedRevision?: string };
+        puts.push(body);
+        return body.expectedRevision === 'r2'
+          ? HttpResponse.json({ channelId: channel.id, preset: 'ANNOUNCEMENT', overwrites: [], revision: 'r3' })
+          : HttpResponse.json({ statusCode: 409, message: 'changed' }, { status: 409 });
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    expect(await screen.findByText("Someone else changed this channel's permissions. Saving again replaces their changes with yours.")).toBeInTheDocument();
+    // The draft stays; the reloaded set shows (it is Custom now)
+    expect(await card('ANNOUNCEMENT')).toHaveAttribute('aria-checked', 'true');
+    expect(await card('CUSTOM')).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(puts.map((body) => body.expectedRevision)).toEqual(['r1', 'r2']);
+  });
+
+  it('sends no expectedRevision when the server gives no revision', async () => {
+    const { user, puts } = setup({ me: 'OWNER', myRoles: [] });
+    await user.click(await card('ANNOUNCEMENT'));
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).not.toHaveProperty('expectedRevision');
+  });
+
+  /** Serves a stored set that the test (another admin) can move; a PUT with an old revision is a 409. */
+  function movable() {
+    const db = { stored: { preset: 'NORMAL', overwrites: [] as unknown[], revision: 'r1' }, gets: 0, puts: [] as Record<string, unknown>[] };
+    server.use(
+      http.get(`${BASE}/api/channels/:id/overwrites`, () => {
+        db.gets += 1;
+        return HttpResponse.json({ channelId: channel.id, ...db.stored });
+      }),
+      http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
+        const body = (await request.json()) as Record<string, unknown>;
+        db.puts.push(body);
+        return body.expectedRevision === db.stored.revision
+          ? HttpResponse.json({ channelId: channel.id, ...db.stored })
+          : HttpResponse.json({ statusCode: 409, message: 'changed' }, { status: 409 });
+      }),
+    );
+    return db;
+  }
+  const theirs = {
+    preset: 'CUSTOM',
+    overwrites: [{ targetType: 'ROLE', roleId: MEMBER.id, allow: [], deny: ['ATTACH_FILES'] }],
+    revision: 'r2',
+  };
+
+  it('sends the revision the form was filled from, not the one a reload brought', async () => {
+    const { user, queryClient } = setup({ me: 'OWNER', myRoles: [] });
+    const db = movable();
+    await queryClient.invalidateQueries();
+    await user.click(await card('ANNOUNCEMENT'));
+    db.stored = theirs;
+    const gets = db.gets;
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(db.gets).toBeGreaterThan(gets));
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(db.puts).toHaveLength(1));
+    expect(db.puts[0].expectedRevision).toBe('r1');
+  });
+
+  it('a private-only save leaves another admin\'s preset alone', async () => {
+    const { user, puts, patches, onSaved } = setup({ me: 'OWNER', myRoles: [] });
+    const db = movable();
+    await user.click(await screen.findByRole('switch', { name: /private channel/i }));
+    db.stored = theirs;
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(patches).toEqual([{ isPrivate: true }]);
+    expect([...puts, ...db.puts]).toEqual([]);
+  });
+
+  it('after a 409 says what is saved now, and "Use theirs" takes it', async () => {
+    const { user, queryClient } = setup({ me: 'OWNER', myRoles: [] });
+    const db = movable();
+    await queryClient.invalidateQueries();
+    await user.click(await card('ANNOUNCEMENT'));
+    db.stored = theirs;
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Saving again replaces their changes with yours.');
+    expect(alert).toHaveTextContent("Now saved:Member: can't attach files");
+    await user.click(within(alert).getByRole('button', { name: 'Use theirs' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await waitFor(async () => expect(await card('CUSTOM')).toHaveAttribute('aria-checked', 'true'));
+    expect(screen.getByRole('button', { name: /save permissions/i })).toBeDisabled();
+  });
+
+  it.each([
+    [[] as unknown[], 'Normal: everyone can talk'],
+    [[{ targetType: 'EVERYONE', roleId: null, allow: [], deny: ['ATTACH_FILES'] }], "Normal@everyone: can't attach files"],
+  ])('names the stored set in the message (%#)', async (overwrites, words) => {
+    const { user, queryClient } = setup({ me: 'OWNER', myRoles: [] });
+    const db = movable();
+    await queryClient.invalidateQueries();
+    await user.click(await card('ANNOUNCEMENT'));
+    db.stored = { preset: 'NORMAL', overwrites, revision: 'r2' };
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(`Now saved:${words}`);
+  });
+
+  it('says the save failed when the stored set cannot be reloaded after a 409', async () => {
+    const { user, queryClient } = setup({ me: 'OWNER', myRoles: [] });
+    const db = movable();
+    await queryClient.invalidateQueries();
+    await user.click(await card('ANNOUNCEMENT'));
+    db.stored = theirs;
+    server.use(http.get(`${BASE}/api/channels/:id/overwrites`, () => new HttpResponse(null, { status: 500 })));
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(db.puts).toHaveLength(1));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't (save|load)/i);
+  });
+
+  it("shows the server's words for the channel update's own 409, and writes no permissions", async () => {
+    const { user, puts } = setup({ me: 'OWNER', myRoles: [] });
+    server.use(
+      http.patch(`${BASE}/api/channels/:id`, () =>
+        HttpResponse.json({ statusCode: 409, message: 'The channel just changed. Try again.' }, { status: 409 })),
+    );
+    await user.click(await card('ANNOUNCEMENT'));
+    await user.click(screen.getByRole('switch', { name: /private channel/i }));
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('The channel just changed. Try again.');
+    expect(screen.queryByRole('button', { name: 'Use theirs' })).not.toBeInTheDocument();
+    expect(puts).toEqual([]);
   });
 });

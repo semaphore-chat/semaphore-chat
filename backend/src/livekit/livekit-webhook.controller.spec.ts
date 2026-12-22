@@ -412,6 +412,7 @@ describe('LivekitWebhookController', () => {
           seeRemoved: false,
           timedOutUntil: null,
           postingRoleNames: [],
+          restricted: false,
         });
         await joined();
         expect(livekitService.updatePublishPermissions).toHaveBeenCalledWith(
@@ -443,6 +444,7 @@ describe('LivekitWebhookController', () => {
           seeRemoved: false,
           timedOutUntil: null,
           postingRoleNames: [],
+          restricted: false,
         });
         await joined();
         expect(livekitService.updatePublishPermissions).toHaveBeenCalledWith(
@@ -474,6 +476,7 @@ describe('LivekitWebhookController', () => {
           seeRemoved: false,
           timedOutUntil: null,
           postingRoleNames: [],
+          restricted: false,
         });
         await joined();
         expect(livekitService.updatePublishPermissions).not.toHaveBeenCalled();
@@ -531,6 +534,7 @@ describe('LivekitWebhookController', () => {
         seeRemoved: false,
         timedOutUntil: null,
         postingRoleNames: [],
+        restricted: false,
       });
       livekitService.updatePublishPermissions.mockRejectedValue(
         new Error(

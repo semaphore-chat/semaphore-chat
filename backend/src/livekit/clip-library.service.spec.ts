@@ -197,6 +197,7 @@ describe('ClipLibraryService', () => {
         file: {
           id: 'file-1',
           storagePath: '/uploads/replays/user-123/clip.mp4',
+          thumbnailPath: '/uploads/thumbnails/file-1.jpg',
         },
       };
 
@@ -215,6 +216,9 @@ describe('ClipLibraryService', () => {
       });
       expect(storageService.deleteFile).toHaveBeenCalledWith(
         '/uploads/replays/user-123/clip.mp4',
+      );
+      expect(storageService.deleteFile).toHaveBeenCalledWith(
+        '/uploads/thumbnails/file-1.jpg',
       );
     });
 

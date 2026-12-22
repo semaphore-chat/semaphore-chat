@@ -202,6 +202,7 @@ impl AppearanceSettings {
                 &base.to_hex()[1..]
             )))
             .accessibility_label(name)
+            .map(|swatch| crate::kit::with_tip(swatch, name))
             .selected(selected)
             .size(px(48.))
             .flex()

@@ -7,6 +7,9 @@ import ChannelPermissionsTab from '../../components/Community/ChannelPermissions
 import EditChannelDialog from '../../components/Community/EditChannelDialog';
 import { defineComponent } from '../fixtures/componentStory';
 import { ClickOnMount } from '../fixtures/interactions';
+import { useDriver, wait, type DriverStep } from '../fixtures/edge/chat';
+import { http, HttpResponse } from 'msw';
+import type { ChannelOverwriteDto, RoleDto } from '../../api-client/types.gen';
 import {
   MANY_ROLES,
   announcementOverwrites,
@@ -81,6 +84,74 @@ export const ManyLongRoleNames = tabStory({
   overwrites: announcementOverwrites,
   roles: MANY_ROLES,
 });
+
+function Drive({ steps }: { steps: DriverStep[] }): null {
+  useDriver([...steps, wait(400)]);
+  return null;
+}
+
+const press = (find: () => HTMLElement | null | undefined): DriverStep => () => {
+  const element = find();
+  element?.click();
+  return !!element;
+};
+
+/** Someone else saved first (`theirs`): the draft stays, and the tab says what is saved now, with "Use theirs". */
+function conflictStory(theirs: ChannelOverwriteDto[], roles?: RoleDto[], inDialog = false) {
+  const { scenario, handlers } = channelSettingsFixture({ actor: 'owner', roles });
+  let moved = false;
+  return defineComponent(
+    scenario,
+    () => (
+      <Paper sx={{ p: 2 }}>
+        {inDialog ? (
+          <>
+            <ClickOnMount find={findPermissionsTab} />
+            <EditChannelDialog open channel={settingsChannel} onClose={() => {}} />
+          </>
+        ) : (
+          <ChannelPermissionsTab channel={settingsChannel} />
+        )}
+        <Drive
+          steps={[
+            press(() => document.querySelector<HTMLElement>('[data-testid="preset-ANNOUNCEMENT"]')),
+            wait(200),
+            press(() => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Save permissions')),
+          ]}
+        />
+      </Paper>
+    ),
+    {
+      extraHandlers: [
+        http.get('/api/channels/:id/overwrites', () =>
+          HttpResponse.json({
+            channelId: settingsChannel.id,
+            preset: moved ? 'CUSTOM' : 'NORMAL',
+            overwrites: moved ? theirs : [],
+            revision: moved ? 'r2' : 'r1',
+          }),
+        ),
+        http.put('/api/channels/:id/overwrites', () => {
+          moved = true;
+          return HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 });
+        }),
+        ...handlers,
+      ],
+      maxWidth: inDialog ? false : 600,
+    },
+  );
+}
+
+/** The other admin made the channel read-only. */
+export const SaveConflict = conflictStory(readOnlyOverwrites);
+
+/** A long stored set in the dialog on a phone: the message is in view after the refused save. */
+export const SaveConflictLongSet = conflictStory(
+  MANY_ROLES.map((role) => ({ targetType: 'ROLE', roleId: role.id, allow: ['CREATE_MESSAGE'], deny: ['ATTACH_FILES', 'CREATE_REACTION'] })),
+  MANY_ROLES,
+  true,
+);
+SaveConflictLongSet.meta = { viewports: ['phone'] };
 
 /** The edit dialog opened on its Permissions tab (full-screen sheet on phones). */
 export const DialogPermissionsTab = dialogStory(

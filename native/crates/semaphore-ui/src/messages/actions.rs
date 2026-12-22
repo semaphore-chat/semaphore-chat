@@ -350,6 +350,7 @@ pub(crate) fn toolbar_buttons(
         return vec![
             IconButton::new("message-action-more", LoungeIcon::Ellipsis, "More actions")
                 .small()
+                .popup_open(shared.menu_for.get() == Some(seq))
                 .on_click(move |_, window, cx| {
                     focus_after_press(&open, seq, window, cx);
                     let at = window.mouse_position();

@@ -1,0 +1,40 @@
+/**
+ * Two admins editing at once. A role save sends the actions the editor opened with (`baseActions`), so the server
+ * applies only what this user changed, and the name only when it changed; a channel permissions save sends the
+ * `revision` it started from, and the server refuses it (409) if the stored set moved meanwhile.
+ */
+
+/** The server merged someone else's change into a role this user saved. */
+export const MERGED_ROLE_MESSAGE = "Saved. Changes made in the meantime were kept.";
+
+/**
+ * A channel permissions save was refused; the stored set has been reloaded under the user's draft. The editors show
+ * it under this ("Now saved:"), with "Use theirs" to take it.
+ */
+export const OVERWRITES_CHANGED_MESSAGE =
+  "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
+
+/** The body of a role edit: what the editor opened with (`opened`) against what it holds now. */
+export function roleUpdateBody<A extends string>(
+  opened: { name: string; actions: readonly A[] },
+  draft: { name: string; actions: readonly A[] },
+): { name?: string; actions: A[]; baseActions: A[] } {
+  const name = draft.name.trim();
+  return {
+    ...(name !== opened.name.trim() && { name }),
+    actions: [...draft.actions],
+    baseActions: [...opened.actions],
+  };
+}
+
+/** Whether the saved role holds other actions than the ones sent, that is, a change by someone else was kept. */
+export function keptOtherChanges(sent: readonly string[], saved: readonly string[]): boolean {
+  const wanted = new Set(sent);
+  const stored = new Set(saved);
+  return wanted.size !== stored.size || [...wanted].some((action) => !stored.has(action));
+}
+
+/** The `expectedRevision` field of a permissions save: left out when the server gave no `revision` (older servers). */
+export function expectedRevisionField(revision: string | undefined): { expectedRevision?: string } {
+  return revision === undefined ? {} : { expectedRevision: revision };
+}

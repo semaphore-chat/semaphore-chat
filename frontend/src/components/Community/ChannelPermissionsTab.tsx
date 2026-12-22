@@ -11,7 +11,7 @@
  * doesn't hold are disabled. A stored set no preset produces shows as
  * "Custom" with a plain-language summary (the matrix editor is phase 5).
  */
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Alert,
   Box,
@@ -37,6 +37,7 @@ import {
   buildPresetOverwrites,
   detectPreset,
   presetDenies,
+  type DetectedPreset,
   type PresetId,
   type PresetRole,
 } from "@semaphore-chat/shared";
@@ -51,9 +52,13 @@ import type {
   ChannelOverwriteDto,
   ReplaceOverwriteInputDto,
 } from "../../api-client/types.gen";
+import { presetChanged, presetDraftFrom, storedSetLines } from "../../data/channelAdmin";
 import type { Channel } from "../../types/channel.type";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useResponsive } from "../../hooks/useResponsive";
+import { OVERWRITES_CHANGED_MESSAGE, expectedRevisionField } from "../../utils/concurrentEdits";
+import { getHttpStatus } from "../../utils/httpError";
+import { getErrorMessage } from "../../utils/format";
 import { TOUCH_TARGETS } from "../../utils/breakpoints";
 import { ACTION_LABELS, type RbacAction } from "../../constants/rbacActions";
 import { invalidateChannelQueries } from "../../utils/queryInvalidation";
@@ -164,15 +169,24 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
   const [membersCanAttach, setMembersCanAttach] = useState(true);
   const [isPrivate, setIsPrivate] = useState(channel.isPrivate);
   const [error, setError] = useState<string | null>(null);
+  // What the form was filled from: a save writes the overwrites only if the form differs from `filled`, and sends
+  // `revision`. An edited form is not refilled by a reload.
+  const [revision, setRevision] = useState<string>();
+  const [filled, setFilled] = useState<DetectedPreset>();
+  // The last save was refused because the stored set had moved.
+  const [conflict, setConflict] = useState(false);
+  const [touched, setTouched] = useState(false);
 
   // Start from what is stored
   useEffect(() => {
-    if (!overwritesQuery.data) return;
-    setCard(stored.preset);
-    setPostRoleIds(stored.postRoleIds);
-    // The attach switch belongs to Normal: a read-only kind reads back as "no attaching"
-    setMembersCanAttach(stored.preset !== "NORMAL" || stored.membersCanAttach);
-  }, [overwritesQuery.data, stored]);
+    if (!overwritesQuery.data || touched) return;
+    setRevision(overwritesQuery.data.revision);
+    setFilled(stored);
+    const draft = presetDraftFrom(stored);
+    setCard(draft.card);
+    setPostRoleIds(draft.postRoleIds);
+    setMembersCanAttach(draft.membersCanAttach);
+  }, [overwritesQuery.data, stored, touched]);
   useEffect(() => setIsPrivate(channel.isPrivate), [channel.isPrivate]);
 
   /** Roles the actor may pick (strictly below them; everything for the owner). */
@@ -185,6 +199,7 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
   const chooseCard = (id: CardId) => {
     if (id === "MODS_ONLY" || id === "CUSTOM") return;
     if (id === "NORMAL" && card !== "NORMAL") setMembersCanAttach(true);
+    setTouched(true);
     setCard(id);
     setError(null);
     if ((id === "READ_ONLY" || id === "ANNOUNCEMENT") && postRoleIds.length === 0) {
@@ -213,38 +228,67 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
   });
   const update = useMutation({ ...channelsControllerUpdateMutation() });
 
-  const dirty =
-    isPrivate !== channel.isPrivate ||
-    (built !== null &&
-      (card !== stored.preset ||
-        JSON.stringify([...postRoleIds].sort()) !== JSON.stringify([...stored.postRoleIds].sort()) ||
-        (card === "NORMAL" && membersCanAttach !== stored.membersCanAttach)));
+  const presetDirty =
+    built !== null &&
+    filled !== undefined &&
+    presetChanged({ card, postRoleIds, membersCanAttach }, filled);
+  const dirty = isPrivate !== channel.isPrivate || presetDirty;
+
+  // A long message on a phone would leave the failure below the fold.
+  const showFailure = useCallback(
+    (node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: "nearest" }),
+    [],
+  );
 
   const handleSave = async () => {
     setError(null);
-    try {
-      if (isPrivate !== channel.isPrivate) {
+    setConflict(false);
+    if (isPrivate !== channel.isPrivate) {
+      try {
         await update.mutateAsync({ path: { id: channel.id }, body: { isPrivate } });
+      } catch (err) {
+        // The channel's own 409 is not a permissions conflict: show the server's words
+        logger.error("Failed to save the channel:", err);
+        setError(getErrorMessage(err, "Couldn't save the channel."));
+        return;
       }
-      if (built) {
+    }
+    try {
+      if (built && presetDirty) {
         await replace.mutateAsync({
           path: { id: channel.id },
           // The shared builder's plain strings are the DTO's enum values
           body: {
             preset: built.preset,
             overwrites: built.overwrites as ReplaceOverwriteInputDto[],
+            ...expectedRevisionField(revision),
           },
         });
       }
       invalidateChannelQueries(queryClient);
       invalidateChannelPermissionQueries(queryClient);
+      await overwritesQuery.refetch();
+      setTouched(false);
       onSaved?.();
     } catch (err) {
       logger.error("Failed to save channel permissions:", err);
-      const message =
-        (err as { message?: string })?.message ?? "Couldn't save the channel permissions.";
-      setError(message);
+      if (getHttpStatus(err) === 409) {
+        const { data, isError } = await overwritesQuery.refetch();
+        if (!isError && data) {
+          setRevision(data.revision);
+          setFilled(detectPreset(data.overwrites));
+          setConflict(true);
+        }
+        return;
+      }
+      setError(getErrorMessage(err, "Couldn't save the channel permissions."));
     }
+  };
+
+  /** Drops the draft: an untouched form is filled from the stored set. */
+  const useTheirs = () => {
+    setConflict(false);
+    setTouched(false);
   };
 
   if (rolesQuery.isLoading || myRolesQuery.isLoading || overwritesQuery.isLoading) {
@@ -400,11 +444,12 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
                   // The theme tints every chip alike: selected ones get a
                   // check, unselected ones an outline only
                   icon={on ? <CheckIcon /> : undefined}
-                  onClick={() =>
+                  onClick={() => {
+                    setTouched(true);
                     setPostRoleIds((ids) =>
                       on ? ids.filter((id) => id !== role.id) : [...ids, role.id],
-                    )
-                  }
+                    );
+                  }}
                   aria-pressed={on}
                   sx={{
                     maxWidth: "100%",
@@ -437,7 +482,10 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
           control={
             <Switch
               checked={membersCanAttach}
-              onChange={(e) => setMembersCanAttach(e.target.checked)}
+              onChange={(e) => {
+                setTouched(true);
+                setMembersCanAttach(e.target.checked);
+              }}
             />
           }
           label="Members can attach files"
@@ -445,6 +493,30 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
       )}
 
       {error && <Alert severity="error">{error}</Alert>}
+      {conflict && (
+        <Box ref={showFailure}>
+          <Alert severity="error">
+            {OVERWRITES_CHANGED_MESSAGE}
+            <Typography variant="body2" sx={{ mt: 1, fontWeight: 600 }}>
+              Now saved:
+            </Typography>
+            {storedSetLines(overwritesQuery.data?.overwrites ?? [], roles).map((line, index) => (
+              <Typography key={`${index}-${line}`} variant="body2" sx={{ overflowWrap: "anywhere" }}>
+                {line}
+              </Typography>
+            ))}
+            <Button
+              color="inherit"
+              variant="outlined"
+              size="small"
+              onClick={useTheirs}
+              sx={{ mt: 1, minHeight: shouldUseTouchUI ? TOUCH_TARGETS.MINIMUM : undefined }}
+            >
+              Use theirs
+            </Button>
+          </Alert>
+        </Box>
+      )}
 
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
         <Button

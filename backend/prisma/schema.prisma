@@ -250,6 +250,8 @@ model UserNotificationSettings {
   dndTimezone         String? // IANA timezone (e.g. "Europe/Berlin"); set from the client on save
   defaultChannelLevel String   @default("mentions") // 'all' | 'mentions' | 'none'
   dmNotifications     Boolean  @default(true)
+  // Alert (and push) on an incoming friend request
+  friendRequestNotifications Boolean @default(true)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
 

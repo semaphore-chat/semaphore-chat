@@ -902,3 +902,21 @@ fn an_edit_made_while_saving_survives_the_answer(cx: &mut TestAppContext) {
         "it is still unsaved"
     );
 }
+
+#[gpui_kit::test]
+fn the_badge_on_an_avatar_says_its_kind(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let rig = center(
+        cx,
+        list(vec![row("a", NotificationKind::ThreadReply, false)], false),
+    );
+    rig.with(cx, |_, window, cx| window.hover("notification-kind-a", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    let tip = rig.with(cx, |_, window, _| {
+        window
+            .try_find("tooltip")
+            .map(|tip| tip.label().unwrap_or_default().to_owned())
+    });
+    assert_eq!(tip.as_deref(), Some("Replied in a thread"));
+}

@@ -7,7 +7,7 @@ use crate::kit::look::{focus_handle, focus_ring, shows_focus};
 use crate::kit::surface::{Surface, stand_out_fill, tint_base_token};
 use crate::kit::{
     Action, Button, ControlSize, Icon, IconButton, IconButtonVariant, IconSize, LinearProgress,
-    Spinner,
+    Spinner, tipped_mark,
 };
 use crate::theme::SemTheme;
 use crate::theme::color::{blend, hsla_of};
@@ -664,6 +664,8 @@ impl AttachmentTile {
                     Some(
                         centred().child(
                             div()
+                                .id(child_id(&self.id, "play-mark"))
+                                .test_support()
                                 .size(px(CONTROL_LG))
                                 .rounded(px(RADIUS_FULL))
                                 .flex()
@@ -680,6 +682,9 @@ impl AttachmentTile {
                                         .size(ICON_LG)
                                         .color(sem.role.on_accent)
                                         .into_any_element()
+                                })
+                                .when(!busy, |circle| {
+                                    crate::kit::overlays::with_tip(circle, "Play")
                                 }),
                         ),
                     )
@@ -732,9 +737,12 @@ impl AttachmentTile {
                     Some(spinner(IconSize::Sm).into_any_element())
                 } else if audio {
                     Some(
-                        Icon::new(LoungeIcon::Play)
-                            .color(secondary)
-                            .into_any_element(),
+                        tipped_mark(
+                            child_id(&self.id, "play-mark"),
+                            Icon::new(LoungeIcon::Play).color(secondary),
+                            "Play",
+                        )
+                        .into_any_element(),
                     )
                 } else {
                     None

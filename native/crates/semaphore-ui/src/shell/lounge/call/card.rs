@@ -25,6 +25,7 @@
 
 use super::TileKind;
 use crate::kit::overlays::{ShadowKind, shadow};
+use crate::kit::with_tip;
 use crate::kit::{
     Icon, IconButton, IconButtonVariant, MediaKind, MediaTile, Politeness, Surface, announce,
 };
@@ -800,11 +801,13 @@ impl CallCard {
             )
             .when(muted, |pill| {
                 pill.child(
-                    div().id("call-card-pill-muted").test_support().child(
-                        Icon::new(LoungeIcon::VolumeX)
-                            .size(ICON_SM)
-                            .color(sem.role.text_dim),
-                    ),
+                    with_tip(div().id("call-card-pill-muted"), "Sound off")
+                        .test_support()
+                        .child(
+                            Icon::new(LoungeIcon::VolumeX)
+                                .size(ICON_SM)
+                                .color(sem.role.text_dim),
+                        ),
                 )
             })
             .child(

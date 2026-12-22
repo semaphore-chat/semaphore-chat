@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::Arc;
 // `gpui_kit::*` exports the `test` attribute, and the macro's own `#[test]` would resolve to it.
+use semaphore_core::model::{Landing, UnreadMarker};
 use std::prelude::v1::test;
 use std::time::Duration;
 
@@ -1495,7 +1496,11 @@ fn a_detached_list_asks_for_newer_rows_and_offers_the_present(cx: &mut TestAppCo
     settle(cx);
     assert_eq!(count(&events, &MessageListEvent::LoadNewer), 2);
 
+    // Attached again, the reader is still where they were, above the newer rows.
     view.update(cx, |view, cx| view.set_detached(false, cx));
+    settle(cx);
+    assert!(has_jump(&view, cx));
+    view.update(cx, |view, cx| view.jump_to_latest(cx));
     settle(cx);
     assert!(!has_jump(&view, cx));
 }
@@ -3405,4 +3410,176 @@ fn escape_on_a_focused_row_asks_for_the_message_box(cx: &mut TestAppContext) {
     cx.update(|window, cx| window.press("escape", cx));
     draw(cx);
     assert_eq!(asked(&events), 1);
+}
+
+// ---- Landing (#1415) ----
+
+type Reports = Rc<std::cell::RefCell<Vec<(u64, bool)>>>;
+
+fn reports(view: &Entity<MessageList>, cx: &mut VisualTestContext) -> Reports {
+    let seen = Reports::default();
+    let into = seen.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(view, move |_, event: &MessageListEvent, _| {
+            if let MessageListEvent::AtNewest { landing, at } = event {
+                into.borrow_mut().push((*landing, *at));
+            }
+        })
+        .detach();
+    });
+    seen
+}
+
+fn land(view: &Entity<MessageList>, id: u64, at: Landing, cx: &mut VisualTestContext) {
+    view.update(cx, |view, cx| view.land(id, &at, cx));
+}
+
+fn top(view: &Entity<MessageList>, cx: &mut VisualTestContext) -> usize {
+    view.read_with(cx, |view, _| view.list.logical_scroll_top().item_ix)
+}
+
+fn following(view: &Entity<MessageList>, cx: &mut VisualTestContext) -> bool {
+    view.read_with(cx, |view, _| view.is_following_tail())
+}
+
+#[gpui_kit::test]
+fn an_unread_landing_puts_the_divider_at_the_top_and_reports_after_its_frame(
+    cx: &mut TestAppContext,
+) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    let seen = reports(&view, cx);
+    settle(cx);
+    assert!(seen.borrow().is_empty(), "no landing, no report");
+
+    land(&view, 1, Landing::Unread { after_seq: 20 }, cx);
+    settle(cx);
+    assert_eq!(top(&view, cx), 20);
+    assert_eq!(*seen.borrow(), [(1, false)]);
+
+    view.update(cx, |view, cx| view.jump_to_latest(cx));
+    settle(cx);
+    assert_eq!(*seen.borrow(), [(1, false), (1, true)]);
+
+    // Kept moves nothing, and is reported again under its own number.
+    land(&view, 2, Landing::Kept, cx);
+    settle(cx);
+    assert_eq!(*seen.borrow(), [(1, false), (1, true), (2, true)]);
+}
+
+#[gpui_kit::test]
+fn few_unread_stay_at_the_tail_and_newest_returns_to_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    let seen = reports(&view, cx);
+    settle(cx);
+    land(&view, 1, Landing::Unread { after_seq: 98 }, cx);
+    settle(cx);
+    assert!(following(&view, cx));
+    assert_eq!(*seen.borrow(), [(1, true)]);
+
+    scroll_to(&view, 10, 0., cx);
+    settle(cx);
+    land(&view, 2, Landing::Newest, cx);
+    settle(cx);
+    assert!(following(&view, cx));
+    assert_eq!(seen.borrow().last(), Some(&(2, true)));
+}
+
+#[gpui_kit::test]
+fn a_drag_after_a_landing_is_not_undone_by_later_rows_or_a_late_divider(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    settle(cx);
+    land(&view, 1, Landing::Unread { after_seq: 20 }, cx);
+    settle(cx);
+    scroll_to(&view, 50, 0., cx);
+    settle(cx);
+    view.update(cx, |view, cx| {
+        view.apply(
+            ListOp::Insert {
+                index: 100,
+                rows: one_author(100, 1),
+            },
+            cx,
+        );
+        view.set_unread_marker(
+            Some(&UnreadMarker {
+                after_message_id: String::new(),
+                after_seq: Some(20),
+                unread_count: 80,
+                mention_count: 0,
+            }),
+            cx,
+        );
+    });
+    settle(cx);
+    assert_eq!(top(&view, cx), 50);
+}
+
+#[gpui_kit::test]
+fn a_message_landed_on_again_after_its_rows_reload_is_back_in_view(cx: &mut TestAppContext) {
+    let rows = one_author(0, 100);
+    let message_id = rows[20].id.clone().expect("an id");
+    let (view, cx) = open_list(cx, rows.clone(), Rc::new(NoMedia));
+    settle(cx);
+    view.update(cx, |view, cx| {
+        view.apply(ListOp::Reset { rows }, cx);
+        view.land(1, &Landing::Message { message_id }, cx);
+    });
+    settle(cx);
+    assert_eq!(top(&view, cx), 20);
+}
+
+#[gpui_kit::test]
+fn a_newer_page_does_not_move_a_detached_reader_at_the_end(cx: &mut TestAppContext) {
+    // Opened at the newest, following.
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    view.update(cx, |view, cx| view.set_detached(true, cx));
+    settle(cx);
+    // Scrolled away, and back down to the last loaded row before the newer page comes.
+    for distance in [-500., 100_000.] {
+        view.update(cx, |view, cx| {
+            view.list.scroll_by(px(distance));
+            cx.notify();
+        });
+        settle(cx);
+    }
+    let before = top(&view, cx);
+    view.update(cx, |view, cx| {
+        view.apply(
+            ListOp::Insert {
+                index: 100,
+                rows: one_author(100, 50),
+            },
+            cx,
+        );
+    });
+    settle(cx);
+    assert_eq!(top(&view, cx), before);
+
+    // Attached again it stays put, and follows from the bottom.
+    view.update(cx, |view, cx| view.set_detached(false, cx));
+    settle(cx);
+    assert_eq!(top(&view, cx), before);
+    assert!(!following(&view, cx));
+    view.update(cx, |view, cx| view.jump_to_latest(cx));
+    settle(cx);
+    assert!(following(&view, cx));
+}
+
+#[gpui_kit::test]
+fn a_frame_drawn_before_the_landing_reports_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    let seen = reports(&view, cx);
+    settle(cx);
+    // New rows and their landing arrive after a frame of the old ones, before that frame's
+    // callback: nothing of them is measured, so they'd pass for read to the end.
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            let rows = one_author(100, 100);
+            view.apply(ListOp::Reset { rows }, cx);
+            view.land(1, &Landing::Unread { after_seq: 120 }, cx)
+        });
+    });
+    settle(cx);
+    assert_eq!(*seen.borrow(), [(1, false)]);
 }

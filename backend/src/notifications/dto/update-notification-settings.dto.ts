@@ -92,4 +92,8 @@ export class UpdateNotificationSettingsDto {
   @IsOptional()
   @IsBoolean()
   dmNotifications?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  friendRequestNotifications?: boolean;
 }

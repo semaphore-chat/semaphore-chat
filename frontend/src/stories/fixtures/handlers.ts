@@ -452,6 +452,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         dndTimezone: null,
         defaultChannelLevel: 'ALL',
         dmNotifications: true,
+        friendRequestNotifications: true,
         createdAt: '2025-01-01T00:00:00Z',
         updatedAt: '2025-01-01T00:00:00Z',
       } satisfies UserNotificationSettingsDto)),

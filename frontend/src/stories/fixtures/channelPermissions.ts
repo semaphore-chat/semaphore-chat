@@ -27,6 +27,7 @@ export const ALL_CAPS: Caps = {
   seeRemoved: true,
   timedOutUntil: null,
   postingRoleNames: [],
+  restricted: false,
 };
 
 /** Capabilities a role's community actions give in a channel without overwrites. */
@@ -48,6 +49,7 @@ export function capsFromActions(actions: readonly string[]): Caps {
     seeRemoved: has('DELETE_ANY_MESSAGE'),
     timedOutUntil: null,
     postingRoleNames: [],
+    restricted: false,
   };
 }
 

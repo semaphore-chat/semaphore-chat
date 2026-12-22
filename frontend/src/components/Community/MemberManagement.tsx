@@ -37,6 +37,9 @@ const MEMBERS_JOINED_MIN_PX = 800;
 const formatJoined = (iso: string) =>
   new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
+/** 44px row actions on phones; wider screens keep the button's own size. */
+const PHONE_TOUCH_TARGET = { minWidth: { xs: 44, sm: 0 }, minHeight: { xs: 44, sm: 0 } };
+
 interface MemberManagementProps {
   communityId: string;
 }
@@ -181,7 +184,8 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                   display="flex"
                   justifyContent="space-between"
                   alignItems="center"
-                  p={2}
+                  gap={1}
+                  p={{ xs: 1.5, sm: 2 }}
                   sx={{
                     border: 1,
                     borderColor: "divider",
@@ -191,30 +195,35 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                     },
                   }}
                 >
-                  <Box display="flex" alignItems="center" gap={2}>
+                  <Box display="flex" alignItems="center" gap={2} flex={1} minWidth={0}>
                     <UserAvatar userId={member.userId} size="medium" />
-                    <Box>
-                      <Typography variant="body1" fontWeight="medium">
-                        {member.user?.username}
-                      </Typography>
-                      {member.user?.displayName && (
-                        <Typography 
-                          variant="body2" 
-                          color="text.secondary"
-                          sx={{ mt: -0.5 }}
-                        >
-                          {member.user.displayName}
+                    {/* The role chip wraps under a name it doesn't fit beside. */}
+                    <Box display="flex" flexWrap="wrap" alignItems="center" columnGap={2} rowGap={0.5} minWidth={0}>
+                      <Box minWidth={0} maxWidth="100%">
+                        <Typography variant="body1" fontWeight="medium" noWrap title={member.user?.username}>
+                          {member.user?.username}
                         </Typography>
-                      )}
+                        {member.user?.displayName && (
+                          <Typography
+                            variant="body2"
+                            color="text.secondary"
+                            noWrap
+                            title={member.user.displayName}
+                            sx={{ mt: -0.5 }}
+                          >
+                            {member.user.displayName}
+                          </Typography>
+                        )}
+                      </Box>
+                      <Chip
+                        label="Member"
+                        size="small"
+                        variant="outlined"
+                        color="primary"
+                      />
                     </Box>
-                    <Chip 
-                      label="Member" 
-                      size="small" 
-                      variant="outlined"
-                      color="primary"
-                    />
                   </Box>
-                  <Box display="flex" alignItems="center" gap={1}>
+                  <Box display="flex" alignItems="center" gap={1} flexShrink={0}>
                     {member.joinedAt && (
                       <Typography
                         variant="body2"
@@ -235,7 +244,7 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                         <IconButton
                           color="primary"
                           onClick={() => handleManageRoles(member.userId, member.user?.username || 'Unknown User')}
-                          sx={{ ml: 1 }}
+                          sx={{ ml: { xs: 0, sm: 1 }, ...PHONE_TOUCH_TARGET }}
                           aria-label="Manage roles"
                         >
                           <SettingsIcon />
@@ -244,12 +253,13 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                     )}
                     {canDeleteMembers && (
                       <Tooltip title="Remove member" describeChild>
-                        <Box component="span" sx={{ display: "inline-flex", ml: 1 }}>
+                        <Box component="span" sx={{ display: "inline-flex", ml: { xs: 0, sm: 1 } }}>
                           <IconButton
                             color="error"
                             onClick={() => handleRemoveMember(member.userId, member.user?.username || 'Unknown User')}
                             disabled={removingMember}
                             aria-label="Remove member"
+                            sx={PHONE_TOUCH_TARGET}
                           >
                             <DeleteIcon />
                           </IconButton>
@@ -322,7 +332,9 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                         display="flex"
                         justifyContent="space-between"
                         alignItems="center"
-                        p={2}
+                        flexWrap="wrap"
+                        gap={1}
+                        p={{ xs: 1.5, sm: 2 }}
                         sx={{
                           border: 1,
                           borderColor: "divider",
@@ -333,13 +345,16 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                           } : {},
                         }}
                       >
-                        <Box display="flex" alignItems="center" gap={2}>
+                        {/* The button wraps under a name it doesn't fit beside. */}
+                        <Box display="flex" alignItems="center" gap={2} flex="1 1 auto" minWidth={0}>
                           <UserAvatar userId={user.id} size="medium" />
-                          <Box>
+                          <Box minWidth={0}>
                             <Typography 
                               variant="body1" 
                               fontWeight="medium"
                               color={isAlreadyMember ? "text.secondary" : "text.primary"}
+                              noWrap
+                              title={user.username}
                             >
                               {user.username}
                             </Typography>
@@ -347,6 +362,8 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                               <Typography 
                                 variant="body2" 
                                 color="text.secondary"
+                                noWrap
+                                title={user.displayName}
                                 sx={{ mt: -0.5 }}
                               >
                                 {user.displayName}
@@ -359,7 +376,8 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                             variant="outlined"
                             size="small"
                             disabled
-                            sx={{ 
+                            sx={{
+                              ml: "auto",
                               color: 'text.secondary',
                               borderColor: 'text.disabled'
                             }}
@@ -373,6 +391,7 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                             startIcon={<PersonAddIcon />}
                             onClick={() => handleAddMember(user.id)}
                             disabled={addingMember}
+                            sx={{ ml: "auto" }}
                           >
                             {addingMember ? <CircularProgress size={16} /> : "Add"}
                           </Button>

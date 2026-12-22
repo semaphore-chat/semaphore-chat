@@ -18,6 +18,7 @@ export class UserNotificationSettingsFactory {
       dndTimezone: overrides.dndTimezone ?? null,
       defaultChannelLevel: overrides.defaultChannelLevel || 'mentions',
       dmNotifications: overrides.dmNotifications ?? true,
+      friendRequestNotifications: overrides.friendRequestNotifications ?? true,
       createdAt: overrides.createdAt || new Date(),
       updatedAt: overrides.updatedAt || new Date(),
       ...overrides,

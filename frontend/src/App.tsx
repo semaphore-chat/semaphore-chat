@@ -7,6 +7,7 @@ import { AppChrome } from "./components/PWA/AppChrome";
 import { hasServers } from "./utils/serverStorage";
 import { isElectron } from "./utils/platform";
 import { useDeepLinks } from "./hooks/useDeepLinks";
+import { useNativeHandover } from "./hooks/useNativeHandover";
 import { useBlockWindowDrops } from "./hooks/useBlockWindowDrops";
 import { useDesignPreviewParam } from "./shell/designPreview";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -23,6 +24,8 @@ function App() {
   // AuthGate/Layout) so it's alive on public routes and before a server is
   // configured too. See hooks/useDeepLinks.ts for the full seam rationale.
   useDeepLinks();
+  // Desktop: keep what the native app takes over up to date
+  useNativeHandover();
   // Desktop: a file dropped outside the message box must not open in the window
   useBlockWindowDrops();
   // `?design=lounge|classic|reset`: this tab's design preview (shell/designPreview.ts).

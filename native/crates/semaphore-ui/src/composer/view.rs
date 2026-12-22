@@ -128,6 +128,8 @@ pub struct Composer {
     emoji_open: bool,
     /// The server offers GIF search (`ServerInfo::gif_search`): the GIF button shows.
     gifs_enabled: bool,
+    /// The app's GIF picker is up, opened from this composer.
+    gifs_open: bool,
     /// Files are dragged over the conversation (`set_dropping`), or over this thread composer.
     dropping: bool,
     ticker: Option<Task<()>>,
@@ -150,6 +152,9 @@ impl EventEmitter<ComposerEvent> for Composer {}
 impl Composer {
     /// U-freeze (UG): show the GIF button (the server offers GIF search). Drawn by UG.
     pub fn set_gifs_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if !enabled {
+            self.gifs_open = false;
+        }
         if self.gifs_enabled == enabled {
             return;
         }
@@ -198,6 +203,7 @@ impl Composer {
             sibling: None,
             emoji_open: false,
             gifs_enabled: false,
+            gifs_open: false,
             dropping: false,
             ticker: None,
             mode: config.mode,
@@ -1229,6 +1235,14 @@ impl Composer {
         cx.notify();
     }
 
+    /// The app says when its GIF picker for this composer opens and closes.
+    pub fn set_gifs_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.gifs_open != open {
+            self.gifs_open = open;
+            cx.notify();
+        }
+    }
+
     fn open_gifs(&mut self, cx: &mut Context<Self>) {
         cx.emit(ComposerEvent::OpenGifs);
         cx.notify();
@@ -1488,6 +1502,7 @@ impl Composer {
             let this = this.clone();
             IconButton::new("composer-gif", LoungeIcon::ImagePlay, "Send a GIF")
                 .variant(IconButtonVariant::Soft)
+                .popup_open(self.gifs_open)
                 .on_click(move |_, _, cx| {
                     this.update(cx, |this, cx| this.open_gifs(cx)).ok();
                 })
@@ -1495,6 +1510,7 @@ impl Composer {
         let emoji = IconButton::new("composer-emoji", LoungeIcon::Smile, "Add emoji")
             .variant(IconButtonVariant::Soft)
             .selected(self.emoji_open)
+            .popup_open(self.emoji_open)
             .on_click(move |_, _, cx| {
                 this.update(cx, |this, cx| this.open_emoji(cx)).ok();
             });

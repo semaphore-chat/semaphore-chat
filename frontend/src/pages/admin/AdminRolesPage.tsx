@@ -1,5 +1,7 @@
 import React, { useState } from "react";
+import { MERGED_ROLE_MESSAGE, keptOtherChanges, roleUpdateBody } from "../../utils/concurrentEdits";
 import { logger } from "../../utils/logger";
+import { getErrorMessage } from "../../utils/format";
 import {
   Box,
   Typography,
@@ -144,21 +146,24 @@ const AdminRolesPage: React.FC = () => {
   const handleSaveRole = async () => {
     try {
       if (editingRole) {
-        await updateRole({
+        const saved = await updateRole({
           path: { roleId: editingRole.id },
-          body: { name: formData.name, actions: formData.actions },
+          body: roleUpdateBody(editingRole, formData),
         });
-        setSnackbar({ open: true, message: "Role updated successfully", severity: "success" });
+        const message = keptOtherChanges(formData.actions, saved.actions)
+          ? MERGED_ROLE_MESSAGE
+          : "Role updated successfully";
+        setSnackbar({ open: true, message, severity: "success" });
       } else {
         await createRole({ body: { name: formData.name, actions: formData.actions } });
         setSnackbar({ open: true, message: "Role created successfully", severity: "success" });
       }
       closeDialog();
       refetch();
-    } catch {
+    } catch (error) {
       setSnackbar({
         open: true,
-        message: `Failed to ${editingRole ? "update" : "create"} role`,
+        message: `Failed to ${editingRole ? "update" : "create"} role: ${getErrorMessage(error, "Unknown error")}`,
         severity: "error",
       });
     }

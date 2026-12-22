@@ -1,6 +1,7 @@
 //! What the side panels share: the heading, the empty and error blocks, relative times and icon
 //! buttons with the design system's icons. The thread pane uses these too.
 
+use crate::kit::with_tip;
 use crate::kit::{Button, Icon, IconButton, LiveElement, Variant, icon_path, spacing, text};
 use crate::shell::PHONE;
 use crate::theme::SemTheme;
@@ -33,6 +34,23 @@ pub(crate) fn design_icon(icon: LoungeIcon, size: f32, color: Hsla) -> Svg {
 
 /// MuiIconButton `size="small"` with a web icon, or a 44px target on touch.
 pub(crate) fn icon_button(
+    id: impl Into<ElementId>,
+    icon: LoungeIcon,
+    label: impl Into<SharedString>,
+    touch: bool,
+    color: Hsla,
+    cx: &App,
+) -> base::Button {
+    let label: SharedString = label.into();
+    with_tip(
+        untipped_icon_button(id, icon, label.clone(), touch, color, cx),
+        label,
+    )
+}
+
+/// [`icon_button`] without its tooltip, for one that opens a menu: the caller adds it while the
+/// menu is closed.
+pub(crate) fn untipped_icon_button(
     id: impl Into<ElementId>,
     icon: LoungeIcon,
     label: impl Into<SharedString>,

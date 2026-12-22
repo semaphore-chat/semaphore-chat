@@ -7,7 +7,7 @@ use super::{PinsPanel, PinsPanelEvent};
 use crate::kit::LiveElement as _;
 use crate::kit::{
     Avatar, AvatarSize, Button, Icon, IconButton, ListRow, PanelPane, RowSize, Skeleton, Variant,
-    text,
+    text, with_tip,
 };
 use crate::messages::{CacheKind, MediaState, SizeHint, author_label};
 use crate::shell::lounge::{Rows, focused};
@@ -117,31 +117,34 @@ impl PinsPanel {
             ),
             _ => None,
         };
-        Some(
-            div()
-                .id(SharedString::from(preview_id(attachment)))
-                .test_support()
-                .role(Role::Image)
-                .aria_label(attachment.filename.clone())
-                .relative()
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .size(px(AVATAR_LG))
-                .overflow_hidden()
-                .rounded(px(RADIUS_MD))
-                .bg(fill)
-                .children(picture)
-                .when(video, |frame| {
-                    frame.child(
-                        div()
-                            .absolute()
-                            .child(Icon::new(LoungeIcon::Play).color(ink)),
-                    )
-                })
-                .into_any_element(),
-        )
+        let frame = div()
+            .id(SharedString::from(preview_id(attachment)))
+            .test_support()
+            .role(Role::Image)
+            .aria_label(attachment.filename.clone())
+            .relative()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(AVATAR_LG))
+            .overflow_hidden()
+            .rounded(px(RADIUS_MD))
+            .bg(fill)
+            .children(picture)
+            .when(video, |frame| {
+                frame.child(
+                    div()
+                        .absolute()
+                        .child(Icon::new(LoungeIcon::Play).color(ink)),
+                )
+            });
+        // The play glyph over a video's still says so on hover.
+        Some(if video {
+            with_tip(frame, "Video").into_any_element()
+        } else {
+            frame.into_any_element()
+        })
     }
 
     fn pin_row(

@@ -4,9 +4,9 @@
 use super::lists::{LineTone, RowPaint, line_tone, row_name};
 use super::overlays::{MenuKey, menu_key, state_over};
 use super::{
-    Button, Dialog, DialogCloseReason, Drawer, ListRow, Menu, MenuCloseReason, MenuEntry, MenuItem,
-    Pill, Placement, Popover, PopoverPadding, PopoverPanel, Sheet, Table, TableColumn, TableRow,
-    with_tip,
+    Button, Dialog, DialogCloseReason, Drawer, IconButton, ListRow, Menu, MenuCloseReason,
+    MenuEntry, MenuItem, Pill, PillButton, Placement, Popover, PopoverPadding, PopoverPanel, Sheet,
+    Table, TableColumn, TableRow, with_tip,
 };
 use crate::dms::rig::{Rig, rig};
 use crate::theme::color::hsla_of;
@@ -15,6 +15,7 @@ use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::behaviour::list_focus::Event as ListEvent;
 use semaphore_design::lounge::{STATE_HOVER, STATE_HOVER_ON_FILL};
 use semaphore_design::{Intensity, Mode};
@@ -724,6 +725,116 @@ fn a_tooltip_shows_its_text_on_hover(cx: &mut TestAppContext) {
     });
 }
 
+/// Hovers `id` and returns what the tooltip says, if one shows.
+fn hovered_tip(rig: &Rig<Host, ()>, cx: &mut TestAppContext, id: &'static str) -> Option<String> {
+    rig.with(cx, move |_, window, cx| window.hover(id, cx));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    rig.with(cx, |_, window, _| {
+        window
+            .try_find("tooltip")
+            .map(|tip| tip.label().unwrap_or_default().to_owned())
+    })
+}
+
+fn one_icon_button(
+    cx: &mut TestAppContext,
+    make: impl Fn(IconButton) -> IconButton + 'static,
+) -> Option<String> {
+    let (rig, _) = host(cx, move |_| {
+        make(IconButton::new("button", LoungeIcon::Inbox, "Inbox")).into_any_element()
+    });
+    hovered_tip(&rig, cx, "button")
+}
+
+#[gpui_kit::test]
+fn an_icon_button_shows_its_label_without_the_state_words(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.current(true).badge(3, "3 unread"));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn an_icon_buttons_own_tip_replaces_the_label(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.tip(Some("You can't do this")));
+    assert_eq!(tip.as_deref(), Some("You can't do this"));
+}
+
+#[gpui_kit::test]
+fn a_disabled_icon_button_still_says_what_it_is(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.disabled(true));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn a_loading_icon_button_still_says_what_it_is(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.loading(true));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn an_unavailable_icon_button_still_says_what_it_is(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.unavailable(true));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn an_icon_button_with_its_popup_open_has_no_tooltip(cx: &mut TestAppContext) {
+    assert_eq!(one_icon_button(cx, |button| button.popup_open(true)), None);
+}
+
+#[gpui_kit::test]
+fn a_tooltip_already_up_goes_when_the_popup_opens(cx: &mut TestAppContext) {
+    let open = Rc::new(Cell::new(false));
+    let shared = open.clone();
+    let (rig, _) = host(cx, move |_| {
+        IconButton::new("button", LoungeIcon::Inbox, "Inbox")
+            .popup_open(shared.get())
+            .into_any_element()
+    });
+    assert!(hovered_tip(&rig, cx, "button").is_some());
+    open.set(true);
+    rig.with(cx, |view, _, cx| view.update(cx, |_, cx| cx.notify()));
+    assert!(!rig.has(cx, "tooltip"));
+}
+
+#[gpui_kit::test]
+fn a_locked_action_icon_shows_the_reason_alone(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_| {
+        crate::community_settings::common::action_icon(
+            "remove",
+            LoungeIcon::X,
+            "Remove",
+            Some("You need a role".to_owned()),
+            false,
+            None,
+            |_, _, _| {},
+        )
+    });
+    let tip = hovered_tip(&rig, cx, "remove");
+    assert_eq!(tip.as_deref(), Some("You need a role"));
+}
+
+#[gpui_kit::test]
+fn an_icon_only_pill_button_shows_its_name(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_| {
+        PillButton::new("pill", "Watch Ann's camera")
+            .icon(LoungeIcon::Video)
+            .into_any_element()
+    });
+    let tip = hovered_tip(&rig, cx, "pill");
+    assert_eq!(tip.as_deref(), Some("Watch Ann's camera"));
+}
+
+#[test]
+fn a_pill_button_with_a_word_has_a_tooltip_only_when_given_one() {
+    let pill = PillButton::new("pill", "Watch Ann's screen").text("Live");
+    assert_eq!(pill.tooltip_text(), None);
+    let pill = pill.tip(Some("Watch Ann's screen"));
+    assert_eq!(
+        pill.tooltip_text().map(|tip| tip.as_ref()),
+        Some("Watch Ann's screen")
+    );
+}
+
 #[test]
 fn a_capped_trailing_slot_takes_two_fifths_and_an_uncapped_one_half() {
     use super::lists::{TRAILING_CAP, trailing_share};
@@ -1121,4 +1232,93 @@ fn a_rows_cursor_follows_its_item_across_insertions(cx: &mut TestAppContext) {
     inserted.set(true);
     press(&rig, cx, "enter");
     assert_eq!(*log.borrow(), ["two", "close Selected"]);
+}
+
+/// What the tooltip on screen says.
+fn tip_now(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> Option<String> {
+    rig.with(cx, |_, window, _| {
+        window
+            .try_find("tooltip")
+            .map(|tip| tip.label().unwrap_or_default().to_owned())
+    })
+}
+
+/// A button whose name follows `muted`.
+fn toggling_button(cx: &mut TestAppContext) -> (Rig<Host, ()>, Rc<Cell<bool>>) {
+    let muted = Rc::new(Cell::new(false));
+    let shared = muted.clone();
+    let (rig, _) = host(cx, move |_| {
+        let label = if shared.get() { "Unmute" } else { "Mute" };
+        IconButton::new("button", LoungeIcon::Mic, label).into_any_element()
+    });
+    (rig, muted)
+}
+
+fn redraw(rig: &Rig<Host, ()>, cx: &mut TestAppContext) {
+    rig.with(cx, |view, _, cx| view.update(cx, |_, cx| cx.notify()));
+}
+
+#[gpui_kit::test]
+fn a_tooltip_already_up_follows_the_words(cx: &mut TestAppContext) {
+    let (rig, muted) = toggling_button(cx);
+    assert_eq!(hovered_tip(&rig, cx, "button").as_deref(), Some("Mute"));
+    muted.set(true);
+    redraw(&rig, cx);
+    assert_eq!(tip_now(&rig, cx).as_deref(), Some("Unmute"));
+    muted.set(false);
+    redraw(&rig, cx);
+    assert_eq!(tip_now(&rig, cx).as_deref(), Some("Mute"));
+}
+
+#[gpui_kit::test]
+fn a_tooltip_waiting_to_show_says_the_new_words(cx: &mut TestAppContext) {
+    let (rig, muted) = toggling_button(cx);
+    rig.with(cx, |_, window, cx| window.hover("button", cx));
+    cx.executor().advance_clock(Duration::from_millis(100));
+    assert_eq!(tip_now(&rig, cx), None, "still waiting");
+    muted.set(true);
+    redraw(&rig, cx);
+    cx.executor().advance_clock(Duration::from_secs(2));
+    assert_eq!(tip_now(&rig, cx).as_deref(), Some("Unmute"));
+}
+
+#[gpui_kit::test]
+fn a_tooltip_drops_the_bidi_controls_of_a_name(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_| {
+        IconButton::new(
+            "button",
+            LoungeIcon::Inbox,
+            "Watch \u{202E}nna\u{2069}'s screen",
+        )
+        .into_any_element()
+    });
+    let tip = hovered_tip(&rig, cx, "button");
+    assert_eq!(tip.as_deref(), Some("Watch nna's screen"));
+}
+
+#[gpui_kit::test]
+fn a_videos_play_tooltip_is_on_the_whole_circle(cx: &mut TestAppContext) {
+    use super::chat::{AttachmentKind, AttachmentTile};
+    let (rig, _) = host(cx, |_| {
+        AttachmentTile::new("video", AttachmentKind::Video, "clip.mp4")
+            .on_open(|_, _| {})
+            .into_any_element()
+    });
+    let mark = super::chat::child_id(&"video".into(), "play-mark");
+    let circle = rig.with(cx, move |_, window, _| window.find(mark).bounds());
+    assert_eq!(
+        f32::from(circle.size.width),
+        semaphore_design::lounge::CONTROL_LG
+    );
+    // Its edge, well outside the glyph.
+    let edge = circle.origin + gpui_kit::point(px(3.), circle.size.height / 2.);
+    assert_eq!(tip_now(&rig, cx), None);
+    gpui_kit::VisualTestContext::from_window(rig.window, cx).simulate_mouse_move(
+        edge,
+        None,
+        gpui_kit::Modifiers::default(),
+    );
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(tip_now(&rig, cx).as_deref(), Some("Play"));
 }

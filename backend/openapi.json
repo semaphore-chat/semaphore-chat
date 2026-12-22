@@ -6588,6 +6588,62 @@
         ]
       }
     },
+    "/api/membership/channel/{channelId}/viewers": {
+      "get": {
+        "operationId": "MembershipController_findViewersForChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "continuationToken",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedMembershipsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Membership"
+        ]
+      }
+    },
     "/api/membership/user/{userId}": {
       "get": {
         "operationId": "MembershipController_findAllForUser",
@@ -15915,6 +15971,9 @@
           "dmNotifications": {
             "type": "boolean"
           },
+          "friendRequestNotifications": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -15936,6 +15995,7 @@
           "dndTimezone",
           "defaultChannelLevel",
           "dmNotifications",
+          "friendRequestNotifications",
           "createdAt",
           "updatedAt"
         ]
@@ -16001,6 +16061,9 @@
             "type": "boolean"
           },
           "dmNotifications": {
+            "type": "boolean"
+          },
+          "friendRequestNotifications": {
             "type": "boolean"
           }
         }
@@ -16335,6 +16398,10 @@
           "seeRemoved": {
             "type": "boolean",
             "description": "Keep seeing the text of messages removed by a moderator here."
+          },
+          "restricted": {
+            "type": "boolean",
+            "description": "The channel is private or hidden from everyone by an overwrite (denies of\nREAD_CHANNEL on a role or member are not counted): list its viewers\n(GET /membership/channel/:channelId/viewers), not the community."
           }
         },
         "required": [
@@ -16353,7 +16420,8 @@
           "managePermissions",
           "pin",
           "deleteAny",
-          "seeRemoved"
+          "seeRemoved",
+          "restricted"
         ]
       },
       "CommunityChannelCapabilitiesDto": {
@@ -19132,6 +19200,26 @@
           "friendshipId",
           "userAId",
           "userBId"
+        ]
+      },
+      "FriendRequestNotifyPayloadDto": {
+        "type": "object",
+        "properties": {
+          "friendshipId": {
+            "type": "string"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/NotificationAuthorDto"
+          },
+          "sentAt": {
+            "type": "string",
+            "description": "ISO 8601"
+          }
+        },
+        "required": [
+          "friendshipId",
+          "sender",
+          "sentAt"
         ]
       },
       "UserBlocksChangedPayloadDto": {

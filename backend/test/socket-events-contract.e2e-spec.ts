@@ -499,6 +499,18 @@ describe('Socket event contract (e2e)', () => {
       userAId: account.owner.id,
       userBId: account.member.id,
     });
+    const alert = await seen(
+      ServerEvents.FRIEND_REQUEST_NOTIFY,
+      (p) => p.friendshipId === friendshipId,
+    );
+    expect(alert).toMatchObject({
+      sender: { id: account.owner.id, username: 'se-owner' },
+    });
+    // The receiver's own sessions only, never the sender's
+    const notify: string = ServerEvents.FRIEND_REQUEST_NOTIFY;
+    expect(events.filter((e) => e.event === notify).map((e) => e.who)).toEqual([
+      'member',
+    ]);
 
     await http()
       .post(`/api/friends/accept/${friendshipId}`)

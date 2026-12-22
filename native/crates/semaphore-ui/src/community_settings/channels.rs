@@ -15,7 +15,7 @@ use super::rules::{
 use crate::kit::IconButtonVariant;
 use crate::kit::{
     Alert, Button, Dialog, IconButton, Severity, Switch, TabItem, Tabs, TextField, Variant,
-    spacing, text, text_state,
+    spacing, text, text_state, tipped_mark,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{design_icon, error_block};
@@ -515,7 +515,15 @@ impl ChannelsTab {
             channel.name.clone(),
             cx,
         )
-        .child(design_icon(icon, 20., sem.role.text_secondary))
+        .child(tipped_mark(
+            SharedString::from(format!("channel-kind-{id}")),
+            design_icon(icon, 20., sem.role.text_secondary),
+            if channel.kind == ChannelKind::Voice {
+                "Voice channel"
+            } else {
+                "Text channel"
+            },
+        ))
         .child(
             div()
                 .flex_1()

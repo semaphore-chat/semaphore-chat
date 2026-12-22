@@ -41,7 +41,7 @@ import {
   CaptureReplayResponseDto,
   ReplaySnapshotResponseDto,
 } from './dto/capture-replay.dto';
-import { createHash } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import * as path from 'path';
 import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
 import { withTimeout } from './livekit-request-timeout.util';
@@ -158,48 +158,59 @@ export class LivekitReplayService implements OnModuleDestroy {
       `Starting replay buffer for user ${userId} in room ${roomName}`,
     );
 
-    const participant = await this.findOwnTracksParticipant(
-      roomName,
-      userId,
-      videoTrackId,
-      audioTrackId,
-    );
-    const videoCodec = participant.tracks.find(
-      (t) => t.sid === videoTrackId,
-    )?.mimeType;
-    // Empty is "not listed yet" and allowed; a listed codec must be H.264.
-    assertH264Codec(videoCodec);
-
-    // Check if user already has an active session (enforce one session per user)
-    const existingSession = await this.databaseService.egressSession.findFirst({
-      where: {
+    const checkTracks = async () => {
+      const participant = await this.findOwnTracksParticipant(
+        roomName,
         userId,
-        status: 'active',
-      },
-    });
-
-    if (existingSession) {
-      this.logger.warn(
-        `User ${userId} already has active session ${existingSession.egressId}, stopping it first`,
+        videoTrackId,
+        audioTrackId,
       );
-      try {
-        await this.stopReplayBuffer(userId);
-      } catch (error) {
-        // The recorder ended the session between the lookup above and the
-        // stop's own lookup: there is nothing left to stop.
-        if (!(error instanceof NotFoundException)) {
-          throw error;
+      const codec = participant.tracks.find(
+        (t) => t.sid === videoTrackId,
+      )?.mimeType;
+      // Empty is "not listed yet" and allowed; a listed codec must be H.264.
+      assertH264Codec(codec);
+      return codec;
+    };
+    await checkTracks();
+
+    // One session per user. Looked up and created under one lock, so that two
+    // starts at once don't both find none
+    return this.passthrough.withStartLock(userId, async () => {
+      // Again: this start may have waited, and a share that has stopped since
+      // must not replace a newer one's recording
+      const videoCodec = await checkTracks();
+      const existingSession =
+        await this.databaseService.egressSession.findFirst({
+          where: {
+            userId,
+            status: 'active',
+          },
+        });
+
+      if (existingSession) {
+        this.logger.warn(
+          `User ${userId} already has active session ${existingSession.egressId}, stopping it first`,
+        );
+        try {
+          await this.stopReplayBuffer(userId);
+        } catch (error) {
+          // The recorder ended the session between the lookup above and the
+          // stop's own lookup: there is nothing left to stop.
+          if (!(error instanceof NotFoundException)) {
+            throw error;
+          }
         }
       }
-    }
 
-    return this.startPassthroughBuffer({
-      userId,
-      channelId,
-      roomName,
-      videoTrackId,
-      audioTrackId,
-      videoCodec,
+      return this.startPassthroughBuffer({
+        userId,
+        channelId,
+        roomName,
+        videoTrackId,
+        audioTrackId,
+        videoCodec,
+      });
     });
   }
 
@@ -545,6 +556,7 @@ export class LivekitReplayService implements OnModuleDestroy {
     );
 
     await this.passthrough.stopRecording(session.id);
+    await this.deleteChunkRows(session.id);
 
     // Delete entire session directory (cleanup chunks)
     // session.segmentPath is now relative, resolve it using StorageService
@@ -696,7 +708,7 @@ export class LivekitReplayService implements OnModuleDestroy {
     clipFilename: string;
     estimatedDurationSeconds: number;
     requestedDurationSeconds: number;
-  }): Promise<CaptureReplayResponseDto> {
+  }): Promise<{ clip: CaptureReplayResponseDto; notPosted?: string }> {
     const {
       userId,
       channelId,
@@ -799,6 +811,7 @@ export class LivekitReplayService implements OnModuleDestroy {
 
     // 9. Optionally create message with clip attachment (for channel/dm destinations)
     let messageId: string | undefined;
+    let notPosted: string | undefined;
 
     if (destination === 'channel' || destination === 'dm') {
       const sizeMB = Math.round(stats.size / 1024 / 1024);
@@ -817,14 +830,25 @@ export class LivekitReplayService implements OnModuleDestroy {
       };
 
       this.logger.log(`Requesting clip message for file: ${file.id}`);
-      ({ messageId } = await emitClipMessageCreate(
-        this.eventEmitter,
-        eventPayload,
-      ));
-
-      this.logger.log(
-        `Posted replay clip message ${messageId} to ${destination}`,
-      );
+      try {
+        ({ messageId } = await emitClipMessageCreate(
+          this.eventEmitter,
+          eventPayload,
+        ));
+        this.logger.log(
+          `Posted replay clip message ${messageId} to ${destination}`,
+        );
+      } catch (error) {
+        // The clip is saved and counted: a failed post (slow mode, say)
+        // must not report it as failed
+        notPosted =
+          error instanceof HttpException
+            ? error.message
+            : 'The message could not be sent.';
+        this.logger.warn(
+          `Clip ${clip.id} not posted to ${destination}: ${getErrorMessage(error)}`,
+        );
+      }
     } else {
       this.logger.log(
         `Clip saved to library only (destination: ${destination})`,
@@ -833,13 +857,16 @@ export class LivekitReplayService implements OnModuleDestroy {
 
     // 10. Return response with download URL and optional message ID
     return {
-      clipId: clip.id,
-      fileId: file.id,
-      durationSeconds: actualDurationSeconds,
-      requestedDurationSeconds,
-      sizeBytes: stats.size,
-      downloadUrl: `/file/${file.id}`,
-      messageId,
+      clip: {
+        clipId: clip.id,
+        fileId: file.id,
+        durationSeconds: actualDurationSeconds,
+        requestedDurationSeconds,
+        sizeBytes: stats.size,
+        downloadUrl: `/file/${file.id}`,
+        messageId,
+      },
+      notPosted,
     };
   }
 
@@ -898,6 +925,7 @@ export class LivekitReplayService implements OnModuleDestroy {
       };
     }
     await this.passthrough.stopRecording(session.id);
+    await this.deleteChunkRows(session.id);
     try {
       await this.storageService.deleteSegmentDirectory(session.segmentPath, {
         recursive: true,
@@ -916,6 +944,22 @@ export class LivekitReplayService implements OnModuleDestroy {
       egressId: session.egressId,
       status: 'stopped',
     };
+  }
+
+  /**
+   * An ended session's chunk rows describe files that are going. Best-effort:
+   * the replay cron deletes any that are left.
+   */
+  private async deleteChunkRows(sessionId: string): Promise<void> {
+    try {
+      await this.databaseService.replayChunk.deleteMany({
+        where: { sessionId },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to delete the chunk rows of ${sessionId}: ${getErrorMessage(error)}`,
+      );
+    }
   }
 
   /** The caller's active session, or 404. */
@@ -981,7 +1025,9 @@ export class LivekitReplayService implements OnModuleDestroy {
     assertH264Codec(session.videoCodec);
     const snapshot = dto.snapshotId
       ? await this.passthrough.getSnapshot(userId, dto.snapshotId)
-      : await this.passthrough.createSnapshot(userId, session);
+      : await this.passthrough.createSnapshot(userId, session, {
+          preview: false,
+        });
     if (snapshot.sessionId !== session.id) {
       throw new BadRequestException(
         'This replay preview belongs to an earlier screen share. Open the preview again.',
@@ -1019,18 +1065,24 @@ export class LivekitReplayService implements OnModuleDestroy {
     request: ReplayRange,
   ): Promise<string> {
     assertH264Codec(session.videoCodec);
-    const snapshot = await this.passthrough.createSnapshot(userId, session);
-    const range = this.passthrough.resolveRange(snapshot, request);
+    const snapshot = await this.passthrough.createSnapshot(userId, session, {
+      preview: false,
+    });
     try {
-      return await this.passthrough.copyClipNow(snapshot, range);
-    } catch (error) {
-      // Every copy slot stayed taken: busy, not broken
-      if (error instanceof SlotWaitTimeoutError) {
-        throw new ReplayBusyException();
-      }
-      throw new BadRequestException(
-        `Could not make the replay: ${getErrorMessage(error)}`,
-      );
+      const range = this.passthrough.resolveRange(snapshot, request);
+      return await this.passthrough
+        .copyClipNow(snapshot, range)
+        .catch((error: unknown) => {
+          // Every copy slot stayed taken: busy, not broken
+          if (error instanceof SlotWaitTimeoutError) {
+            throw new ReplayBusyException();
+          }
+          throw new BadRequestException(
+            `Could not make the replay: ${getErrorMessage(error)}`,
+          );
+        });
+    } finally {
+      await this.passthrough.discardSnapshot(snapshot);
     }
   }
 
@@ -1062,7 +1114,11 @@ export class LivekitReplayService implements OnModuleDestroy {
     }
     const clipFilename = `replay-${Date.now()}.mp4`;
     const userClipsDir = path.join(this.clipsPath, data.userId);
-    const clipPath = path.join(userClipsDir, clipFilename);
+    // Two clips can finish in the same millisecond: the file on disk is unique
+    const clipPath = path.join(
+      userClipsDir,
+      `${path.parse(clipFilename).name}-${randomUUID()}.mp4`,
+    );
     await this.storageService.ensureDirectory(userClipsDir);
     try {
       await fsPromises.rename(encodedPath, clipPath);
@@ -1072,7 +1128,7 @@ export class LivekitReplayService implements OnModuleDestroy {
       await fsPromises.copyFile(encodedPath, clipPath);
       await fsPromises.rm(encodedPath, { force: true });
     }
-    const clip = await this.finalizeClip({
+    const finalized = await this.finalizeClip({
       userId: data.userId,
       channelId: data.channelId,
       destination,
@@ -1083,7 +1139,10 @@ export class LivekitReplayService implements OnModuleDestroy {
       estimatedDurationSeconds: data.estimatedDurationSeconds,
       requestedDurationSeconds: data.requestedDurationSeconds,
     });
-    return { clip, notPosted };
+    return {
+      clip: finalized.clip,
+      notPosted: notPosted ?? finalized.notPosted,
+    };
   }
 
   /**

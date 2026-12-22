@@ -18,6 +18,8 @@ import {
  * cover: chunks a snapshot being built may still be about to link.
  */
 const TRIM_MARGIN_SECONDS = 150;
+/** A finished chunk's file name, as the recorder writes it. */
+const CHUNK_FILE = /^c-(\d+)\.mkv$/;
 
 /**
  * Replay segment lifecycle: trimming the chunks of running shares, and the
@@ -59,8 +61,9 @@ export class ReplaySegmentsService {
    *
    * A snapshot covers the newest SNAPSHOT_MAX_SECONDS of recorded media (gaps
    * in the recording don't count), so this counts the same way: chunk
-   * durations, newest first, with no clock involved. Only files a stored row
-   * names are touched, never the chunk being written or one not yet reported.
+   * durations, newest first, with no clock involved. Files a stored row names
+   * are touched, and finished chunks without a row from before the oldest one
+   * kept; never the chunk being written or one not yet reported.
    * Snapshots and clips keep their own links (or copies) elsewhere. Safe to
    * run on several replicas at once.
    */
@@ -82,13 +85,23 @@ export class ReplaySegmentsService {
     } catch (error) {
       this.logger.error(`Replay chunk trim failed: ${getErrorMessage(error)}`);
     }
+    try {
+      // Left by sessions that ended before their rows were deleted with them
+      await this.databaseService.replayChunk.deleteMany({
+        where: { session: { status: { not: 'active' } } },
+      });
+    } catch (error) {
+      this.logger.warn(
+        `Failed to delete the chunk rows of ended sessions: ${getErrorMessage(error)}`,
+      );
+    }
   }
 
   private async trimSession(session: EgressSession): Promise<void> {
     const rows = await this.databaseService.replayChunk.findMany({
       where: { sessionId: session.id },
       orderBy: { seq: 'desc' },
-      select: { id: true, filename: true, durationSeconds: true },
+      select: { id: true, seq: true, filename: true, durationSeconds: true },
     });
     let newerSeconds = 0;
     const old = rows.filter((row) => {
@@ -123,6 +136,24 @@ export class ReplaySegmentsService {
       where: { id: { in: removed } },
     });
     // One line however many files failed, or a read-only disk floods the log
+    // Files that lost their row (a missed recorder event, say), from before
+    // the oldest chunk kept. Never one still being written (`.part`)
+    const oldestKept = Math.min(
+      ...rows.slice(0, rows.length - old.length).map((row) => row.seq),
+    );
+    const named = new Set(rows.map((row) => row.filename));
+    for (const file of await fs.readdir(dir)) {
+      const seq = CHUNK_FILE.exec(file)?.[1];
+      if (seq === undefined || Number(seq) >= oldestKept || named.has(file)) {
+        continue;
+      }
+      try {
+        await fs.rm(path.join(dir, file), { force: true });
+      } catch (error) {
+        failed++;
+        firstError ||= getErrorMessage(error);
+      }
+    }
     if (failed > 0) {
       this.logger.warn(
         `Failed to delete ${failed} replay chunks of ${session.id}: ${firstError}`,

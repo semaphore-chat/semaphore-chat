@@ -102,6 +102,30 @@ export class MembershipController {
     );
   }
 
+  @Get('/channel/:channelId/viewers')
+  @ApiOkResponse({ type: PaginatedMembershipsResponseDto })
+  @ApiQuery({ name: 'limit', required: false, type: 'integer' })
+  @ApiQuery({ name: 'continuationToken', required: false, type: 'string' })
+  // READ_CHANNEL too: READ_MEMBER alone passes on a channel hidden by an
+  // overwrite, since only channel-scoped actions are removed there
+  @RequiredActions(RbacActions.READ_MEMBER, RbacActions.READ_CHANNEL)
+  @RbacResource({
+    type: RbacResourceType.CHANNEL,
+    idKey: 'channelId',
+    source: ResourceIdSource.PARAM,
+  })
+  findViewersForChannel(
+    @Param('channelId', ParseUUIDPipe) channelId: string,
+    @Query('limit', new DefaultValuePipe(100), ParseIntPipe) limit: number,
+    @Query('continuationToken') continuationToken?: string,
+  ): Promise<PaginatedMembershipsResponseDto> {
+    return this.membershipService.findViewersForChannel(
+      channelId,
+      clampLimit(limit, 500),
+      continuationToken,
+    );
+  }
+
   @Get('/user/:userId')
   findAllForUser(
     @Param('userId', ParseUUIDPipe) userId: string,

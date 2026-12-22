@@ -22,7 +22,7 @@
 
 use super::model::{self, Handle, TrimRange};
 use super::preview::{PreviewEvent, TrimPreview};
-use crate::kit::{Alert, Button, IconButton, Severity, Spinner, Variant, text, with_tip};
+use crate::kit::{Alert, Button, IconButton, Severity, Spinner, Variant, text};
 use crate::panel::common::is_phone;
 use crate::player::Players;
 use crate::theme::SemTheme as _;
@@ -655,14 +655,9 @@ impl TrimTimeline {
                         .child(text(Variant::Xs, model::clock(mark)))
                 }),
         );
-        let refresh = with_tip(
-            div().id("trim-refresh-tip").child(
-                IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
-                    .small()
-                    .on_click(cx.listener(|view, _, _, cx| view.refresh(cx))),
-            ),
-            "Refresh preview",
-        );
+        let refresh = IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
+            .small()
+            .on_click(cx.listener(|view, _, _, cx| view.refresh(cx)));
         let times = div()
             .flex()
             .flex_wrap()

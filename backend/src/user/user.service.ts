@@ -791,10 +791,27 @@ export class UserService {
 
     await this.assertMayManageUser(actingUserId, targetUserId);
 
+    // The cascade removes their friend requests silently: read them first
+    const pendingRequests = await this.databaseService.friendship.findMany({
+      where: {
+        status: FriendshipStatus.PENDING,
+        OR: [{ userAId: targetUserId }, { userBId: targetUserId }],
+      },
+      select: { id: true, userAId: true, userBId: true, status: true },
+    });
+
     // Delete user and cascade will handle related records
     await this.databaseService.user.delete({
       where: { id: targetUserId },
     });
+
+    // As a block does: the other person's list refetches, its alert goes
+    for (const { id, userAId, userBId, status } of pendingRequests) {
+      this.eventEmitter.emit(
+        friendshipRemovedEvent({ status, userAId }, targetUserId),
+        { friendshipId: id, userAId, userBId, actorId: targetUserId },
+      );
+    }
 
     // Authentication rejects the deleted user; end the live sockets
     this.sessionRevocationService.endAllUserSockets(
