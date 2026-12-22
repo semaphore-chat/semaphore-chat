@@ -249,15 +249,19 @@ class CommunityRolesStore(
     private val backend: RolesBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(RolesAdminState())
 
     val model: StateFlow<RolesAdminState> = state
 
     fun read() {
-        val rights = backend.rights(communityId)
-        val read = backend.roles(communityId)
-        val catalog = state.value.catalog.ifEmpty { backend.catalog() }
-        state.update { current -> landed(current.copy(rights = rights, listed = read.list, catalog = catalog), read.failure) }
+        synchronized(readLock) {
+            val rights = backend.rights(communityId)
+            val read = backend.roles(communityId)
+            val catalog = state.value.catalog.ifEmpty { backend.catalog() }
+            state.update { current -> landed(current.copy(rights = rights, listed = read.list, catalog = catalog), read.failure) }
+        }
     }
 
     /**

@@ -174,6 +174,8 @@ class CustomEmojiStore(
     private val decode: (ByteArray) -> ImageBitmap? = { null },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(CustomEmojiModel())
     private var file: CheckedFile? = null
     private var pickJob: Job? = null
@@ -183,31 +185,33 @@ class CustomEmojiStore(
     val model: StateFlow<CustomEmojiModel> = state
 
     fun read() {
-        val emojis = backend.emojis(communityId)
-        val can = backend.rights(communityId)?.manageEmoji
-        val uploading = if (state.value.adding) backend.emojiUpload(communityId) else null
-        // The right went: an idle sheet and question close; a call on its way still ends.
-        val lost = can == false
-        val waited = waiting.takeIf { can != null }
-        if (waited != null) waiting = null
-        if (lost && !state.value.adding) {
-            file = null
-            pickJob?.cancel()
+        synchronized(readLock) {
+            val emojis = backend.emojis(communityId)
+            val can = backend.rights(communityId)?.manageEmoji
+            val uploading = if (state.value.adding) backend.emojiUpload(communityId) else null
+            // The right went: an idle sheet and question close; a call on its way still ends.
+            val lost = can == false
+            val waited = waiting.takeIf { can != null }
+            if (waited != null) waiting = null
+            if (lost && !state.value.adding) {
+                file = null
+                pickJob?.cancel()
+            }
+            state.update {
+                it.copy(
+                    emojis = emojis,
+                    canManage = can ?: it.canManage,
+                    uploading = if (it.adding) uploading ?: it.uploading else null,
+                    draft = if (lost && !it.adding) null else it.draft,
+                    picking = if (lost) false else it.picking,
+                    pickError = if (lost) waited?.let { EmojiText.NOT_ALLOWED } else it.pickError,
+                    confirmDelete = if (lost && !it.deleting) null else it.confirmDelete,
+                    deleteError = if (lost && !it.deleting) null else it.deleteError,
+                )
+            }
+            // The rights came, with the right: the waiting pick goes on.
+            if (waited != null && can == true) pick(waited)
         }
-        state.update {
-            it.copy(
-                emojis = emojis,
-                canManage = can ?: it.canManage,
-                uploading = if (it.adding) uploading ?: it.uploading else null,
-                draft = if (lost && !it.adding) null else it.draft,
-                picking = if (lost) false else it.picking,
-                pickError = if (lost) waited?.let { EmojiText.NOT_ALLOWED } else it.pickError,
-                confirmDelete = if (lost && !it.deleting) null else it.confirmDelete,
-                deleteError = if (lost && !it.deleting) null else it.deleteError,
-            )
-        }
-        // The rights came, with the right: the waiting pick goes on.
-        if (waited != null && can == true) pick(waited)
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
@@ -382,6 +386,8 @@ class SoundboardAdminStore(
     private val durationMs: (ByteArray) -> Long? = { null },
     private val io: CoroutineDispatcher = Dispatchers.IO,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(SoundboardModel())
     private var file: CheckedFile? = null
     private var pickJob: Job? = null
@@ -394,43 +400,45 @@ class SoundboardAdminStore(
     val model: StateFlow<SoundboardModel> = state
 
     fun read() {
-        val sounds = backend.sounds(communityId)
-        val rights = backend.rights(communityId)
-        val current = state.value
-        val uploading = if (current.adding) backend.soundUpload(communityId) else null
-        val lostAdd = rights != null && !rights.createSound
-        val lostDelete = rights != null && !rights.deleteSound
-        val waited = waiting.takeIf { rights != null }
-        if (waited != null) waiting = null
-        // The right to add went: an idle sheet closes (its clip stops); an upload on its way still ends.
-        val dropSheet = lostAdd && !current.adding
-        if (dropSheet) {
-            file = null
-            pickJob?.cancel()
+        synchronized(readLock) {
+            val sounds = backend.sounds(communityId)
+            val rights = backend.rights(communityId)
+            val current = state.value
+            val uploading = if (current.adding) backend.soundUpload(communityId) else null
+            val lostAdd = rights != null && !rights.createSound
+            val lostDelete = rights != null && !rights.deleteSound
+            val waited = waiting.takeIf { rights != null }
+            if (waited != null) waiting = null
+            // The right to add went: an idle sheet closes (its clip stops); an upload on its way still ends.
+            val dropSheet = lostAdd && !current.adding
+            if (dropSheet) {
+                file = null
+                pickJob?.cancel()
+            }
+            // A sound the list no longer has stops playing, and so does a closed sheet's clip.
+            val playing = current.playing
+            val gone = when {
+                playing == null -> false
+                playing == SoundText.PICKED -> dropSheet
+                else -> sounds is Load.Ready && sounds.value.none { it.id == playing }
+            }
+            if (gone) stopPreview()
+            state.update {
+                it.copy(
+                    sounds = sounds,
+                    canAdd = rights?.createSound ?: it.canAdd,
+                    canDelete = rights?.deleteSound ?: it.canDelete,
+                    uploading = if (it.adding) uploading ?: it.uploading else null,
+                    draft = if (dropSheet && !it.adding) null else it.draft,
+                    picking = if (lostAdd) false else it.picking,
+                    pickError = if (lostAdd) waited?.let { SoundText.NOT_ALLOWED } else it.pickError,
+                    confirmDelete = if (lostDelete && !it.deleting) null else it.confirmDelete,
+                    deleteError = if (lostDelete && !it.deleting) null else it.deleteError,
+                )
+            }
+            // The rights came, with the right: the waiting pick goes on.
+            if (waited != null && rights?.createSound == true) pick(waited)
         }
-        // A sound the list no longer has stops playing, and so does a closed sheet's clip.
-        val playing = current.playing
-        val gone = when {
-            playing == null -> false
-            playing == SoundText.PICKED -> dropSheet
-            else -> sounds is Load.Ready && sounds.value.none { it.id == playing }
-        }
-        if (gone) stopPreview()
-        state.update {
-            it.copy(
-                sounds = sounds,
-                canAdd = rights?.createSound ?: it.canAdd,
-                canDelete = rights?.deleteSound ?: it.canDelete,
-                uploading = if (it.adding) uploading ?: it.uploading else null,
-                draft = if (dropSheet && !it.adding) null else it.draft,
-                picking = if (lostAdd) false else it.picking,
-                pickError = if (lostAdd) waited?.let { SoundText.NOT_ALLOWED } else it.pickError,
-                confirmDelete = if (lostDelete && !it.deleting) null else it.confirmDelete,
-                deleteError = if (lostDelete && !it.deleting) null else it.deleteError,
-            )
-        }
-        // The rights came, with the right: the waiting pick goes on.
-        if (waited != null && rights?.createSound == true) pick(waited)
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {

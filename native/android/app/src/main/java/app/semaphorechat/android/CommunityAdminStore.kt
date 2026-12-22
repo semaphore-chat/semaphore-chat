@@ -144,15 +144,19 @@ class CommunityAdminStore(
     private val backend: CommunityAdminBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(CommunityAdminState())
 
     val model: StateFlow<CommunityAdminState> = state
 
     fun read() {
-        val rights = backend.rights(communityId)
-        val invites = if (rights?.createInvite == true) backend.invites(communityId) else Load.Loading
-        state.update { it.copy(rights = rights, invites = invites) }
-        decideSheet()
+        synchronized(readLock) {
+            val rights = backend.rights(communityId)
+            val invites = if (rights?.createInvite == true) backend.invites(communityId) else Load.Loading
+            state.update { it.copy(rights = rights, invites = invites) }
+            decideSheet()
+        }
     }
 
     /** Core's burst named [views] ([requested]: a refresh asks for everything). */

@@ -146,28 +146,36 @@ class MembersAdminStore(
     private val backend: MembersAdminBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(MembersAdminState())
     private var searching: Job? = null
 
     val model: StateFlow<MembersAdminState> = state
 
     fun read() {
-        readRights()
-        readMembers()
+        synchronized(readLock) {
+            readRights()
+            readMembers()
+        }
     }
 
     private fun readRights() {
-        val rights = backend.rights(communityId)
-        state.update { it.copy(rights = rights) }
+        synchronized(readLock) {
+            val rights = backend.rights(communityId)
+            state.update { it.copy(rights = rights) }
+        }
     }
 
     private fun readMembers() {
-        val members = backend.members(communityId)
-        val truncated = backend.truncated(communityId)
-        state.update { current ->
-            // Someone added here is "Added" until the list has them; then the list says so.
-            val listed = (members as? Load.Ready)?.value?.mapTo(HashSet()) { it.person.id }.orEmpty()
-            current.copy(members = members, truncated = truncated, added = current.added - listed)
+        synchronized(readLock) {
+            val members = backend.members(communityId)
+            val truncated = backend.truncated(communityId)
+            state.update { current ->
+                // Someone added here is "Added" until the list has them; then the list says so.
+                val listed = (members as? Load.Ready)?.value?.mapTo(HashSet()) { it.person.id }.orEmpty()
+                current.copy(members = members, truncated = truncated, added = current.added - listed)
+            }
         }
     }
 
@@ -342,40 +350,52 @@ class MentionGroupsStore(
     private val backend: MembersAdminBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(MentionGroupsState())
 
     val model: StateFlow<MentionGroupsState> = state
 
     fun read() {
-        readRights()
-        readGroups()
-        readPeople()
-        readGroup()
+        synchronized(readLock) {
+            readRights()
+            readGroups()
+            readPeople()
+            readGroup()
+        }
     }
 
     private fun readRights() {
-        val rights = backend.rights(communityId)
-        state.update { it.copy(rights = rights) }
+        synchronized(readLock) {
+            val rights = backend.rights(communityId)
+            state.update { it.copy(rights = rights) }
+        }
     }
 
     private fun readGroups() {
-        val groups = backend.groups(communityId)
-        state.update { it.copy(groups = groups) }
+        synchronized(readLock) {
+            val groups = backend.groups(communityId)
+            state.update { it.copy(groups = groups) }
+        }
     }
 
     private fun readPeople() {
-        val people = backend.members(communityId)
-        val truncated = backend.truncated(communityId)
-        state.update { it.copy(people = mapLoad(people) { rows -> rows.map { it.person } }, truncated = truncated) }
+        synchronized(readLock) {
+            val people = backend.members(communityId)
+            val truncated = backend.truncated(communityId)
+            state.update { it.copy(people = mapLoad(people) { rows -> rows.map { it.person } }, truncated = truncated) }
+        }
     }
 
     private fun readGroup() {
-        val editor = state.value.editor ?: return
-        // A delete has core drop the group; reading it again would ask the server for a gone one.
-        if (editor.deleting || editor.done) return
-        val id = editor.groupId ?: return
-        val group = backend.group(id)
-        state.update { if (it.editor?.groupId == id) it.copy(group = group) else it }
+        synchronized(readLock) {
+            val editor = state.value.editor ?: return
+            // A delete has core drop the group; reading it again would ask the server for a gone one.
+            if (editor.deleting || editor.done) return
+            val id = editor.groupId ?: return
+            val group = backend.group(id)
+            state.update { if (it.editor?.groupId == id) it.copy(group = group) else it }
+        }
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {

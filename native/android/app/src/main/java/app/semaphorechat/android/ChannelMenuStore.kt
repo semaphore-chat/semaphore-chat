@@ -75,19 +75,23 @@ class ChannelMenuStore(
     private val backend: ChannelMenuBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(ChannelMenuState())
 
     val model: StateFlow<ChannelMenuState> = state
 
     /** Reads the level now (and asks core to load it, the first time). */
     fun read() {
-        val view = backend.level(channelId)
-        // A failed load is said, not guessed: without a load, core's level is the default's.
-        val level = when (view.state) {
-            LoadState.Ready -> ChannelLevelModel(view.level?.let(::channelLevel), channelLevel(backend.defaultLevel()))
-            else -> null
+        synchronized(readLock) {
+            val view = backend.level(channelId)
+            // A failed load is said, not guessed: without a load, core's level is the default's.
+            val level = when (view.state) {
+                LoadState.Ready -> ChannelLevelModel(view.level?.let(::channelLevel), channelLevel(backend.defaultLevel()))
+                else -> null
+            }
+            state.update { it.copy(level = level, levelLoadFailed = view.state is LoadState.Failed) }
         }
-        state.update { it.copy(level = level, levelLoadFailed = view.state is LoadState.Failed) }
     }
 
     /** Core's burst named [views] ([requested]: a refresh asks for everything). */

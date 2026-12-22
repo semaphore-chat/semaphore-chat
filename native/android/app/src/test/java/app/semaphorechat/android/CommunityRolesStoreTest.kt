@@ -15,6 +15,10 @@ import app.semaphorechat.android.screens.RoleEditForm
 import app.semaphorechat.android.screens.RoleItem
 import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.RolesInfo
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -52,16 +56,39 @@ class CommunityRolesStoreTest {
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
         val calls = mutableListOf<String>()
+        var held = false
+        private val heldCalls = AtomicInteger(0)
+        val firstHeld = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
 
         fun land() {
             shown = server
         }
 
-        override fun rights(communityId: String) = rights
-        override fun roles(communityId: String) = RolesRead(
+        private fun rolesRead() = RolesRead(
             failing ?: Load.Ready(RolesInfo(shown, setOf("KICK_USER", "SPEAK", "VIDEO"), canCreate = true, canReorder = true, canResetDefaults = true)),
             readFailure ?: failing?.message,
         )
+
+        override fun rights(communityId: String) = rights
+        override fun roles(communityId: String): RolesRead {
+            if (!held) return rolesRead()
+            return when (heldCalls.incrementAndGet()) {
+                1 -> {
+                    firstHeld.countDown()
+                    if (!releaseHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS)) {
+                        throw AssertionError("the held read was never released")
+                    }
+                    RolesRead(Load.Loading, null)
+                }
+                2 -> {
+                    secondHeld.countDown()
+                    rolesRead()
+                }
+                else -> rolesRead()
+            }
+        }
         override fun catalog() = listOf(PermissionGroupItem("voice", listOf("SPEAK", "VIDEO")), PermissionGroupItem("moderation", listOf("KICK_USER")))
 
         private suspend fun call(what: String) {
@@ -398,5 +425,68 @@ class CommunityRolesStoreTest {
         val store = store(core)
         assertEquals(Load.Failed("The server didn't answer."), store.state.editForm("crew"))
         assertEquals(Load.Failed("The server didn't answer."), store.state.page().roles)
+    }
+
+    /** Without the read lock the second read stores Ready first, then the stale Loading overwrites it. */
+    private fun aLateReadDoesNotOverwriteANewerOne(
+        core: FakeBackend,
+        snapshotReady: () -> Boolean,
+        firstRead: () -> Unit,
+        secondRead: () -> Unit,
+    ) {
+        val firstFailure = AtomicReference<Throwable?>()
+        val secondFailure = AtomicReference<Throwable?>()
+        val first = Thread({
+            try {
+                firstRead()
+            } catch (failure: Throwable) {
+                firstFailure.set(failure)
+            }
+        }, "roles-first-read")
+        val second = Thread({
+            try {
+                secondRead()
+            } catch (failure: Throwable) {
+                secondFailure.set(failure)
+            }
+        }, "roles-second-read")
+        try {
+            first.start()
+            assertTrue(
+                "the first read never took its Loading snapshot",
+                core.firstHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS),
+            )
+            second.start()
+            if (core.secondHeld.await(SECOND_READ_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                second.join(HOLD_RELEASE_SECONDS * 1000)
+                assertFalse("the second read did not finish", second.isAlive)
+            }
+        } finally {
+            core.releaseHeld.countDown()
+        }
+        first.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the first read did not finish", first.isAlive)
+        second.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the second read did not finish", second.isAlive)
+        firstFailure.get()?.let { throw AssertionError("the first read failed", it) }
+        secondFailure.get()?.let { throw AssertionError("the second read failed", it) }
+        assertTrue("the older Loading snapshot overwrote the newer Ready one", snapshotReady())
+    }
+
+    @Test
+    fun aLateReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { held = true }
+        val store = CommunityRolesStore("c1", core, this)
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.state.roles is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    private companion object {
+        const val HOLD_RELEASE_SECONDS = 10L
+        const val SECOND_READ_WAIT_MS = 500L
     }
 }

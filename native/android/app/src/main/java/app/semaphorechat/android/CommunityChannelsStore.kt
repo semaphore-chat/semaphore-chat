@@ -195,23 +195,31 @@ class CommunityChannelsStore(
     private val backend: ChannelAdminBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(ChannelAdminState())
 
     val model: StateFlow<ChannelAdminState> = state
 
     fun read() {
-        readRights()
-        readChannels()
+        synchronized(readLock) {
+            readRights()
+            readChannels()
+        }
     }
 
     private fun readRights() {
-        val rights = backend.rights(communityId)
-        state.update { it.copy(rights = rights) }
+        synchronized(readLock) {
+            val rights = backend.rights(communityId)
+            state.update { it.copy(rights = rights) }
+        }
     }
 
     private fun readChannels() {
-        val channels = backend.channels(communityId)
-        state.update { it.copy(channels = channels) }
+        synchronized(readLock) {
+            val channels = backend.channels(communityId)
+            state.update { it.copy(channels = channels) }
+        }
     }
 
     /**

@@ -13,6 +13,10 @@ import app.semaphorechat.android.screens.PrivateMembersText
 import app.semaphorechat.android.screens.PersonRow
 import app.semaphorechat.android.screens.WebhookItem
 import app.semaphorechat.android.screens.WebhookText
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -30,6 +34,8 @@ import uniffi.semaphore.ViewKey
 /** A private channel's Members and a text channel's Webhooks over a fake core. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChannelAccessStoresTest {
+    private enum class HeldRead { Members, Webhooks }
+
     private class FakeBackend : ChannelAccessBackend {
         val community = listOf(PersonRow("ada", "Ada", "@ada"), PersonRow("bob", "bob"), PersonRow("cy", "Cy", "@cyrus"))
         var members = mutableListOf(PersonRow("ada", "Ada", "@ada"))
@@ -43,10 +49,33 @@ class ChannelAccessStoresTest {
         var hookReads = 0
         val added = mutableListOf<String>()
         var made = 0
+        var heldRead: HeldRead? = null
+        private val heldCalls = AtomicInteger(0)
+        val firstHeld = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
+
+        private fun <T> heldIf(kind: HeldRead, loading: T, ready: T): T {
+            if (heldRead != kind) return ready
+            return when (heldCalls.incrementAndGet()) {
+                1 -> {
+                    firstHeld.countDown()
+                    if (!releaseHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS)) {
+                        throw AssertionError("$kind: the held read was never released")
+                    }
+                    loading
+                }
+                2 -> {
+                    secondHeld.countDown()
+                    ready
+                }
+                else -> ready
+            }
+        }
 
         override fun privateMembers(channelId: String): Load<List<PersonRow>> {
             memberReads++
-            return Load.Ready(members.toList())
+            return heldIf(HeldRead.Members, Load.Loading, Load.Ready(members.toList()))
         }
         override fun communityMembers(communityId: String) = CommunityPeople(communityLoad ?: Load.Ready(community), truncated)
         override suspend fun addPrivateMember(channelId: String, userId: String) {
@@ -68,7 +97,7 @@ class ChannelAccessStoresTest {
         override fun canRemoveMembers(communityId: String) = canRemove
         override fun webhooks(channelId: String): Load<List<WebhookItem>> {
             hookReads++
-            return Load.Ready(hooks.toList())
+            return heldIf(HeldRead.Webhooks, Load.Loading, Load.Ready(hooks.toList()))
         }
         override suspend fun createWebhook(channelId: String, name: String, avatarUrl: String?): Pair<String, String> {
             gate?.await()
@@ -378,5 +407,80 @@ class ChannelAccessStoresTest {
         assertEquals("Webhook not found", store.model.value.deleteError)
         assertFalse(store.model.value.deleting)
         assertEquals(listOf("w1"), (store.model.value.webhooks as Load.Ready).value.map { it.id })
+    }
+
+    /** Without the read lock the second read stores Ready first, then the stale Loading overwrites it. */
+    private fun aLateReadDoesNotOverwriteANewerOne(
+        core: FakeBackend,
+        snapshotReady: () -> Boolean,
+        firstRead: () -> Unit,
+        secondRead: () -> Unit,
+    ) {
+        val firstFailure = AtomicReference<Throwable?>()
+        val secondFailure = AtomicReference<Throwable?>()
+        val first = Thread({
+            try {
+                firstRead()
+            } catch (failure: Throwable) {
+                firstFailure.set(failure)
+            }
+        }, "access-first-read")
+        val second = Thread({
+            try {
+                secondRead()
+            } catch (failure: Throwable) {
+                secondFailure.set(failure)
+            }
+        }, "access-second-read")
+        try {
+            first.start()
+            assertTrue(
+                "the first read never took its Loading snapshot",
+                core.firstHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS),
+            )
+            second.start()
+            if (core.secondHeld.await(SECOND_READ_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                second.join(HOLD_RELEASE_SECONDS * 1000)
+                assertFalse("the second read did not finish", second.isAlive)
+            }
+        } finally {
+            core.releaseHeld.countDown()
+        }
+        first.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the first read did not finish", first.isAlive)
+        second.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the second read did not finish", second.isAlive)
+        firstFailure.get()?.let { throw AssertionError("the first read failed", it) }
+        secondFailure.get()?.let { throw AssertionError("the second read failed", it) }
+        assertTrue("the older Loading snapshot overwrote the newer Ready one", snapshotReady())
+    }
+
+    @Test
+    fun aLateMembersReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { heldRead = HeldRead.Members }
+        val store = ChannelMembersStore("p1", "c1", core, this)
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.members is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    @Test
+    fun aLateWebhooksReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { heldRead = HeldRead.Webhooks }
+        val store = WebhooksStore("t1", core, this)
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.webhooks is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    private companion object {
+        const val HOLD_RELEASE_SECONDS = 10L
+        const val SECOND_READ_WAIT_MS = 500L
     }
 }

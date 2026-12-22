@@ -15,6 +15,10 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.SoundItem
 import app.semaphorechat.android.screens.SoundRules
 import app.semaphorechat.android.screens.SoundText
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -35,6 +39,8 @@ import uniffi.semaphore.ViewKey
 /** Settings > Custom emoji and Settings > Soundboard over a fake core and a fake player. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommunityAssetsStoresTest {
+    private enum class HeldRead { Emoji, Sound }
+
     private class FakeBackend : CommunityAssetsBackend {
         var rights: CommunityRights? = CommunityRights(manageEmoji = true, createSound = true, deleteSound = true)
         val emojis = mutableListOf(EmojiItem("e1", "blob", "f-e1", "Ada"))
@@ -47,11 +53,34 @@ class CommunityAssetsStoresTest {
         val addedEmoji = mutableListOf<Triple<String, String, Int>>()
         val addedSounds = mutableListOf<Triple<String, String?, String>>()
         val fetched = mutableListOf<String>()
+        var heldRead: HeldRead? = null
+        private val heldCalls = AtomicInteger(0)
+        val firstHeld = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
+
+        private fun <T> heldIf(kind: HeldRead, loading: T, ready: T): T {
+            if (heldRead != kind) return ready
+            return when (heldCalls.incrementAndGet()) {
+                1 -> {
+                    firstHeld.countDown()
+                    if (!releaseHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS)) {
+                        throw AssertionError("$kind: the held read was never released")
+                    }
+                    loading
+                }
+                2 -> {
+                    secondHeld.countDown()
+                    ready
+                }
+                else -> ready
+            }
+        }
 
         override fun rights(communityId: String) = rights
         override fun emojis(communityId: String): Load<List<EmojiItem>> {
             emojiReads++
-            return Load.Ready(emojis.toList())
+            return heldIf(HeldRead.Emoji, Load.Loading, Load.Ready(emojis.toList()))
         }
         override fun emojiUpload(communityId: String) = upload
         override suspend fun addEmoji(communityId: String, name: String, file: CheckedFile) {
@@ -71,7 +100,7 @@ class CommunityAssetsStoresTest {
         }
         override fun sounds(communityId: String): Load<List<SoundItem>> {
             soundReads++
-            return Load.Ready(sounds.toList())
+            return heldIf(HeldRead.Sound, Load.Loading, Load.Ready(sounds.toList()))
         }
         override fun soundUpload(communityId: String) = upload
         override suspend fun addSound(communityId: String, name: String, emoji: String?, file: CheckedFile) {
@@ -565,5 +594,80 @@ class CommunityAssetsStoresTest {
         assertNull(store.model.value.confirmDelete)
         store.askDelete(core.sounds[0])
         assertNull(store.model.value.confirmDelete)
+    }
+
+    /** Without the read lock the second read stores Ready first, then the stale Loading overwrites it. */
+    private fun aLateReadDoesNotOverwriteANewerOne(
+        core: FakeBackend,
+        snapshotReady: () -> Boolean,
+        firstRead: () -> Unit,
+        secondRead: () -> Unit,
+    ) {
+        val firstFailure = AtomicReference<Throwable?>()
+        val secondFailure = AtomicReference<Throwable?>()
+        val first = Thread({
+            try {
+                firstRead()
+            } catch (failure: Throwable) {
+                firstFailure.set(failure)
+            }
+        }, "assets-first-read")
+        val second = Thread({
+            try {
+                secondRead()
+            } catch (failure: Throwable) {
+                secondFailure.set(failure)
+            }
+        }, "assets-second-read")
+        try {
+            first.start()
+            assertTrue(
+                "the first read never took its Loading snapshot",
+                core.firstHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS),
+            )
+            second.start()
+            if (core.secondHeld.await(SECOND_READ_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                second.join(HOLD_RELEASE_SECONDS * 1000)
+                assertFalse("the second read did not finish", second.isAlive)
+            }
+        } finally {
+            core.releaseHeld.countDown()
+        }
+        first.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the first read did not finish", first.isAlive)
+        second.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the second read did not finish", second.isAlive)
+        firstFailure.get()?.let { throw AssertionError("the first read failed", it) }
+        secondFailure.get()?.let { throw AssertionError("the second read failed", it) }
+        assertTrue("the older Loading snapshot overwrote the newer Ready one", snapshotReady())
+    }
+
+    @Test
+    fun aLateEmojiReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { heldRead = HeldRead.Emoji }
+        val store = CustomEmojiStore("c1", core, this, io = StandardTestDispatcher(testScheduler))
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.emojis is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    @Test
+    fun aLateSoundboardReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { heldRead = HeldRead.Sound }
+        val store = SoundboardAdminStore("c1", core, this, FakePreviewer(), { 2_000L }, io = StandardTestDispatcher(testScheduler))
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.sounds is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    private companion object {
+        const val HOLD_RELEASE_SECONDS = 10L
+        const val SECOND_READ_WAIT_MS = 500L
     }
 }
