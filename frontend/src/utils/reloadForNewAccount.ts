@@ -3,17 +3,21 @@ import { disconnectSocket } from "./socketSingleton";
 import { clearComposerDrafts } from "../hooks/useComposerDraft";
 import { clearShellSessionState } from "../shell/sessionState";
 import { clearSessionCaches } from "./clearSessionCaches";
+import { closeShownNotifications } from "./pushSession";
 
 /**
  * Another account took over the session this tab was using (see
  * tokenService onAccountChanged): drop what belongs to the previous one and
  * load the page again as the new one. Not endLocalSession(): the session
- * itself is valid and belongs to the new account, so its tokens stay.
+ * itself is valid and belongs to the new account, so its tokens stay. It starts
+ * at home: the previous account's page may not be theirs (an invite link stays).
  */
-export function reloadForNewAccount(queryClient: QueryClient): void {
+export function reloadForNewAccount(queryClient: QueryClient, previousUserId: string): void {
   disconnectSocket();
   clearComposerDrafts();
   clearShellSessionState(queryClient);
   clearSessionCaches(queryClient);
-  window.location.reload();
+  // Without a navigation event: nothing renders between here and the reload
+  if (!window.location.hash.startsWith("#/join/")) window.history.replaceState(null, "", "#/");
+  void closeShownNotifications(previousUserId).then(() => window.location.reload());
 }

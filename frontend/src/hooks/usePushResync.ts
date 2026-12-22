@@ -9,7 +9,8 @@
  *   it needs the permission already granted.
  * - It is posted on every start, changed or not: the server drops a
  *   subscription when its session ends, and subscribing is an upsert.
- * - A subscription left by another user is not posted.
+ * - A subscription left by another user is dropped (see claimPushSubscription).
+ * - One made for another server key is replaced.
  */
 
 import { useEffect, useRef } from 'react';
@@ -21,32 +22,36 @@ import {
 import {
   isPushSupported,
   hasNotificationPermission,
-  getCurrentPushSubscription,
   subscribeToPush,
+  usesServerKey,
   extractSubscriptionData,
 } from '../utils/pushSubscription';
 import { swDbSet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
 import {
+  claimPushSubscription,
   isPushWanted,
-  mayClaimPushSubscription,
   pushGeneration,
   pushReleased,
-  recordPushSync,
+  recordPushSyncIfCurrent,
   rememberPushWanted,
+  withPushLock,
 } from '../utils/pushSession';
 import { getAccessTokenUserId } from '../utils/tokenService';
 
 async function syncPush(): Promise<void> {
   const userId = getAccessTokenUserId();
-  if (!userId || !hasNotificationPermission()) return;
+  if (!userId) return;
   // A session that just ended may still be letting its subscription go
   await pushReleased();
   const generation = pushGeneration();
-  const stale = () => generation !== pushGeneration();
+  await withPushLock(() => syncFor(userId, () => generation !== pushGeneration()));
+}
 
-  let subscription = await getCurrentPushSubscription();
+async function syncFor(userId: string, stale: () => boolean): Promise<void> {
+  // First, permission or not: someone else's subscription must go
+  let subscription = await claimPushSubscription(userId);
+  if (!hasNotificationPermission()) return;
   if (subscription) {
-    if (!(await mayClaimPushSubscription(userId))) return;
     // Before the post: it must be remembered even if the server is unreachable
     await rememberPushWanted(userId);
   } else if (!(await isPushWanted(userId))) {
@@ -55,6 +60,12 @@ async function syncPush(): Promise<void> {
 
   const { data: vapid } = await pushNotificationsControllerGetVapidPublicKey({ throwOnError: true });
   if (!vapid.enabled || !vapid.publicKey || stale()) return;
+
+  // The server's key changed: a subscription for the old one can't be sent to
+  if (subscription && !usesServerKey(subscription, vapid.publicKey)) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
 
   let created: PushSubscription | null = null;
   try {
@@ -72,7 +83,9 @@ async function syncPush(): Promise<void> {
   if (stale()) return void (await created?.unsubscribe());
 
   await swDbSet(SW_DB_KEYS.applicationServerKey, vapid.publicKey);
-  await recordPushSync(subscription.endpoint, userId);
+  if (!(await recordPushSyncIfCurrent(subscription.endpoint, userId))) {
+    return void (await created?.unsubscribe());
+  }
   await swDbDelete(SW_DB_KEYS.pendingEndpoint);
 }
 

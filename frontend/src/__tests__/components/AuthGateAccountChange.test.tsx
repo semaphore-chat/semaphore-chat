@@ -52,8 +52,15 @@ describe('AuthGate: the account changed under this tab', () => {
     await screen.findByTestId('signed-in');
     Object.defineProperty(window, 'location', {
       configurable: true,
-      value: { ...originalLocation, origin: originalLocation.origin, href: originalLocation.href, reload },
+      value: {
+        ...originalLocation,
+        origin: originalLocation.origin,
+        href: originalLocation.href,
+        hash: '#/community/anns-only',
+        reload,
+      },
     });
+    const replaceState = vi.spyOn(window.history, 'replaceState').mockImplementation(() => {});
     const listener = vi.fn();
     onTokenRefreshed(listener);
     sessionStorage.setItem('semaphore:composerDraft:channel:c1', 'half a sentence');
@@ -75,6 +82,9 @@ describe('AuthGate: the account changed under this tab', () => {
     expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
     expect(listener).not.toHaveBeenCalled();
     expect(getAccessToken()).toBeNull();
+    // Home, not the previous account's page
+    expect(replaceState).toHaveBeenCalledWith(null, '', '#/');
+    replaceState.mockRestore();
     // Waiting callers stay waiting until the reload
     expect(settled).not.toHaveBeenCalled();
   });

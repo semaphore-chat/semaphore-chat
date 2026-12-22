@@ -46,11 +46,13 @@ const mockClearTokens = vi.fn().mockImplementation(() => {
   callOrder.push('clearTokens');
 });
 const mockMarkServerSignOutOwed = vi.fn();
+const mockClearServerSignOutOwed = vi.fn();
 vi.mock('../../utils/tokenService', () => ({
   clearTokens: () => mockClearTokens(),
   getElectronRefreshToken: () => mockGetElectronRefreshToken(),
   markServerSignOutOwed: () => mockMarkServerSignOutOwed(),
-  clearServerSignOutOwed: vi.fn(),
+  clearServerSignOutOwed: () => mockClearServerSignOutOwed(),
+  getAccessTokenUserId: () => 'user-a',
   isServerSignOutOwed: () => false,
 }));
 
@@ -296,7 +298,8 @@ describe('useLogout', () => {
         await vi.advanceTimersByTimeAsync(LOGOUT_REQUEST_TIMEOUT_MS);
         await done;
       });
-      expect(mockMarkServerSignOutOwed).toHaveBeenCalledTimes(1);
+      expect(mockMarkServerSignOutOwed).toHaveBeenCalled();
+      expect(mockClearServerSignOutOwed).not.toHaveBeenCalled();
     });
   });
 
@@ -306,7 +309,8 @@ describe('useLogout', () => {
     await act(async () => {
       await result.current.handleLogout();
     });
-    expect(mockMarkServerSignOutOwed).toHaveBeenCalledTimes(1);
+    expect(mockMarkServerSignOutOwed).toHaveBeenCalled();
+    expect(mockClearServerSignOutOwed).not.toHaveBeenCalled();
     expect(mockClearTokens).toHaveBeenCalled();
   });
 
@@ -315,7 +319,10 @@ describe('useLogout', () => {
     await act(async () => {
       await result.current.handleLogout();
     });
-    expect(mockMarkServerSignOutOwed).not.toHaveBeenCalled();
+    expect(mockClearServerSignOutOwed).toHaveBeenCalledTimes(1);
+    expect(mockMarkServerSignOutOwed.mock.invocationCallOrder[0]).toBeLessThan(
+      mockClearServerSignOutOwed.mock.invocationCallOrder[0],
+    );
   });
 
   it('electron: a failed logout owes nothing (the stored refresh token is deleted locally)', async () => {

@@ -556,7 +556,7 @@ describe('AuthGate', () => {
       expect(localStorage.getItem('refreshToken')).toBeNull();
       // The rest of the per-user teardown runs on this path too
       expect(localStorage.getItem('semaphore_voice_connection')).toBeNull();
-      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('draft');
     });
 
     it('clears the query cache when the refresh is rejected', async () => {
@@ -766,7 +766,7 @@ describe('AuthGate', () => {
         });
         expect(sessionStorage.getItem('semaphore-design-preview')).toBeNull();
         expect(localStorage.getItem('semaphore_voice_connection')).toBeNull();
-        expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+        expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('draft');
         expect(localStorage.getItem('refreshToken')).toBeNull();
         expect(getAccessToken()).toBeNull();
       }, 20_000);
@@ -897,9 +897,9 @@ describe('AuthGate', () => {
       });
       expect(mockDisconnectSocket).toHaveBeenCalled();
       expect(getAccessToken()).toBeNull();
-      // No rejoin into this voice call, no draft for whoever signs in next
+      // No rejoin into this voice call; the draft waits for its owner
       expect(localStorage.getItem('semaphore_voice_connection')).toBeNull();
-      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('draft');
     });
 
     it('clears the query cache when the server ends the session, after tokens and socket', async () => {

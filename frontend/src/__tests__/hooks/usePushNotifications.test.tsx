@@ -70,6 +70,7 @@ describe('usePushNotifications: giving the server this device back', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     stored.clear();
+    stored.set('push:lastSyncedUserId', 'user-a');
     vapid = { enabled: true, publicKey: 'key' };
     permission = true;
     subscribeMutate.mockResolvedValue({});
@@ -164,6 +165,16 @@ describe('usePushNotifications: giving the server this device back', () => {
 
   it("shows off, and posts nothing, for a subscription left by another user", async () => {
     stored.set('push:lastSyncedUserId', 'user-b');
+
+    const { result } = renderHook(() => usePushNotifications());
+    await flush();
+
+    expect(subscribeMutate).not.toHaveBeenCalled();
+    expect(result.current.isSubscribed).toBe(false);
+  });
+
+  it('posts nothing for a subscription with no recorded user: the startup sync decides', async () => {
+    stored.clear();
 
     const { result } = renderHook(() => usePushNotifications());
     await flush();

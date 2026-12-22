@@ -195,7 +195,10 @@ export function AuthGate() {
   }, [isCheckingOnboarding, onboardingChecked, onboardingCheckFailed, onboardingStatus, validateToken]);
 
   // Another tab signed in as someone else: start over as them
-  useEffect(() => onAccountChanged(() => reloadForNewAccount(queryClient)), [queryClient]);
+  useEffect(
+    () => onAccountChanged((previousUserId) => reloadForNewAccount(queryClient, previousUserId)),
+    [queryClient],
+  );
 
   // Listen for unrecoverable 401s during the session (e.g. refresh token
   // expired while the user was browsing). The interceptor calls

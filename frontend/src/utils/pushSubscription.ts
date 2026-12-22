@@ -61,6 +61,18 @@ function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
 }
 
 /**
+ * Whether `subscription` was made for this VAPID key. True when the browser
+ * doesn't say which key it used.
+ */
+export function usesServerKey(subscription: PushSubscription, vapidPublicKey: string): boolean {
+  const buffer = subscription.options?.applicationServerKey;
+  if (!buffer) return true;
+  const actual = new Uint8Array(buffer);
+  const expected = urlBase64ToUint8Array(vapidPublicKey);
+  return actual.length === expected.length && actual.every((byte, i) => byte === expected[i]);
+}
+
+/**
  * Get the current push subscription from the service worker
  */
 export async function getCurrentPushSubscription(): Promise<PushSubscription | null> {

@@ -13,6 +13,7 @@ import { logger } from "./logger";
 import { nextSessionRefreshDelayMs } from "./sessionRefreshPolicy";
 import { deviceIdHeaders } from "./deviceId";
 import { clientTypeHeaders } from "./clientType";
+import { claimComposerDrafts } from "../hooks/useComposerDraft";
 import type { SessionTerminatedReason } from "@semaphore-chat/shared";
 
 // Event emitter for token refresh notifications
@@ -43,7 +44,7 @@ export type RefreshResult =
   | { status: "unavailable" };
 
 // Listeners for "a refresh answered for another account" (see performRefresh)
-type AccountChangedListener = () => void;
+type AccountChangedListener = (previousUserId: string) => void;
 const accountChangedListeners: Set<AccountChangedListener> = new Set();
 
 // Bumped by clearTokens(): a refresh started before it must not bring the
@@ -223,6 +224,8 @@ export function setAccessToken(token: string): void {
   // A new session (a deliberate sign-in, or a refresh, which can't run while
   // a server sign-out is owed) supersedes the old one's owed sign-out.
   clearServerSignOutOwed();
+  const userId = tokenUserId(token);
+  if (userId) claimComposerDrafts(userId);
 }
 
 /**
@@ -356,7 +359,9 @@ function notifyTokenRefreshed(newToken: string): void {
 /**
  * Subscribe to "this tab's session now belongs to another account": another
  * tab signed in as someone else, and a refresh here (the tabs share the
- * cookie) answered for them. The listener is expected to reload the page.
+ * cookie) answered for them. The listener gets the id of the user this tab had,
+ * and is expected to reload the page; with no listener (a page outside
+ * AuthGate, like /join) it reloads by itself.
  * @returns Unsubscribe function
  */
 export function onAccountChanged(listener: AccountChangedListener): () => void {
@@ -582,7 +587,8 @@ async function performRefresh(): Promise<string> {
         // Nothing may use either account's token before the reload
         accessTokenInMemory = null;
         sessionEnded = true;
-        accountChangedListeners.forEach((listener) => listener());
+        if (accountChangedListeners.size === 0) window.location.reload();
+        accountChangedListeners.forEach((listener) => listener(signedInAs));
         throw new AccountChangedError();
       }
 

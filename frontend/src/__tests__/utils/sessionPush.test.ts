@@ -3,6 +3,7 @@
  * while the session still works, then in the browser), and when the session ended some other way.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import axios from 'axios';
 import { createTestQueryClient } from '../test-utils';
 
 const calls = vi.hoisted(() => [] as string[]);
@@ -29,6 +30,7 @@ vi.mock('../../utils/socketSingleton', () => ({ disconnectSocket: vi.fn() }));
 import { signOutSession } from '../../utils/signOutSession';
 import { endLocalSession } from '../../utils/endLocalSession';
 import { PUSH_RELEASE_TIMEOUT_MS } from '../../utils/pushSession';
+import { isServerSignOutOwed } from '../../utils/tokenService';
 
 const unsubscribeInBrowser = vi.fn();
 const endpoint = 'https://push.example/this-browser';
@@ -93,6 +95,35 @@ describe('the push subscription when a session ends', () => {
 
     expect(api.unsubscribe.mock.calls[0][0].signal.aborted).toBe(true);
     expect(calls).toEqual(['browser', 'logout']);
+  });
+
+  it('owes the server sign-out from before the push release until the logout is confirmed', async () => {
+    let owedDuringRelease = false;
+    api.unsubscribe.mockImplementation(async () => {
+      // Closing the tab here must not leave the session alive
+      owedDuringRelease = isServerSignOutOwed();
+      return {};
+    });
+
+    await signOut();
+
+    expect(owedDuringRelease).toBe(true);
+    expect(isServerSignOutOwed()).toBe(false);
+  });
+
+  it('with an expired access token, still logs out, with one from the refresh cookie', async () => {
+    api.logout
+      .mockResolvedValueOnce({ response: { ok: false, status: 401 } })
+      .mockResolvedValueOnce({ response: { ok: false, status: 401 } })
+      .mockResolvedValue({ response: { ok: true, status: 201 } });
+    const post = vi.spyOn(axios, 'post').mockResolvedValue({ data: { accessToken: 'fresh' } });
+
+    await signOut();
+
+    expect(post).toHaveBeenCalledTimes(1);
+    expect(api.logout.mock.calls[api.logout.mock.calls.length - 1][0].headers).toEqual({ Authorization: 'Bearer fresh' });
+    expect(isServerSignOutOwed()).toBe(false);
+    post.mockRestore();
   });
 
   it('a session ended elsewhere removes it in the browser, with no request', async () => {
