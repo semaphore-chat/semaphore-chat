@@ -432,7 +432,7 @@ fn backdrop_layer(
         Some(source) => img(source),
         None => {
             let images = cx.try_global::<AvatarImages>()?;
-            let resource = SizeHint::BANNER.apply((images.resolve)(file_id?)?);
+            let resource = SizeHint::CARD_BACKDROP.apply((images.resolve)(file_id?)?);
             img(ImageSource::Resource(resource)).image_cache(&images.cache)
         }
     };
