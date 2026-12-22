@@ -15,6 +15,7 @@ export class UserNotificationSettingsDto {
   dndTimezone: string | null;
   defaultChannelLevel: string;
   dmNotifications: boolean;
+  friendRequestNotifications: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
