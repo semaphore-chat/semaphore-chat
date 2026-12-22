@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { devices, expect, test, type Page } from '@playwright/test';
 import { openStory } from './story.ts';
 
 /**
@@ -84,4 +84,116 @@ test('a reader who does not scroll is taken to the newest message, past rows not
   await page.getByRole('button', { name: 'Receive a message' }).click();
   await expect(page.getByText('message l-200', { exact: true })).toBeInViewport();
   await expect.poll(() => belowEnd(page)).toBeLessThan(2);
+});
+
+/** Inputs that do not scroll the list away, or only just. */
+type Input = 'jitter' | 'nested' | 'sideways' | 'upward' | 'slow';
+
+/** Makes the input in the frame of the list's first step, like `addWheel`. */
+const addInput = (page: Page, input: Input) =>
+  page.addInitScript((input) => {
+    window.wheelTurned = false;
+    const touch = (target: Element, type: string, x: number, y: number) => {
+      const event = new Event(type, { bubbles: true });
+      Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [{ clientX: x, clientY: y }] });
+      target.dispatchEvent(event);
+    };
+    const wheel = (target: Element, deltaY: number) =>
+      target.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true }));
+    const onScroll = (event: Event) => {
+      const list = event.target;
+      if (!(list instanceof HTMLElement) || list.getAttribute('aria-label') !== 'Messages') return;
+      document.removeEventListener('scroll', onScroll, true);
+      window.wheelTurned = true;
+      const row = list.querySelector('[data-message-id]')!;
+      if (input === 'jitter') {
+        wheel(list, -1);
+        list.scrollTop -= 1;
+      } else if (input === 'nested') {
+        const box = document.createElement('div');
+        box.style.cssText = 'position:absolute;top:0;width:50px;height:20px;overflow:auto';
+        box.innerHTML = '<div style="height:500px"></div>';
+        row.append(box);
+        box.scrollTop = 200;
+        wheel(box, -100);
+      } else if (input === 'sideways' || input === 'upward') {
+        const [x, y] = input === 'sideways' ? [100, 296] : [198, 200];
+        touch(row, 'touchstart', 200, 300);
+        touch(row, 'touchmove', x, y);
+        touch(row, 'touchend', x, y);
+      } else {
+        let steps = 40;
+        const step = () => {
+          wheel(list, -10);
+          list.scrollTop -= 10;
+          if (--steps > 0) requestAnimationFrame(step);
+        };
+        step();
+      }
+    };
+    document.addEventListener('scroll', onScroll, true);
+  }, input);
+
+for (const input of ['jitter', 'nested', 'sideways', 'upward'] as const) {
+  test(`${input} input while the list opens: it still ends at the newest message and follows`, async ({ page }) => {
+    await addInput(page, input);
+    await openStory(page, LONG, VIEW);
+    expect(await settled(page)).toBeLessThan(2);
+    await page.getByRole('button', { name: 'Receive a message' }).click();
+    await expect(page.getByText('message l-200', { exact: true })).toBeInViewport();
+    await expect.poll(() => belowEnd(page)).toBeLessThan(2);
+  });
+}
+
+test('a slow scroll up in small steps while the list opens keeps the reader’s place', async ({ page }) => {
+  await addInput(page, 'slow');
+  await openStory(page, LONG, VIEW);
+  expect(await settled(page)).toBeGreaterThan(STILL_AWAY);
+});
+
+// On iOS virtua holds its position corrections back while the reader scrolls (writing the position stops the scroll),
+// unless a scroll of its own is under way. Starting one for a reader of an idle list would switch that off.
+test('a flick on an iPhone in an idle list moves nothing under the finger', async ({ playwright, browserName, baseURL }) => {
+  test.skip(browserName !== 'chromium', 'starts its own WebKit: once is enough');
+  const browser = await playwright.webkit.launch();
+  try {
+    const page = await browser.newPage({ ...devices['iPhone 14'], baseURL });
+    await openStory(page, LONG, VIEW);
+    await expect.poll(() => belowEnd(page)).toBeLessThan(2);
+    const idleSince = await page.evaluate(() => performance.now());
+    await page.waitForFunction((since) => performance.now() - since > 1000, idleSince);
+    const moves = await page.evaluate(async () => {
+      const list = document.querySelector<HTMLElement>('[role="list"][aria-label="Messages"]')!;
+      const count = { scrollBy: 0, overflow: 0 };
+      const scrollBy = list.scrollBy.bind(list);
+      list.scrollBy = ((options: ScrollToOptions) => {
+        count.scrollBy += 1;
+        scrollBy(options);
+      }) as typeof list.scrollBy;
+      const styles = new MutationObserver(() => {
+        if (list.style.overflowY === 'hidden') count.overflow += 1;
+      });
+      styles.observe(list, { attributes: true, attributeFilter: ['style'] });
+      const touch = (type: string, y: number) => {
+        const event = new Event(type, { bubbles: true });
+        Object.defineProperty(event, 'touches', { value: type === 'touchend' ? [] : [{ clientX: 100, clientY: y }] });
+        list.dispatchEvent(event);
+      };
+      const frame = () => new Promise(requestAnimationFrame);
+      touch('touchstart', 100);
+      for (let i = 1; i <= 40; i++) {
+        // The finger for the first steps, then the momentum of the flick.
+        if (i <= 8) touch('touchmove', 100 + i * 40);
+        if (i === 9) touch('touchend', 420);
+        list.scrollTop -= 60;
+        await frame();
+        await frame();
+      }
+      styles.disconnect();
+      return count;
+    });
+    expect(moves).toEqual({ scrollBy: 0, overflow: 0 });
+  } finally {
+    await browser.close();
+  }
 });

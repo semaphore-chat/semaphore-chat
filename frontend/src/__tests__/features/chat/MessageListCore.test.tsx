@@ -168,6 +168,21 @@ describe('MessageListCore', () => {
   describe('the reader scrolls while the list is going to a row', () => {
     /** Runs animation frames one at a time. */
     let frames: Map<number, FrameRequestCallback>;
+    /** `performance.now()`, which only moves when a test says so. */
+    let clock: number;
+    /** The reader's input stops for longer than the list waits. */
+    const quiet = () =>
+      act(() => {
+        clock += 200;
+        vi.advanceTimersByTime(200);
+      });
+    const finger = (type: 'touchStart' | 'touchMove' | 'touchEnd', clientX: number, clientY: number) =>
+      fireEvent[type](screen.getByTestId('row-b'), { touches: type === 'touchEnd' ? [] : [{ clientX, clientY }] });
+    const drag = (x: number, y: number) => {
+      finger('touchStart', 100, 100);
+      finger('touchMove', 100 + x, 100 + y);
+      finger('touchEnd', 100 + x, 100 + y);
+    };
     const frame = () =>
       act(() => {
         const due = [...frames.values()];
@@ -176,6 +191,9 @@ describe('MessageListCore', () => {
       });
     beforeEach(() => {
       frames = new Map();
+      clock = 1000;
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      vi.spyOn(performance, 'now').mockImplementation(() => clock);
       let id = 0;
       vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
         frames.set(++id, callback);
@@ -185,6 +203,8 @@ describe('MessageListCore', () => {
     });
     afterEach(() => {
       vi.unstubAllGlobals();
+      vi.useRealTimers();
+      vi.mocked(performance.now).mockRestore();
     });
 
     const messages = ['a', 'b', 'c'].map((id) => createMessage({ id }));
@@ -192,7 +212,7 @@ describe('MessageListCore', () => {
 
     it.each([
       ['a wheel turn up', () => fireEvent.wheel(list(), { deltaY: -100 })],
-      ['a touch drag', () => fireEvent.touchMove(screen.getByTestId('row-b'))],
+      ['a touch drag', () => drag(0, 60)],
       ['Page Up', () => fireEvent.keyDown(screen.getByTestId('row-c'), { key: 'PageUp' })],
       ['a press on the scrollbar', () => fireEvent.pointerDown(list())],
     ])('%s ends the scroll to the newest message under way, and the second step does not run', (_name, input) => {
@@ -229,6 +249,86 @@ describe('MessageListCore', () => {
       frame();
       expect(fakeHandle.scrollTo).not.toHaveBeenCalled();
       expect(fakeHandle.scrollToIndex).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      ['Space', () => fireEvent.keyDown(screen.getByTestId('row-c'), { key: ' ' })],
+      ['Shift+Space', () => fireEvent.keyDown(screen.getByTestId('row-c'), { key: ' ', shiftKey: true })],
+    ])('%s scrolls like the page keys', (name, input) => {
+      // The app's rows are not buttons (this file's `renderRow` is).
+      const plainRow = (message: Message) => <div data-testid={`row-${message.id}`}>{message.id}</div>;
+      render(<MessageListCore {...baseProps} orderedMessages={messages} renderRow={plainRow} />);
+      frame();
+      input();
+      // Space goes down, where there is nowhere to go at the newest message.
+      expect(fakeHandle.scrollTo).toHaveBeenCalledTimes(name === 'Space' ? 0 : 1);
+    });
+
+    it('Space on a button or in a field does not scroll', () => {
+      render(
+        <MessageListCore
+          {...baseProps}
+          orderedMessages={messages}
+          renderRow={(message) => (
+            <div>
+              <button type="button">act {message.id}</button>
+              <input aria-label={`edit ${message.id}`} />
+            </div>
+          )}
+        />,
+      );
+      frame();
+      fireEvent.keyDown(screen.getByText('act a'), { key: ' ', shiftKey: true });
+      fireEvent.keyDown(screen.getByLabelText('edit a'), { key: ' ', shiftKey: true });
+      expect(fakeHandle.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a wheel turn', () => fireEvent.wheel(list(), { deltaY: -100 })],
+      ['a touch drag', () => drag(0, 60)],
+      ['Page Up', () => fireEvent.keyDown(screen.getByTestId('row-c'), { key: 'PageUp' })],
+    ])('with no scroll of ours under way, %s calls nothing', (_name, input) => {
+      render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      frame();
+      clock += 1000;
+      input();
+      expect(fakeHandle.scrollTo).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a wheel turn of 1px', () => fireEvent.wheel(list(), { deltaY: -1 })],
+      ['a finger that barely moves', () => drag(0, 4)],
+    ])('after %s the list finishes going to the newest message', (_name, input) => {
+      render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      input();
+      frame();
+      fakeHandle.scrollToIndex.mockClear();
+      quiet();
+      expect(fakeHandle.scrollToIndex).toHaveBeenCalledWith(2, { align: 'end' });
+    });
+
+    it('small wheel steps that add up leave the reader where they are', () => {
+      render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      for (let i = 0; i < 30; i++) fireEvent.wheel(list(), { deltaY: -2 });
+      fakeHandle.scrollToIndex.mockClear();
+      quiet();
+      expect(fakeHandle.scrollToIndex).not.toHaveBeenCalled();
+    });
+
+    it('a sideways touch drag, and a wheel turn that a scroller in a row takes, are not the list\'s', () => {
+      render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      drag(-80, 5);
+      const row = screen.getByTestId('row-b');
+      row.style.overflowY = 'auto';
+      Object.defineProperty(row, 'scrollHeight', { value: 500 });
+      Object.defineProperty(row, 'clientHeight', { value: 100 });
+      row.scrollTop = 200;
+      fireEvent.wheel(row, { deltaY: -100 });
+      expect(fakeHandle.scrollTo).not.toHaveBeenCalled();
     });
 
     it('a jump to a message does not go back to it once the reader scrolls', () => {
