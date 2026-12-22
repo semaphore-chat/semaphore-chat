@@ -27,6 +27,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatText
+import app.semaphorechat.android.screens.LandingAt
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.Conversation
@@ -88,6 +89,11 @@ class UnreadFlowJvmTest {
         }
         return last
     }
+
+    /** What the screen says once it has placed the list with the newest row in view. */
+    private fun ConversationStore.seenNewest() = atNewest(state.value.landing, true)
+
+    private fun ConversationStore.texts() = state.value.messages.map { m -> m.pieces.joinToString("") { it.text } }
 
     /** How many unread core counts in the channel. */
     private fun unread(core: SemaphoreCoreInterface): UInt =
@@ -175,7 +181,7 @@ class UnreadFlowJvmTest {
             // "Mark as read": the divider goes at once, and the server hears that one mark only.
             val marksBefore = readMarks()
             chat.setShown(true)
-            chat.markSeen()
+            chat.seenNewest()
             chat.markAllRead()
             until("the divider gone") { chat.state.value.unread == null }
             until("the read mark") { readMarks() > marksBefore }
@@ -201,7 +207,7 @@ class UnreadFlowJvmTest {
             // Reading to the newest marks it read, and the divider stays while the channel is open.
             val marksBefore = readMarks()
             chat.setShown(true)
-            chat.markSeen()
+            chat.seenNewest()
             until("the read mark") { readMarks() > marksBefore }
             assertNotNull("the divider stays while the channel is open", chat.state.value.unread)
 
@@ -228,7 +234,7 @@ class UnreadFlowJvmTest {
             val channel = Conversation.Channel(channelId!!)
             val chat = store.conversation(channel)
             chat.open()
-            chat.await("the first visit's divider") { it.landing != 0 && it.unread?.afterKey != null }
+            chat.await("the first visit's divider") { it.landing != 0L && it.unread?.afterKey != null }
             chat.markAllRead()
             chat.await("read") { it.unread == null }
             awaitReceipt(core)
@@ -239,10 +245,10 @@ class UnreadFlowJvmTest {
             until("the 30 counted") { unread(core) == 30u }
             val states = record(chat, CoroutineScope(Dispatchers.Default + SupervisorJob()))
             chat.open()
-            val second = chat.await("the second visit's landing") { it.landing != 0 && it.unread?.afterKey != null }
+            val second = chat.await("the second visit's landing") { it.landing != 0L && it.unread?.afterKey != null }
             val after = second.messages.indexOfFirst { it.key == second.unread!!.afterKey }
             assertEquals("second visit 0", second.messages[after + 1].pieces.joinToString("") { it.text })
-            assertTrue("no divider shown before the open landed", states.toList().none { it.landing == 0 && it.unread != null })
+            assertTrue("no divider shown before the open landed", states.toList().none { it.landing == 0L && it.unread != null })
 
             // Read down to the newest, away and back with nothing new: no divider, the newest rows.
             chat.markAllRead()
@@ -252,10 +258,64 @@ class UnreadFlowJvmTest {
             chat.leave()
             awaitReceipt(core)
             chat.open()
-            val third = chat.await("the third visit's landing") { it.landing != 0 && it.landing != second.landing }
+            val third = chat.await("the third visit's landing") { it.landing != 0L && it.landing != second.landing }
             assertNull(third.unread)
             assertTrue(third.atLiveEdge)
             assertEquals("second visit 29", third.messages.last().pieces.joinToString("") { it.text })
+            chat.leave()
+        }
+    }
+
+    @Test
+    fun coveredAndBackKeepsThePlaceLeftAndBackLandsAtTheDividerAndNothingIsReadAboveTheNewest() {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null && authorId != null)
+        repeat(60) { postAs("history $it") }
+        signedIn { core, store ->
+            val channel = Conversation.Channel(channelId!!)
+            val chat = store.conversation(channel)
+            chat.open()
+            chat.setShown(true)
+            chat.await("the newest page") { it.landing != 0L && it.messages.isNotEmpty() }
+            // Read to here, so a later visit has a message to draw the divider after.
+            val unmarked = readMarks()
+            chat.seenNewest()
+            until("the first read mark") { readMarks() > unmarked }
+            // Older rows, and the reader up among them.
+            val page = chat.state.value.messages.size
+            chat.loadOlder()
+            chat.await("older rows") { it.messages.size > page && !it.loadingOlder }
+            chat.atNewest(chat.state.value.landing, false)
+            val before = chat.texts()
+            val first = chat.state.value.landing
+
+            // A thread, search or settings over it, and Back: the same rows, nothing moves.
+            chat.cover()
+            chat.setShown(true)
+            chat.open()
+            val back = chat.await("the return") { it.landing != first }
+            assertEquals(LandingAt.Kept, back.landingAt)
+            assertEquals(before, chat.texts())
+
+            // Messages arrive while the reader is up there: nothing marks them read.
+            chat.atNewest(back.landing, false)
+            val marks = readMarks()
+            postAs("arrived above", broadcast = true)
+            chat.await("the message") { chat.texts().last() == "arrived above" }
+            assertEquals("nothing marked before the bottom", marks, readMarks())
+
+            // Another channel and back: a new visit, at the divider.
+            chat.leave()
+            assertTrue(chat.state.value.messages.isEmpty())
+            until("counted as unread") { unread(core) > 0u }
+            chat.open()
+            chat.setShown(true)
+            val again = chat.await("the new visit") { it.landing != 0L && it.unread?.afterKey != null }
+            assertEquals(LandingAt.Unread, again.landingAt)
+            val after = again.messages.indexOfFirst { it.key == again.unread!!.afterKey }
+            assertEquals("arrived above", again.messages[after + 1].pieces.joinToString("") { it.text })
+            assertEquals("nothing marked before the screen's word", marks, readMarks())
+            chat.seenNewest()
+            until("read at the bottom") { readMarks() > marks }
             chat.leave()
         }
     }
@@ -276,7 +336,7 @@ class UnreadFlowJvmTest {
         }) { core, store ->
             val chat = store.conversation(Conversation.Channel(channelId!!))
             chat.open()
-            chat.await("the divider") { it.landing != 0 && it.unread != null }
+            chat.await("the divider") { it.landing != 0L && it.unread != null }
             chat.markAllRead()
             until("the problem said") { chat.state.value.actionProblem == ChatText.COULDNT_MARK_READ }
             assertNotNull("the divider stays", chat.state.value.unread)

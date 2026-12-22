@@ -10,15 +10,9 @@ import { CreateChannelDto } from './dto/create-channel.dto';
 import { UpdateChannelDto } from './dto/update-channel.dto';
 import { DatabaseService } from '@/database/database.service';
 import { UserEntity } from '@/user/dto/user-response.dto';
-import {
-  ChannelPreset,
-  ChannelType,
-  InstanceRole,
-  Prisma,
-  RbacActions,
-} from '@prisma/client';
+import { ChannelType, InstanceRole, Prisma } from '@prisma/client';
 import { WebsocketService } from '@/websocket/websocket.service';
-import { Channel as SharedChannel, ServerEvents } from '@semaphore-chat/shared';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import {
   BULK_DELETE_TRANSACTION,
@@ -31,38 +25,21 @@ import { RoomName } from '@/common/utils/room-name.util';
 import { lockChannel, lockMembershipShared } from './channel-lock.util';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
+import {
+  announceChannelChange,
+  assertHoldsManagePermissions,
+  assertMayStillChangePrivacy,
+  assertPrivacyChangeRespectsRanks,
+  keepActorListed,
+  prepareHiding,
+  toSharedChannel,
+} from './channel-privacy.util';
 
 export const GENERAL_CHANNEL_NAME = 'general';
 
 @Injectable()
 export class ChannelsService {
   private readonly logger = new Logger(ChannelsService.name);
-
-  /** A channel row as it goes out on the socket. */
-  private toSharedChannel(channel: {
-    id: string;
-    name: string;
-    communityId: string;
-    type: ChannelType;
-    isPrivate: boolean;
-    createdAt: Date;
-    position: number;
-    slowmodeSeconds: number;
-    preset: ChannelPreset;
-  }): SharedChannel {
-    return {
-      id: channel.id,
-      name: channel.name,
-      communityId: channel.communityId,
-      type: channel.type,
-      // channel-visibility: copies the field to the wire, decides nothing
-      isPrivate: channel.isPrivate,
-      createdAt: channel.createdAt.toISOString(),
-      position: channel.position,
-      slowmodeSeconds: channel.slowmodeSeconds,
-      preset: channel.preset,
-    };
-  }
 
   constructor(
     private readonly databaseService: DatabaseService,
@@ -71,6 +48,14 @@ export class ChannelsService {
     private readonly channelAccessService: ChannelAccessService,
     private readonly permissionsService: PermissionsService,
   ) {}
+
+  /** What the shared privacy rules (channel-privacy.util) work with. */
+  private get privacyServices() {
+    return {
+      permissionsService: this.permissionsService,
+      channelAccessService: this.channelAccessService,
+    };
+  }
 
   async create(createChannelDto: CreateChannelDto, user: UserEntity) {
     try {
@@ -131,7 +116,7 @@ export class ChannelsService {
         ServerEvents.CHANNEL_CREATED,
         {
           communityId: result.communityId,
-          channel: this.toSharedChannel(result),
+          channel: toSharedChannel(result),
         },
       );
 
@@ -147,106 +132,6 @@ export class ChannelsService {
       }
       this.logger.error('Error creating channel', error);
       throw error;
-    }
-  }
-
-  private assertPrivacyChangeRespectsRanks(
-    toPrivate: boolean,
-    channelId: string,
-    communityId: string,
-    actorId: string,
-    tx?: Prisma.TransactionClient,
-  ): Promise<void> {
-    return toPrivate
-      ? this.assertPrivatizingKeepsHigherRanks(
-          channelId,
-          communityId,
-          actorId,
-          tx,
-        )
-      : this.assertPublishingRespectsHigherRanks(
-          channelId,
-          communityId,
-          actorId,
-          tx,
-        );
-  }
-
-  private async assertPrivatizingKeepsHigherRanks(
-    channelId: string,
-    communityId: string,
-    actorId: string,
-    tx?: Prisma.TransactionClient,
-  ): Promise<void> {
-    const { best, isTop } = await this.permissionsService.getRank(
-      actorId,
-      communityId,
-      tx,
-    );
-    if (isTop) return;
-    const higher = await this.permissionsService.usersRankedAtOrAbove(
-      communityId,
-      best,
-      actorId,
-      tx,
-    );
-    const userIds = [...higher.keys()];
-    // Who sees it now and would not once private (the member list and roles
-    // allowed View keep it)
-    const before = await this.channelAccessService.viewersAmong(
-      channelId,
-      userIds,
-      {},
-      tx,
-    );
-    const after = await this.channelAccessService.viewersAmong(
-      channelId,
-      userIds,
-      { private: true },
-      tx,
-    );
-    if ([...before].some((u) => !after.has(u))) {
-      throw new ForbiddenException(
-        'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
-      );
-    }
-  }
-
-  /**
-   * Private -> public opens the channel's history to the whole community: it
-   * must not happen over anyone on the member list ranked at or above the
-   * actor (peers included). Holders of the top role are exempt.
-   */
-  private async assertPublishingRespectsHigherRanks(
-    channelId: string,
-    communityId: string,
-    actorId: string,
-    tx?: Prisma.TransactionClient,
-  ): Promise<void> {
-    const { best, isTop } = await this.permissionsService.getRank(
-      actorId,
-      communityId,
-      tx,
-    );
-    if (isTop) return;
-    const higher = await this.permissionsService.usersRankedAtOrAbove(
-      communityId,
-      best,
-      actorId,
-      tx,
-    );
-    const userIds = [...higher.keys()];
-    // On the member list, or seeing it through a role. An instance owner sees
-    // every channel anyway, so only their listing counts.
-    const [onList, viewers, owners] = await Promise.all([
-      this.channelAccessService.channelMemberIds(channelId, userIds, tx),
-      this.channelAccessService.viewersAmong(channelId, userIds, {}, tx),
-      this.permissionsService.instanceOwnerIds(userIds, tx),
-    ]);
-    if (onList.length > 0 || [...viewers].some((u) => !owners.has(u))) {
-      throw new ForbiddenException(
-        'Making this channel public would expose it over members ranked at or above you; ask an admin',
-      );
     }
   }
 
@@ -312,26 +197,22 @@ export class ChannelsService {
         updateChannelDto.isPrivate !== before.isPrivate && // channel-visibility: same check
         actor.role !== InstanceRole.OWNER
       ) {
-        const held = await this.permissionsService.getCommunityActions(
+        await assertHoldsManagePermissions(
+          this.privacyServices,
           actor.id,
           before.communityId,
         );
-        if (!held.includes(RbacActions.MANAGE_CHANNEL_PERMISSIONS)) {
-          throw new ForbiddenException(
-            'Changing channel privacy requires the manage channel permissions permission',
-          );
-        }
         // Public -> private is an @everyone view deny: it must not lock out
         // anyone ranked at or above the actor (peers included) unless they
         // are on the channel's member list already. Holders of the top
         // role are exempt. Checked here to refuse early, and again in
         // the transaction.
-        await this.assertPrivacyChangeRespectsRanks(
-          updateChannelDto.isPrivate, // channel-visibility: direction
-          id,
-          before.communityId,
-          actor.id,
-        );
+        await assertPrivacyChangeRespectsRanks(this.privacyServices, {
+          toPrivate: updateChannelDto.isPrivate, // channel-visibility: direction
+          channelId: id,
+          communityId: before.communityId,
+          actorId: actor.id,
+        });
       }
 
       const { channel: updated, visibilityChanged } =
@@ -362,21 +243,20 @@ export class ChannelsService {
             actor.role !== InstanceRole.OWNER
           ) {
             await lockMembershipShared(tx, actor.id, before.communityId);
-            if (
-              !(await this.channelAccessService.stillAllows(tx, actor.id, id, [
-                RbacActions.UPDATE_CHANNEL,
-                RbacActions.MANAGE_CHANNEL_PERMISSIONS,
-              ]))
-            ) {
-              throw new ForbiddenException(
-                "You can't change the privacy of this channel",
-              );
-            }
-            await this.assertPrivacyChangeRespectsRanks(
-              !!updateChannelDto.isPrivate, // channel-visibility: direction
-              id,
-              before.communityId,
+            await assertMayStillChangePrivacy(
+              this.privacyServices,
+              tx,
               actor.id,
+              id,
+            );
+            await assertPrivacyChangeRespectsRanks(
+              this.privacyServices,
+              {
+                toPrivate: !!updateChannelDto.isPrivate, // channel-visibility: direction
+                channelId: id,
+                communityId: before.communityId,
+                actorId: actor.id,
+              },
               tx,
             );
           }
@@ -384,20 +264,10 @@ export class ChannelsService {
           const hiding =
             // channel-visibility: public -> private
             !!locked && !locked.isPrivate && !!updateChannelDto.isPrivate;
-          // Judged while still public: whoever can't see it now must not be on
-          // the list that decides who sees it from here on
-          let actorSees = false;
-          if (hiding) {
-            await this.channelAccessService.dropHiddenListRows(tx, id);
-            actorSees = (
-              await this.channelAccessService.viewersAmong(
-                id,
-                [actor.id],
-                {},
-                tx,
-              )
-            ).has(actor.id);
-          }
+          // Judged while still public
+          const actorSees =
+            hiding &&
+            (await prepareHiding(this.privacyServices, tx, id, actor.id));
 
           const channel = await tx.channel.update({
             where: { id },
@@ -405,16 +275,7 @@ export class ChannelsService {
           });
           // channel-visibility: keeps the actor on the member list after hiding it
           if (actorSees) {
-            if (await lockMembershipShared(tx, actor.id, channel.communityId)) {
-              // channel-visibility: writes the actor's own membership row
-              await tx.channelMembership.upsert({
-                where: {
-                  userId_channelId: { userId: actor.id, channelId: id },
-                },
-                create: { userId: actor.id, channelId: id, addedBy: actor.id },
-                update: {},
-              });
-            }
+            await keepActorListed(tx, id, channel.communityId, actor.id);
           }
           return {
             channel,
@@ -424,28 +285,20 @@ export class ChannelsService {
           };
         });
 
-      if (visibilityChanged) {
-        // Resync who is in the channel's socket room (awaited, so users who
-        // lost access are out before the update below is sent), then tell
-        // the community to refetch: the id is all non-viewers get.
-        await this.eventEmitter.emitAsync(
-          RoomEvents.CHANNEL_VISIBILITY_CHANGED,
-          { channelId: id, communityId: updated.communityId },
-        );
-        this.websocketService.sendToRoom(
-          RoomName.community(updated.communityId),
-          ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
-          { communityId: updated.communityId, channelId: id },
-        );
-      }
-
-      // Notify whoever can see the channel about the update
-      this.websocketService.sendToRoom(
-        await this.channelAccessService.audienceRoomFor(id),
-        ServerEvents.CHANNEL_UPDATED,
+      // The community is told to refetch after a privacy change: the id is
+      // all non-viewers get. Whoever can see the channel gets the update.
+      await announceChannelChange(
         {
+          channelAccessService: this.channelAccessService,
+          websocketService: this.websocketService,
+          eventEmitter: this.eventEmitter,
+        },
+        {
+          channelId: id,
           communityId: updated.communityId,
-          channel: this.toSharedChannel(updated),
+          resync: visibilityChanged,
+          permissionsTo: visibilityChanged ? 'community' : null,
+          updated,
         },
       );
 
@@ -746,7 +599,7 @@ export class ChannelsService {
         communityId,
         channels: channels
           .filter((c) => publicIds.has(c.id))
-          .map((c) => this.toSharedChannel(c)),
+          .map((c) => toSharedChannel(c)),
       },
     );
   }

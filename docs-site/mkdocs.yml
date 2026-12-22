@@ -39,6 +39,7 @@ theme:
 nav:
   - Home: index.md
   - Tour: tour.md
+  - Channel permissions: channel-permissions.md
   - Keyboard Shortcuts: keyboard-shortcuts.md
   - Installation:
       - Docker Compose: installation/docker-compose.md

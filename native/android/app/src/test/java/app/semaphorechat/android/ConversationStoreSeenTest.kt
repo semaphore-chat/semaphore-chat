@@ -127,9 +127,9 @@ class ConversationStoreSeenTest {
         store.apply(listOf(ListOp.Reset(listOf(row(1, mine = true)))))
         assertEquals(emptyList<String>(), fake.seenCalls)
         assertNull(store.state.value.seen)
-        // Back at the newest: read.
+        // Back at the newest, with the rows that reach it: read.
         fake.liveEdge = true
-        store.refresh(ConnectionState.CONNECTED)
+        store.apply(listOf(ListOp.Reset(listOf(row(1, mine = true)))))
         assertEquals(listOf("id1"), fake.seenCalls)
     }
 

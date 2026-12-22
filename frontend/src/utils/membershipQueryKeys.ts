@@ -1,4 +1,7 @@
-import { membershipControllerFindAllForCommunityQueryKey } from '../api-client/@tanstack/react-query.gen';
+import {
+  membershipControllerFindAllForCommunityQueryKey,
+  membershipControllerFindViewersForChannelQueryKey,
+} from '../api-client/@tanstack/react-query.gen';
 
 /** Members per page for the infinite community member list (MemberListContainer). */
 export const MEMBER_LIST_PAGE_SIZE = 100;
@@ -45,6 +48,22 @@ export function communityMembersQueryKey(communityId: string) {
 export function allCommunityMembersQueryKey(communityId: string) {
   return membershipControllerFindAllForCommunityQueryKey({
     path: { communityId },
+    query: { limit: FULL_MEMBER_LIST_PAGE_SIZE, continuationToken: '' },
+  });
+}
+
+/** A restricted channel's viewers, page by page (the member list). */
+export function channelViewersQueryKey(channelId: string) {
+  return membershipControllerFindViewersForChannelQueryKey({
+    path: { channelId },
+    query: { limit: MEMBER_LIST_PAGE_SIZE, continuationToken: '' },
+  });
+}
+
+/** Every viewer at once (mention suggestions). */
+export function allChannelViewersQueryKey(channelId: string) {
+  return membershipControllerFindViewersForChannelQueryKey({
+    path: { channelId },
     query: { limit: FULL_MEMBER_LIST_PAGE_SIZE, continuationToken: '' },
   });
 }

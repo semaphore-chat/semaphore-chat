@@ -24,10 +24,11 @@ import {
   presenceControllerGetCommunityPresenceOptions,
   voicePresenceControllerGetChannelPresenceOptions,
 } from '../api-client/@tanstack/react-query.gen';
-import { membershipControllerFindAllForCommunity } from '../api-client/sdk.gen';
-import type { MembershipResponseDto, RoleDto } from '../api-client/types.gen';
-import { communityMembersQueryKey, MEMBER_LIST_PAGE_SIZE } from '../utils/membershipQueryKeys';
+import { membershipControllerFindAllForCommunity, membershipControllerFindViewersForChannel } from '../api-client/sdk.gen';
+import type { MembershipResponseDto, PaginatedMembershipsResponseDto, RoleDto } from '../api-client/types.gen';
+import { channelViewersQueryKey, communityMembersQueryKey, MEMBER_LIST_PAGE_SIZE } from '../utils/membershipQueryKeys';
 import { getHttpStatus } from '../utils/httpError';
+import { useChannelPermissions } from '../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { useCommunityChannels, type QueryStatus } from './channels';
 import { presenceOf, type UserPresence } from './presence';
@@ -195,26 +196,72 @@ export interface CommunityMemberPages {
   query: UseQueryResult<unknown>;
 }
 
+/**
+ * Where a channel's member list comes from. `community`: everyone sees it. `viewers`: the server says it is
+ * restricted (private, or a role is denied View), so ask who sees it. `rows`: an older server, which doesn't say:
+ * a private channel's member list, as before. `pending`: not known yet, so list nobody (the community's roster must
+ * not show, not even for a moment, as the members of a restricted channel).
+ */
+export type MemberSource = 'pending' | 'community' | 'viewers' | 'rows';
+
+export function memberSource(
+  channel: { isPrivate: boolean } | null,
+  restricted: boolean | undefined,
+  capabilitiesLoading: boolean,
+): MemberSource {
+  if (channel === null) return 'pending';
+  if (restricted === true) return 'viewers';
+  // A cached "not restricted" from before the channel was made private still asks the server
+  if (restricted === false) return channel.isPrivate ? 'viewers' : 'community';
+  if (capabilitiesLoading) return 'pending';
+  return channel.isPrivate ? 'rows' : 'community';
+}
+
 /** The paginated membership list ("Show more" loads the next 100). */
 export function useCommunityMemberPages(communityId: string | undefined, enabled = true): CommunityMemberPages {
-  const query = useInfiniteQuery({
-    queryKey: communityMembersQueryKey(communityId || ''),
-    queryFn: async ({ pageParam, signal }) => {
-      const { data } = await membershipControllerFindAllForCommunity({
+  return useMemberPages(
+    communityMembersQueryKey(communityId || ''),
+    (continuationToken, signal) =>
+      membershipControllerFindAllForCommunity({
         path: { communityId: communityId! },
-        query: { limit: MEMBER_LIST_PAGE_SIZE, continuationToken: pageParam },
+        query: { limit: MEMBER_LIST_PAGE_SIZE, continuationToken },
         throwOnError: true,
         signal,
-      });
-      return data;
-    },
+      }),
+    enabled && !!communityId,
+  );
+}
+
+/** The people who see a restricted channel, paged the same way. */
+export function useChannelViewerPages(channelId: string | null, enabled = true): CommunityMemberPages {
+  return useMemberPages(
+    channelViewersQueryKey(channelId ?? ''),
+    (continuationToken, signal) =>
+      membershipControllerFindViewersForChannel({
+        path: { channelId: channelId! },
+        query: { limit: MEMBER_LIST_PAGE_SIZE, continuationToken },
+        throwOnError: true,
+        signal,
+      }),
+    enabled && !!channelId,
+  );
+}
+
+function useMemberPages(
+  queryKey: readonly unknown[],
+  fetchPage: (continuationToken: string, signal: AbortSignal) => Promise<{ data: PaginatedMembershipsResponseDto }>,
+  enabled: boolean,
+): CommunityMemberPages {
+  const query = useInfiniteQuery({
+    queryKey,
+    queryFn: async ({ pageParam, signal }) => (await fetchPage(pageParam, signal)).data,
     initialPageParam: '',
     getNextPageParam: (lastPage) => lastPage.continuationToken || undefined,
     // No `maxPages` on purpose: it's a sliding-window CACHE bound in TanStack
     // v5 (fetching page N+1 evicts page 1), which would silently drop
     // already-rendered members past the window. Memory is bounded instead by
     // the 100/page size and user-driven "Show more" pacing.
-    enabled: enabled && !!communityId,
+    enabled,
   });
   const { data, isLoading, error, status, refetch, fetchNextPage, hasNextPage, isFetchingNextPage } = query;
 
@@ -391,13 +438,18 @@ export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberG
   };
 }
 
-/** The community's members for the members island (role groups, Online, Offline). */
-export function useCommunityMembers(communityId: string, enabled = true): CommunityMembers {
-  const pages = useCommunityMemberPages(communityId, enabled);
+/**
+ * The community's members for the members island (role groups, Online, Offline). With `viewersOf`, only those who
+ * see that channel.
+ */
+export function useCommunityMembers(communityId: string, enabled = true, viewersOf: string | null = null): CommunityMembers {
+  const everyone = useCommunityMemberPages(communityId, enabled && viewersOf === null);
+  const viewers = useChannelViewerPages(viewersOf, enabled);
+  const pages = viewersOf === null ? everyone : viewers;
   const hasLoadedMembers = (pages.memberships?.length ?? 0) > 0;
   const presence = useBulkPresence(hasLoadedMembers);
   // The community-wide count, without the pages having to reach the last one.
-  const communityPresence = useCommunityPresence(communityId, hasLoadedMembers);
+  const communityPresence = useCommunityPresence(communityId, hasLoadedMembers && viewersOf === null);
   const { voice } = useCommunityChannels(communityId);
   const { state: voiceState } = useVoiceConnection();
   // Your own room: no 120 s poll (LiveKit is the live source there, see
@@ -458,7 +510,7 @@ export function useCommunityMembers(communityId: string, enabled = true): Commun
     // The endpoint's count when it answers; otherwise the old page-based one
     // (a backend without the endpoint answers 404, an error leaves it null).
     aroundCount:
-      communityPresence.data?.onlineCount ?? (allLoaded ? grouped.loadedAroundCount : null),
+      (viewersOf === null ? communityPresence.data?.onlineCount : undefined) ?? (allLoaded ? grouped.loadedAroundCount : null),
     allLoaded,
     loadMore: pages.loadMore,
     loadingMore: pages.loadingMore,
@@ -478,15 +530,17 @@ const NO_ROOMS: ReadonlyMap<string, string> = new Map();
 const noop = () => undefined;
 
 /**
- * The members of a channel (design F4). A public channel lists the community's (`useCommunityMembers`); a private
- * one only the people in it (the channel membership list, as the old member list: no display roles, so there are no role groups), with presence from the same bulk presence query. While the channel is not known (`null`: still loading, or
- * not in the reader's list at all) nothing is fetched and nothing is listed: the community's roster is never shown,
- * not even for a moment, as the members of a channel that may be private.
+ * The members of a channel (design F4, #1349). Who is listed follows `memberSource`: the community's members for a
+ * channel everyone sees; the people who see it, with their roles, for a restricted one; and, from an older server, a
+ * private channel's member list (no display roles, so no role groups). While that is not known nothing is fetched and
+ * nothing is listed.
  */
 export function useChannelMembers(communityId: string, channel: MembersChannel | null): CommunityMembers {
-  const isPublic = channel !== null && !channel.isPrivate;
-  const isPrivate = channel?.isPrivate === true;
-  const community = useCommunityMembers(communityId, isPublic);
+  const { caps, isLoading } = useChannelPermissions(communityId, channel?.id);
+  const source = memberSource(channel, caps?.restricted, isLoading);
+  const paged = source === 'community' || source === 'viewers';
+  const isPrivate = source === 'rows';
+  const community = useCommunityMembers(communityId, paged, source === 'viewers' ? (channel?.id ?? null) : null);
   const query = useQuery({
     ...channelMembershipControllerFindAllForChannelOptions({ path: { channelId: channel?.id ?? '' } }),
     enabled: isPrivate,
@@ -513,7 +567,7 @@ export function useChannelMembers(communityId: string, channel: MembersChannel |
   );
   const { refetch: refetchMembers } = query;
   const refetch = useCallback(() => void refetchMembers(), [refetchMembers]);
-  if (isPublic) return community;
+  if (paged) return community;
   const status: QueryStatus =
     !isPrivate ? 'pending' : query.status === 'error' ? 'error' : query.status === 'pending' ? 'pending' : 'success';
   return {

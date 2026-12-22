@@ -103,6 +103,11 @@ and `Comment` values match the Electron entry. There is no `postinst`/`post` scr
 writes to the network or to a user's home during installation. The app writes `settings.json`
 and its single-instance lock under the user's data directory at run time, as before.
 
+The installed entry is what claims `semaphore://`. The app changes one thing about it at run time:
+if the user's `mimeapps.list` still names the Electron app's `semaphore-chat.desktop` as the
+default, a start (with "Open semaphore:// links" on) puts its own id there and keeps the rest of the
+file. Any other choice is left alone, as are per-desktop lists (`<desktop>-mimeapps.list`).
+
 ## Logs, voice events and crash reports
 
 Everything is written under the log folder inside the app's data directory

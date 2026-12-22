@@ -80,7 +80,7 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
   const keyboard = useKeyboardInset() > 0;
   const oneLine = keyboard && range === 'phone';
   const visible = visibleBanners(model, range, keyboard);
-  const { incomingCall, connection, signIn, update, webUpdate, install, nativeApp } = model;
+  const { incomingCall, connection, signIn, update, webUpdate, install, nativeApp, nativeMove } = model;
 
   // A notice that went is new again when it comes back.
   const presentSignature = presentBanners(model)
@@ -189,6 +189,21 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
                   announce={false}
                 >
                   {nativeApp.text}
+                </Alert>
+              )
+            );
+          case 'nativeMove':
+            return (
+              nativeMove && (
+                <Alert
+                  key={kind}
+                  oneLine={oneLine}
+                  severity="info"
+                  action={{ label: nativeMove.actionLabel, onClick: nativeMove.onAction }}
+                  secondaryAction={{ label: 'Later', onClick: nativeMove.onLater }}
+                  announce={false}
+                >
+                  {nativeMove.text}
                 </Alert>
               )
             );

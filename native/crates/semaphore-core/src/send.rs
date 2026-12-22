@@ -329,6 +329,7 @@ impl State {
                         client_id: row.client_id,
                         send: SendStatus::Settled,
                     };
+                    window.note_sent(&promoted);
                     window.replace_optimistic(&client_id, promoted);
                 }
             }

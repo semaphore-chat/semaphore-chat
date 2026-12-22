@@ -11,6 +11,7 @@ import {
 } from '../../contexts/BottomChromeContext';
 import { useNewDesignSwitch } from '../../contexts/ThemeContext';
 import { useWebUpdate } from '../../data/pwa';
+import { useAppUpdate } from '../../data/appUpdate';
 import { useNativeAppDownload, useNativeAppNudge } from '../../data/nativeAppNudge';
 
 const NativeAppCard = lazy(() => import('./NativeAppCard'));
@@ -21,19 +22,28 @@ const TOAST_LAYER = 1400;
 const MAX_WIDTH = 400;
 
 /**
- * The classic shell's offer of the native app (the new shell has it in its banner row). One snackbar at a time
- * (BottomChromeContext); it also waits while another banner is on screen (the "new design" strip, a web update), and
- * while the account has the new design on: this shell is about to be replaced.
+ * The classic shell's floating offer. One snackbar at a time (BottomChromeContext); it also waits while another banner
+ * is on screen (the "new design" strip, a web or desktop app update). With `givesWayToNewDesign` it also stays away
+ * while the account has the new design on, because this shell is about to be replaced: true in a browser only, as
+ * the desktop app keeps this shell (shell/chooseShell.ts).
+ *
+ * `covered` keeps the offer in place but unseen, under a dialog it opened, so focus can return to its button.
  */
-const NativeAppSnackbar: React.FC = () => {
-  const nudge = useNativeAppNudge();
+export const ClassicOffer: React.FC<{
+  wanted: boolean;
+  testId: string;
+  givesWayToNewDesign?: boolean;
+  covered?: boolean;
+  children: React.ReactNode;
+}> = ({ wanted: offered, testId, givesWayToNewDesign = false, covered = false, children }) => {
   const newDesignStrip = useHasChromeItem('new-design-strip');
   const design = useNewDesignSwitch();
   const webUpdate = useWebUpdate();
+  const appUpdate = useAppUpdate().state !== 'none';
   // The strip waits for the account's settings, so wait with it rather than show first and be covered.
   const settling = design !== null && !design.serverSettingsApplied;
-  const switching = design?.newDesign === true;
-  const wanted = nudge !== null && !newDesignStrip && !settling && !switching && webUpdate === null;
+  const switching = givesWayToNewDesign && design?.newDesign === true;
+  const wanted = offered && !newDesignStrip && !settling && !switching && webUpdate === null && !appUpdate;
   const isMyTurn = useToastQueue('native-app', TOAST_PRIORITY.INSTALL, wanted);
   const open = wanted && isMyTurn;
   const placement = useToastPlacement();
@@ -53,7 +63,7 @@ const NativeAppSnackbar: React.FC = () => {
   return (
     <div
       ref={measureRef}
-      data-testid="native-app-offer"
+      data-testid={testId}
       data-chrome-offset={offset.px}
       style={{
         position: 'fixed',
@@ -64,12 +74,22 @@ const NativeAppSnackbar: React.FC = () => {
         margin: desktop ? 0 : '0 auto',
         width: `calc(100% - ${snackbarGap * 2}px)`,
         maxWidth: placement.maxWidth ?? MAX_WIDTH,
+        // Not `visibility`: that would stop the button taking focus back as the dialog closes.
+        opacity: covered ? 0 : undefined,
+        pointerEvents: covered ? 'none' : undefined,
       }}
     >
-      <Suspense fallback={null}>
-        <NativeAppCard download={nudge.download} onDismiss={nudge.dismiss} />
-      </Suspense>
+      <Suspense fallback={null}>{children}</Suspense>
     </div>
+  );
+};
+
+const NativeAppSnackbar: React.FC = () => {
+  const nudge = useNativeAppNudge();
+  return (
+    <ClassicOffer wanted={nudge !== null} testId="native-app-offer" givesWayToNewDesign>
+      {nudge && <NativeAppCard download={nudge.download} onDismiss={nudge.dismiss} />}
+    </ClassicOffer>
   );
 };
 

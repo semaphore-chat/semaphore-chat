@@ -11,8 +11,8 @@ import { once } from 'node:events';
 import { createServer, type IncomingHttpHeaders } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { networkInterfaces } from 'node:os';
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join, normalize } from 'node:path';
+import { appendFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { basename, dirname, join, normalize } from 'node:path';
 import { _electron as electron, chromium } from 'playwright-core';
 import type { ElectronApplication, Page } from 'playwright-core';
 
@@ -76,12 +76,15 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const mainLog: string[] = [];
 const rendererErrors: string[] = [];
 
-async function launch(label: string): Promise<{ app: ElectronApplication; win: Page }> {
+async function launch(
+  label: string,
+  { exe = APP, args = [] as string[] } = {},
+): Promise<{ app: ElectronApplication; win: Page }> {
   const logFile = `${OUT}/main-${label}.log`;
   const consoleFile = `${OUT}/renderer-${label}.log`;
   const app = await electron.launch({
-    executablePath: APP,
-    args: LAUNCH_ARGS,
+    executablePath: exe,
+    args: [...LAUNCH_ARGS, ...args],
     env: { ...process.env } as Record<string, string>,
     timeout: 60_000,
   });
@@ -195,6 +198,12 @@ async function main() {
     assert(prefs.contextIsolation === true && prefs.sandbox === true && prefs.nodeIntegration === false,
       JSON.stringify(prefs));
     return JSON.stringify(prefs);
+  });
+
+  await check('native app notice: nothing for an unpacked build (no package kind)', async () => {
+    const status = await win.evaluate(() =>
+      (window as unknown as { electronAPI: { getNativeMove(): Promise<unknown> } }).electronAPI.getNativeMove());
+    assert(JSON.stringify(status) === '{"package":null,"moved":false}', JSON.stringify(status));
   });
 
   // ---------------------------------------------------------- wizard + login
@@ -625,6 +634,74 @@ async function main() {
     assert(bad.length === 0, bad.slice(0, 3).join(' | '));
   });
   results.rendererErrors = rendererErrors;
+
+  // ---------------------------------------------------------- native app notice
+  // A copy of the app marked as the .deb install, so main offers the native app. After the log checks:
+  // this copy has an active updater, which is kept off the network and so logs an error.
+  const debDir = '/tmp/app-deb';
+  cpSync(dirname(APP), debDir, { recursive: true, verbatimSymlinks: true });
+  writeFileSync(join(debDir, 'resources', 'package-type'), 'deb');
+  const debLaunch = {
+    exe: join(debDir, basename(APP)),
+    args: ['--host-resolver-rules=MAP github.com ~NOTFOUND, MAP api.github.com ~NOTFOUND'],
+  };
+  // The account has the new design on, as anyone who turned it on in a browser: the desktop app keeps its
+  // classic shell and must still show the notice.
+  await api('/appearance-settings', { method: 'PATCH', token: accessToken, body: JSON.stringify({ newDesign: true }) });
+  ({ app, win } = await launch('notice', debLaunch));
+  await check('native app notice: banner, dialog, and Download opens the .deb of our releases', async () => {
+    // The earlier voice call is rejoined at start, and the notice stays away during a call.
+    const leave = win.getByRole('button', { name: 'Disconnect' }).or(win.locator('[title="Disconnect"]')).first();
+    await leave.click({ timeout: 30_000 });
+    await win.getByText('Semaphore Chat has a new desktop app that replaces this one.').waitFor({ timeout: 45_000 })
+      .catch(async (error: unknown) => {
+        await shot(win, '17-native-notice-missing');
+        results.noticeMissing = await win.evaluate(() => `${location.hash}\n${document.body.innerText.slice(0, 1500)}`);
+        console.log(results.noticeMissing);
+        throw error;
+      });
+    const newDesign = await win.waitForFunction(
+      () => Object.values(localStorage).some((value) => /"newDesign":true/.test(value)),
+      undefined,
+      { timeout: 15_000 },
+    ).then(() => true, () => false);
+    assert(newDesign, 'the new design setting did not reach the app');
+    await shot(win, '17-native-notice');
+    await app.evaluate(({ shell }) => {
+      const g = globalThis as unknown as { __openedUrls: string[] };
+      g.__openedUrls = [];
+      shell.openExternal = (url: string) => {
+        g.__openedUrls.push(url);
+        return Promise.resolve();
+      };
+    });
+    await win.getByRole('button', { name: 'Get the new app' }).click();
+    await win.getByRole('dialog', { name: 'Get the new app' }).waitFor({ timeout: 15_000 });
+    const banner = win.getByTestId('native-move-offer');
+    assert((await banner.evaluate((el) => getComputedStyle(el).opacity)) === '0', 'banner shows over its dialog');
+    await shot(win, '18-native-dialog');
+    await win.getByRole('button', { name: 'Download' }).click();
+    await sleep(500);
+    const opened = await app.evaluate(() => (globalThis as unknown as { __openedUrls: string[] }).__openedUrls);
+    const expected = 'https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.deb';
+    assert(opened.length === 1 && opened[0] === expected, `opened ${JSON.stringify(opened)}`);
+    await win.getByRole('button', { name: 'Close' }).click();
+    await win.getByRole('dialog', { name: 'Get the new app' }).waitFor({ state: 'detached', timeout: 15_000 });
+    const focused = await win.evaluate(() => document.activeElement?.textContent ?? '');
+    assert(focused === 'Get the new app', `focus after close is on ${JSON.stringify(focused)}`);
+    await shot(win, '18-native-closed');
+  });
+  await app.close();
+
+  const nativeData = join(process.env.HOME ?? '/tmp/home', '.local', 'share', 'semaphore');
+  mkdirSync(nativeData, { recursive: true });
+  writeFileSync(join(nativeData, 'last-server'), `${SERVER_URL}\n`);
+  ({ app, win } = await launch('moved', debLaunch));
+  await check('native app notice: once the native app has signed in, this one can go', async () => {
+    await win.getByText("You're using the new app. You can remove this one.").waitFor({ timeout: 45_000 });
+    await shot(win, '19-native-moved');
+  });
+  await app.close();
 }
 
 main()

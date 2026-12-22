@@ -66,4 +66,18 @@ describe('useMentionableUserIds', () => {
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.ids).toEqual(new Set());
   });
+
+  it('a restricted channel suggests only the people who see it, even a public one', async () => {
+    server.use(
+      http.get(`${API}/channels/community/c-1/permissions/me`, () =>
+        HttpResponse.json({ communityId: 'c-1', channels: [{ channelId: 'ch-r', view: true, restricted: true }] }),
+      ),
+      http.get(`${API}/membership/channel/ch-r/viewers`, () => HttpResponse.json({ members: [{ userId: 'u3' }] })),
+    );
+    const { result } = renderHook(() => useMentionableUserIds({ id: 'ch-r', isPrivate: false, communityId: 'c-1' }), {
+      wrapper: wrapper(),
+    });
+    expect(result.current.ids).toEqual(new Set());
+    await waitFor(() => expect([...(result.current.ids ?? [])]).toEqual(['u3']));
+  });
 });

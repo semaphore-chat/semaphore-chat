@@ -230,14 +230,29 @@ data class ChatModel(
     /** The unread divider and bar; null with nothing unread, in a thread, or once marked read. */
     val unread: UnreadModel? = null,
     /**
-     * Which landing of the rows this is: a new number each time an open (or the bar's jump to the
-     * first unread) has landed, 0 while one is on its way. The list places itself once per landing,
-     * so a conversation opened again never places from the last visit's rows and divider.
+     * Core's number for the newest landing (`CoreEvent.Landed`), 0 before the first one of a visit.
+     * The list places itself once per landing, at [landingAt], and then says whether the newest row
+     * is in view ([ChatActions.onAtNewest]).
      */
-    val landing: Int = 1,
+    val landing: Long = 1,
+    /** Where the list goes for [landing]. */
+    val landingAt: LandingAt = LandingAt.Unread,
+    /** One more each time the conversation is left for good: the screen opens it again. */
+    val visit: Int = 0,
     /** "Seen by" under the reader's own newest message; DMs only. */
     val seen: SeenByModel? = null,
 )
+
+/** Where a landing puts the list (core's `Landing`). */
+enum class LandingAt {
+    /** Nothing moves. */
+    Kept,
+    Newest,
+    /** The unread divider at the top, or on screen when everything below it fits. */
+    Unread,
+    /** A message a jump asked for: [ChatModel.focusKey] scrolls to it. */
+    Message,
+}
 
 /**
  * The chat screen's header: a channel's (its icon, name and community), or with [dm] a

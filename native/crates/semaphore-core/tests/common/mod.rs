@@ -202,6 +202,11 @@ pub fn user_json(id: &str) -> Value {
     json!({ "id": id, "username": id, "role": "USER", "displayName": null })
 }
 
+/// The number an id such as `m-12` ends in.
+fn number(id: &str) -> Option<u32> {
+    id.rsplit_once('-')?.1.parse().ok()
+}
+
 /// Serves messages the way the backend does: newest first, the token a message id.
 #[derive(Default)]
 pub struct FakeBackend {
@@ -234,6 +239,7 @@ pub struct FakeBackend {
     pub page_error: Mutex<Option<BackendError>>,
     /// Likewise for the next around-page.
     pub around_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    pub around_requests: AtomicU64,
     pub unread: Mutex<Vec<Value>>,
     pub unread_requests: AtomicU64,
     /// What the unread-counts read fails with, while set.
@@ -387,7 +393,13 @@ impl FakeBackend {
             .cloned()
             .unwrap_or_default();
         let end = token
-            .and_then(|token| rows.iter().position(|row| row.id == token))
+            .and_then(|token| {
+                rows.iter().position(|row| row.id == token).or_else(|| {
+                    let gone = number(&token)?;
+                    rows.iter()
+                        .position(|row| number(&row.id).is_some_and(|n| n < gone))
+                })
+            })
             .unwrap_or(rows.len());
         let limit = limit.unwrap_or(25) as usize;
         let start = end.saturating_sub(limit);
@@ -418,6 +430,13 @@ impl FakeBackend {
                 rows.iter()
                     .position(|row| row.id == token)
                     .map(|index| index + 1)
+                    // The token's message was deleted: carry on from where it was.
+                    .or_else(|| {
+                        let gone = number(&token)?;
+                        rows.iter()
+                            .position(|row| number(&row.id).is_some_and(|n| n < gone))
+                            .or(Some(rows.len()))
+                    })
             })
             .unwrap_or(0);
         let limit = limit.unwrap_or(25) as usize;
@@ -729,6 +748,7 @@ impl MessagesBackend for FakeBackend {
         message_id: String,
         limit: Option<i64>,
     ) -> BackendResult<wire::AnchoredMessagesResponseDto> {
+        self.around_requests.fetch_add(1, Ordering::SeqCst);
         let page = self.around(&channel_id, &message_id, limit);
         let gate = self.around_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -1183,6 +1203,8 @@ pub struct FakeRealtime {
     pub acks: Mutex<VecDeque<Ack>>,
     pub sent: Mutex<Vec<(String, Value)>>,
     pub emitted: Mutex<Vec<(String, Value)>>,
+    /// Every `emit` fails while set.
+    pub emit_fails: Mutex<bool>,
     pub calls: Mutex<Vec<String>>,
 }
 
@@ -1243,6 +1265,9 @@ impl Realtime for FakeRealtime {
     }
     async fn emit(&self, event: String, payload: Value) -> Result<(), RealtimeError> {
         self.emitted.lock().unwrap().push((event, payload));
+        if *self.emit_fails.lock().unwrap() {
+            return Err(RealtimeError::Closed);
+        }
         Ok(())
     }
     async fn emit_with_ack(

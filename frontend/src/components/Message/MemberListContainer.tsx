@@ -10,8 +10,11 @@ import {
   computeDisplayRole,
   sameDisplayRole,
   useBulkPresence,
+  memberSource,
+  useChannelViewerPages,
   useCommunityMemberPages,
 } from "../../data/members";
+import { useChannelPermissions } from "../../hooks/useChannelPermissions";
 import { VoiceSessionType } from "../../contexts/VoiceContext";
 
 interface MemberListContainerProps {
@@ -49,7 +52,16 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
   // Only matters while we still don't know which list to load.
   const unresolvedChannelError = isChannelContext && isPrivate === undefined ? channelError : null;
 
-  // For private channels, fetch channel-specific members
+  // Who the list asks (#1349): a restricted channel's viewers, not the community
+  const { caps, isLoading: isCapsLoading } = useChannelPermissions(
+    isChannelContext ? communityId : undefined,
+    contextId,
+  );
+  const source = isChannelContext
+    ? memberSource(isPrivate === undefined ? null : { isPrivate }, caps?.restricted, isCapsLoading)
+    : undefined;
+
+  // An older server: a private channel's member list
   const {
     data: channelMembers,
     isLoading: isChannelMembersLoading,
@@ -57,11 +69,13 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
     refetch: refetchChannelMembers,
   } = useQuery({
     ...channelMembershipControllerFindAllForChannelOptions({ path: { channelId: contextId } }),
-    enabled: contextType === VoiceSessionType.Channel && !!isPrivate,
+    enabled: source === "rows",
   });
 
   // For public channels, fetch community members — paginated (cursor
   // envelope), loading more progressively via the "Show more" affordance.
+  const everyonePages = useCommunityMemberPages(communityId, source === "community");
+  const viewerPages = useChannelViewerPages(contextId, source === "viewers");
   const {
     memberships: communityMembers,
     isLoading: isCommunityLoading,
@@ -70,10 +84,7 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
     hasMore: hasNextPage,
     loadingMore: isFetchingNextPage,
     loadMore: handleLoadMoreMembers,
-  } = useCommunityMemberPages(
-    communityId,
-    contextType === VoiceSessionType.Channel && isPrivate === false,
-  );
+  } = source === "viewers" ? viewerPages : everyonePages;
 
   // For DM context, fetch DM group members
   const {
@@ -89,7 +100,7 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
   // Get base member data first
   const baseMembers = React.useMemo(() => {
     if (contextType === VoiceSessionType.Channel) {
-      if (isPrivate) {
+      if (source === "rows") {
         // Private channel: use channel-specific members (no roles available)
         return (channelMembers || [])
           .filter((membership) => membership.user)
@@ -102,7 +113,7 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
             displayRole: undefined as MemberData["displayRole"],
           }));
       }
-      // Public channel: use community members (includes roles)
+      // Community members or the channel's viewers (both include roles)
       return (communityMembers || [])
         .filter((membership) => membership.user)
         .map((membership) => ({
@@ -126,7 +137,7 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
           displayRole: undefined as MemberData["displayRole"],
         }));
     }
-  }, [contextType, isPrivate, channelMembers, communityMembers, dmGroup]);
+  }, [contextType, source, channelMembers, communityMembers, dmGroup]);
 
   // Presence for all members: every visible online user (bulk), so members
   // past the 200th are not shown offline (the per-ids endpoint reads 200).
@@ -174,15 +185,15 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
     memberIdentityCacheRef.current = nextCache;
 
     const combinedLoading = contextType === VoiceSessionType.Channel
-      ? (isPrivate === undefined
+      ? (source === "pending"
           ? !unresolvedChannelError
-          : isPrivate ? isChannelMembersLoading : isCommunityLoading) || isPresenceLoading
+          : source === "rows" ? isChannelMembersLoading : isCommunityLoading) || isPresenceLoading
       : isDmLoading || isPresenceLoading;
 
     const combinedError = contextType === VoiceSessionType.Channel
-      ? (isPrivate === undefined
+      ? (source === "pending"
           ? unresolvedChannelError
-          : isPrivate ? channelMembersError : communityError) || presenceError
+          : source === "rows" ? channelMembersError : communityError) || presenceError
       : dmError || presenceError;
 
     const listTitle = contextType === VoiceSessionType.Channel
@@ -199,7 +210,7 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
     baseMembers,
     presenceData,
     contextType,
-    isPrivate,
+    source,
     isChannelMembersLoading,
     isCommunityLoading,
     isDmLoading,
@@ -216,8 +227,8 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
   const handleRetry = React.useCallback(() => {
     if (contextType === VoiceSessionType.Channel) {
       if (isPrivate === undefined) void refetchChannel();
-      else if (isPrivate && channelMembersError) void refetchChannelMembers();
-      else if (!isPrivate && communityError) void refetchCommunityMembers();
+      else if (source === "rows" && channelMembersError) void refetchChannelMembers();
+      else if (communityError) void refetchCommunityMembers();
     } else if (dmError) {
       void refetchDm();
     }
@@ -225,6 +236,7 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
   }, [
     contextType,
     isPrivate,
+    source,
     channelMembersError,
     communityError,
     dmError,
@@ -236,12 +248,10 @@ const MemberListContainer: React.FC<MemberListContainerProps> = ({
     refetchPresence,
   ]);
 
-  // Only the community members query is paginated; private-channel and DM
-  // member lists are single fetches.
+  // The community and viewer lists are paginated; an old server's private
+  // channel list and DM lists are single fetches.
   const showLoadMore =
-    contextType === VoiceSessionType.Channel &&
-    isPrivate === false &&
-    !!hasNextPage;
+    (source === "community" || source === "viewers") && !!hasNextPage;
 
   return (
     <MemberList

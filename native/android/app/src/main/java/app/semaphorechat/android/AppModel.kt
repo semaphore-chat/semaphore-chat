@@ -147,7 +147,7 @@ class AppModel(
     /** Whether a notification's Reply or Mark as read is running: it retries a restore as the screen does. */
     private val actionRunning: () -> Boolean = { false },
 ) {
-    val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
+    val navigator = Navigator(Route.Start, onGone = ::gone)
 
     private val widthRangeState = MutableStateFlow(WidthRange.Phone)
 
@@ -942,26 +942,37 @@ class AppModel(
 
     private val people: PeopleDirectory = CorePeople(core)
 
+    /** The conversation [route] is the screen of, if it is one. */
+    private fun conversationOf(route: Route): Conversation? = when (route) {
+        is Route.Channel -> Conversation.Channel(route.channelId)
+        is Route.Dm -> Conversation.DirectMessage(route.id)
+        is Route.Thread -> Conversation.Thread(route.parentMessageId)
+        else -> null
+    }
+
+    /** Whether [conversation] is still in the stack: Back returns to it, or it is on top. */
+    fun holds(conversation: Conversation): Boolean = navigator.stack.value.any { conversationOf(it) == conversation }
+
     /**
-     * A thread left by any route (Back, the dock, another screen): the channel (or DM) it opened
-     * around its parent is closed in core, unless that is the screen now shown (it opens itself).
-     * Otherwise core would keep it on screen, skip its notifications and mark it read unseen.
+     * Routes that left the stack: their conversations are left for good, so choosing one again is a
+     * new visit (#1415). A thread also takes the channel (or DM) it opened around its parent,
+     * unless that is in the stack itself: otherwise core would keep it on screen, skip its
+     * notifications and count nothing in it as unread.
      */
-    private fun leftThread(thread: Route.Thread) {
-        // Locals: the route lives in the screens module, so its properties don't smart cast here.
-        val channelId = thread.channelId
-        val dmId = thread.dmId
-        val conversation = when {
-            channelId != null -> Conversation.Channel(channelId)
-            dmId != null -> Conversation.DirectMessage(dmId)
-            else -> return
+    private fun gone(routes: List<Route>) {
+        routes.forEach { route ->
+            val context = (route as? Route.Thread)?.let { thread ->
+                // Locals: the route lives in the screens module, so its properties don't smart cast here.
+                val channelId = thread.channelId
+                val dmId = thread.dmId
+                when {
+                    channelId != null -> Conversation.Channel(channelId)
+                    dmId != null -> Conversation.DirectMessage(dmId)
+                    else -> null
+                }
+            }
+            listOfNotNull(conversationOf(route), context).forEach { if (!holds(it)) store.leave(it) }
         }
-        val shown = when (val top = navigator.top) {
-            is Route.Channel -> top.channelId == channelId
-            is Route.Dm -> top.id == dmId
-            else -> false
-        }
-        if (!shown) store.closeConversation(conversation)
     }
 
     /** The New message picker, fresh: its search and picks last until [PeoplePickerStore.close]. */
@@ -1091,9 +1102,9 @@ class AppModel(
         store.threadComposer(parentMessageId, communityId, channelId)
 
     /**
-     * A message's thread, over its channel: the channel shows the parent (opened at it when the
-     * list doesn't have it), and Back returns there. [messageId] is the tapped reply, for a
-     * mention's jump; null opens at the parent.
+     * A jump to a message's thread (a link, a notification, a search result, a pin), over its
+     * channel: the channel shows the parent (opened at it when the list doesn't have it), and Back
+     * returns there. [messageId] is the tapped reply, for a mention's jump; null opens at the parent.
      */
     fun openThread(communityId: String, channelId: String, parentMessageId: String, messageId: String? = null) {
         chat(channelId, communityId).focus(parentMessageId)
@@ -1106,6 +1117,21 @@ class AppModel(
         } else {
             navigator.push(thread)
         }
+    }
+
+    /**
+     * The thread of a message in [route]'s list (a channel or a DM), opened from that row. The list
+     * holds the parent and the reader is at it, so nothing scrolls there and Back finds the place as
+     * it was (#1415); [openThread] and [openThreadInDm] are jumps, which move the list to the parent.
+     */
+    fun openThreadFromRow(route: Route, parentMessageId: String) {
+        val thread = when (route) {
+            is Route.Channel -> Route.Thread(parentMessageId, route.communityId, route.channelId)
+            is Route.Dm -> Route.Thread(parentMessageId, dmId = route.id)
+            else -> return
+        }
+        // Only over that list: a second tap finds the thread already there.
+        if (navigator.top == route) navigator.push(thread)
     }
 
     /** A message's thread in a DM: its conversation over the inbox, and Back returns there. */

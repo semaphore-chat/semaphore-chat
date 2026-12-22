@@ -6,8 +6,9 @@
 //!
 //! - **Linux:** a desktop entry with `MimeType=x-scheme-handler/semaphore;` in the user's
 //!   applications directory, and our entry as the scheme's default in the user's `mimeapps.list`,
-//!   as Electron's `setAsDefaultProtocolClient` does through `xdg-settings`. Skipped when a package
-//!   installed an entry with our id, which then owns the registration.
+//!   as Electron's `setAsDefaultProtocolClient` does through `xdg-settings`. When a package
+//!   installed an entry with our id it owns the registration; the one thing written then is the
+//!   default, taken back from Electron's entry ([`ELECTRON_DESKTOP_ID`]) if that holds it.
 //! - **Windows:** `HKCU\Software\Classes\semaphore` with `URL Protocol` and an open command.
 
 use semaphore_core::platform::CoreError;
@@ -19,6 +20,10 @@ pub const SCHEME: &str = "semaphore";
 /// The desktop entry's id (its file name) and the Wayland app id, which must match for the
 /// compositor to find the icon.
 pub const APP_ID: &str = "app.semaphorechat.semaphore";
+
+/// Electron's desktop entry: electron-builder's `linux.executableName`
+/// (`frontend/electron-builder.yml`), which its `setAsDefaultProtocolClient` made the default.
+pub const ELECTRON_DESKTOP_ID: &str = "semaphore-chat.desktop";
 
 /// Longer is garbage: `deep-link-parser.ts` caps a link at this too.
 pub const MAX_LINK_LENGTH: usize = 2048;
@@ -137,7 +142,7 @@ pub enum Unregistered {
 }
 
 /// Rewrites a registration this app wrote in an older form (Windows: an open command without
-/// `--`; Linux: an `Exec` line without `--` before `%u`) to the current one. True if it rewrote
+/// `--`; Linux: an `Exec` line without `--` before `%u`, or needlessly quoted) to the current one. True if it rewrote
 /// something. Only a registration that is this executable's is touched; everywhere else, and
 /// when it's current, nothing is written.
 pub fn upgrade(target: &RegisterTarget) -> Result<bool, CoreError> {
@@ -199,10 +204,30 @@ pub fn default_handler(mimeapps: &str, mime: &str) -> Option<String> {
 /// A marker in the desktop entry we write, so a later start knows the file is ours to replace.
 pub const GENERATED_KEY: &str = "X-Semaphore-Generated";
 
+/// One argument of a desktop entry's `Exec` key: bare when the spec asks for no quoting (xdg-utils
+/// 1.2.1 can't resolve a quoted program), else as [`quoted_exec_arg`]. `None` for a path a desktop
+/// entry can't carry (a control character, or not UTF-8).
+pub fn exec_arg(path: &Path) -> Option<String> {
+    // The spec's reserved characters, plus `%` (a field code unless doubled), `=` (not allowed in a
+    // program's name) and any whitespace a reader might split on.
+    const RESERVED: &str = "\"'\\><~|&;$*?#()`%=";
+    let text = path.to_str()?;
+    if text.chars().any(char::is_control) {
+        return None;
+    }
+    if text
+        .chars()
+        .any(|c| c.is_whitespace() || RESERVED.contains(c))
+    {
+        return quoted_exec_arg(path);
+    }
+    Some(text.to_owned())
+}
+
 /// Quotes one argument of a desktop entry's `Exec` key: double quotes, with `"`, `` ` ``, `$` and
 /// `\` escaped, and `%` doubled. The key's value is also a string, whose own escaping is undone
-/// first, so every backslash of the quoting is doubled again (the spec's `\\\\` and `\\$`). `None` for a path a desktop entry can't carry (a control character, or not UTF-8).
-pub fn exec_arg(path: &Path) -> Option<String> {
+/// first, so every backslash of the quoting is doubled again (the spec's `\\\\` and `\\$`).
+fn quoted_exec_arg(path: &Path) -> Option<String> {
     let text = path.to_str()?;
     if text.chars().any(char::is_control) {
         return None;
@@ -311,6 +336,45 @@ pub fn without_default_handler(existing: &str, mime: &str, desktop_id: &str) -> 
     Some(out)
 }
 
+/// `mimeapps.list` with `from`, the first handler of its default for `mime`, replaced by `to`:
+/// every other byte as it was. `None` when the default is anything else, or there is none.
+pub fn replacing_default_handler(
+    existing: &str,
+    mime: &str,
+    from: &str,
+    to: &str,
+) -> Option<String> {
+    let mut in_defaults = false;
+    let mut offset = 0;
+    for raw in existing.split_inclusive('\n') {
+        let start = offset;
+        offset += raw.len();
+        let line = raw.trim();
+        if line.starts_with('[') {
+            in_defaults = line == "[Default Applications]";
+            continue;
+        }
+        if !in_defaults {
+            continue;
+        }
+        let Some((key, value)) = raw.split_once('=') else {
+            continue;
+        };
+        if key.trim() != mime {
+            continue;
+        }
+        let first = value.split(';').next()?;
+        if first.trim() != from {
+            return None;
+        }
+        let at = start + key.len() + 1 + (first.len() - first.trim_start().len());
+        let mut out = existing.to_owned();
+        out.replace_range(at..at + from.len(), to);
+        return Some(out);
+    }
+    None
+}
+
 /// Writes `contents` to `path` through a temp file in the same directory, unless it's already
 /// there.
 #[cfg(not(windows))]
@@ -374,6 +438,43 @@ mod linux {
         }
     }
 
+    /// Whether the user's default for the scheme is Electron's entry.
+    fn electron_holds(target: &RegisterTarget) -> bool {
+        std::fs::read_to_string(target.config_home.join("mimeapps.list")).is_ok_and(|text| {
+            default_handler(&text, &format!("x-scheme-handler/{SCHEME}")).as_deref()
+                == Some(ELECTRON_DESKTOP_ID)
+        })
+    }
+
+    /// Takes the default from Electron's entry, when it holds it: that one name in
+    /// `mimeapps.list` changes. A symlinked list is written where it points (the link stays);
+    /// a read-only one is left alone.
+    fn take_from_electron(target: &RegisterTarget) -> Result<(), CoreError> {
+        if !electron_holds(target) {
+            return Ok(());
+        }
+        let error = |error: std::io::Error| failed("mimeapps.list", error);
+        let path =
+            std::fs::canonicalize(target.config_home.join("mimeapps.list")).map_err(error)?;
+        if std::fs::metadata(&path)
+            .map_err(error)?
+            .permissions()
+            .readonly()
+        {
+            return Err(failed("mimeapps.list", "it is read-only"));
+        }
+        let existing = std::fs::read_to_string(&path).map_err(error)?;
+        if let Some(updated) = replacing_default_handler(
+            &existing,
+            &format!("x-scheme-handler/{SCHEME}"),
+            ELECTRON_DESKTOP_ID,
+            &format!("{APP_ID}.desktop"),
+        ) {
+            write_if_changed(&path, updated.as_bytes()).map_err(error)?;
+        }
+        Ok(())
+    }
+
     /// `mimeapps.list`, when it is a symlink: another tool manages it.
     fn managed_mimeapps(target: &RegisterTarget) -> Option<PathBuf> {
         let path = target.config_home.join("mimeapps.list");
@@ -385,7 +486,12 @@ mod linux {
     pub fn status(target: &RegisterTarget) -> Result<LinkStatus, CoreError> {
         let file_name = format!("{APP_ID}.desktop");
         if let Some(packaged) = packaged_entry(target) {
-            return Ok(LinkStatus::Packaged(packaged));
+            // Electron still holding the default is the one case a start acts on.
+            return Ok(if electron_holds(target) {
+                LinkStatus::Another(ELECTRON_DESKTOP_ID.to_owned())
+            } else {
+                LinkStatus::Packaged(packaged)
+            });
         }
         if let Some(managed) = managed_mimeapps(target) {
             return Ok(LinkStatus::ManagedElsewhere(managed));
@@ -413,32 +519,34 @@ mod linux {
     }
 
     /// Whether a desktop entry's `Exec` line is ours for `exe`, and in which form: the current
-    /// one (`"exe" -- %u`) or the one older builds wrote (`"exe" %u`), still ours.
+    /// one (`exe -- %u`, quoted only if it must be) or one older builds wrote (always quoted,
+    /// with or without the `--`), still ours.
     fn exec_form(entry: &str, exe: &Path) -> Option<CommandForm> {
-        let exec = entry.lines().find(|line| line.starts_with("Exec="))?;
-        let wanted = desktop_entry(exe)?;
-        let current = wanted.lines().find(|line| line.starts_with("Exec="))?;
-        if exec == current {
-            Some(CommandForm::Current)
-        } else if Some(exec)
-            == current
-                .strip_suffix(" -- %u")
-                .map(|head| format!("{head} %u"))
-                .as_deref()
-        {
-            Some(CommandForm::Legacy)
-        } else {
-            None
+        let exec = entry.lines().find_map(|line| line.strip_prefix("Exec="))?;
+        let program = exec_arg(exe)?;
+        if exec == format!("{program} -- %u") {
+            return Some(CommandForm::Current);
         }
+        let quoted = quoted_exec_arg(exe)?;
+        [
+            format!("{program} %u"),
+            format!("{quoted} -- %u"),
+            format!("{quoted} %u"),
+        ]
+        .iter()
+        .any(|old| old == exec)
+        .then_some(CommandForm::Legacy)
     }
 
-    /// An entry this executable wrote in the old form (no `--` before `%u`): written again in the
-    /// current one.
+    /// An entry this executable wrote in an old form (quoted when it needn't be, or no `--`
+    /// before `%u`): written again in the current one.
     pub fn upgrade(target: &RegisterTarget) -> Result<bool, CoreError> {
         let file_name = format!("{APP_ID}.desktop");
         let entry = std::fs::read_to_string(target.data_home.join("applications").join(&file_name))
             .unwrap_or_default();
-        if exec_form(&entry, &target.exe) != Some(CommandForm::Legacy)
+        // Only an entry we wrote is rewritten, so only that counts as upgraded.
+        if !entry.contains(&format!("{GENERATED_KEY}=true"))
+            || exec_form(&entry, &target.exe) != Some(CommandForm::Legacy)
             || status(target)? != LinkStatus::Ours
         {
             return Ok(false);
@@ -494,6 +602,7 @@ mod linux {
     pub fn register(target: &RegisterTarget) -> Result<Registered, CoreError> {
         let file_name = format!("{APP_ID}.desktop");
         if let Some(packaged) = packaged_entry(target) {
+            take_from_electron(target)?;
             return Ok(Registered::Packaged(packaged));
         }
         // A symlinked mimeapps.list is another tool's (home-manager, stow): writing through a temp
@@ -980,10 +1089,41 @@ mod tests {
     }
 
     #[test]
+    fn a_path_that_needs_no_quoting_is_written_bare() {
+        assert_eq!(
+            exec_arg(Path::new("/home/u/Apps/Semaphore-1.0.AppImage")).as_deref(),
+            Some("/home/u/Apps/Semaphore-1.0.AppImage")
+        );
+        for path in [
+            "/a b",
+            "/a'b",
+            "/a>b",
+            "/a<b",
+            "/a~b",
+            "/a|b",
+            "/a&b",
+            "/a;b",
+            "/a*b",
+            "/a?b",
+            "/a#b",
+            "/a(b",
+            "/a)b",
+            "/a=b",
+            "/a%b",
+            "/a\u{a0}b",
+        ] {
+            assert!(
+                exec_arg(Path::new(path)).unwrap().starts_with('"'),
+                "{path}"
+            );
+        }
+    }
+
+    #[test]
     fn the_desktop_entry_claims_the_scheme() {
         let entry = desktop_entry(Path::new("/usr/bin/semaphore-app")).unwrap();
         assert!(
-            entry.contains("Exec=\"/usr/bin/semaphore-app\" -- %u\n"),
+            entry.contains("Exec=/usr/bin/semaphore-app -- %u\n"),
             "{entry}"
         );
         assert!(
@@ -1183,7 +1323,7 @@ mod tests {
             assert_eq!(register(&target).unwrap(), Registered::Ours);
             let entry_path = root.join("data/applications/app.semaphorechat.semaphore.desktop");
             let entry = std::fs::read_to_string(&entry_path).unwrap();
-            assert!(entry.contains("Exec=\"/opt/semaphore/semaphore-app\" -- %u"));
+            assert!(entry.contains("Exec=/opt/semaphore/semaphore-app -- %u"));
             assert!(
                 root.join("data/icons/hicolor/512x512/apps/app.semaphorechat.semaphore.png")
                     .is_file()
@@ -1353,6 +1493,226 @@ mod tests {
             std::fs::create_dir_all(packaged.parent().unwrap()).unwrap();
             std::fs::write(&packaged, "[Desktop Entry]\n").unwrap();
             assert_eq!(status(&target).unwrap(), LinkStatus::Packaged(packaged));
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        const ELECTRON: &str = "semaphore-chat.desktop";
+        const NATIVE: &str = "app.semaphorechat.semaphore.desktop";
+
+        /// A .deb/.rpm install (the package's entry in the system directories) with `mimeapps`
+        /// as the user's handler list.
+        fn packaged_with(name: &str, mimeapps: Option<&str>) -> (PathBuf, RegisterTarget) {
+            let root = temp_root(name);
+            let packaged = root.join("system/applications").join(NATIVE);
+            std::fs::create_dir_all(packaged.parent().unwrap()).unwrap();
+            std::fs::write(&packaged, "[Desktop Entry]\n").unwrap();
+            std::fs::create_dir_all(root.join("config")).unwrap();
+            if let Some(text) = mimeapps {
+                std::fs::write(root.join("config/mimeapps.list"), text).unwrap();
+            }
+            let target = target(&root);
+            (root, target)
+        }
+
+        fn list(root: &Path) -> String {
+            std::fs::read_to_string(root.join("config/mimeapps.list")).unwrap()
+        }
+
+        #[test]
+        fn a_packaged_app_takes_the_default_back_from_electron_and_changes_nothing_else() {
+            // CRLF, odd spacing, several handlers, Added/Removed Associations, no final newline.
+            let before = "# mine\r\n[Added Associations]\r\nx-scheme-handler/semaphore=semaphore-chat.desktop;\r\n\r\n\
+                          [Default Applications]\r\ntext/html=firefox.desktop;\r\n\
+                          x-scheme-handler/semaphore = semaphore-chat.desktop;other.desktop; \r\n\r\n\
+                          [Removed Associations]\r\nimage/png=semaphore-chat.desktop;";
+            let (root, target) = packaged_with("takeover", Some(before));
+            assert_eq!(
+                status(&target).unwrap(),
+                LinkStatus::Another(ELECTRON.into())
+            );
+            assert!(matches!(
+                register(&target).unwrap(),
+                Registered::Packaged(_)
+            ));
+            assert_eq!(
+                list(&root),
+                before.replace(
+                    "semaphore = semaphore-chat.desktop;",
+                    "semaphore = app.semaphorechat.semaphore.desktop;"
+                )
+            );
+            assert!(matches!(status(&target).unwrap(), LinkStatus::Packaged(_)));
+            assert!(!root.join("data").exists(), "no entry of our own");
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        #[test]
+        fn a_packaged_app_leaves_any_other_choice_alone() {
+            for (name, text) in [
+                (
+                    "other",
+                    Some("[Default Applications]\nx-scheme-handler/semaphore=mine.desktop\n"),
+                ),
+                (
+                    "second",
+                    Some(
+                        "[Default Applications]\nx-scheme-handler/semaphore=mine.desktop;semaphore-chat.desktop\n",
+                    ),
+                ),
+                (
+                    "added",
+                    Some(
+                        "[Added Associations]\nx-scheme-handler/semaphore=semaphore-chat.desktop;\n",
+                    ),
+                ),
+                (
+                    "absent",
+                    Some("[Default Applications]\ntext/html=firefox.desktop\n"),
+                ),
+                ("missing", None),
+            ] {
+                let (root, target) = packaged_with(&format!("leave-{name}"), text);
+                assert!(
+                    matches!(status(&target).unwrap(), LinkStatus::Packaged(_)),
+                    "{name}"
+                );
+                assert!(
+                    matches!(register(&target).unwrap(), Registered::Packaged(_)),
+                    "{name}"
+                );
+                assert_eq!(
+                    std::fs::read_to_string(root.join("config/mimeapps.list"))
+                        .ok()
+                        .as_deref(),
+                    text,
+                    "{name}"
+                );
+                std::fs::remove_dir_all(&root).unwrap();
+            }
+        }
+
+        #[test]
+        fn a_packaged_takeover_writes_through_a_symlinked_list() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let (root, target) = packaged_with("takeover-link", None);
+            let real = root.join("dotfiles/mimeapps.list");
+            std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+            std::fs::write(
+                &real,
+                format!("[Default Applications]\nx-scheme-handler/semaphore={ELECTRON}\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let link = root.join("config/mimeapps.list");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            register(&target).unwrap();
+            assert!(
+                std::fs::symlink_metadata(&link)
+                    .unwrap()
+                    .file_type()
+                    .is_symlink()
+            );
+            assert_eq!(
+                std::fs::read_to_string(&real).unwrap(),
+                format!("[Default Applications]\nx-scheme-handler/semaphore={NATIVE}\n")
+            );
+            assert_eq!(
+                std::fs::metadata(&real).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        #[test]
+        fn a_read_only_list_is_not_replaced() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let theirs = format!("[Default Applications]\nx-scheme-handler/semaphore={ELECTRON}\n");
+            let (root, target) = packaged_with("takeover-ro", Some(&theirs));
+            let path = root.join("config/mimeapps.list");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o400)).unwrap();
+            assert!(register(&target).is_err(), "reported, for the log");
+            assert_eq!(list(&root), theirs);
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        /// The counterpart is `nativeLinkEntry` in `frontend/electron/native-move.ts`: it reads
+        /// this entry id from `mimeapps.list` (`NATIVE_DESKTOP_ID`) and takes the program from
+        /// `Exec=` (`execProgram`); Electron's own id is its `executableName`
+        /// (`frontend/electron-builder.yml`).
+        #[test]
+        fn what_electron_reads_is_pinned() {
+            assert_eq!(format!("{APP_ID}.desktop"), NATIVE);
+            assert_eq!(ELECTRON_DESKTOP_ID, ELECTRON);
+            let root = temp_root("pin");
+            let target = RegisterTarget {
+                exe: "/home/u/Apps/Semaphore.AppImage".into(),
+                ..target(&root)
+            };
+            register(&target).unwrap();
+            assert_eq!(
+                list(&root),
+                format!("[Default Applications]\nx-scheme-handler/semaphore={NATIVE}\n")
+            );
+            let entry =
+                std::fs::read_to_string(root.join("data/applications").join(NATIVE)).unwrap();
+            assert!(entry.starts_with("[Desktop Entry]\n"));
+            assert!(
+                entry.contains("\nExec=/home/u/Apps/Semaphore.AppImage -- %u\n"),
+                "{entry}"
+            );
+            std::fs::remove_dir_all(&root).unwrap();
+        }
+
+        /// `XDG_CONFIG_HOME` and `XDG_DATA_HOME` decide where the files are. In a child process,
+        /// so no other test sees the changed environment.
+        #[test]
+        fn the_xdg_variables_place_the_files() {
+            const CHILD: &str = "SEMAPHORE_TEST_XDG_CHILD";
+            if std::env::var_os(CHILD).is_some() {
+                let target = RegisterTarget::from_env().unwrap();
+                assert_eq!(target.config_home, Path::new("/xdg-test/config"));
+                assert_eq!(target.data_home, Path::new("/xdg-test/data"));
+                return;
+            }
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "links::tests::linux::the_xdg_variables_place_the_files",
+                ])
+                .env(CHILD, "1")
+                .env("HOME", "/xdg-test/home")
+                .env("XDG_CONFIG_HOME", "/xdg-test/config")
+                .env("XDG_DATA_HOME", "/xdg-test/data")
+                .output()
+                .unwrap();
+            let out = String::from_utf8_lossy(&child.stdout);
+            assert!(child.status.success() && out.contains("1 passed"), "{out}");
+        }
+
+        #[test]
+        fn a_quoted_entry_is_rewritten_unquoted_once() {
+            let root = temp_root("quoted");
+            let target = target(&root);
+            register(&target).unwrap();
+            let entry_path = root.join("data/applications").join(NATIVE);
+            let current = std::fs::read_to_string(&entry_path).unwrap();
+            for args in [" -- %u", " %u"] {
+                let old = current.replace(
+                    "Exec=/opt/semaphore/semaphore-app -- %u",
+                    &format!("Exec=\"/opt/semaphore/semaphore-app\"{args}"),
+                );
+                assert_ne!(old, current);
+                std::fs::write(&entry_path, &old).unwrap();
+                assert_eq!(status(&target).unwrap(), LinkStatus::Ours);
+                assert!(upgrade(&target).unwrap());
+                assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), current);
+                assert!(!upgrade(&target).unwrap());
+            }
+            // An entry the user wrote is not "upgraded", at this start or any other.
+            let own = "[Desktop Entry]\nExec=\"/opt/semaphore/semaphore-app\" %u\n";
+            std::fs::write(&entry_path, own).unwrap();
+            assert!(!upgrade(&target).unwrap());
+            assert_eq!(std::fs::read_to_string(&entry_path).unwrap(), own);
             std::fs::remove_dir_all(&root).unwrap();
         }
 

@@ -8272,6 +8272,7 @@ name = "semaphore-app"
 version = "0.0.0"
 dependencies = [
  "async-channel",
+ "async-trait",
  "bzip2-rs",
  "directories",
  "embed-resource",
@@ -8292,11 +8293,13 @@ dependencies = [
  "semaphore-sysaudio",
  "semaphore-ui",
  "semaphore-update",
+ "semaphore-wire",
  "semver",
  "serde",
  "serde_json",
  "tokio",
  "unicode-segmentation",
+ "uuid",
 ]
 
 [[package]]

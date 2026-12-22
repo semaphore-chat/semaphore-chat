@@ -20,12 +20,14 @@ export function invalidateAllRoleQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUserRolesForChannel' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetUserInstanceRoles' }] });
   // Membership responses now include roles, so invalidate when roles change
+  invalidateViewerQueries(queryClient);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // ...and so does one member's entry (their profile's "Roles").
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
 }
 
 export function invalidateMemberQueries(queryClient: QueryClient) {
+  invalidateViewerQueries(queryClient);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForUser' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindMyMemberships' }] });
@@ -53,7 +55,12 @@ export function invalidateInviteQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'inviteControllerGetInvite' }] });
 }
 
+export function invalidateViewerQueries(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindViewersForChannel' }] });
+}
+
 export function invalidateChannelMembershipQueries(queryClient: QueryClient) {
+  invalidateViewerQueries(queryClient);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindAllForChannel' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindAllForUser' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'channelMembershipControllerFindMyChannelMemberships' }] });

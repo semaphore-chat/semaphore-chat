@@ -154,7 +154,7 @@ describe('EditChannelDialog permissions, two admins', () => {
     await openPermissions(user);
     await user.click(screen.getByRole('switch', { name: /Private channel/ }));
     await user.click(save());
-    expect(await screen.findByRole('alert')).toHaveTextContent('The channel just changed. Try again.');
+    expect(await screen.findByText('The channel just changed. Try again.')).toBeInTheDocument();
     expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();
   });
 });

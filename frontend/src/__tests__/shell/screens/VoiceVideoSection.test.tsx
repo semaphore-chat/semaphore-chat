@@ -7,6 +7,7 @@
 import type { JSX, ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from 'vitest';
 import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MemoryRouter, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { renderWithKit } from '../../test-utils/renderWithKit';
 
@@ -222,13 +223,15 @@ function SettingsAt(): JSX.Element {
 
 function renderSettings() {
   return renderWithKit(
-    <MemoryRouter initialEntries={['/settings/voice']}>
-      <Routes>
-        <Route path="/settings/:section" element={<SettingsAt />} />
-        <Route path="*" element={null} />
-      </Routes>
-      <Where />
-    </MemoryRouter>,
+    <QueryClientProvider client={new QueryClient()}>
+      <MemoryRouter initialEntries={['/settings/voice']}>
+        <Routes>
+          <Route path="/settings/:section" element={<SettingsAt />} />
+          <Route path="*" element={null} />
+        </Routes>
+        <Where />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 

@@ -87,7 +87,7 @@ class ChatScreenAnnounceTest {
         // The list already scrolled up: its newest row (index 0, the list is reversed) is off screen.
         val list = LazyListState(firstVisibleItemIndex = 5)
         val rows = messages(40)
-        val publish = showInTurn(ChatModel(ChatFace.Ready, rows), list)
+        val publish = showInTurn(ChatModel(ChatFace.Ready, rows, landingAt = LandingAt.Kept), list)
         assertTrue("the reader is away from the live edge", list.firstVisibleItemIndex > 0)
 
         publish(ChatModel(ChatFace.Ready, rows + message(41, "hello there")))

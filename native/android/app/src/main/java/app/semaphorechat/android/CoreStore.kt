@@ -142,13 +142,10 @@ class CoreStore(
     private val profileStates = ConcurrentHashMap<String, MutableStateFlow<ProfileState>>()
     private val noticeFlow = MutableSharedFlow<CoreNotice>(extraBufferCapacity = 16)
     /**
-     * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS]: core forgets idle
-     * windows past 8 too, and a list opened again starts from core's reset. Guarded by itself.
+     * The lists, the most recently opened last, at most [KEPT_CONVERSATIONS] beside those in the
+     * stack ([trimConversations]). Guarded by itself.
      */
-    private val conversations = object : LinkedHashMap<Conversation, ConversationStore>(16, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Conversation, ConversationStore>) =
-            size > KEPT_CONVERSATIONS
-    }
+    private val conversations = LinkedHashMap<Conversation, ConversationStore>(16, 0.75f, true)
 
     /**
      * Each channel's composer, with its unsent draft: kept while the session lasts (not bounded
@@ -363,6 +360,21 @@ class CoreStore(
     ): ConversationStore = synchronized(conversations) {
         conversations.getOrPut(conversation) {
             ConversationStore(conversation, core, scope, communityId = communityId, channelId = channelId, onCollector = ::onCollector, recentEmoji = recentEmoji)
+        }.also { trimConversations(it) }
+    }
+
+    /**
+     * Drops the lists least recently used, never one a screen shows or Back returns to. Core is
+     * told a dropped one is closed: it may still hold its window, and would send a new list no
+     * rows. Under `synchronized(conversations)`.
+     */
+    private fun trimConversations(asked: ConversationStore) {
+        val entries = conversations.entries.iterator()
+        while (conversations.size > KEPT_CONVERSATIONS && entries.hasNext()) {
+            val (conversation, list) = entries.next()
+            if (list === asked || list.kept) continue
+            entries.remove()
+            core.closeConversation(conversation)
         }
     }
 
@@ -747,11 +759,13 @@ class CoreStore(
     }
 
     /**
-     * Closes a conversation core had open around something else (a thread's parent) and no screen
-     * shows: it counts as unread again and its messages notify, as [ConversationStore.leave] does
-     * for the conversation on screen. Its list, if kept, stays loaded.
+     * A conversation left the app's stack (#1415): core treats it as closed, so choosing it again is
+     * a new visit, and its list, if kept, is forgotten. Says nothing about what is on screen now.
      */
-    fun closeConversation(conversation: Conversation) = core.closeConversation(conversation)
+    fun leave(conversation: Conversation) {
+        core.closeConversation(conversation)
+        synchronized(conversations) { conversations.entries.firstOrNull { it.key == conversation }?.value }?.forget()
+    }
 
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
     fun watchInbox() {
@@ -804,6 +818,10 @@ class CoreStore(
                 is CoreEvent.MessagesChanged ->
                     synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
                         ?.apply(event.ops)
+                // After its rows, in order: where the list goes.
+                is CoreEvent.Landed ->
+                    synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
+                        ?.landed(event.id.toLong(), event.at)
                 // Core decided it is due (notify.rs::decide) and says what it is. An incoming call
                 // is not posted here: the session's IncomingCalls reads core's ring and shows it as
                 // the in-app prompt or the call notification, by whether the app is on screen.

@@ -2306,11 +2306,12 @@ confirmation too; keep the safe action first.
 |`children`|content|none|The body, such as a field. It sits between the description and the actions.|
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
 |`size`|`sm`, `md`|`sm`|The width. `sm` is 400 pixels and `md` is 560. On a narrow screen the dialog keeps the page gutter on both sides.|
+|`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
 
 Stories: `kit-dialog--confirm`, `kit-dialog--with-content`,
 `kit-dialog--phone`, `kit-dialog--confirm-light`,
 `kit-dialog--confirm-tinted`, `kit-dialog--with-select`,
-`kit-dialog--from-card`.
+`kit-dialog--from-card`, `kit-dialog--long-content`.
 
 ## ConfirmDialog
 

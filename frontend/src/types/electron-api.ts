@@ -54,6 +54,16 @@ export type DeepLinkRoute =
   | { type: 'dm'; dmGroupId: string }
   | { type: 'invite'; inviteCode: string };
 
+/** Mirrors `electron/native-move.ts`. */
+export type NativePackage = 'appimage' | 'deb' | 'rpm' | 'windows';
+
+export interface NativeMoveStatus {
+  /** How this copy was installed, or null where the native app is not offered. */
+  package: NativePackage | null;
+  /** The native app has signed in lately. */
+  moved: boolean;
+}
+
 export type SystemResumeEvent = 'resume' | 'unlock-screen';
 
 /**
@@ -123,6 +133,9 @@ export interface ElectronAPI {
   setSetting?: (key: string, value: unknown) => Promise<unknown>;
   /** Missing on older desktop builds. */
   saveNativeHandover?: (handover: NativeHandover) => Promise<void>;
+  getNativeMove?: () => Promise<NativeMoveStatus>;
+  /** Opens this install's native app file in the browser; main picks the address. */
+  openNativeAppDownload?: () => Promise<void>;
   storeRefreshToken?: (token: string) => Promise<SecureStorageStoreResult>;
   getRefreshToken?: () => Promise<string | null>;
   deleteRefreshToken?: () => Promise<void>;

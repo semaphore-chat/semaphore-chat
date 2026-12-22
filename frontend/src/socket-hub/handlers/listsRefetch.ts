@@ -18,6 +18,7 @@ const LIST_QUERY_IDS = new Set([
   'channelsControllerGetMentionableChannels',
   // Members, roles, permissions
   'membershipControllerFindAllForCommunity',
+  'membershipControllerFindViewersForChannel',
   'membershipControllerFindOne',
   'rolesControllerGetCommunityRoles',
   'rolesControllerGetMyRolesForCommunity',

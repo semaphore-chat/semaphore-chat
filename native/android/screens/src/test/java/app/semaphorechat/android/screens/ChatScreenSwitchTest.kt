@@ -46,7 +46,7 @@ class ChatScreenSwitchTest {
             onLoadOlder = { lines += "$name loadOlder" },
             onLoadNewer = { lines += "$name loadNewer" },
             onAwayChanged = { lines += "$name away=$it" },
-            onSeenNewest = { lines += "$name seenNewest" },
+            onAtNewest = { _, at -> if (at) lines += "$name seenNewest" },
         )
         fun mark(step: String) {
             lines += "--- $step"

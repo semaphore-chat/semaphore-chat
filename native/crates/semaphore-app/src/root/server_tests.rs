@@ -265,7 +265,7 @@ fn the_typed_name_waits_for_the_sign_out_to_finish(cx: &mut TestAppContext) {
     });
 }
 
-struct TestSecrets;
+pub(in crate::root) struct TestSecrets;
 impl SecretStore for TestSecrets {
     fn load(&self, _: String) -> Result<Option<String>, CoreError> {
         Ok(None)
@@ -278,7 +278,7 @@ impl SecretStore for TestSecrets {
     }
 }
 
-struct TestClock;
+pub(in crate::root) struct TestClock;
 impl Clock for TestClock {
     fn now_ms(&self) -> u64 {
         1_000_000

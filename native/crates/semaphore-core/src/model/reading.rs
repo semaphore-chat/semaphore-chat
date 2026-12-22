@@ -54,6 +54,19 @@ pub struct UnreadMarker {
     pub mention_count: u32,
 }
 
+/// Where an open put the reader (`CoreEvent::Landed`). The client places its list once, on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Landing {
+    /// The conversation was still underneath: the list stays where it was.
+    Kept,
+    /// The newest message.
+    Newest,
+    /// The divider, after the row with this `seq`.
+    Unread { after_seq: i64 },
+    /// A message jumped to.
+    Message { message_id: String },
+}
+
 /// A link to a conversation, and to a message in it, in one of the web's path forms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MessageLink {
