@@ -1,5 +1,7 @@
 # Channel permissions
 
+*Needs Semaphore Chat 0.15.0 or newer.*
+
 A channel can be opened to some roles only, and each role can be allowed or denied single actions in it. In the new
 design, open the channel's editor (the gear beside its name, or **Community settings > Channels**) and choose
 **Permissions**. You need the *manage channel permissions* permission.
