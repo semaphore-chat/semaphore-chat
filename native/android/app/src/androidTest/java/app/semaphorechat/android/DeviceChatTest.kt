@@ -703,7 +703,8 @@ class DeviceChatTest {
             }
             val rows = chat.state.value.messages.size
             Log.i(TIMING_TAG, "paged back to $rows rows in %.1f s".format((System.nanoTime() - posted) / 1e9))
-            // Another channel, then back: core sends the window it kept as one reset.
+            // Left for another channel, then chosen again: core sends the window it kept as one reset.
+            chat.leave()
             runBlocking { core.openConversation(Conversation.Channel(argument("channel"))) }
             val began = System.nanoTime()
             val seen = timed.resets.size

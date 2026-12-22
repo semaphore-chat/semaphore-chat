@@ -268,6 +268,32 @@ class ChatScreenUnreadTest {
         assertEquals(0, list.firstVisibleItemIndex)
     }
 
+    /** Placing the divider passes through no bottom of the list: a page asked for there would move it. */
+    @Test
+    fun aPageThatArrivesWhileTheListIsPlacedDoesNotPullItFromTheDivider() {
+        val list = LazyListState()
+        val all = messages(200)
+        val unread = UnreadModel(afterKey = 99, count = 100)
+        // Far more below the divider than is read ahead: nothing here is near the newest end.
+        var until by mutableStateOf(170)
+        var landing by mutableStateOf(0L)
+        val actions = ChatActions(onLoadNewer = { if (until < 200) until += 10 })
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    val model = ChatModel(ChatFace.Ready, all.subList(75, until), atLiveEdge = until == 200, unread = unread, landing = landing)
+                    ChatScreen(ChatHeaderModel("general"), model, format, actions, list)
+                }
+            }
+        }
+        rule.waitForIdle()
+        landing = 1
+        rule.waitForIdle()
+        rule.onNodeWithText(ChatText.UNREAD).assertIsDisplayed()
+        rule.onNodeWithText("message 100").assertIsDisplayed()
+        assertEquals("placing asked for no newer page", 170, until)
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) =
         onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size
 }

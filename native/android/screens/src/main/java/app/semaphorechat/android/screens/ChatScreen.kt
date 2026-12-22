@@ -1059,9 +1059,15 @@ private fun ChatList(
             when (chat.landingAt) {
                 LandingAt.Kept, LandingAt.Message -> Unit
                 LandingAt.Newest -> listState.scrollToItem(0)
-                LandingAt.Unread -> {
+                // Straight to the divider, never by way of the newest end: standing there even for a
+                // moment asks for the next page, which pulls a list in history along. With less
+                // below the divider than the screen holds, the scroll stops at that end by itself.
+                LandingAt.Unread -> if (dividerIndex >= 0) {
+                    // The rows with the divider among them, once laid out.
+                    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > dividerIndex }
+                    placeAtTop(listState, dividerIndex)
+                } else {
                     listState.scrollToItem(0)
-                    if (dividerIndex >= 0 && !dividerShown(listState, dividerIndex)) placeAtTop(listState, dividerIndex)
                 }
             }
         }
@@ -1107,8 +1113,10 @@ private fun ChatList(
         if (nearTop && !chat.atStart && !chat.loadingOlder && chat.olderFailed == null) actions.onLoadOlder()
     }
     val nearBottom by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex < PAGE_AHEAD } }
-    LaunchedEffect(nearBottom, chat.messages.size, chat.atLiveEdge, actions) {
-        if (nearBottom && !chat.atLiveEdge) actions.onLoadNewer()
+    // Not before the list is placed: until then it stands at the newest end of whatever rows came,
+    // and a page asked for from there arrives under a reader who is about to be somewhere else.
+    LaunchedEffect(nearBottom, chat.messages.size, chat.atLiveEdge, placed, actions) {
+        if (placed && nearBottom && !chat.atLiveEdge) actions.onLoadNewer()
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -1162,14 +1170,6 @@ private fun ChatList(
         }
     }
     SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false })
-}
-
-/** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */
-private suspend fun dividerShown(listState: LazyListState, index: Int): Boolean {
-    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > index }
-    val info = listState.layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
-    return item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset
 }
 
 /**
