@@ -565,6 +565,34 @@ async fn leaving_during_the_first_connect_and_joining_again_keeps_the_new_call()
     assert_survives_the_abandoned_connect(&url, &room, &proxy, &me, &them).await;
 }
 
+/// Every try of an abandoned connect that reaches the server joins as me again, so it gets the one
+/// it was on and no more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connect_given_up_on_is_not_tried_again() {
+    let url = server!();
+    let room = room_name("abandoned-retry");
+    let me = Peer::new(MY_HZ);
+    let proxy = proxy(&url).await;
+    proxy.stalled.store(true, Ordering::SeqCst);
+    let first = me.joining(&proxy.url, &room, 1);
+    eventually("the connect is out", || {
+        proxy.accepted.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    me.leave().await;
+    assert!(within("the join", first).await.unwrap().is_err());
+    let left = Instant::now();
+    eventually_within(GONE, "the abandoned connect is done", || {
+        me.engine.abandoned_connects_for_test() == 0
+    })
+    .await;
+    let took = left.elapsed();
+    let connections = proxy.accepted.load(Ordering::SeqCst);
+    println!("abandoned connect done after {took:?}, {connections} connections");
+    // One try takes about 8 s to give up, four about 32.
+    assert!(took < Duration::from_secs(16), "tried again: {took:?}");
+}
+
 /// Joined through the proxy, then rejoining with the signal connection stalled.
 async fn stalled_rejoin(proxy: &Proxy, room: &str, me: &Peer) {
     me.join(&proxy.url, room, "me").await.unwrap();
