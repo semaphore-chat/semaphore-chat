@@ -98,6 +98,8 @@ impl Core {
                     }
                     let (unread_count, mention_count) = state.unread_for(&channel.id);
                     let voice_users = Core::presence_users(state, &channel.id);
+                    let (voice_deafened, voice_server_muted) =
+                        Core::presence_marks(state, &channel.id);
                     let permissions =
                         state
                             .cache
@@ -122,6 +124,8 @@ impl Core {
                         unread_count,
                         mention_count,
                         voice_users,
+                        voice_deafened,
+                        voice_server_muted,
                     }
                 })
                 .collect()

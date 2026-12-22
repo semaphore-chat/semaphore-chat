@@ -12,10 +12,12 @@ use super::model::{
     TileDemand, TileFilter, VoiceController, VoiceStageModel, Watch, build_tiles, display_name,
     filter_tiles, grid_columns, initial, stage_layout, tile_hue,
 };
+use super::offer::OfferRow;
 use super::soundboard::SoundboardBar;
 use crate::kit::{
-    Button, ControlSize, Icon, IconButton, IconButtonVariant, MediaKind, MediaStatus, MediaTile,
-    Slider, Surface, SurfaceScope, ToastAnchor, VideoFit, type_text,
+    Avatar, AvatarSize, Button, Card, ControlSize, Icon, IconButton, IconButtonVariant, ListRow,
+    MediaKind, MediaStatus, MediaTile, Padding, RowSize, Slider, Surface, SurfaceScope,
+    ToastAnchor, VideoFit, type_text,
 };
 use crate::theme::Sem;
 use crate::theme::SemTheme;
@@ -30,7 +32,7 @@ use semaphore_design::lounge::{
     TEXT_META, TEXT_TITLE,
 };
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -55,6 +57,40 @@ const TILE_RATIO: f32 = 16. / 9.;
 /// it costs next to nothing when none arrived.
 const FRAME_POLL: Duration = Duration::from_millis(8);
 const IDLE_POLL: Duration = Duration::from_millis(100);
+
+/// How many shares Spotlight names in rows over the stage before "and N more".
+const MAX_OFFERS: usize = 2;
+/// The rows over Spotlight are one compact column, never wider than this.
+const OFFERS_MAX_WIDTH: f32 = 480.;
+
+/// What Spotlight says about shares it doesn't show.
+pub(crate) struct SpotlightOffers<'a> {
+    /// The shares to name, at most [`MAX_OFFERS`].
+    pub shown: Vec<&'a Tile>,
+    /// How many more there are, behind "and N more".
+    pub more: usize,
+}
+
+/// The shares Spotlight leaves out of sight and the user hasn't opened: someone else's, not
+/// watched (so a placeholder), not the one on stage, not dismissed.
+pub(crate) fn spotlight_offers<'a>(
+    tiles: &'a [Tile],
+    main: &str,
+    dismissed: &HashSet<String>,
+) -> SpotlightOffers<'a> {
+    let mut all: Vec<&Tile> = tiles
+        .iter()
+        .filter(|tile| {
+            tile.content == TileContent::Placeholder(StreamKind::Screen)
+                && !tile.participant.is_self
+                && tile.key != main
+                && !dismissed.contains(&tile.key)
+        })
+        .collect();
+    let more = all.len().saturating_sub(MAX_OFFERS);
+    all.truncate(MAX_OFFERS);
+    SpotlightOffers { shown: all, more }
+}
 
 /// What a grid slot gives up of its width, in logical pixels.
 const GRID_SLOT_MARGIN: f32 = 0.01;
@@ -224,6 +260,9 @@ pub struct VoiceStage {
     /// to give it back on leaving, so push to talk and the app's keys work again.
     focus_before: Option<Option<FocusHandle>>,
     soundboard: SoundboardBar,
+    /// Shares (by tile key) whose "is sharing" row in Spotlight was dismissed. A key goes when its
+    /// share ends, so the next share by the same person is offered again.
+    dismissed_offers: HashSet<String>,
     /// Filled while tiles prepaint, read at the end of paint.
     visible: Rc<RefCell<Vec<TileDemand>>>,
     /// What the stage asked core for, given back while it doesn't draw.
@@ -286,6 +325,7 @@ impl VoiceStage {
             fill_focus: cx.focus_handle(),
             focus_before: None,
             soundboard: SoundboardBar::default(),
+            dismissed_offers: HashSet::new(),
             visible: Rc::default(),
             demands,
             _redraw: redraw,
@@ -308,8 +348,16 @@ impl VoiceStage {
             self.volume_slider = None;
             self.volume_focus.clear();
             self.volume_sent.clear();
+            self.dismissed_offers.clear();
         } else {
             self.forget_stale_unmutes(&model);
+            // A share that ended is forgotten: the next one is a new share.
+            self.dismissed_offers.retain(|key| {
+                model.voice.participants.iter().any(|person| {
+                    person.screen_share.is_some()
+                        && Watch::new(&person.identity, StreamKind::Screen).tile_key() == *key
+                })
+            });
         }
         if self.model != model {
             self.model = model;
@@ -733,7 +781,7 @@ impl VoiceStage {
     ) -> impl IntoElement + use<> {
         let focused = place.focused();
         let placeholder = !tile.is_shown();
-        let speaking = tile.participant.speaking && !tile.is_screen() && !placeholder;
+        let speaking = tile_speaks(tile);
         // Only a screen on stage wants the top layer: a pinned camera is still a camera.
         let demand_focused = demand_focused(focused, tile.is_screen());
         let sem = cx.sem().clone();
@@ -753,6 +801,7 @@ impl VoiceStage {
             kind,
         )
         .speaking(speaking)
+        .avatar_file(tile.participant.user.avatar_file_id.as_deref())
         .status(tile_marks(tile));
         if let Some(sid) = tile.track_sid() {
             let sid = sid.to_owned();
@@ -1306,6 +1355,113 @@ impl VoiceStage {
             .child(biggest_box(tile))
     }
 
+    /// Spotlight shows one tile, so a share that starts out of sight would go unseen: a compact
+    /// row over the top of the stage says so, with Watch (the share, alone) and Dismiss. At most
+    /// [`MAX_OFFERS`] of them, then "and N more", which opens the grid.
+    fn spotlight_offers(
+        &self,
+        tiles: &[Tile],
+        main: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let offers = spotlight_offers(tiles, main, &self.dismissed_offers);
+        if offers.shown.is_empty() {
+            return None;
+        }
+        let stage = cx.entity().downgrade();
+        let mut card = Card::new("voice-spotlight-offers").padding(Padding::None);
+        for tile in &offers.shown {
+            let name = display_name(&tile.participant).to_owned();
+            let (watch_key, dismiss_key) = (tile.key.clone(), tile.key.clone());
+            let Some(watch) = tile.watch() else { continue };
+            let (watch_stage, dismiss_stage) = (stage.clone(), stage.clone());
+            card = card.child(
+                OfferRow::new(
+                    SharedString::from(format!("voice-offer-{}", tile.key)),
+                    format!("{name} is sharing their screen"),
+                    LoungeIcon::ScreenShare,
+                    SharedString::from(format!("voice-offer-watch-{}", tile.key)),
+                    format!("Watch {name}'s screen"),
+                    move |_, cx| {
+                        watch_stage
+                            .update(cx, |stage, cx| {
+                                stage.watch_in_spotlight(watch.clone(), &watch_key, cx)
+                            })
+                            .ok();
+                    },
+                )
+                .size(RowSize::Sm)
+                .dismiss(
+                    SharedString::from(format!("voice-offer-dismiss-{}", tile.key)),
+                    format!("Dismiss {name}'s screen share"),
+                    move |_, cx| {
+                        dismiss_stage
+                            .update(cx, |stage, cx| {
+                                stage.dismissed_offers.insert(dismiss_key.clone());
+                                cx.notify();
+                            })
+                            .ok();
+                    },
+                ),
+            );
+        }
+        if offers.more > 0 {
+            let (row_stage, button_stage) = (stage.clone(), stage);
+            let show_all = move |stage: &mut Self, cx: &mut Context<Self>| {
+                stage.view.show_all();
+                cx.notify();
+            };
+            card = card.child(
+                ListRow::new("voice-offers-more", format!("and {} more", offers.more))
+                    .size(RowSize::Sm)
+                    .label(format!("{} more shares, show them all", offers.more))
+                    .on_click(move |_, cx| {
+                        row_stage.update(cx, |stage, cx| show_all(stage, cx)).ok();
+                    })
+                    .trailing(
+                        Button::new("voice-offers-all", "Show all")
+                            .accessibility_label("Show every share in the grid")
+                            .ghost()
+                            .size(ControlSize::Sm)
+                            .on_click(move |_, _, cx| {
+                                button_stage
+                                    .update(cx, |stage, cx| show_all(stage, cx))
+                                    .ok();
+                            }),
+                    ),
+            );
+        }
+        Some(
+            div()
+                .id("voice-spotlight-offers-bar")
+                .absolute()
+                .top(px(SPACE_SM))
+                .left(px(SPACE_SM))
+                .right(px(SPACE_SM))
+                .flex()
+                .justify_center()
+                // Occludes: a press on a row is the row's, not the tile's under it (which would
+                // toggle Spotlight).
+                .child(
+                    div()
+                        .occlude()
+                        .w_full()
+                        .max_w(px(OFFERS_MAX_WIDTH))
+                        .child(card),
+                )
+                .into_any_element(),
+        )
+    }
+
+    /// Watch on a row over Spotlight: that share, alone.
+    fn watch_in_spotlight(&mut self, watch: Watch, key: &str, cx: &mut Context<Self>) {
+        self.controller.set_watching(watch, true);
+        self.view.spotlit = Some(key.to_owned());
+        self.view.mode = StageMode::Spotlight;
+        self.view.fill = None;
+        cx.notify();
+    }
+
     /// The picture filling the whole window, over everything, until Esc or its button.
     fn fill(&self, tile: &Tile, viewport: Size<Pixels>, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
@@ -1554,7 +1710,8 @@ fn biggest_box(tile: Option<AnyElement>) -> impl IntoElement {
 
 fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
     let tint = hsla(tile_hue(&tile.participant.identity) / 360., 0.65, 0.45, 1.0);
-    let speaking = tile.participant.speaking;
+    let speaking = tile_speaks(tile);
+    let picture = tile.participant.user.avatar_file_id.clone();
     // Room for one: server-muted (red) over deafened over muted, as the web's `pickCompactBadge`.
     let badge = voice_badges(&tile.participant)
         .into_iter()
@@ -1583,17 +1740,29 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
         .child(
             div()
                 .relative()
-                .size(px(COMPACT_AVATAR))
                 .flex_shrink_0()
                 .rounded_full()
-                .bg(tint)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(sem.role.text)
-                .text_size(px(COMPACT_AVATAR * 0.42))
-                .font_weight(FontWeight::MEDIUM)
-                .child(initial(display_name(&tile.participant)))
+                .when(picture.is_none(), |face| {
+                    face.size(px(COMPACT_AVATAR))
+                        .bg(tint)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_color(sem.role.text)
+                        .text_size(px(COMPACT_AVATAR * 0.42))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(initial(display_name(&tile.participant)))
+                })
+                // A profile picture is the kit's avatar, as everywhere: the picture once the app
+                // has it, the initials until then.
+                .when(picture.is_some(), |face| {
+                    face.child(
+                        Avatar::new(display_name(&tile.participant).to_owned())
+                            .size(AvatarSize::Xl)
+                            .file(picture.as_deref())
+                            .decorative(true),
+                    )
+                })
                 .children(badge.map(|badge| {
                     div()
                         .absolute()
@@ -1641,6 +1810,12 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
         }]);
     }
     card
+}
+
+/// Whether the tile wears the speaking ring: its person is talking, and it is them (an avatar, a
+/// camera, watched or not), never a screen share, whose tile is not a person.
+pub(crate) fn tile_speaks(tile: &Tile) -> bool {
+    tile.participant.speaking && tile.stream() != Some(StreamKind::Screen)
 }
 
 fn tile_label(tile: &Tile) -> String {
@@ -1803,6 +1978,12 @@ impl Render for VoiceStage {
         );
         // Only the phone's list scrolls to it, and only at this draw.
         let scroll_to = self.scroll_to.take();
+        let offers = match &layout {
+            StageLayout::Spotlight { main } if fill.is_none() => {
+                self.spotlight_offers(&tiles, main, cx)
+            }
+            _ => None,
+        };
         let body = match layout {
             // The picture filling the window is drawn there alone, not twice.
             _ if fill.is_some() => div().into_any_element(),
@@ -1845,6 +2026,7 @@ impl Render for VoiceStage {
                     .min_h_0()
                     .p(px(if narrow { SPACE_XS } else { SPACE_SM }))
                     .child(body)
+                    .children(offers)
                     .child(ToastAnchor::new()),
             )
             .children(fill)
@@ -2072,5 +2254,98 @@ mod badge_tests {
             ..tile
         };
         assert!(tile_marks(&quiet).is_empty());
+    }
+    fn tile_of(content: TileContent, speaking: bool, is_self: bool, key: &str) -> Tile {
+        Tile {
+            key: key.into(),
+            participant: ParticipantView {
+                identity: key.trim_end_matches("-screen").into(),
+                speaking,
+                is_self,
+                ..ParticipantView::default()
+            },
+            content,
+        }
+    }
+
+    fn track() -> semaphore_core::model::VideoTrackView {
+        semaphore_core::model::VideoTrackView {
+            track_sid: "TR".into(),
+            width: 1,
+            height: 1,
+        }
+    }
+
+    #[test]
+    fn a_speaking_person_has_the_ring_on_every_tile_but_a_share() {
+        let ring = |content| tile_speaks(&tile_of(content, true, false, "a"));
+        assert!(ring(TileContent::Avatar));
+        assert!(ring(TileContent::Camera(track())));
+        // The camera you haven't opened ("Click to watch") rings too.
+        assert!(ring(TileContent::Placeholder(StreamKind::Camera)));
+        assert!(!ring(TileContent::Screen(track())));
+        assert!(!ring(TileContent::Placeholder(StreamKind::Screen)));
+        // Quiet people never do.
+        assert!(!tile_speaks(&tile_of(
+            TileContent::Avatar,
+            false,
+            false,
+            "a"
+        )));
+    }
+
+    fn offers_of(tiles: &[Tile], main: &str, dismissed: &[&str]) -> (Vec<String>, usize) {
+        let dismissed: HashSet<String> = dismissed.iter().map(|key| (*key).to_owned()).collect();
+        let offers = spotlight_offers(tiles, main, &dismissed);
+        (
+            offers.shown.iter().map(|tile| tile.key.clone()).collect(),
+            offers.more,
+        )
+    }
+
+    #[test]
+    fn spotlight_offers_only_shares_out_of_sight_two_at_a_time() {
+        let screen = |key: &str| {
+            tile_of(
+                TileContent::Placeholder(StreamKind::Screen),
+                false,
+                false,
+                key,
+            )
+        };
+        let tiles = vec![
+            tile_of(TileContent::Screen(track()), false, false, "pri-screen"),
+            screen("a-screen"),
+            // A camera nobody opened is not a share.
+            tile_of(
+                TileContent::Placeholder(StreamKind::Camera),
+                false,
+                false,
+                "cam",
+            ),
+            // Yours is on your screen already.
+            tile_of(
+                TileContent::Placeholder(StreamKind::Screen),
+                false,
+                true,
+                "me-screen",
+            ),
+            screen("b-screen"),
+            screen("c-screen"),
+            screen("d-screen"),
+        ];
+        assert_eq!(
+            offers_of(&tiles, "pri-screen", &[]),
+            (vec!["a-screen".to_owned(), "b-screen".to_owned()], 2)
+        );
+        // Dismissed ones are left out of the count as well.
+        assert_eq!(
+            offers_of(&tiles, "pri-screen", &["a-screen", "c-screen"]),
+            (vec!["b-screen".to_owned(), "d-screen".to_owned()], 0)
+        );
+        assert_eq!(
+            offers_of(&tiles[..2], "a-screen", &[]),
+            (Vec::<String>::new(), 0)
+        );
     }
 }

@@ -1003,3 +1003,134 @@ fn a_strip_tiles_buttons_sit_on_its_picture_in_a_portrait_window(cx: &mut TestAp
         }
     }
 }
+
+/// Someone else's share, not watched: `name`'s tile is its Watch tile.
+fn with_sharer(model: &mut VoiceStageModel, name: &str) {
+    model.voice.participants.push(ParticipantView {
+        identity: name.into(),
+        screen_share: Some(VideoTrackView {
+            track_sid: format!("TR_{name}"),
+            width: 1920,
+            height: 1080,
+        }),
+        volume_percent: 100,
+        screen_share_volume_percent: 100,
+        ..Default::default()
+    });
+}
+
+/// Spotlight on `pri`'s watched share, with `others` sharing out of sight.
+fn spotlit_with(cx: &mut TestAppContext, others: &[&str]) -> Open {
+    let mut model = sharing();
+    for name in others {
+        with_sharer(&mut model, name);
+    }
+    let open = open_with(cx, model);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_view(
+                super::StageView {
+                    mode: StageMode::Spotlight,
+                    spotlit: Some("pri-screen".into()),
+                    ..Default::default()
+                },
+                cx,
+            )
+        })
+    });
+    draw(cx, open.window);
+    open
+}
+
+fn found(cx: &mut TestAppContext, open: &Open, id: &'static str) -> usize {
+    cx.update_window(open.window, |_, window, _| window.find_all(id).len())
+        .expect("window")
+}
+
+/// Spotlight shows one tile, so a share that starts out of sight is said over the stage, and Watch
+/// there puts that share alone on it.
+#[gpui_kit::test]
+fn spotlight_says_a_new_share_started_and_watch_opens_it(cx: &mut TestAppContext) {
+    let open = spotlit_with(cx, &["ann"]);
+    assert_eq!(found(cx, &open, "voice-offer-ann-screen"), 1);
+    assert_eq!(
+        found(cx, &open, "voice-offer-pri-screen"),
+        0,
+        "not the one on stage"
+    );
+    click(cx, &open, "voice-offer-watch-ann-screen");
+    assert_eq!(
+        open.recorder.1.lock().unwrap().clone(),
+        [(Watch::new("ann", StreamKind::Screen), true)]
+    );
+    let stage = stage_of(&open, cx);
+    let view = cx.update(|cx| stage.read(cx).view().clone());
+    assert_eq!(view.mode, StageMode::Spotlight);
+    assert_eq!(view.spotlit.as_deref(), Some("ann-screen"));
+}
+
+/// Dismiss stays dismissed for that share, and a share that ends and starts again is a new one.
+#[gpui_kit::test]
+fn a_dismissed_share_stays_dismissed_until_it_ends(cx: &mut TestAppContext) {
+    let open = spotlit_with(cx, &["ann"]);
+    click(cx, &open, "voice-offer-dismiss-ann-screen");
+    assert_eq!(found(cx, &open, "voice-offer-ann-screen"), 0);
+    assert!(
+        open.recorder.1.lock().unwrap().is_empty(),
+        "dismissing watches nothing"
+    );
+    // The same share, the model refreshed: still dismissed.
+    let mut same = sharing();
+    with_sharer(&mut same, "ann");
+    set_model(cx, &open, same);
+    assert_eq!(found(cx, &open, "voice-offer-ann-screen"), 0);
+    // It ends: the row is gone, and the next share by Ann is offered again.
+    set_model(cx, &open, sharing());
+    let mut again = sharing();
+    with_sharer(&mut again, "ann");
+    set_model(cx, &open, again);
+    assert_eq!(found(cx, &open, "voice-offer-ann-screen"), 1);
+}
+
+/// Two rows at most, then "and N more", which opens the grid; nothing of it in the grid.
+#[gpui_kit::test]
+fn past_two_shares_it_says_and_n_more_which_opens_the_grid(cx: &mut TestAppContext) {
+    let open = spotlit_with(cx, &["ann", "bea", "cy", "dee"]);
+    assert_eq!(found(cx, &open, "voice-offer-ann-screen"), 1);
+    assert_eq!(found(cx, &open, "voice-offer-bea-screen"), 1);
+    assert_eq!(found(cx, &open, "voice-offer-cy-screen"), 0);
+    assert_eq!(found(cx, &open, "voice-offers-more"), 1);
+    click(cx, &open, "voice-offers-all");
+    let stage = stage_of(&open, cx);
+    assert_eq!(cx.update(|cx| stage.read(cx).view().mode), StageMode::Grid);
+    for id in ["voice-offer-ann-screen", "voice-offers-more"] {
+        assert_eq!(found(cx, &open, id), 0, "{id} is Spotlight's");
+    }
+}
+
+/// Spotlight on a share nobody else shares over: nothing is said.
+#[gpui_kit::test]
+fn spotlight_with_nothing_out_of_sight_says_nothing(cx: &mut TestAppContext) {
+    let open = spotlit_with(cx, &[]);
+    assert_eq!(found(cx, &open, "voice-spotlight-offers-bar"), 0);
+}
+
+/// The green ring follows the person: on their tile while their camera is unwatched too, never
+/// on a share.
+#[gpui_kit::test]
+fn the_speaking_ring_is_on_an_unwatched_camera_and_never_on_a_share(cx: &mut TestAppContext) {
+    let mut model = sharing();
+    model.watched.clear();
+    model.voice.participants[0].speaking = true;
+    // Their camera is on, unwatched: a "Click to watch" tile, and they are talking.
+    model.voice.participants[0].camera = Some(VideoTrackView {
+        track_sid: "TR_cam".into(),
+        width: 640,
+        height: 480,
+    });
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    // Two tiles of the same speaker: the camera's wears the ring, the share's does not.
+    assert_eq!(found(cx, &open, "media-speaking-ring"), 1);
+}

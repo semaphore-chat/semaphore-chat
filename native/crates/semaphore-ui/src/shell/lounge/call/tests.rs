@@ -14,8 +14,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
-    LocalMediaView, LocalShare, ParticipantView, UserView, VideoTrackView, VoiceEnded,
-    VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
+    JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, UserView, VideoTrackView,
+    VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -223,6 +223,39 @@ fn the_mic_says_why_it_can_do_nothing() {
     assert!(!bar(|m| m.server_muted = true).live());
 }
 
+/// A timeout explains the mic, the camera and the share alike, with the clock time the app wrote.
+#[test]
+fn a_timeout_is_the_reason_for_the_mic_the_camera_and_the_share() {
+    use LineTone::*;
+    let timed_out = |until: Option<&str>| {
+        let mut stage = stage(VoiceStatus::Connected);
+        stage.voice.local.may_speak = false;
+        stage.voice.local.may_camera = false;
+        stage.voice.local.may_share = false;
+        stage.timed_out_until = until.map(str::to_owned);
+        CallBarModel::from_stage(&stage).expect("a call")
+    };
+    let model = timed_out(Some("3:40 PM"));
+    let reason = "Timed out: you can listen until 3:40 PM";
+    assert_eq!(mic_unavailable_reason(&model).as_deref(), Some(reason));
+    assert_eq!(text(&model), Some((reason.to_owned(), Secondary, true)));
+    assert_eq!(model.camera_name(), reason);
+    assert_eq!(model.screen_name(), reason);
+    assert!(!model.live(), "the mic doesn't look on");
+
+    // No timeout: the channel's own words.
+    let model = timed_out(None);
+    assert_eq!(
+        mic_unavailable_reason(&model).as_deref(),
+        Some("You can't speak in this channel")
+    );
+    assert_eq!(model.camera_name(), "You can't use video in this channel");
+    assert_eq!(
+        model.screen_name(),
+        "You can't share your screen in this channel"
+    );
+}
+
 #[test]
 fn the_mic_is_blocked_when_connected_without_the_right_to_speak() {
     use LineTone::*;
@@ -370,32 +403,150 @@ fn the_summary_counts_by_kind_shares_first() {
     );
 }
 
+/// The web's end reasons (`voiceEndReason.ts`, `voiceNoticeModel.ts`): title, second line,
+/// severity, and whether Retry is offered (only for a connection lost for good).
 #[test]
-fn a_lost_connection_offers_retry_and_a_plain_ending_does_not() {
-    let room = VoiceRoom::Channel {
-        channel_id: "vc".into(),
-        community_id: None,
-    };
-    let lost = ended_notice(&VoiceEnded {
-        room: room.clone(),
-        while_reconnecting: true,
-        error: Some("no route".into()),
-        options: VoiceJoinOptions::default(),
-    });
-    assert!(lost.retry);
-    assert_eq!(lost.severity, NoticeSeverity::Error);
-    assert_eq!(
-        lost.title,
-        "Lost connection to voice and could not reconnect"
-    );
-    let plain = ended_notice(&VoiceEnded {
-        room,
-        while_reconnecting: false,
-        error: None,
-        options: VoiceJoinOptions::default(),
-    });
-    assert!(!plain.retry);
-    assert!(join_failed_notice().retry);
+fn every_end_reason_reads_as_the_web_words_it() {
+    use NoticeSeverity::{Error, Info, Warning};
+    let table = [
+        (
+            VoiceEndReason::DuplicateIdentity,
+            "You joined from another device",
+            "Voice moved to the device you joined from last.",
+            Info,
+            false,
+        ),
+        (
+            VoiceEndReason::ParticipantRemoved,
+            "You were removed from the voice channel",
+            "A moderator removed you, or your access to the channel changed.",
+            Warning,
+            false,
+        ),
+        (
+            VoiceEndReason::RoomDeleted,
+            "The voice channel was closed",
+            "The call ended on the server.",
+            Info,
+            false,
+        ),
+        (
+            VoiceEndReason::ReconnectFailed,
+            "Lost connection to voice and could not reconnect",
+            "Check your connection, then try again.",
+            Error,
+            true,
+        ),
+        (
+            VoiceEndReason::AccessLost,
+            "You no longer have access to this voice channel",
+            "Your permissions changed while you were reconnecting.",
+            Warning,
+            false,
+        ),
+        (
+            VoiceEndReason::ChannelNotFound,
+            "This voice channel no longer exists",
+            "It may have been deleted.",
+            Warning,
+            false,
+        ),
+        (
+            VoiceEndReason::SessionExpired,
+            "Your session has ended. Sign in again to rejoin voice",
+            "You were signed out on this device.",
+            Warning,
+            false,
+        ),
+        (
+            VoiceEndReason::CallDeclined,
+            "Call declined",
+            "They declined this call.",
+            Info,
+            false,
+        ),
+        (
+            VoiceEndReason::Other,
+            "The call ended",
+            "You're no longer in the voice call.",
+            Info,
+            false,
+        ),
+    ];
+    for (reason, title, message, severity, retry) in table {
+        let notice = ended_notice(&VoiceEnded {
+            room: VoiceRoom::Channel {
+                channel_id: "vc".into(),
+                community_id: None,
+            },
+            reason,
+            // The notice follows the reason, not how the call was when it ended.
+            while_reconnecting: true,
+            error: Some("no route".into()),
+            options: VoiceJoinOptions::default(),
+        });
+        assert_eq!(notice.title, title, "{reason:?}");
+        assert_eq!(notice.message, message, "{reason:?}");
+        assert_eq!(notice.severity, severity, "{reason:?}");
+        assert_eq!(notice.retry, retry, "{reason:?}");
+    }
+}
+
+/// The web's join failures (`joinFailure.ts`): the copy, and Retry only where it can help.
+#[test]
+fn every_join_failure_reads_as_the_web_words_it() {
+    let table = [
+        (
+            JoinFailureClass::MediaUnreachable,
+            "Can't connect to voice",
+            "Can't reach the voice server's media ports. Your network may be blocking UDP: try another network, or ask your admin to check the TURN fallback.",
+            true,
+        ),
+        (
+            JoinFailureClass::ServerUnreachable,
+            "Can't reach the voice server",
+            "Check your internet connection. If it's working, the voice server may be down or blocked: ask your admin.",
+            true,
+        ),
+        (
+            JoinFailureClass::Permission,
+            "You can't join this voice channel",
+            "You don't have permission to connect here. Ask a moderator if you think you should.",
+            false,
+        ),
+        (
+            JoinFailureClass::NotFound,
+            "Voice channel not found",
+            "It may have been deleted.",
+            false,
+        ),
+        (
+            JoinFailureClass::Session,
+            "Your session has ended",
+            "Sign in again to join voice.",
+            false,
+        ),
+        (
+            JoinFailureClass::ServerError,
+            "Voice server error",
+            "Something went wrong on the server. Try again in a moment.",
+            true,
+        ),
+        (
+            JoinFailureClass::Unknown,
+            "Couldn't join voice",
+            "Something went wrong while connecting.",
+            true,
+        ),
+    ];
+    for (class, title, message, retry) in table {
+        let notice = join_failed_notice(class);
+        assert_eq!(notice.title, title, "{class:?}");
+        assert_eq!(notice.message, message, "{class:?}");
+        assert_eq!(notice.retry, retry, "{class:?}");
+        // A failed join is always an error, as the web's.
+        assert_eq!(notice.severity, NoticeSeverity::Error, "{class:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -841,12 +992,13 @@ fn the_notice_retries_only_when_it_can_help(cx: &mut TestAppContext) {
         Host(Box::new(move |_, _| {
             let (retry, dismiss) = (log.clone(), log.clone());
             let model = if log.borrow().is_empty() {
-                join_failed_notice()
+                join_failed_notice(JoinFailureClass::Unknown)
             } else {
                 ended_notice(&VoiceEnded {
                     room: VoiceRoom::Dm {
                         dm_group_id: "d".into(),
                     },
+                    reason: VoiceEndReason::Other,
                     while_reconnecting: false,
                     error: None,
                     options: VoiceJoinOptions::default(),

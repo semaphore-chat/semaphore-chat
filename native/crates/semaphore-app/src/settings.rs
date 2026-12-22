@@ -206,7 +206,12 @@ pub struct Settings {
     pub screen_share_volumes: BTreeMap<String, u8>,
     pub close_to_tray: bool,
     pub window: Option<WindowState>,
-    pub last_channel: Option<String>,
+    /// The text channel last viewed in each community, by `"<server URL> <user id>"` and then
+    /// community id: a community opens there again after a restart. Kept per server and account
+    /// so two of either never share one. (The old single `last_channel` string was never read;
+    /// a file that has it still loads, and it is dropped on the next save.)
+    #[serde(deserialize_with = "lenient_last_channels")]
+    pub last_channels: BTreeMap<String, BTreeMap<String, String>>,
     /// "Load pictures and previews from other sites" on a server older than its synced setting
     /// (`loadRemoteContent`, v0.11.0), which keeps it on this device only; off by default. A
     /// server with the setting decides on its own, and this is neither read nor written there
@@ -269,6 +274,17 @@ where
     Ok(serde_json::from_value(value).ok().flatten())
 }
 
+/// Remembered channels that don't read are none, and never cost the rest of the settings.
+fn lenient_last_channels<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<String, BTreeMap<String, String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
 /// A server's name as the person typed it, with the server it was typed for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SavedServerName {
@@ -276,7 +292,50 @@ pub struct SavedServerName {
     pub name: String,
 }
 
+/// What [`Settings::last_channels`] is keyed by: the server's address and the account.
+pub fn last_channel_scope(server_url: &str, user_id: &str) -> String {
+    format!("{server_url} {user_id}")
+}
+
 impl Settings {
+    /// The channels to reopen for one server and account, by community id.
+    pub fn last_channels_for(&self, scope: &str) -> std::collections::HashMap<String, String> {
+        self.last_channels
+            .get(scope)
+            .map(|channels| channels.clone().into_iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Remembers (`Some`) or forgets (`None`) a community's channel for one scope; whether that
+    /// changed anything.
+    pub fn set_last_channel(
+        &mut self,
+        scope: &str,
+        community_id: &str,
+        channel_id: Option<&str>,
+    ) -> bool {
+        match channel_id {
+            Some(channel_id) => {
+                let channels = self.last_channels.entry(scope.to_owned()).or_default();
+                if channels.get(community_id).map(String::as_str) == Some(channel_id) {
+                    return false;
+                }
+                channels.insert(community_id.to_owned(), channel_id.to_owned());
+                true
+            }
+            None => {
+                let Some(channels) = self.last_channels.get_mut(scope) else {
+                    return false;
+                };
+                let removed = channels.remove(community_id).is_some();
+                if channels.is_empty() {
+                    self.last_channels.remove(scope);
+                }
+                removed
+            }
+        }
+    }
+
     /// The name saved for this server: none for any other address.
     pub fn name_for(&self, url: &str) -> Option<&str> {
         self.server_name
@@ -340,7 +399,7 @@ impl Default for Settings {
             // On, like Electron. Closing only hides while a tray host shows our icon.
             close_to_tray: true,
             window: None,
-            last_channel: None,
+            last_channels: BTreeMap::new(),
             third_party_media: false,
             remote_off_pending: std::collections::BTreeSet::new(),
             theme: None,
@@ -568,6 +627,13 @@ impl SettingsStore {
             *percent = (*percent).min(MAX_USER_VOLUME);
         }
         self.save()
+    }
+
+    /// Changes the settings in memory only: the caller saves them soon with [`Self::save`], or the
+    /// next [`Self::update`] does. For a change that comes in bursts.
+    pub fn update_unsaved(&mut self, change: impl FnOnce(&mut Settings)) {
+        change(&mut self.settings);
+        self.settings.version = CURRENT_VERSION;
     }
 
     /// Sets one user's volume, clamped to 0..=200, and saves.
@@ -806,7 +872,7 @@ mod tests {
                     audio: false,
                 };
                 s.close_to_tray = true;
-                s.last_channel = Some("cc-general".into());
+                s.set_last_channel("https://a.example 1", "c1", Some("cc-general"));
                 s.third_party_media = true;
                 s.call_card = Some(StoredCallCard {
                     corner: "top-left".into(),
@@ -848,6 +914,89 @@ mod tests {
         assert!(
             store.get().voice.noise_suppression,
             "absent fields take defaults"
+        );
+    }
+
+    /// The last channel of each community is kept per server and account across a restart; the old
+    /// file's lone `last_channel` string (never read) and an entry that doesn't read both load
+    /// without costing the rest.
+    #[test]
+    fn the_last_channels_survive_a_restart_and_stay_with_their_server_and_account() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.file(),
+            r#"{"version":4,"close_to_tray":true,"last_channel":"cc-general"}"#,
+        )
+        .unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(store.get().close_to_tray, "an old file loads");
+        assert!(store.get().last_channels.is_empty());
+        let (a1, a2) = (
+            last_channel_scope("https://a.example", "u1"),
+            last_channel_scope("https://a.example", "u2"),
+        );
+        let b1 = last_channel_scope("https://b.example", "u1");
+        store
+            .update(|s| {
+                assert!(s.set_last_channel(&a1, "c1", Some("general")));
+                assert!(!s.set_last_channel(&a1, "c1", Some("general")), "no change");
+                assert!(s.set_last_channel(&a1, "c2", Some("news")));
+                assert!(s.set_last_channel(&a2, "c1", Some("random")));
+                assert!(s.set_last_channel(&b1, "c1", Some("other")));
+            })
+            .unwrap();
+        let again = SettingsStore::load(&dir.0);
+        let get = |scope: &str, community: &str| {
+            again.get().last_channels_for(scope).get(community).cloned()
+        };
+        assert_eq!(get(&a1, "c1").as_deref(), Some("general"));
+        assert_eq!(get(&a1, "c2").as_deref(), Some("news"));
+        assert_eq!(get(&a2, "c1").as_deref(), Some("random"), "another account");
+        assert_eq!(get(&b1, "c1").as_deref(), Some("other"), "another server");
+        assert_eq!(get(&a2, "c2"), None);
+        let text = std::fs::read_to_string(dir.file()).unwrap();
+        assert!(!text.contains("\"last_channel\""), "the old field is gone");
+        // Forgetting one leaves the others, and the last one takes its scope with it.
+        let mut settings = again.get().clone();
+        assert!(settings.set_last_channel(&a1, "c1", None));
+        assert!(!settings.set_last_channel(&a1, "c1", None));
+        assert!(settings.last_channels_for(&a1).contains_key("c2"));
+        assert!(settings.set_last_channel(&a1, "c2", None));
+        assert!(!settings.last_channels.contains_key(&a1));
+        // An entry that doesn't read is none, and the rest of the file stays.
+        for bad in [r#""x""#, r#"{"s":"x"}"#, "7", "null"] {
+            let dir = TempDir::new();
+            std::fs::write(
+                dir.file(),
+                format!(r#"{{"version":4,"close_to_tray":true,"last_channels":{bad}}}"#),
+            )
+            .unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert!(store.get().close_to_tray, "{bad}");
+            assert!(store.get().last_channels.is_empty(), "{bad}");
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{bad}");
+        }
+    }
+
+    /// `update_unsaved` changes memory only, so a burst of channel changes writes once, on `save`.
+    #[test]
+    fn an_unsaved_update_waits_for_the_save() {
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        store.update_unsaved(|s| {
+            s.set_last_channel("s u", "c1", Some("general"));
+        });
+        assert!(!dir.file().exists(), "nothing written yet");
+        assert_eq!(store.get().version, CURRENT_VERSION);
+        store.save().unwrap();
+        let again = SettingsStore::load(&dir.0);
+        assert_eq!(
+            again
+                .get()
+                .last_channels_for("s u")
+                .get("c1")
+                .map(String::as_str),
+            Some("general")
         );
     }
 

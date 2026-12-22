@@ -7,7 +7,9 @@ mod common;
 use common::*;
 use semaphore_core::QueryKey;
 use semaphore_core::cache::keys;
-use semaphore_core::model::{Conversation, LoadState, SoundCue, ViewKey, VoiceRoom, VoiceStatus};
+use semaphore_core::model::{
+    Conversation, LoadState, SoundCue, ViewKey, VoiceEndReason, VoiceRoom, VoiceStatus,
+};
 use semaphore_core::platform::CoreEvent;
 use serde_json::{Value, json};
 use std::sync::atomic::Ordering;
@@ -1047,6 +1049,31 @@ async fn a_decline_by_the_other_person_ends_the_callers_one_to_one_call() {
         "{:?}",
         rig.media.calls.lock().unwrap()
     );
+}
+
+/// The caller is told why the bar went: the call was declined, with nothing to retry.
+#[tokio::test]
+async fn a_declined_one_to_one_call_says_it_was_declined() {
+    let mut rig = in_dm_call(DM).await;
+    rig.core.ingest(declined(DM, "bob", false));
+    rig.settle().await;
+    let ended = rig.core.voice().ended.expect("the call says how it ended");
+    assert_eq!(ended.reason, VoiceEndReason::CallDeclined);
+    assert_eq!(
+        ended.room,
+        VoiceRoom::Dm {
+            dm_group_id: DM.into()
+        }
+    );
+}
+
+/// Hanging up yourself says nothing.
+#[tokio::test]
+async fn leaving_a_dm_call_yourself_says_nothing_ended() {
+    let mut rig = in_dm_call(DM).await;
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.core.voice().ended, None);
 }
 
 #[tokio::test]

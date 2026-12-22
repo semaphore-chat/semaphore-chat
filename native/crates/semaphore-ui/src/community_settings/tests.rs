@@ -827,6 +827,8 @@ fn channel(id: &str, kind: ChannelKind, position: i32, private: bool) -> Channel
         unread_count: 0,
         mention_count: 0,
         voice_users: Vec::new(),
+        voice_deafened: Vec::new(),
+        voice_server_muted: Vec::new(),
         slowmode_seconds: 30,
         permissions: None,
         preset: ChannelPreset::Normal,

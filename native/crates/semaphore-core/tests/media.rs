@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use semaphore_core::model::{
     ConnectionQuality, LocalMediaView, LocalShare, ParticipantView, UserView, VideoDemand,
-    VideoTrackView, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
+    VideoTrackView, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_wire::enums::ErrorCode;
@@ -266,6 +266,62 @@ async fn the_engine_ending_a_call_ends_it_here_and_on_the_server() {
     assert!(matches!(ended.room, VoiceRoom::Channel { .. }));
     assert!(!ended.while_reconnecting);
     assert_eq!(ended.error.as_deref(), Some("removed from the room"));
+    // An engine that says nothing a reason can be sorted from: a plain ending.
+    assert_eq!(ended.reason, VoiceEndReason::Other);
+}
+
+/// The engine names the endings the server meant (LiveKit's `DisconnectReason`), and core sorts
+/// them: joined from another device, removed, the room closed. Reconnecting when it ended is a
+/// lost connection whatever else it said.
+#[tokio::test]
+async fn the_engines_reason_sorts_why_the_call_ended() {
+    let cases = [
+        (
+            "DuplicateIdentity",
+            VoiceStatus::Connected,
+            VoiceEndReason::DuplicateIdentity,
+        ),
+        (
+            "ParticipantRemoved",
+            VoiceStatus::Connected,
+            VoiceEndReason::ParticipantRemoved,
+        ),
+        (
+            "RoomDeleted",
+            VoiceStatus::Connected,
+            VoiceEndReason::RoomDeleted,
+        ),
+        ("no route", VoiceStatus::Connected, VoiceEndReason::Other),
+        (
+            "no route",
+            VoiceStatus::Reconnecting,
+            VoiceEndReason::ReconnectFailed,
+        ),
+        (
+            "could not reconnect after 8 attempts: timed out",
+            VoiceStatus::Reconnecting,
+            VoiceEndReason::ReconnectFailed,
+        ),
+    ];
+    for (error, was, reason) in cases {
+        let rig = in_call(&["me"]).await;
+        rig.core
+            .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+        if was == VoiceStatus::Reconnecting {
+            rig.core
+                .ingest_media(CALL, report(VoiceStatus::Reconnecting, Vec::new()));
+        }
+        rig.core.ingest_media(
+            CALL,
+            VoiceView {
+                status: VoiceStatus::Disconnected,
+                error: Some(error.into()),
+                ..VoiceView::default()
+            },
+        );
+        let ended = rig.core.voice().ended.expect("ended");
+        assert_eq!(ended.reason, reason, "{error} while {was:?}");
+    }
 }
 
 #[tokio::test]
@@ -757,6 +813,16 @@ async fn a_rejoin_token_refused_for_good_ends_the_call_and_stops_the_engine() {
         assert_eq!(voice.status, VoiceStatus::Disconnected, "{status}");
         let ended = voice.ended.expect("the call says how it ended");
         assert!(ended.while_reconnecting, "{status}");
+        // Core knows why better than the engine: access lost, or the channel is gone.
+        assert_eq!(
+            ended.reason,
+            if status == 403 {
+                VoiceEndReason::AccessLost
+            } else {
+                VoiceEndReason::ChannelNotFound
+            },
+            "{status}"
+        );
         assert_eq!(ended.error.as_deref(), Some("no access"), "{status}");
         assert!(
             media_calls(&rig).contains(&"disconnect".to_owned()),

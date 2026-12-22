@@ -34,8 +34,9 @@ pub use inbox::{
     inbox_time, mention_item, tab_load,
 };
 pub use members_island::MembersIsland;
+pub(crate) use user_card::account_state;
 pub use user_card::{ACCOUNT_MENU_LABEL, UserCard};
-pub use voice_room::VoiceRoomCard;
+pub use voice_room::{VoiceRoomCard, watch_label};
 
 use crate::kit::list_focus::{ListFocusHost, ListKeys, ListOrientation, list_key};
 use crate::kit::{LoadResult, LoadState, LoadStateView};
@@ -112,8 +113,9 @@ impl Face {
     }
 }
 
-/// One person in a voice room. The marks are known only for the room you are in (the call's
-/// participants); other rooms' people come from voice presence, without them.
+/// One person in a voice room. In the room you are in the marks come from the call's participants.
+/// In other rooms' they come from voice presence, which carries only `deafened` and a moderator's
+/// mute (`muted`); `streaming`, `camera` and the watch marks stay off there.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct RoomPerson {
     pub id: String,
@@ -123,6 +125,15 @@ pub struct RoomPerson {
     pub deafened: bool,
     /// Sharing their screen.
     pub streaming: bool,
+    /// Their camera is on. Known only in the room you are in, like `streaming`.
+    pub camera: bool,
+    /// Their screen share or camera can be watched from this row: someone else's, in the room
+    /// you are in.
+    pub watchable: bool,
+    /// You are watching their screen share.
+    pub watching_screen: bool,
+    /// You are watching their camera.
+    pub watching_camera: bool,
 }
 
 /// One member in the members island.

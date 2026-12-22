@@ -445,13 +445,27 @@ impl VideoPlayer {
             .child(actions)
     }
 
-    fn control_bar(&self, radius: Pixels, cx: &mut Context<Self>) -> impl IntoElement {
+    fn control_bar(
+        &self,
+        radius: Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let ink = Ink::on_video(cx);
         let (expand_icon, expand_label) = if self.expanded {
             (LoungeIcon::X, "Close expanded view")
         } else {
             (LoungeIcon::Maximize, "Expand")
         };
+        let width = if self.expanded {
+            f32::from(window.viewport_size().width)
+        } else {
+            self.size.0
+        };
+        let parts = model::bar_parts(
+            width,
+            model::time_label(self.playback.position, self.playback.duration).len(),
+        );
         div()
             .id("player-controls")
             .test_support()
@@ -465,7 +479,7 @@ impl VideoPlayer {
             .pt(px(4.))
             .pb(px(2.))
             .rounded_b(radius)
-            .bg(black().opacity(0.6))
+            .bg(bar_strip())
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(
                 div()
@@ -486,19 +500,37 @@ impl VideoPlayer {
                     .items_center()
                     .gap(px(4.))
                     .child(controls::play_button(&self.playback.phase, ink, cx))
-                    .child(controls::time::<Self>(&self.playback, ink))
+                    .children(
+                        parts
+                            .time
+                            .then(|| controls::time::<Self>(&self.playback, ink)),
+                    )
                     .child(div().flex_1())
-                    .child(controls::mute_button(&self.playback, ink, cx))
-                    .child(controls::volume_slider(&self.volume))
-                    .child(
+                    .children(parts.download.then(|| {
+                        IconButton::new("player-save", LoungeIcon::Download, "Download")
+                            .small()
+                            .color(white())
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.emit_for_file(cx, |file_id| PlayerViewEvent::Download {
+                                    file_id,
+                                })
+                            }))
+                    }))
+                    .children(
+                        parts
+                            .mute
+                            .then(|| controls::mute_button(&self.playback, ink, cx)),
+                    )
+                    .children(parts.volume.then(|| controls::volume_slider(&self.volume)))
+                    .children(parts.expand.then(|| {
                         IconButton::new("player-expand", expand_icon, expand_label)
                             .small()
                             .color(white())
                             .on_click(cx.listener(|view, _, window, cx| {
                                 let expanded = !view.expanded;
                                 view.set_expanded(expanded, window, cx);
-                            })),
-                    ),
+                            }))
+                    })),
             )
     }
 
@@ -542,7 +574,7 @@ impl VideoPlayer {
     }
 
     /// Picture, centre and controls, filling whatever holds it.
-    fn stage(&self, radius: Pixels, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn stage(&self, radius: Pixels, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let shown = model::video_shown(&self.playback.phase, self.playback.has_frame(), self.awake);
         let picture = self.picture(shown.picture, radius);
         let center = self.center(shown.center, radius, cx);
@@ -578,8 +610,19 @@ impl VideoPlayer {
                     .child(center)
             }))
             .children(caption)
-            .when(shown.controls, |el| el.child(self.control_bar(radius, cx)))
+            .when(shown.controls, |el| {
+                el.child(self.control_bar(radius, window, cx))
+            })
     }
+}
+
+/// The control bar's strip: dark enough to read white controls over any picture, and lifted off
+/// pure black so it still shows over the black bars beside a tall video (plain translucent
+/// black is invisible there, and the strip looks as wide as the picture only).
+pub(super) fn bar_strip() -> Hsla {
+    let mut strip = black().blend(white().opacity(0.12));
+    strip.a = 0.85;
+    strip
 }
 
 impl PlayerView for VideoPlayer {
@@ -630,7 +673,7 @@ impl Render for VideoPlayer {
                 .track_focus(&self.focus)
                 .key_context("VideoPlayer")
                 .on_key_down(cx.listener(Self::on_key))
-                .child(self.stage(px(RADIUS_MD - 1.), cx));
+                .child(self.stage(px(RADIUS_MD - 1.), window, cx));
         }
         let viewport = window.viewport_size();
         let overlay = div()
@@ -643,7 +686,7 @@ impl Render for VideoPlayer {
             .w(viewport.width)
             .h(viewport.height)
             .bg(black())
-            .child(self.stage(px(0.), cx));
+            .child(self.stage(px(0.), window, cx));
         inline
             .child(
                 div()

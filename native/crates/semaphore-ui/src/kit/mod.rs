@@ -72,7 +72,7 @@ pub use chat::{
 };
 pub use controls::{
     Button, ButtonSize, CheckState, Checkbox, IconButton, IconButtonVariant, KeyCap, Orientation,
-    Radio, RadioGroup, RadioOption, Slider, Switch, icon_button_name,
+    PillButton, Radio, RadioGroup, RadioOption, Slider, Switch, icon_button_name,
 };
 pub use display::{
     Alert, Avatar, AvatarImages, AvatarShape, AvatarSize, AvatarStack, Badge, BadgeTone,

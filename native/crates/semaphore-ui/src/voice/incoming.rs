@@ -24,8 +24,6 @@ pub struct IncomingProps {
     pub is_group: bool,
     /// Accept was pressed and the join hasn't finished: a spinner, both buttons held.
     pub accepting: bool,
-    /// Why accepting failed. The ring carries on, so trying again is one press.
-    pub error: Option<String>,
     /// Phone and tablet: 44px targets.
     pub touch: bool,
 }
@@ -143,12 +141,7 @@ pub fn incoming_call_banner(
                     text(Variant::Body2, incoming_subtitle(call, props.is_group))
                         .text_color(sem.role.text_secondary)
                         .truncate(),
-                )
-                .children(props.error.clone().map(|error| {
-                    text(Variant::Body2, error)
-                        .text_color(sem.role.danger)
-                        .truncate()
-                })),
+                ),
         )
         .child(
             div()

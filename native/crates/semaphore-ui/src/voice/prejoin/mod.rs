@@ -111,7 +111,7 @@ pub(super) fn count_label(view: &VoicePreJoinView) -> Option<String> {
 }
 
 /// When a timeout ends, on the panel's display clock: the time today, else the day too.
-pub(super) fn until_label(time: &TimeFormat, until_ms: i64) -> String {
+pub fn until_label(time: &TimeFormat, until_ms: i64) -> String {
     let clock = time.clock(until_ms);
     if time.day(until_ms) == time.day(time.now.now_ms()) {
         clock
