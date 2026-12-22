@@ -53,4 +53,49 @@ spec:
                   {{- end }}
           {{- end }}
     {{- end }}
+{{- if contains "nginx" (.Values.ingress.className | default "") }}
+{{- /*
+ingress-nginx buffers a request body before passing it on, so the backend
+would check an upload's access token only after the whole file arrived.
+Annotations apply to a whole Ingress, so the upload route gets its own.
+*/}}
+{{- $uploadRules := list }}
+{{- range $host := .Values.ingress.hosts }}
+{{- range $host.paths }}
+{{- if eq .path "/api" }}
+{{- $uploadRules = append $uploadRules (dict "host" $host.host "service" .service) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- if $uploadRules }}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ include "semaphore-chat.fullname" . }}-upload
+  labels:
+    {{- include "semaphore-chat.labels" . | nindent 4 }}
+  annotations:
+    {{- toYaml (merge (dict "nginx.ingress.kubernetes.io/proxy-request-buffering" "off") (deepCopy (.Values.ingress.annotations | default dict))) | nindent 4 }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    {{- range $uploadRules }}
+    - host: {{ .host | quote }}
+      http:
+        paths:
+          - path: /api/file-upload
+            pathType: Exact
+            backend:
+              service:
+                name: {{ include "semaphore-chat.fullname" $ }}-{{ .service }}
+                port:
+                  {{- if eq .service "frontend" }}
+                  number: {{ $.Values.frontend.service.port }}
+                  {{- else }}
+                  number: {{ $.Values.backend.service.port }}
+                  {{- end }}
+    {{- end }}
+{{- end }}
+{{- end }}
 {{- end }}

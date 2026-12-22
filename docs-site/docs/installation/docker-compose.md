@@ -680,6 +680,15 @@ If you chose the "With Caddy" setup, this is already handled. For the other setu
 
 Routed this way, the frontend's nginx is the backend's one trusted proxy hop (`TRUST_PROXY: 1`). nginx takes the client address from your proxy's `X-Forwarded-For` when the proxy's address is in `TRUSTED_PROXIES` (the examples list the private and loopback ranges; see [Reverse proxy](configuration.md#reverse-proxy)) and passes it on, so rate limits and session IPs are per client. Have your proxy set `X-Forwarded-For` (Caddy, Traefik and ingress-nginx do). The examples publish port 5173 on `127.0.0.1` for a proxy on the same host. If clients reach port 5173 directly instead, remove `TRUSTED_PROXIES`: a client that reaches it from a trusted address could spoof its IP. You can also route `/api` and `/socket.io` straight to the backend (port 3000), as in the diagram above. Keep `TRUST_PROXY` equal to the real number of hops. The examples bind the backend to `127.0.0.1` so that only a proxy on the same host can reach it. Never publish port 3000 beyond that: a client that reaches the backend directly can spoof its IP. See [Reverse proxy](configuration.md#reverse-proxy).
 
+#### Large uploads behind your own proxy
+
+Uploads (`POST /api/file-upload`, 500 MB by default) can take a long time on a slow connection. The backend allows 2 hours for a whole request and drops one that sends nothing for 2 minutes. A proxy in front must not be stricter, and should pass the body on as it arrives, so that an expired sign-in is refused at once instead of after the whole file:
+
+- **Caddy**: the `Caddyfile` above needs nothing. Caddy streams request bodies and has no body timeout by default; if you set the global `servers > timeouts > read_body` option, allow for your slowest upload.
+- **nginx**: in the location that serves uploads, set `client_max_body_size 512M;`, `proxy_http_version 1.1;`, `proxy_request_buffering off;`, and `proxy_send_timeout` and `proxy_read_timeout` of `10m`.
+- **Traefik** (2.11.2 and later, and 3): the entry point cuts any request that takes over 60 seconds to arrive. Raise it, for example `--entryPoints.websecure.transport.respondingTimeouts.readTimeout=2h`. Traefik streams bodies unless you add the Buffering middleware.
+- **ingress-nginx**: see [Ingress](kubernetes.md#ingress).
+
 ### Data persistence
 
 Docker Compose uses named volumes for PostgreSQL and Redis data. These persist across container restarts.
