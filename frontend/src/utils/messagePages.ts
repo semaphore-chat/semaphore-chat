@@ -1,0 +1,31 @@
+/** Reading one page of a channel's or DM's message list: shared by the query (useMessages) and the resync. */
+import type { QueryKey } from '@tanstack/react-query';
+import { messagesControllerFindAllForChannel, messagesControllerFindAllForGroup } from '../api-client/sdk.gen';
+import type { MessagesPage } from './messageCacheUpdaters';
+
+export interface MessageList {
+  type: 'channel' | 'dm';
+  id: string;
+}
+
+export async function fetchMessagesPage({
+  type,
+  id,
+  pageParam,
+  signal,
+}: MessageList & { pageParam: string; signal: AbortSignal }): Promise<MessagesPage> {
+  const query = { limit: 25, continuationToken: pageParam };
+  const { data } =
+    type === 'channel'
+      ? await messagesControllerFindAllForChannel({ path: { channelId: id }, query, throwOnError: true, signal })
+      : await messagesControllerFindAllForGroup({ path: { groupId: id }, query, throwOnError: true, signal });
+  return data;
+}
+
+/** The list a query key reads, if it is a channel's or DM's message list. */
+export function messageListFromKey(queryKey: QueryKey): MessageList | undefined {
+  const { _id, path } = (queryKey[0] ?? {}) as { _id?: string; path?: { channelId?: string; groupId?: string } };
+  if (_id === 'messagesControllerFindAllForChannel' && path?.channelId) return { type: 'channel', id: path.channelId };
+  if (_id === 'messagesControllerFindAllForGroup' && path?.groupId) return { type: 'dm', id: path.groupId };
+  return undefined;
+}

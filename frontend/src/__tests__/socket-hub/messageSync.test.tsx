@@ -1,0 +1,461 @@
+/**
+ * #839: a loaded message list is re-read after a reconnect by our own resync, which socket events never cancel.
+ * Real `useMessages` and handlers; every fetch is held open and answered by the test, so each test names its race.
+ */
+import React from 'react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, renderHook } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { useMessages } from '../../hooks/useMessages';
+import {
+  handleNewMessage,
+  handleUpdateMessage,
+  handleDeleteMessage,
+  handleReactionAdded,
+  handleMessagePinned,
+} from '../../socket-hub/handlers/messageHandlers';
+import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
+import { retryFailedQueries } from '../../socket-hub/messageSync';
+import { prependMessageToInfinite, type MessagesInfiniteData } from '../../utils/messageCacheUpdaters';
+import { reconcileAfterSend, messagesQueryKeyFor } from '../../utils/optimisticSend';
+import { VoiceSessionType } from '../../contexts/VoiceContext';
+import type { Message } from '../../types/message.type';
+import { createMessage } from '../test-utils';
+
+interface Call {
+  id: string;
+  token: string;
+  signal: AbortSignal;
+  answer: (messages: Message[], continuationToken?: string) => Promise<void>;
+  fail: (error: unknown) => Promise<void>;
+}
+
+const calls: Call[] = vi.hoisted(() => []);
+
+/** Lets fetches, notifications and `ms` of timers run. */
+const advance = (ms = 0) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+vi.mock('../../api-client/sdk.gen', () => {
+  const held = (options: { path: Record<string, string>; query: { continuationToken?: string }; signal: AbortSignal }) =>
+    new Promise((resolve, reject) => {
+      calls.push({
+        id: options.path.channelId ?? options.path.groupId,
+        token: options.query.continuationToken ?? '',
+        signal: options.signal,
+        answer: async (messages, continuationToken = '') => {
+          resolve({ data: { messages, continuationToken } });
+          await advance(1);
+        },
+        fail: async (error) => {
+          reject(error);
+          await advance(1);
+        },
+      });
+    });
+  return { messagesControllerFindAllForChannel: vi.fn(held), messagesControllerFindAllForGroup: vi.fn(held) };
+});
+
+type Kind = 'channel' | 'dm';
+
+/** Message `n`; a higher number is newer. */
+function msg(n: number, extra: Partial<Message> = {}, kind: Kind = 'channel'): Message {
+  return createMessage({
+    id: `m${n}`,
+    sentAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+    ...(kind === 'channel' ? { channelId: 'ctx' } : { channelId: null, directMessageGroupId: 'ctx' }),
+    ...extra,
+  });
+}
+
+const context = (kind: Kind) =>
+  kind === 'channel'
+    ? { channelId: 'ctx', directMessageGroupId: null }
+    : { channelId: null, directMessageGroupId: 'ctx' };
+
+const keyFor = (kind: Kind) =>
+  messagesQueryKeyFor(kind === 'channel' ? VoiceSessionType.Channel : VoiceSessionType.Dm, 'ctx');
+
+let queryClient: QueryClient;
+
+function open(kind: Kind = 'channel') {
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+  );
+  return renderHook(() => useMessages(kind, 'ctx'), { wrapper });
+}
+
+/** A list on screen with these messages (newest first) as its only page. */
+async function openLoaded(messages: Message[], token = '', kind: Kind = 'channel') {
+  const hook = open(kind);
+  await advance();
+  await calls[0].answer(messages, token);
+  return hook;
+}
+
+const ids = (hook: ReturnType<typeof open>) => hook.result.current.messages.map((m) => m.id);
+const byId = (hook: ReturnType<typeof open>, id: string) => hook.result.current.messages.find((m) => m.id === id);
+
+const reconnect = async () => {
+  act(() => handleReconnect(queryClient));
+  await advance();
+};
+
+const emit = async (run: () => unknown) => {
+  await act(async () => void (await run()));
+  await advance();
+};
+const newMessage = (message: Message) => emit(() => handleNewMessage({ message } as never, queryClient));
+const editMessage = (message: Message) => emit(() => handleUpdateMessage({ message } as never, queryClient));
+const deleteMessage = (messageId: string, kind: Kind = 'channel') =>
+  emit(() => handleDeleteMessage({ messageId, ...context(kind) } as never, queryClient));
+const react = (messageId: string, kind: Kind = 'channel') =>
+  emit(() =>
+    handleReactionAdded(
+      { messageId, reaction: { emoji: '👍', userIds: ['user-2'] }, ...context(kind) } as never,
+      queryClient,
+    ),
+  );
+const pin = (messageId: string) =>
+  emit(() =>
+    handleMessagePinned(
+      { messageId, channelId: 'ctx', pinnedBy: 'user-2', pinnedAt: '2026-01-01T00:01:00.000Z' } as never,
+      queryClient,
+    ),
+  );
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  calls.length = 0;
+  queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+});
+afterEach(() => vi.useRealTimers());
+
+/** Gap, then events during the read, for a channel (test 10) or a DM (test 22). */
+async function eventsDuringResync(kind: Kind) {
+  const m = (n: number, extra: Partial<Message> = {}) => msg(n, extra, kind);
+  const hook = await openLoaded([m(2), m(1)], '', kind);
+  await reconnect();
+  expect(calls).toHaveLength(2);
+
+  await newMessage(m(5));
+  await editMessage(m(2, { editedAt: '2026-01-01T00:01:00.000Z' }));
+  await deleteMessage('m1', kind);
+  await react('m3', kind); // a row only the answer has
+  if (kind === 'channel') await pin('m2');
+  // The events show at once.
+  expect(ids(hook)).toEqual(['m5', 'm2']);
+
+  // The answer predates all of them.
+  await calls[1].answer([m(4), m(3), m(2), m(1)]);
+
+  expect(ids(hook)).toEqual(['m5', 'm4', 'm3', 'm2']);
+  expect(byId(hook, 'm2')?.editedAt).toBe('2026-01-01T00:01:00.000Z');
+  expect(byId(hook, 'm2')?.pinned).toBe(kind === 'channel');
+  expect(byId(hook, 'm3')?.reactions).toHaveLength(1);
+  await advance(60_000);
+  expect(calls).toHaveLength(2);
+}
+
+/** A second reconnect while the first read is held (test 15, and 22 for a DM). */
+async function secondReconnect(kind: Kind) {
+  const m = (n: number) => msg(n, {}, kind);
+  const hook = await openLoaded([m(2), m(1)], '', kind);
+  await reconnect(); // m3 was missed
+  await newMessage(m(4));
+  await reconnect(); // then m5
+  expect(calls).toHaveLength(3);
+  expect(calls[1].signal.aborted).toBe(true);
+
+  await calls[1].answer([m(2), m(1)]);
+  expect(ids(hook)).toEqual(['m4', 'm2', 'm1']);
+
+  await calls[2].answer([m(5), m(4), m(3), m(2), m(1)]);
+  expect(ids(hook)).toEqual(['m5', 'm4', 'm3', 'm2', 'm1']);
+}
+
+describe('message list resync after a reconnect (#839)', () => {
+  it('10: keeps every event that arrived during the read and fills the gap in one read', async () => {
+    await eventsDuringResync('channel');
+  });
+
+  it('11: completes while events keep coming for longer than the read', async () => {
+    const hook = await openLoaded([msg(2), msg(1)]);
+    await reconnect();
+    for (let n = 10; n < 20; n++) {
+      await newMessage(msg(n));
+      await advance(1000);
+    }
+    expect(calls).toHaveLength(2);
+    await calls[1].answer([msg(4), msg(3), msg(2), msg(1)]);
+    expect(ids(hook)).toEqual(['m19', 'm18', 'm17', 'm16', 'm15', 'm14', 'm13', 'm12', 'm11', 'm10', 'm4', 'm3', 'm2', 'm1']);
+    await advance(60_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('13: a page load still running when the read is answered is repeated once, after the gap is in', async () => {
+    const hook = await openLoaded([msg(20), msg(19)], 'm19');
+    await reconnect();
+    act(() => void hook.result.current.onLoadMore());
+    await advance();
+    await calls[1].answer([msg(22), msg(21), msg(20), msg(19)], 'm19');
+
+    expect(ids(hook)).toEqual(['m22', 'm21', 'm20', 'm19']);
+    expect(calls.map((c) => c.token)).toEqual(['', '', 'm19', 'm19']);
+    expect(calls[2].signal.aborted).toBe(true);
+    await calls[2].answer([msg(18)]); // the cancelled load's late answer
+    await calls[3].answer([msg(18), msg(17)]);
+    expect(ids(hook)).toEqual(['m22', 'm21', 'm20', 'm19', 'm18', 'm17']);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('13: a page load cancelled by an event is repeated once and keeps the event', async () => {
+    const hook = await openLoaded([msg(20), msg(19)], 'm19');
+    act(() => void hook.result.current.onLoadMore());
+    await advance();
+    await newMessage(msg(21));
+    expect(calls.map((c) => c.token)).toEqual(['', 'm19', 'm19']);
+    await calls[2].answer([msg(18), msg(17)]);
+    expect(ids(hook)).toEqual(['m21', 'm20', 'm19', 'm18', 'm17']);
+  });
+
+  it('13: a page load cancelled twice is not repeated a third time', async () => {
+    const hook = await openLoaded([msg(20), msg(19)], 'm19');
+    act(() => void hook.result.current.onLoadMore());
+    await advance();
+    await newMessage(msg(21));
+    await newMessage(msg(22));
+    expect(calls).toHaveLength(3);
+    expect(ids(hook)).toEqual(['m22', 'm21', 'm20', 'm19']);
+  });
+
+  it('15: a second reconnect restarts the read, and the second read fills both gaps', async () => {
+    await secondReconnect('channel');
+  });
+
+  it('17: events during a first load never restart it', async () => {
+    const hook = open();
+    await advance();
+    await newMessage(msg(3));
+    await deleteMessage('m1');
+    await react('m2');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].signal.aborted).toBe(false);
+
+    await calls[0].answer([msg(2), msg(1)]);
+    await advance();
+    expect(ids(hook)).toEqual(['m3', 'm2']);
+    expect(byId(hook, 'm2')?.reactions).toHaveLength(1);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('18: a reconnect during a first load restarts it once', async () => {
+    const hook = open();
+    await advance();
+    await reconnect();
+    expect(calls).toHaveLength(2);
+    await calls[0].answer([msg(1)]);
+    await calls[1].answer([msg(2), msg(1)]);
+    expect(ids(hook)).toEqual(['m2', 'm1']);
+    await advance(60_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  describe('19: a list that is reset or removed during the read', () => {
+    it('ignores the old answer after jumping to the present', async () => {
+      const hook = await openLoaded([msg(2), msg(1)]);
+      await reconnect();
+      act(() => void hook.result.current.resetToPresent());
+      await advance();
+      expect(calls).toHaveLength(3);
+      expect(calls[1].signal.aborted).toBe(true);
+      await calls[2].answer([msg(9)]);
+      await calls[1].answer([msg(3), msg(2), msg(1)]);
+      expect(ids(hook)).toEqual(['m9']);
+    });
+
+    it('writes nothing after queryClient.clear(), and leaves no timer', async () => {
+      await openLoaded([msg(2), msg(1)]);
+      await reconnect();
+      await calls[1].fail(new Error('offline'));
+      const write = vi.spyOn(queryClient, 'setQueryData');
+      act(() => queryClient.clear());
+      await advance();
+      expect(vi.getTimerCount()).toBe(0);
+      expect(write).not.toHaveBeenCalled();
+    });
+
+    it('ignores an answer that arrives after queryClient.clear()', async () => {
+      await openLoaded([msg(2), msg(1)]);
+      await reconnect();
+      act(() => queryClient.clear());
+      await calls[1].answer([msg(3), msg(2), msg(1)]);
+      expect(queryClient.getQueryData(keyFor('channel'))).toBeUndefined();
+    });
+  });
+
+  describe('20: a read that fails', () => {
+    async function failing() {
+      const hook = await openLoaded([msg(2), msg(1)]);
+      await reconnect();
+      await calls[1].fail(new Error('offline'));
+      await advance(1998);
+      expect(calls).toHaveLength(2);
+      await advance(2);
+      expect(calls).toHaveLength(3);
+      await calls[2].fail(new Error('offline'));
+      await advance(10_000);
+      expect(calls).toHaveLength(4);
+      return hook;
+    }
+
+    it('is tried again, and applies the events from the whole time', async () => {
+      const hook = await failing();
+      await calls[3].answer([msg(3), msg(2), msg(1)]);
+      expect(ids(hook)).toEqual(['m3', 'm2', 'm1']);
+    });
+
+    it('for good: keeps the rows with no error screen, and opening again retries', async () => {
+      const hook = await failing();
+      await calls[3].fail(new Error('offline'));
+      await advance(60_000);
+      expect(calls).toHaveLength(4);
+      expect(ids(hook)).toEqual(['m2', 'm1']);
+      expect(hook.result.current.error).toBeNull();
+
+      hook.unmount();
+      await newMessage(msg(9));
+      const again = open();
+      await advance();
+      expect(calls).toHaveLength(5);
+      await calls[4].answer([msg(9), msg(3), msg(2), msg(1)]);
+      expect(ids(again)).toEqual(['m9', 'm3', 'm2', 'm1']);
+    });
+
+    it('with a 403: shows the error state', async () => {
+      const hook = await openLoaded([msg(2), msg(1)]);
+      await reconnect();
+      await calls[1].fail({ statusCode: 403 });
+      expect(calls).toHaveLength(3);
+      await calls[2].fail({ statusCode: 403 });
+      expect(hook.result.current.error).toEqual({ statusCode: 403 });
+      expect(hook.result.current.messages).toEqual([]);
+    });
+  });
+
+  it('21: Retry after a failed page load recovers the list and keeps the failed send', async () => {
+    const hook = await openLoaded([msg(2), msg(1)], 'm1');
+    const failed = msg(3, { id: 'pending-n1', clientId: 'pending-n1', clientNonce: 'n1', sendStatus: 'failed' });
+    act(() =>
+      void queryClient.setQueryData<MessagesInfiniteData>(keyFor('channel'), (old) =>
+        prependMessageToInfinite(old, failed),
+      ),
+    );
+    act(() => void hook.result.current.onLoadMore());
+    await advance();
+    await calls[1].fail(new Error('offline'));
+    expect(hook.result.current.error).not.toBeNull();
+
+    act(() => retryFailedQueries(queryClient));
+    await advance();
+    expect(calls).toHaveLength(3);
+    await calls[2].answer([msg(2), msg(1)], 'm1');
+    expect(hook.result.current.error).toBeNull();
+    expect(ids(hook)).toEqual(['pending-n1', 'm2', 'm1']);
+  });
+
+  it('keeps a message sent during a page load when the answered read cancels that load', async () => {
+    const hook = await openLoaded([msg(20), msg(19)], 'm19');
+    await reconnect();
+    act(() => void hook.result.current.onLoadMore());
+    await advance();
+    const sending = msg(30, { id: 'pending-n1', clientId: 'pending-n1', clientNonce: 'n1', sendStatus: 'pending' });
+    act(() =>
+      void queryClient.setQueryData<MessagesInfiniteData>(keyFor('channel'), (old) =>
+        prependMessageToInfinite(old, sending),
+      ),
+    );
+    await calls[1].answer([msg(21), msg(20), msg(19)], 'm19');
+    expect(ids(hook)).toEqual(['pending-n1', 'm21', 'm20', 'm19']);
+  });
+
+  describe('22: a DM', () => {
+    it('keeps every event that arrived during the read', async () => {
+      await eventsDuringResync('dm');
+    });
+    it('fills both gaps after a second reconnect', async () => {
+      await secondReconnect('dm');
+    });
+  });
+
+  it('12: a page load that starts and finishes during the read leaves both the gap and the older page', async () => {
+    const hook = await openLoaded([msg(20), msg(19)], 'm19');
+    await reconnect();
+    act(() => void hook.result.current.onLoadMore());
+    await advance();
+    expect(calls.map((c) => c.token)).toEqual(['', '', 'm19']);
+    await calls[2].answer([msg(18), msg(17)]);
+    await calls[1].answer([msg(22), msg(21), msg(20), msg(19)], 'm19');
+
+    expect(ids(hook)).toEqual(['m22', 'm21', 'm20', 'm19', 'm18', 'm17']);
+    expect(calls).toHaveLength(3);
+  });
+
+  describe('14: a message sent during the read is one row throughout', () => {
+    const optimistic = msg(5, { id: 'pending-n1', clientId: 'pending-n1', clientNonce: 'n1', sendStatus: 'pending' });
+
+    async function send() {
+      const hook = await openLoaded([msg(2), msg(1)]);
+      await reconnect();
+      act(() =>
+        void queryClient.setQueryData<MessagesInfiniteData>(keyFor('channel'), (old) =>
+          prependMessageToInfinite(old, optimistic),
+        ),
+      );
+      await advance();
+      expect(ids(hook)).toEqual(['pending-n1', 'm2', 'm1']);
+      return hook;
+    }
+    const settle = async (result: { success: boolean; messageId?: string; error?: Error }) => {
+      act(() => reconcileAfterSend(queryClient, keyFor('channel'), 'pending-n1', optimistic, result));
+      await advance();
+    };
+
+    it('acked, and the answer does not have it yet', async () => {
+      const hook = await send();
+      await settle({ success: true, messageId: 'm5' });
+      await calls[1].answer([msg(3), msg(2), msg(1)]);
+      expect(ids(hook)).toEqual(['m5', 'm3', 'm2', 'm1']);
+    });
+
+    it('timed out: the failed row stays', async () => {
+      const hook = await send();
+      await settle({ success: false, error: new Error('timeout') });
+      await calls[1].answer([msg(3), msg(2), msg(1)]);
+      expect(ids(hook)).toEqual(['pending-n1', 'm3', 'm2', 'm1']);
+      expect(byId(hook, 'pending-n1')?.sendStatus).toBe('failed');
+    });
+
+    it('the answer has it', async () => {
+      const hook = await send();
+      await calls[1].answer([msg(5, { clientNonce: 'n1' }), msg(3), msg(2), msg(1)]);
+      expect(ids(hook)).toEqual(['m5', 'm3', 'm2', 'm1']);
+      expect(byId(hook, 'm5')?.clientId).toBe('pending-n1');
+      await settle({ success: true, messageId: 'm5' });
+      expect(ids(hook)).toEqual(['m5', 'm3', 'm2', 'm1']);
+    });
+  });
+
+  it('16: a list nobody is viewing fetches the gap when opened, not before', async () => {
+    const first = await openLoaded([msg(2), msg(1)]);
+    first.unmount();
+    await reconnect();
+    await newMessage(msg(5));
+    expect(calls).toHaveLength(1);
+
+    const hook = open();
+    await advance();
+    expect(calls).toHaveLength(2);
+    await calls[1].answer([msg(5), msg(4), msg(3), msg(2), msg(1)]);
+    expect(ids(hook)).toEqual(['m5', 'm4', 'm3', 'm2', 'm1']);
+  });
+});

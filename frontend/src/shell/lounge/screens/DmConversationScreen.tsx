@@ -24,6 +24,7 @@
  * buttons make way for them; hidden, the bar comes back and the header offers "Show the call" (as does the bar's
  * Open call view, by navigating here with `showCall` state).
  */
+import { retryFailedQueries } from '../../../socket-hub/messageSync';
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
 import type { ChatPaneCallSize } from '../../../kit';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -526,7 +527,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     return () => cancelAnimationFrame(handle);
   }, [touch, range, composerShown]);
   const retry = useCallback(() => {
-    void queryClient.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' });
+    retryFailedQueries(queryClient);
   }, [queryClient]);
 
   const state =

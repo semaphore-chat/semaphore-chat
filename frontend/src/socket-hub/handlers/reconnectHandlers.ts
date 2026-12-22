@@ -7,15 +7,15 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 import type { PaginatedMessagesResponseDto } from '../../api-client/types.gen';
 import { isDetachedFromLiveEdge } from '../../utils/messageCacheUpdaters';
+import { markStale, startResync } from '../messageSync';
 
 /**
  * Consolidated reconnect handler. After a socket reconnect, invalidate all
  * caches that may have missed updates during the disconnect gap.
  */
 export function handleReconnect(queryClient: QueryClient): void {
-  // Messages. A detached window (newest page evicted at MESSAGE_MAX_PAGES)
-  // cannot be recovered by invalidation — the refetch replays the stored
-  // cursors, which no longer include the live edge. Reset those instead.
+  // Messages (see messageSync.ts). A detached window (newest page evicted at
+  // MESSAGE_MAX_PAGES) no longer includes the live edge: reset it instead.
   for (const _id of [
     'messagesControllerFindAllForChannel',
     'messagesControllerFindAllForGroup',
@@ -24,10 +24,14 @@ export function handleReconnect(queryClient: QueryClient): void {
       const data = query.state.data as
         | InfiniteData<PaginatedMessagesResponseDto>
         | undefined;
-      if (isDetachedFromLiveEdge(data)) {
+      // No data: a first load may have been answered before the socket rejoined its rooms.
+      if (!data || isDetachedFromLiveEdge(data)) {
         void queryClient.resetQueries({ queryKey: query.queryKey, exact: true });
       } else {
-        void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true });
+        // Not a TanStack refetch: our own resync, at once for a list on screen, else when it is opened.
+        markStale(queryClient, query);
+        void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' });
+        if (query.getObserversCount() > 0) startResync(queryClient, query);
       }
     }
   }

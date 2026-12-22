@@ -6,7 +6,8 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 
 // WebSocket events keep message data fresh — disable TanStack Query
-// background refetch. Re-fetch only on socket reconnect (invalidateQueries).
+// background refetch. Loaded channel/DM lists are resynced after a reconnect
+// (socket-hub/messageSync.ts); useMessages makes them static.
 export const MESSAGE_STALE_TIME = Infinity;
 
 /** Max pages kept in memory for infinite queries (25 msgs/page × 40 = 1000 msgs) */

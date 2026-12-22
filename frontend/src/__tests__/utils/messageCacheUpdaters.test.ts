@@ -292,6 +292,18 @@ describe('prependOrReconcileOptimistic', () => {
     expect(result!.pages[0].messages[1]).toMatchObject({ id: 'pending-abc' });
   });
 
+  it('merges into a row on a later page instead of adding a second one', () => {
+    const data = createMultiPageInfiniteData([
+      { messages: [createMessage({ id: 'new-1' })] },
+      { messages: [createMessage({ id: 'old-1', clientId: 'pending-old' })] },
+    ]);
+
+    const result = prependOrReconcileOptimistic(data, createMessage({ id: 'old-1', pinned: true }));
+
+    expect(result!.pages[0].messages.map((m) => m.id)).toEqual(['new-1']);
+    expect(result!.pages[1].messages).toEqual([expect.objectContaining({ id: 'old-1', pinned: true, clientId: 'pending-old' })]);
+  });
+
   it('deduplicates when the real message id is already present', () => {
     const real = createMessage({ id: 'real-1', authorId: 'user-1' });
     const data = createInfiniteData([real]);

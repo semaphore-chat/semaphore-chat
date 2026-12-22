@@ -30,8 +30,6 @@ function page(messages: unknown[]) {
 async function loadingChannel() {
   let answer: (value: unknown) => void = () => undefined;
   fetchPage.mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)) as never);
-  // Any later fetch reads the server after the event: the history and the live message.
-  fetchPage.mockImplementation(async () => page([live, history]));
   const queryClient = createTestQueryClient();
   const wrapper = ({ children }: { children: React.ReactNode }) => (
     <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
@@ -56,6 +54,8 @@ describe('a channel event during the first load of its messages', () => {
 
     await waitFor(() => expect(hook.result.current.messages.map((m) => m.id)).toEqual(['live-1', 'history-1']));
     expect(hook.result.current.isLoading).toBe(false);
+    // The first load was never restarted: the event was applied on top of its answer.
+    expect(fetchPage).toHaveBeenCalledTimes(1);
   });
 
   it('an edit: the list still loads', async () => {

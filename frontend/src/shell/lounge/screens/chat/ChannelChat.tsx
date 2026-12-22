@@ -14,6 +14,7 @@
  * Typing in the composer and opening a message's actions re-render no row: the composer keeps its own state, and
  * what rows share (`ChatRowContext`) holds only stable values.
  */
+import { retryFailedQueries } from '../../../../socket-hub/messageSync';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState, type JSX } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom';
@@ -689,7 +690,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   }, [touch, range, composerShown]);
   const retry = useCallback(() => {
     // As the old chat: refetch whatever active query failed (the messages query lives in the shared hook).
-    void queryClient.refetchQueries({ type: 'active', predicate: (query) => query.state.status === 'error' });
+    retryFailedQueries(queryClient);
   }, [queryClient]);
 
   const state =
