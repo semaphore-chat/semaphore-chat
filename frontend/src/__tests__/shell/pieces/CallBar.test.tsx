@@ -47,6 +47,7 @@ function bar(overrides: Overrides = {}) {
     openCallView: vi.fn(),
     holdStart: vi.fn(() => true),
     holdEnd: vi.fn(() => true),
+    dismissMicNotice: vi.fn(),
   };
   const model = fakeCallBarModel({ ...overrides, actions });
   const view = renderWithKit(<CallBar model={model} />);
@@ -407,5 +408,19 @@ describe('VoiceNoticeBar', () => {
     expect(screen.getByRole(role)).toHaveTextContent(notice.title!);
     expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Dismiss' })).toBeEnabled();
+  });
+});
+
+describe('CallBar: the mic a reconnect left off', () => {
+  it('shows the notice with a Dismiss button', () => {
+    const { actions } = bar({ mic: MIC.muted, micNotice: 'Your microphone turned off.' });
+    expect(screen.getByRole('alert').textContent).toContain('Your microphone turned off.');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(actions.dismissMicNotice).toHaveBeenCalled();
+  });
+
+  it('shows none otherwise', () => {
+    bar({ mic: MIC.muted });
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

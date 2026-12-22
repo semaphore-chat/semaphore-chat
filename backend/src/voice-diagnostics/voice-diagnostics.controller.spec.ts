@@ -15,6 +15,7 @@ describe('VoiceDiagnosticsController', () => {
     message: 'could not establish pc connection',
     durationMs: 15000,
     candidateTypes: ['host', 'srflx'],
+    forcedRelay: true,
     platform: 'electron',
     os: 'Linux x86_64',
     appVersion: '0.6.0',
@@ -37,6 +38,7 @@ describe('VoiceDiagnosticsController', () => {
     expect(line).toContain(`user ${user.id}`);
     expect(line).toContain('"errorClass":"media_unreachable"');
     expect(line).toContain('"candidateTypes":["host","srflx"]');
+    expect(line).toContain('"forcedRelay":true');
     expect(line).toContain('"channelId":"chan-1"');
     expect(line).toContain('"platform":"electron"');
   });

@@ -1,5 +1,5 @@
 import type { JSX, Ref } from 'react';
-import { IconButton, useAnnounce, type IconButtonSize } from '../../../../kit';
+import { Alert, IconButton, useAnnounce, type IconButtonSize } from '../../../../kit';
 import type { CallBarModel } from '../../../../data/callBar';
 import { micUnavailableReason } from './callBarLine';
 
@@ -57,5 +57,15 @@ export function MicControl({
       onUnavailablePress={sayWhy}
       onClick={reason === null ? actions.toggleMute : undefined}
     />
+  );
+}
+
+/** A reconnect left the mic off: said beside the mic control until dismissed or the mic is on again. */
+export function MicNotice({ model }: { model: CallBarModel }): JSX.Element | null {
+  if (model.micNotice === null) return null;
+  return (
+    <Alert severity="warning" onClose={model.actions.dismissMicNotice}>
+      {model.micNotice}
+    </Alert>
   );
 }

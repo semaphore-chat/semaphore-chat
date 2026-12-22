@@ -10,12 +10,13 @@
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
-import { useCallback, useContext, useMemo, useRef } from 'react';
+import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { VoiceSessionType, VoiceStateContext, useOptionalVoiceDispatch } from '../contexts/VoiceContext';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { useOptionalRoom } from '../hooks/useRoom';
 import { leaveVoiceChannel } from '../features/voice/voiceActions';
+import { isMicTurnedOff, MIC_TURNED_OFF_MESSAGE, setMicTurnedOff, subscribeCallMic } from '../features/voice/callMic';
 import { useLocalMediaState } from '../hooks/useLocalMediaState';
 import { usePushToTalkStatus } from '../hooks/usePushToTalk';
 import { useVoicePublishPermissions } from '../hooks/useVoicePublishPermissions';
@@ -106,6 +107,8 @@ export interface CallBarActions {
   holdStart(): boolean;
   /** Touch hold-to-talk: stop. False when no hold was running (idempotent across pointer events). */
   holdEnd(): boolean;
+  /** Put the mic notice away. */
+  dismissMicNotice(): void;
 }
 
 export interface CallBarModel {
@@ -116,6 +119,8 @@ export interface CallBarModel {
   /** The line under the name: "Voice Connected" / "DM Voice Call" (phase aside). */
   kindLabel: string;
   mic: CallBarMic;
+  /** A reconnect left the mic off: said until dismissed or the mic is on again. Null otherwise. */
+  micNotice: string | null;
   deafened: boolean;
   sharingScreen: boolean;
   /** Who else is talking ("dropbear"), first speaker only; null when nobody is. */
@@ -158,6 +163,7 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
   // Hold-to-talk: one engaged hold at a time; the release path is idempotent
   // across pointerup / pointercancel / lostpointercapture.
   const holdEngagedRef = useRef(false);
+  const micTurnedOff = useSyncExternalStore(subscribeCallMic, isMicTurnedOff);
   const serverMuted = state.isServerMuted;
   const holdStart = useCallback(() => {
     if (serverMuted) return false;
@@ -221,6 +227,7 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
       openCallView,
       holdStart,
       holdEnd,
+      dismissMicNotice: () => setMicTurnedOff(false),
     }),
     [toggleMute, toggleDeafen, leaveVoiceChannel, cancelReconnect, stopSharing, openCallView, holdStart, holdEnd],
   );
@@ -271,6 +278,8 @@ export function useCallBarModel(touch: boolean, options: { shell?: 'lounge' | 'c
       transmitting: isKeyHeld,
       speaking: isMicrophoneEnabled && youAreSpeaking,
     },
+    // Not while pressing the mic button can't help.
+    micNotice: micTurnedOff && !isMicrophoneEnabled && !serverMuted && !blocked ? MIC_TURNED_OFF_MESSAGE : null,
     deafened: state.isDeafened,
     sharingScreen: isScreenShareEnabled,
     talking,

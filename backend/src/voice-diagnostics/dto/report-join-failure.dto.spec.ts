@@ -35,6 +35,12 @@ describe('ReportJoinFailureDto', () => {
     expect(errors).toEqual([]);
   });
 
+  it('accepts and keeps the forced relay flag', async () => {
+    const { dto, errors } = await check({ ...valid, forcedRelay: true });
+    expect(errors).toEqual([]);
+    expect(dto.forcedRelay).toBe(true);
+  });
+
   it('accepts a native client platform (#661)', async () => {
     const { errors } = await check({ ...valid, platform: 'native' });
     expect(errors).toEqual([]);
@@ -60,6 +66,7 @@ describe('ReportJoinFailureDto', () => {
     ['a negative duration', { durationMs: -1 }, 'durationMs'],
     ['a non-integer duration', { durationMs: 1.5 }, 'durationMs'],
     ['a missing isDm', { isDm: undefined }, 'isDm'],
+    ['a non-boolean forced relay', { forcedRelay: 'yes' }, 'forcedRelay'],
     ['a non-string message', { message: 42 }, 'message'],
   ])('rejects %s', async (_label, patch, property) => {
     const { errors } = await check({ ...valid, ...patch });

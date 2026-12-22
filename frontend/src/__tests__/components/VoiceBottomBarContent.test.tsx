@@ -1258,3 +1258,18 @@ describe('VoiceBottomBarContent', () => {
     });
   });
 });
+
+describe('VoiceBottomBarContent: the mic a reconnect left off', () => {
+  it('shows the notice until dismissed', async () => {
+    voiceState = { ...defaultVoiceState };
+    vi.mocked(useVoiceConnection).mockReturnValue({ state: voiceState, actions: mockActions } as never);
+    vi.mocked(useLocalMediaState).mockReturnValue({ isCameraEnabled: false, isMicrophoneEnabled: false, isScreenShareEnabled: false, audioTrack: undefined, videoTrack: undefined });
+    const { setMicTurnedOff } = await import('../../features/voice/callMic');
+    setMicTurnedOff(true);
+    renderWithProviders(<VoiceBottomBar />);
+
+    expect(screen.getByRole('alert').textContent).toContain('Your microphone turned off while reconnecting.');
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button'));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

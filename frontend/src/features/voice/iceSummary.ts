@@ -34,6 +34,8 @@ export interface IceSummary {
    * readable, else whether any relay candidate was gathered. Null if unknown.
    */
   turnOffered: boolean | null;
+  /** The server told this client to use TURN only (LiveKit remembers that for 5 minutes per room and user). */
+  forcedRelay?: boolean;
 }
 
 type StatLike = Record<string, unknown> & { type: string; id: string };
@@ -112,7 +114,12 @@ interface TransportLike {
 interface EngineLike {
   pcManager?: { publisher?: TransportLike; subscriber?: TransportLike };
   rtcConfig?: RTCConfiguration;
+  /** From the join response. */
+  clientConfiguration?: { forceRelay?: number };
 }
+
+/** LiveKit protocol `ClientConfigSetting.ENABLED`. */
+const CLIENT_CONFIG_ENABLED = 2;
 
 async function transportStats(transport: TransportLike | undefined): Promise<RTCStatsReport | undefined> {
   try {
@@ -145,6 +152,7 @@ export async function getIceSummary(room: Room | null): Promise<IceSummary | nul
     publisher,
     subscriber,
     turnOffered: fromConfig === true || relayGathered ? true : fromConfig,
+    forcedRelay: engine.clientConfiguration?.forceRelay === CLIENT_CONFIG_ENABLED,
   };
 }
 
