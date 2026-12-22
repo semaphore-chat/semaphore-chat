@@ -173,6 +173,8 @@ test.describe('community-left channel actions', () => {
 
   test('a right-click opens the menu at the pointer and does not follow the link', async ({ page }) => {
     await openStory(page, 'community-left--channel-menu-read', WIDE);
+    // The story opens its own menu after it renders: an Escape before that closes nothing.
+    await expect(page.getByRole('menu', { name: 'general channel menu' })).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toBeHidden();
     // The closing layer's backdrop would take the press until it has faded.
