@@ -48,7 +48,7 @@ const functions: Record<string, (i: Record<string, never>) => unknown> = {
   stateOf: (i) => stateOf(i.rows, i.target, i.action),
   withState: (i) => withState(i.rows, i.target, i.action, i.state),
   lockFor: (i) => lockFor(i as unknown as LockInput),
-  withKeptAllows: (i) => withKeptAllows(i.rows, i.roles, i.actor),
+  withKeptAllows: (i) => withKeptAllows(i.rows, i.stored, i.roles, i.actor),
   resultForRole: (i) => resultForRole(i.role, i.rows, i.isPrivate),
   splitView: (i) => splitView(i.rows),
   mergeView: (i) => mergeView(i.rows, i.view),

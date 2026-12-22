@@ -48,7 +48,10 @@ export const CHANNEL_ACTION_GROUPS: readonly ChannelActionGroup[] = [
 
 const VIEW = 'READ_CHANNEL';
 
-/** Every action a channel override may change, offered by an editor or not. */
+/**
+ * The actions the engine resolves per channel. Which of them a server accepts
+ * in an override is `overridableActions`.
+ */
 export const CHANNEL_ACTIONS: readonly string[] = [
   ...CHANNEL_ACTION_GROUPS.flatMap((g) => g.actions),
   'READ_MESSAGE',
@@ -156,14 +159,18 @@ export function lockFor({ actor, target, action, rows, canView }: LockInput): Lo
 }
 
 /**
- * For each @everyone deny, adds an allow to the roles at or above the actor
- * that hold the action, so the deny takes nothing from them (the server
- * refuses a save that would). Roles with a deny of their own are left alone
- * (the actor may not change those rows), and so are actions the actor does
- * not hold (they could not have added that deny).
+ * Adds an allow to each role at or above the actor that would newly lose an
+ * action through an @everyone deny in `rows`, compared with `stored` (the
+ * rows the server has): the server refuses a save that would take it from
+ * someone holding that role. A loss that is already stored stays, and so
+ * does an allow this edit removed (the server decides whether that one is
+ * accepted). Roles with a deny of their own are left alone (the actor may not
+ * change those rows), and so are actions the actor does not hold (they could
+ * not have added that deny).
  */
 export function withKeptAllows(
   rows: readonly PresetOverwrite[],
+  stored: readonly PresetOverwrite[],
   roles: readonly PresetRole[],
   actor: ChannelActor,
 ): { rows: PresetOverwrite[]; keptRoleIds: string[] } {
@@ -175,6 +182,7 @@ export function withKeptAllows(
   );
   if (best === null || denies.length === 0) return { rows: result, keptRoleIds };
 
+  const everyone = stored.find((r) => r.targetType === 'EVERYONE');
   const above = roles
     .filter((r) => r.position <= best)
     .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id));
@@ -182,9 +190,17 @@ export function withKeptAllows(
     const target: OverwriteTargetRef = { targetType: 'ROLE', roleId: role.id };
     const own = result.find((r) => isTarget(r, target));
     if (own?.deny.length) continue;
-    const missing = denies.filter((a) => role.actions.includes(a) && !own?.allow.includes(a));
-    if (missing.length === 0) continue;
-    for (const action of missing) result = withState(result, target, action, 'allow');
+    const before = stored.find((r) => isTarget(r, target));
+    // Had it through the stored rows without an allow of the role's own
+    const lost = denies.filter(
+      (a) =>
+        !own?.allow.includes(a) &&
+        !before?.allow.includes(a) &&
+        !before?.deny.includes(a) &&
+        (everyone?.allow.includes(a) || (role.actions.includes(a) && !everyone?.deny.includes(a))),
+    );
+    if (lost.length === 0) continue;
+    for (const action of lost) result = withState(result, target, action, 'allow');
     keptRoleIds.push(role.id);
   }
   return { rows: result, keptRoleIds };

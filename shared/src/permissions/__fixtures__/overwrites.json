@@ -403,6 +403,7 @@
             ]
           }
         ],
+        "stored": [],
         "roles": [
           {
             "id": "admin",
@@ -492,6 +493,16 @@
               "CREATE_MESSAGE"
             ]
           },
+          {
+            "targetType": "ROLE",
+            "roleId": "admin",
+            "allow": [],
+            "deny": [
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "stored": [
           {
             "targetType": "ROLE",
             "roleId": "admin",
@@ -603,6 +614,7 @@
             "deny": []
           }
         ],
+        "stored": [],
         "roles": [
           {
             "id": "admin",
@@ -687,6 +699,7 @@
             ]
           }
         ],
+        "stored": [],
         "roles": [
           {
             "id": "admin",
@@ -736,6 +749,365 @@
           }
         ],
         "keptRoleIds": []
+      }
+    },
+    {
+      "name": "a deny already stored is left as the owner saved it",
+      "input": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          }
+        ],
+        "stored": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          }
+        ],
+        "roles": [
+          {
+            "id": "admin",
+            "name": "Admin",
+            "position": 10,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES",
+              "CREATE_REACTION"
+            ]
+          },
+          {
+            "id": "mod",
+            "name": "Mod",
+            "position": 20,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE"
+            ]
+          },
+          {
+            "id": "member",
+            "name": "Member",
+            "position": 30,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "actor": {
+          "actions": [
+            "READ_CHANNEL",
+            "CREATE_MESSAGE",
+            "ATTACH_FILES"
+          ],
+          "bestPosition": 20
+        }
+      },
+      "expected": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          }
+        ],
+        "keptRoleIds": []
+      }
+    },
+    {
+      "name": "only the newly denied action is kept beside a stored deny",
+      "input": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE",
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "stored": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          }
+        ],
+        "roles": [
+          {
+            "id": "admin",
+            "name": "Admin",
+            "position": 10,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES",
+              "CREATE_REACTION"
+            ]
+          },
+          {
+            "id": "mod",
+            "name": "Mod",
+            "position": 20,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE"
+            ]
+          },
+          {
+            "id": "member",
+            "name": "Member",
+            "position": 30,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "actor": {
+          "actions": [
+            "READ_CHANNEL",
+            "CREATE_MESSAGE",
+            "ATTACH_FILES"
+          ],
+          "bestPosition": 20
+        }
+      },
+      "expected": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE",
+              "ATTACH_FILES"
+            ]
+          },
+          {
+            "targetType": "ROLE",
+            "roleId": "admin",
+            "allow": [
+              "ATTACH_FILES"
+            ],
+            "deny": []
+          }
+        ],
+        "keptRoleIds": [
+          "admin"
+        ]
+      }
+    },
+    {
+      "name": "does not put back your own allow once removed",
+      "input": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          }
+        ],
+        "stored": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          },
+          {
+            "targetType": "ROLE",
+            "roleId": "admin",
+            "allow": [
+              "CREATE_MESSAGE"
+            ],
+            "deny": []
+          },
+          {
+            "targetType": "ROLE",
+            "roleId": "mod",
+            "allow": [
+              "CREATE_MESSAGE"
+            ],
+            "deny": []
+          }
+        ],
+        "roles": [
+          {
+            "id": "admin",
+            "name": "Admin",
+            "position": 10,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES",
+              "CREATE_REACTION"
+            ]
+          },
+          {
+            "id": "mod",
+            "name": "Mod",
+            "position": 20,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE"
+            ]
+          },
+          {
+            "id": "member",
+            "name": "Member",
+            "position": 30,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "actor": {
+          "actions": [
+            "READ_CHANNEL",
+            "CREATE_MESSAGE",
+            "ATTACH_FILES"
+          ],
+          "bestPosition": 20
+        }
+      },
+      "expected": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "CREATE_MESSAGE"
+            ]
+          }
+        ],
+        "keptRoleIds": []
+      }
+    },
+    {
+      "name": "an action given by a removed @everyone allow is kept",
+      "input": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "stored": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [
+              "ATTACH_FILES"
+            ],
+            "deny": []
+          }
+        ],
+        "roles": [
+          {
+            "id": "admin",
+            "name": "Admin",
+            "position": 10,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES",
+              "CREATE_REACTION"
+            ]
+          },
+          {
+            "id": "mod",
+            "name": "Mod",
+            "position": 20,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE"
+            ]
+          },
+          {
+            "id": "member",
+            "name": "Member",
+            "position": 30,
+            "actions": [
+              "READ_CHANNEL",
+              "CREATE_MESSAGE",
+              "ATTACH_FILES"
+            ]
+          }
+        ],
+        "actor": {
+          "actions": [
+            "READ_CHANNEL",
+            "CREATE_MESSAGE",
+            "ATTACH_FILES"
+          ],
+          "bestPosition": 20
+        }
+      },
+      "expected": {
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "ATTACH_FILES"
+            ]
+          },
+          {
+            "targetType": "ROLE",
+            "roleId": "admin",
+            "allow": [
+              "ATTACH_FILES"
+            ],
+            "deny": []
+          },
+          {
+            "targetType": "ROLE",
+            "roleId": "mod",
+            "allow": [
+              "ATTACH_FILES"
+            ],
+            "deny": []
+          }
+        ],
+        "keptRoleIds": [
+          "admin",
+          "mod"
+        ]
       }
     }
   ],
@@ -894,6 +1266,72 @@
       "expected": [
         "READ_CHANNEL",
         "CREATE_MESSAGE"
+      ]
+    },
+    {
+      "name": "View denied for everyone",
+      "input": {
+        "role": {
+          "id": "member",
+          "name": "Member",
+          "position": 30,
+          "actions": [
+            "READ_CHANNEL",
+            "CREATE_MESSAGE",
+            "ATTACH_FILES"
+          ]
+        },
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "READ_CHANNEL"
+            ]
+          }
+        ],
+        "isPrivate": false
+      },
+      "expected": []
+    },
+    {
+      "name": "View denied for everyone, role View allow",
+      "input": {
+        "role": {
+          "id": "member",
+          "name": "Member",
+          "position": 30,
+          "actions": [
+            "READ_CHANNEL",
+            "CREATE_MESSAGE",
+            "ATTACH_FILES"
+          ]
+        },
+        "rows": [
+          {
+            "targetType": "EVERYONE",
+            "roleId": null,
+            "allow": [],
+            "deny": [
+              "READ_CHANNEL"
+            ]
+          },
+          {
+            "targetType": "ROLE",
+            "roleId": "member",
+            "allow": [
+              "READ_CHANNEL"
+            ],
+            "deny": []
+          }
+        ],
+        "isPrivate": false
+      },
+      "expected": [
+        "READ_CHANNEL",
+        "CREATE_MESSAGE",
+        "ATTACH_FILES"
       ]
     }
   ],
