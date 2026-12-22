@@ -33,10 +33,10 @@ describe('orphaned files script', () => {
     await fs.rm(dir, { recursive: true, force: true });
   });
 
-  const rows = (): FileRow[] => [
+  const rows = (root = dir): FileRow[] => [
     {
       storageType: 'LOCAL',
-      storagePath: path.join(dir, UPLOAD),
+      storagePath: path.join(root, UPLOAD),
       thumbnailPath: null,
     },
   ];
@@ -51,6 +51,7 @@ describe('orphaned files script', () => {
       dbRows,
       remove,
       () => {},
+      () => Promise.resolve(dbRows),
     );
     return { ...result, remove, left: (await fs.readdir(dir)).sort() };
   }
@@ -116,6 +117,7 @@ describe('orphaned files script', () => {
       ],
       jest.fn(),
       () => {},
+      () => Promise.resolve([]),
     );
     expect(names(orphans)).toEqual([ORPHAN]);
   });
@@ -141,6 +143,38 @@ describe('orphaned files script', () => {
     const ours = found.filter(isApplicationFile).map((o) => o.relativePath);
     expect(ours).toContain(clip);
     expect(ours).not.toContain(`backup/${ORPHAN}`);
+  });
+
+  it('matches a row that names the file through a link', async () => {
+    const link = `${dir}-link`;
+    await fs.symlink(dir, link);
+    try {
+      const { orphans } = await go([], rows(link));
+      expect(names(orphans)).not.toContain(UPLOAD);
+    } finally {
+      await fs.unlink(link);
+    }
+  });
+
+  it('keeps a file whose row appeared after the comparison', async () => {
+    const remove = jest.fn();
+    const { deleted } = await run(
+      parseOptions(['--delete', '--allow-mostly-orphans']),
+      await listLocalFiles(dir),
+      rows(),
+      remove,
+      () => {},
+      (object) =>
+        Promise.resolve([
+          {
+            storageType: 'LOCAL',
+            storagePath: object.key,
+            thumbnailPath: null,
+          },
+        ]),
+    );
+    expect(deleted).toEqual([]);
+    expect(remove).not.toHaveBeenCalled();
   });
 
   it('refuses a zero age limit and unknown arguments', () => {

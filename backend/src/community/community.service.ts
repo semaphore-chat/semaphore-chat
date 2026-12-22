@@ -14,6 +14,7 @@ import { RoomEvents } from '@/rooms/room-subscription.events';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import {
   BULK_DELETE_TRANSACTION,
+  deleteChannelMessages,
   lockForDelete,
   releaseMessageFiles,
   releaseOwnedFiles,
@@ -403,6 +404,14 @@ export class CommunityService {
    * Delete a community and all associated records in a transaction.
    */
   private async cascadeDeleteCommunity(id: string): Promise<void> {
+    // Most messages go first, in batches (see deleteChannelMessages: if this
+    // stops halfway, deleting the community again finishes it)
+    for (const { id: channelId } of await this.databaseService.channel.findMany(
+      { where: { communityId: id }, select: { id: true } },
+    )) {
+      await deleteChannelMessages(this.databaseService, channelId);
+    }
+
     const channels = await this.databaseService.$transaction(async (tx) => {
       // First lock (order in channel-lock.util): joins and removals wait
       await tx.$queryRaw`SELECT "id" FROM "Community" WHERE "id" = ${id} FOR UPDATE`;

@@ -22,6 +22,7 @@ import { Channel as SharedChannel, ServerEvents } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import {
   BULK_DELETE_TRANSACTION,
+  deleteChannelMessages,
   lockForDelete,
   releaseMessageFiles,
 } from '@/common/utils/file-release.utils';
@@ -396,15 +397,15 @@ export class ChannelsService {
       );
     }
 
+    // Most messages go first, in batches; nothing below refuses any more
+    await deleteChannelMessages(this.databaseService, id);
+
     const audience = await this.databaseService.$transaction(async (tx) => {
       // Messages and uploads landing now wait for the delete
       const doomed = Prisma.sql`m."channelId" = ${id}`;
       await lockForDelete(tx, doomed, {
         lockChannels: () => lockChannel(tx, id, 'UPDATE'),
       });
-      // Read while the channel is still there, and can't change visibility
-      const room = await this.channelAccessService.audienceRoomFor(id);
-
       // Delete records that depend on channel messages
       await tx.notification.deleteMany({
         where: { channelId: id },
@@ -436,6 +437,10 @@ export class ChannelsService {
       await tx.message.deleteMany({
         where: { channelId: id },
       });
+
+      // Read while the channel is still there, and can't change visibility.
+      // Through `tx`: waiting sends may hold every other connection.
+      const room = await this.channelAccessService.audienceRoomFor(id, tx);
 
       await tx.channel.delete({
         where: { id },

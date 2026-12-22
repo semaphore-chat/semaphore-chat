@@ -375,8 +375,11 @@ export class ChannelAccessService {
   }
 
   /** audienceRoom for a channel id (the community room if it doesn't exist). */
-  async audienceRoomFor(channelId: string): Promise<string> {
-    const channel = await this.databaseService.channel.findUnique({
+  async audienceRoomFor(
+    channelId: string,
+    db: Pick<Prisma.TransactionClient, 'channel'> = this.databaseService,
+  ): Promise<string> {
+    const channel = await db.channel.findUnique({
       where: { id: channelId },
       select: CHANNEL_PERMISSION_SELECT,
     });

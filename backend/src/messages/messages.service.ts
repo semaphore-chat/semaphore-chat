@@ -13,6 +13,7 @@ import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import {
   assertFilesStillLive,
+  isDeadlock,
   lockForDelete,
   lockForEdit,
   releaseMessageFiles,
@@ -34,13 +35,6 @@ import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { ErrorCode } from '@semaphore-chat/shared';
 
 /** Postgres aborted the transaction to break a lock cycle. */
-function isDeadlock(error: unknown): boolean {
-  return (
-    isPrismaError(error, 'P2034') ||
-    (error instanceof Error && /40P01|deadlock detected/i.test(error.message))
-  );
-}
-
 @Injectable()
 export class MessagesService {
   private readonly logger = new Logger(MessagesService.name);
@@ -186,16 +180,61 @@ export class MessagesService {
         include: MESSAGE_INCLUDE_WITH_REPLY,
       });
 
-    const message =
-      attachments && attachments.length > 0
-        ? await this.databaseService.$transaction(async (tx) => {
-            const created = await insert(tx);
-            await assertFilesStillLive(tx, attachments);
-            return created;
-          })
-        : await insert(this.databaseService);
+    try {
+      const message =
+        attachments && attachments.length > 0
+          ? await this.databaseService.$transaction(async (tx) => {
+              const created = await insert(tx);
+              await assertFilesStillLive(tx, attachments);
+              return created;
+            })
+          : await insert(this.databaseService);
 
-    return toMessageDto(message);
+      return toMessageDto(message);
+    } catch (error) {
+      // What the message goes into or refers to was deleted meanwhile
+      if (isPrismaError(error, 'P2003')) {
+        await this.assertSendTargetExists(createMessageDto);
+      }
+      throw error;
+    }
+  }
+
+  /** 404 for whichever of a message's targets no longer exists. */
+  private async assertSendTargetExists({
+    channelId,
+    directMessageGroupId,
+    parentMessageId,
+    replyToId,
+  }: {
+    channelId?: string | null;
+    directMessageGroupId?: string | null;
+    parentMessageId?: string | null;
+    replyToId?: string | null;
+  }) {
+    const db = this.databaseService;
+    const byId = (id: string) => ({ where: { id }, select: { id: true } });
+    if (channelId && !(await db.channel.findUnique(byId(channelId)))) {
+      throw new NotFoundException('Channel not found');
+    }
+    if (
+      directMessageGroupId &&
+      !(await db.directMessageGroup.findUnique(byId(directMessageGroupId)))
+    ) {
+      throw new NotFoundException('DM group not found');
+    }
+    if (
+      parentMessageId &&
+      !(await db.message.findUnique(byId(parentMessageId)))
+    ) {
+      throw new NotFoundException('Parent message not found');
+    }
+    if (replyToId && !(await db.message.findUnique(byId(replyToId)))) {
+      throw new NotFoundException('Quoted message not found', {
+        description: 'Not Found',
+        errorCode: ErrorCode.QUOTE_NOT_FOUND,
+      });
+    }
   }
 
   assertFilesAttachable(userId: string, fileIds: readonly unknown[]) {

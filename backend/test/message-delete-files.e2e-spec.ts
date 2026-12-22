@@ -2,6 +2,9 @@ import { randomUUID } from 'crypto';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import * as request from 'supertest';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { PrismaClient } from '@prisma/client';
+import { DELETE_BATCH } from '@/common/utils/file-release.utils';
 import { DatabaseService } from '@/database/database.service';
 import { FileService } from '@/file/file.service';
 import { MessagesService } from '@/messages/messages.service';
@@ -541,9 +544,15 @@ describe('Deleting messages and their files (e2e)', () => {
           tx.$queryRaw`SELECT "id" FROM "MessageSpan" WHERE "messageId" = ${messageId} FOR UPDATE`,
       );
 
+    // Its own connection: the app's may all be taken by what is waiting
+    const observer = new PrismaClient({
+      adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+    });
+    afterAll(() => observer.$disconnect());
+
     async function waiting(count: number) {
       for (let attempt = 0; attempt < 300; attempt++) {
-        const [{ n }] = await db.$queryRaw<{ n: number }[]>`
+        const [{ n }] = await observer.$queryRaw<{ n: number }[]>`
           SELECT count(*)::int AS n FROM pg_stat_activity
           WHERE wait_event_type = 'Lock' AND datname = current_database()`;
         if (n >= count) return;
@@ -577,6 +586,166 @@ describe('Deleting messages and their files (e2e)', () => {
         },
       });
 
+    const post = (url: string, body: object) =>
+      start(http().post(url).set('Authorization', auth()).send(body));
+    const sendTo = (channel: string) =>
+      post('/api/messages', {
+        channelId: channel,
+        spans: spans('x'),
+        attachments: [],
+      });
+    const statusOf = async (work: ReturnType<typeof post>) => {
+      const result = await work;
+      return result.ok ? result.value.status : result.error;
+    };
+
+    it('removes a large channel in batches that leave sends alone', async () => {
+      const at = (i: number) => new Date(Date.UTC(2020, 0, 1, 0, 0, i));
+      const ids = Array.from({ length: DELETE_BATCH + 500 }, () =>
+        randomUUID(),
+      );
+      await db.message.createMany({
+        data: ids.map((messageId, i) => ({
+          id: messageId,
+          channelId,
+          authorId: id.author,
+          sentAt: at(i),
+        })),
+      });
+      // A thread longer than a batch, its parent among the newest messages
+      const parent = ids[ids.length - 1];
+      await db.message.createMany({
+        data: Array.from({ length: DELETE_BATCH + 1 }, () => ({
+          channelId,
+          authorId: id.reader,
+          parentMessageId: parent,
+          sentAt: at(ids.length),
+        })),
+      });
+      const fileIds = [(await fileFor(ids[0])).id, (await fileFor(parent)).id];
+      // Holds the delete in the batch that takes the oldest top-level message
+      const release = await hold(
+        (tx) =>
+          tx.$queryRaw`SELECT "id" FROM "Message" WHERE "id" = ${ids[0]} FOR UPDATE`,
+      );
+      const deleting = del(`/api/channels/${channelId}`);
+      await waiting(1);
+
+      // The replies are gone already, and the channel isn't locked
+      expect(
+        await observer.message.count({ where: { parentMessageId: parent } }),
+      ).toBe(0);
+      const sending = sendTo(channelId);
+      expect(
+        await Promise.race([
+          statusOf(sending),
+          new Promise((resolve) => setTimeout(resolve, 3000, 'still waiting')),
+        ]),
+      ).toBe(201);
+      await release();
+
+      expect(await deleting).toMatchObject({ value: { status: 204 } });
+      expect(await db.message.count({ where: { channelId } })).toBe(0);
+      for (const fileId of fileIds) {
+        expect((await row(fileId))?.deletedAt).toBeInstanceOf(Date);
+      }
+    });
+
+    it('deletes a channel while more sends wait than there are connections', async () => {
+      const other = await createChannel();
+      const webhook = await db.webhook.create({
+        data: { channelId, name: 'w', tokenHash: randomUUID() },
+      });
+      // Holds the last step of the delete, which has the channel locked
+      const release = await hold(
+        (tx) =>
+          tx.$queryRaw`SELECT "id" FROM "Webhook" WHERE "id" = ${webhook.id} FOR UPDATE`,
+      );
+      const deleting = del(`/api/channels/${channelId}`);
+      await waiting(1);
+      const sends = Array.from({ length: 20 }, () => sendTo(channelId));
+      // The delete and a send on every other connection of the pool (10)
+      await waiting(9);
+      const elsewhere = sendTo(other);
+      const released = Date.now();
+      await release();
+
+      expect(await deleting).toMatchObject({ value: { status: 204 } });
+      expect(await statusOf(elsewhere)).toBe(201);
+      expect(await Promise.all(sends.map(statusOf))).toEqual(
+        sends.map(() => 404),
+      );
+      expect(Date.now() - released).toBeLessThan(5000);
+    }, 60_000);
+
+    it.each(['channel', 'DM group', 'thread parent'])(
+      'answers 404 to a send whose %s is deleted while it waits',
+      async (what) => {
+        let attempt: () => ReturnType<typeof post>;
+        let take: (tx: Tx) => Promise<unknown>;
+        if (what === 'channel') {
+          attempt = () => sendTo(channelId);
+          take = (tx) => tx.channel.delete({ where: { id: channelId } });
+        } else if (what === 'DM group') {
+          const group = await post('/api/direct-messages', {
+            userIds: [id.reader],
+          });
+          if (!group.ok) throw group.error;
+          const groupId = (group.value.body as { id: string }).id;
+          attempt = () =>
+            post('/api/messages/dm', {
+              directMessageGroupId: groupId,
+              spans: spans('x'),
+              attachments: [],
+            });
+          take = (tx) =>
+            tx.directMessageGroup.delete({ where: { id: groupId } });
+        } else {
+          const parent = await send();
+          attempt = () =>
+            post(`/api/threads/${parent}/replies`, {
+              spans: spans('x'),
+              attachments: [],
+            });
+          take = (tx) => tx.message.delete({ where: { id: parent } });
+        }
+        const release = await hold(take);
+        const sending = attempt();
+        await waiting(1);
+        await release();
+
+        expect(await statusOf(sending)).toBe(404);
+      },
+    );
+
+    it('lets a reply and a change to its parent take the same file', async () => {
+      const parent = await send();
+      const fileId = await attachedUpload(await send());
+      let goOn!: () => void;
+      const ready = new Promise<void>((resolve) => (goOn = resolve));
+      let locked!: () => void;
+      const holding = new Promise<void>((resolve) => (locked = resolve));
+      // The order an edit of the parent takes them in: message, then file
+      const editing = start(
+        db.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT "id" FROM "Message" WHERE "id" = ${parent} FOR NO KEY UPDATE`;
+          locked();
+          await ready;
+          await tx.$queryRaw`SELECT "id" FROM "File" WHERE "id" = ${fileId} FOR NO KEY UPDATE`;
+        }),
+      );
+      await holding;
+      const replying = post(`/api/threads/${parent}/replies`, {
+        spans: spans('x'),
+        attachments: [fileId],
+      });
+      await waiting(1);
+      goOn();
+
+      expect((await editing).ok).toBe(true);
+      expect(await statusOf(replying)).toBe(201);
+    });
+
     it('makes an upload wait for the message delete, then fail', async () => {
       await send('older');
       const message = await send();
@@ -599,7 +768,7 @@ describe('Deleting messages and their files (e2e)', () => {
     });
 
     it.each(['channel', 'community'])(
-      'makes uploads and messages wait for a %s delete, then fail',
+      'makes an upload wait for a %s delete, then fail; a send goes through and goes too',
       async (what) => {
         const message = await send();
         const release = await holdSpans(message);
@@ -610,15 +779,14 @@ describe('Deleting messages and their files (e2e)', () => {
         );
         await waiting(1);
         const uploading = start(fileFor(message));
-        const sending = start(
-          db.message.create({ data: { channelId, authorId: id.reader } }),
-        );
-        await waiting(3);
+        await waiting(2);
+        // The channel is locked only for the last step
+        await db.message.create({ data: { channelId, authorId: id.reader } });
         await release();
 
         expect(await deleting).toMatchObject({ value: { status: 204 } });
         expect((await uploading).ok).toBe(false);
-        expect((await sending).ok).toBe(false);
+        expect(await db.message.count({ where: { channelId } })).toBe(0);
       },
     );
 

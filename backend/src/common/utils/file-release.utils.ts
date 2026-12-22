@@ -1,6 +1,8 @@
 import { ForbiddenException } from '@nestjs/common';
 import { Prisma, ResourceType } from '@prisma/client';
 import { ErrorCode } from '@semaphore-chat/shared';
+import { isPrismaError } from '@/common/utils/prisma.utils';
+import type { DatabaseService } from '@/database/database.service';
 
 /*
  * Lock order: Community, Channel, User, Membership, Message (thread parents
@@ -8,7 +10,69 @@ import { ErrorCode } from '@semaphore-chat/shared';
  */
 
 /** For transactions that delete everything in a channel, community or account. */
-export const BULK_DELETE_TRANSACTION = { timeout: 120_000, maxWait: 10_000 };
+export const BULK_DELETE_TRANSACTION = { timeout: 30_000, maxWait: 10_000 };
+
+/** How many messages one transaction of deleteChannelMessages removes. */
+export const DELETE_BATCH = 1000;
+
+/** Postgres aborted one of two transactions waiting for each other. */
+export function isDeadlock(error: unknown): boolean {
+  return (
+    isPrismaError(error, 'P2034') ||
+    (error instanceof Error && /40P01|deadlock detected/i.test(error.message))
+  );
+}
+
+/**
+ * Deletes a channel's messages, DELETE_BATCH at a time, each batch in its own
+ * short transaction: the Channel row is never locked, and the uploaders' User
+ * rows only for their batch, so others aren't held up.
+ *
+ * It is the first part of deleting the channel: check that it may be deleted
+ * before calling it, and remove what arrived meanwhile in the transaction that
+ * deletes the channel. If the process stops in between, the channel stays with
+ * fewer messages (reply counts may then be too high), and deleting it again
+ * finishes the job.
+ */
+export async function deleteChannelMessages(
+  db: Pick<DatabaseService, '$transaction'>,
+  channelId: string,
+): Promise<void> {
+  // Replies first, so that a long thread doesn't go in one batch with its
+  // parent
+  for (const where of [
+    { channelId, parentMessageId: { not: null } },
+    { channelId },
+  ]) {
+    const batch = () =>
+      db.$transaction(async (tx) => {
+        const rows = await tx.message.findMany({
+          where,
+          select: { id: true },
+          orderBy: { sentAt: 'asc' },
+          take: DELETE_BATCH,
+        });
+        if (rows.length === 0) return 0;
+        const ids = rows.map((row) => row.id);
+        // With the replies of those picked, also ones that just arrived
+        const doomed = Prisma.sql`(m."id" = ANY(${ids}) OR m."parentMessageId" = ANY(${ids}))`;
+        await lockForDelete(tx, doomed);
+        await releaseMessageFiles(tx, doomed);
+        await tx.$executeRaw`DELETE FROM "Message" m WHERE ${doomed}`;
+        return rows.length;
+      }, BULK_DELETE_TRANSACTION);
+    let picked: number;
+    do {
+      try {
+        picked = await batch();
+      } catch (error) {
+        // Quoting messages are written to as well, in no set order
+        if (!isDeadlock(error)) throw error;
+        picked = await batch();
+      }
+    } while (picked === DELETE_BATCH);
+  }
+}
 
 /**
  * Locks what deleting the messages picked by `doomed` (SQL over `"Message" m`)

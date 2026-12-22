@@ -1,5 +1,6 @@
 import { findSentMessage, isNonceCollision } from '@/messages/message-nonce';
 import { assertFilesStillLive } from '@/common/utils/file-release.utils';
+import { isPrismaError } from '@/common/utils/prisma.utils';
 import {
   afterPageKey,
   encodePageToken,
@@ -31,7 +32,7 @@ import { ChannelAccessService } from '@/roles/channel-access.service';
 import { CreateThreadReplyDto } from './dto/create-thread-reply.dto';
 import { MessagesService } from '@/messages/messages.service';
 import { MESSAGE_INCLUDE, toMessageDto } from '@/messages/message.mapper';
-import { Message, $Enums } from '@prisma/client';
+import { Message, Prisma, $Enums } from '@prisma/client';
 
 /**
  * Service for managing message threads.
@@ -304,7 +305,7 @@ export class ThreadsService {
     const searchText = flattenSpansToText(sanitizedSpans);
 
     // Use transaction to ensure atomicity
-    const result = await this.databaseService.$transaction(async (tx) => {
+    const insert = async (tx: Prisma.TransactionClient) => {
       // Create the reply message
       const reply = await tx.message.create({
         data: {
@@ -331,10 +332,6 @@ export class ThreadsService {
         },
         include: MESSAGE_INCLUDE,
       });
-      if (attachments && attachments.length > 0) {
-        await assertFilesStillLive(tx, attachments);
-      }
-
       // Update parent message's reply count and lastReplyAt
       await tx.message.update({
         where: { id: parentMessageId },
@@ -359,8 +356,23 @@ export class ThreadsService {
         update: {}, // No update needed if already subscribed
       });
 
+      // Last: files are locked after messages (channel-lock.util)
+      if (attachments && attachments.length > 0) {
+        await assertFilesStillLive(tx, attachments);
+      }
+
       return reply;
-    });
+    };
+    let result: Awaited<ReturnType<typeof insert>>;
+    try {
+      result = await this.databaseService.$transaction(insert);
+    } catch (error) {
+      // The parent, or the whole conversation, was deleted meanwhile
+      if (isPrismaError(error, 'P2003')) {
+        await this.getParentMessage(parentMessageId);
+      }
+      throw error;
+    }
 
     this.logger.debug(
       `Created thread reply ${result.id} for parent ${parentMessageId}`,

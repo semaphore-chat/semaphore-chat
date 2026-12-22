@@ -590,6 +590,11 @@ describe('CommunityService', () => {
   });
 
   describe('remove', () => {
+    beforeEach(() => {
+      // No messages left for the batches that run first
+      mockDatabase.message.findMany.mockResolvedValue([]);
+    });
+
     it('should cascade delete community and all related records', async () => {
       const community = CommunityFactory.build();
 

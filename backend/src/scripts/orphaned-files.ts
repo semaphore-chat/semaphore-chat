@@ -7,7 +7,7 @@
  *
  * See docs-site/docs/operations/orphaned-files.md.
  */
-import { Dirent, promises as fs } from 'fs';
+import { Dirent, promises as fs, realpathSync } from 'fs';
 import * as path from 'path';
 import {
   DeleteObjectCommand,
@@ -140,19 +140,30 @@ export function isApplicationFile(object: StoredObject): boolean {
   return APPLICATION_PATH.test(object.relativePath ?? '');
 }
 
+/** A local path with its links followed, so two names of one file match. */
+function canonical(file: string): string {
+  try {
+    return realpathSync(file);
+  } catch {
+    return path.resolve(file);
+  }
+}
+
 export function findOrphans(objects: StoredObject[], rows: FileRow[]) {
   const referenced = new Set<string>();
   for (const row of rows) {
     for (const stored of [row.storagePath, row.thumbnailPath]) {
       if (!stored) continue;
       const key =
-        row.storageType === StorageType.LOCAL ? path.resolve(stored) : stored;
+        row.storageType === StorageType.LOCAL ? canonical(stored) : stored;
       referenced.add(`${row.storageType}:${key}`);
     }
   }
-  return objects.filter(
-    (object) => !referenced.has(`${object.storage}:${object.key}`),
-  );
+  return objects.filter((object) => {
+    const key =
+      object.storage === StorageType.LOCAL ? canonical(object.key) : object.key;
+    return !referenced.has(`${object.storage}:${key}`);
+  });
 }
 
 /**
@@ -190,6 +201,8 @@ export async function run(
   rows: FileRow[],
   remove: (object: StoredObject) => Promise<void>,
   log: (line: string) => void,
+  /** The rows that may point at one object, read from the database now. */
+  rowsFor: (object: StoredObject) => Promise<FileRow[]>,
   now = new Date(),
 ): Promise<{
   orphans: StoredObject[];
@@ -218,7 +231,9 @@ export async function run(
     if (
       refusals.has(orphan.storage) ||
       orphan.modifiedAt.getTime() > cutoff ||
-      !isApplicationFile(orphan)
+      !isApplicationFile(orphan) ||
+      // A row may have appeared since the listing was compared
+      findOrphans([orphan], await rowsFor(orphan)).length === 0
     ) {
       continue;
     }
@@ -280,9 +295,12 @@ async function main(): Promise<void> {
     adapter: new PrismaPg({ connectionString: env.DATABASE_URL }),
   });
   try {
-    const rows = await db.file.findMany({
-      select: { storageType: true, storagePath: true, thumbnailPath: true },
-    });
+    const select = {
+      storageType: true,
+      storagePath: true,
+      thumbnailPath: true,
+    } as const;
+    const rows = await db.file.findMany({ select });
     const { refused } = await run(
       options,
       objects,
@@ -297,6 +315,20 @@ async function main(): Promise<void> {
         }
       },
       (line) => console.log(line),
+      (object) => {
+        // Local rows may name the file through another path: match the name
+        const match =
+          object.storage === StorageType.LOCAL
+            ? { endsWith: path.basename(object.key) }
+            : object.key;
+        return db.file.findMany({
+          where: {
+            storageType: object.storage,
+            OR: [{ storagePath: match }, { thumbnailPath: match }],
+          },
+          select,
+        });
+      },
     );
     if (refused.length > 0) process.exitCode = 1;
   } finally {
