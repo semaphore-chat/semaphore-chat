@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.voice
 
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -910,27 +912,70 @@ class LiveKitMediaEngineTest {
         assertEquals("and one after", listOf(true), gateway.mic)
     }
 
-    /** A join that failed or was cancelled doesn't hold the next call's mic back. */
+    /** A cancelled rejoin that ends late must not let the mic out during the next call's join. */
     @Test
-    fun theMicFollowsAgainAfterAJoinThatFailedAndOneThatWasCancelled() = runTest {
+    fun aRejoinEndingLateDoesNotOpenTheMicDuringTheNextJoin() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())
         runCurrent()
-        gateway.failConnects = 1
-        runCatching { engine.connect("wss://livekit.example", "refused", 1u) }
-        gateway.duringConnect = { CompletableDeferred<Unit>().await() }
-        val cancelled = launch { engine.connect("wss://livekit.example", "cancelled", 2u) }
+        engine.connect("wss://livekit.example", "first", 1u)
+        val slowEnd = CompletableDeferred<Unit>()
+        gateway.duringConnect = {
+            try {
+                CompletableDeferred<Unit>().await()
+            } finally {
+                withContext(NonCancellable) { slowEnd.await() }
+            }
+        }
+        gateway.drop()
         runCurrent()
-        cancelled.cancel()
-        cancelled.join()
-        gateway.duringConnect = null
-        engine.connect("wss://livekit.example", "third", 3u)
-        gateway.mic.clear()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals("in the rejoin's connect", 2, gateway.connects.size)
 
+        val held = CompletableDeferred<Unit>()
+        gateway.duringConnect = { held.await() }
+        val joining = launch { engine.connect("wss://livekit.example", "second", 2u) }
+        runCurrent()
+        assertEquals("in the next call's connect", 3, gateway.connects.size)
+        gateway.mic.clear()
+        slowEnd.complete(Unit)
+        runCurrent()
         engine.setMuted(true)
         engine.setMuted(false)
         runCurrent()
-        assertEquals(listOf(false, true), gateway.mic)
+        assertEquals("no mic before the room is up", emptyList<Boolean>(), gateway.mic)
+
+        held.complete(Unit)
+        joining.join()
+        runCurrent()
+        assertEquals("and one after", listOf(true), gateway.mic)
+    }
+
+    /**
+     * The SDK's full reconnect republishes the mic as it was before; a mute pressed meanwhile had
+     * no track to act on, so it is applied when the mic comes back.
+     */
+    @Test
+    fun aMicRepublishedByTheSdkTakesTheMuteItMissed() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+        gateway.emit(RoomGateway.Event.Reconnecting)
+        runCurrent()
+        engine.setMuted(true)
+        gateway.emit(RoomGateway.Event.Reconnected)
+        runCurrent()
+        gateway.mic.clear()
+
+        gateway.emit(RoomGateway.Event.AudioPublished("bob", "TR_bob"))
+        runCurrent()
+        assertEquals("someone else's mic is not ours", emptyList<Boolean>(), gateway.mic)
+
+        gateway.emit(RoomGateway.Event.AudioPublished(gateway.localIdentity, "TR_me"))
+        runCurrent()
+        assertEquals(listOf(false), gateway.mic)
     }
 
     @Test

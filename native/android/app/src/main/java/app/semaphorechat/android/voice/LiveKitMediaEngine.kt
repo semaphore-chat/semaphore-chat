@@ -146,9 +146,9 @@ class LiveKitMediaEngine(
     private var statsTotals: StatsTotals? = null
 
     /**
-     * The join under way, first or rejoin; null between them. The mic waits for it ([syncMic]): the
-     * room's permissions arrive before its transport, and a mic published in between is registered
-     * by the server without sound, with the next attempt queued behind it until it times out.
+     * The join under way, first or rejoin; null between them. The mic waits for it ([syncMic]): a
+     * mic published before the room's transport is up is registered by the server without sound,
+     * and the next attempt is queued behind it until it times out.
      */
     private var joining: Any? = null
 
@@ -586,6 +586,10 @@ class LiveKitMediaEngine(
                 if (!event.permissions.canPublishMicrophone) endSound()
                 syncMic()
             }
+            // The SDK's own full reconnect takes our mic down and publishes it again as it was, live:
+            // a mute or deafen in between found no track to mute, so it is set again here.
+            is RoomGateway.Event.AudioPublished ->
+                if (event.identity == gateway.snapshot().localIdentity) syncMic()
             // Data saver follows the network mid-call: the gateway sizes the camera again.
             is RoomGateway.Event.MeteredChanged ->
                 if (settings.dataSaver && cameraOn && link is Link.Connected) gateway.setCameraEnabled(true)

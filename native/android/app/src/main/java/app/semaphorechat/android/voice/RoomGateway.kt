@@ -63,13 +63,14 @@ interface RoomGateway {
         data class TrackUnsubscribed(val identity: String, val sid: String) : Event
         /** A remote video track was published (or its subscription arrived): a tile may want it. */
         data class VideoPublished(val identity: String, val sid: String) : Event
-        /** A remote audio track was published: a mic or the soundboard to subscribe, or share audio. */
+        /** An audio track was published, ours included: a mic, the soundboard or a share's audio. */
         data class AudioPublished(val identity: String, val sid: String) : Event
         data class VideoUnpublished(val identity: String, val sid: String) : Event
         data class ActiveSpeakersChanged(val identities: Set<String>) : Event
         data class ConnectionQualityChanged(val identity: String, val quality: ConnectionQuality) : Event
         /** A track was muted or unmuted: a mic, or a camera or screen share turned off or on. */
         data class MutedChanged(val identity: String, val muted: Boolean) : Event
+        /** Our own permissions changed; other people's are not reported. */
         data class LocalPermissionsChanged(val permissions: Permissions) : Event
         /** The phone's network turned metered (mobile data, a hotspot) or unmetered. */
         data class MeteredChanged(val metered: Boolean) : Event

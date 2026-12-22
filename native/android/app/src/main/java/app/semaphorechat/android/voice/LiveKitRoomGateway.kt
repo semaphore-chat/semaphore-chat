@@ -28,6 +28,7 @@ import io.livekit.android.events.DisconnectReason
 import io.livekit.android.events.RoomEvent
 import io.livekit.android.events.collect
 import io.livekit.android.room.Room
+import io.livekit.android.room.participant.LocalParticipant
 import io.livekit.android.room.participant.ConnectionQuality as LiveKitQuality
 import io.livekit.android.room.track.RemoteAudioTrack
 import io.livekit.android.room.track.RemoteTrackPublication
@@ -598,10 +599,7 @@ class LiveKitRoomGateway(
             is RoomEvent.TrackUnmuted ->
                 send(RoomGateway.Event.MutedChanged(event.participant.identity?.value ?: "", false))
             is RoomEvent.ParticipantPermissionsChanged -> {
-                val granted = RoomGateway.Permissions.of(
-                    event.newPermissions?.canPublish == true,
-                    event.newPermissions?.canPublishSources?.map { it.name },
-                )
+                val granted = ownPermissions(event) ?: return
                 permissions.set(granted)
                 send(RoomGateway.Event.LocalPermissionsChanged(granted))
             }
@@ -804,4 +802,16 @@ internal class GatewayLifetime(
         runCatching(unregisterNetwork)
         lock.write { runCatching(releaseRoom) }
     }
+}
+
+/**
+ * What [event] grants us, or null when it is about someone else: the server tells the whole room
+ * when anyone's permissions change, and a moderator muting Bob must not mute us.
+ */
+internal fun ownPermissions(event: RoomEvent.ParticipantPermissionsChanged): RoomGateway.Permissions? {
+    if (event.participant !is LocalParticipant) return null
+    return RoomGateway.Permissions.of(
+        event.newPermissions?.canPublish == true,
+        event.newPermissions?.canPublishSources?.map { it.name },
+    )
 }
