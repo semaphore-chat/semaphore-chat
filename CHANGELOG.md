@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [0.14.1] - 2026-12-22
 
-A fix for the native apps only. The server, the web app and the old desktop app are the same as 0.14.0, and there are no migrations.
+A fix for the native apps. The server, the web app and the old desktop app work the same as in 0.14.0, and there are no migrations.
+
+### Security
+
+- **mysql2 updated to 3.27** for a security alert ([#1453](https://github.com/semaphore-chat/semaphore-chat/pull/1453)). It comes with the Prisma command-line tool in the server image; Semaphore Chat uses PostgreSQL and never connects to MySQL.
 
 ### Fixed
 
