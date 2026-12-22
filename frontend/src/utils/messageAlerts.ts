@@ -75,7 +75,7 @@ export async function raiseMessageAlert(alert: {
   desktop: boolean;
   playSound?: () => Promise<boolean>;
   stopSound?: () => void;
-  /** Do Not Disturb is unknown: the OS notification only, without sound. */
+  /** Sounds are off, or Do Not Disturb is unknown: the OS notification only, without sound. */
   quiet?: boolean;
   /** For an alert the worker does not handle the click of. */
   onClick: () => void;
