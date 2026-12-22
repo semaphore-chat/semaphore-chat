@@ -4,7 +4,7 @@
  * (`controlLock`, the server's rules); actions this screen doesn't list stay in the rows. A view: the editor owns the
  * draft and saves it with its Save.
  */
-import { useState, type JSX } from 'react';
+import { useState, type JSX, type ReactNode } from 'react';
 import { CHANNEL_ACTION_GROUPS, stateOf, type PresetOverwrite, type PresetRole } from '@semaphore-chat/shared';
 import { Button, Icon, SelectField, Stack, Text, TriState } from '../../../../kit';
 import {
@@ -29,6 +29,8 @@ export interface AdvancedPermissionsProps {
   /** Roles a save will give an allow so they lose nothing. */
   keptRoleIds: readonly string[];
   disabled?: boolean;
+  /** Who will see the channel: shown under the View row, where it is decided. */
+  audience?: ReactNode;
 }
 
 const EVERYONE = 'everyone';
@@ -42,6 +44,7 @@ export function AdvancedPermissions({
   voice,
   keptRoleIds,
   disabled = false,
+  audience,
 }: AdvancedPermissionsProps): JSX.Element {
   const [targetId, setTargetId] = useState(EVERYONE);
   const roles = [...context.roles].sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
@@ -102,8 +105,10 @@ export function AdvancedPermissions({
               />
             );
           })}
+          {group.id === 'general' && audience}
         </Stack>
       ))}
+      {!shown.includes(VIEW) && audience}
       {hasHidden && (
         <Text tone="secondary" as="p">
           {role === null ? '@everyone' : 'This role'} also has settings this app can&apos;t show.

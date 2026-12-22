@@ -141,8 +141,8 @@ export function ChannelPermissionsPanel({
           voice={voice}
           keptRoleIds={set.keptRoleIds}
           disabled={disabled}
+          audience={audienceNote}
         />
-        {audienceNote}
       </Stack>
     );
   }

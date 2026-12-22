@@ -578,7 +578,6 @@ const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServ
             }),
           )
         : myRoles([...ADMIN, ...OVERRIDABLE]),
-      ...(as ? [http.get('/api/users/profile', () => HttpResponse.json({ ...me, role: 'USER' }))] : []),
       channelMembersHandler(PRIVATE_MEMBERS),
       ...permissionHandlers(overwrites, { roles: storyRoles, oldServer }),
     ],
@@ -628,7 +627,8 @@ export const ChannelAdvancedDeniedView = accessStory({
 
 /** A role above the user's: Deny blocked, and actions the user lacks disabled, each with why. */
 export const ChannelAdvancedDisabledByRank = accessStory({
-  as: { position: 10, actions: ['READ_CHANNEL', 'CREATE_MESSAGE', 'CREATE_REACTION', 'UPDATE_CHANNEL', 'MANAGE_CHANNEL_PERMISSIONS', 'READ_MEMBER'] },
+  // Everything a community admin does here, but no pinning
+  as: { position: 10, actions: [...ADMIN, ...POSTING, 'READ_CHANNEL'] },
   clicks: () => openAdvanced('Admin'),
 });
 
