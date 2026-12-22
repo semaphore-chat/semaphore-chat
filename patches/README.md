@@ -6,7 +6,13 @@ Every Dockerfile copies this directory before `pnpm install`.
 
 ## Current patches
 
-### `livekit-client@2.22.3`: no lost room events after a full reconnect
+### `livekit-client@2.22.3`
+
+One file, three independent hunks. On a livekit-client bump, check each and
+keep only the ones upstream has not fixed.
+`frontend/src/__tests__/features/livekitClientPatch.test.ts` covers all three.
+
+#### No lost room events after a full reconnect
 
 `RTCEngine.waitForRestarted()` resolves at once when `pcState` is
 `Connected`. In a full reconnect the new peer connection connects within
@@ -38,6 +44,36 @@ upstream fixed `waitForRestarted`; if so, drop the patch once that test and
 livekit-client is frontend-only, so `backend/Dockerfile` installs with
 `--frozen-lockfile` (a plain install there fails with
 `ERR_PNPM_UNUSED_PATCH`, see below).
+
+#### No media before the server has accepted a track (#815)
+
+For a server that sends a codec list (ours does), `LocalParticipant.publish()`
+sent `AddTrack` and negotiated the media at the same time. A refused publish (a
+moderator mute landing on the soundboard) left an orphan stream on the server,
+and LiveKit bound it to the next pending track of the same kind: the user's
+mic, which others then could not hear. The patch always awaits `addTrack()`
+before `negotiate()`, the path livekit-client already takes for servers without
+a codec list. Cost: one round trip per publish. (The backup video codec's
+`publishAdditionalCodecForTrack` still sends both at once.)
+
+Drop it when upstream `publish()` waits for `AddTrack`'s answer before
+negotiating, or the server stops matching an orphan by kind alone
+(`livekit/livekit` `pkg/rtc/participant.go`, `getPendingTrack`). Neither had
+happened on 2026-12-21 (server v1.14.1, client `main`).
+
+#### An unpublish during negotiation is not lost (#815)
+
+The server can unpublish a track (a permission change) after accepting it but
+before `publish()` has stored the publication. livekit-client logged `received
+unpublished event for unknown track` and then stored a publication the server
+no longer had: nobody heard it, and `setMicrophoneEnabled(true)` only unmuted
+the dead one. The patch remembers such sids until a full reconnect, and
+`publish()` unpublishes and throws a 403 `PublishTrackError`. It removes its own
+entry from `pendingPublishPromises` first, or `unpublishTrack` would wait for
+the publish it is called from.
+
+Drop it when upstream `handleLocalTrackUnpublished` keeps an unpublish for a
+publish still in flight.
 
 ## Rules for adding one
 

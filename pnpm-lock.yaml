@@ -45,7 +45,7 @@ overrides:
 
 patchedDependencies:
   livekit-client@2.22.3:
-    hash: 5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0
+    hash: 0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c
     path: patches/livekit-client@2.22.3.patch
 
 importers:
@@ -368,7 +368,7 @@ importers:
         version: 5.1.1(@types/node@24.19.5)(@types/react@19.3.3)(jiti@2.7.0)(lightningcss@1.33.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(terser@5.51.4)(typescript@5.9.3)
       '@livekit/components-react':
         specifier: ^2.9.26
-        version: 2.9.26(livekit-client@2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tslib@2.9.1)
+        version: 2.9.26(livekit-client@2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tslib@2.9.1)
       '@mui/icons-material':
         specifier: ^7.3.11
         version: 7.3.11(@mui/material@7.3.11(@emotion/react@11.14.0(@types/react@19.3.3)(react@19.3.1))(@emotion/styled@11.14.1(@emotion/react@11.14.0(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(@types/react@19.3.3)(react@19.3.1)
@@ -455,7 +455,7 @@ importers:
         version: 30.1.2(@noble/hashes@1.8.2)
       livekit-client:
         specifier: 2.22.3
-        version: 2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22)
+        version: 2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22)
       msw:
         specifier: ^3.0.10
         version: 3.0.10(@types/node@24.19.5)(graphql@16.14.2)(typescript@5.9.3)(vite@8.4.2(@types/node@24.19.5)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.4))
@@ -12286,21 +12286,21 @@ snapshots:
       - typescript
       - yaml
 
-  '@livekit/components-core@0.12.17(livekit-client@2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22))(tslib@2.9.1)':
+  '@livekit/components-core@0.12.17(livekit-client@2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22))(tslib@2.9.1)':
     dependencies:
       '@floating-ui/dom': 1.8.0
-      livekit-client: 2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22)
+      livekit-client: 2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22)
       loglevel: 1.9.2
       rxjs: 7.8.2
       tslib: 2.9.1
 
-  '@livekit/components-react@2.9.26(livekit-client@2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tslib@2.9.1)':
+  '@livekit/components-react@2.9.26(livekit-client@2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(tslib@2.9.1)':
     dependencies:
-      '@livekit/components-core': 0.12.17(livekit-client@2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22))(tslib@2.9.1)
+      '@livekit/components-core': 0.12.17(livekit-client@2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22))(tslib@2.9.1)
       clsx: 2.1.1
       events: 3.3.0
       jose: 6.3.1
-      livekit-client: 2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22)
+      livekit-client: 2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       tslib: 2.9.1
@@ -17736,7 +17736,7 @@ snapshots:
 
   lines-and-columns@1.2.4: {}
 
-  livekit-client@2.22.3(patch_hash=5f9ac21cebe4937f2988a5f4da15bae6d0b036bb2cd9e683014b77f5298433b0)(@types/dom-mediacapture-record@1.0.22):
+  livekit-client@2.22.3(patch_hash=0f1acb8ed4787fecec0beadc8f39aabbcc2a758a2d9ff8c233dc18b7c436470c)(@types/dom-mediacapture-record@1.0.22):
     dependencies:
       '@livekit/mutex': 1.1.1
       '@livekit/protocol': 1.50.4

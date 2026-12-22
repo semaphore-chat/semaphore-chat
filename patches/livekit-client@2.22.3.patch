@@ -1,5 +1,5 @@
 diff --git a/dist/livekit-client.esm.mjs b/dist/livekit-client.esm.mjs
-index 0bdf98540d93d7deb581737dca7afb299308d307..ccbbb8f192bc58d1f0a5b3ec293eef637cdbdade 100644
+index 0bdf98540d93d7deb581737dca7afb299308d307..6d5d72dca5fac1e4e9c686dca405145f84b85bec 100644
 --- a/dist/livekit-client.esm.mjs
 +++ b/dist/livekit-client.esm.mjs
 @@ -24526,7 +24526,12 @@ class RTCEngine extends eventsExports.EventEmitter {
@@ -16,8 +16,105 @@ index 0bdf98540d93d7deb581737dca7afb299308d307..ccbbb8f192bc58d1f0a5b3ec293eef63
            resolve();
          }
          const onRestarted = () => {
+@@ -31207,6 +31212,8 @@ class Participant extends eventsExports.EventEmitter {
+     });
+     this.pendingPublishing = new Set();
+     this.pendingPublishPromises = new Map();
++    // semaphore-chat patch: sids the server unpublished before publish() stored them.
++    this.earlyUnpublishedSids = new Set();
+     this.participantTrackPermissions = [];
+     this.allParticipantsAllowedToSubscribe = true;
+     this.encryptionType = Encryption_Type.NONE;
+@@ -31378,6 +31385,8 @@ class Participant extends eventsExports.EventEmitter {
+         this.log.warn('received unpublished event for unknown track', {
+           trackSid: unpublished.trackSid
+         });
++        // semaphore-chat patch: it can name a track whose publish() is still negotiating.
++        this.earlyUnpublishedSids.add(unpublished.trackSid);
+         return;
+       }
+       this.unpublishTrack(track.track);
+@@ -31485,7 +31494,8 @@ class Participant extends eventsExports.EventEmitter {
+     if ((_a = this.signalConnectedFuture) === null || _a === void 0 ? void 0 : _a.isResolved) {
+       this.signalConnectedFuture = undefined;
+     }
+-    this.engine.on(EngineEvent.Connected, this.handleReconnected).on(EngineEvent.SignalConnected, this.handleSignalConnected).on(EngineEvent.SignalRestarted, this.handleReconnected).on(EngineEvent.SignalResumed, this.handleReconnected).on(EngineEvent.Restarting, this.handleReconnecting).on(EngineEvent.Resuming, this.handleReconnecting).on(EngineEvent.LocalTrackUnpublished, this.handleLocalTrackUnpublished).on(EngineEvent.SubscribedQualityUpdate, this.handleSubscribedQualityUpdate).on(EngineEvent.Closing, this.handleClosing).on(EngineEvent.SignalRequestResponse, this.handleSignalRequestResponse);
++    this.engine.on(EngineEvent.Connected, this.handleReconnected).on(EngineEvent.SignalConnected, this.handleSignalConnected).on(EngineEvent.SignalRestarted, this.handleReconnected).on(EngineEvent.SignalResumed, this.handleReconnected).on(EngineEvent.Restarting, this.handleReconnecting).on(EngineEvent.Restarting, () => this.earlyUnpublishedSids.clear()) // semaphore-chat patch
++    .on(EngineEvent.Resuming, this.handleReconnecting).on(EngineEvent.LocalTrackUnpublished, this.handleLocalTrackUnpublished).on(EngineEvent.SubscribedQualityUpdate, this.handleSubscribedQualityUpdate).on(EngineEvent.Closing, this.handleClosing).on(EngineEvent.SignalRequestResponse, this.handleSignalRequestResponse);
+   }
+   /**
+    * Sets and updates the metadata of the local participant.
+@@ -32293,32 +32303,30 @@ class Participant extends eventsExports.EventEmitter {
+           reject(err);
+         }
+       }));
+-      if (this.enabledPublishVideoCodecs.length > 0 && packetTrailerFeatures.length === 0) {
+-        const rets = yield Promise.all([addTrackPromise, negotiate()]);
+-        ti = rets[0];
+-      } else {
+-        ti = yield addTrackPromise;
+-        // server might not support the codec the client has requested, in that case, fallback
+-        // to a supported codec
+-        let primaryCodecMime;
+-        ti.codecs.forEach(codec => {
+-          if (primaryCodecMime === undefined) {
+-            primaryCodecMime = codec.mimeType;
+-          }
+-        });
+-        if (primaryCodecMime && track.kind === Track.Kind.Video) {
+-          const updatedCodec = mimeTypeToVideoCodecString(primaryCodecMime);
+-          if (updatedCodec !== videoCodec) {
+-            this.log.debug('falling back to server selected codec', Object.assign(Object.assign({}, getLogContextFromTrack(track)), {
+-              codec: updatedCodec
+-            }));
+-            opts.videoCodec = updatedCodec;
+-            // recompute encodings since bitrates/etc could have changed
+-            encodings = computeVideoEncodings(track.source === Track.Source.ScreenShare, req.width, req.height, opts);
+-          }
++      // semaphore-chat patch (patches/README.md): never send media before the server has accepted
++      // the track. Publishing both at once left an orphan stream behind a refused AddTrack, which
++      // the server then bound to the next track of the same kind (the microphone).
++      ti = yield addTrackPromise;
++      // server might not support the codec the client has requested, in that case, fallback
++      // to a supported codec
++      let primaryCodecMime;
++      ti.codecs.forEach(codec => {
++        if (primaryCodecMime === undefined) {
++          primaryCodecMime = codec.mimeType;
++        }
++      });
++      if (primaryCodecMime && track.kind === Track.Kind.Video) {
++        const updatedCodec = mimeTypeToVideoCodecString(primaryCodecMime);
++        if (updatedCodec !== videoCodec) {
++          this.log.debug('falling back to server selected codec', Object.assign(Object.assign({}, getLogContextFromTrack(track)), {
++            codec: updatedCodec
++          }));
++          opts.videoCodec = updatedCodec;
++          // recompute encodings since bitrates/etc could have changed
++          encodings = computeVideoEncodings(track.source === Track.Source.ScreenShare, req.width, req.height, opts);
+         }
+-        yield negotiate();
+       }
++      yield negotiate();
+       const publication = new LocalTrackPublication(track.kind, ti, track, {
+         loggerName: this.roomOptions.loggerName,
+         loggerContextCb: () => this.logContext
+@@ -32350,6 +32358,13 @@ class Participant extends eventsExports.EventEmitter {
+         track.startMonitor();
+       }
+       this.addTrackPublication(publication);
++      // semaphore-chat patch: the server unpublished it while this publish was still negotiating.
++      // pendingPublishPromises holds this very publish: drop it, or unpublishTrack waits on itself.
++      if (this.earlyUnpublishedSids.delete(ti.sid)) {
++        this.pendingPublishPromises.delete(track);
++        yield this.unpublishTrack(track);
++        throw new PublishTrackError('the server unpublished the track while it was being published', 403);
++      }
+       // send event for publication
+       this.emit(ParticipantEvent.LocalTrackPublished, publication);
+       if (isLocalAudioTrack(track) && ti.audioFeatures.includes(AudioTrackFeature.TF_PRECONNECT_BUFFER)) {
 diff --git a/src/room/RTCEngine.ts b/src/room/RTCEngine.ts
-index b640f4316a53b4c4f4211849b78457f425f8849c..6ec1e2faa8f19df80f843ab3182b213cb2609222 100644
+index b640f4316a53b4c4f4211849b78457f425f8849c..abe32563cee6dbdc80fa5b0178492f0286670e97 100644
 --- a/src/room/RTCEngine.ts
 +++ b/src/room/RTCEngine.ts
 @@ -1554,7 +1554,9 @@ export default class RTCEngine extends (EventEmitter as new () => TypedEventEmit
@@ -31,3 +128,117 @@ index b640f4316a53b4c4f4211849b78457f425f8849c..6ec1e2faa8f19df80f843ab3182b213c
          resolve();
        }
        const onRestarted = () => {
+diff --git a/src/room/participant/LocalParticipant.ts b/src/room/participant/LocalParticipant.ts
+index 645482c224e04b45bcc596a40e713f43681d6dd8..31c3676428c78320f1e6810bf83c09e3bf61175a 100644
+--- a/src/room/participant/LocalParticipant.ts
++++ b/src/room/participant/LocalParticipant.ts
+@@ -142,6 +142,9 @@ export default class LocalParticipant extends Participant {
+ 
+   private pendingPublishPromises = new Map<LocalTrack, Promise<LocalTrackPublication>>();
+ 
++  // semaphore-chat patch: sids the server unpublished before publish() stored them.
++  private earlyUnpublishedSids = new Set<string>();
++
+   private republishPromise: Promise<void> | undefined;
+ 
+   private cameraError: Error | undefined;
+@@ -272,6 +275,8 @@ export default class LocalParticipant extends Participant {
+       .on(EngineEvent.SignalRestarted, this.handleReconnected)
+       .on(EngineEvent.SignalResumed, this.handleReconnected)
+       .on(EngineEvent.Restarting, this.handleReconnecting)
++      // semaphore-chat patch: the server's sids start over after a full reconnect.
++      .on(EngineEvent.Restarting, () => this.earlyUnpublishedSids.clear())
+       .on(EngineEvent.Resuming, this.handleReconnecting)
+       .on(EngineEvent.LocalTrackUnpublished, this.handleLocalTrackUnpublished)
+       .on(EngineEvent.SubscribedQualityUpdate, this.handleSubscribedQualityUpdate)
+@@ -1314,39 +1319,36 @@ export default class LocalParticipant extends Participant {
+         reject(err);
+       }
+     });
+-    if (this.enabledPublishVideoCodecs.length > 0 && packetTrailerFeatures.length === 0) {
+-      const rets = await Promise.all([addTrackPromise, negotiate()]);
+-      ti = rets[0];
+-    } else {
+-      ti = await addTrackPromise;
+-      // server might not support the codec the client has requested, in that case, fallback
+-      // to a supported codec
+-      let primaryCodecMime: string | undefined;
+-      ti.codecs.forEach((codec) => {
+-        if (primaryCodecMime === undefined) {
+-          primaryCodecMime = codec.mimeType;
+-        }
+-      });
+-      if (primaryCodecMime && track.kind === Track.Kind.Video) {
+-        const updatedCodec = mimeTypeToVideoCodecString(primaryCodecMime);
+-        if (updatedCodec !== videoCodec) {
+-          this.log.debug('falling back to server selected codec', {
+-            ...getLogContextFromTrack(track),
+-            codec: updatedCodec,
+-          });
+-          opts.videoCodec = updatedCodec;
+-
+-          // recompute encodings since bitrates/etc could have changed
+-          encodings = computeVideoEncodings(
+-            track.source === Track.Source.ScreenShare,
+-            req.width,
+-            req.height,
+-            opts,
+-          );
+-        }
++    // semaphore-chat patch: never send media before the server has accepted the track
++    // (see dist/livekit-client.esm.mjs and patches/README.md).
++    ti = await addTrackPromise;
++    // server might not support the codec the client has requested, in that case, fallback
++    // to a supported codec
++    let primaryCodecMime: string | undefined;
++    ti.codecs.forEach((codec) => {
++      if (primaryCodecMime === undefined) {
++        primaryCodecMime = codec.mimeType;
++      }
++    });
++    if (primaryCodecMime && track.kind === Track.Kind.Video) {
++      const updatedCodec = mimeTypeToVideoCodecString(primaryCodecMime);
++      if (updatedCodec !== videoCodec) {
++        this.log.debug('falling back to server selected codec', {
++          ...getLogContextFromTrack(track),
++          codec: updatedCodec,
++        });
++        opts.videoCodec = updatedCodec;
++
++        // recompute encodings since bitrates/etc could have changed
++        encodings = computeVideoEncodings(
++          track.source === Track.Source.ScreenShare,
++          req.width,
++          req.height,
++          opts,
++        );
+       }
+-      await negotiate();
+     }
++    await negotiate();
+ 
+     const publication = new LocalTrackPublication(track.kind, ti, track, {
+       loggerName: this.roomOptions.loggerName,
+@@ -1379,6 +1381,13 @@ export default class LocalParticipant extends Participant {
+     }
+ 
+     this.addTrackPublication(publication);
++    // semaphore-chat patch: the server unpublished it while this publish was still negotiating.
++    // pendingPublishPromises holds this very publish: drop it, or unpublishTrack waits on itself.
++    if (this.earlyUnpublishedSids.delete(ti.sid)) {
++      this.pendingPublishPromises.delete(track);
++      await this.unpublishTrack(track);
++      throw new PublishTrackError('the server unpublished the track while it was being published', 403);
++    }
+     // send event for publication
+     this.emit(ParticipantEvent.LocalTrackPublished, publication);
+ 
+@@ -2090,6 +2099,8 @@ export default class LocalParticipant extends Participant {
+       this.log.warn('received unpublished event for unknown track', {
+         trackSid: unpublished.trackSid,
+       });
++      // semaphore-chat patch: it can name a track whose publish() is still negotiating.
++      this.earlyUnpublishedSids.add(unpublished.trackSid);
+       return;
+     }
+     this.unpublishTrack(track.track!);

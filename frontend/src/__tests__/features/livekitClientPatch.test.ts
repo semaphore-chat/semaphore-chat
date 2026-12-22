@@ -19,7 +19,7 @@
  * while a reconnect attempt is in flight, the same "connected and not
  * attempting a reconnect" test RTCEngine already uses elsewhere.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Room } from 'livekit-client';
 
 // RTCEngine's internal PCState enum (not exported): New = 0, Connected = 1.
@@ -66,5 +66,137 @@ describe('livekit-client patch: RTCEngine.waitForRestarted during a full reconne
     engine.attemptingReconnect = false;
 
     expect(await settlesNow(engine.waitForRestarted())).toBe(true);
+  });
+});
+
+// SignalConnectionState (not exported): CONNECTING = 0, CONNECTED = 1.
+const SIGNAL_CONNECTED = 1;
+
+class FakeMediaStreamTrack extends EventTarget {
+  readonly kind = 'audio';
+  readonly id = 'cid-1';
+  label = 'fake';
+  enabled = true;
+  muted = false;
+  readyState = 'live';
+  getSettings() {
+    return {};
+  }
+  getConstraints() {
+    return {};
+  }
+  stop() {
+    this.readyState = 'ended';
+  }
+}
+
+class FakeMediaStream {
+  constructor(private readonly tracks: unknown[] = []) {}
+  getTracks() {
+    return this.tracks;
+  }
+  getAudioTracks() {
+    return this.tracks;
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+const TRACK_INFO = { sid: 'TR_x', codecs: [], audioFeatures: [] };
+
+/** The real LocalParticipant over a real RTCEngine whose network calls are held by the test. */
+function publisher() {
+  const room = new Room();
+  const engine = (room as unknown as { engine: Record<string, unknown> }).engine;
+  const participant = room.localParticipant;
+  const added = deferred<typeof TRACK_INFO>();
+  const negotiated = deferred<void>();
+  const createSender = vi.fn().mockResolvedValue({});
+  Object.assign(engine, {
+    _isClosed: false,
+    addTrack: vi.fn(() => added.promise),
+    createSender,
+    negotiate: vi.fn(() => negotiated.promise),
+    removeTrack: vi.fn(() => false),
+    pcManager: { currentState: 0, publisher: { getTransceivers: () => [], removeTrack: vi.fn() } },
+  });
+  Object.defineProperty(engine.client as object, 'currentState', { value: SIGNAL_CONNECTED });
+  Object.assign(participant, { permissions: { canPublish: true, canPublishSources: [] } });
+  // Our server sends a codec list, which is what made livekit-client send media before the answer.
+  (participant as unknown as { setEnabledPublishCodecs: (c: { mime: string }[]) => void }).setEnabledPublishCodecs([
+    { mime: 'video/VP8' },
+  ]);
+  const publish = () => participant.publishTrack(new FakeMediaStreamTrack() as unknown as MediaStreamTrack);
+  return {
+    participant,
+    publish,
+    added,
+    negotiated,
+    createSender,
+    unpublishedByServer: () =>
+      (engine as unknown as EngineInternals).emit('localTrackUnpublished', { trackSid: 'TR_x' }),
+    restarting: () => (engine as unknown as EngineInternals).emit('restarting'),
+  };
+}
+
+describe('livekit-client patch: publishing a track', () => {
+  beforeEach(() => {
+    vi.stubGlobal('MediaStreamTrack', FakeMediaStreamTrack);
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sends no media until the server has accepted the track (#815)', async () => {
+    const p = publisher();
+    const published = p.publish();
+    await flush();
+    expect(p.createSender).not.toHaveBeenCalled();
+
+    p.added.resolve(TRACK_INFO);
+    p.negotiated.resolve();
+    await published;
+    expect(p.createSender).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no media at all for a refused track', async () => {
+    const p = publisher();
+    const failed = expect(p.publish()).rejects.toThrow('refused');
+    await flush();
+    p.added.reject(new Error('refused'));
+    await failed;
+    expect(p.createSender).not.toHaveBeenCalled();
+  });
+
+  it('drops a publication the server unpublished while it was still negotiating', async () => {
+    const p = publisher();
+    const failed = expect(p.publish()).rejects.toThrow('unpublished');
+    p.added.resolve(TRACK_INFO);
+    await flush();
+    p.unpublishedByServer();
+    p.negotiated.resolve();
+    await failed;
+    expect(p.participant.trackPublications.size).toBe(0);
+  });
+
+  it('forgets such an unpublish on a full reconnect', async () => {
+    const p = publisher();
+    p.unpublishedByServer();
+    p.restarting();
+    // Restarting makes publishTrack wait for the reconnect.
+    Object.assign(p.participant, { reconnectFuture: undefined });
+    p.added.resolve(TRACK_INFO);
+    p.negotiated.resolve();
+    await p.publish();
+    expect(p.participant.trackPublications.size).toBe(1);
   });
 });

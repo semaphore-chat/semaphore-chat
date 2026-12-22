@@ -36,6 +36,7 @@ import {
   TEST_USER_2,
   type Participant,
 } from '../fixtures/voice.fixture';
+import type { VoiceTestHookWindow } from '../../src/features/voice/voiceTestHooks.types';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -123,11 +124,27 @@ test.describe('Mute permissions & rapid toggles', () => {
     // No waitForRemoteAudioElements: the mute lands as early as test 1's did before that wait, when the
     // target's soundboard warm-up can still be publishing.
     await moderatorMute(owner, target.identity, true, owner.channelId);
+    const mutedAt = Date.now();
     await expectNoAudioGrowth(owner, target);
 
     await moderatorMute(owner, target.identity, false, owner.channelId);
     await setMicEnabled(target, true);
     // #815: after the lift and the unmute the owner hears the target again.
     await waitForAudioFlow(owner, target, { timeout: 30_000 });
+
+    // A refused publish gave up only after 10 s, and took the mic it had been bound to down with it.
+    const micSid = () =>
+      target.page.evaluate(
+        () =>
+          (window as unknown as VoiceTestHookWindow).__lkRoom?.localParticipant.getTrackPublication(
+            'microphone' as never,
+          )?.trackSid,
+      );
+    const sid = await micSid();
+    expect(sid).toBeTruthy();
+    // A fixed time on purpose: what is checked is that nothing happens in it.
+    await target.page.waitForTimeout(Math.max(0, mutedAt + 20_000 - Date.now()));
+    expect(await micSid()).toBe(sid);
+    await waitForAudioFlow(owner, target);
   });
 });
