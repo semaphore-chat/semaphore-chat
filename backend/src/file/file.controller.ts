@@ -26,6 +26,7 @@ import { SignedUrlResponseDto } from './dto/signed-url-response.dto';
 import { AuthenticatedRequest } from '@/types';
 import {
   STORED_FILE_CSP,
+  contentDispositionHeader,
   dispositionFor,
   normaliseMimeType,
 } from './file-disposition';
@@ -151,11 +152,6 @@ export class FileController {
     // chain stays the single source of truth for file access.
     const provider = this.storageService.getProvider(file.storageType);
 
-    // Sanitize filename for Content-Disposition header (RFC 5987)
-    const shownName = stripBidiControls(file.filename);
-    const sanitizedFilename = shownName.replace(/["\\\n\r]/g, '_');
-    const encodedFilename = encodeURIComponent(shownName);
-
     // Stored types are client-declared: normalise, and force download for
     // anything that can run script.
     const contentType = normaliseMimeType(file.mimeType);
@@ -168,7 +164,10 @@ export class FileController {
       'Accept-Ranges': 'bytes',
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': STORED_FILE_CSP,
-      'Content-Disposition': `${disposition}; filename="${sanitizedFilename}"; filename*=UTF-8''${encodedFilename}`,
+      'Content-Disposition': contentDispositionHeader(
+        disposition,
+        stripBidiControls(file.filename),
+      ),
       'Cross-Origin-Resource-Policy': 'cross-origin', // Allow Electron (different origin) to load
     });
 

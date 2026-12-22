@@ -1,4 +1,8 @@
-import { dispositionFor, normaliseMimeType } from './file-disposition';
+import {
+  contentDispositionHeader,
+  dispositionFor,
+  normaliseMimeType,
+} from './file-disposition';
 
 describe('normaliseMimeType', () => {
   it.each([
@@ -72,5 +76,19 @@ describe('dispositionFor', () => {
     'IMAGE/PNG; foo=bar',
   ])('keeps %j inline', (type) => {
     expect(dispositionFor(type)).toBe('inline');
+  });
+});
+
+describe('contentDispositionHeader', () => {
+  it('keeps the header within printable ASCII', () => {
+    expect(contentDispositionHeader('inline', 'a"б\\\n.png')).toBe(
+      `inline; filename="a____.png"; filename*=UTF-8''a%22%D0%B1%5C%0A.png`,
+    );
+  });
+
+  it('does not throw on an unpaired surrogate', () => {
+    expect(contentDispositionHeader('attachment', 'a\ud83d')).toBe(
+      `attachment; filename="a_"; filename*=UTF-8''a%EF%BF%BD`,
+    );
   });
 });
