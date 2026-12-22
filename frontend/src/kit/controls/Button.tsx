@@ -1,12 +1,15 @@
-import type {
-  AriaAttributes,
-  JSX,
-  MouseEvent,
-  MouseEventHandler,
-  ReactNode,
-  Ref,
+import {
+  useContext,
+  useId,
+  type AriaAttributes,
+  type JSX,
+  type MouseEvent,
+  type MouseEventHandler,
+  type ReactNode,
+  type Ref,
 } from 'react';
-import { useDescribedBy } from '../overlays/tooltipDescription';
+import { joinIds, TooltipDescriptionContext, useDescribedBy } from '../overlays/tooltipDescription';
+import { useTooltip } from '../overlays/useTooltip';
 import ButtonBase from '@mui/material/ButtonBase';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
@@ -42,6 +45,11 @@ export interface ButtonProps {
   ref?: Ref<HTMLButtonElement>;
   id?: string;
   title?: string;
+  /**
+   * A tooltip, for a button whose content is only an icon or an emoji, or does not say what a press does: as
+   * IconButton's. None while what it opens (`aria-expanded`) is showing, and none while disabled.
+   */
+  tip?: string;
   'aria-label'?: AriaAttributes['aria-label'];
   'aria-expanded'?: AriaAttributes['aria-expanded'];
   'aria-haspopup'?: AriaAttributes['aria-haspopup'];
@@ -171,6 +179,7 @@ export function Button({
   ref,
   id,
   title,
+  tip,
   'aria-label': ariaLabel,
   'aria-expanded': ariaExpanded,
   'aria-haspopup': ariaHaspopup,
@@ -183,12 +192,24 @@ export function Button({
   // Inside a message row Tab skips (chat/rowTabScope): not a Tab stop. Elsewhere its natural one.
   const tabIndex = useRowTabIndex();
   const busy = loading && !disabled;
-  const describedBy = useDescribedBy(ariaDescribedBy);
+  // Inside a Tooltip that one speaks for the button.
+  const wrapped = useContext(TooltipDescriptionContext) !== null;
+  const hint = useTooltip({
+    label: wrapped ? undefined : tip,
+    blocked: disabled || ariaExpanded === true || ariaExpanded === 'true',
+    navigationOnly: true,
+    disabled,
+  });
+  // As IconButton's: a `tip` that says more than the name describes the button all the time.
+  const tipId = useId();
+  const description = !wrapped && tip !== (ariaLabel ?? children) ? tip : undefined;
+  const describedBy = joinIds(useDescribedBy(ariaDescribedBy), description === undefined ? undefined : tipId);
   // Disabled wins over loading: a disabled button shows no spinner.
   const spinnerInIconSlot = busy && startIcon !== undefined;
   const spinnerOverLabel = busy && startIcon === undefined;
 
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!unavailable) hint.dismiss();
     if (busy || unavailable) {
       // Cancelling the click also cancels the submit a type="submit" button
       // would trigger, by mouse or by Enter in a field of the same form.
@@ -199,37 +220,46 @@ export function Button({
   };
 
   return (
-    <Root
-      ref={ref}
-      type={type}
-      disabled={disabled}
-      tabIndex={tabIndex}
-      onClick={handleClick}
-      aria-disabled={busy || (unavailable && !disabled) || undefined}
-      aria-busy={busy || undefined}
-      aria-label={ariaLabel}
-      aria-expanded={ariaExpanded}
-      aria-haspopup={ariaHaspopup}
-      aria-controls={ariaControls}
-      aria-pressed={ariaPressed}
-      aria-describedby={describedBy}
-      id={id}
-      title={title}
-      disableRipple
-      $variant={variant}
-      $size={size}
-      $fullWidth={fullWidth}
-      $on={on}
-    >
-      {startIcon !== undefined && (
-        <IconSlot>{spinnerInIconSlot ? <Spinner size="sm" /> : startIcon}</IconSlot>
+    <>
+      <Root
+        ref={ref}
+        type={type}
+        disabled={disabled}
+        tabIndex={tabIndex}
+        onClick={handleClick}
+        aria-disabled={busy || (unavailable && !disabled) || undefined}
+        aria-busy={busy || undefined}
+        aria-label={ariaLabel}
+        aria-expanded={ariaExpanded}
+        aria-haspopup={ariaHaspopup}
+        aria-controls={ariaControls}
+        aria-pressed={ariaPressed}
+        aria-describedby={describedBy}
+        id={id}
+        title={title}
+        {...(tip !== undefined && hint.triggers)}
+        disableRipple
+        $variant={variant}
+        $size={size}
+        $fullWidth={fullWidth}
+        $on={on}
+      >
+        {startIcon !== undefined && (
+          <IconSlot>{spinnerInIconSlot ? <Spinner size="sm" /> : startIcon}</IconSlot>
+        )}
+        <Label $hidden={spinnerOverLabel}>{children}</Label>
+        {spinnerOverLabel && (
+          <SpinnerOverlay>
+            <Spinner size="sm" />
+          </SpinnerOverlay>
+        )}
+      </Root>
+      {description !== undefined && (
+        <span id={tipId} hidden>
+          {description}
+        </span>
       )}
-      <Label $hidden={spinnerOverLabel}>{children}</Label>
-      {spinnerOverLabel && (
-        <SpinnerOverlay>
-          <Spinner size="sm" />
-        </SpinnerOverlay>
-      )}
-    </Root>
+      {hint.tooltip}
+    </>
   );
 }

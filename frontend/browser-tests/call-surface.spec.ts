@@ -196,8 +196,10 @@ test('an unavailable mic: Tab reaches it, Enter says why and changes nothing', a
   await page.keyboard.down('Enter');
   await page.keyboard.up('Enter');
   await expect(page.getByTestId('unavailable-said')).toHaveText('Said "Muted by a moderator" 2×');
-  // Hovering shows no hover layer (it is unavailable), but the title is there for a pointer.
-  expect(await mute.getAttribute('title')).toBe('Muted by a moderator');
+  // The reason describes the button all the time, and a pointer gets it in the kit tooltip.
+  await expect(mute).toHaveAccessibleDescription('Muted by a moderator');
+  await mute.hover();
+  await expect(page.getByRole('tooltip')).toHaveText('Muted by a moderator');
 });
 
 test.describe('on a touch screen', () => {

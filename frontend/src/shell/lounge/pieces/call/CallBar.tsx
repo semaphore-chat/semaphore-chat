@@ -52,6 +52,7 @@ export function CallBar({ model }: CallBarProps): JSX.Element {
             <IconButton
               icon={model.deafened ? 'HeadphoneOff' : 'Headphones'}
               label="Deafen"
+              tip={model.deafened ? 'Undeafen' : 'Deafen'}
               selected={model.deafened}
               onClick={actions.toggleDeafen}
             />

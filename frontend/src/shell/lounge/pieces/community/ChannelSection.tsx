@@ -81,7 +81,7 @@ function ChannelRowView({ channel, selected, href, focus, marker, busy = false, 
       href={href}
       selected={selected}
       unread={!selected && channel.unread}
-      leading={<Icon name={icon} />}
+      leading={<Icon name={icon} tip={channel.announcement ? 'Announcement channel' : channel.isPrivate ? 'Private channel' : undefined} />}
       trailing={mentions > 0 ? <Badge count={mentions} tone="accent" label={mentions === 1 ? '1 mention' : `${mentions} mentions`} /> : undefined}
       trailingLabel={channelTrailingLabel(channel, mentions)}
       hoverTrailing={onEdit && <IconButton icon="Settings" label={`Edit #${channel.name}`} size="sm" onClick={() => onEdit(channel.id)} />}

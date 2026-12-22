@@ -5,6 +5,7 @@ import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
 import { useSurface, type Surface } from '../theme/onSurface';
 import { transientProps } from '../theme/transientProps';
+import { useTooltip } from '../overlays/useTooltip';
 
 export type IconSize = keyof typeof tokens.icon;
 
@@ -23,6 +24,11 @@ export interface IconProps {
   size?: IconSize;
   tone?: IconTone;
   label?: string;
+  /**
+   * Hover words for a mark that means something on its own, when its name is said elsewhere (hidden text, the row
+   * around it). A labelled icon shows its label without this.
+   */
+  tip?: string;
 }
 
 interface RootProps {
@@ -58,9 +64,10 @@ const Root = styled('svg', {
 /**
  * A Lucide icon from the generated set, sized by `tokens.icon` and toned by the
  * palette. Decorative by default (hidden from assistive technology); give it a
- * `label` only when nothing around it names it.
+ * `label` only when nothing around it names it. A labelled icon (or one with a
+ * `tip`) says so on hover.
  */
-export function Icon({ name, size = 'md', tone = 'inherit', label }: IconProps): JSX.Element {
+export function Icon({ name, size = 'md', tone = 'inherit', label, tip }: IconProps): JSX.Element {
   const on = useSurface();
   const nodes = iconNodes[name];
   const dimension = tokens.icon[size];
@@ -69,7 +76,8 @@ export function Icon({ name, size = 'md', tone = 'inherit', label }: IconProps):
     ? { role: 'img', 'aria-label': label }
     : { 'aria-hidden': true, focusable: 'false' };
 
-  return (
+  const words = tip?.trim() || label?.trim();
+  const draw = (hover?: HoverTriggers): JSX.Element => (
     <Root
       viewBox="0 0 24 24"
       fill="none"
@@ -82,6 +90,7 @@ export function Icon({ name, size = 'md', tone = 'inherit', label }: IconProps):
       $tone={tone}
       $on={on}
       {...accessibility}
+      {...hover}
     >
       {nodes.map(([tag, attrs], index) =>
         // The generator writes shape elements only (see iconsGenerated.test.ts);
@@ -89,5 +98,19 @@ export function Icon({ name, size = 'md', tone = 'inherit', label }: IconProps):
         createElement(tag, { key: index, ...attrs } as SVGProps<SVGSVGElement>),
       )}
     </Root>
+  );
+  // Only an icon with words pays for a tooltip: most are decoration, many to a screen.
+  return words ? <Tipped words={words}>{draw}</Tipped> : draw();
+}
+
+type HoverTriggers = Pick<ReturnType<typeof useTooltip>['triggers'], 'onPointerEnter' | 'onPointerLeave'>;
+
+function Tipped({ words, children }: { words: string; children: (hover: HoverTriggers) => JSX.Element }): JSX.Element {
+  const { triggers, tooltip } = useTooltip({ label: words });
+  return (
+    <>
+      {children({ onPointerEnter: triggers.onPointerEnter, onPointerLeave: triggers.onPointerLeave })}
+      {tooltip}
+    </>
   );
 }

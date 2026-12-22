@@ -127,6 +127,7 @@ export function RoomControlsView({
       <IconButton
         icon={model.deafened ? 'HeadphoneOff' : 'Headphones'}
         label="Deafen"
+        tip={model.deafened ? 'Undeafen' : 'Deafen'}
         selected={model.deafened}
         size={size}
         onClick={actions.toggleDeafen}

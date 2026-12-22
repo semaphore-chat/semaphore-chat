@@ -272,7 +272,7 @@ function ActionsFor({
               {QUICK_REACTIONS.map(({ emoji, name }) => {
                 const mine = message.reactions.some((r) => r.emoji === emoji && r.userIds.includes(me));
                 return (
-                  <Button key={emoji} variant="ghost" size="sm" aria-label={`React with ${name}`} aria-pressed={mine} onClick={() => react(emoji)}>
+                  <Button key={emoji} variant="ghost" size="sm" aria-label={`React with ${name}`} tip={`React with ${name}`} aria-pressed={mine} onClick={() => react(emoji)}>
                     {emoji}
                   </Button>
                 );

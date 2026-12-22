@@ -101,7 +101,6 @@ describe('IconButton', () => {
         aria-haspopup="menu"
         aria-expanded={false}
         aria-controls="menu-1"
-        title="More actions"
       />,
     );
     const button = screen.getByRole('button', { name: 'More' });
@@ -110,7 +109,7 @@ describe('IconButton', () => {
     expect(button).toHaveAttribute('aria-haspopup', 'menu');
     expect(button).toHaveAttribute('aria-expanded', 'false');
     expect(button).toHaveAttribute('aria-controls', 'menu-1');
-    expect(button).toHaveAttribute('title', 'More actions');
+    expect(button).not.toHaveAttribute('title');
   });
 
   it('does not accept className', () => {

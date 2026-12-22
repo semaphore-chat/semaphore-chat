@@ -131,6 +131,7 @@ setting on or off. Use Switch.
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|
 |`aria-disabled`|true, false|false|Not available right now, but still focusable: it reads as unavailable, looks dimmed and ignores clicks. Use it when focus may already sit on the button (Cancel while a ConfirmDialog works).|
+|`tip`|text|none|A tooltip, for a button that shows only an icon or emoji: as IconButton's, but not while `disabled`. Web kit only so far.|
 |`type`|`button`, `submit`|`button`|Use `submit` for the button that sends a form.|
 
 A small button (`sm`) keeps its look but, on a touch screen (a coarse
@@ -165,7 +166,8 @@ icon that is not in the set. Ask for it to be added.
 |`name`|a name from the icon set|none (required)|Which icon.|
 |`size`|`xs`, `sm`, `md`, `lg`, `xl`|`md`|14, 16, 18, 20 or 24 pixels.|
 |`tone`|`inherit`, `default`, `secondary`, `dim`, `accent`, `danger`, `positive`, `warning`|`inherit`|The colour role. `inherit` takes the colour of the text around it.|
-|`label`|text|none|Names the icon. Give one when the icon alone carries meaning. Without one it is decoration.|
+|`label`|text|none|Names the icon. Give one when the icon alone carries meaning. Without one it is decoration. On the web it is also the icon's tooltip.|
+|`tip`|text|the label|A tooltip for a meaningful icon that is named some other way (hidden text, the row). Web kit only so far.|
 
 Stories: `kit-icon--all`, `kit-icon--sizes`, `kit-icon--tones`,
 `kit-icon--all-light`.
@@ -199,13 +201,28 @@ such as a toolbar or a row of actions.
 
 **Do not use it when** the action needs words to be understood. Use Button.
 
-It always needs a `label`. The label is not shown. It names the button for
-screen readers.
+It always needs a `label`. The label is not drawn. It names the button for
+screen readers, so write it to read well as a tooltip too: sentence case, what a
+press does.
+
+**Tooltip.** Every IconButton shows its label as a [Tooltip](#tooltip)
+on hover and keyboard focus, also while disabled, `aria-disabled` or loading.
+The tooltip leaves out ", current" and the badge's words. `tip` puts other words
+there (why it is off, a shorter name). While the menu or panel the button opened
+is showing, there is no tooltip (web: `aria-expanded`; native: `popupOpen`).
+Never wrap an IconButton in a second tooltip.
+On the web, Escape closes this tooltip and carries on (one press still closes the
+dialog or panel underneath), and a `tip` that differs from the name describes the
+button all the time. On the web a press also puts the
+tooltip away, and focus the app moves itself (a dialog's first control, focus
+coming back after Escape) does not open it: only Tab, the arrows, Home and End
+do.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`icon`|a name from the icon set|none (required)|Which icon.|
-|`label`|text|none (required)|The accessible name.|
+|`label`|text|none (required)|The accessible name, and the tooltip.|
+|`tip`|text|the label|Words for the tooltip in place of the label.|
 |`variant`|`ghost`, `soft`, `primary`, `danger`|`ghost`|The same looks as the Button variants of those names.|
 |`size`|`sm`, `md`, `lg`|`md`|The size of the button.|
 |`selected`|true, false|not set|Marks a toggle as on. It fills the button and gives the icon the accent colour.|
@@ -2170,7 +2187,10 @@ Stories: `kit-popover--open`, `kit-popover--open-compact`,
 A few words of text that name or explain a control.
 
 **Use it when** a control shows only an icon and a short name helps, or when a
-control needs one line of explanation.
+control needs one line of explanation. An IconButton brings its own. On the web
+so do a Button given `tip` (one that shows only an icon or emoji) and an Icon
+with a `label`, or with a `tip` when it alone carries meaning that is named
+elsewhere (pinned, private).
 
 **Do not use it when** the text is long, holds a link or a button, or is the
 only place a piece of information lives. A Tooltip holds text only. Make it a
@@ -2183,9 +2203,10 @@ The tooltip adds its text as a description while it is showing. It is added to
 the element that takes focus (the input of a field, the button of a Switch) and
 sits beside any description the control already has, such as helper text.
 
-A tooltip on a disabled control will not show: a disabled control takes no
-focus, and some browsers send it no pointer events. Put that text beside the
-control instead. The panel cannot be hovered, so it closes as soon as the
+A wrapping Tooltip on a disabled control will not show: a disabled control
+takes no focus, and some browsers send it no pointer events. Put that text
+beside the control instead. (An IconButton's own tooltip does show on hover
+while disabled.) The panel cannot be hovered, so it closes as soon as the
 pointer leaves the control. That is fine for a few words; it is one more reason
 not to put more in it. A tap on a text field never opens it.
 
@@ -2903,7 +2924,8 @@ lists below say what each overlay still gets from MUI and the browser.
 - Escape closes it wherever focus is, and goes no further: a dialog under it
   stays open and the screen does not get the key. It then stays hidden until
   the pointer or focus leaves the control and comes back. That is the overlay
-  stack's rule.
+  stack's rule. It is for the Tooltip component: the tooltip a control brings
+  itself lets the key carry on.
 - While it is open, the control is linked to it as a description, merged with any
   description the control has. The control keeps its own name.
 - A tap on a text field, and a touch press on any control, never open it.

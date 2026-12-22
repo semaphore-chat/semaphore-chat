@@ -383,7 +383,10 @@ Rules:
 - A tooltip takes the Escape. Escape with a tooltip showing closes only the
   tooltip. It does not close the dialog below, and it does not reach the
   screen. The tooltip stays hidden until the pointer or focus leaves its
-  control and comes back (the host's job).
+  control and comes back (the host's job). On the web this is the `Tooltip`
+  component. The tooltip a control brings itself (IconButton, a Button's `tip`,
+  a labelled Icon) is not a layer: Escape closes it and carries on to the
+  dialog or screen underneath. It still closes with the layer its control is in.
 - Escape with nothing open goes to the screen. The screen has its own order:
   close the docked panel, then mark as read.
 - Escape while an input method is composing text never reaches the stack. A

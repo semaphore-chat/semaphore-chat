@@ -1,6 +1,8 @@
 import {
   useCallback,
+  useContext,
   useEffect,
+  useId,
   useRef,
   type AriaAttributes,
   type JSX,
@@ -10,7 +12,8 @@ import {
   type PointerEvent,
   type Ref,
 } from 'react';
-import { useDescribedBy } from '../overlays/tooltipDescription';
+import { joinIds, TooltipDescriptionContext, useDescribedBy } from '../overlays/tooltipDescription';
+import { useTooltip } from '../overlays/useTooltip';
 import ButtonBase from '@mui/material/ButtonBase';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
@@ -42,8 +45,13 @@ export interface IconButtonHold {
 
 export interface IconButtonProps {
   icon: IconName;
-  /** The accessible name: an icon alone names nothing. */
+  /** The accessible name (an icon alone names nothing), and the tooltip. */
   label: string;
+  /**
+   * Words for the tooltip in place of `label` (why it is off, the key that does the same). They describe the button
+   * while the tooltip shows. Never wrap the button in a second tooltip or give it a `title`.
+   */
+  tip?: string;
   size?: IconButtonSize;
   variant?: IconButtonVariant;
   /** Sets `aria-pressed` and paints the fill with an accent icon. */
@@ -64,7 +72,6 @@ export interface IconButtonProps {
   id?: string;
   /** Joins a keyboard list (a Dock): `useListFocus(...).rowFocus(id)`. The button becomes one stop of the list's single Tab stop. */
   focus?: RowFocus;
-  title?: string;
   /**
    * Makes it a press-and-hold control (hold to talk). The pointer is captured on press, so sliding off the button
    * keeps the hold; it ends when the pointer is lifted or cancelled, when capture is lost, when the button becomes
@@ -184,9 +191,13 @@ const Root = styled(ButtonBase, {
       WebkitUserSelect: 'none',
       WebkitTouchCallout: 'none',
     }),
-    '&:disabled': {
+    // Disabled still takes the pointer, so hovering says what it is; no hover or pressed layer. (The second
+    // selector is ButtonBase's own class, which turns pointer events off.)
+    '&:disabled, &.Mui-disabled': {
       opacity: tokens.state.disabled,
-      pointerEvents: 'none',
+      pointerEvents: 'auto',
+      cursor: 'default',
+      '&:hover, &:active': { background },
     },
     // Unavailable but focusable: dimmed like disabled, with no hover or pressed layer (as Button).
     '&[aria-disabled="true"]:not([aria-busy="true"])': {
@@ -202,7 +213,9 @@ const Root = styled(ButtonBase, {
 });
 
 /**
- * Round, square icon button. `label` is its accessible name. While `loading`
+ * Round, square icon button. `label` is its accessible name and, unless `tip` gives other words, its tooltip on
+ * hover (also while disabled) and keyboard focus; there is none while what it opens (`aria-expanded`) is showing.
+ * While `loading`
  * it is busy (keeps focus and name, ignores activation) and shows a spinner in
  * place of the icon; only `disabled` removes it from the tab order, and
  * `disabled` wins over `loading`.
@@ -210,6 +223,7 @@ const Root = styled(ButtonBase, {
 export function IconButton({
   icon,
   label,
+  tip,
   size = 'md',
   variant = 'ghost',
   selected,
@@ -222,7 +236,6 @@ export function IconButton({
   ref,
   id,
   focus,
-  title,
   hold,
   'aria-expanded': ariaExpanded,
   'aria-haspopup': ariaHaspopup,
@@ -240,7 +253,20 @@ export function IconButton({
   const busy = loading && !disabled;
   // Disabled wins over unavailable; busy wins over unavailable (it is already announced as unavailable).
   const unavailable = unavailableProp && !disabled && !busy;
-  const describedBy = useDescribedBy(ariaDescribedBy);
+  // Inside a Tooltip that one speaks for the button: never two.
+  const wrapped = useContext(TooltipDescriptionContext) !== null;
+  const words = tip?.trim() ? tip : label;
+  const hint = useTooltip({
+    label: wrapped ? undefined : words,
+    blocked: ariaExpanded === true || ariaExpanded === 'true',
+    navigationOnly: true,
+    disabled,
+  });
+  // A `tip` that says more than the name describes the button all the time, not only while the tooltip shows.
+  // Words that only repeat the name are not read a second time.
+  const tipId = useId();
+  const description = !wrapped && words !== label && words !== name ? words : undefined;
+  const describedBy = joinIds(useDescribedBy(ariaDescribedBy), description === undefined ? undefined : tipId);
   // A disabled button is not in the list: no tab stop, no clicks to report.
   const roving = disabled ? undefined : rowFocusProps(focus);
   const rovingRef = roving?.ref;
@@ -296,7 +322,12 @@ export function IconButton({
 
   // Inside a message row that is not the list's focus stop it is skipped by Tab (rowTabScope).
   const rowTabIndex = useRowTabIndex();
+  // A press puts the tooltip away (it would sit over what opens). Not one that cannot act: its words may say why.
+  const dismissHint = () => {
+    if (!disabled && !unavailable) hint.dismiss();
+  };
   const handleClick = (event: MouseEvent<HTMLButtonElement>) => {
+    dismissHint();
     if (busy) {
       event.preventDefault();
       return;
@@ -311,49 +342,61 @@ export function IconButton({
   };
 
   return (
-    <Root
-      ref={mainRef}
-      type="button"
-      disabled={disabled}
-      onClick={handleClick}
-      onMouseDown={onMouseDown}
-      onKeyDown={unavailable ? handleKeyDown : undefined}
-      onKeyUp={unavailable ? handleKeyUp : undefined}
-      aria-label={name}
-      aria-current={current ? 'page' : undefined}
-      aria-pressed={selected}
-      aria-disabled={busy || unavailable || undefined}
-      aria-busy={busy || undefined}
-      aria-expanded={ariaExpanded}
-      aria-haspopup={ariaHaspopup}
-      aria-controls={ariaControls}
-      aria-describedby={describedBy}
-      id={id}
-      tabIndex={roving?.tabIndex ?? rowTabIndex}
-      title={title}
-      onPointerDown={hold ? startHold : undefined}
-      onPointerUp={hold ? endHoldFor : undefined}
-      onPointerCancel={hold ? endHoldFor : undefined}
-      onLostPointerCapture={hold ? endHoldFor : undefined}
-      onContextMenu={hold ? (event: MouseEvent<HTMLButtonElement>) => event.preventDefault() : undefined}
-      disableRipple
-      $variant={variant}
-      $size={size}
-      $selected={selected === true}
-      $on={on}
-      $current={current}
-      $hold={hold !== undefined}
-    >
-      {busy ? (
-        <Spinner size={ICON_SIZE[size]} />
-      ) : (
-        <Icon name={icon} size={ICON_SIZE[size]} />
+    <>
+      <Root
+        ref={mainRef}
+        type="button"
+        disabled={disabled}
+        onClick={handleClick}
+        onMouseDown={onMouseDown}
+        onKeyDown={unavailable ? handleKeyDown : undefined}
+        onKeyUp={unavailable ? handleKeyUp : undefined}
+        aria-label={name}
+        aria-current={current ? 'page' : undefined}
+        aria-pressed={selected}
+        aria-disabled={busy || unavailable || undefined}
+        aria-busy={busy || undefined}
+        aria-expanded={ariaExpanded}
+        aria-haspopup={ariaHaspopup}
+        aria-controls={ariaControls}
+        aria-describedby={describedBy}
+        id={id}
+        tabIndex={roving?.tabIndex ?? rowTabIndex}
+        {...hint.triggers}
+        onPointerDown={(event: PointerEvent<HTMLButtonElement>) => {
+          dismissHint();
+          if (hold) startHold(event);
+        }}
+        onPointerUp={hold ? endHoldFor : undefined}
+        onPointerCancel={hold ? endHoldFor : undefined}
+        onLostPointerCapture={hold ? endHoldFor : undefined}
+        onContextMenu={hold ? (event: MouseEvent<HTMLButtonElement>) => event.preventDefault() : undefined}
+        disableRipple
+        $variant={variant}
+        $size={size}
+        $selected={selected === true}
+        $on={on}
+        $current={current}
+        $hold={hold !== undefined}
+      >
+        {busy ? (
+          <Spinner size={ICON_SIZE[size]} />
+        ) : (
+          <Icon name={icon} size={ICON_SIZE[size]} />
+        )}
+        {count > 0 && (
+          <BadgeSlot aria-hidden="true">
+            <Badge count={count} tone="danger" label={countWords(count, badgeMeaning)} />
+          </BadgeSlot>
+        )}
+      </Root>
+      {/* `hidden`: read as the button's description only, never a second time on its own. */}
+      {description !== undefined && (
+        <span id={tipId} hidden>
+          {description}
+        </span>
       )}
-      {count > 0 && (
-        <BadgeSlot aria-hidden="true">
-          <Badge count={count} tone="danger" label={countWords(count, badgeMeaning)} />
-        </BadgeSlot>
-      )}
-    </Root>
+      {hint.tooltip}
+    </>
   );
 }

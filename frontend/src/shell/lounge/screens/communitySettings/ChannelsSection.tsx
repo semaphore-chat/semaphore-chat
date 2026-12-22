@@ -41,7 +41,7 @@ function ChannelTypeIcon({ channel }: { channel: Channel }): JSX.Element {
     // One width for every row (with or without the lock), so the names line up.
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, width: 38 }}>
       <Icon name={channel.type === 'VOICE' ? 'Volume2' : 'Hash'} />
-      {channel.isPrivate && <Icon name="Lock" size="xs" tone="secondary" />}
+      {channel.isPrivate && <Icon name="Lock" size="xs" tone="secondary" tip="Private channel" />}
     </span>
   );
 }
