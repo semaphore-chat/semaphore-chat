@@ -114,6 +114,16 @@ describe('the profile screen', () => {
     await waitFor(() => expect(where()).toBe('/friends'));
   });
 
+  it('Back after a plain link (an entry the router did not number) returns to the screen before', async () => {
+    const { user } = show('u-aiko', '/friends');
+    act(() => {
+      window.location.hash = '#/profile/u-aiko';
+    });
+    await waitFor(() => expect(where()).toBe('/profile/u-aiko'));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(where()).toBe('/friends'));
+  });
+
   it("Back on the first entry, after the browser's Back, goes to the inbox", async () => {
     const { user } = show('u-aiko');
     await user.click(await screen.findByRole('button', { name: 'Message' }));

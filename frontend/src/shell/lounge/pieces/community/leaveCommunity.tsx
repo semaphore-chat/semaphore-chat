@@ -10,6 +10,7 @@ import { startTransition, useCallback, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useConfirmDestructive, useToasts } from '../../../../kit';
 import { useActiveChannelCall } from '../../../../data/callBar';
+import { navigateAfterLayers } from '../../../../data/systemBack';
 import { useLeaveCommunity } from '../../../../data/communitySettings';
 import { serverErrorMessage } from '../../../../utils/serverErrorMessage';
 import { forgetLastCommunity, readLastCommunity } from '../../../../utils/lastCommunity';
@@ -49,7 +50,8 @@ export function useLeaveCommunityConfirm(communityId: string, name: string): Lea
     // Home must not lead back to a community the user has left.
     if (readLastCommunity() === communityId) forgetLastCommunity();
     toasts.show({ id: 'community-left', tone: 'positive', message: `Left ${name}` });
-    startTransition(() => void navigate('/', { replace: true }));
+    // The closing dialog's history entry goes first (the system Back): a replace now would rewrite it instead.
+    navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
   }, [toasts, name, navigate, communityId]);
   const { request, dialog } = useConfirmDestructive({
     title: leaveTitle(name),

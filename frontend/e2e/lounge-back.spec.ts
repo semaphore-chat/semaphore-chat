@@ -8,7 +8,7 @@
  * Run: scripts/run-e2e.sh lounge-back
  */
 import type { Browser, Page } from '@playwright/test';
-import { test, expect, API_BASE, sendTestMessage, deleteWorlds, createTestChannel } from './fixtures';
+import { test, expect, API_BASE, sendTestMessage, deleteWorlds, createTestChannel, TEST_USER } from './fixtures';
 import { chatPath, loungePath, loungeWorld, openFixture } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
@@ -319,6 +319,28 @@ test.describe('Leaving a community on a touch device (412 px)', () => {
       await expect(page).toHaveURL(/#\/communities(\?design=lounge)?$/, EVENTUAL);
       await expect(page.getByRole('heading', { name: 'Communities', level: 1 })).toBeVisible(EVENTUAL);
       await expect(page.getByRole('link', { name: world.c1.name })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('deleting it does too', async ({ browser, request }) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openTouchSession(browser, TEST_USER);
+    try {
+      await page.goto('/#/communities?design=lounge');
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
+      await page.getByRole('link', { name: world.c1.name }).tap();
+      await page.getByRole('button', { name: `${world.c1.name}, community menu` }).tap();
+      await page.getByRole('menuitem', { name: 'Community settings' }).tap();
+      await page.getByRole('button', { name: 'Delete community' }).tap();
+      const dialog = page.getByRole('dialog', { name: `Delete ${world.c1.name}?` });
+      await dialog.getByRole('textbox', { name: /Type the community's name/ }).fill(world.c1.name);
+      await dialog.getByRole('button', { name: 'Delete community' }).tap();
+
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      await expect(page.getByRole('heading', { name: 'Inbox', level: 2 })).toBeVisible(EVENTUAL);
+      await expect(dialog).toHaveCount(0);
     } finally {
       await context.close();
     }

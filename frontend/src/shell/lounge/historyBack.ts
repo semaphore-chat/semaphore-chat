@@ -9,8 +9,10 @@ import { useNavigate } from 'react-router-dom';
 export function useHistoryBack(fallback: string): () => void {
   const navigate = useNavigate();
   return useCallback(() => {
-    const index = (window.history.state as { idx?: number } | null)?.idx ?? 0;
-    if (index > 0) void navigate(-1);
-    else void navigate(fallback, { replace: true });
+    // Only the first entry is 0: the router numbers it on load. An entry with no number was made by a link or a
+    // typed address within the page (the hash router leaves those unnumbered), so there is one below it.
+    const index = (window.history.state as { idx?: number } | null)?.idx;
+    if (index === 0) void navigate(fallback, { replace: true });
+    else void navigate(-1);
   }, [fallback, navigate]);
 }
