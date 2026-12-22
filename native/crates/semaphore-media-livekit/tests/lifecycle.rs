@@ -162,9 +162,20 @@ async fn assert_in_call(url: &str, room: &str, me: &Peer, them: &Peer) {
     eventually("they hear me", || them.tap.rms_at(MY_HZ) > HEARD_RMS).await;
     eventually("I hear them", || me.tap.rms_at(THEIR_HZ) > HEARD_RMS).await;
     holds("the call", || {
-        me.status() == VoiceStatus::Connected
-            && me.tap.rms_at(THEIR_HZ) > HEARD_RMS
-            && published(url, room).is_some_and(|tracks| tracks == ["MICROPHONE"])
+        let status = me.status();
+        let heard = me.tap.rms_at(THEIR_HZ);
+        let tracks = published(url, room);
+        let in_call = status == VoiceStatus::Connected
+            && heard > HEARD_RMS
+            && tracks.as_ref().is_some_and(|t| *t == ["MICROPHONE"]);
+        if !in_call {
+            let snapshot = me.engine.snapshot();
+            println!(
+                "not in the call: {status:?} rejoins={} error={:?} heard={heard} tracks={tracks:?}",
+                snapshot.rejoins, snapshot.voice.error
+            );
+        }
+        in_call
     })
     .await;
 }

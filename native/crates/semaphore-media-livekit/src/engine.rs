@@ -464,21 +464,33 @@ type PendingHold = (
 #[derive(Default)]
 struct Abandoned {
     running: usize,
-    /// When the last one finished: its eviction can reach us just after.
+    /// When the last one finished.
     ended: Option<std::time::Instant>,
+    /// When the newest connect someone waits for began: the session in use is no older.
+    since: Option<std::time::Instant>,
 }
 
 impl Abandoned {
-    /// Whether a `DuplicateIdentity` now can be our own doing. A finished connect answers for one.
+    /// Whether a `DuplicateIdentity` now can be our own doing: one of ours is still running, or
+    /// finished during this session's life (however long ago: the publish that finds out can take
+    /// 10 s) or just before it. A finished one answers once.
     fn forgive(&mut self) -> bool {
-        self.running > 0
-            || self
-                .ended
-                .take()
-                .is_some_and(|ended| ended.elapsed() < FORGIVE_FOR)
+        if self.running > 0 {
+            return true;
+        }
+        let ours = self
+            .ended
+            .zip(self.since)
+            .is_some_and(|(ended, since)| ended + FORGIVE_FOR >= since);
+        if ours {
+            self.ended = None;
+        }
+        ours
     }
 }
 
+/// How long before a session's connect a finished one still counts: its join request can reach the
+/// server after its client stopped waiting.
 const FORGIVE_FOR: Duration = Duration::from_secs(5);
 
 /// One `Room::connect`, and whether its caller stopped waiting before it finished.
@@ -1989,6 +2001,7 @@ impl Inner {
         let (url, token) = (url.to_owned(), token.to_owned());
         let (send, receive) = tokio::sync::oneshot::channel();
         let this = self.clone();
+        lock(&self.abandoned).since = Some(std::time::Instant::now());
         let waiting = Waiting {
             inner: self,
             connecting: Arc::default(),
@@ -4889,16 +4902,22 @@ mod tests {
 
     #[test]
     fn a_duplicate_identity_is_forgiven_only_with_an_abandoned_connect_of_ours() {
-        let mut abandoned = Abandoned::default();
+        let now = std::time::Instant::now();
+        let mut abandoned = Abandoned {
+            since: Some(now),
+            ..Abandoned::default()
+        };
         assert!(!abandoned.forgive());
         abandoned.running = 1;
         assert!(abandoned.forgive() && abandoned.forgive(), "while it runs");
         abandoned.running = 0;
-        abandoned.ended = Some(std::time::Instant::now());
-        assert!(abandoned.forgive(), "once it has just ended");
+        abandoned.ended = Some(now + Duration::from_secs(60));
+        assert!(abandoned.forgive(), "it ended during this session");
         assert!(!abandoned.forgive(), "once only");
-        abandoned.ended = std::time::Instant::now().checked_sub(FORGIVE_FOR);
-        assert!(!abandoned.forgive(), "long ended");
+        abandoned.ended = now.checked_sub(FORGIVE_FOR / 2);
+        assert!(abandoned.forgive(), "just before it");
+        abandoned.ended = now.checked_sub(FORGIVE_FOR * 2);
+        assert!(!abandoned.forgive(), "long before it");
     }
 
     #[test]
