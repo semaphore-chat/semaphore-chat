@@ -257,7 +257,7 @@ export const AppearanceSettings: React.FC = () => {
           </Typography>
         </Box>
 
-        {/* New design opt-in (web only) */}
+        {/* The way back to the old design (web only: the desktop app always shows it) */}
         {showNewDesign && (
           <Box>
             <Typography variant="subtitle2" gutterBottom>
@@ -268,7 +268,7 @@ export const AppearanceSettings: React.FC = () => {
               label="New design"
             />
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-              Try the redesigned app. Synced to your account.
+              The old design will be removed in the next release. Synced to your account.
             </Typography>
           </Box>
         )}

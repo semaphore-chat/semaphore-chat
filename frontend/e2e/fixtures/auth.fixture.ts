@@ -10,20 +10,45 @@
 
 import { test as base, expect, Browser, BrowserContext, Page, APIRequestContext } from '@playwright/test';
 
-/**
- * The "Try the new design?" banner floats over the classic shell, so unrelated specs must not meet it: every browser
- * context starts with it dismissed. Only the banner's own test removes the key (see shell-switch.spec.ts).
- */
-export const NEW_DESIGN_BANNER_KEY = 'semaphore-new-design-banner-dismissed';
-export const bannerControl = { show: false };
-/** Every browser context also starts with the native app's offer put away: it would float over unrelated specs. */
+/** Every browser context starts with the native app's offer put away: it would float over unrelated specs. */
 export async function dismissNativeAppOffer(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => localStorage.setItem('native-app-nudge-dismissed', Date.now().toString()));
 }
-async function dismissBanner(context: BrowserContext): Promise<void> {
-  await dismissNativeAppOffer(context);
-  if (bannerControl.show) return;
-  await context.addInitScript((key) => localStorage.setItem(key, 'true'), NEW_DESIGN_BANNER_KEY);
+
+/**
+ * The classic shell (the old design) for every tab of `context`, by the tab's design preview: nothing is changed on
+ * the account, so it is safe for the shared seeded users while other specs run as them in parallel. A `?design=`
+ * link in the spec still wins. A whole spec file asks for it with `test.use({ classicShell: true })`.
+ */
+export async function useClassicShell(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => {
+    try {
+      if (!sessionStorage.getItem('semaphore-design-preview')) sessionStorage.setItem('semaphore-design-preview', 'classic');
+    } catch {
+      // about:blank has no storage.
+    }
+  });
+}
+
+/**
+ * The classic shell as a user who turned the new design off has it: the account setting, and this browser's copy of
+ * it. It changes the account, so only for a user that no other spec shares (a fresh one, or the voice stack's).
+ */
+export async function turnOffNewDesign(context: BrowserContext, token: string): Promise<void> {
+  const res = await context.request.patch(`${API_BASE}/appearance-settings`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { newDesign: false },
+  });
+  if (!res.ok()) throw new Error(`PATCH appearance-settings: ${res.status()} ${await res.text()}`);
+  await context.addInitScript(() => {
+    try {
+      if (!localStorage.getItem('semaphore-theme')) {
+        localStorage.setItem('semaphore-theme', JSON.stringify({ newDesign: false, newDesignVersion: 2 }));
+      }
+    } catch {
+      // about:blank has no storage.
+    }
+  });
 }
 
 // Test user credentials - should match what's seeded in test database
@@ -146,6 +171,11 @@ interface AuthFixtures {
   secondUserPage: Page;
 }
 
+interface AuthOptions {
+  /** Every context of the file shows the classic shell (see useClassicShell). The new design is the default. */
+  classicShell: boolean;
+}
+
 /**
  * Extended test with authentication fixtures
  *
@@ -159,16 +189,18 @@ interface AuthFixtures {
  * });
  * ```
  */
-export const test = base.extend<AuthFixtures, { browser: Browser }>({
-  // Contexts a spec opens itself (`browser.newContext()`, `openSession`) get the dismissed banner too.
+export const test = base.extend<AuthFixtures, AuthOptions & { browser: Browser }>({
+  classicShell: [false, { option: true, scope: 'worker' }],
+  // Contexts a spec opens itself (`browser.newContext()`, `openSession`) are set up too.
   browser: [
-    async ({ browser }, use) => {
+    async ({ browser, classicShell }, use) => {
       const wrapped = new Proxy(browser, {
         get(target, prop) {
           if (prop === 'newContext') {
             return async (...args: Parameters<Browser['newContext']>) => {
               const context = await target.newContext(...args);
-              await dismissBanner(context);
+              await dismissNativeAppOffer(context);
+              if (classicShell) await useClassicShell(context);
               return context;
             };
           }
@@ -180,8 +212,9 @@ export const test = base.extend<AuthFixtures, { browser: Browser }>({
     },
     { scope: 'worker' },
   ],
-  context: async ({ context }, use) => {
-    await dismissBanner(context);
+  context: async ({ context, classicShell }, use) => {
+    await dismissNativeAppOffer(context);
+    if (classicShell) await useClassicShell(context);
     await use(context);
   },
   // Authenticated page fixture - reuses storageState auth or falls back to API login

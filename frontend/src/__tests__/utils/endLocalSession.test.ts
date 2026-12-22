@@ -57,7 +57,7 @@ describe('endLocalSession: the new design session state', () => {
   });
 
   it('forgets the setting (storage, cached query, provider value), the preview, the sign-in notice and the banners heard', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: true }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
     setDesignPreview('lounge');
     act(() => showDesktopSignInNotice());
     takeFirstAnnouncement('banner:heard');
@@ -69,7 +69,7 @@ describe('endLocalSession: the new design session state', () => {
     act(() => endLocalSession(queryClient));
     unregister();
 
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: false });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2 });
     expect(queryClient.getQueryData(APPEARANCE_KEY)).toBeUndefined();
     expect(providerForgot).toHaveBeenCalledTimes(1);
     expect(readDesignPreview()).toBeNull();

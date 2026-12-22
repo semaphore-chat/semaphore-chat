@@ -5,6 +5,9 @@
  */
 import { test, expect, TEST_USER, deleteWorlds, createWorld, createTestChannel, sendTestMessage, generateTestName, openSession, channelUrl } from './fixtures';
 
+// Classic shell: this is about its tablet layout (the Lounge's threads: lounge-wide and lounge-chat).
+test.use({ classicShell: true });
+
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test('classic tablet: a ?thread= link opens the thread; Close closes it and it stays closed', async ({ browser, request }) => {

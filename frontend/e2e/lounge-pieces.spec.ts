@@ -94,7 +94,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     request,
   }, testInfo) => {
     const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, WIDE);
+    const { context, page } = await openSession(browser, world.member, WIDE, 'off');
     try {
       const urls: string[] = [];
       page.on('request', (req: Request) => urls.push(req.url()));
@@ -463,8 +463,14 @@ test.describe('The Lounge pieces on the community fixture', () => {
     await expect(page).toHaveURL(/#\/login/);
     await expect(page.getByLabel(/^Username/)).toBeVisible();
 
-    // Signing in again (same context) and opening the fixture path: the preview was forgotten.
-    await loginViaApi(context.request, user);
+    // Signing in again (same context) and opening the fixture path: the preview was forgotten. (The account's new
+    // design is turned off first, so only a preview could still show the fixture.)
+    const again = await loginViaApi(context.request, user);
+    const off = await context.request.patch(`${API_BASE}/appearance-settings`, {
+      headers: { Authorization: `Bearer ${again.accessToken}` },
+      data: { newDesign: false },
+    });
+    expect(off.ok(), `PATCH appearance-settings: ${off.status()}`).toBe(true);
     await page.goto('/');
     await goTo(page, fixturePath(world.c1.id));
     await expect(page.getByText('Page not found')).toBeVisible(EVENTUAL);

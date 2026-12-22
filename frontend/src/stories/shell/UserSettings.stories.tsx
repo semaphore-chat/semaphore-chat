@@ -107,7 +107,7 @@ function NewDesignOn(): null {
   const { setNewDesign } = useTheme();
   useEffect(() => {
     setNewDesign(true);
-    return () => setNewDesign(false);
+    return () => setNewDesign(true);
   }, [setNewDesign]);
   return null;
 }
@@ -273,7 +273,7 @@ export const Voice = settingsStory('voice');
 /** Appearance: mode, match system, the colour (swatches and hex) and the intensity. */
 export const Appearance = settingsStory('appearance');
 
-/** Appearance with the Design switch on (the way back to the old design). */
+/** Appearance with the Design switch on, the default (turning it off is the way back to the old design). */
 export const AppearanceNewDesignOn = settingsStory('appearance', { newDesignOn: true });
 
 /** Appearance, light, switch on. */

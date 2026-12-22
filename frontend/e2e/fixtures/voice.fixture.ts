@@ -21,7 +21,7 @@ import {
   type Page,
 } from '@playwright/test';
 import path from 'node:path';
-import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer } from './auth.fixture';
+import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer, turnOffNewDesign } from './auth.fixture';
 
 export const ADMIN_USER = {
   username: 'admin',
@@ -213,6 +213,9 @@ export async function launchParticipant(
 
   // API login → set cookie + localStorage (matches the proven auth.fixture path).
   const { accessToken } = await loginViaApi(context.request, creds);
+  // The voice specs drive the classic shell's call UI (the Lounge's is covered by voice/lounge-pieces.spec.ts,
+  // which turns it on per tab with `?design=lounge`). Nothing else runs as the voice stack's users.
+  await turnOffNewDesign(context, accessToken);
   await page.goto('/');
   await setAuthToken(page, accessToken);
   await page.reload();

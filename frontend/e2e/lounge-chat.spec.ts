@@ -248,8 +248,8 @@ test.describe('The Lounge chat (390 px)', () => {
   test(`a reader in the old shell sees the Lounge user’s message, edit, reaction and delete (${where})`, async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const n = await openSession(browser, world.member, PHONE);
-    // The owner reads the same channel in the old shell (the real route, the new design off).
-    const classic = await openSession(browser, TEST_USER, { width: 1280, height: 800 });
+    // The owner reads the same channel in the old shell (the real route).
+    const classic = await openSession(browser, TEST_USER, { width: 1280, height: 800 }, 'classic');
     try {
       if (where === 'real') {
         // From the community home, as a user gets there.
@@ -304,7 +304,7 @@ test.describe('The Lounge chat (390 px)', () => {
 
   test('the real channel route is the old shell’s with the new design off; the account setting turns it on', async ({ browser, request }) => {
     const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE);
+    const { context, page } = await openSession(browser, world.member, PHONE, 'off');
     const real = chatPath('real', world.c1.id, world.c1.lobbyId);
     try {
       await page.goto(`/#${real}`);
@@ -312,7 +312,7 @@ test.describe('The Lounge chat (390 px)', () => {
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
       await expect(chatHeading(page, 'lobby')).toHaveCount(0);
 
-      // The account's (hidden) switch, no preview: a reload on the chat's URL is the new shell's chat.
+      // The account's switch, no preview: a reload on the chat's URL is the new shell's chat.
       const res = await request.patch(`${API_BASE}/appearance-settings`, {
         headers: { Authorization: `Bearer ${world.member.token}` },
         data: { newDesign: true },
@@ -465,8 +465,8 @@ test.describe('The Lounge chat (390 px)', () => {
     try {
       await openChat(page, world.c2.id, world.c2.lobbyId, '', 'real');
       await expect(chatHeading(page, 'lobby')).toBeVisible(EVENTUAL);
-      // The profile tab: an old-shell screen with its bottom nav (the inbox is the Lounge's since C4 I1a).
-      await goTo(page, '/profile');
+      // Only a debug page is still the old shell's, with its bottom nav.
+      await goTo(page, '/debug/notifications');
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
       await page.getByRole('button', { name: 'Home', exact: true }).click();
       await expect(page).toHaveURL(hashUrl(loungePath('real', world.c2.id)), EVENTUAL);
@@ -478,7 +478,7 @@ test.describe('The Lounge chat (390 px)', () => {
 
   test("with the new design off the chat fixture is the old shell's Page not found", async ({ browser, request }) => {
     const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE);
+    const { context, page } = await openSession(browser, world.member, PHONE, 'off');
     try {
       await page.goto(`/#${chatFixturePath(world.c1.id, world.c1.lobbyId)}`);
       await expect(page.getByText('Page not found')).toBeVisible(EVENTUAL);
@@ -586,7 +586,7 @@ test.describe('The Lounge chat: threads and pinned messages (390 px, real route)
       await expect(field).toHaveValue('');
 
       // The classic user (1280 px, old shell) sees it in their thread panel.
-      const classic = await openSession(browser, { username: TEST_USER.username, password: TEST_USER.password }, { width: 1280, height: 800 });
+      const classic = await openSession(browser, { username: TEST_USER.username, password: TEST_USER.password }, { width: 1280, height: 800 }, 'classic');
       try {
         await classic.page.goto(`/#${real}`);
         await classic.page.getByRole('button', { name: /2 replies/ }).click({ timeout: 20_000 });

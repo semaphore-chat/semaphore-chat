@@ -787,7 +787,7 @@ describe('AuthGate', () => {
 
       it('"Sign in again" also forgets the new design state of the session (I5)', async () => {
         await renderUntilUnavailable();
-        localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light', newDesign: true }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light', newDesign: false, newDesignVersion: 2 }));
         act(() => showDesktopSignInNotice());
 
         fireEvent.click(screen.getByRole('button', { name: 'Sign in again' }));
@@ -795,7 +795,7 @@ describe('AuthGate', () => {
         await waitFor(() => {
           expect(screen.getByTestId('login')).toBeInTheDocument();
         });
-        expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: false });
+        expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
         expect(readDesktopSignInNotice()).toBe(false);
       }, 20_000);
     });
@@ -984,7 +984,7 @@ describe('AuthGate', () => {
     it("forgets this browser's copy of the new design setting when the server ends the session (M4)", async () => {
       setAccessToken(validToken());
       mockOnboardingOk();
-      localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light', newDesign: true }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light', newDesign: false, newDesignVersion: 2 }));
       const { queryClient } = renderAuthGate();
       await waitFor(() => {
         expect(screen.getByTestId('home')).toBeInTheDocument();
@@ -998,7 +998,7 @@ describe('AuthGate', () => {
       await waitFor(() => {
         expect(screen.getByTestId('login')).toBeInTheDocument();
       });
-      expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'light', newDesign: false });
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'light', newDesign: true, newDesignVersion: 2 });
       expect(queryClient.getQueryData(appearanceSettingsControllerGetSettingsQueryKey())).toBeUndefined();
     });
 
@@ -1302,7 +1302,7 @@ describe('AuthGate: a page load that finds the session gone (I5)', () => {
   });
 
   function arrangeShellState() {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light', newDesign: true }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light', newDesign: false, newDesignVersion: 2 }));
     sessionStorage.setItem('semaphore-design-preview', 'lounge');
     act(() => showDesktopSignInNotice());
   }
@@ -1316,7 +1316,7 @@ describe('AuthGate: a page load that finds the session gone (I5)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('login')).toBeInTheDocument();
     });
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: false });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
     expect(readDesktopSignInNotice()).toBe(false);
     // A session was held on this page: endLocalSession drops its preview with the rest
     expect(sessionStorage.getItem('semaphore-design-preview')).toBeNull();
@@ -1329,7 +1329,7 @@ describe('AuthGate: a page load that finds the session gone (I5)', () => {
     await waitFor(() => {
       expect(screen.getByTestId('login')).toBeInTheDocument();
     });
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: false });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
     expect(readDesktopSignInNotice()).toBe(false);
     expect(sessionStorage.getItem('semaphore-design-preview')).toBe('lounge');
   });

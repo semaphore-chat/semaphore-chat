@@ -1,9 +1,10 @@
 /**
  * Authentication E2E Tests
  *
- * Tests login, registration, logout, and session persistence flows.
+ * Tests login, registration, logout, and session persistence flows, on the new design's screens (the default).
  */
 
+import type { Page } from '@playwright/test';
 import { test, expect } from './fixtures';
 import {
   TEST_USER,
@@ -21,37 +22,47 @@ import {
 // Drop the communities this test's worlds created so the shared `testuser` does not pile them up
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
+const username = (page: Page) => page.locator('input[name="username"]');
+const password = (page: Page) => page.locator('input[name="password"]');
+const signInButton = (page: Page) => page.getByRole('button', { name: 'Sign in', exact: true });
+
+/** The user card's account menu, then confirm. */
+async function signOut(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Account menu', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Sign out…' }).click();
+  await page.getByRole('dialog', { name: 'Sign out?' }).getByRole('button', { name: 'Sign out', exact: true }).click();
+}
+
 test.describe('Authentication', () => {
   test.describe('Login Page', () => {
     test('displays login form @smoke', async ({ page }) => {
       await page.goto('/login');
 
       // Check form elements are visible
-      await expect(page.locator('h1, h5').filter({ hasText: 'Login' })).toBeVisible();
-      await expect(page.locator('#username')).toBeVisible();
-      await expect(page.locator('#password')).toBeVisible();
-      await expect(page.getByRole('button', { name: 'Login' })).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
+      await expect(username(page)).toBeVisible();
+      await expect(password(page)).toBeVisible();
+      await expect(signInButton(page)).toBeVisible();
     });
 
     test('shows error on invalid credentials', async ({ page }) => {
       await page.goto('/login');
 
       // Fill in invalid credentials
-      await page.locator('#username').fill('invaliduser');
-      await page.locator('#password').fill('wrongpassword');
-      await page.getByRole('button', { name: 'Login' }).click();
+      await username(page).fill('invaliduser');
+      await password(page).fill('wrongpassword');
+      await signInButton(page).click();
 
       // Should show error
-      await expect(page.getByRole('alert')).toBeVisible();
-      await expect(page.getByRole('alert')).toContainText(/failed|error/i);
+      await expect(page.getByRole('alert')).toHaveText('Wrong username or password.');
     });
 
     test('successful login redirects to home @smoke', async ({ page }) => {
       await page.goto('/login');
 
-      await page.locator('#username').fill(TEST_USER.username);
-      await page.locator('#password').fill(TEST_USER.password);
-      await page.getByRole('button', { name: 'Login' }).click();
+      await username(page).fill(TEST_USER.username);
+      await password(page).fill(TEST_USER.password);
+      await signInButton(page).click();
 
       // Wait for redirect or content change
       await page.waitForURL('/', { timeout: 10000 }).catch(() => {});
@@ -67,11 +78,11 @@ test.describe('Authentication', () => {
       const page = await context.newPage();
       try {
         await page.goto('/#/settings');
-        await expect(page.locator('#username')).toBeVisible({ timeout: 15000 });
+        await expect(username(page)).toBeVisible({ timeout: 15000 });
 
-        await page.locator('#username').fill(TEST_USER.username);
-        await page.locator('#password').fill(TEST_USER.password);
-        await page.getByRole('button', { name: 'Login' }).click();
+        await username(page).fill(TEST_USER.username);
+        await password(page).fill(TEST_USER.password);
+        await signInButton(page).click();
 
         await expect(page).toHaveURL(/#\/settings$/, { timeout: 15000 });
       } finally {
@@ -82,7 +93,7 @@ test.describe('Authentication', () => {
     test('has link to registration page', async ({ page }) => {
       await page.goto('/login');
 
-      const registerLink = page.getByRole('link', { name: /register/i });
+      const registerLink = page.getByRole('button', { name: 'Need an account? Register' });
       await expect(registerLink).toBeVisible();
       await registerLink.click();
 
@@ -122,14 +133,8 @@ test.describe('Authentication', () => {
 
     test('has link to login page', async ({ page }) => {
       await page.goto('/register');
-
-      const loginLink = page.getByRole('link', { name: /login|sign in/i });
-      if (await loginLink.isVisible().catch(() => false)) {
-        await loginLink.click();
-        await expect(page).toHaveURL(/\/login/);
-      } else {
-        expect(true).toBe(true);
-      }
+      await page.getByRole('button', { name: 'Already have an account? Sign in' }).click();
+      await expect(page).toHaveURL(/\/login/);
     });
   });
 
@@ -161,17 +166,14 @@ test.describe('Authentication', () => {
     test('logout clears session and redirects to login', async ({ page }) => {
       // A real login (a token alone, without the refresh cookie, doesn't keep the app signed in).
       await page.goto('/login');
-      await page.locator('#username').fill(TEST_USER.username);
-      await page.locator('#password').fill(TEST_USER.password);
-      await page.getByRole('button', { name: 'Login' }).click();
+      await username(page).fill(TEST_USER.username);
+      await password(page).fill(TEST_USER.password);
+      await signInButton(page).click();
 
-      // Desktop: the account menu at the foot of the community rail, then confirm.
-      await page.getByRole('button', { name: 'Account menu' }).click();
-      await page.getByRole('menuitem', { name: /log out/i }).click();
-      await page.getByRole('dialog').getByRole('button', { name: 'Log out' }).click();
+      await signOut(page);
 
       // Back on the login form (the app routes in the hash, so check the page, not the URL).
-      await expect(page.locator('#username')).toBeVisible({ timeout: 10000 });
+      await expect(username(page)).toBeVisible({ timeout: 10000 });
 
       const hasToken = await isAuthenticated(page);
       expect(hasToken).toBe(false);
@@ -184,14 +186,14 @@ test.describe('Authentication', () => {
       const { accessToken } = await loginViaApi(request, TEST_USER);
       const communityName = generateTestName('signout');
       const community = await createTestCommunity(request, { name: communityName }, accessToken);
-      // A community B is in too: its entry in B's rail shows B's list has rendered
+      // A community B is in too: its entry in B's dock shows B's list has rendered
       const shared = await createWorld(request);
 
       const signIn = async (credentials: { username: string; password: string }) => {
-        await page.locator('#username').fill(credentials.username);
-        await page.locator('#password').fill(credentials.password);
-        await page.getByRole('button', { name: 'Login' }).click();
-        await expect(page.getByRole('button', { name: 'Account menu' })).toBeVisible({
+        await username(page).fill(credentials.username);
+        await password(page).fill(credentials.password);
+        await signInButton(page).click();
+        await expect(page.getByRole('button', { name: 'Account menu', exact: true })).toBeVisible({
           timeout: 15000,
         });
       };
@@ -203,10 +205,8 @@ test.describe('Authentication', () => {
       await expect(page.locator('body')).toContainText(communityName, { timeout: 15000 });
 
       // A signs out (same page, no reload).
-      await page.getByRole('button', { name: 'Account menu' }).click();
-      await page.getByRole('menuitem', { name: /log out/i }).click();
-      await page.getByRole('dialog').getByRole('button', { name: 'Log out' }).click();
-      await expect(page.locator('#username')).toBeVisible({ timeout: 10000 });
+      await signOut(page);
+      await expect(username(page)).toBeVisible({ timeout: 10000 });
 
       // From here on, record whether A's community name ever appears in the DOM.
       await page.evaluate((name) => {
@@ -229,8 +229,8 @@ test.describe('Authentication', () => {
       await signIn(MEMBER_USER);
       await expect(page.locator('body')).not.toContainText(communityName);
 
-      // And again once B's community list has rendered (B's own community is in the rail).
-      await expect(page.getByRole('button', { name: shared.communityName }).first()).toBeVisible({
+      // And again once B's community list has rendered (B's own community is in the dock).
+      await expect(page.getByRole('link', { name: shared.communityName }).first()).toBeVisible({
         timeout: 15000,
       });
       await expect(page.locator('body')).not.toContainText(communityName);

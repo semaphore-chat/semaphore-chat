@@ -17,6 +17,9 @@ import {
 } from './fixtures';
 import type { Page } from '@playwright/test';
 
+// Classic shell: its channel editor, composer notice and message toolbar (the new design's: lounge-release.spec.ts).
+test.use({ classicShell: true });
+
 const messageList = (page: Page) => page.getByRole('list', { name: 'Messages' });
 
 /** Owner side: community settings -> the channel's Edit dialog -> Permissions tab. */

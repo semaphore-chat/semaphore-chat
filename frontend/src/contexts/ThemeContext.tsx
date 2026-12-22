@@ -28,7 +28,9 @@ import {
   type ThemeIntensity,
   type ThemeSettings,
   STORAGE_KEY,
+  NEW_DESIGN_CACHE_VERSION,
   defaultSettings,
+  storedNewDesign,
   isAccentColor,
   isThemeIntensity,
   isThemeMode,
@@ -87,7 +89,7 @@ function migrateSettings(stored: Record<string, unknown>): ThemeSettings {
     intensity: isThemeIntensity(stored.intensity) ? stored.intensity : defaultSettings.intensity,
     baseColor: normalizeBaseColor(stored.baseColor) ?? ACCENT_PRIMARY[accentColor],
     matchSystem: typeof stored.matchSystem === 'boolean' ? stored.matchSystem : defaultSettings.matchSystem,
-    newDesign: typeof stored.newDesign === 'boolean' ? stored.newDesign : defaultSettings.newDesign,
+    newDesign: storedNewDesign(stored),
   };
 }
 
@@ -122,7 +124,7 @@ function loadSettings(): ThemeSettings {
 
 function saveSettings(settings: ThemeSettings): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, newDesignVersion: NEW_DESIGN_CACHE_VERSION }));
   } catch (e) {
     logger.warn('Failed to save theme settings:', e);
   }
@@ -245,8 +247,8 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     const forget = () => {
       setServerSettingsApplied(false);
       const current = latestSettingsRef.current;
-      if (!current.newDesign) return;
-      const next = { ...current, newDesign: false };
+      if (current.newDesign === defaultSettings.newDesign) return;
+      const next = { ...current, newDesign: defaultSettings.newDesign };
       unsyncedSettingsRef.current = next;
       setSettings(next);
     };
@@ -336,16 +338,15 @@ export function useNewDesignSetting(): boolean {
 }
 
 /**
- * The "new design" setting and its setter, or null outside a ThemeProvider: for the classic shell's
- * opt-in banner, which must never break a tree rendered without the app's theme (it just stays away).
+ * The "new design" setting and whether the account's copy has arrived, or null outside a ThemeProvider: for the
+ * classic shell's native app offer, which must never break a tree rendered without the app's theme.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function useNewDesignSwitch(): {
   newDesign: boolean;
-  setNewDesign: (newDesign: boolean) => void;
   serverSettingsApplied: boolean;
 } | null {
   const context = useContext(ThemeContext);
   const serverSettingsApplied = useContext(ServerSettingsAppliedContext);
-  return context ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign, serverSettingsApplied } : null;
+  return context ? { newDesign: context.newDesign, serverSettingsApplied } : null;
 }

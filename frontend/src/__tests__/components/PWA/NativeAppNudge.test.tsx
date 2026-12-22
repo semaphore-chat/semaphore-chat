@@ -80,19 +80,13 @@ describe('NativeAppNudge (classic shell)', () => {
     ['a call rings', () => (m.ringing = {})],
     ['a web update waits', () => (m.webUpdate = {})],
     ['the account settings are still loading', () => (m.design = { serverSettingsApplied: false })],
-    ['the account has the new design on (the shell is switching)', () => (m.design = { serverSettingsApplied: true, newDesign: true })],
   ])('waits while %s', (_name, arrange) => {
     arrange();
     renderNudge();
     expect(screen.queryByTestId('native-app-offer')).toBeNull();
   });
 
-  it('waits while the "new design" strip is on screen, and behind another snackbar', () => {
-    const strip = createBottomChromeStore();
-    strip.setItem({ id: 'new-design-strip', edge: 'top', order: 1, height: 40 });
-    renderNudge(strip).unmount();
-    expect(screen.queryByTestId('native-app-offer')).toBeNull();
-
+  it('waits behind another snackbar', () => {
     const busy = createBottomChromeStore();
     busy.requestToast('update', 0);
     renderNudge(busy);

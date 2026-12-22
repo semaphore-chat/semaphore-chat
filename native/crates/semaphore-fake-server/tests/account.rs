@@ -1088,7 +1088,7 @@ async fn appearance_settings_are_created_on_first_read_and_updated_partially() {
     // The backend's `DEFAULT_BASE_COLOR`, and the accent its nearest primary names.
     assert_eq!(first["baseColor"], "#8e75ff");
     assert_eq!(first["matchSystem"], false);
-    assert_eq!(first["newDesign"], false);
+    assert_eq!(first["newDesign"], true);
     assert_eq!(first["userId"], entity_uuid("me"));
     assert!(is_uuid(first["id"].as_str().unwrap()));
     let (_, again) = api.get("/api/appearance-settings", &token).await;
@@ -1202,7 +1202,7 @@ async fn the_base_colour_and_match_system_round_trip() {
             reqwest::Method::PATCH,
             "/api/appearance-settings",
             &token,
-            json!({ "accentColor": "rose", "matchSystem": false, "newDesign": true }),
+            json!({ "accentColor": "rose", "matchSystem": false, "newDesign": false }),
         )
         .await;
     assert_eq!(status, 200, "{changed}");
@@ -1217,7 +1217,7 @@ async fn the_base_colour_and_match_system_round_trip() {
             &json!("#f43f5e"),
             &json!("rose"),
             &json!(false),
-            &json!(true)
+            &json!(false)
         )
     );
 
@@ -1278,7 +1278,7 @@ async fn a_first_patch_with_an_accent_derives_its_base_as_the_backend_does() {
             &json!("dark"),
             &json!("minimal"),
             &json!(false),
-            &json!(false)
+            &json!(true)
         )
     );
     // And that row is the one read afterwards, not the defaults.

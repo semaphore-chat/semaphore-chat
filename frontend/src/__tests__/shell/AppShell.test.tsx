@@ -379,7 +379,7 @@ async function flush() {
 }
 
 function setNewDesignStored(on: boolean) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign: on }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign: on, newDesignVersion: 2 }));
 }
 
 const loungeShell = (container: HTMLElement) => container.querySelector('[data-shell="lounge"]');
@@ -405,7 +405,25 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe('with nothing stored (the default)', () => {
+  it('a browser gets the new shell, the desktop app keeps the old one', async () => {
+    createViewport(1440);
+    const web = renderShell({ route: '/__lounge', inCall: false });
+    await flush();
+    expect(loungeShell(web.container)).not.toBeNull();
+    web.unmount();
+
+    platform.electron = true;
+    const desktop = renderShell({ route: '/community/c-1', inCall: false });
+    await flush();
+    expect(loungeShell(desktop.container)).toBeNull();
+    expect(screen.getByTestId('rail')).toBeInTheDocument();
+  });
+});
+
 describe('with the new design off', () => {
+  beforeEach(() => setNewDesignStored(false));
+
   it.each([
     [390, 'mobile-screen'],
     [820, 'tablet-content'],
@@ -472,6 +490,7 @@ describe('with the new design on', () => {
       default: { template: 'bare', Body: () => null, useTitle: () => null },
     });
 
+    setNewDesignStored(false);
     const off = renderShell({ route: '/__lounge', inCall: false });
     await flush();
     expect(load).not.toHaveBeenCalled();
@@ -542,6 +561,7 @@ describe('the phone community home (/community/:communityId)', () => {
   it('a phone at /community/:id with the setting on shows the Lounge home; the setting off shows classic', async () => {
     stubHomeLoad();
     createViewport(390);
+    setNewDesignStored(false);
     const off = renderShell({ route: '/community/c-1', inCall: false });
     await flush();
     expect(loungeShell(off.container)).toBeNull();
@@ -631,6 +651,7 @@ describe('the phone community home (/community/:communityId)', () => {
 describe('the call across a change of shell', () => {
   it('keeps the Room, the mic and the same <audio> element through the setting, the preview, navigation and width', async () => {
     const viewport = createViewport(1440);
+    setNewDesignStored(false);
     const { container, room, track, setRoom } = renderShell();
     await flush();
     const audio = container.querySelector('audio');
@@ -980,6 +1001,7 @@ describe('the design preview page (/debug/design)', () => {
 
   it('turning the new design on there mid-call saves it and keeps the call', async () => {
     createViewport(1440);
+    setNewDesignStored(false);
     const { container, track, room } = renderShell({ route: '/debug/design', withRoutes: true });
     await flush();
     const audio = container.querySelector('audio');

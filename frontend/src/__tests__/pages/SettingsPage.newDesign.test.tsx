@@ -34,13 +34,15 @@ describe('SettingsPage: New design switch (old shell)', () => {
   it('flips the setting both ways', async () => {
     const { user } = renderWithProviders(page());
     const toggle = await screen.findByRole('switch', { name: 'New design' });
-    expect(toggle).not.toBeChecked();
-    expect(screen.getByText('Try the redesigned app. Synced to your account.')).toBeInTheDocument();
+    expect(toggle).toBeChecked();
+    expect(
+      screen.getByText('The old design will be removed in the next release. Synced to your account.'),
+    ).toBeInTheDocument();
     await user.click(toggle);
-    expect(screen.getByTestId('setting')).toHaveTextContent('true');
-    expect(screen.getByRole('switch', { name: 'New design' })).toBeChecked();
-    await user.click(screen.getByRole('switch', { name: 'New design' }));
     expect(screen.getByTestId('setting')).toHaveTextContent('false');
+    expect(screen.getByRole('switch', { name: 'New design' })).not.toBeChecked();
+    await user.click(screen.getByRole('switch', { name: 'New design' }));
+    expect(screen.getByTestId('setting')).toHaveTextContent('true');
   });
 
   it('has a "Get the app" card and nav entry where there is a native app', async () => {

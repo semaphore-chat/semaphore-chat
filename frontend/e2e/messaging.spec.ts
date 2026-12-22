@@ -12,6 +12,9 @@ import {
   deleteCommunity,
 } from './fixtures';
 
+// Classic shell: these drive its composer and channel list (the Lounge's are covered by lounge-chat and lounge-pieces).
+test.use({ classicShell: true });
+
 test.describe('Messaging', () => {
   let testCommunity: { id: string; name: string };
   let _testChannel: { id: string; name: string };
