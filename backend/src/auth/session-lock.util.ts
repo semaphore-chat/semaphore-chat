@@ -67,6 +67,36 @@ export async function lockRefreshToken(
 }
 
 /**
+ * Lock a row of a session's refresh tokens (shared), so the session can't be
+ * deleted before this transaction commits. Take it after the user lock and
+ * before any push subscription row.
+ *
+ * The user lock alone doesn't cover every way a session ends: a sign-in on the
+ * same device and invalidateTokenFamily delete tokens without the exclusive
+ * one. They delete the tokens first, so they wait here, and their next
+ * statement (the push subscriptions) sees what this transaction wrote.
+ *
+ * The row chosen may be deleted while this waits for it (the clean-up of
+ * consumed tokens), and its successor, inserted by a rotation after the
+ * statement started, isn't visible to it: a second statement sees it.
+ * @returns Whether the session still has a token
+ */
+export async function lockSessionToken(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  sessionId: string,
+): Promise<boolean> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const rows = await tx.$queryRaw<unknown[]>`
+      SELECT 1 FROM "RefreshToken"
+      WHERE "userId" = ${userId} AND "familyId" = ${sessionId}
+      LIMIT 1 FOR SHARE`;
+    if (rows.length > 0) return true;
+  }
+  return false;
+}
+
+/**
  * Lock the user for a revocation of their sessions (exclusive against
  * rotations). Call in the revocation's transaction before it reads or
  * deletes refresh tokens.

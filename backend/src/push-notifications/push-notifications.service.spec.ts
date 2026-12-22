@@ -349,18 +349,21 @@ describe('PushNotificationsService', () => {
     };
 
     beforeEach(() => {
-      // The user row lock
+      // The user row lock, and the session's token lock (any row will do)
+      mockDatabase.$queryRaw.mockReset();
       mockDatabase.$queryRaw.mockResolvedValue([{ banned: false }]);
-      mockDatabase.refreshToken.findFirst.mockResolvedValue({ id: 'token-1' });
     });
 
     it('stores the session the subscription belongs to', async () => {
       await service.subscribe(userId, subscribeDto, 'session-1');
 
-      expect(mockDatabase.refreshToken.findFirst).toHaveBeenCalledWith({
-        where: { userId, familyId: 'session-1' },
-        select: { id: true },
-      });
+      // User first, then the session's token (lock order)
+      const [userLock, tokenLock] = mockDatabase.$queryRaw.mock.calls;
+      expect((userLock[0] as string[]).join('?')).toMatch(/"User".*FOR SHARE/s);
+      expect((tokenLock[0] as string[]).join('?')).toMatch(
+        /"RefreshToken"[\s\S]*LIMIT 1 FOR SHARE/,
+      );
+      expect(tokenLock.slice(1)).toEqual([userId, 'session-1']);
       const [{ create, update }] =
         mockDatabase.pushSubscription.upsert.mock.calls[0];
       expect(create.sessionId).toBe('session-1');
@@ -368,7 +371,32 @@ describe('PushNotificationsService', () => {
     });
 
     it('refuses a subscription for a session that has ended', async () => {
-      mockDatabase.refreshToken.findFirst.mockResolvedValue(null);
+      mockDatabase.$queryRaw
+        .mockResolvedValueOnce([{ banned: false }])
+        .mockResolvedValue([]);
+
+      await expect(
+        service.subscribe(userId, subscribeDto, 'session-1'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockDatabase.pushSubscription.upsert).not.toHaveBeenCalled();
+    });
+
+    it("looks again when the token it locked was deleted but the session's successor wasn't visible yet", async () => {
+      mockDatabase.$queryRaw
+        .mockResolvedValueOnce([{ banned: false }])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{}]);
+
+      await service.subscribe(userId, subscribeDto, 'session-1');
+
+      expect(mockDatabase.pushSubscription.upsert).toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a banned user', [{ banned: true }]],
+      ['a user that no longer exists', []],
+    ])('refuses a subscription for %s', async (_name, userRows) => {
+      mockDatabase.$queryRaw.mockResolvedValueOnce(userRows);
 
       await expect(
         service.subscribe(userId, subscribeDto, 'session-1'),

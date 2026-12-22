@@ -234,6 +234,29 @@ describe('AuthService', () => {
         expect(bcrypt.compare).not.toHaveBeenCalled();
       });
 
+      it('checks no more than the limit of guesses sent at once', async () => {
+        mockBcrypt.compare.mockClear();
+
+        const results = await Promise.allSettled(
+          Array.from({ length: LOGIN_FAILURE_LIMIT * 3 }, () =>
+            limited.checkPassword(owner.id, 'guess'),
+          ),
+        );
+
+        expect(bcrypt.compare).toHaveBeenCalledTimes(LOGIN_FAILURE_LIMIT);
+        expect(results.filter((r) => r.status === 'rejected')).toHaveLength(
+          LOGIN_FAILURE_LIMIT * 2,
+        );
+      });
+
+      it('fails open when Redis is down', async () => {
+        redis.incr.mockRejectedValue(new Error('down'));
+        await failChecks(LOGIN_FAILURE_LIMIT + 2);
+        await expect(limited.checkPassword(owner.id, 'right')).resolves.toBe(
+          true,
+        );
+      });
+
       it('clears the count on success', async () => {
         await failChecks(LOGIN_FAILURE_LIMIT - 1);
         await limited.checkPassword(owner.id, 'right');
@@ -1734,6 +1757,11 @@ describe('AuthService', () => {
   });
 
   describe('cleanExpiredTokens', () => {
+    beforeEach(() => {
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+      mockDatabase.$executeRaw.mockResolvedValue(0);
+    });
+
     it('should delete expired and old consumed tokens and log counts', async () => {
       mockDatabase.refreshToken.deleteMany
         .mockResolvedValueOnce({ count: 5 })

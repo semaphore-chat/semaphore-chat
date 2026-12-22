@@ -176,31 +176,33 @@ export class AuthService {
   /**
    * Whether this is the password of a user who is already signed in. Wrong
    * ones are limited per user, like failed sign-ins: only the user's own
-   * sessions get here, so nobody else can use the limit against them.
+   * sessions get here, so nobody else can use the limit against them. Each
+   * attempt is counted before the password is checked (and the count cleared
+   * by a right one), so guesses sent at once can't all pass the limit.
    * @throws HttpException (429) once the limit is reached
    */
   async checkPassword(userId: string, password: string): Promise<boolean> {
+    const user = await this.userService.findById(userId);
+    if (!user) return false;
+
     const failures = passwordCheckFailureKey(userId);
-    if (await this.attemptLimiter.isLimited(failures, LOGIN_FAILURE_LIMIT)) {
+    // In the sign-in group: a password reset lifts this limit too
+    const attempts = await this.attemptLimiter.recordAttempt(
+      failures,
+      LOGIN_FAILURE_WINDOW_SECONDS,
+      loginFailureGroup(user.username),
+    );
+    if (attempts > LOGIN_FAILURE_LIMIT) {
       throw new HttpException(
         'Too many wrong passwords. Try again later.',
         HttpStatus.TOO_MANY_REQUESTS,
       );
     }
 
-    const user = await this.userService.findById(userId);
-    if (!user) return false;
     if (await bcrypt.compare(password, user.hashedPassword)) {
       await this.attemptLimiter.clear(failures);
       return true;
     }
-
-    // In the sign-in group: a password reset lifts this limit too
-    await this.attemptLimiter.recordAttempt(
-      failures,
-      LOGIN_FAILURE_WINDOW_SECONDS,
-      loginFailureGroup(user.username),
-    );
     return false;
   }
 
@@ -388,9 +390,7 @@ export class AuthService {
       // session in progress completes first and its new token goes too
       await lockUserForSessionRevocation(tx, userId);
       await tx.refreshToken.deleteMany({ where: { familyId, userId } });
-      await tx.pushSubscription.deleteMany({
-        where: { userId, sessionId: familyId },
-      });
+      await this.deleteRevokedSessionPush(userId, familyId, tx);
     });
     await this.sessionRevocationService.revokeSessions(
       userId,
@@ -760,12 +760,22 @@ export class AuthService {
       }),
     ]);
 
-    // Subscriptions of sessions with no token left. After the deletes above,
-    // and one statement, so a session and its subscription are seen together.
-    const subscriptions = await this.databaseService.$executeRaw`
-      DELETE FROM "PushSubscription" p
+    // Subscriptions of sessions with no token left. The ended sessions first,
+    // then their rows by id: a row that moves to a live session meanwhile no
+    // longer matches (a session id is never used again).
+    const ended = await this.databaseService.$queryRaw<{ sessionId: string }[]>`
+      SELECT DISTINCT p."sessionId" FROM "PushSubscription" p
       WHERE p."sessionId" IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM "RefreshToken" t WHERE t."familyId" = p."sessionId")`;
+    let subscriptions = await this.databaseService.$executeRaw`
+      DELETE FROM "PushSubscription"
+      WHERE "sessionId" = ANY(${ended.map((row) => row.sessionId)}::text[])`;
+    // Those with no session (made before they were tied to one) of users who
+    // are signed in nowhere
+    subscriptions += await this.databaseService.$executeRaw`
+      DELETE FROM "PushSubscription" p
+      WHERE p."sessionId" IS NULL AND NOT EXISTS (
+        SELECT 1 FROM "RefreshToken" t WHERE t."userId" = p."userId")`;
 
     this.logger.log(`Cleaned up ${subscriptions} ended push subscriptions.`);
     this.logger.log(
@@ -896,6 +906,31 @@ export class AuthService {
   }
 
   /**
+   * The push subscriptions that go when one session is revoked: its own, and
+   * the user's subscriptions with no session (made before they were tied to
+   * one), which may be that session's device. The user's other devices
+   * subscribe again when they next open the app.
+   *
+   * Call after deleting the session's tokens (lock order, see
+   * session-lock.util).
+   */
+  private async deleteRevokedSessionPush(
+    userId: string,
+    familyId: string | null,
+    tx: Prisma.TransactionClient,
+  ): Promise<void> {
+    await tx.pushSubscription.deleteMany({
+      where: {
+        userId,
+        OR: [
+          { sessionId: null },
+          ...(familyId ? [{ sessionId: familyId }] : []),
+        ],
+      },
+    });
+  }
+
+  /**
    * Revoke a specific session: delete its refresh tokens, revoke the access
    * tokens issued from it and disconnect its sockets.
    * @param sessionId - The session's id, as getUserSessions lists it (its
@@ -918,11 +953,7 @@ export class AuthService {
           ? { familyId: token.familyId, userId }
           : { id: token.id, userId },
       });
-      if (token.familyId) {
-        await tx.pushSubscription.deleteMany({
-          where: { userId, sessionId: token.familyId },
-        });
-      }
+      await this.deleteRevokedSessionPush(userId, token.familyId, tx);
       return token.familyId;
     });
     if (familyId === undefined) return false;

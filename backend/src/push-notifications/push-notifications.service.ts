@@ -7,7 +7,10 @@ import {
   OnModuleInit,
   UnauthorizedException,
 } from '@nestjs/common';
-import { lockUserForTokenRotation } from '@/auth/session-lock.util';
+import {
+  lockSessionToken,
+  lockUserForTokenRotation,
+} from '@/auth/session-lock.util';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -380,17 +383,17 @@ export class PushNotificationsService implements OnModuleInit {
     };
 
     return this.databaseService.$transaction(async (tx) => {
-      // Serialized with the end of sessions (see session-lock.util): either it
-      // waits and then deletes this row, or it came first and is seen here
+      // Serialized with the end of the session: either it waits for this
+      // transaction and then deletes this row, or it came first and is seen
+      // here. The user lock covers bans and the revocations that lock the user
+      // exclusively, the token lock every other way a session ends (see
+      // session-lock.util). Lock order: User, RefreshToken, PushSubscription.
       const user = await lockUserForTokenRotation(tx, userId);
       const ended =
         !user ||
         user.banned ||
         (sessionId !== undefined &&
-          !(await tx.refreshToken.findFirst({
-            where: { userId, familyId: sessionId },
-            select: { id: true },
-          })));
+          !(await lockSessionToken(tx, userId, sessionId)));
       if (ended) {
         throw new UnauthorizedException('Your session has ended');
       }

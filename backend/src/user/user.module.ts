@@ -7,6 +7,7 @@ import { ChannelsModule } from '../channels/channels.module';
 import { RolesModule } from '../roles/roles.module';
 import { TokenRevocationModule } from '@/auth/token-revocation.module';
 import { InstanceModule } from '@/instance/instance.module';
+import { AuthAttemptLimiterModule } from '@/auth/auth-attempt-limiter.module';
 
 @Module({
   controllers: [UserController],
@@ -19,6 +20,7 @@ import { InstanceModule } from '@/instance/instance.module';
     RolesModule,
     TokenRevocationModule,
     InstanceModule,
+    AuthAttemptLimiterModule,
   ],
 })
 export class UserModule {}
