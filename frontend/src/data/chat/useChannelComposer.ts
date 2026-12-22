@@ -221,7 +221,7 @@ export function useChannelComposer({
   // A private channel's list offers only its members (who can see it).
   const channels = useCommunityChannels(communityId, { enabled: isChannel });
   const listed = isChannel ? channels.all?.find((c) => c.id === id) : undefined;
-  const mentionable = useMentionableUserIds(listed ? { id: listed.id, isPrivate: listed.isPrivate === true } : null);
+  const mentionable = useMentionableUserIds(listed ? { id: listed.id, isPrivate: listed.isPrivate === true, communityId } : null);
   const mentionHook = useMentionAutocomplete({
     communityId,
     text,

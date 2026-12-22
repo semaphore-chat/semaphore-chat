@@ -401,6 +401,35 @@ describe('useChannelMembers (the chat screen’s members)', () => {
     expect(communityMembers).not.toHaveBeenCalled();
   });
 
+  const restrictedChannel = (restricted: boolean) =>
+    http.get(`${BASE}/api/channels/community/c-1/permissions/me`, () =>
+      HttpResponse.json({ communityId: 'c-1', channels: [{ channelId: 'ch-staff', view: true, restricted }] }),
+    );
+
+  it.each([
+    ['private', true],
+    ['with a role denied View', false],
+  ])('a restricted channel (%s) lists who sees it, grouped by role, never the community', async (_name, isPrivate) => {
+    const asked: string[] = [];
+    server.use(
+      restrictedChannel(true),
+      http.get(`${BASE}/api/membership/community/c-1`, () => {
+        asked.push('community');
+        return HttpResponse.json({ members: [], continuationToken: undefined });
+      }),
+      http.get(`${BASE}/api/membership/channel/ch-staff/viewers`, () =>
+        HttpResponse.json({ members: [membership(1, [mod]), membership(2)] }),
+      ),
+      bulkPresence({ 'user-1': true }),
+      noRooms(),
+    );
+    const { result } = renderChannelMembers({ id: 'ch-staff', isPrivate });
+    await waitFor(() => expect(result.current.status).toBe('success'));
+    await waitFor(() => expect(result.current.groups.map((g) => g.title)).toEqual(['mod', 'Offline']));
+    expect(result.current.aroundCount).toBe(1);
+    expect(asked).toEqual([]);
+  });
+
   it('a private channel whose list fails reports an error', async () => {
     server.use(
       memberPages(2),

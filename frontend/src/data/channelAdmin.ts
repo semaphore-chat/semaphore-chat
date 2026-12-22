@@ -22,7 +22,9 @@ import {
   type BuiltPreset,
   type DetectedPreset,
   type PresetId,
+  type PresetOverwrite,
   type PresetRole,
+  type StoredPresetId,
 } from '@semaphore-chat/shared';
 import {
   channelMembershipControllerCreateMutation,
@@ -46,6 +48,7 @@ import type {
   ChannelDto,
   ChannelMembershipResponseDto,
   ChannelOverwriteDto,
+  ChannelOverwritesDto,
   ReplaceOverwriteInputDto,
   UpdateChannelDto,
   WebhookDto,
@@ -231,6 +234,8 @@ export interface PresetActor {
   /** Lowest position among the user's roles (a lower position ranks higher); null: the instance OWNER. */
   bestPosition: number | null;
   held: HeldActions;
+  /** The roles the user holds in the community. */
+  roleIds?: string[];
 }
 
 /** Pure: roles the actor may pick to post (strictly below them; every role for the OWNER), as the server allows. */
@@ -268,11 +273,12 @@ export function buildDraft(draft: PresetDraft, roles: readonly PresetRole[], act
   });
 }
 
-export const actionLabel = (action: string) => ACTION_LABELS[action as RbacAction] ?? action;
+export const actionLabel = (action: string) =>
+  action === 'READ_CHANNEL' ? 'View channel' : (ACTION_LABELS[action as RbacAction] ?? action);
 
 /** Pure: "@everyone: can't send messages, attach files" for each stored overwrite (the Custom card's summary). */
 export function summarizeOverwrites(
-  overwrites: readonly Pick<ChannelOverwriteDto, 'targetType' | 'roleId' | 'allow' | 'deny'>[],
+  overwrites: readonly { targetType: string; roleId: string | null; allow: readonly string[]; deny: readonly string[] }[],
   roles: readonly Pick<PresetRole, 'id' | 'name'>[],
 ): string[] {
   return overwrites.map((overwrite) => {
@@ -308,6 +314,8 @@ export interface ChannelPresetData {
   overwrites: ChannelOverwriteDto[];
   /** The stored set's `revision`; undefined before it loads, and from an older server. */
   revision?: string;
+  /** What this server accepts in an overwrite; absent from older servers. */
+  overridableActions?: readonly string[];
   refetch(): void;
   /** Loads the stored set again; null when that fails. */
   reload(): Promise<PresetBase | null>;
@@ -317,7 +325,12 @@ export interface ChannelPresetData {
 export interface PresetBase {
   stored: DetectedPreset;
   revision?: string;
+  /** The stored rows themselves. */
+  rows?: PresetOverwrite[];
 }
+
+/** Stored rows as the shared rules read them (the API lists only EVERYONE and ROLE rows). */
+export const asRows = (overwrites: readonly ChannelOverwriteDto[]) => overwrites as unknown as PresetOverwrite[];
 
 const NO_ROLES: PresetRole[] = [];
 const NO_OVERWRITES: ChannelOverwriteDto[] = [];
@@ -341,6 +354,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     return {
       bestPosition: list.length > 0 ? Math.min(...list.map((role) => role.position)) : Number.MAX_SAFE_INTEGER,
       held: new Set(list.flatMap((role) => role.actions as string[])),
+      roleIds: list.map((role) => role.id),
     };
   }, [owner, mine]);
   const overwrites = overwritesQuery.data?.overwrites ?? NO_OVERWRITES;
@@ -361,9 +375,19 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
   }, [refetchRoles, refetchMine, refetchOverwrites]);
   const reload = useCallback(async () => {
     const { data, isError } = await refetchOverwrites();
-    return isError || !data ? null : { stored: detectPreset(data.overwrites), revision: data.revision };
+    return isError || !data ? null : { stored: detectPreset(data.overwrites), revision: data.revision, rows: asRows(data.overwrites) };
   }, [refetchOverwrites]);
-  return { status, roles, actor, stored, overwrites, revision: overwritesQuery.data?.revision, refetch, reload };
+  return {
+    status,
+    roles,
+    actor,
+    stored,
+    overwrites,
+    revision: overwritesQuery.data?.revision,
+    overridableActions: overwritesQuery.data?.overridableActions,
+    refetch,
+    reload,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -394,16 +418,26 @@ export function channelUpdateBody(draft: ChannelBase, base: ChannelBase): Update
   return Object.keys(body).length > 0 ? body : null;
 }
 
+/** The overwrites half of a save. */
+export interface PermissionsChange {
+  preset: StoredPresetId;
+  overwrites: PresetOverwrite[];
+  /** The set includes the View entries (only for a server that accepts them). */
+  includesView?: boolean;
+}
+
 /**
- * Saves the editor: one PATCH with the name and privacy that changed, then the preset's overwrites (privacy first, as
- * the classic tab does). `onChannelSaved` tells the caller the PATCH went through, so a retry after a failed preset
- * does not send it again.
+ * Saves the editor: one PATCH with the name and privacy that changed, and the overwrites. Privacy goes first, except
+ * when a channel with View entries is made private: the roles allowed in are written first, or they would be out of
+ * the channel (and its call) between the two. `onChannelSaved` and `onPermissionsSaved` tell the caller which half
+ * went through, so a retry does not send it again.
  */
 export function useSaveChannel(): {
   save(
     channelId: string,
-    changes: { body: UpdateChannelDto | null; preset: BuiltPreset | null; expectedRevision?: string },
+    changes: { body: UpdateChannelDto | null; preset: PermissionsChange | null; expectedRevision?: string },
     onChannelSaved?: () => void,
+    onPermissionsSaved?: (saved: ChannelOverwritesDto) => void,
   ): Promise<void>;
   saving: boolean;
 } {
@@ -415,32 +449,45 @@ export function useSaveChannel(): {
   const save = useCallback(
     async (
       channelId: string,
-      { body, preset, expectedRevision }: { body: UpdateChannelDto | null; preset: BuiltPreset | null; expectedRevision?: string },
+      { body, preset, expectedRevision }: { body: UpdateChannelDto | null; preset: PermissionsChange | null; expectedRevision?: string },
       onChannelSaved?: () => void,
+      onPermissionsSaved?: (saved: ChannelOverwritesDto) => void,
     ) => {
-      try {
-        if (body !== null) {
-          try {
-            await patch({ path: { id: channelId }, body });
-          } catch (error) {
-            throw new ChannelSaveError('channel', error);
-          }
-          onChannelSaved?.();
+      const saveChannel = async () => {
+        if (body === null) return;
+        try {
+          await patch({ path: { id: channelId }, body });
+        } catch (error) {
+          throw new ChannelSaveError('channel', error);
         }
-        if (preset !== null) {
-          try {
-            await put({
-              path: { id: channelId },
-              // The shared builder's plain strings are the DTO's enum values.
-              body: {
-                preset: preset.preset,
-                overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
-                ...expectedRevisionField(expectedRevision),
-              },
-            });
-          } catch (error) {
-            throw new ChannelSaveError('permissions', error);
-          }
+        onChannelSaved?.();
+      };
+      const savePermissions = async () => {
+        if (preset === null) return;
+        try {
+          const saved = await put({
+            path: { id: channelId },
+            // The shared builder's plain strings are the DTO's enum values.
+            body: {
+              preset: preset.preset,
+              overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
+              ...(preset.includesView ? { includesView: true } : {}),
+              ...expectedRevisionField(expectedRevision),
+            },
+          });
+          onPermissionsSaved?.(saved);
+        } catch (error) {
+          throw new ChannelSaveError('permissions', error);
+        }
+      };
+      const permissionsFirst = preset?.includesView === true && body?.isPrivate === true;
+      try {
+        if (permissionsFirst) {
+          await savePermissions();
+          await saveChannel();
+        } else {
+          await saveChannel();
+          await savePermissions();
         }
       } finally {
         invalidateChannelQueries(queryClient);

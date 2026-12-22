@@ -1,6 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
+import { invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { forgetLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
 
 /**
@@ -93,6 +94,8 @@ export const handleChannelPermissionsUpdated: SocketEventHandler<
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }],
   });
+  // Who sees the channel may have changed
+  invalidateViewerQueries(queryClient);
   // Only the changed channel's detail query (keys match on a subset)
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'channelsControllerFindOne', path: { id: payload.channelId } }],
