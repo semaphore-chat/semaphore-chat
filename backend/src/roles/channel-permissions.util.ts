@@ -132,8 +132,7 @@ export function canViewChannel(input: ChannelPermissionInput): boolean {
   let visible =
     !input.isPrivate &&
     !input.overwrites.some(
-      (o) =>
-        o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
+      (o) => o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
     );
   if (allowed) {
     visible = !input.isPrivate || VIEW_RULES.roleAllowOpensPrivate;

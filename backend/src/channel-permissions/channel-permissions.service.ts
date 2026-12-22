@@ -204,8 +204,10 @@ export class ChannelPermissionsService {
         ...new Set(rows.flatMap((r) => (r.roleId ? [r.roleId] : []))),
       ];
       viewChanged =
-        overwritesRevision(ChannelPreset.CUSTOM, splitView(stored.overwrites).view) !==
-        overwritesRevision(ChannelPreset.CUSTOM, splitView(rows).view);
+        overwritesRevision(
+          ChannelPreset.CUSTOM,
+          splitView(stored.overwrites).view,
+        ) !== overwritesRevision(ChannelPreset.CUSTOM, splitView(rows).view);
       const positions = await this.validate(
         channel.communityId,
         channelId,

@@ -68,8 +68,7 @@ export function viewerWhere(
   const hiddenByDefault =
     isPrivate ||
     overwrites.some(
-      (o) =>
-        o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
+      (o) => o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
     );
   const rows = (target: OverwriteTarget, side: 'allow' | 'deny') =>
     overwrites.filter((o) => o.targetType === target && o[side].includes(view));
@@ -93,10 +92,7 @@ export function viewerWhere(
 
   // EVERYONE, ROLE and member list layers: any one of these shows the channel
   const byRole: Prisma.MembershipWhereInput[] = [];
-  if (
-    allowRoles.length &&
-    (!isPrivate || VIEW_RULES.roleAllowOpensPrivate)
-  ) {
+  if (allowRoles.length && (!isPrivate || VIEW_RULES.roleAllowOpensPrivate)) {
     byRole.push(allowed);
   }
   if (!hiddenByDefault) byRole.push(notDenied);
@@ -376,11 +372,12 @@ export class ChannelAccessService {
     roleId: string,
     side: 'allow' | 'deny',
   ): Promise<boolean> {
-    const rows =
-      await this.databaseService.channelPermissionOverwrite.findMany({
+    const rows = await this.databaseService.channelPermissionOverwrite.findMany(
+      {
         where: { roleId, [side]: { has: RbacActions.READ_CHANNEL } },
         select: { channelId: true },
-      });
+      },
+    );
     if (rows.length === 0) return true;
     const visible = new Set(await this.visibleChannelIds(userId, communityId));
     return rows.every((r) => visible.has(r.channelId));
@@ -396,8 +393,8 @@ export class ChannelAccessService {
     communityId: string,
     roleId: string,
   ): Promise<string[]> {
-    const rows =
-      await this.databaseService.channelPermissionOverwrite.findMany({
+    const rows = await this.databaseService.channelPermissionOverwrite.findMany(
+      {
         where: {
           roleId,
           OR: [
@@ -406,7 +403,8 @@ export class ChannelAccessService {
           ],
         },
         select: { channelId: true },
-      });
+      },
+    );
     if (rows.length > 0) return rows.map((r) => r.channelId);
     const role = await this.databaseService.role.findUnique({
       where: { id: roleId },

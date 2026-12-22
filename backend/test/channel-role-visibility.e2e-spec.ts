@@ -41,9 +41,17 @@ describe('Channel role visibility (e2e)', () => {
     get: (path: string) =>
       f.http().get(`/api${path}`).set('Authorization', f.bearer(who)),
     post: (path: string, body?: object) =>
-      f.http().post(`/api${path}`).set('Authorization', f.bearer(who)).send(body),
+      f
+        .http()
+        .post(`/api${path}`)
+        .set('Authorization', f.bearer(who))
+        .send(body),
     put: (path: string, body?: object) =>
-      f.http().put(`/api${path}`).set('Authorization', f.bearer(who)).send(body),
+      f
+        .http()
+        .put(`/api${path}`)
+        .set('Authorization', f.bearer(who))
+        .send(body),
     patch: (path: string, body?: object) =>
       f
         .http()
@@ -460,7 +468,7 @@ describe('Channel role visibility (e2e)', () => {
         events.some(
           (e) =>
             e.who === 'newcomer' &&
-            e.event === ServerEvents.MEMBER_ADDED_TO_COMMUNITY,
+            e.event === String(ServerEvents.MEMBER_ADDED_TO_COMMUNITY),
         ),
       'joined',
     );
