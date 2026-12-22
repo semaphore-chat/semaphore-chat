@@ -42,6 +42,7 @@ function Menu({ mode = 'dark', options = {} }: { mode?: ModeName; options?: Menu
       <Button ref={(node) => setAnchor(node)}>Open the menu</Button>
       <RoomOverlay open anchor={anchor} title="Options for dropbear" onClose={noop}>
         <RoomUserMenuView
+          soundboard={{ muted: false, toggle: noop }}
           name="dropbear"
           isLocal={false}
           serverMuted={false}
@@ -74,6 +75,8 @@ export const Yourself = () => <Menu options={{ isLocal: true }} />;
 /** A deafened person keeps every option, with the mark beside the name. */
 export const Deafened = () => <Menu options={{ deafened: true }} />;
 /** The same menu, light. */
+/** "Mute soundboard" ticked for this person. */
+export const SoundboardMuted = () => <Menu options={{ soundboard: { muted: true, toggle: noop } }} />;
 export const AnotherPersonLight = () => <Menu mode="light" />;
 
 /** The focused share's volume button sits beside "Stop watching" and opens this small popover (as in the room). */

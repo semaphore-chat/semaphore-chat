@@ -51,6 +51,7 @@ let mockAutoGainControl = true;
 let mockVoiceIsolation = false;
 let mockMicQuality = 'high';
 const mockSetMicQuality = vi.fn();
+const mockSetSoundboardVolume = vi.fn();
 const mockSetAudioProcessing = vi.fn();
 const mockSetVoiceActivityThreshold = vi.fn();
 
@@ -69,6 +70,8 @@ vi.mock('../../hooks/useVoiceSettings', () => ({
     setPushToTalkKey: vi.fn(),
     setVoiceActivityThreshold: mockSetVoiceActivityThreshold,
     setAudioProcessing: mockSetAudioProcessing,
+    soundboardVolume: 100,
+    setSoundboardVolume: mockSetSoundboardVolume,
   }),
   VoiceInputMode: {},
 }));
@@ -526,5 +529,13 @@ describe('AudioVideoSettingsPanel — microphone quality', () => {
 
     expect(screen.getByRole('combobox', { name: 'Microphone quality' })).toHaveTextContent('Music (128 kbps)');
     expect(screen.getByText(/never gates silence/)).toBeInTheDocument();
+  });
+});
+
+describe('AudioVideoSettingsPanel — soundboard volume', () => {
+  it('saves the slider', () => {
+    renderWithProviders(<AudioVideoSettingsPanel />);
+    fireEvent.change(screen.getByRole('slider', { name: 'Soundboard volume' }), { target: { value: 35 } });
+    expect(mockSetSoundboardVolume).toHaveBeenCalledWith(35);
   });
 });

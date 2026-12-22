@@ -325,55 +325,45 @@ export async function waitForAudioFlow(
 }
 
 /**
- * Wait until `listener` has its full, final set of `<audio>` elements for
- * `remote`, the only other participant in the call: one element for the mic
- * and one for the soundboard track.
- *
- * In a community voice channel every participant who may speak publishes a
- * silent `soundboard` track about a second after joining, whichever shell or
- * layout shows the call (VoiceSessionEffects → useSoundboardWarmup →
- * soundboardPlayer.warmup; a classic bar and a Lounge room card join alike),
- * and AudioRenderer gives it its own `<audio>` element. A server-muted
- * participant publishes it only once the mute is lifted. That track can land after
- * audio already flows both ways (it did on CI), so a spec that tags the
- * `<audio>` elements to prove they are never re-created must tag them after
- * this: otherwise the late, correct second element looks like a re-created one.
+ * Wait until `listener` has its full set of `<audio>` elements for `remote`, the only other participant in the
+ * call: one, for the mic. Soundboard sounds are played by each client (#1309), so no other track is published.
  */
 export async function waitForRemoteAudioElements(listener: Participant, remote: Participant): Promise<void> {
   await expect
     .poll(
       () =>
-        remote.page.evaluate(() => {
-          const lp = (window.__lkRoom as unknown as {
-            localParticipant: { trackPublications: Map<string, { trackName?: string }> };
-          } | null)?.localParticipant;
-          return !!lp && [...lp.trackPublications.values()].some((pub) => pub.trackName === 'soundboard');
-        }),
-      { timeout: 15_000, message: `${remote.name} never published its soundboard track` },
-    )
-    .toBe(true);
-  await expect
-    .poll(
-      () =>
         listener.page.evaluate((id) => {
-          type Pub = { source: string; trackName?: string; track?: { attachedElements: HTMLMediaElement[] } };
+          type Pub = { source: string; track?: { attachedElements: HTMLMediaElement[] } };
           const room = window.__lkRoom as unknown as {
             remoteParticipants: Map<string, { identity: string; audioTrackPublications: Map<string, Pub> }>;
           } | null;
-          const out = { mic: -1, soundboard: -1, audioElements: document.querySelectorAll('audio').length };
+          const out = { mic: -1, audioElements: document.querySelectorAll('audio').length };
           room?.remoteParticipants.forEach((participant) => {
             if (participant.identity !== id) return;
             participant.audioTrackPublications.forEach((pub) => {
               const attached = pub.track ? pub.track.attachedElements.filter((el) => el.isConnected).length : 0;
-              if (pub.trackName === 'soundboard') out.soundboard = attached;
-              else if (pub.source === 'microphone') out.mic = attached;
+              if (pub.source === 'microphone') out.mic = attached;
             });
           });
           return out;
         }, remote.identity),
-      { timeout: 15_000, message: `${listener.name} never rendered one <audio> each for ${remote.name}'s mic and soundboard` },
+      { timeout: 15_000, message: `${listener.name} never rendered one <audio> for ${remote.name}'s mic` },
     )
-    .toEqual({ mic: 1, soundboard: 1, audioElements: 2 });
+    .toEqual({ mic: 1, audioElements: 1 });
+}
+
+/**
+ * Run `press` and prove `listener` hears a soundboard sound from the events: the output level of its own sound
+ * player rises. A silent or dropped clip fails; an `<audio>` element count could not tell.
+ */
+export async function expectSoundHeard(listener: Participant, press: () => Promise<unknown>): Promise<void> {
+  const heard = listener.page.waitForFunction(
+    () => (window as unknown as { __lkGetSoundLevel(): number }).__lkGetSoundLevel() > 0.02,
+    undefined,
+    { timeout: 15_000, polling: 50 },
+  );
+  await press();
+  await heard;
 }
 
 /**

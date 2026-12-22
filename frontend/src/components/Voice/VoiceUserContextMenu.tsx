@@ -13,6 +13,7 @@ import PersonIcon from "@mui/icons-material/Person";
 import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import VolumeOffIcon from "@mui/icons-material/VolumeOff";
 import MicOffIcon from "@mui/icons-material/MicOff";
+import MusicOffIcon from "@mui/icons-material/MusicOff";
 import PersonRemoveIcon from "@mui/icons-material/PersonRemove";
 import TimerIcon from "@mui/icons-material/Timer";
 import BlockIcon from "@mui/icons-material/Block";
@@ -31,6 +32,7 @@ import {
   applyParticipantVolume,
   setStoredVolumePercent,
 } from "../../features/voice/volumeStorage";
+import { useSoundboardMute } from "../../data/soundboard";
 import { logger } from "../../utils/logger";
 
 function getStoredVolume(userId: string): number | null {
@@ -61,6 +63,7 @@ const VoiceUserContextMenu: React.FC<VoiceUserContextMenuProps> = ({
 }) => {
   const { state: voiceState } = useVoiceConnection();
   const { participant } = useParticipantTracks(user.id);
+  const soundboard = useSoundboardMute(user.id);
   const isLocalUser = voiceState.room?.localParticipant?.identity === user.id;
   const { showNotification } = useNotification();
 
@@ -218,6 +221,20 @@ const VoiceUserContextMenu: React.FC<VoiceUserContextMenuProps> = ({
                 onClick={(e) => e.stopPropagation()}
               />
             </Box>
+
+            {communityId && (
+              <MenuItem
+                onClick={() => {
+                  soundboard.toggle();
+                  onClose();
+                }}
+              >
+                <ListItemIcon>
+                  <MusicOffIcon fontSize="small" />
+                </ListItemIcon>
+                <ListItemText>{soundboard.muted ? "Unmute soundboard" : "Mute soundboard"}</ListItemText>
+              </MenuItem>
+            )}
 
             {communityId && canMuteParticipant && (
               <>

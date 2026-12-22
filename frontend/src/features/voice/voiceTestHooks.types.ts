@@ -32,6 +32,10 @@ export interface VoiceTestHookWindow {
    */
   __lkEnableMic: () => Promise<string>;
   __lkTestHooksReady: boolean;
+  /** Set before joining: behave as a client that can't play soundboard events (the mixed-call spec). */
+  __lkWithoutSoundEvents?: boolean;
+  /** The output level (RMS) of the soundboard events playing here. */
+  __lkGetSoundLevel: () => number;
   // --- Local media control (drive the real LocalParticipant) ---
   /** Mute/unmute the local mic (local-mute path). */
   __lkSetMic: (enabled: boolean) => Promise<void>;

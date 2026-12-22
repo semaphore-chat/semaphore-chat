@@ -35,6 +35,8 @@ interface MediaTileBaseProps {
   kind: 'screen' | 'camera' | 'avatar';
   /** Someone is talking: the speaking ring, and ", speaking" in the name. */
   speaking?: boolean;
+  /** The soundboard sound the person is playing: its emoji (a speaker without one) and name, top left. */
+  sound?: { emoji: string | null; name: string };
   /**
    * A callback ref for the tile's `<video>` element (a `screen` or `camera` tile): called with the element when it
    * is drawn and with `null` when it goes. The element is drawn only while this is set, and never for `avatar`, and
@@ -252,6 +254,23 @@ const labelStyle = (theme: Parameters<typeof kitTheme>[0]) => ({
   maxWidth: '100%',
 });
 
+/** The sound being played: an opaque chip in the top-left corner, clear of the status marks. */
+const SoundChip = styled('span')(({ theme }) => {
+  const { palette } = kitTheme(theme);
+  return {
+    ...labelStyle(theme),
+    position: 'absolute',
+    top: `${tokens.space.sm}px`,
+    left: `${tokens.space.sm}px`,
+    maxWidth: '60%',
+    boxSizing: 'border-box',
+    padding: `${tokens.space.xs}px ${tokens.space.sm}px`,
+    borderRadius: `${tokens.radius.sm}px`,
+    background: palette.surface,
+    color: palette.text,
+  };
+});
+
 /** Below FITS_MD the label no longer fits beside the avatar: it goes (the group's name still carries it). */
 const CentreLabel = styled('span', { shouldForwardProp: transientProps })<{ $absent?: boolean }>(({ theme, $absent }) => ({
   ...labelStyle(theme),
@@ -285,6 +304,7 @@ export function MediaTile({
   label,
   kind,
   speaking = false,
+  sound,
   videoRef,
   avatarSrc,
   status = [],
@@ -307,7 +327,8 @@ export function MediaTile({
     ? [pressName, ...status.map((key) => STATUS[key].label.toLowerCase())].join(', ')
     : pressName;
   const absentOn = absent !== undefined && kind === 'avatar';
-  const fullName = absentOn ? `${accessibleName}, ${absent.note.replace(/…$/, '').toLowerCase()}` : accessibleName;
+  const presentName = absentOn ? `${accessibleName}, ${absent.note.replace(/…$/, '').toLowerCase()}` : accessibleName;
+  const fullName = sound ? `${presentName}, playing ${sound.name}` : presentName;
   // A right-click opens the screen's actions at the cursor instead of the browser's own menu.
   const onContextMenu =
     onOpenActions === undefined
@@ -367,6 +388,11 @@ export function MediaTile({
             </Centre>
           )}
         </SurfaceContext>
+        {sound && (
+          <SoundChip aria-hidden="true" data-testid="media-tile-sound" title={sound.name}>
+            {`${sound.emoji?.trim() || '🔊'} ${sound.name}`}
+          </SoundChip>
+        )}
         {status.length > 0 && (
           <StatusChip>
             {status.map((key) => (

@@ -35,7 +35,13 @@ function Board({
   status = 'ready',
   sounds = MANY,
   width = 400,
+  blockedReason,
+  coolingDown,
+  playingSoundId,
 }: {
+  blockedReason?: string;
+  coolingDown?: boolean;
+  playingSoundId?: string;
   mode?: ModeName;
   status?: SoundboardStatus;
   sounds?: SoundboardSound[];
@@ -44,7 +50,16 @@ function Board({
   return (
     <KitStage mode={mode}>
       <ChatColumn width={width}>
-        <RoomSoundboardView status={status} sounds={sounds} play={noop} retry={noop} />
+        <RoomSoundboardView
+          status={status}
+          sounds={sounds}
+          play={noop}
+          retry={noop}
+          stop={noop}
+          blockedReason={blockedReason}
+          coolingDown={coolingDown}
+          playingSoundId={playingSoundId}
+        />
       </ChatColumn>
     </KitStage>
   );
@@ -63,3 +78,13 @@ export const LongNames = () => <Board sounds={LONG} />;
 export const Error = () => <Board status="error" sounds={[]} />;
 /** The error, light. */
 export const ErrorLight = () => <Board mode="light" status="error" sounds={[]} />;
+/** Your sound is playing: Stop under the grid. */
+export const Playing = () => <Board playingSoundId="s-0" />;
+export const PlayingLongNamePhone = () => <Board sounds={LONG} playingSoundId="s-0" width={320} />;
+/** The server said to wait: the sounds are off for a moment. */
+export const Cooldown = () => <Board coolingDown />;
+export const Deafened = () => <Board blockedReason="Undeafen to play sounds." />;
+export const ServerMuted = () => <Board blockedReason="A moderator muted you, so you can't play sounds." />;
+export const ServerMutedPhoneLight = () => (
+  <Board mode="light" width={320} blockedReason="A moderator muted you, so you can't play sounds." />
+);

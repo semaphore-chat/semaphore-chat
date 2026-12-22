@@ -4,6 +4,7 @@ import {
   PLAY_PUBLISH_WAIT_MS,
   soundboardPlayer,
   SOUNDBOARD_TRACK_NAME,
+  SUBSCRIBE_WAIT_MS,
 } from '../../features/voice/soundboardPlayer';
 
 // --- Mock WebAudio (jsdom has no AudioContext) ---
@@ -21,6 +22,7 @@ function createMockSource() {
 
 let lastSource: ReturnType<typeof createMockSource>;
 let destinations = 0;
+let lastGain: { gain: { value: number }; connect: ReturnType<typeof vi.fn> };
 const closeSpy = vi.fn();
 const resumeSpy = vi.fn().mockResolvedValue(undefined);
 const decodeSpy = vi.fn().mockResolvedValue(decodedBuffer);
@@ -31,6 +33,10 @@ class MockAudioContext {
   createMediaStreamDestination() {
     const track = { id: `sb-track-${++destinations}`, readyState: 'live' };
     return { stream: { getAudioTracks: () => [track] } };
+  }
+  createGain() {
+    lastGain = { gain: { value: 1 }, connect: vi.fn() };
+    return lastGain;
   }
   createBufferSource() {
     lastSource = createMockSource();
@@ -98,6 +104,7 @@ describe('soundboardPlayer', () => {
     expect(lastSource.start).toHaveBeenCalled();
     // Connects to both the remote destination and the local monitor
     expect(lastSource.connect).toHaveBeenCalledTimes(2);
+    expect(lastGain.connect).toHaveBeenCalled();
   });
 
   it('drops the clip while the Room is not connected', async () => {
@@ -140,29 +147,52 @@ describe('soundboardPlayer', () => {
     await expect(soundboardPlayer.dispose(null)).resolves.toBeUndefined();
   });
 
-  it('warmup eagerly publishes the track without playing anything', async () => {
-    const room = createMockRoom();
-
-    await soundboardPlayer.warmup(room as never);
-
-    expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
-    const [, opts] = room.localParticipant.publishTrack.mock.calls[0];
-    expect(opts.name).toBe(SOUNDBOARD_TRACK_NAME);
-    // Nothing decoded or started
-    expect(decodeSpy).not.toHaveBeenCalled();
+  it('waits SUBSCRIBE_WAIT_MS after publishing before starting the first clip (#1309)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const room = createMockRoom();
+      lastSource = createMockSource();
+      const stale = lastSource;
+      const play = soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8));
+      await vi.advanceTimersByTimeAsync(SUBSCRIBE_WAIT_MS - 1);
+      expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
+      expect(lastSource).toBe(stale);
+      await vi.advanceTimersByTimeAsync(1);
+      await play;
+      expect(lastSource.start).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('play after warmup reuses the already-published track', async () => {
-    const room = createMockRoom();
-
-    await soundboardPlayer.warmup(room as never);
-    await soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8));
-
-    expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
-    expect(lastSource.start).toHaveBeenCalled();
+  it('a stop() while the clip waits for its publish means it never starts', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const room = createMockRoom();
+      lastSource = createMockSource();
+      const play = soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8));
+      await vi.advanceTimersByTimeAsync(10);
+      soundboardPlayer.stop();
+      await vi.advanceTimersByTimeAsync(SUBSCRIBE_WAIT_MS);
+      await play;
+      expect(lastSource.start).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
-  it('two overlapping warm-ups publish the track once (#803)', async () => {
+  it('gives the local monitor the gain asked for, and resolves ended on stop()', async () => {
+    const room = createMockRoom();
+    const { ended } = await soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8), {
+      monitorGain: 0.25,
+    });
+    expect(lastGain.gain.value).toBe(0.25);
+    soundboardPlayer.stop();
+    expect(lastSource.stop).toHaveBeenCalled();
+    await ended;
+  });
+
+  it('two overlapping plays publish the track once (#803)', async () => {
     const room = createMockRoom();
     let release: () => void = () => undefined;
     const original = room.localParticipant.publishTrack.getMockImplementation()!;
@@ -173,8 +203,8 @@ describe('soundboardPlayer', () => {
         }),
     );
 
-    const first = soundboardPlayer.warmup(room as never);
-    const second = soundboardPlayer.warmup(room as never);
+    const first = soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
+    const second = soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     await Promise.resolve();
     release();
     await Promise.all([first, second]);
@@ -182,7 +212,7 @@ describe('soundboardPlayer', () => {
     expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
   });
 
-  it('a warm-up racing the first play publishes once', async () => {
+  it('two presses racing the publish publish once', async () => {
     const room = createMockRoom();
     let release: () => void = () => undefined;
     const original = room.localParticipant.publishTrack.getMockImplementation()!;
@@ -193,7 +223,7 @@ describe('soundboardPlayer', () => {
         }),
     );
 
-    const warm = soundboardPlayer.warmup(room as never);
+    const warm = soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     const play = soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8));
     for (let i = 0; i < 5; i += 1) await Promise.resolve();
     release();
@@ -203,14 +233,14 @@ describe('soundboardPlayer', () => {
     expect(lastSource.start).toHaveBeenCalled();
   });
 
-  it('a refused publish leaves no publication, so the next warm-up publishes again', async () => {
+  it('a refused publish leaves no publication, so the next play publishes again', async () => {
     const room = createMockRoom();
     room.localParticipant.publishTrack.mockRejectedValueOnce(
       new Error('no permission to publish mediaTrack source UNKNOWN'),
     );
 
-    await soundboardPlayer.warmup(room as never);
-    await soundboardPlayer.warmup(room as never);
+    await expect(soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1))).rejects.toThrow();
+    await soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
 
     expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(2);
     expect(room.localParticipant.trackPublications.size).toBe(1);
@@ -218,14 +248,14 @@ describe('soundboardPlayer', () => {
 
   it('reuses a soundboard publication republished under a new sid (full reconnect)', async () => {
     const room = createMockRoom();
-    await soundboardPlayer.warmup(room as never);
+    await soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     // LiveKit's republish publishes the same MediaStreamTrack again: a new publication object, a new sid.
     const publications = room.localParticipant.trackPublications as Map<string, object>;
     const [publication] = publications.values();
     publications.clear();
     publications.set('pub-sid-after-reconnect', { ...publication, trackSid: 'pub-sid-after-reconnect' });
 
-    await soundboardPlayer.warmup(room as never);
+    await soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     await soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8));
 
     expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
@@ -242,7 +272,7 @@ describe('soundboardPlayer', () => {
         }),
     );
 
-    const warm = soundboardPlayer.warmup(room as never);
+    const warm = soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     await Promise.resolve();
     await soundboardPlayer.dispose(room as never);
     release();
@@ -251,7 +281,7 @@ describe('soundboardPlayer', () => {
     expect(room.localParticipant.unpublishTrack).toHaveBeenCalledTimes(1);
     // A new session starts clean: the next warm-up publishes rather than reusing the dead publication.
     room.localParticipant.trackPublications.clear();
-    await soundboardPlayer.warmup(room as never);
+    await soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(2);
   });
 
@@ -265,12 +295,12 @@ describe('soundboardPlayer', () => {
         }),
     );
 
-    const first = soundboardPlayer.warmup(room as never); // the warm-up a moderator mute refuses mid-flight
+    const first = soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1)); // the warm-up a moderator mute refuses mid-flight
     await Promise.resolve();
-    const second = soundboardPlayer.warmup(room as never); // the warm-up after the mute is lifted
+    const second = soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1)); // the warm-up after the mute is lifted
     await Promise.resolve();
     refuse(new Error('publication of local track timed out, no response from server'));
-    await Promise.all([first, second]);
+    await Promise.allSettled([first, second]);
 
     expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(2);
     expect(room.localParticipant.trackPublications.size).toBe(1);
@@ -278,13 +308,13 @@ describe('soundboardPlayer', () => {
 
   it('republishes on a new destination track when LiveKit stopped the old one (unpublished by a server mute)', async () => {
     const room = createMockRoom();
-    await soundboardPlayer.warmup(room as never);
+    await soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
     const first = room.localParticipant.publishTrack.mock.calls[0][0] as { readyState: string };
     // LiveKit's handleLocalTrackUnpublished → unpublishTrack(track) stops it (stopLocalTrackOnUnpublish).
     first.readyState = 'ended';
     room.localParticipant.trackPublications.clear();
 
-    await soundboardPlayer.warmup(room as never);
+    await soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1));
 
     expect(room.localParticipant.publishTrack).toHaveBeenCalledTimes(2);
     const second = room.localParticipant.publishTrack.mock.calls[1][0] as { readyState: string };
@@ -301,7 +331,7 @@ describe('soundboardPlayer', () => {
       const room = createMockRoom();
       // A publish the server refused mid-flight: LiveKit has not given up on it yet.
       room.localParticipant.publishTrack.mockImplementationOnce(() => new Promise(() => undefined));
-      void soundboardPlayer.warmup(room as never);
+      soundboardPlayer.play(room as never, 'warm', new ArrayBuffer(1)).catch(() => undefined);
       let settled: 'played' | Error | null = null;
       const play = soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8)).then(
         () => (settled = 'played'),
@@ -331,22 +361,11 @@ describe('soundboardPlayer', () => {
         }),
     );
 
-    const warmA = soundboardPlayer.warmup(roomA as never);
-    await soundboardPlayer.warmup(roomB as never);
+    const warmA = soundboardPlayer.play(roomA as never, 'warm', new ArrayBuffer(1));
+    await soundboardPlayer.play(roomB as never, 'warm', new ArrayBuffer(1));
     release();
     await warmA;
 
     expect(roomB.localParticipant.publishTrack).toHaveBeenCalledTimes(1);
-  });
-
-  it('warmup swallows publish errors (play retries later)', async () => {
-    const room = createMockRoom();
-    room.localParticipant.publishTrack.mockRejectedValueOnce(
-      new Error('not connected'),
-    );
-
-    await expect(
-      soundboardPlayer.warmup(room as never),
-    ).resolves.toBeUndefined();
   });
 });

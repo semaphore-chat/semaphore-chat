@@ -37,6 +37,8 @@ const HIDDEN_LABELS = {
 };
 
 const BASE: VoiceVideoSectionViewProps = {
+  soundboardVolume: 70,
+  onSetSoundboardVolume: () => undefined,
   inputs: INPUTS,
   outputs: OUTPUTS,
   cameras: CAMERAS,

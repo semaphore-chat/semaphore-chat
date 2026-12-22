@@ -11,12 +11,13 @@ import {
 import { LibraryMusic as LibraryMusicIcon } from "@mui/icons-material";
 import { useQuery } from "@tanstack/react-query";
 import { soundboardControllerListCommunitySoundsOptions } from "../../api-client/@tanstack/react-query.gen";
+import { useSoundboardBoard } from "../../data/soundboard";
 import { logger } from "../../utils/logger";
 
 interface SoundboardButtonProps {
   communityId: string;
-  /** Publishes the given sound to everyone in the voice channel. */
-  onPlay: (fileId: string) => Promise<void> | void;
+  /** Plays the given sound to everyone in the voice channel. */
+  onPlay: (sound: { id: string; fileId: string }) => Promise<void> | void;
   isMobile?: boolean;
 }
 
@@ -32,9 +33,7 @@ export const SoundboardButton: React.FC<SoundboardButtonProps> = ({
   const [anchorEl, setAnchorEl] = useState<HTMLElement | null>(null);
   const open = Boolean(anchorEl);
 
-  // The silent soundboard track is published early by useSoundboardWarmup
-  // (VoiceSessionEffects, above every layout), not here: a button that mounts
-  // later (a layout or shell change) must not publish it late.
+  const board = useSoundboardBoard();
 
   const { data: sounds, isLoading } = useQuery({
     ...soundboardControllerListCommunitySoundsOptions({
@@ -44,9 +43,9 @@ export const SoundboardButton: React.FC<SoundboardButtonProps> = ({
   });
 
   const handlePlay = useCallback(
-    async (fileId: string) => {
+    async (sound: { id: string; fileId: string }) => {
       try {
-        await onPlay(fileId);
+        await onPlay(sound);
       } catch (err) {
         logger.error("[SoundboardButton] Failed to play sound", err);
       }
@@ -83,6 +82,12 @@ export const SoundboardButton: React.FC<SoundboardButtonProps> = ({
             Soundboard
           </Typography>
 
+          {board.blockedReason !== null && (
+            <Typography variant="body2" color="text.secondary" gutterBottom>
+              {board.blockedReason}
+            </Typography>
+          )}
+
           {isLoading ? (
             <Box display="flex" justifyContent="center" py={2}>
               <CircularProgress size={24} />
@@ -100,7 +105,8 @@ export const SoundboardButton: React.FC<SoundboardButtonProps> = ({
                   key={sound.id}
                   variant="outlined"
                   size="small"
-                  onClick={() => handlePlay(sound.fileId)}
+                  disabled={board.blockedReason !== null || board.coolingDown}
+                  onClick={() => handlePlay({ id: sound.id, fileId: sound.fileId })}
                   sx={{
                     flexDirection: "column",
                     textTransform: "none",
@@ -126,6 +132,12 @@ export const SoundboardButton: React.FC<SoundboardButtonProps> = ({
             <Typography variant="body2" color="text.secondary">
               No sounds yet. An admin can add some in community settings.
             </Typography>
+          )}
+
+          {board.playingSoundId !== null && (
+            <Button fullWidth size="small" sx={{ mt: 1, textTransform: "none" }} onClick={board.stop}>
+              Stop {sounds?.find((sound) => sound.id === board.playingSoundId)?.name ?? "sound"}
+            </Button>
           )}
         </Box>
       </Popover>

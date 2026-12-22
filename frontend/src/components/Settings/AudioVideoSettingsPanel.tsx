@@ -97,6 +97,8 @@ const AudioVideoSettingsPanel: React.FC<AudioVideoSettingsPanelProps> = ({
     setVoiceActivityThreshold,
     setAudioProcessing,
     setMicQuality,
+    soundboardVolume,
+    setSoundboardVolume,
   } = useVoiceSettings();
 
   const handleInputModeChange = (
@@ -441,6 +443,22 @@ const AudioVideoSettingsPanel: React.FC<AudioVideoSettingsPanelProps> = ({
             {renderDeviceMenuItems(audioOutputDevices, selectedAudioOutputId)}
           </Select>
         </FormControl>
+      </Box>
+
+      {/* Soundboard volume, this device (#1309) */}
+      <Box sx={{ mb: 3 }}>
+        <Typography variant="subtitle2" gutterBottom>
+          Soundboard volume
+        </Typography>
+        <Slider
+          aria-label="Soundboard volume"
+          value={soundboardVolume}
+          onChange={(_, value) => setSoundboardVolume(value as number)}
+          min={0}
+          max={100}
+          valueLabelDisplay="auto"
+          valueLabelFormat={(value) => (value === 0 ? 'Off' : `${value}%`)}
+        />
       </Box>
 
       {/* Microphone Test */}
