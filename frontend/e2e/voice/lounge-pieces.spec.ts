@@ -1100,6 +1100,8 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // The card's join already opened the stage. Leave it, and come back through the room's row: arriving on the room
     // you are in is the stage, with no new token.
     await goTo(a.page, `/community/${communityId}`);
+    // The community home replaces itself with a text channel. Click only after that, or it replaces the room instead.
+    await expect(a.page).toHaveURL(new RegExp(`/community/${communityId}/channel/`), { timeout: 20_000 });
     await expect(youAreHereRow(a.page, CH)).toBeVisible({ timeout: 20_000 });
     await youAreHereRow(a.page, CH).click();
     await expect(a.page).toHaveURL(new RegExp(`#${channelRoute(communityId, a.channelId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`));
