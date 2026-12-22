@@ -194,6 +194,7 @@ describe('LinkPreviewsService', () => {
         serverEvent,
       );
 
+      expect(mockDatabase.message.update).not.toHaveBeenCalled();
       expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
