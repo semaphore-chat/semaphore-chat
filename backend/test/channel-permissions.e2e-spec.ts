@@ -960,6 +960,147 @@ describe('Channel permissions (e2e)', () => {
         .expect(200);
     });
 
+    it('anti-escalation is per action: the rest of an entry stays editable', async () => {
+      const channelId = await createChannel('cp-per-action', false);
+      const url = `/api/channels/${channelId}/overwrites`;
+      // A role nobody holds, ranked below everyone involved: only the
+      // per-action rule is in play
+      const target = await db.role.create({
+        data: { name: 'Per Action Target', communityId, position: 95 },
+      });
+      const entry = (allow: string[], deny: string[]) => ({
+        preset: 'CUSTOM',
+        overwrites: [{ targetType: 'ROLE', roleId: target.id, allow, deny }],
+      });
+      await as('owner')
+        .put(url, entry([], ['MUTE_PARTICIPANT']))
+        .expect(200);
+      const limited = await db.role.create({
+        data: {
+          name: 'Per Action Manager',
+          communityId,
+          position: 40,
+          actions: [
+            RbacActions.READ_CHANNEL,
+            RbacActions.MANAGE_CHANNEL_PERMISSIONS,
+          ],
+        },
+      });
+      // Through the API, so the permission cache is invalidated
+      await as('owner')
+        .post(`/api/roles/community/${communityId}/assign`, {
+          userId: id.member,
+          roleId: limited.id,
+        })
+        .expect(204);
+      try {
+        // CREATE_MESSAGE is theirs (the Member role); MUTE_PARTICIPANT is not
+        await as('member')
+          .put(url, entry([], ['MUTE_PARTICIPANT', 'CREATE_REACTION']))
+          .expect(200);
+        for (const body of [
+          entry([], ['CREATE_REACTION']),
+          entry(['MUTE_PARTICIPANT'], ['CREATE_REACTION']),
+          { preset: 'NORMAL', overwrites: [] },
+        ]) {
+          const res = await as('member').put(url, body).expect(403);
+          expect((res.body as { message: string }).message).toBe(
+            "You can't change permissions you don't have: MUTE_PARTICIPANT",
+          );
+        }
+        const rows = await db.channelPermissionOverwrite.findMany({
+          where: { channelId },
+        });
+        expect(rows.map((r) => [...r.deny].sort())).toEqual([
+          ['CREATE_REACTION', 'MUTE_PARTICIPANT'].sort(),
+        ]);
+      } finally {
+        await http()
+          .delete(
+            `/api/roles/community/${communityId}/users/${id.member}/roles/${limited.id}`,
+          )
+          .set('Authorization', `Bearer ${token.owner}`)
+          .expect(204);
+        await db.role.delete({ where: { id: target.id } });
+        await http()
+          .delete(`/api/roles/community/${communityId}/${limited.id}`)
+          .set('Authorization', `Bearer ${token.owner}`)
+          .expect(204);
+      }
+    });
+
+    it("refuses a role of another community, and another community's channel", async () => {
+      const other = await as('owner')
+        .post('/api/community', { name: 'Other', description: 'e2e' })
+        .expect(201);
+      const otherId = (other.body as { id: string }).id;
+      const otherRole = await db.role.findFirstOrThrow({
+        where: { communityId: otherId },
+      });
+      await as('manager')
+        .put(`/api/channels/${generalId}/overwrites`, {
+          preset: 'CUSTOM',
+          overwrites: [
+            {
+              targetType: 'ROLE',
+              roleId: otherRole.id,
+              allow: ['CREATE_MESSAGE'],
+              deny: [],
+            },
+          ],
+        })
+        .expect(400);
+      const theirs = await as('owner')
+        .post('/api/channels', {
+          name: 'cp-theirs',
+          communityId: otherId,
+          type: 'TEXT',
+          isPrivate: false,
+        })
+        .expect(201);
+      const url = `/api/channels/${(theirs.body as { id: string }).id}/overwrites`;
+      await as('manager').get(url).expect(403);
+      await as('manager')
+        .put(url, { preset: 'NORMAL', overwrites: [] })
+        .expect(403);
+    });
+
+    it('takes `includesView` from a client without accepting View yet', async () => {
+      const channelId = await createChannel('cp-includes-view', false);
+      const url = `/api/channels/${channelId}/overwrites`;
+      const read = (await as('manager').get(url).expect(200)).body as {
+        overridableActions: string[];
+      };
+      expect(read.overridableActions).toContain('CREATE_MESSAGE');
+      expect(read.overridableActions).not.toContain('READ_CHANNEL');
+      const listed = (
+        await as('manager')
+          .get(`/api/channels/community/${communityId}/permissions`)
+          .expect(200)
+      ).body as object[];
+      expect(listed[0]).not.toHaveProperty('overridableActions');
+
+      const body = (action: string, extra: object) => ({
+        preset: 'CUSTOM',
+        overwrites: [{ targetType: 'EVERYONE', allow: [], deny: [action] }],
+        ...extra,
+      });
+      // An older client sends no flag; a newer one sends either value
+      for (const extra of [
+        {},
+        { includesView: true },
+        { includesView: false },
+      ]) {
+        await as('manager').put(url, body('ATTACH_FILES', extra)).expect(200);
+      }
+      await as('manager')
+        .put(url, body('ATTACH_FILES', { includesView: 'yes' }))
+        .expect(400);
+      await as('manager')
+        .put(url, body('READ_CHANNEL', { includesView: true }))
+        .expect(400);
+    });
+
     it('GET /roles/my/channel/:id answers a hidden channel exactly like a missing one', async () => {
       const missing = '00000000-0000-4000-8000-000000000000';
       const hidden = await as('member')

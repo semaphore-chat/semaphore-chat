@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayUnique,
   IsArray,
+  IsBoolean,
   IsEnum,
   IsIn,
   IsOptional,
@@ -57,6 +58,16 @@ export class ChannelOverwritesDto {
 
   /** Changes whenever the preset or overwrites do; see `expectedRevision`. */
   revision: string;
+
+  @ApiProperty({
+    enum: RbacActionsValues,
+    enumName: 'RbacAction',
+    isArray: true,
+    required: false,
+    description:
+      "The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says.",
+  })
+  overridableActions?: RbacActions[];
 }
 
 /** One channel in the management listing (shown even if not viewable). */
@@ -121,4 +132,13 @@ export class ReplaceChannelOverwritesDto {
   @IsOptional()
   @IsString()
   expectedRevision?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      'Set by editors whose `overwrites` are the whole set including View (READ_CHANNEL) entries. It has no effect unless `overridableActions` lists READ_CHANNEL.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  includesView?: boolean;
 }

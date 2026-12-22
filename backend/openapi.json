@@ -16501,6 +16501,13 @@
               "$ref": "#/components/schemas/ChannelOverwriteDto"
             }
           },
+          "overridableActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RbacAction"
+            },
+            "description": "The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says."
+          },
           "type": {
             "allOf": [
               {
@@ -16551,6 +16558,13 @@
             "items": {
               "$ref": "#/components/schemas/ChannelOverwriteDto"
             }
+          },
+          "overridableActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RbacAction"
+            },
+            "description": "The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says."
           },
           "channelId": {
             "type": "string"
@@ -16624,6 +16638,10 @@
           "expectedRevision": {
             "type": "string",
             "description": "The `revision` the editor started from. If what is stored has changed since, the save is refused with 409."
+          },
+          "includesView": {
+            "type": "boolean",
+            "description": "Set by editors whose `overwrites` are the whole set including View (READ_CHANNEL) entries. It has no effect unless `overridableActions` lists READ_CHANNEL."
           }
         },
         "required": [
