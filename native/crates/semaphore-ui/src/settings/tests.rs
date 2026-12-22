@@ -962,8 +962,8 @@ fn appearance(
     cx: &mut TestAppContext,
     state: LoadState,
 ) -> Rig<AppearanceSettings, AppearanceEvent> {
-    rig(cx, 900., move |_, cx| {
-        let mut settings = AppearanceSettings::new(cx);
+    rig(cx, 900., move |window, cx| {
+        let mut settings = AppearanceSettings::new(window, cx);
         settings.set_view(
             AppearanceView {
                 state,
@@ -1016,8 +1016,8 @@ fn an_older_server_gets_the_accents_and_no_match_system(cx: &mut TestAppContext)
         accent: AccentColor::Teal,
         ..Appearance::default()
     };
-    let rig = rig(cx, 900., move |_, cx| {
-        let mut settings = AppearanceSettings::new(cx);
+    let rig = rig(cx, 900., move |window, cx| {
+        let mut settings = AppearanceSettings::new(window, cx);
         settings.set_view(
             AppearanceView {
                 state: LoadState::Ready,
@@ -1060,6 +1060,45 @@ fn failed_appearance_offers_a_retry(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "appearance-mode-dark"));
     rig.click(cx, "appearance-retry");
     assert_eq!(rig.events(), [AppearanceEvent::Retry]);
+}
+
+/// The label of the row the zoom select has picked.
+fn zoom_shown(
+    rig: &Rig<AppearanceSettings, AppearanceEvent>,
+    cx: &mut TestAppContext,
+) -> Option<String> {
+    rig.with(cx, |view, _, cx| {
+        let zoom = view.read(cx).zoom.clone();
+        zoom.read(cx)
+            .selected_value()
+            .map(|value| value.to_string())
+    })
+}
+
+#[gpui_kit::test]
+fn the_zoom_shows_the_step_and_sends_a_pick(cx: &mut TestAppContext) {
+    let rig = appearance(cx, LoadState::Ready);
+    assert!(rig.has(cx, "appearance-zoom"));
+    assert_eq!(zoom_shown(&rig, cx).as_deref(), Some("100%"));
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |view, cx| view.set_zoom(150, window, cx));
+    });
+    assert_eq!(zoom_shown(&rig, cx).as_deref(), Some("150%"));
+    rig.with(cx, |view, _, cx| {
+        let zoom = view.read(cx).zoom.clone();
+        zoom.update(cx, |_, cx| {
+            cx.emit(SelectEvent::Confirm(Some("67%".into())))
+        });
+    });
+    assert_eq!(rig.events(), [AppearanceEvent::SetZoom(67)]);
+}
+
+#[gpui_kit::test]
+fn the_zoom_is_there_without_the_accounts_settings(cx: &mut TestAppContext) {
+    for state in [LoadState::Loading, failed()] {
+        let rig = appearance(cx, state);
+        assert!(rig.has(cx, "appearance-zoom"));
+    }
 }
 
 // ---- Privacy in a window. ----

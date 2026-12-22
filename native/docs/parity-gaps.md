@@ -111,9 +111,8 @@ These are proofs, not code. Each is a release checklist item.
    (`ui/src/roles/overrides.rs`).
 7. **Auto-start at login.** n/a: Electron doesn't have it either (nothing writes
    `setLoginItemSettings`), and the docs claim is wrong on both sides.
-8. **Reload, force reload, developer tools and zoom in the app menu.** No webview to reload; the kit
-   draws in px, so a window-level rem scale would need kit changes (plan's W13 paragraph,
-   `app/src/menu.rs`).
+8. **Reload, force reload and developer tools in the app menu.** No webview to reload (plan's W13
+   paragraph, `app/src/menu.rs`). Zoom is built (`app/src/root/zoom.rs`).
 9. **High priority on the screen share's top layer.** The Rust SDK's `TrackPublishOptions` can't set
     it; accepted gap in `docs/av-publish.md`.
 10. **macOS builds.** Product has not shipped them for Electron either (`docs-site/docs/installation/

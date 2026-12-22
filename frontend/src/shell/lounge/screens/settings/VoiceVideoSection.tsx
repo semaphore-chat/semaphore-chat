@@ -87,6 +87,8 @@ export interface VoiceVideoSectionViewProps {
   onSetVoiceIsolation(enabled: boolean): void;
   micQuality: MicQuality;
   onSetMicQuality(quality: MicQuality): void;
+  soundboardVolume: number;
+  onSetSoundboardVolume(volume: number): void;
   previewCamera: boolean;
   onToggleCameraPreview(): void;
   /** The preview's capture, once the camera answers. */
@@ -137,6 +139,8 @@ export function VoiceVideoSectionView({
   onSetVoiceIsolation,
   micQuality,
   onSetMicQuality,
+  soundboardVolume,
+  onSetSoundboardVolume,
   previewCamera,
   onToggleCameraPreview,
   cameraStream,
@@ -309,6 +313,17 @@ export function VoiceVideoSectionView({
         />
       </SettingsGroup>
 
+      <SettingsGroup title="Soundboard">
+        <Slider
+          label="Soundboard volume"
+          value={soundboardVolume}
+          min={0}
+          max={100}
+          onChange={onSetSoundboardVolume}
+          formatValue={(value) => (value === 0 ? 'Off' : `${value}%`)}
+        />
+      </SettingsGroup>
+
       <SettingsGroup title="Video">
         <Switch
           checked={previewCamera}
@@ -417,6 +432,8 @@ export function VoiceVideoSection(): JSX.Element {
       onSetVoiceIsolation={prefs.setVoiceIsolation}
       micQuality={prefs.micQuality}
       onSetMicQuality={prefs.setMicQuality}
+      soundboardVolume={prefs.soundboardVolume}
+      onSetSoundboardVolume={prefs.setSoundboardVolume}
       previewCamera={previewCamera}
       onToggleCameraPreview={() => setPreviewCamera((previewing) => !previewing)}
       cameraStream={preview.stream}

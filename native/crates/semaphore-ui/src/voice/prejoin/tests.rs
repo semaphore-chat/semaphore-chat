@@ -22,7 +22,11 @@ fn panel_rig(
 }
 
 fn join(muted: bool, deafened: bool) -> PreJoinEvent {
-    PreJoinEvent::Join(VoiceJoinOptions { muted, deafened })
+    PreJoinEvent::Join(VoiceJoinOptions {
+        muted,
+        deafened,
+        room_muted: false,
+    })
 }
 
 #[test]
@@ -71,14 +75,16 @@ fn deafened_joins_are_muted() {
         join_options(false, &view),
         VoiceJoinOptions {
             muted: true,
-            deafened: true
+            deafened: true,
+            room_muted: false,
         }
     );
     assert_eq!(
         join_options(true, &view),
         VoiceJoinOptions {
             muted: true,
-            deafened: true
+            deafened: true,
+            room_muted: false,
         }
     );
     // A view's own mute doesn't decide which button was pressed.

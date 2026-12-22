@@ -12,6 +12,10 @@ vi.mock('../../utils/platform', () => ({
 import { useInstallPrompt } from '../../hooks/useInstallPrompt';
 import { _resetInstallPromptForTests } from '../../utils/installPrompt';
 
+/** What Chrome on Android sends for every phone. */
+const REDUCED_ANDROID =
+  'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+
 function fireBeforeInstallPrompt() {
   const event = new Event('beforeinstallprompt', { cancelable: true }) as Event & {
     prompt: ReturnType<typeof vi.fn>;
@@ -32,8 +36,10 @@ describe('useInstallPrompt (consolidated)', () => {
     // Non-iOS user agent by default.
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
-      value: 'Mozilla/5.0 (Linux; Android 13)',
+      value: REDUCED_ANDROID,
     });
+    // 32-bit ARM: an Android device the APK does not run on, so the install offer is made.
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux armv7l');
   });
 
   it('reports not installable before any prompt is captured', () => {
@@ -97,6 +103,20 @@ describe('useInstallPrompt (consolidated)', () => {
     // No beforeinstallprompt on iOS, but the manual-instructions prompt shows.
     expect(result.current.isInstallable).toBe(true);
     expect(result.current.canInstall).toBe(false);
+  });
+
+  it('is replaced by the Android app where the APK runs; the settings card still installs', () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux armv81');
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: REDUCED_ANDROID,
+    });
+    const { result } = renderHook(() => useInstallPrompt());
+    act(() => {
+      fireBeforeInstallPrompt();
+    });
+    expect(result.current.isInstallable).toBe(false);
+    expect(result.current.canInstall).toBe(true);
   });
 
   it('is not installable in Electron', () => {

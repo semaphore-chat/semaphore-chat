@@ -45,6 +45,8 @@ pub enum VoiceJoinMode {
 pub struct VoiceJoinOptions {
     pub muted: bool,
     pub deafened: bool,
+    #[uniffi(default = false)]
+    pub room_muted: bool,
 }
 
 #[uniffi::remote(Record)]

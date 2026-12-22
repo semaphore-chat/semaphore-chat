@@ -78,7 +78,7 @@ class ShareCopierTest {
         val result = copier().copy(listOf(bytes(10, "a"), bytes(20, "b", said = null)))
         assertEquals(listOf("a", "b"), result.files.map { it.name })
         assertEquals(listOf(10L, 20L), result.files.map { it.file.length() })
-        assertEquals(20, result.files[1].picked(1_000).read().size)
+        assertEquals(20, result.files[1].picked().read().size)
         assertTrue(result.failures.isEmpty())
         assertTrue(result.files.all { it.file.parentFile == dir })
     }
@@ -194,5 +194,32 @@ class ShareCopierTest {
         ShareCopier.sweepOlderThan(dir, CAPTURE_MAX_AGE_MS)
         assertEquals(listOf(fresh.name), dir.listFiles()!!.map { it.name })
         ShareCopier.sweep(File(dir, "missing"))
+    }
+
+    /** A cloud provider may download the whole file before its open returns: a pick waits for it. */
+    @Test
+    fun aPickWaitsMinutesForItsProvider() = kotlinx.coroutines.runBlocking {
+        val into = java.nio.file.Files.createTempDirectory("pick").toFile()
+        val clock = java.util.concurrent.atomic.AtomicLong()
+        val opening = java.util.concurrent.CountDownLatch(1)
+        val downloaded = java.util.concurrent.CountDownLatch(1)
+        val source = ShareSource("cloud.bin", null, "application/octet-stream") {
+            opening.countDown()
+            downloaded.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            java.io.ByteArrayInputStream(ByteArray(10))
+        }
+        val result = kotlinx.coroutines.coroutineScope {
+            val copy = async(kotlinx.coroutines.Dispatchers.IO) {
+                pickCopier(1_000, into, now = clock::get, pollMs = 5).copy(listOf(source))
+            }
+            opening.await()
+            clock.addAndGet(5L * 60 * 1000)
+            kotlinx.coroutines.delay(100)
+            downloaded.countDown()
+            copy.await()
+        }
+        into.deleteRecursively()
+        assertEquals(emptyList<Pair<String, ShareFailure>>(), result.failures)
+        assertEquals(1, result.files.size)
     }
 }

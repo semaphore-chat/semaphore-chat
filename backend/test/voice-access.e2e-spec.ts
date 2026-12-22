@@ -10,6 +10,7 @@ import {
   E2eApp,
   RegisteredUser,
 } from './helpers/e2e-app';
+import { DatabaseService } from '@/database/database.service';
 import { LivekitService } from '@/livekit/livekit.service';
 import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import {
@@ -207,5 +208,83 @@ describe('Voice access when view is lost, and timeout expiry (e2e)', () => {
       });
 
     expect(await queue.getJob(job!.id!)).toBeUndefined();
+  });
+
+  describe('roles and View', () => {
+    /** A voice channel the member is in, and a role of theirs. */
+    async function inCall(name: string) {
+      const channelId = await createVoiceChannel(name);
+      const role = await app.get(DatabaseService).role.create({
+        data: { name, communityId, position: 500, actions: [] },
+      });
+      await presence.joinVoiceChannelDirect(channelId, ownerUser.id);
+      await presence.joinVoiceChannelDirect(channelId, memberUser.id);
+      return { channelId, roleId: role.id };
+    }
+    const assign = (roleId: string) =>
+      http()
+        .post(`/api/roles/community/${communityId}/assign`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ userId: memberUser.id, roleId })
+        .expect(204);
+    const save = (channelId: string, roleId: string, side: 'allow' | 'deny') =>
+      http()
+        .put(`/api/channels/${channelId}/overwrites`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({
+          preset: 'CUSTOM',
+          includesView: true,
+          overwrites: [
+            {
+              targetType: 'ROLE',
+              roleId,
+              allow: [],
+              deny: [],
+              [side]: ['READ_CHANNEL'],
+            },
+          ],
+        })
+        .expect(200);
+    const gone = async (channelId: string) => {
+      await until(async () => (await presentIds(channelId)).length === 1);
+      expect(await presentIds(channelId)).toEqual([ownerUser.id]);
+      expect(removeParticipant).toHaveBeenCalledWith(channelId, memberUser.id);
+      expect(removeParticipant).not.toHaveBeenCalledWith(
+        channelId,
+        ownerUser.id,
+      );
+    };
+
+    it('a View deny on their role ends the call for that person', async () => {
+      const { channelId, roleId } = await inCall('e2e-va-deny');
+      await assign(roleId);
+      expect((await presentIds(channelId)).length).toBe(2);
+
+      await save(channelId, roleId, 'deny');
+
+      await gone(channelId);
+    });
+
+    it('taking the role that let them in ends the call for that person', async () => {
+      const { channelId, roleId } = await inCall('e2e-va-role');
+      await assign(roleId);
+      await save(channelId, roleId, 'allow');
+      await presence.leaveVoiceChannel(channelId, memberUser.id);
+      await http()
+        .patch(`/api/channels/${channelId}`)
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .send({ isPrivate: true })
+        .expect(200);
+      await presence.joinVoiceChannelDirect(channelId, memberUser.id);
+
+      await http()
+        .delete(
+          `/api/roles/community/${communityId}/users/${memberUser.id}/roles/${roleId}`,
+        )
+        .set('Authorization', `Bearer ${ownerToken}`)
+        .expect(204);
+
+      await gone(channelId);
+    });
   });
 });

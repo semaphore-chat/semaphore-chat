@@ -29,6 +29,8 @@ export function matches(query: string, width: number, height = 800): boolean {
   if (query === '(pointer: coarse)') return false;
   // The OS colour scheme ("match system" in Settings > Appearance): the fake's device prefers dark.
   if (query === '(prefers-color-scheme: dark)') return true;
+  // Installed web app (`utils/installPrompt`): the fake is a browser tab.
+  if (query === '(display-mode: standalone)') return false;
   // The fake's device does not ask for reduced motion.
   if (query === '(prefers-reduced-motion: reduce)') return false;
   const px = '(\\d+(?:\\.\\d+)?)px';

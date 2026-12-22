@@ -199,3 +199,26 @@ describe('the voice stage menu wiring', () => {
     expect(screen.queryByRole('button', { name: 'Stream volume for dropbear' })).toBeNull();
   });
 });
+
+describe('"Mute soundboard" on the stage menu (#1309)', () => {
+  const open = async (dm = false) => {
+    const stage = stageOf();
+    const view = renderWithKit(<RoomCall name="Squad Up" stage={stage} controls={<div />} communityId={dm ? null : 'c-1'} />);
+    fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 30, clientY: 40 });
+    await screen.findByRole('dialog', { name: 'Options for pri' });
+    return view;
+  };
+
+  it('mutes that person on this device', async () => {
+    const { user } = await open();
+    await user.click(screen.getByRole('checkbox', { name: 'Mute soundboard' }));
+    expect(localStorage.getItem('soundboard-muted:u-pri')).toBe('1');
+    expect(screen.getByRole('checkbox', { name: 'Mute soundboard' })).toBeChecked();
+    localStorage.clear();
+  });
+
+  it('is not offered in a DM', async () => {
+    await open(true);
+    expect(screen.queryByRole('checkbox', { name: 'Mute soundboard' })).toBeNull();
+  });
+});

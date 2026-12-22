@@ -80,7 +80,7 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
   const keyboard = useKeyboardInset() > 0;
   const oneLine = keyboard && range === 'phone';
   const visible = visibleBanners(model, range, keyboard);
-  const { incomingCall, connection, signIn, update, webUpdate, install } = model;
+  const { incomingCall, connection, signIn, update, webUpdate, install, nativeApp } = model;
 
   // A notice that went is new again when it comes back.
   const presentSignature = presentBanners(model)
@@ -167,6 +167,28 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
                   {install.ios
                     ? 'In Safari, tap Share, then Add to Home Screen.'
                     : 'Add it to your home screen to open it like an app.'}
+                </Alert>
+              )
+            );
+          case 'nativeApp':
+            return (
+              nativeApp && (
+                <Alert
+                  key={kind}
+                  oneLine={oneLine}
+                  severity="info"
+                  title={nativeApp.title}
+                  action={{ label: 'Download', onClick: nativeApp.onDownload }}
+                  secondaryAction={
+                    nativeApp.otherPackages && {
+                      label: nativeApp.otherPackages.label,
+                      onClick: nativeApp.otherPackages.onOpen,
+                    }
+                  }
+                  onClose={nativeApp.onDismiss}
+                  announce={false}
+                >
+                  {nativeApp.text}
                 </Alert>
               )
             );

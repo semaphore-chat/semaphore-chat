@@ -18,6 +18,12 @@ afterEach(() => {
 const lastArg = (mock: ReturnType<typeof vi.fn>) => mock.mock.calls[mock.mock.calls.length - 1]?.[0];
 
 describe('MediaTile (K3)', () => {
+  it('shows the sound being played, and says it in the name', () => {
+    renderWithKit(<MediaTile kind="avatar" label="pri" sound={{ emoji: null, name: 'Airhorn' }} />);
+    expect(screen.getByRole('group', { name: 'pri, playing Airhorn' })).toBeInTheDocument();
+    expect(screen.getByTestId('media-tile-sound')).toHaveTextContent('🔊 Airhorn');
+  });
+
   it('shows the label, as a group named by it', () => {
     renderWithKit(<MediaTile kind="camera" label="pri" />);
     expect(screen.getByRole('group', { name: 'pri' })).toBeInTheDocument();

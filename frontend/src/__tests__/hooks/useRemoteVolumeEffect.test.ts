@@ -80,6 +80,17 @@ describe('useRemoteVolumeEffect', () => {
     localStorageGetSpy.mockRestore();
   });
 
+  it("sets a soundboard track's volume when it is subscribed, and drops it when it goes", () => {
+    localStorageGetSpy.mockReturnValue('0.5');
+    renderHook(() => useRemoteVolumeEffect());
+    const track = { setVolume: vi.fn() };
+    const publication = { source: 'unknown', trackName: 'soundboard', track };
+    emit('trackSubscribed', track, publication, { identity: 'user-2' });
+    expect(audioBoostManager.applyVolume).toHaveBeenCalledWith(track, 'user-2:unknown', expect.any(Number));
+    emit('trackUnsubscribed', track, publication, { identity: 'user-2' });
+    expect(audioBoostManager.removeEntry).toHaveBeenCalledWith('user-2:unknown');
+  });
+
   it('applies stored volume through the boost manager when a mic track is subscribed', () => {
     localStorageGetSpy.mockReturnValue('0.5');
 

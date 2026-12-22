@@ -43,7 +43,7 @@ import { MobileProfilePanel } from '../Panels/MobileProfilePanel';
 import { NotificationsScreen } from './NotificationsScreen';
 import { MobileSearchScreen } from './MobileSearchScreen';
 import MobileAppBar from '../MobileAppBar';
-import SettingsPage from '../../../pages/SettingsPage';
+import { SettingsScreen } from './SettingsScreen';
 
 interface MobileScreenContainerProps {
   bottomOffset?: number;
@@ -232,7 +232,7 @@ export const MobileScreenContainer: React.FC<MobileScreenContainerProps> = ({
           <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
             <MobileAppBar title="Settings" showBack />
             <Box sx={{ flex: 1, overflowY: 'auto' }}>
-              <SettingsPage />
+              <SettingsScreen />
             </Box>
           </Box>
         );

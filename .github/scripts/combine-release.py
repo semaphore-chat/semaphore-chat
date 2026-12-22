@@ -17,6 +17,9 @@ signing run, latest.json.sig). Without --native the release ships Electron only
     native-latest.json.sig): next to latest.yml a bare "latest.json" reads as Electron's. The
     signature covers the bytes, not the name, and release.yml copies the pair to the feed release
     under the names the client fetches (latest.json, latest.json.sig);
+  - with --native, a second copy of five native packages under a name without a version
+    (STABLE_COPIES), so releases/latest/download/<name> always serves the newest one. The web
+    app's "Get the app" offers and the docs link these; no updater reads them;
   - one SHA256SUMS over every other asset, Electron's included (native's own is checked, then
     dropped).
 
@@ -54,6 +57,16 @@ NATIVE_PACKAGES = (
     "Semaphore-Chat-Native-Setup-{v}-x64.exe",
     "semaphore-chat-native-{v}-android-arm64.apk",
 )
+# native package -> the name of its copy without a version. The web app and the docs link these
+# (frontend/src/utils/nativeApps.ts): never rename one. None may match Obtainium's documented APK
+# filter (android-arm64\\.apk$), or it would be offered two APKs.
+STABLE_COPIES = {
+    "Semaphore-Chat-Native-Setup-{v}-x64.exe": "Semaphore-Chat-Windows.exe",
+    "Semaphore-Chat-Native-{v}-x86_64.AppImage": "Semaphore-Chat-Linux.AppImage",
+    "semaphore-chat-native_{v}_amd64.deb": "Semaphore-Chat-Linux.deb",
+    "semaphore-chat-native-{v}-1.x86_64.rpm": "Semaphore-Chat-Linux.rpm",
+    "semaphore-chat-native-{v}-android-arm64.apk": "Semaphore-Chat-Android.apk",
+}
 # native file in its folder -> its name on the release
 NATIVE_RENAMES = {"latest.json": "native-latest.json", "latest.json.sig": "native-latest.json.sig"}
 # What electron-updater may fetch from a release: its manifests, by name.
@@ -153,6 +166,10 @@ def main():
             if target in plan:
                 fail(f"{target} is both an Electron and a native file")
             plan[target] = path
+        for pattern, copy in STABLE_COPIES.items():
+            if copy in plan:
+                fail(f"{copy} is both a build's file and a stable copy")
+            plan[copy] = native[pattern.format(v=version)]
 
     os.makedirs(args.out, exist_ok=True)
     if os.listdir(args.out):

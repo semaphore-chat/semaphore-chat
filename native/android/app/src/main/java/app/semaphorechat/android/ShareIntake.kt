@@ -91,6 +91,24 @@ fun shareableUri(uri: Uri, ownPackage: String, providerOwner: (String) -> String
     return providerOwner(authority) != ownPackage
 }
 
+/**
+ * The sources of the files the system's picker returned. Another app can answer the picker, so an
+ * address a share would refuse ([shareableUri]: this app's own files, a `file:` path) is never
+ * queried or opened; it reads as unreadable.
+ */
+fun pickSources(
+    uris: List<Uri>,
+    ownPackage: String,
+    providerOwner: (String) -> String?,
+    resolve: (Uri, String?) -> ShareSource,
+): List<() -> ShareSource> = uris.map { uri ->
+    if (shareableUri(uri, ownPackage, providerOwner)) {
+        { resolve(uri, null) }
+    } else {
+        { ShareSource("file", null, "application/octet-stream") { null } }
+    }
+}
+
 /** The draft's text: [text], or [subject] when there is no text; trimmed, capped, null when empty. */
 fun sharedText(text: String?, subject: String?): String? {
     val body = text?.trim()?.takeIf { it.isNotEmpty() } ?: subject?.trim()?.takeIf { it.isNotEmpty() } ?: return null
@@ -126,18 +144,19 @@ const val SHARED_NAME_MAX_BYTES = 255
 
 /**
  * A shared file's name, fit to show and to send: no path (anything up to the last `/` or `\`), no
- * control or bidi characters, no leading or trailing dots or spaces, at most
+ * control or bidi characters, no trailing dots or spaces (leading dots stay: `.gitignore`), no
+ * lone surrogate (core can't take one), at most
  * [SHARED_NAME_MAX_BYTES] UTF-8 bytes with its extension kept. Empty after that: `shared-file`
  * with the extension [extensionOf] gives for [mimeType]. Never used as a path on disk.
  */
 fun safeFileName(raw: String?, mimeType: String, extensionOf: (String) -> String?): String {
     val base = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
-    val cleaned = base.filterNot { it.isISOControl() || isBidiControl(it) || it == '﻿' }.trim().trim('.', ' ')
+    val cleaned = base.filterNot { it.isISOControl() || isBidiControl(it) || it == '﻿' }.trim().trimEnd('.', ' ')
     if (cleaned.isEmpty()) {
         val extension = extensionOf(mimeType)?.takeIf { ext -> ext.isNotEmpty() && ext.length <= 10 && ext.all { it.isLetterOrDigit() } }
         return if (extension != null) "shared-file.$extension" else "shared-file"
     }
-    return capUtf8(cleaned, SHARED_NAME_MAX_BYTES)
+    return capUtf8(wellFormed(cleaned), SHARED_NAME_MAX_BYTES)
 }
 
 /** [name] cut to [max] UTF-8 bytes, keeping its extension (up to 16 characters) whole. */

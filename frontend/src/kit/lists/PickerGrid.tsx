@@ -42,6 +42,8 @@ export interface PickerGridProps {
   loadMore?: () => void;
   /** Under the last section: a spinner while more load. */
   footer?: ReactNode;
+  /** Nothing can be picked for now: the cells are greyed and marked disabled, and stay reachable by keyboard. */
+  disabled?: boolean;
   /** The cell that is in the tab order (the grid's one Tab stop), for focusing the grid from outside. */
   activeCellRef?: Ref<HTMLButtonElement>;
 }
@@ -109,6 +111,7 @@ const Cell = styled('button', { shouldForwardProp: transientProps })<{ $variant:
       overflow: 'hidden',
       cursor: 'pointer',
       color: palette.text,
+      '&[aria-disabled="true"]': { opacity: tokens.state.disabled, cursor: 'default' },
       background: $variant === 'media' ? palette.fill : 'transparent',
       borderRadius: `${$variant === 'glyph' ? tokens.radius.sm : tokens.radius.md}px`,
       fontSize: `${tokens.icon.xl}px`,
@@ -166,7 +169,7 @@ function columnsOf(element: HTMLElement | null): number {
  * by its label. With `labelled` the cell draws its glyph over the same words on one line, cut with an ellipsis. It
  * holds no data: the search, the sections and what a pick does are the screen's.
  */
-export function PickerGrid({ label, sections, variant = 'glyph', onPick, loadMore, footer, activeCellRef }: PickerGridProps): JSX.Element {
+export function PickerGrid({ label, sections, variant = 'glyph', onPick, loadMore, footer, activeCellRef, disabled = false }: PickerGridProps): JSX.Element {
   const on = useSurface();
   const [active, setActive] = useState<GridPosition>({ section: 0, index: 0 });
   const cells = useRef(new Map<string, HTMLButtonElement>());
@@ -248,7 +251,10 @@ export function PickerGrid({ label, sections, variant = 'glyph', onPick, loadMor
                     onFocus={() => {
                       if (!isActive) setActive({ section: s, index });
                     }}
-                    onClick={() => onPick(item, section.id)}
+                    aria-disabled={disabled || undefined}
+                    onClick={() => {
+                      if (!disabled) onPick(item, section.id);
+                    }}
                   >
                     {item.src !== undefined ? (
                       <img src={item.src} alt="" loading="lazy" referrerPolicy="no-referrer" draggable={false} />

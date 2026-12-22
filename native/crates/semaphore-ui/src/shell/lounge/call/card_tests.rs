@@ -438,6 +438,29 @@ fn the_bottom_left_corner_stays_above_the_call_slot() {
     assert_eq!(BottomClear::over_call_slot(10.).left, CARD_BOTTOM_CLEAR);
 }
 
+/// The positions a drag began at are another zoom's: it ends, and the card stays put.
+#[gpui_kit::test]
+fn a_zoom_ends_the_drag(cx: &mut TestAppContext) {
+    let (rig, _) = card_rig(
+        cx,
+        model(TileKind::Screen, None, false),
+        CardPlace::default(),
+    );
+    let dragging = |rig: &Rig<CardHost, CallCardEvent>, cx: &mut TestAppContext| {
+        rig.with(cx, |host, _, cx| host.read(cx).card.read(cx).drag.is_some())
+    };
+    rig.with(cx, |host, _, cx| {
+        host.read(cx).card.clone().update(cx, |card, cx| {
+            card.start_drag(DragKind::Move, point(px(900.), px(600.)), cx);
+            card.drag_to(point(px(500.), px(300.)), cx);
+        })
+    });
+    assert!(dragging(&rig, cx));
+    rig.with(cx, |_, window, cx| window.set_ui_zoom(1.5, cx));
+    assert!(!dragging(&rig, cx));
+    assert_eq!(rig.events(), []);
+}
+
 /// A card that stops being drawn mid-drag (or whose stream changes) comes back still: no drag
 /// following the pointer, no buttons forced up.
 #[gpui_kit::test]

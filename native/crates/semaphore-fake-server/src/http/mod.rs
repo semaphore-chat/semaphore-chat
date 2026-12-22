@@ -646,6 +646,24 @@ async fn control(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
         }
+        // Uploads are hashed as they arrive and not kept, and read back: a large file's test.
+        "count_uploads" => inner.count_uploads.store(
+            request
+                .get("count")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            std::sync::atomic::Ordering::Relaxed,
+        ),
+        "upload_digests" => {
+            let digests: Vec<Value> = lock(&inner.upload_digests)
+                .iter()
+                .map(|digest| {
+                    let hex: String = digest.sha256.iter().map(|b| format!("{b:02x}")).collect();
+                    json!({ "filename": digest.filename, "size": digest.size, "sha256": hex })
+                })
+                .collect();
+            return json_response(StatusCode::OK, json!({ "uploads": digests }));
+        }
         "public_settings" => {
             let Some(fields) = request.as_object() else {
                 return invalid("an object of public settings is required");

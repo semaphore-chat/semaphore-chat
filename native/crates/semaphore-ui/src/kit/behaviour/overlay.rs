@@ -649,6 +649,24 @@ fn run_screen_escape(host: &Entity<BehaviourHost>, window: &mut Window, cx: &mut
     steps.into_iter().any(|(_, _, handler)| handler(window, cx))
 }
 
+/// Asks every menu and popover to close, innermost first: a zoom moved the point or the element
+/// each is anchored to. Dialogs and sheets stay.
+pub(crate) fn close_anchored(host: &Entity<BehaviourHost>, window: &mut Window, cx: &mut App) {
+    let open: Vec<String> = host
+        .read(cx)
+        .overlay
+        .layers()
+        .iter()
+        .rev()
+        .filter(|layer| matches!(layer.kind, LayerKind::Menu | LayerKind::Popover))
+        .map(|layer| layer.id.clone())
+        .collect();
+    for id in open {
+        let reason = CloseReason::PressOutside;
+        apply(host, Effect::RequestClose { id, reason }, window, cx);
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // What the window reports
 

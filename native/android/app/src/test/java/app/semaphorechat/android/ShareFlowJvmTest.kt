@@ -126,7 +126,8 @@ class ShareFlowJvmTest {
             val composer = model.composer(community, general)
             composer.onDraftChange(TextFieldValue("Before "))
             val shared = copy(copies, "notes.txt", "hello".toByteArray())
-            model.openShared(target, "Shared words", listOf(shared.picked(1_000)), 10L * 1024 * 1024, problem = "Couldn't read \"other\"")
+            val outgoing = File(copies, "outgoing")
+            model.openShared(target, "Shared words", listOf(shared.picked(outgoing)), 10L * 1024 * 1024, problem = "Couldn't read \"other\"")
             assertEquals(Route.Channel(community, general), model.navigator.top)
             assertEquals("Before\nShared words", composer.draft.text)
             assertEquals(listOf("notes.txt"), composer.state.value.files.map { it.name })
@@ -137,15 +138,18 @@ class ShareFlowJvmTest {
             val chat = model.chat(general, community)
             chat.open()
             until("the channel's messages") { chat.state.value.face == ChatFace.Ready }
+            assertEquals(listOf("notes.txt"), listOf(File(outgoing, "notes.txt")).filter { it.exists() }.map { it.name })
+            assertFalse("moved, not copied", shared.file.exists())
             composer.send()
-            until("the copy deleted once sent") { !shared.file.exists() }
+            // Core uploads from the copy and deletes it once the server has it attached.
+            until("the copy deleted once sent") { !File(outgoing, "notes.txt").exists() }
             assertTrue(composer.state.value.files.isEmpty())
 
             // A copy taken off the tray is deleted too.
             val removed = copy(copies, "gone.txt", "x".toByteArray())
-            model.openShared(target, null, listOf(removed.picked(1_000)), null)
+            model.openShared(target, null, listOf(removed.picked(outgoing)), null)
             composer.removeFile(0)
-            assertFalse(removed.file.exists())
+            assertTrue(outgoing.listFiles().orEmpty().isEmpty())
 
             // A DM: its conversation over the inbox, the text in its composer.
             store.watchInbox()

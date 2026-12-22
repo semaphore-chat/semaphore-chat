@@ -16,6 +16,8 @@ export { Checkbox } from './controls/Checkbox';
 export type { CheckboxProps } from './controls/Checkbox';
 export { RadioGroup } from './controls/RadioGroup';
 export type { RadioGroupProps, RadioOption } from './controls/RadioGroup';
+export { TriState } from './controls/TriState';
+export type { TriStateChoice, TriStateProps, TriStateValue } from './controls/TriState';
 export { Slider } from './controls/Slider';
 export type { SliderProps } from './controls/Slider';
 export { TextField } from './fields/TextField';

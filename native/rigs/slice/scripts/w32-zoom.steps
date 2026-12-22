@@ -1,0 +1,161 @@
+# W32: the app's zoom in the real app, against the showcase scenario, as alexk in Couch Co-op's
+# #general.
+# 1. Ctrl+= with the composer focused steps 100 → 110 → 125 → 150 and types nothing.
+# 2. A context menu and a dialog at 150 %.
+# 3. 200 %, down to 50 %, and Ctrl+0 back to 100 %.
+# 4. A restart keeps the zoom, and the Appearance tab shows it.
+# 5. A pass through every step.
+# 6. A 480x360 window at 200 % (240x180 UI px) draws. Last: `app` opens another window and leaves
+#    the first one running.
+#
+# After step 5 the heap is checked: a cache drops the copies shrunk for another zoom.
+
+app 1280 1000
+window activate
+wait idle
+click auth-connect
+wait core label "Username" within 10
+click auth-username
+type "alexk"
+click auth-password
+type "hunter2"
+click auth-login
+wait core session signed-in
+wait core connection connected
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait core rows >= 14
+wait idle
+
+# 1. Zoom in while typing.
+click composer/field
+type "zoom check"
+press ctrl-=
+press ctrl-=
+press ctrl-=
+expect settings /zoom_percent 150
+expect core composer-text "zoom check"
+press enter
+wait core sent "zoom check"
+wait core text "zoom check"
+wait idle
+shot 01-zoom-150
+
+# 2. A menu and a dialog.
+right-click-row message "zoom check"
+wait core element message-menu-quick-reactions
+wait idle
+shot 02-zoom-150-menu
+press escape
+wait core no-element message-menu
+press ctrl-/
+wait core w9 sheet open
+wait idle
+shot 03-zoom-150-dialog
+press escape
+wait core w9 sheet closed
+
+# 3. Both ends, and back.
+press ctrl-=
+press ctrl-=
+press ctrl-=
+expect settings /zoom_percent 200
+wait idle
+shot 04-zoom-200
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+press ctrl--
+expect settings /zoom_percent 50
+wait idle
+shot 05-zoom-50
+press ctrl-0
+expect settings /zoom_percent 100
+wait idle
+shot 06-zoom-100
+
+# 4. A restart keeps it.
+press ctrl-=
+press ctrl-=
+press ctrl-=
+expect settings /zoom_percent 150
+restart
+wait core session signed-in
+wait core channel $ID(cc-general)
+wait core text "zoom check"
+window activate
+expect settings /zoom_percent 150
+wait idle
+shot 07-restart-150
+click user-card-menu
+wait core label "Settings"
+click account-settings
+click settings-tab-appearance
+wait core route settings/appearance
+wait core element appearance-zoom
+wait idle
+shot 08-appearance-150
+
+# 5. Every step once.
+press ctrl-0
+navigate /community/$ID(c-couch)/channel/$ID(cc-general)
+wait core channel $ID(cc-general)
+wait idle
+press ctrl--
+wait idle
+press ctrl--
+wait idle
+press ctrl--
+wait idle
+press ctrl--
+wait idle
+press ctrl--
+wait idle
+expect settings /zoom_percent 50
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+press ctrl-=
+wait idle
+expect settings /zoom_percent 200
+press ctrl-0
+expect settings /zoom_percent 100
+wait idle
+expect rust-heap <= 60 MiB
+
+# 6. A small window at the largest step.
+press ctrl-=
+press ctrl-=
+press ctrl-=
+press ctrl-=
+press ctrl-=
+press ctrl-=
+expect settings /zoom_percent 200
+app 480 360
+window activate
+wait core session signed-in
+expect settings /zoom_percent 200
+wait idle
+shot 09-small-200
