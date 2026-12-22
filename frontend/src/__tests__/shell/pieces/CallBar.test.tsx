@@ -294,6 +294,19 @@ describe('CallBar: each control calls the model action', () => {
     expect(said).toEqual([]);
   });
 
+  it.each([
+    ['on', { mic: MIC.live }, 'Mute', ''],
+    ['muted', { mic: MIC.muted }, 'Mute', 'Unmute'],
+    ['hearing', { deafened: false }, 'Deafen', ''],
+    ['deafened', { deafened: true }, 'Deafen', 'Undeafen'],
+  ] as const)('the tooltip says what a press does: %s', (_state, overrides, name, words) => {
+    bar(overrides as Overrides);
+    const button = screen.getByRole('button', { name });
+    // The tooltip's words describe the button whenever they differ from its name.
+    if (words) expect(button).toHaveAccessibleDescription(words);
+    else expect(button).not.toHaveAccessibleDescription();
+  });
+
   it('Deafen while deafened calls toggleDeafen: undeafen is always on screen', () => {
     const { actions } = bar({ mic: MIC.muted, deafened: true });
     fireEvent.click(screen.getByRole('button', { name: 'Deafen' }));
