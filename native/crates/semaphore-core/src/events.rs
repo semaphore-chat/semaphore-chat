@@ -973,6 +973,9 @@ impl State {
             | ServerEvent::UserUnbanned(_)
             | ServerEvent::WebhookCreated(_)
             | ServerEvent::WebhookDeleted(_) => {}
+            // This client doesn't play these yet (#1309). The server has the player send a track while a
+            // client like this one is in the call.
+            ServerEvent::SoundboardSoundPlayed(_) | ServerEvent::SoundboardSoundStopped(_) => {}
             // W4: a DM call the other person declined, or one that ended.
             ServerEvent::DmVoiceCallDeclined(event) => self.w4_declined(&event),
             ServerEvent::DmVoiceCallEnded(event) => self.w4_ended(&event.dm_group_id),

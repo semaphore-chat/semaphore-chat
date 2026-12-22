@@ -105,6 +105,19 @@ The server sends each notification as a Web Push message whose body is `aes128gc
 
 The ids are `null` where they do not apply, and a reader ignores fields it does not know. An unknown `type` is a channel message, as rule 3 says. The native client reads this with `semaphore_core::notify::from_push_payload` (exported over UniFFI): it drops a payload over 4096 bytes, accepts no missing conversation or notification id, and never logs the title or body.
 
+### Friend request pushes
+
+An incoming friend request is not a `Notification`, so its pushes have their own `data.type` and never carry `data.notificationId`. Both have the tag `friend-request:<friendshipId>`, a TTL of 24 hours and `data.v` 1.
+
+| `data.type` | Sent | Other `data` fields |
+|---|---|---|
+| `FRIEND_REQUEST` | To all the receiver's subscriptions, when they are not active and not in Do Not Disturb. `title` is the sender's name, `body` is `Sent you a friend request`. | `friendshipId`, `senderId`, `senderName`, `sentAt` (epoch ms) and, if the sender has an avatar, `senderAvatarFileId` |
+| `FRIEND_REQUEST_WITHDRAWN` | To Android subscriptions only (user agent `Semaphore-Android/…`), when a request pushed in the last 30 days is accepted, declined, cancelled, cleared by a block, or removed with either account. Remove the alert with this tag; `title` and `body` are empty. It may arrive more than once, and before its `FRIEND_REQUEST`: see below. | `friendshipId` |
+
+A withdrawal can overtake the alert it ends, so a client remembers the friendship ids it has seen end (a `FRIEND_REQUEST_WITHDRAWN` push, or the `friendRequestAccepted`, `friendRequestDeclined` or `friendRequestCancelled` event) and drops an alert, push or `friendRequestNotify`, for one of them. An id is never reused.
+
+The socket event `friendRequestNotify` is sent to the receiver's sessions for the same requests, whether or not a push is. The server sends neither if the receiver turned `friendRequestNotifications` off, for a second request between the same two people within 24 hours, or for a sender's eleventh and later requests within an hour.
+
 ## Generating a client
 
 ### Rust (progenitor)

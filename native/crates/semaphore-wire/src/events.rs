@@ -131,6 +131,10 @@ pub enum ServerEvent {
     SoundboardSoundCreated(types::CommunitySoundPayloadDto),
     /// `soundboardSoundDeleted`
     SoundboardSoundDeleted(types::CommunitySoundPayloadDto),
+    /// `soundboardSoundPlayed`
+    SoundboardSoundPlayed(types::SoundboardSoundPlayedPayloadDto),
+    /// `soundboardSoundStopped`
+    SoundboardSoundStopped(types::SoundboardSoundStoppedPayloadDto),
     /// `threadReplyCountUpdated`
     ThreadReplyCountUpdated(types::ThreadReplyCountUpdatedPayloadDto),
     /// `timeoutRemoved`
@@ -275,6 +279,12 @@ impl ServerEvent {
             }
             "soundboardSoundDeleted" => {
                 decode_payload(name, payload, ServerEvent::SoundboardSoundDeleted)
+            }
+            "soundboardSoundPlayed" => {
+                decode_payload(name, payload, ServerEvent::SoundboardSoundPlayed)
+            }
+            "soundboardSoundStopped" => {
+                decode_payload(name, payload, ServerEvent::SoundboardSoundStopped)
             }
             "threadReplyCountUpdated" => {
                 decode_payload(name, payload, ServerEvent::ThreadReplyCountUpdated)

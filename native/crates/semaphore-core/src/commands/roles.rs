@@ -485,7 +485,6 @@ impl Core {
             Ok(wire::UpdateRoleDto {
                 base_actions: Default::default(),
                 actions,
-                base_actions: Vec::new(),
                 name,
                 position: None,
             })
@@ -955,6 +954,8 @@ impl Core {
         }
         let body = wire::ReplaceChannelOverwritesDto {
             expected_revision: None,
+            // This editor doesn't show View (#1306): the server keeps what is stored.
+            includes_view: None,
             overwrites: rows,
             preset: wire_preset(draft.preset),
         };
