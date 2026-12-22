@@ -1148,6 +1148,17 @@ pub(crate) mod tests {
         core: Arc<Core>,
         open_attachment: super::super::OpenAttachment,
     ) -> PaneRig {
+        pane_rig_sized(cx, size(px(width), px(800.)), true, core, open_attachment)
+    }
+
+    /// [`pane_rig_on`] at any size, in a window that has focus or not.
+    pub(crate) fn pane_rig_sized(
+        cx: &mut TestAppContext,
+        window_size: Size<Pixels>,
+        focused: bool,
+        core: Arc<Core>,
+        open_attachment: super::super::OpenAttachment,
+    ) -> PaneRig {
         cx.update(|cx| {
             gpui_kit::init(cx);
             semaphore_ui::theme::init(cx);
@@ -1175,8 +1186,9 @@ pub(crate) mod tests {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
-                        size: size(px(width), px(800.)),
+                        size: window_size,
                     })),
+                    focus: focused,
                     ..Default::default()
                 },
                 cx,

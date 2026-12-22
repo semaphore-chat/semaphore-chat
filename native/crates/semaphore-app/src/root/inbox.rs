@@ -1597,6 +1597,14 @@ pub(super) mod tests {
     }
 
     pub(in crate::root) fn app_rig(cx: &mut TestAppContext, with_shell: bool) -> AppRig {
+        app_rig_sized(cx, size(px(900.), px(800.)), with_shell)
+    }
+
+    pub(in crate::root) fn app_rig_sized(
+        cx: &mut TestAppContext,
+        window_size: gpui_kit::Size<gpui_kit::Pixels>,
+        with_shell: bool,
+    ) -> AppRig {
         cx.update(|cx| {
             gpui_kit::init(cx);
             semaphore_ui::theme::init(cx);
@@ -1607,7 +1615,7 @@ pub(super) mod tests {
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds {
                 origin: Point::default(),
-                size: size(px(900.), px(800.)),
+                size: window_size,
             })),
             ..Default::default()
         };

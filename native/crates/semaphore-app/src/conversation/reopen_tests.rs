@@ -2,14 +2,15 @@
 //! marks as read and where the list lands are what a user would get. The fakes are core's own.
 
 #[path = "../../../semaphore-core/tests/common/mod.rs"]
-mod common;
+pub(crate) mod common;
 
-use super::side::tests::{PaneRig, pane_rig_on};
+use super::side::tests::{PaneRig, pane_rig_sized};
 use super::*;
 use common::{CHANNEL, Rig, connected, dropped, history, message, new_message, refusal};
 use gpui_kit::TestAppContext;
 use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::cache::keys;
+use semaphore_core::realtime::RealtimeEvent;
 use semaphore_wire::events::MARK_AS_READ;
 use serde_json::{Value, json};
 use std::prelude::rust_2024::test;
@@ -29,9 +30,9 @@ struct Reader {
     pane: PaneRig,
 }
 
-/// Signed in, with `len` messages (`m-0` the oldest) in the channel, `unread` of them after
+/// A server with `len` messages (`m-0` the oldest) in the channel, `unread` of them after
 /// `last_read`, and another channel with messages of its own, all read.
-fn reader(cx: &mut TestAppContext, len: usize, last_read: usize, unread: usize) -> Reader {
+pub(crate) fn fake_server(len: usize, last_read: usize, unread: usize) -> Rig {
     let rig = Rig::new();
     for id in [CHANNEL, OTHER] {
         rig.backend.channels.lock().unwrap().push(json!({
@@ -59,18 +60,54 @@ fn reader(cx: &mut TestAppContext, len: usize, last_read: usize, unread: usize) 
         .lock()
         .unwrap()
         .insert(OTHER.into(), others);
-    let core = Arc::new(rig.core.clone());
-    let pane = pane_rig_on(cx, 900., core, Rc::new(|_, _, _: OpenHow, _, _| {}));
-    let rig = pane.runtime.block_on(async {
-        let rig = rig.signed_in().await;
-        rig.core.channels("comm".into());
-        rig.core.invalidate(&keys::op(keys::UNREAD));
-        rig.core.run_until_idle().await;
-        rig
-    });
-    rig.core.set_focused(true);
+    rig
+}
+
+/// Signed in, the channels and the unread counts read.
+pub(crate) async fn ready(rig: Rig) -> Rig {
+    let rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.core.invalidate(&keys::op(keys::UNREAD));
+    rig.core.run_until_idle().await;
     rig.events.take();
-    Reader { core: rig, pane }
+    rig
+}
+
+/// The reads sent, as the newest message of each.
+pub(crate) fn marks(rig: &Rig) -> Vec<String> {
+    rig.realtime
+        .emitted
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(name, _)| name == MARK_AS_READ)
+        .filter_map(|(_, payload)| payload["lastReadMessageId"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn reader(cx: &mut TestAppContext, len: usize, last_read: usize, unread: usize) -> Reader {
+    reader_sized(cx, len, last_read, unread, size(px(900.), px(800.)), true)
+}
+
+fn reader_sized(
+    cx: &mut TestAppContext,
+    len: usize,
+    last_read: usize,
+    unread: usize,
+    window: Size<Pixels>,
+    focused: bool,
+) -> Reader {
+    let rig = fake_server(len, last_read, unread);
+    let core = Arc::new(rig.core.clone());
+    let open: OpenAttachment = Rc::new(|_, _, _: OpenHow, _, _| {});
+    let pane = pane_rig_sized(cx, window, focused, core, open);
+    let core = pane.runtime.block_on(ready(rig));
+    // A test window isn't active yet while the pane is made: the root's activation observer is
+    // what says so in the app.
+    if focused {
+        core.core.set_focused(true);
+    }
+    Reader { core, pane }
 }
 
 impl Reader {
@@ -153,18 +190,38 @@ impl Reader {
         self.pump(cx);
     }
 
-    /// The reads sent, as the newest message of each.
     fn marks(&self) -> Vec<String> {
-        self.core
-            .realtime
-            .emitted
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(name, _)| name == MARK_AS_READ)
-            .filter_map(|(_, payload)| payload["lastReadMessageId"].as_str().map(str::to_owned))
-            .collect()
+        marks(&self.core)
     }
+
+    fn status(&self, cx: &mut TestAppContext) -> ListStatus {
+        self.list(cx).read_with(cx, |list, _| list.status())
+    }
+
+    /// A jump or a link, from the pane.
+    fn pane_does(
+        &mut self,
+        cx: &mut TestAppContext,
+        act: impl FnOnce(&mut ConversationPane, &mut Window, &mut Context<ConversationPane>),
+    ) {
+        cx.update_window(self.pane.window, |_, window, cx| {
+            self.pane.pane.update(cx, |pane, cx| act(pane, window, cx));
+        })
+        .expect("window");
+        self.pump(cx);
+    }
+
+    fn jump(&mut self, cx: &mut TestAppContext, to: Conversation, message_id: &str) {
+        self.pane_does(cx, |pane, window, cx| {
+            pane.jump(to, Some("comm".into()), message_id.into(), None, window, cx)
+        });
+    }
+}
+
+fn message_elsewhere(id: &str) -> RealtimeEvent {
+    let mut payload = common::message_json(id, "someone", id);
+    payload["channelId"] = json!(OTHER);
+    common::event("newMessage", json!({ "message": payload }))
 }
 
 #[gpui_kit::test]
@@ -349,6 +406,15 @@ fn a_channel_left_in_history_and_reopened_offline_offers_try_again(cx: &mut Test
         .list(cx)
         .read_with(cx, |list, _| (list.row_count(), list.failure()));
     assert_eq!((rows, failure), (0, Some(OpenFailure::Other)));
+    // A change with nothing in it doesn't take "Try again" away.
+    reader.pane.send_core(
+        cx,
+        CoreEvent::MessagesChanged {
+            conversation: here(),
+            ops: Vec::new(),
+        },
+    );
+    assert_eq!(reader.status(cx), ListStatus::Failed(OpenFailure::Other));
     cx.update_window(reader.pane.window, |_, window, _| {
         assert!(window.try_find("composer").is_none());
     })
@@ -386,4 +452,189 @@ fn a_failed_jump_elsewhere_leaves_this_conversation_being_read(cx: &mut TestAppC
     reader.pump(cx);
     reader.arrives(cx, "new-1");
     assert_eq!(reader.marks().last().unwrap(), "new-1");
+}
+
+#[gpui_kit::test]
+fn a_page_that_fits_a_tall_pane_does_not_follow_newer_rows_while_detached(cx: &mut TestAppContext) {
+    for height in [800., 1000., 1400.] {
+        let mut reader = reader_sized(cx, 200, 99, 100, size(px(900.), px(height)), true);
+        reader.open(cx, here());
+        assert!(!reader.core.core.at_live_edge(here()), "{height}: detached");
+        assert!(reader.on_screen(cx, "m-99"), "{height}: the divider's row");
+        assert!(reader.marks().is_empty(), "{height}: {:?}", reader.marks());
+    }
+}
+
+#[gpui_kit::test]
+fn a_phones_thread_search_and_pins_leave_what_arrives_under_them_unread(cx: &mut TestAppContext) {
+    let covers: [fn(&mut ConversationPane, &mut Window, &mut Context<ConversationPane>); 3] = [
+        |pane, window, cx| pane.open_thread_in("m-9".into(), here(), window, cx),
+        ConversationPane::show_search,
+        ConversationPane::show_pins,
+    ];
+    for cover in covers {
+        let mut reader = reader_sized(cx, 10, 9, 0, size(px(390.), px(800.)), true);
+        reader.open(cx, here());
+        reader.pane_does(cx, cover);
+        reader.arrives(cx, "new-1");
+        assert_eq!(reader.marks(), ["m-9"], "covered");
+        reader.pane_does(cx, |pane, _, cx| pane.close_side(cx));
+        assert_eq!(reader.marks(), ["m-9", "new-1"]);
+    }
+}
+
+#[gpui_kit::test]
+fn a_landing_under_a_phones_cover_still_counts_what_arrives(cx: &mut TestAppContext) {
+    let mut reader = reader_sized(cx, 10, 9, 0, size(px(390.), px(800.)), true);
+    reader.open(cx, here());
+    reader.pane_does(cx, ConversationPane::show_pins);
+    // A reconnect that adds rows lands the channel again.
+    reader.core.core.ingest(dropped());
+    reader
+        .core
+        .backend
+        .messages
+        .lock()
+        .unwrap()
+        .get_mut(CHANNEL)
+        .unwrap()
+        .insert(0, message("new-1", "someone", "while offline"));
+    reader.core.core.ingest(connected());
+    reader.pump(cx);
+    reader.arrives(cx, "new-2");
+    reader.hide(cx, Hidden::Left);
+    reader.open(cx, there());
+    reader.open(cx, here());
+    let divider = reader
+        .list(cx)
+        .read_with(cx, |list, _| list.unread_divider().map(|d| d.count));
+    assert_eq!(divider, Some(1));
+}
+
+#[gpui_kit::test]
+fn a_jump_into_a_hidden_conversation_asks_to_be_shown(cx: &mut TestAppContext) {
+    for to in [Hidden::Covered, Hidden::Left] {
+        let mut reader = reader(cx, 40, 39, 0);
+        reader.open(cx, here());
+        let asked = Rc::new(std::cell::RefCell::new(Vec::new()));
+        let into = asked.clone();
+        let pane = reader.pane.pane.clone();
+        let _subscription = cx.update(|cx| {
+            cx.subscribe(&pane, move |_, event: &PaneEvent, _| {
+                if let PaneEvent::Navigate { channel_id, .. } = event {
+                    into.borrow_mut().push(channel_id.clone());
+                }
+            })
+        });
+        reader.hide(cx, to);
+        reader.jump(cx, here(), "m-5");
+        assert_eq!(*asked.borrow(), [CHANNEL.to_owned()], "{to:?}");
+        // The shell shows it, and the message is there: a left pane's new list too.
+        reader.open(cx, here());
+        assert!(reader.on_screen(cx, "m-5"), "{to:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_jump_that_fails_behind_another_screen_shows_nothing_in_core(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 10, 9, 0);
+    reader.open(cx, here());
+    reader.hide(cx, Hidden::Left);
+    reader.jump(cx, there(), "gone");
+    reader.core.events.take();
+    reader.core.core.ingest(message_elsewhere("new-1"));
+    reader
+        .pane
+        .runtime
+        .block_on(reader.core.core.run_until_idle());
+    let events = reader.core.events.take();
+    assert!(
+        !events.iter().any(|event| matches!(
+            event,
+            CoreEvent::MessagesChanged { conversation, .. } if *conversation == there()
+        )),
+        "{events:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_jump_that_fails_over_a_covered_conversation_covers_it_again(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 10, 9, 0);
+    reader.open(cx, here());
+    reader.hide(cx, Hidden::Covered);
+    reader.jump(cx, here(), "gone");
+    reader.arrives(cx, "new-1");
+    reader.hide(cx, Hidden::Left);
+    reader.open(cx, there());
+    reader.open(cx, here());
+    let divider = reader
+        .list(cx)
+        .read_with(cx, |list, _| list.unread_divider().map(|d| d.count));
+    assert_eq!(divider, Some(1));
+}
+
+#[gpui_kit::test]
+fn a_link_that_fails_leaves_this_conversation_being_read(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 10, 9, 0);
+    reader.pane.pane.update(cx, |pane, _| {
+        pane.server_url = Rc::new(|| Some("http://server".into()));
+    });
+    reader.open(cx, here());
+    let link = format!("http://server/community/comm/channel/{OTHER}?highlight=gone");
+    reader.pane_does(cx, |pane, window, cx| pane.open_link(link, window, cx));
+    reader.arrives(cx, "new-1");
+    assert_eq!(reader.marks().last().unwrap(), "new-1");
+}
+
+#[gpui_kit::test]
+fn a_pane_made_in_an_unfocused_window_reads_nothing(cx: &mut TestAppContext) {
+    let mut reader = reader_sized(cx, 10, 9, 0, size(px(900.), px(800.)), false);
+    reader.open(cx, here());
+    assert!(reader.marks().is_empty(), "{:?}", reader.marks());
+}
+
+#[gpui_kit::test]
+fn a_message_waited_for_elsewhere_is_forgotten_on_the_next_open(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 40, 39, 0);
+    reader
+        .pane
+        .pane
+        .update(cx, |pane, _| pane.flash = Some((here(), "m-5".into())));
+    reader.open(cx, there());
+    reader.open(cx, here());
+    assert!(reader.on_screen(cx, "m-39"), "the newest");
+}
+
+#[gpui_kit::test]
+fn an_open_that_succeeds_leaves_the_list_to_its_rows(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 10, 9, 0);
+    reader.show(cx, here());
+    // As for an open that was superseded: its rows are still to come.
+    reader
+        .pane
+        .pane
+        .update(cx, |pane, cx| pane.open_settled(&here(), Ok(()), cx));
+    assert_eq!(reader.status(cx), ListStatus::Loading);
+    reader.pump(cx);
+    assert_eq!(reader.status(cx), ListStatus::Ready);
+}
+
+#[gpui_kit::test]
+fn an_empty_conversation_shows_its_empty_state(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 0, 0, 0);
+    reader.open(cx, here());
+    assert_eq!(reader.status(cx), ListStatus::Ready);
+}
+
+#[gpui_kit::test]
+fn a_failure_with_rows_on_screen_keeps_them(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 10, 9, 0);
+    reader.open(cx, here());
+    reader.pane.pane.update(cx, |pane, cx| {
+        let error = semaphore_core::CoreError::Failed {
+            message: "offline".into(),
+        };
+        pane.open_settled(&here(), Err(error), cx)
+    });
+    assert_eq!(reader.status(cx), ListStatus::Ready);
 }

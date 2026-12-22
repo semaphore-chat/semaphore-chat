@@ -13,7 +13,7 @@
 mod actions;
 mod media;
 #[cfg(test)]
-mod reopen_tests;
+pub(crate) mod reopen_tests;
 mod seen;
 mod side;
 
@@ -185,6 +185,10 @@ pub struct ConversationPane {
     typing_out: Rc<dyn Fn(Conversation, bool)>,
     /// [`Self::hide`]: the shell isn't drawing the pane.
     hidden: Option<Hidden>,
+    /// A phone's thread, search or pins is over the whole conversation: nothing in it is seen.
+    covered: bool,
+    /// The number of the last `CoreEvent::Landed` for the conversation on screen.
+    landing: u64,
     media: Rc<AppMedia>,
     /// Inline audio and video players for every list, or `None` (the app built without them).
     players: Option<semaphore_ui::player::Players>,
@@ -276,6 +280,8 @@ impl ConversationPane {
             typing_idle: None,
             typing_out,
             hidden: None,
+            covered: false,
+            landing: 0,
             media,
             players,
             open_attachment,
@@ -580,19 +586,13 @@ impl ConversationPane {
         {
             self.core.close_conversation(previous);
         }
-        let how = if self
-            .flash
-            .as_ref()
-            .is_some_and(|(at, _)| *at == conversation)
-        {
-            Open::Jumped
-        } else {
+        let how = self.how(&conversation);
+        if how == Open::Visit {
             // A jump whose message never came isn't waited for in another conversation.
             self.flash = None;
             // A new list: core may have it open already (a link), and this list needs its rows.
             self.core.close_conversation(conversation.clone());
-            Open::Visit
-        };
+        }
         self.rows.clear();
         self.replies.clear();
         self.editing = None;
@@ -655,6 +655,33 @@ impl ConversationPane {
         cx.notify();
     }
 
+    /// Tells core whether what's under a phone's cover is being read, which it isn't. Uncovered,
+    /// the list reports for itself again.
+    fn set_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.covered, covered) == covered {
+            return;
+        }
+        if covered {
+            self.report_unseen();
+        } else if let Some(list) = &self.list {
+            list.update(cx, |list, cx| list.report_again(cx));
+        }
+    }
+
+    fn report_unseen(&self) {
+        if let Some(conversation) = self.conversation.clone() {
+            self.core.set_at_newest(conversation, self.landing, false);
+        }
+    }
+
+    /// A jump whose message is waited for in `conversation` has core open there already.
+    fn how(&self, conversation: &Conversation) -> Open {
+        match &self.flash {
+            Some((at, _)) if at == conversation => Open::Jumped,
+            _ => Open::Visit,
+        }
+    }
+
     /// Opens `conversation` in core and hands the answer to the same settlement path, whether the
     /// conversation just opened, was shown again, or was retried.
     fn reopen(
@@ -689,20 +716,17 @@ impl ConversationPane {
         if self.conversation.as_ref() != Some(conversation) {
             return;
         }
-        let status = match result {
-            Ok(()) => ListStatus::Ready,
-            Err(error) => {
-                log::warn!("opening {conversation:?} failed: {error}");
-                // The failure face is for a conversation with nothing to show.
-                if self.rows.is_empty() {
-                    ListStatus::Failed(open_failure(&error))
-                } else {
-                    ListStatus::Ready
-                }
+        // Success says nothing: the open may have been superseded, its rows still to come.
+        // `Landed` and `MessagesChanged` make the list ready.
+        if let Err(error) = result {
+            log::warn!("opening {conversation:?} failed: {error}");
+            // The failure face is for a conversation with nothing to show.
+            if self.rows.is_empty()
+                && let Some(list) = &self.list
+            {
+                let status = ListStatus::Failed(open_failure(&error));
+                list.update(cx, |list, cx| list.set_status(status, cx));
             }
-        };
-        if let Some(list) = &self.list {
-            list.update(cx, |list, cx| list.set_status(status, cx));
         }
         self.flash_if_loaded(cx);
         cx.notify();
@@ -720,19 +744,23 @@ impl ConversationPane {
         self.reopen(conversation, Open::Visit, window, cx);
     }
 
-    /// A jump elsewhere failed: core has its target on screen now, so the conversation still shown
-    /// is taken back, where it was.
+    /// A jump failed: core has its target on screen now. The conversation still shown is taken
+    /// back, where it was; with the pane hidden, core is told so again.
     pub(crate) fn take_back(
         &mut self,
         jumped_to: &Conversation,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(conversation) = self.conversation.clone()
-            && conversation != *jumped_to
-            && self.hidden.is_none()
-        {
-            self.reopen(conversation, Open::Visit, window, cx);
+        match (self.conversation.clone(), self.hidden) {
+            (Some(conversation), None) if conversation != *jumped_to => {
+                self.reopen(conversation, Open::Visit, window, cx);
+            }
+            (Some(conversation), Some(Hidden::Covered)) if conversation == *jumped_to => {
+                self.core.cover_conversation(conversation);
+            }
+            (Some(conversation), None) if conversation == *jumped_to => {}
+            _ => self.core.close_conversation(jumped_to.clone()),
         }
     }
 
@@ -926,6 +954,10 @@ impl ConversationPane {
                 id,
                 at,
             } if *landed == conversation => {
+                self.landing = *id;
+                if self.covered {
+                    self.report_unseen();
+                }
                 // The divider first: its row is taller with it.
                 self.refresh_unread(cx);
                 let detached = !self.core.at_live_edge(conversation);
@@ -1300,6 +1332,9 @@ impl Render for ConversationPane {
                 composer.update(cx, |composer, cx| composer.focus(window, cx));
             });
         }
+        let full_screen = WidthRange::current(window).is_phone()
+            && (self.thread.is_some() || self.side.is_some());
+        self.set_covered(full_screen, cx);
         let jump = self.list.as_ref().and_then(|list| jump_control(list, cx));
         let mut pane = ChatPane::new("conversation-chat")
             .typing(TypingLine::new(self.typing_names()))
@@ -1736,8 +1771,24 @@ mod tests {
                 .read_with(cx, |pane, cx| pane.list.as_ref().unwrap().read(cx).status())
         };
         assert_eq!(status(cx), ListStatus::Loading);
-        rig.pane
-            .update(cx, |pane, cx| pane.open_settled(&here, Ok(()), cx));
+        // Core's answer: the rows, then where to land.
+        rig.send_core(
+            cx,
+            CoreEvent::MessagesChanged {
+                conversation: here.clone(),
+                ops: vec![ListOp::Reset {
+                    rows: vec![message_row(1, "m-1")],
+                }],
+            },
+        );
+        rig.send_core(
+            cx,
+            CoreEvent::Landed {
+                conversation: here.clone(),
+                id: 1,
+                at: semaphore_core::model::Landing::Newest,
+            },
+        );
         assert_eq!(status(cx), ListStatus::Ready);
         let failure = rig.pane.read_with(cx, |pane, cx| {
             pane.list.as_ref().unwrap().read(cx).failure()

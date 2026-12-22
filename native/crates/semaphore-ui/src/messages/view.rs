@@ -1162,7 +1162,7 @@ impl MessageList {
             return;
         };
         let last = self.shared.rows.borrow().len().saturating_sub(1);
-        if ix == last {
+        if ix == last && !self.detached {
             self.list.set_follow_mode(FollowMode::Tail);
         } else {
             // Following the tail would snap the list back to the end at the next layout.
@@ -1323,8 +1323,18 @@ impl MessageList {
 
     /// Whether the rows here stop short of the newest. The owner reads `Core::at_live_edge` after
     /// each change. While detached the list asks for newer rows near its end, offers a way back to the
-    /// present, and doesn't follow the tail.
+    /// present, and doesn't follow the tail: a newer page must not carry the reader to its end.
     pub fn set_detached(&mut self, detached: bool, cx: &mut Context<Self>) {
+        if !self.start_at_top {
+            if detached {
+                self.list.set_follow_mode(FollowMode::Normal);
+            } else if self.detached {
+                // Attached again: follows once the reader is at the bottom, and moves nothing.
+                let top = self.list.logical_scroll_top();
+                self.list.set_follow_mode(FollowMode::Tail);
+                self.list.scroll_to(top);
+            }
+        }
         if detached != self.detached {
             self.detached = detached;
             self.asked_newer = false;
@@ -1464,7 +1474,7 @@ impl MessageList {
                 self.list.reset(count);
                 self.list
                     .splice_focusable(0..count, self.shared.row_handles(0..count, cx));
-                if self.start_at_top {
+                if self.start_at_top || self.detached {
                     self.list.set_follow_mode(FollowMode::Normal);
                 } else {
                     self.list.set_follow_mode(FollowMode::Tail);
@@ -1592,6 +1602,13 @@ impl MessageList {
 
     pub fn is_following_tail(&self) -> bool {
         self.list.is_following_tail()
+    }
+
+    /// The pane was over the list and isn't now: the next frame says again whether the newest row
+    /// is in view.
+    pub fn report_again(&mut self, cx: &mut Context<Self>) {
+        self.reported_at_newest = None;
+        cx.notify();
     }
 
     /// Places the list for `CoreEvent::Landed`, once: the rows are already here. `Unread` puts the

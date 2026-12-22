@@ -1496,7 +1496,11 @@ fn a_detached_list_asks_for_newer_rows_and_offers_the_present(cx: &mut TestAppCo
     settle(cx);
     assert_eq!(count(&events, &MessageListEvent::LoadNewer), 2);
 
+    // Attached again, the reader is still where they were, above the newer rows.
     view.update(cx, |view, cx| view.set_detached(false, cx));
+    settle(cx);
+    assert!(has_jump(&view, cx));
+    view.update(cx, |view, cx| view.jump_to_latest(cx));
     settle(cx);
     assert!(!has_jump(&view, cx));
 }
@@ -3522,4 +3526,60 @@ fn a_message_landed_on_again_after_its_rows_reload_is_back_in_view(cx: &mut Test
     });
     settle(cx);
     assert_eq!(top(&view, cx), 20);
+}
+
+#[gpui_kit::test]
+fn a_newer_page_does_not_move_a_detached_reader_at_the_end(cx: &mut TestAppContext) {
+    // Opened at the newest, following.
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    view.update(cx, |view, cx| view.set_detached(true, cx));
+    settle(cx);
+    // Scrolled away, and back down to the last loaded row before the newer page comes.
+    for distance in [-500., 100_000.] {
+        view.update(cx, |view, cx| {
+            view.list.scroll_by(px(distance));
+            cx.notify();
+        });
+        settle(cx);
+    }
+    let before = top(&view, cx);
+    view.update(cx, |view, cx| {
+        view.apply(
+            ListOp::Insert {
+                index: 100,
+                rows: one_author(100, 50),
+            },
+            cx,
+        );
+    });
+    settle(cx);
+    assert_eq!(top(&view, cx), before);
+
+    // Attached again it stays put, and follows from the bottom.
+    view.update(cx, |view, cx| view.set_detached(false, cx));
+    settle(cx);
+    assert_eq!(top(&view, cx), before);
+    assert!(!following(&view, cx));
+    view.update(cx, |view, cx| view.jump_to_latest(cx));
+    settle(cx);
+    assert!(following(&view, cx));
+}
+
+#[gpui_kit::test]
+fn a_frame_drawn_before_the_landing_reports_nothing(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    let seen = reports(&view, cx);
+    settle(cx);
+    // New rows and their landing arrive after a frame of the old ones, before that frame's
+    // callback: nothing of them is measured, so they'd pass for read to the end.
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        view.update(cx, |view, cx| {
+            let rows = one_author(100, 100);
+            view.apply(ListOp::Reset { rows }, cx);
+            view.land(1, &Landing::Unread { after_seq: 120 }, cx)
+        });
+    });
+    settle(cx);
+    assert_eq!(*seen.borrow(), [(1, false)]);
 }

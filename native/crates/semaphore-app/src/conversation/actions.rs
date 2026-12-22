@@ -219,7 +219,9 @@ impl ConversationPane {
             }
             // The thread beside the channel reads nothing: core marks the conversation itself.
             MessageListEvent::AtNewest { landing, at } => {
-                if let Some(conversation) = paged.filter(|_| which == Which::Main) {
+                // Search and pins are the shell's drawer: the list under it still draws and reports.
+                let seen = !(at && self.covered);
+                if let Some(conversation) = paged.filter(|_| which == Which::Main && seen) {
                     core.set_at_newest(conversation, landing, at);
                 }
             }
@@ -1003,7 +1005,8 @@ impl ConversationPane {
         message_id: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        if self.conversation.as_ref() != Some(&conversation) {
+        // Hidden, the jump has to bring the conversation on screen, even the one the pane holds.
+        if self.conversation.as_ref() != Some(&conversation) || self.hidden.is_some() {
             match (&conversation, community_id) {
                 (Conversation::Channel { id }, Some(community_id)) => {
                     cx.emit(PaneEvent::Navigate {
@@ -1028,7 +1031,9 @@ impl ConversationPane {
 
     /// Scrolls to and tints a message waiting for its rows, once they're here.
     pub(crate) fn flash_if_loaded(&mut self, cx: &mut Context<Self>) {
+        // A left pane gets a new list when it's shown, and the message waits for that one.
         if let Some((conversation, message_id)) = self.flash.clone()
+            && self.hidden != Some(super::Hidden::Left)
             && self.conversation.as_ref() == Some(&conversation)
             && self
                 .rows
