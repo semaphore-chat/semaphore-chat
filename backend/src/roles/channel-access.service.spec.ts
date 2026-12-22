@@ -6,7 +6,7 @@ import {
   OverwriteTarget,
   RbacActions as A,
 } from '@prisma/client';
-import { ChannelAccessService } from './channel-access.service';
+import { ChannelAccessService, viewerWhere } from './channel-access.service';
 import { PermissionsService } from './permissions.service';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { DatabaseService } from '@/database/database.service';
@@ -147,70 +147,145 @@ describe('ChannelAccessService', () => {
   });
 
   describe('viewerUserIds', () => {
-    it('plain private channel (fast path): one query for its members and owners', async () => {
-      db.channel.findUnique.mockResolvedValue(channel('private', true));
+    const role = (roleId: string, allow: A[], deny: A[]) => ({
+      targetType: OverwriteTarget.ROLE,
+      roleId,
+      userId: null,
+      allow,
+      deny,
+    });
+    const owners = { user: { role: InstanceRole.OWNER } };
+    const listed = (channelId: string) => ({
+      user: { ChannelMembership: { some: { channelId } } },
+    });
+    const holds = (ids: string[]) => ({
+      communityId: COMMUNITY,
+      isInstanceRole: false,
+      roleId: { in: ids },
+    });
+
+    it('public channel: the whole community', async () => {
+      db.channel.findUnique.mockResolvedValue(channel('public'));
       db.membership.findMany.mockResolvedValue([
-        { userId: 'in' },
-        { userId: 'owner' },
+        { userId: 'a' },
+        { userId: 'b' },
       ]);
 
-      await expect(service.viewerUserIds('private')).resolves.toEqual([
-        'in',
-        'owner',
+      await expect(service.viewerUserIds('public')).resolves.toEqual([
+        'a',
+        'b',
       ]);
+      expect(db.membership.findMany).toHaveBeenCalledWith({
+        where: { communityId: COMMUNITY },
+        select: { userId: true },
+      });
+    });
+
+    it('private channel: its list and the instance owners, in one query', async () => {
+      db.channel.findUnique.mockResolvedValue(channel('private', true));
+      db.membership.findMany.mockResolvedValue([{ userId: 'in' }]);
+
+      await service.viewerUserIds('private');
+
       expect(db.membership.findMany).toHaveBeenCalledTimes(1);
       expect(db.membership.findMany).toHaveBeenCalledWith({
         where: {
           communityId: COMMUNITY,
-          OR: [
-            { user: { ChannelMembership: { some: { channelId: 'private' } } } },
-            { user: { role: InstanceRole.OWNER } },
-          ],
+          OR: [owners, { AND: [listed('private')] }],
         },
         select: { userId: true },
       });
-      // No full member scan, no separate ChannelMembership/role loads
-      expect(db.channelMembership.findMany).not.toHaveBeenCalled();
       expect(db.userRoles.findMany).not.toHaveBeenCalled();
+      expect(db.channelMembership.findMany).not.toHaveBeenCalled();
     });
 
-    it('private channel with overwrites: full evaluation (members, plus owners)', async () => {
-      db.channel.findUnique.mockResolvedValue(
-        channel('private', true, [
+    it('overwrites that leave READ_CHANNEL alone change nothing', () => {
+      expect(
+        viewerWhere(
+          channel('public', false, [role('r', [], [A.CREATE_MESSAGE])]),
+        ),
+      ).toEqual({ communityId: COMMUNITY });
+    });
+
+    it('role deny on a public channel: allowed roles or no denied role', () => {
+      expect(
+        viewerWhere(
+          channel('public', false, [
+            role('no', [], [A.READ_CHANNEL]),
+            role('yes', [A.READ_CHANNEL], []),
+          ]),
+        ),
+      ).toEqual({
+        communityId: COMMUNITY,
+        OR: [
+          owners,
+          {
+            AND: [
+              {
+                OR: [
+                  { userId: { in: [] } },
+                  {
+                    AND: [
+                      { userId: { notIn: [] } },
+                      {
+                        OR: [
+                          { user: { UserRoles: { some: holds(['yes']) } } },
+                          { user: { UserRoles: { none: holds(['no']) } } },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      });
+    });
+
+    it('a role allow never opens a private channel to someone not listed', () => {
+      expect(
+        viewerWhere(
+          channel('private', true, [role('yes', [A.READ_CHANNEL], [])]),
+        ),
+      ).toEqual({
+        communityId: COMMUNITY,
+        OR: [owners, { AND: [listed('private')] }],
+      });
+    });
+
+    it('a missing channel has no viewers', async () => {
+      db.channel.findUnique.mockResolvedValue(null);
+      await expect(service.viewerUserIds('gone')).resolves.toEqual([]);
+      expect(db.membership.findMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('restricted', () => {
+    it.each([
+      ['public', channel('c'), false],
+      ['private', channel('c', true), true],
+      [
+        'hidden from everyone',
+        channel('c', false, [
           {
             targetType: OverwriteTarget.EVERYONE,
             roleId: null,
             userId: null,
             allow: [],
-            deny: [A.CREATE_MESSAGE],
+            deny: [A.READ_CHANNEL],
           },
         ]),
-      );
-      db.membership.findMany.mockResolvedValue([
-        { userId: 'in', user: { role: InstanceRole.USER } },
-        { userId: 'out', user: { role: InstanceRole.USER } },
-        { userId: 'owner', user: { role: InstanceRole.OWNER } },
-      ]);
-      db.channelMembership.findMany.mockResolvedValue([{ userId: 'in' }]);
-      db.userRoles.findMany.mockResolvedValue([]);
+        true,
+      ],
+    ])('%s channel', async (_name, row, restricted) => {
+      db.user.findUnique.mockResolvedValue({ role: InstanceRole.OWNER });
+      db.channel.findUnique.mockResolvedValue(row);
+      db.role.findMany.mockResolvedValue([]);
 
-      await expect(service.viewerUserIds('private')).resolves.toEqual([
-        'in',
-        'owner',
-      ]);
-    });
-
-    it('public channel: every community member', async () => {
-      db.channel.findUnique.mockResolvedValue(channel('public'));
-      db.membership.findMany.mockResolvedValue([
-        { userId: 'a', user: { role: InstanceRole.USER } },
-        { userId: 'b', user: { role: InstanceRole.USER } },
-      ]);
-      await expect(service.viewerUserIds('public')).resolves.toEqual([
-        'a',
-        'b',
-      ]);
-      expect(db.channelMembership.findMany).not.toHaveBeenCalled();
+      await expect(
+        service.channelCapabilities(USER, 'c'),
+      ).resolves.toMatchObject({ restricted });
     });
   });
 
@@ -228,7 +303,7 @@ describe('ChannelAccessService', () => {
 
     it('private channel: viewers join, everyone else is removed', async () => {
       db.channel.findUnique.mockResolvedValue(channel('private', true));
-      // roomPlan's member list, then viewerUserIds' fast path
+      // roomPlan's member list, then viewerUserIds
       db.membership.findMany.mockImplementation(
         (args: { where: { OR?: unknown } }) =>
           Promise.resolve(
@@ -284,6 +359,7 @@ describe('ChannelAccessService', () => {
           seeRemoved: false,
           timedOutUntil: null,
           postingRoleNames: ['Member'],
+          restricted: false,
         },
       ]);
     });

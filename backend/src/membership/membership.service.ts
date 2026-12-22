@@ -11,7 +11,7 @@ import {
   MembershipResponseDto,
   PaginatedMembershipsResponseDto,
 } from './dto/membership-response.dto';
-import { InstanceRole, ModerationAction } from '@prisma/client';
+import { InstanceRole, ModerationAction, Prisma } from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { CommunityService } from '@/community/community.service';
@@ -25,6 +25,7 @@ import {
   PermissionsCacheService,
 } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
+import { ChannelAccessService } from '@/roles/channel-access.service';
 import { RoleDto } from '@/roles/dto/user-roles-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { InviteService } from '@/invite/invite.service';
@@ -36,6 +37,11 @@ import {
 import { RoomName } from '@/common/utils/room-name.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 import { removeCommunityMemberData } from './member-removal.util';
+import {
+  afterMemberPageKey,
+  encodeMemberPageToken,
+  readMemberPageToken,
+} from './member-page-token.util';
 import {
   lockCommunityShared,
   lockUserForMembership,
@@ -56,6 +62,7 @@ export class MembershipService {
     private readonly permissionsService: PermissionsService,
     private readonly websocketService: WebsocketService,
     private readonly inviteService: InviteService,
+    private readonly channelAccessService: ChannelAccessService,
   ) {}
 
   /**
@@ -322,28 +329,35 @@ export class MembershipService {
     communityId: string,
     limit = 100,
     continuationToken?: string,
+    where: Prisma.MembershipWhereInput = { communityId },
   ): Promise<PaginatedMembershipsResponseDto> {
+    const after = continuationToken
+      ? await readMemberPageToken(
+          this.databaseService,
+          communityId,
+          continuationToken,
+        )
+      : undefined;
+
     const memberships = await this.databaseService.membership.findMany({
-      where: { communityId },
+      // By position, not a Prisma cursor: the last row of the previous page
+      // may be gone by now
+      where: after ? { AND: [where, afterMemberPageKey(after)] } : where,
       include: {
         user: { select: PUBLIC_USER_SELECT },
       },
       // Order by joinedAt with id as a tiebreaker — joinedAt alone isn't
       // unique (bulk-created memberships can share a timestamp), and the
-      // cursor below relies on a stable, deterministic sort order.
+      // token relies on a stable, deterministic sort order.
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       take: limit,
-      ...(continuationToken
-        ? { cursor: { id: continuationToken }, skip: 1 }
-        : {}),
     });
 
-    // Mirrors the messages cursor pattern: the token is the id of the last
-    // row returned, only emitted when the page was full (a partial page
-    // means we've reached the end).
+    // The token is the position of the last row returned, only emitted when
+    // the page was full (a partial page means we've reached the end).
     const nextToken =
       memberships.length === limit
-        ? memberships[memberships.length - 1].id
+        ? encodeMemberPageToken(memberships[memberships.length - 1])
         : undefined;
 
     const rolesByUserId = await this.rolesByUser(
@@ -361,6 +375,22 @@ export class MembershipService {
       ),
       continuationToken: nextToken,
     };
+  }
+
+  /** The community members who can see a channel, paged like the community. */
+  async findViewersForChannel(
+    channelId: string,
+    limit = 100,
+    continuationToken?: string,
+  ): Promise<PaginatedMembershipsResponseDto> {
+    const viewers = await this.channelAccessService.viewersFilter(channelId);
+    if (!viewers) throw new NotFoundException('Channel not found');
+    return this.findAllForCommunity(
+      viewers.communityId,
+      limit,
+      continuationToken,
+      viewers.where,
+    );
   }
 
   async findAllForUser(userId: string): Promise<MembershipResponseDto[]> {

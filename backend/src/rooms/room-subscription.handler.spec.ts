@@ -782,6 +782,7 @@ describe('RoomSubscriptionHandler', () => {
       seeRemoved: false,
       timedOutUntil: new Date(Date.now() + 60_000),
       postingRoleNames: [],
+      restricted: false,
     };
 
     it("makes a timed-out user listen-only in the community's calls they're in", async () => {
@@ -1024,10 +1025,24 @@ describe('RoomSubscriptionHandler', () => {
         communityId: 'community-789',
       });
 
-      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(2);
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         'user:user-123',
         ServerEvents.PRIVATE_CHANNEL_ADDED,
+        { communityId: 'community-789', channelId: 'channel-456' },
+      );
+    });
+
+    it('tells the channel room its member list changed', async () => {
+      await handler.onChannelMembershipCreated({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'channel-456',
+        ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
         { communityId: 'community-789', channelId: 'channel-456' },
       );
     });
@@ -1050,6 +1065,38 @@ describe('RoomSubscriptionHandler', () => {
       );
     });
 
+    it('keeps someone who can still view it in the room (e.g. the instance owner)', async () => {
+      channelAccessService.canViewChannel.mockResolvedValue(true);
+
+      await handler.onChannelMembershipRemoved({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      expect(websocketService.removeSocketsFromRoom).not.toHaveBeenCalled();
+    });
+
+    it('takes a removed person out of the room before anything is sent to it', async () => {
+      channelAccessService.canViewChannel.mockResolvedValue(false);
+      mockDatabase.channel.findUnique.mockResolvedValue({ type: 'TEXT' });
+
+      await handler.onChannelMembershipRemoved({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      const left =
+        websocketService.removeSocketsFromRoom.mock.invocationCallOrder[0];
+      const announced = websocketService.sendToRoom.mock.calls.findIndex(
+        ([, event]) => event === ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+      );
+      expect(left).toBeLessThan(
+        websocketService.sendToRoom.mock.invocationCallOrder[announced],
+      );
+    });
+
     it('tells only that user their channel list changed', async () => {
       channelAccessService.canViewChannel.mockResolvedValue(true);
 
@@ -1059,10 +1106,26 @@ describe('RoomSubscriptionHandler', () => {
         communityId: 'community-789',
       });
 
-      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(2);
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         'user:user-123',
         ServerEvents.PRIVATE_CHANNEL_REMOVED,
+        { communityId: 'community-789', channelId: 'channel-456' },
+      );
+    });
+
+    it('tells the channel room its member list changed', async () => {
+      channelAccessService.canViewChannel.mockResolvedValue(true);
+
+      await handler.onChannelMembershipRemoved({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'channel-456',
+        ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
         { communityId: 'community-789', channelId: 'channel-456' },
       );
     });
@@ -1701,6 +1764,7 @@ describe('RoomSubscriptionHandler', () => {
       seeRemoved: false,
       timedOutUntil: null,
       postingRoleNames: [],
+      restricted: false,
       ...over,
     });
 

@@ -41,6 +41,12 @@ export class ChannelCapabilitiesDto {
    */
   @ApiProperty({ type: [String] })
   postingRoleNames: string[];
+  /**
+   * The channel is private or hidden from everyone by an overwrite (denies of
+   * READ_CHANNEL on a role or member are not counted): list its viewers
+   * (GET /membership/channel/:channelId/viewers), not the community.
+   */
+  restricted: boolean;
 }
 
 export class CommunityChannelCapabilitiesDto {
