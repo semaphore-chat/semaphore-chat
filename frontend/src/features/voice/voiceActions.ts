@@ -25,6 +25,7 @@ import { logger } from "../../utils/logger";
 import { isElectron } from "../../utils/platform";
 import { getCachedItem, setCachedItem, removeCachedItem } from "../../utils/storage";
 import { getAccessToken, getAccessTokenUserId } from "../../utils/tokenService";
+import { fetchWithSession } from "../../utils/authenticatedFetch";
 import { getApiUrl } from "../../config/env";
 import { playSound, Sounds } from "../../hooks/useSound";
 import { setUpdateDeferred } from "../../utils/swUpdate";
@@ -1009,14 +1010,11 @@ export async function playSoundboard(fileId: string, deps: VoiceActionDeps) {
     return;
   }
 
-  const token = getAccessToken();
-  if (!token) {
+  if (!getAccessToken()) {
     throw new Error('Not authenticated');
   }
 
-  const response = await fetch(getApiUrl(`/file/${fileId}`), {
-    headers: { Authorization: `Bearer ${token}` },
-  });
+  const response = await fetchWithSession(getApiUrl(`/file/${fileId}`));
   if (!response.ok) {
     throw new Error(`Failed to fetch soundboard sound (${response.status})`);
   }

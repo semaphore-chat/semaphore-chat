@@ -13,6 +13,7 @@ import { logger } from "./logger";
 import { nextSessionRefreshDelayMs } from "./sessionRefreshPolicy";
 import { deviceIdHeaders } from "./deviceId";
 import { clientTypeHeaders } from "./clientType";
+import { claimComposerDrafts } from "../hooks/useComposerDraft";
 import type { SessionTerminatedReason } from "@semaphore-chat/shared";
 
 // Event emitter for token refresh notifications
@@ -41,6 +42,20 @@ export type RefreshResult =
   | { status: "refreshed"; token: string }
   | { status: "rejected" }
   | { status: "unavailable" };
+
+// Listeners for "a refresh answered for another account" (see performRefresh)
+type AccountChangedListener = (previousUserId: string) => void;
+const accountChangedListeners: Set<AccountChangedListener> = new Set();
+
+// Bumped by clearTokens(): a refresh started before it must not bring the
+// session back
+let sessionGeneration = 0;
+
+/** Thrown when the session was cleared while its refresh was in flight. */
+class SessionClearedError extends Error {}
+
+/** Thrown when a refresh answered with another account's token. */
+class AccountChangedError extends Error {}
 
 // Mutex for preventing concurrent refresh attempts
 let refreshPromise: Promise<RefreshResult> | null = null;
@@ -209,6 +224,8 @@ export function setAccessToken(token: string): void {
   // A new session (a deliberate sign-in, or a refresh, which can't run while
   // a server sign-out is owed) supersedes the old one's owed sign-out.
   clearServerSignOutOwed();
+  const userId = tokenUserId(token);
+  if (userId) claimComposerDrafts(userId);
 }
 
 /**
@@ -229,8 +246,10 @@ export function hasSessionEnded(): boolean {
  * (readable) token. Not verified: for keying local per-user state only.
  */
 export function getAccessTokenUserId(): string | null {
-  const token = accessTokenInMemory;
-  if (!token) return null;
+  return accessTokenInMemory ? tokenUserId(accessTokenInMemory) : null;
+}
+
+function tokenUserId(token: string): string | null {
   try {
     const payload: unknown = JSON.parse(atob(token.split(".")[1] ?? ""));
     const sub = (payload as { sub?: unknown } | null)?.sub;
@@ -278,6 +297,7 @@ export function clearServerSignOutOwed(): void {
  * Access token is cleared from memory; Electron refresh token from secure storage.
  */
 export function clearTokens(): void {
+  sessionGeneration++;
   accessTokenInMemory = null;
   sessionEnded = true;
   // Clear refresh token from secure storage (Electron) or localStorage (fallback)
@@ -334,6 +354,19 @@ function notifyTokenRefreshed(newToken: string): void {
       logger.error("[TokenService] Error in token refresh listener:", error);
     }
   });
+}
+
+/**
+ * Subscribe to "this tab's session now belongs to another account": another
+ * tab signed in as someone else, and a refresh here (the tabs share the
+ * cookie) answered for them. The listener gets the id of the user this tab had,
+ * and is expected to reload the page; with no listener (a page outside
+ * AuthGate, like /join) it reloads by itself.
+ * @returns Unsubscribe function
+ */
+export function onAccountChanged(listener: AccountChangedListener): () => void {
+  accountChangedListeners.add(listener);
+  return () => accountChangedListeners.delete(listener);
 }
 
 /**
@@ -500,6 +533,7 @@ interface RefreshResponseBody {
 
 async function performRefresh(): Promise<string> {
   const isElectronApp = isElectron();
+  const generation = sessionGeneration;
 
   try {
     // A sign-out the server never confirmed: the cookie may still hold the
@@ -536,11 +570,34 @@ async function performRefresh(): Promise<string> {
 
     if (refreshResponse?.data?.accessToken) {
       const newToken = refreshResponse.data.accessToken;
-      setAccessToken(newToken);
+      if (generation !== sessionGeneration) throw new SessionClearedError();
 
-      // Update stored refresh token for Electron
-      if (isElectronApp && refreshResponse.data.refreshToken) {
-        await storeElectronRefreshToken(refreshResponse.data.refreshToken);
+      // The rotated token: store it for Electron whatever happens next, or
+      // the next load would send the spent one
+      const storeRotated = async () => {
+        if (isElectronApp && refreshResponse.data.refreshToken) {
+          await storeElectronRefreshToken(refreshResponse.data.refreshToken);
+        }
+      };
+
+      const signedInAs = getAccessTokenUserId();
+      const answeredFor = tokenUserId(newToken);
+      if (signedInAs && answeredFor && signedInAs !== answeredFor) {
+        await storeRotated();
+        // Nothing may use either account's token before the reload
+        accessTokenInMemory = null;
+        sessionEnded = true;
+        if (accountChangedListeners.size === 0) window.location.reload();
+        accountChangedListeners.forEach((listener) => listener(signedInAs));
+        throw new AccountChangedError();
+      }
+
+      setAccessToken(newToken);
+      await storeRotated();
+      // Signed out while the token was being stored: take it out again
+      if (generation !== sessionGeneration) {
+        if (!accessTokenInMemory) clearTokens();
+        throw new SessionClearedError();
       }
 
       logger.dev("[TokenService] Token refreshed successfully");
@@ -624,7 +681,10 @@ export function refreshSession(): Promise<RefreshResult> {
       refreshCooldownUntil = 0;
       return { status: "refreshed", token };
     })
-    .catch((error: unknown): RefreshResult => {
+    .catch((error: unknown): RefreshResult | Promise<RefreshResult> => {
+      // The page is about to reload: callers stay waiting, so none of them
+      // retries its request or signs out meanwhile
+      if (error instanceof AccountChangedError) return new Promise<never>(() => {});
       logger.error("[TokenService] Refresh failed:", error);
       return { status: isRefusal(error) ? "rejected" : "unavailable" };
     })

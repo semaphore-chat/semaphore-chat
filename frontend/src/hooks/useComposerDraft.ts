@@ -14,17 +14,42 @@
 import { useCallback, useEffect, useState } from 'react';
 
 const STORAGE_PREFIX = 'semaphore:composerDraft:';
+/** Whose the drafts are (a user id). */
+const OWNER_KEY = 'semaphore:composerDraftOwner';
 
 /** The sessionStorage key a draft for `draftKey` is stored under. */
 export function composerDraftStorageKey(draftKey: string): string {
   return `${STORAGE_PREFIX}${draftKey}`;
 }
 
-/** Removes every saved composer draft (sign-out, and between sandbox stories). */
-export function clearComposerDrafts(): void {
+/**
+ * The session ended with its drafts kept (they are dropped if someone else
+ * signs in, see claimComposerDrafts): a send still under way puts nothing back.
+ */
+export function endComposerDraftSession(): void {
   sessionGeneration += 1;
   restoredTexts.clear();
+}
+
+/**
+ * `userId` is signed in on this tab: drop drafts that are not known to be
+ * theirs, and record that what is written from now on is.
+ */
+export function claimComposerDrafts(userId: string): void {
   try {
+    if (sessionStorage.getItem(OWNER_KEY) === userId) return;
+    clearComposerDrafts();
+    sessionStorage.setItem(OWNER_KEY, userId);
+  } catch {
+    // Storage unavailable: nothing was saved.
+  }
+}
+
+/** Removes every saved composer draft (sign-out, and between sandbox stories). */
+export function clearComposerDrafts(): void {
+  endComposerDraftSession();
+  try {
+    sessionStorage.removeItem(OWNER_KEY);
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const key = sessionStorage.key(i);
       if (key?.startsWith(STORAGE_PREFIX)) sessionStorage.removeItem(key);

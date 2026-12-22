@@ -25,7 +25,15 @@ import {
   unsubscribeFromPush,
   extractSubscriptionData,
 } from '../utils/pushSubscription';
-import { swDbSet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
+import { swDbSet, SW_DB_KEYS } from '../utils/swDb';
+import {
+  recordPushSync,
+  forgetPushSync,
+  forgetPushWanted,
+  mayClaimPushSubscription,
+  onPushSynced,
+} from '../utils/pushSession';
+import { getAccessTokenUserId } from '../utils/tokenService';
 
 export interface UsePushNotificationsResult {
   /** Whether push notifications are supported in this environment */
@@ -71,13 +79,20 @@ export function usePushNotifications(): UsePushNotificationsResult {
   const isServerEnabled = vapidData?.enabled ?? false;
   const hasPermission = hasNotificationPermission();
 
-  // Check if we have a local subscription on mount
+  // Check if we have a local subscription on mount. One left by another user
+  // counts as off; the startup sync may create or post one after this mounted.
   useEffect(() => {
     if (!isSupported) return;
 
-    getCurrentPushSubscription().then((subscription) => {
-      setIsSubscribed(subscription !== null);
-    });
+    const unsubscribeSynced = onPushSynced(() => setIsSubscribed(true));
+    void (async () => {
+      const subscription = await getCurrentPushSubscription();
+      const ours =
+        subscription !== null && (await mayClaimPushSubscription(getAccessTokenUserId()));
+      // Never back to off: a sync may have finished in between
+      if (ours) setIsSubscribed(true);
+    })();
+    return unsubscribeSynced;
   }, [isSupported]);
 
   // The server can lose this device while the browser keeps its subscription
@@ -93,8 +108,10 @@ export function usePushNotifications(): UsePushNotificationsResult {
       try {
         const subscription = await getCurrentPushSubscription();
         if (!subscription || turningOff.current) return;
+        const userId = getAccessTokenUserId();
+        if (!(await mayClaimPushSubscription(userId))) return;
         await subscribePushMutation({ body: extractSubscriptionData(subscription) });
-        await swDbSet(SW_DB_KEYS.lastSyncedEndpoint, subscription.endpoint);
+        await recordPushSync(subscription.endpoint, userId);
         refetchStatus();
       } catch (err) {
         // Best effort, like usePushResync: the switch still works by hand.
@@ -139,7 +156,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
       //  - the VAPID key so the SW can re-subscribe on pushsubscriptionchange
       //  - the synced endpoint so usePushResync can detect a later rotation
       await swDbSet(SW_DB_KEYS.applicationServerKey, vapidData.publicKey);
-      await swDbSet(SW_DB_KEYS.lastSyncedEndpoint, subscription.endpoint);
+      await recordPushSync(subscription.endpoint, getAccessTokenUserId());
 
       setIsSubscribed(true);
       refetchStatus();
@@ -176,6 +193,10 @@ export function usePushNotifications(): UsePushNotificationsResult {
     try {
       await repost.current;
 
+      // They turned it off: it must not come back at the next sign-in
+      const userId = getAccessTokenUserId();
+      if (userId) await forgetPushWanted(userId);
+
       // Get current subscription
       const subscription = await getCurrentPushSubscription();
       if (!subscription) {
@@ -196,8 +217,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
 
       // Clear the synced-endpoint marker so a stale value can't trigger a
       // spurious re-sync of a subscription the user has removed.
-      await swDbDelete(SW_DB_KEYS.lastSyncedEndpoint);
-      await swDbDelete(SW_DB_KEYS.pendingEndpoint);
+      await forgetPushSync();
 
       setIsSubscribed(false);
       refetchStatus();

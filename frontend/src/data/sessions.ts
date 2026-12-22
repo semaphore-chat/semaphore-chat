@@ -3,7 +3,7 @@
  * signing out every other one. Lifted from the old `SessionsSettings` card, with its cache key.
  *
  * Signing out everywhere else also ends every push subscription on the server, this device's too, so `revokeOthers`
- * re-subscribes this device's existing subscription afterwards (best effort, as before).
+ * re-subscribes this device's existing subscription afterwards (best effort, and only one that is this user's).
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -22,6 +22,8 @@ import {
   hasNotificationPermission,
   isPushSupported,
 } from '../utils/pushSubscription';
+import { mayClaimPushSubscription } from '../utils/pushSession';
+import { getAccessTokenUserId } from '../utils/tokenService';
 import { logger } from '../utils/logger';
 
 export type { SessionInfoDto as SessionInfo } from '../api-client/types.gen';
@@ -81,7 +83,9 @@ export function useSessions(): Sessions {
       try {
         if (isPushSupported() && hasNotificationPermission()) {
           const subscription = await getCurrentPushSubscription();
-          if (subscription) await subscribePush({ body: extractSubscriptionData(subscription) });
+          if (subscription && (await mayClaimPushSubscription(getAccessTokenUserId()))) {
+            await subscribePush({ body: extractSubscriptionData(subscription) });
+          }
         }
       } catch (err) {
         logger.warn('Could not keep push on this device:', err);

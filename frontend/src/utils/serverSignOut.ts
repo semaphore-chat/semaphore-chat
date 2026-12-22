@@ -61,10 +61,14 @@ async function callLogout(
 
 /**
  * The logout call of a user-initiated sign-out.
+ * With the sign-out marked owed (web), an expired access token doesn't stop
+ * it: settleOwedServerSignOut gets one for the logout.
  * @returns Whether the server confirmed the sign-out
  */
 export async function requestServerLogout(refreshToken?: string): Promise<boolean> {
-  return (await callLogout(refreshToken)) === "confirmed";
+  const outcome = await callLogout(refreshToken);
+  if (outcome === "unauthorized" && isServerSignOutOwed()) return settleOwedServerSignOut();
+  return outcome === "confirmed";
 }
 
 /**

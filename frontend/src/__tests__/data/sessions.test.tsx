@@ -22,6 +22,9 @@ vi.mock('../../utils/pushSubscription', () => ({
   extractSubscriptionData: (sub: { endpoint: string }) => ({ endpoint: sub.endpoint, keys: { p256dh: 'p', auth: 'a' } }),
 }));
 
+const mayClaim = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/pushSession', () => ({ mayClaimPushSubscription: mayClaim }));
+
 import { useSessions } from '../../data/sessions';
 
 const BASE = 'http://localhost:3000/api';
@@ -45,6 +48,7 @@ beforeEach(() => {
   push.supported = true;
   push.permission = true;
   push.getCurrentPushSubscription.mockReset();
+  mayClaim.mockReset().mockResolvedValue(true);
   server.use(
     http.get(`${BASE}/auth/sessions`, () => {
       calls.push('GET');
@@ -177,4 +181,23 @@ describe('useSessions', () => {
     await waitFor(() => expect(result.current.error).toBe(false));
     expect(result.current.retrying).toBe(false);
   });
+
+  it('does not post a subscription that is not this user\'s after signing out the others', async () => {
+    mayClaim.mockResolvedValue(false);
+    push.getCurrentPushSubscription.mockResolvedValue({
+      endpoint: 'https://push.example/another-user',
+      toJSON: () => ({ keys: { p256dh: 'p', auth: 'a' } }),
+    });
+    const { result } = render();
+    await waitFor(() => expect(result.current.sessions).toHaveLength(3));
+
+    await act(async () => {
+      await result.current.revokeOthers();
+    });
+    await waitFor(() => expect(mayClaim).toHaveBeenCalled());
+    await delay(20);
+
+    expect(calls).not.toContain('subscribe');
+  });
+
 });

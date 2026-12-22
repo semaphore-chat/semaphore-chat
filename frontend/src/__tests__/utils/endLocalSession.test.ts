@@ -77,8 +77,28 @@ describe('endLocalSession: the new design session state', () => {
     expect(takeFirstAnnouncement('banner:heard')).toBe(true);
   });
 
-  it('clears it once, with the per-tab state, before the cache clear', () => {
+  it('keeps the composer drafts unless the user signed out', () => {
+    sessionStorage.setItem('semaphore:composerDraft:channel:c1', 'half typed');
+
     endLocalSession(createTestQueryClient());
+    expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('half typed');
+
+    endLocalSession(createTestQueryClient(), { signedOut: true });
+    expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+  });
+
+  it('removes profiles kept in localStorage, and leaves other keys', () => {
+    localStorage.setItem('user_u1', '{}');
+    localStorage.setItem('unrelated', 'keep');
+
+    endLocalSession(createTestQueryClient());
+
+    expect(localStorage.getItem('user_u1')).toBeNull();
+    expect(localStorage.getItem('unrelated')).toBe('keep');
+  });
+
+  it('clears it once, with the per-tab state, before the cache clear', () => {
+    endLocalSession(createTestQueryClient(), { signedOut: true });
     expect(calls).toEqual(['clearComposerDrafts', 'clearShellSessionState', 'clearSessionCaches']);
   });
 });

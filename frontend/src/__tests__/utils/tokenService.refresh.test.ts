@@ -24,6 +24,7 @@ import {
   setAccessToken,
   markServerSignOutOwed,
   isServerSignOutOwed,
+  onTokenRefreshed,
 } from '../../utils/tokenService';
 
 /** An axios error with an HTTP response of `status`. */
@@ -64,6 +65,42 @@ describe('tokenService refresh outcome', () => {
       mockPost.mockResolvedValue({ data: { accessToken: 'fresh' } });
       await expect(refreshSession()).resolves.toEqual({ status: 'refreshed', token: 'fresh' });
     });
+  });
+
+  it('a refresh still running when the tokens are cleared does not bring the session back', async () => {
+    let answer!: (value: unknown) => void;
+    mockPost.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+    const listener = vi.fn();
+    const stop = onTokenRefreshed(listener);
+    const running = refreshSession();
+    await vi.waitFor(() => expect(mockPost).toHaveBeenCalled());
+
+    clearTokens();
+    markServerSignOutOwed();
+    answer({ data: { accessToken: 'old-session', refreshToken: 'rt' } });
+
+    await expect(running).resolves.toEqual({ status: 'unavailable' });
+    stop();
+    expect(getAccessToken()).toBeNull();
+    expect(isServerSignOutOwed()).toBe(true);
+    expect(localStorage.getItem('refreshToken')).toBeNull();
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it('electron: a sign-out while the rotated token is being stored leaves none stored', async () => {
+    const api = createFakeElectronAPI({
+      getRefreshToken: vi.fn().mockResolvedValue('rt'),
+      storeRefreshToken: vi.fn(async () => {
+        clearTokens();
+        return { stored: false, availability: 'unavailable' as const };
+      }),
+    });
+    setElectronAPIOverride(api);
+    mockPost.mockResolvedValue({ data: { accessToken: 'old-session', refreshToken: 'rotated' } });
+
+    await expect(refreshSession()).resolves.toEqual({ status: 'unavailable' });
+    expect(getAccessToken()).toBeNull();
+    expect(localStorage.getItem('refreshToken')).toBeNull();
   });
 
   it('returns the new token', async () => {

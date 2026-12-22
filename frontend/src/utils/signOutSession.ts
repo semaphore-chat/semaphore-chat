@@ -1,8 +1,16 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { NavigateFunction } from "react-router-dom";
 import { disconnectSocket } from "./socketSingleton";
-import { clearSavedConnection } from "../features/voice/voiceActions";
-import { getElectronRefreshToken, markServerSignOutOwed } from "./tokenService";
+import { cancelPendingJoin, clearSavedConnection } from "../features/voice/voiceActions";
+import { cancelVoiceReconnect } from "../features/voice/reconnectControl";
+import { releasePushSubscription } from "./pushSession";
+import { isPushSupported } from "./pushSubscription";
+import {
+  clearServerSignOutOwed,
+  getAccessTokenUserId,
+  getElectronRefreshToken,
+  markServerSignOutOwed,
+} from "./tokenService";
 import { isElectron } from "./platform";
 import { endLocalSession } from "./endLocalSession";
 import { requestServerLogout } from "./serverSignOut";
@@ -45,6 +53,8 @@ async function run({
   navigate,
   loginState,
 }: SignOutSessionOptions): Promise<void> {
+  // Who is leaving, before anything can clear or replace the token
+  const userId = getAccessTokenUserId();
   if (voiceConnected) {
     try {
       await leaveVoice();
@@ -52,10 +62,20 @@ async function run({
       // Best effort — don't block logout
     }
   }
+  // A join still connecting must not complete while the logout call runs
+  cancelVoiceReconnect();
+  cancelPendingJoin();
   // Before the logout call: no rejoin and no socket events (the server's
   // SESSION_TERMINATED for this very logout) while it runs
   clearSavedConnection();
   disconnectSocket();
+  // Owed from here until confirmed: closing the tab now must not leave the
+  // session to sign back in. It also stops refreshes, so if the access token
+  // has expired the push removal below is lost (the logout itself gets a token
+  // of its own, see requestServerLogout).
+  if (!isElectron()) markServerSignOutOwed();
+  // Needs the session, so before the logout call
+  if (isPushSupported()) await releasePushSubscription({ tellServer: true, userId });
   let confirmed = false;
   try {
     // Electron clients must send refresh token in body since cookies don't work cross-origin
@@ -67,8 +87,10 @@ async function run({
     // On the web only the server can delete the httpOnly refresh cookie:
     // until it confirms, the cookie must not sign anyone back in. (Electron
     // deletes its stored refresh token in clearTokens.)
-    if (!confirmed && !isElectron()) markServerSignOutOwed();
-    endLocalSession(queryClient);
+    // (Marked again: a refresh already under way may have cleared it.)
+    if (confirmed) clearServerSignOutOwed();
+    else if (!isElectron()) markServerSignOutOwed();
+    endLocalSession(queryClient, { signedOut: true, userId });
     if (loginState) navigate("/login", { state: loginState });
     else navigate("/login");
   }
@@ -76,8 +98,8 @@ async function run({
 
 /**
  * The one user-initiated sign-out sequence (useLogout, behind every sign-out
- * control): leave voice (best effort), forget the saved voice connection and
- * drop the socket, call the logout endpoint (at most LOGOUT_REQUEST_TIMEOUT_MS,
+ * control): leave voice (best effort), cancel a join still connecting, forget
+ * the saved voice connection, drop the socket and the push subscription, call the logout endpoint (at most LOGOUT_REQUEST_TIMEOUT_MS,
  * with the Electron refresh token in the body), then always run the shared
  * local teardown (endLocalSession) and navigate to /login. Local sign-out
  * completes promptly even if the server can't be reached; on the web the

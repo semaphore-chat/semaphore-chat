@@ -38,6 +38,12 @@ vi.mock('../../utils/signOutSession', async (importOriginal) => ({
   isSigningOut: () => mockSigningOut,
 }));
 
+const mockReleasePush = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/pushSession', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releasePushSubscription: mockReleasePush,
+}));
+
 // Mock disconnectSocket so we can verify it's called on auth failure
 const mockDisconnectSocket = vi.fn();
 vi.mock('../../utils/socketSingleton', () => ({
@@ -523,6 +529,8 @@ describe('AuthGate', () => {
       // Refused, not unavailable: no retries
       expect(attempts).toBe(1);
       expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();
+      // The session ended between visits: its push subscription goes too
+      expect(mockReleasePush).toHaveBeenCalled();
     });
 
     it('clears both access and refresh tokens on failed refresh', async () => {
@@ -548,7 +556,7 @@ describe('AuthGate', () => {
       expect(localStorage.getItem('refreshToken')).toBeNull();
       // The rest of the per-user teardown runs on this path too
       expect(localStorage.getItem('semaphore_voice_connection')).toBeNull();
-      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('draft');
     });
 
     it('clears the query cache when the refresh is rejected', async () => {
@@ -758,7 +766,7 @@ describe('AuthGate', () => {
         });
         expect(sessionStorage.getItem('semaphore-design-preview')).toBeNull();
         expect(localStorage.getItem('semaphore_voice_connection')).toBeNull();
-        expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+        expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('draft');
         expect(localStorage.getItem('refreshToken')).toBeNull();
         expect(getAccessToken()).toBeNull();
       }, 20_000);
@@ -889,9 +897,9 @@ describe('AuthGate', () => {
       });
       expect(mockDisconnectSocket).toHaveBeenCalled();
       expect(getAccessToken()).toBeNull();
-      // No rejoin into this voice call, no draft for whoever signs in next
+      // No rejoin into this voice call; the draft waits for its owner
       expect(localStorage.getItem('semaphore_voice_connection')).toBeNull();
-      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBeNull();
+      expect(sessionStorage.getItem('semaphore:composerDraft:channel:c1')).toBe('draft');
     });
 
     it('clears the query cache when the server ends the session, after tokens and socket', async () => {
