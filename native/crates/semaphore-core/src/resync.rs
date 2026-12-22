@@ -198,7 +198,7 @@ impl State {
         if !window.is_loaded() {
             return;
         }
-        window.stale = true;
+        window.mark_stale();
         window.gaps += 1;
         if !on_screen {
             return;

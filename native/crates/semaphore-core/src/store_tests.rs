@@ -725,3 +725,105 @@ fn a_page_from_the_server_is_not_filtered_by_tombstones() {
 }
 
 // --- end bug:tombstones ---
+
+// --- bug:resync-live ---
+// What events.rs does while a resync read is in flight, then the answer, which predates it.
+
+fn arrive(window: &mut Window, message: MessageDto) {
+    window.note_upsert(&message.id, Some(message.clone()));
+    window.reconcile_echo(message);
+}
+
+fn resync(window: &mut Window, newest_first: &[u32], during: impl FnOnce(&mut Window)) {
+    window.begin_fetch();
+    during(window);
+    assert_eq!(
+        window.apply_resync(page(newest_first), true),
+        ResyncOutcome::Merged
+    );
+    window.end_fetch();
+    assert_consistent(window);
+}
+
+#[test]
+fn a_message_that_arrives_during_a_resync_stays_and_keeps_its_row() {
+    let mut window = window(1, 3);
+    let mut seq = 0;
+    resync(&mut window, &[3, 2, 1], |window| {
+        arrive(window, dto(4));
+        seq = window.rows().last().unwrap().seq;
+    });
+    assert_eq!(ids(&window), [1, 2, 3, 4].map(id));
+    assert_eq!(window.rows().last().unwrap().seq, seq);
+}
+
+#[test]
+fn missed_rows_go_before_one_that_arrived_during_the_resync() {
+    let mut window = window(1, 3);
+    resync(&mut window, &[5, 4, 3, 2, 1], |window| {
+        arrive(window, dto(6))
+    });
+    assert_eq!(ids(&window), (1..=6).map(id).collect::<Vec<_>>());
+}
+
+#[test]
+fn a_first_message_arriving_during_the_resync_of_an_empty_window_needs_no_reset() {
+    let mut window = Window::unloaded();
+    window.apply_live_page(Vec::new(), None);
+    resync(&mut window, &[], |window| arrive(window, dto(1)));
+    assert_eq!(ids(&window), [id(1)]);
+}
+
+#[test]
+fn a_message_deleted_during_the_resync_stays_gone() {
+    let mut window = window(1, 3);
+    resync(&mut window, &[3, 2, 1], |window| {
+        arrive(window, dto(4));
+        for gone in [4, 2] {
+            window.note_delete(&id(gone));
+            window.delete(&id(gone));
+        }
+    });
+    assert_eq!(ids(&window), [1, 3].map(id));
+}
+
+#[test]
+fn an_edit_during_the_resync_wins_over_its_answer() {
+    let mut window = window(1, 3);
+    resync(&mut window, &[3, 2, 1], |window| {
+        arrive(window, dto(4));
+        for n in [2, 4] {
+            let edited = named(&id(n), "edited");
+            window.note_update(&id(n), Some(edited.clone()));
+            window.update(edited, None);
+        }
+    });
+    assert_eq!(texts(&window), ["m001", "edited", "m003", "edited"]);
+}
+
+#[test]
+fn a_missed_row_between_a_pending_one_and_a_later_known_one_gets_its_own_seq() {
+    let mut window = window(1, 1);
+    window.prepend(StoredMessage {
+        dto: named("local", "local"),
+        client_id: Some("local".into()),
+        send: SendStatus::Pending,
+    });
+    window.reconcile_echo(dto(3));
+    window.apply_resync(page(&[3, 2, 1]), true);
+    assert_consistent(&window);
+}
+
+#[test]
+fn a_message_from_before_the_gap_that_the_resync_lacks_was_deleted_during_it() {
+    let mut window = window(1, 3);
+    // A slow older page is out while the message arrives, and still out after the gap.
+    window.begin_fetch();
+    arrive(&mut window, dto(4));
+    window.mark_stale();
+    resync(&mut window, &[3, 2, 1], |_| {});
+    window.end_fetch();
+    assert_eq!(ids(&window), [1, 2, 3].map(id));
+}
+
+// --- end bug:resync-live ---

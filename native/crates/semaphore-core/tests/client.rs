@@ -2268,3 +2268,63 @@ async fn drive_runs_until_shutdown() {
     rig.core.shutdown();
     driver.await.unwrap();
 }
+
+// --- A message that arrives while a resync reads ---
+
+/// An open channel whose resync read has taken its snapshot and not answered yet.
+async fn held_resync() -> (
+    Rig,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::task::JoinHandle<()>,
+) {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 3))
+        .await;
+    rig.core.run_until_idle().await;
+    let requests = page_requests(&rig);
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.gate.lock().unwrap() = Some(gate);
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    let core = rig.core.clone();
+    let running = tokio::spawn(async move { core.run_until_idle().await });
+    while page_requests(&rig) == requests {
+        tokio::task::yield_now().await;
+    }
+    rig.sync();
+    (rig, release, running)
+}
+
+#[tokio::test]
+async fn a_message_that_arrives_during_a_resync_is_not_lost() {
+    let (mut rig, release, running) = held_resync().await;
+    rig.core
+        .ingest(new_message("during", "someone", "while reading"));
+    release.send(()).unwrap();
+    running.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "during"]);
+}
+
+#[tokio::test]
+async fn our_message_acked_during_a_resync_is_shown_once() {
+    let (mut rig, release, running) = held_resync().await;
+    rig.realtime.ack_ok("sent");
+    let nonce = rig
+        .core
+        .send_message(channel(), draft("mine"))
+        .await
+        .unwrap();
+    rig.core.run_until_idle().await;
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "sent"], "the ack is in");
+    release.send(()).unwrap();
+    running.await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "sent"]);
+    rig.core.ingest(echo("sent", &nonce, "mine"));
+    rig.settle().await;
+    assert_eq!(rig.ids(), ["m-0", "m-1", "m-2", "sent"]);
+}
