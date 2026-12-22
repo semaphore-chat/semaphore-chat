@@ -30,6 +30,10 @@ const HEARD_RMS: f64 = 800.0;
 const MY_HZ: f64 = 440.0;
 const THEIR_HZ: f64 = 1000.0;
 const WAIT: Duration = Duration::from_secs(20);
+/// How long the server may take to drop us from a room we closed. A loaded one can miss the
+/// goodbye and only notice when the connection times out, after about 21 s. A room that was
+/// never closed stays connected, and listed, for good.
+const GONE: Duration = Duration::from_secs(45);
 /// How long a leave may take: it waits for nothing that can hang.
 const PROMPT: Duration = Duration::from_secs(8);
 
@@ -121,12 +125,16 @@ async fn within<T>(what: &str, future: impl std::future::Future<Output = T>) -> 
         .unwrap_or_else(|_| panic!("{what}: nothing after {WAIT:?}"))
 }
 
-async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
+async fn eventually(what: &str, check: impl FnMut() -> bool) {
+    eventually_within(WAIT, what, check).await;
+}
+
+async fn eventually_within(limit: Duration, what: &str, mut check: impl FnMut() -> bool) {
     let started = Instant::now();
     while !check() {
         assert!(
-            started.elapsed() < WAIT,
-            "{what}: still false after {WAIT:?}"
+            started.elapsed() < limit,
+            "{what}: still false after {limit:?}"
         );
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
@@ -161,7 +169,10 @@ async fn assert_in_call(url: &str, room: &str, me: &Peer, them: &Peer) {
 }
 
 async fn assert_not_in(url: &str, room: &str) {
-    eventually("I am gone from the room", || published(url, room).is_none()).await;
+    eventually_within(GONE, "I am gone from the room", || {
+        published(url, room).is_none()
+    })
+    .await;
     holds("out of the room", || published(url, room).is_none()).await;
 }
 
