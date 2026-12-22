@@ -226,6 +226,13 @@ class AuthStore(
     /** The token the reset screen redeems; never shown. */
     private var token: String? = null
 
+    /**
+     * Opening Reset password (its state, the screen, the token) and dropping it once it is off the
+     * stack each happen whole: the drop runs on [scope], and half way through an opening it would
+     * take the new one's token.
+     */
+    private val resetLock = Any()
+
     init {
         // Core's attempt, on this scope: each read is its newest state.
         scope.launch {
@@ -244,9 +251,11 @@ class AuthStore(
             // last saw, which the stack's flow would not send again.
             navigator.revisions.collect {
                 // The stack as it is now, not as it was when this value was sent.
-                if (Route.ResetPassword !in navigator.stack.value && (token != null || resetState.value != null)) {
-                    token = null
-                    resetState.value = null
+                synchronized(resetLock) {
+                    if (Route.ResetPassword !in navigator.stack.value && (token != null || resetState.value != null)) {
+                        token = null
+                        resetState.value = null
+                    }
                 }
             }
         }
@@ -466,9 +475,11 @@ class AuthStore(
             is ResetLink.Token -> {
                 // The link has done its job: only the token is kept, and only while Reset is open.
                 forgotState.update { it?.copy(resetLink = "") }
-                resetState.value = ResetState(state.server, target = rules.target(state.server.url))
-                navigator.push(Route.ResetPassword)
-                token = read.token
+                synchronized(resetLock) {
+                    resetState.value = ResetState(state.server, target = rules.target(state.server.url))
+                    navigator.push(Route.ResetPassword)
+                    token = read.token
+                }
                 null
             }
             is ResetLink.WrongServer -> rules.wrongServer(read.link, read.server)
