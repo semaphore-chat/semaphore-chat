@@ -198,7 +198,7 @@ impl State {
         if !window.is_loaded() {
             return;
         }
-        window.stale = true;
+        window.mark_stale();
         window.gaps += 1;
         if !on_screen {
             return;
@@ -480,6 +480,7 @@ impl Core {
                         ResyncOutcome::NeedsReset => {
                             log::debug!("resync window outcome=reset rows={}", rows.len());
                             window.apply_live_page(rows.clone(), token.clone());
+                            window.drop_before_gap();
                             replaced = true;
                             false
                         }
@@ -512,7 +513,9 @@ impl Core {
         }
     }
 
-    /// `(rows newest first, the token after them, whether they reach the oldest loaded row)`.
+    /// Pages back until `oldest` is read. `(rows newest first, the token after them, whether they
+    /// reach the start of the history)`. Older rows may be loaded while this reads, so finding
+    /// `oldest` doesn't say the rows cover everything loaded.
     async fn fetch_until(
         &self,
         conversation: &Conversation,
@@ -531,10 +534,11 @@ impl Core {
             token = next;
             let reached = oldest.is_some_and(|id| rows.iter().any(|row| row.id == id));
             if reached || token.is_none() {
-                return Ok((rows, token, true));
+                break;
             }
         }
-        Ok((rows, token, false))
+        let reaches_oldest = token.is_none();
+        Ok((rows, token, reaches_oldest))
     }
 }
 
@@ -641,6 +645,9 @@ impl State {
             }
             Fetched::Newest(rows, token) => window.apply_live_page(rows, token),
             Fetched::Thread(replies) => window.apply_thread(replies),
+        }
+        if !load.gapped {
+            window.drop_before_gap();
         }
         window.end_fetch();
         load.done.send_replace(Some(Ok(())));

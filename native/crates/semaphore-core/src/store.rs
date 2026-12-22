@@ -128,6 +128,9 @@ enum Touch {
     /// A change to a message. One the response doesn't include is outside the rows: leave it out.
     Update(Box<MessageDto>),
     Delete(String),
+    /// A send the server took, its row renamed to the message's id: put back if a reset whose
+    /// answer predates it dropped the row.
+    Sent(Box<StoredMessage>),
 }
 
 /// What a resync of the loaded rows found.
@@ -182,6 +185,8 @@ pub struct Window {
     send_reset: bool,
     fetching: u32,
     touched: Vec<Touch>,
+    /// How much of `touched` is from before the latest gap: see `arrived_since_gap`.
+    gap_mark: usize,
     pub last_used: u64,
     /// The last revision handed out. Revisions are unique within a window, not per row: a resync
     /// can slot a missed row at the seq of a row it just deleted, and the UI tells rows apart by
@@ -508,6 +513,7 @@ impl Window {
     pub fn end_fetch(&mut self) {
         self.fetching = self.fetching.saturating_sub(1);
         let touches = if self.fetching == 0 {
+            self.gap_mark = 0;
             std::mem::take(&mut self.touched)
         } else {
             self.touched.clone()
@@ -524,6 +530,9 @@ impl Window {
                 Touch::Update(dto) => self.update_keeping_send(*dto),
                 Touch::Delete(id) => {
                     self.delete(&id);
+                }
+                Touch::Sent(message) => {
+                    self.prepend(*message);
                 }
             }
         }
@@ -561,6 +570,41 @@ impl Window {
         if let Some(dto) = dto {
             self.touched.push(Touch::Update(Box::new(dto)));
         }
+    }
+
+    /// Records that a send of ours is now this message, if a fetch is running.
+    pub fn note_sent(&mut self, message: &StoredMessage) {
+        if self.fetching > 0 {
+            self.touched.push(Touch::Sent(Box::new(message.clone())));
+        }
+    }
+
+    /// The rows may have missed events from here on.
+    pub fn mark_stale(&mut self) {
+        self.stale = true;
+        self.gap_mark = self.touched.len();
+    }
+
+    /// Messages that came in while a fetch ran: a resync's answer may be from before them, so one
+    /// it lacks wasn't deleted. What came before the latest gap doesn't count: it may have been
+    /// deleted unheard.
+    fn arrived_since_gap(&self) -> HashSet<String> {
+        self.touched[self.gap_mark..]
+            .iter()
+            .filter_map(|touch| match touch {
+                Touch::Upsert(dto) => Some(dto.id.clone()),
+                Touch::Sent(message) => Some(message.dto.id.clone()),
+                Touch::Update(_) | Touch::Delete(_) => None,
+            })
+            .collect()
+    }
+
+    /// An answer read since the latest gap has replaced or merged the rows. What was noted before
+    /// the gap is older than it: replayed, it could bring back an old text, or a message deleted
+    /// unheard. Any other answer from before the gap is dropped (`Window::gaps`), so nothing needs
+    /// it.
+    pub fn drop_before_gap(&mut self) {
+        self.touched.drain(..std::mem::take(&mut self.gap_mark));
     }
 
     pub fn note_delete(&mut self, id: &str) {
@@ -737,16 +781,21 @@ impl Window {
     }
 
     /// Merges what the server says after a gap, keeping each surviving row's `seq`. `server` runs
-    /// newest first from the live edge. When `reaches_oldest` it covers every loaded row, so a row
-    /// it doesn't have was deleted during the gap.
+    /// newest first from the live edge, read since the latest gap. When `reaches_oldest` it goes
+    /// back to the start of the history, so a row it doesn't have was deleted during the gap, unless it arrived while the answer was on its
+    /// way: that one stays, with its `seq`, after the rows the gap missed.
     pub fn apply_resync(&mut self, server: Vec<MessageDto>, reaches_oldest: bool) -> ResyncOutcome {
         let server = once_each(server);
         let known: HashSet<&str> = server.iter().map(|dto| dto.id.as_str()).collect();
-        let connects = self
+        let arrived = self.arrived_since_gap();
+        // A row that arrived live says nothing about what lies between it and the older rows.
+        let connects = self.rows.iter().any(|row| {
+            known.contains(row.message.dto.id.as_str()) && !arrived.contains(&row.message.dto.id)
+        });
+        let has_settled = self
             .rows
             .iter()
-            .any(|row| known.contains(row.message.dto.id.as_str()));
-        let has_settled = self.oldest_settled_id().is_some();
+            .any(|row| !row.message.is_placeholder() && !arrived.contains(&row.message.dto.id));
         if has_settled && !connects {
             return ResyncOutcome::NeedsReset;
         }
@@ -768,6 +817,7 @@ impl Window {
                     row.seq >= from
                         && !row.message.is_placeholder()
                         && !known.contains(row.message.dto.id.as_str())
+                        && !arrived.contains(&row.message.dto.id)
                 })
                 .map(|row| row.message.dto.id.clone())
                 .collect();
@@ -783,10 +833,14 @@ impl Window {
         oldest_first.reverse();
         for dto in oldest_first {
             if let Some(seq) = self.by_id.get(&dto.id).copied() {
-                if !self.slot_between(before, Some(seq), std::mem::take(&mut run)) {
-                    return ResyncOutcome::NeedsReset;
+                // Our own row stays where it was while pending, which can be before messages the
+                // server has ahead of it. Missed rows go by the rows that are in order.
+                if Some(seq) > before {
+                    if !self.slot_between(before, Some(seq), std::mem::take(&mut run)) {
+                        return ResyncOutcome::NeedsReset;
+                    }
+                    before = Some(seq);
                 }
-                before = Some(seq);
                 if self.differs(&dto) {
                     self.update_keeping_send(dto);
                 }
@@ -794,16 +848,21 @@ impl Window {
                 run.push(dto);
             }
         }
-        // What's left is newer than every known row, but goes before rows still being sent.
-        let first_unsettled = self
+        // What's left is newer than every known row, but goes before rows still being sent and
+        // rows that arrived after the answer was read.
+        let first_later = self
             .rows
             .iter()
-            .find(|row| Some(row.seq) > before && row.message.is_placeholder())
+            .find(|row| {
+                Some(row.seq) > before
+                    && (row.message.is_placeholder() || arrived.contains(&row.message.dto.id))
+            })
             .map(|row| row.seq);
-        if !self.slot_between(before, first_unsettled, run) {
+        if !self.slot_between(before, first_later, run) {
             return ResyncOutcome::NeedsReset;
         }
         self.stale = false;
+        self.drop_before_gap();
         self.evict_oldest();
         ResyncOutcome::Merged
     }
@@ -838,6 +897,13 @@ impl Window {
                 (self.low, SEQ_STEP)
             }
             (Some(after), Some(before)) => {
+                // Rows the walk passed over (still being sent, or newer than the answer) stay
+                // after the run.
+                let next = self.rows.partition_point(|row| row.seq <= after);
+                let before = self
+                    .rows
+                    .get(next)
+                    .map_or(before, |row| row.seq.min(before));
                 let step = (before - after) / (count + 1);
                 if step < 1 {
                     return false;
