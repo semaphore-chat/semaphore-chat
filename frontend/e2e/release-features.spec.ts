@@ -26,7 +26,7 @@ async function openChannelPermissions(page: Page, communityId: string, channelNa
   // The settings rows are plain boxes: take the nearest one holding an edit button
   const row = page
     .getByText(channelName, { exact: true })
-    .locator("xpath=ancestor::div[.//button[@title='Edit channel']][1]");
+    .locator("xpath=ancestor::div[.//button[@aria-label='Edit channel']][1]");
   await row.getByRole('button', { name: 'Edit channel' }).click();
   await page.getByRole('tab', { name: 'Permissions' }).click();
   await expect(page.getByRole('radiogroup', { name: 'Channel permission preset' })).toBeVisible();

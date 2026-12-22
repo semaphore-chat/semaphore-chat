@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Typography, IconButton, Skeleton } from "@mui/material";
+import { Box, Typography, IconButton, Skeleton, Tooltip } from "@mui/material";
 import { ArrowBack } from "@mui/icons-material";
 import { DMVoiceControls } from "../DirectMessage/DMVoiceControls";
 import { MemberListDrawerButton } from "../Message/MemberListDrawerButton";
@@ -42,9 +42,11 @@ export const DMChatHeader: React.FC<DMChatHeaderProps> = ({
             and members buttons out of the header. */}
         <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flex: 1, minWidth: 0 }}>
           {showBackButton && onBack && (
-            <IconButton onClick={onBack} size="small" edge="start">
-              <ArrowBack />
-            </IconButton>
+            <Tooltip title="Go back">
+              <IconButton onClick={onBack} size="small" edge="start" aria-label="Go back">
+                <ArrowBack />
+              </IconButton>
+            </Tooltip>
           )}
           <Typography variant="h6" noWrap sx={{ fontWeight: 600 }}>
             {unavailable ? (

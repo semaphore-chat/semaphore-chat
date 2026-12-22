@@ -20,6 +20,7 @@ import {
   Divider,
   CircularProgress,
   Alert,
+  Tooltip,
 } from '@mui/material';
 import CloseIcon from '@mui/icons-material/Close';
 import CheckIcon from '@mui/icons-material/Check';
@@ -120,9 +121,11 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
           }}
         >
           <Typography variant="h6">Notifications</Typography>
-          <IconButton onClick={onClose} size="small">
-            <CloseIcon />
-          </IconButton>
+          <Tooltip title="Close">
+            <IconButton onClick={onClose} size="small" aria-label="Close">
+              <CloseIcon />
+            </IconButton>
+          </Tooltip>
         </Box>
 
         {/* Mark All as Read Button */}
@@ -173,23 +176,27 @@ export const NotificationCenter: React.FC<NotificationCenterProps> = ({
                     secondaryAction={
                       <Box>
                         {!notification.read && (
+                          <Tooltip title="Mark as read">
+                            <IconButton
+                              edge="end"
+                              size="small"
+                              onClick={() => handleMarkAsRead(notification.id)}
+                              aria-label="Mark as read"
+                            >
+                              <CheckIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        )}
+                        <Tooltip title="Delete">
                           <IconButton
                             edge="end"
                             size="small"
-                            onClick={() => handleMarkAsRead(notification.id)}
-                            title="Mark as read"
+                            onClick={() => handleDelete(notification.id)}
+                            aria-label="Delete"
                           >
-                            <CheckIcon fontSize="small" />
+                            <DeleteIcon fontSize="small" />
                           </IconButton>
-                        )}
-                        <IconButton
-                          edge="end"
-                          size="small"
-                          onClick={() => handleDelete(notification.id)}
-                          title="Delete"
-                        >
-                          <DeleteIcon fontSize="small" />
-                        </IconButton>
+                        </Tooltip>
                       </Box>
                     }
                   >

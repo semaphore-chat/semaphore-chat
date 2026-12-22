@@ -6,6 +6,7 @@ import {
   Toolbar,
   Typography,
   IconButton,
+  Tooltip,
   Slide,
   Box,
 } from '@mui/material';
@@ -108,14 +109,16 @@ export const ResponsiveDialog: React.FC<ResponsiveDialogProps> = ({
               {title}
             </Typography>
             {titleActions}
-            <IconButton
-              edge="end"
-              color="inherit"
-              onClick={handleCloseClick}
-              aria-label="close"
-            >
-              <CloseIcon />
-            </IconButton>
+            <Tooltip title="Close">
+              <IconButton
+                edge="end"
+                color="inherit"
+                onClick={handleCloseClick}
+                aria-label="close"
+              >
+                <CloseIcon />
+              </IconButton>
+            </Tooltip>
           </Toolbar>
         </AppBar>
       ) : (

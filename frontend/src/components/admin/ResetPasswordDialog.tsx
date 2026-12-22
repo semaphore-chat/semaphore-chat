@@ -11,6 +11,7 @@ import {
   InputAdornment,
   Typography,
   CircularProgress,
+  Tooltip,
 } from '@mui/material';
 import {
   Visibility,
@@ -53,6 +54,7 @@ const ResetPasswordDialog: React.FC<ResetPasswordDialogProps> = ({
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const passwordToggleLabel = showPassword ? 'Hide password' : 'Show password';
 
   const { mutateAsync: setUserPassword, isPending } = useMutation(
     userControllerSetUserPasswordMutation(),
@@ -144,16 +146,16 @@ const ResetPasswordDialog: React.FC<ResetPasswordDialogProps> = ({
               InputProps={{
                 endAdornment: (
                   <InputAdornment position="end">
-                    <IconButton
-                      aria-label={
-                        showPassword ? 'Hide password' : 'Show password'
-                      }
-                      onClick={() => setShowPassword(!showPassword)}
-                      edge="end"
-                      size="small"
-                    >
-                      {showPassword ? <VisibilityOff /> : <Visibility />}
-                    </IconButton>
+                    <Tooltip title={passwordToggleLabel}>
+                      <IconButton
+                        aria-label={passwordToggleLabel}
+                        onClick={() => setShowPassword(!showPassword)}
+                        edge="end"
+                        size="small"
+                      >
+                        {showPassword ? <VisibilityOff /> : <Visibility />}
+                      </IconButton>
+                    </Tooltip>
                   </InputAdornment>
                 ),
               }}

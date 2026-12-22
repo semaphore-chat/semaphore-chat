@@ -433,19 +433,22 @@ const RoleUsers: React.FC<{ roleId: string; onRemoveUser: () => void }> = ({
                 secondary={user.displayName ? `@${user.username}` : undefined}
               />
               <ListItemSecondaryAction>
-                <Tooltip title="Remove from role">
-                  <IconButton
-                    edge="end"
-                    size="small"
-                    onClick={() => handleRemoveUser(user.userId)}
-                    disabled={removing === user.userId}
-                  >
-                    {removing === user.userId ? (
-                      <CircularProgress size={20} />
-                    ) : (
-                      <PersonRemoveIcon fontSize="small" />
-                    )}
-                  </IconButton>
+                <Tooltip title="Remove from role" describeChild>
+                  <span>
+                    <IconButton
+                      edge="end"
+                      size="small"
+                      onClick={() => handleRemoveUser(user.userId)}
+                      disabled={removing === user.userId}
+                      aria-label="Remove from role"
+                    >
+                      {removing === user.userId ? (
+                        <CircularProgress size={20} />
+                      ) : (
+                        <PersonRemoveIcon fontSize="small" />
+                      )}
+                    </IconButton>
+                  </span>
                 </Tooltip>
               </ListItemSecondaryAction>
             </ListItem>

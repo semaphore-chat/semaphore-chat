@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { refreshFloatDockRegion, useFloatRegionRef } from "../../hooks/useFloatDockRegion";
-import { Box, Fab } from "@mui/material";
+import { Box, Fab, Tooltip } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
 import { useQueryClient } from "@tanstack/react-query";
@@ -487,20 +487,22 @@ const MessageContainer: React.FC<MessageContainerProps> = ({
             Jump to Present
           </Fab>
         ) : !atBottom && (
-          <Fab
-            size="small"
-            onClick={scrollToBottom}
-            aria-label="Scroll to latest messages"
-            style={{ bottom: fabBottom }}
-            sx={{
-              position: "absolute",
-              right: 16,
-              backgroundColor: "primary.main",
-              "&:hover": { backgroundColor: "primary.dark" },
-            }}
-          >
-            <KeyboardArrowDownIcon />
-          </Fab>
+          <Tooltip title="Scroll to latest messages">
+            <Fab
+              size="small"
+              onClick={scrollToBottom}
+              aria-label="Scroll to latest messages"
+              style={{ bottom: fabBottom }}
+              sx={{
+                position: "absolute",
+                right: 16,
+                backgroundColor: "primary.main",
+                "&:hover": { backgroundColor: "primary.dark" },
+              }}
+            >
+              <KeyboardArrowDownIcon />
+            </Fab>
+          </Tooltip>
         )}
       </Box>
 

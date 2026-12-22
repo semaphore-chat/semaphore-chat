@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { IconButton, Popover, Box, Typography, TextField, InputAdornment } from '@mui/material';
+import { IconButton, Popover, Box, Typography, TextField, InputAdornment, Tooltip } from '@mui/material';
 import { AddReaction as AddReactionIcon, Search as SearchIcon, Clear as ClearIcon } from '@mui/icons-material';
 import { useResponsive } from '../../hooks/useResponsive';
 import { MobileSheet } from '../Mobile/common/MobileSheet';
@@ -170,13 +170,16 @@ const EmojiPickerContent: React.FC<{
             ),
             endAdornment: searchQuery && (
               <InputAdornment position="end">
-                <IconButton
-                  size="small"
-                  onClick={() => setSearchQuery('')}
-                  sx={{ p: 0.5 }}
-                >
-                  <ClearIcon sx={{ fontSize: 'icon.sm' }} />
-                </IconButton>
+                <Tooltip title="Clear search">
+                  <IconButton
+                    size="small"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    sx={{ p: 0.5 }}
+                  >
+                    <ClearIcon sx={{ fontSize: 'icon.sm' }} />
+                  </IconButton>
+                </Tooltip>
               </InputAdornment>
             ),
           }}
@@ -304,6 +307,7 @@ const EmojiPickerContent: React.FC<{
                 {emojis.map((emoji, cellIndex) => (
                   <IconButton
                     key={`${categoryName}-${emoji}`}
+                    title={emojiName(emoji) === emoji ? undefined : emojiName(emoji)}
                     ref={setCellRef(categoryName, cellIndex)}
                     tabIndex={isActiveCell(categoryName, cellIndex) ? 0 : -1}
                     onFocus={handleCellFocus(categoryName, cellIndex)}
@@ -505,15 +509,17 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
 
   return (
     <>
-      <IconButton
-        size="small"
-        onClick={handleClick}
-        aria-label="Add reaction"
-        aria-haspopup="true"
-        aria-expanded={open}
-      >
-        <AddReactionIcon fontSize="small" />
-      </IconButton>
+      <Tooltip title="Add reaction">
+        <IconButton
+          size="small"
+          onClick={handleClick}
+          aria-label="Add reaction"
+          aria-haspopup="true"
+          aria-expanded={open}
+        >
+          <AddReactionIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
       <Popover
         open={open}
         anchorEl={anchorEl}

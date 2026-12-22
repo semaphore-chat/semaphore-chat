@@ -12,6 +12,7 @@ import {
   Typography,
   IconButton,
   Divider,
+  Tooltip,
 } from '@mui/material';
 import { Close as CloseIcon } from '@mui/icons-material';
 import { MOBILE_ANIMATIONS, TOUCH_TARGETS } from '../../../utils/breakpoints';
@@ -107,14 +108,16 @@ export const MobileSheet: React.FC<MobileSheetProps> = ({
               {title || ''}
             </Typography>
             {showCloseButton && (
-              <IconButton
-                onClick={onClose}
-                size="small"
-                sx={{ mr: -1, minWidth: TOUCH_TARGETS.MINIMUM, minHeight: TOUCH_TARGETS.MINIMUM }}
-                aria-label="Close"
-              >
-                <CloseIcon />
-              </IconButton>
+              <Tooltip title="Close">
+                <IconButton
+                  onClick={onClose}
+                  size="small"
+                  sx={{ mr: -1, minWidth: TOUCH_TARGETS.MINIMUM, minHeight: TOUCH_TARGETS.MINIMUM }}
+                  aria-label="Close"
+                >
+                  <CloseIcon />
+                </IconButton>
+              </Tooltip>
             )}
           </Box>
           <Divider />

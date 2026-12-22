@@ -94,17 +94,21 @@ export const MessageToolbar: React.FC<MessageToolbarProps> = ({
           >
             Delete?
           </Typography>
-          <IconButton
-            size="small"
-            onClick={onConfirmDelete}
-            color="error"
-            aria-label="Confirm delete"
-          >
-            <CheckIcon fontSize="small" />
-          </IconButton>
-          <IconButton size="small" onClick={onCancelDelete} aria-label="Cancel delete">
-            <CancelIcon fontSize="small" />
-          </IconButton>
+          <Tooltip title="Confirm delete">
+            <IconButton
+              size="small"
+              onClick={onConfirmDelete}
+              color="error"
+              aria-label="Confirm delete"
+            >
+              <CheckIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
+          <Tooltip title="Cancel delete">
+            <IconButton size="small" onClick={onCancelDelete} aria-label="Cancel delete">
+              <CancelIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
         </>
       ) : (
         <>
@@ -140,19 +144,23 @@ export const MessageToolbar: React.FC<MessageToolbarProps> = ({
             </Tooltip>
           )}
           {canEdit && (
-            <IconButton size="small" onClick={onEdit} aria-label="Edit message">
-              <EditIcon fontSize="small" />
-            </IconButton>
+            <Tooltip title="Edit message">
+              <IconButton size="small" onClick={onEdit} aria-label="Edit message">
+                <EditIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           )}
           {canDelete && (
-            <IconButton
-              size="small"
-              onClick={onDelete}
-              color="error"
-              aria-label="Delete message"
-            >
-              <DeleteIcon fontSize="small" />
-            </IconButton>
+            <Tooltip title="Delete message">
+              <IconButton
+                size="small"
+                onClick={onDelete}
+                color="error"
+                aria-label="Delete message"
+              >
+                <DeleteIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           )}
         </>
       )}

@@ -9,6 +9,7 @@ import {
   Alert,
   InputAdornment,
   IconButton,
+  Tooltip,
 } from '@mui/material';
 import {
   Visibility,
@@ -75,6 +76,8 @@ const AdminSetupStep: React.FC<AdminSetupStepProps> = ({
     }
   };
 
+  const passwordToggleLabel = showPassword ? 'Hide password' : 'Show password';
+
   return (
     <Box>
       <Box sx={{ textAlign: 'center', mb: 4 }}>
@@ -119,12 +122,15 @@ const AdminSetupStep: React.FC<AdminSetupStepProps> = ({
               InputProps={{
                 endAdornment: (
                   <InputAdornment position="end">
-                    <IconButton
-                      onClick={() => setShowPassword(!showPassword)}
-                      edge="end"
-                    >
-                      {showPassword ? <VisibilityOff /> : <Visibility />}
-                    </IconButton>
+                    <Tooltip title={passwordToggleLabel}>
+                      <IconButton
+                        onClick={() => setShowPassword(!showPassword)}
+                        edge="end"
+                        aria-label={passwordToggleLabel}
+                      >
+                        {showPassword ? <VisibilityOff /> : <Visibility />}
+                      </IconButton>
+                    </Tooltip>
                   </InputAdornment>
                 ),
               }}

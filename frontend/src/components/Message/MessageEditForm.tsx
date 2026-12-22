@@ -7,7 +7,7 @@
 
 import { stripBidi } from "../../utils/bidi";
 import React from "react";
-import { Box, TextField, IconButton, Chip } from "@mui/material";
+import { Box, TextField, IconButton, Chip, Tooltip } from "@mui/material";
 import CheckIcon from "@mui/icons-material/Check";
 import CancelIcon from "@mui/icons-material/Cancel";
 import CloseIcon from "@mui/icons-material/Close";
@@ -64,17 +64,24 @@ export const MessageEditForm: React.FC<MessageEditFormProps> = ({
           helperText={error ?? undefined}
           slotProps={{ formHelperText: error !== null ? { role: "alert" } : undefined }}
         />
-        <IconButton
-          size="small"
-          onClick={onSave}
-          disabled={!editText.trim() && editAttachments.length === 0}
-          color="primary"
-        >
-          <CheckIcon fontSize="small" />
-        </IconButton>
-        <IconButton size="small" onClick={onCancel}>
-          <CancelIcon fontSize="small" />
-        </IconButton>
+        <Tooltip title="Save message" describeChild>
+          <span>
+            <IconButton
+              size="small"
+              onClick={onSave}
+              disabled={!editText.trim() && editAttachments.length === 0}
+              color="primary"
+              aria-label="Save message"
+            >
+              <CheckIcon fontSize="small" />
+            </IconButton>
+          </span>
+        </Tooltip>
+        <Tooltip title="Cancel editing">
+          <IconButton size="small" onClick={onCancel} aria-label="Cancel editing">
+            <CancelIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </Box>
       {editAttachments.length > 0 && (
         <Box sx={{ display: "flex", flexWrap: "wrap", gap: 0.5, mt: 1 }}>

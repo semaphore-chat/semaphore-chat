@@ -251,6 +251,7 @@ export default function MessageInput({
 
   // Attaching files can be turned off per channel (ATTACH_FILES)
   const canAttach = availability.canAttach ?? true;
+  const composerActionsLabel = "Add attachment, GIF or emoji";
   const attachDisabledHint = availability.channelName
     ? `Attaching files is turned off in #${availability.channelName}`
     : "Attaching files is turned off in this channel";
@@ -632,17 +633,24 @@ export default function MessageInput({
           sx={compactComposer ? { p: 1, gap: 0.5, alignItems: "flex-end" } : undefined}
         >
           {compactComposer && (
-            <IconButton
-              ref={plusButtonRef}
-              onClick={handleOpenActionsSheet}
-              disabled={sending}
-              aria-label="Add attachment, GIF or emoji"
-              aria-haspopup="dialog"
-              aria-expanded={actionsSheetOpen}
-              sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }}
-            >
-              <AddIcon />
-            </IconButton>
+            <Tooltip title={composerActionsLabel} describeChild>
+              <Box
+                component="span"
+                sx={{ display: "inline-flex", flexShrink: 0 }}
+              >
+                <IconButton
+                  ref={plusButtonRef}
+                  onClick={handleOpenActionsSheet}
+                  disabled={sending}
+                  aria-label={composerActionsLabel}
+                  aria-haspopup="dialog"
+                  aria-expanded={actionsSheetOpen}
+                  sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }}
+                >
+                  <AddIcon />
+                </IconButton>
+              </Box>
+            </Tooltip>
           )}
           <StyledTextField
             fullWidth
@@ -707,28 +715,36 @@ export default function MessageInput({
           />
           {!compactComposer && (
             <>
-              <IconButton
-                ref={emojiButtonRef}
-                onClick={handleEmojiButtonClick}
-                disabled={sending}
-                aria-label="add emoji"
-                aria-haspopup="true"
-                aria-expanded={emojiPickerOpen}
-              >
-                <EmojiEmotionsOutlinedIcon />
-              </IconButton>
+              <Tooltip title="Add emoji" describeChild>
+                <span>
+                  <IconButton
+                    ref={emojiButtonRef}
+                    onClick={handleEmojiButtonClick}
+                    disabled={sending}
+                    aria-label="add emoji"
+                    aria-haspopup="true"
+                    aria-expanded={emojiPickerOpen}
+                  >
+                    <EmojiEmotionsOutlinedIcon />
+                  </IconButton>
+                </span>
+              </Tooltip>
               {gifSearchEnabled && (
-                <IconButton
-                  onClick={handleGifButtonClick}
-                  disabled={sending}
-                  aria-label="add gif"
-                  aria-haspopup="true"
-                  aria-expanded={gifPickerOpen}
-                >
-                  <GifBoxOutlinedIcon />
-                </IconButton>
+                <Tooltip title="Add gif" describeChild>
+                  <span>
+                    <IconButton
+                      onClick={handleGifButtonClick}
+                      disabled={sending}
+                      aria-label="add gif"
+                      aria-haspopup="true"
+                      aria-expanded={gifPickerOpen}
+                    >
+                      <GifBoxOutlinedIcon />
+                    </IconButton>
+                  </span>
+                </Tooltip>
               )}
-              <Tooltip title={canAttach ? "" : attachDisabledHint}>
+              <Tooltip title={canAttach ? "Attach file" : attachDisabledHint} describeChild>
                 <span>
                   <IconButton
                     onClick={handleFileButtonClick}
@@ -742,19 +758,22 @@ export default function MessageInput({
             </>
           )}
           {showSendButton && (
-            <IconButton
-              color="primary"
-              type="submit"
-              disabled={sending || !hasContent}
-              aria-label="send"
-              sx={
-                compactComposer
-                  ? { width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }
-                  : undefined
-              }
-            >
-              {sending ? <CircularProgress size={24} /> : <SendIcon />}
-            </IconButton>
+            <Tooltip title="Send" describeChild>
+              <Box
+                component="span"
+                sx={{ display: "inline-flex", flexShrink: 0 }}
+              >
+                <IconButton
+                  color="primary"
+                  type="submit"
+                  disabled={sending || !hasContent}
+                  aria-label="send"
+                  sx={compactComposer ? { width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 } : undefined}
+                >
+                  {sending ? <CircularProgress size={24} /> : <SendIcon />}
+                </IconButton>
+              </Box>
+            </Tooltip>
           )}
         </StyledPaper>
       </form>

@@ -7,6 +7,7 @@ import {
   InputAdornment,
   IconButton,
   Popover,
+  Tooltip,
 } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
@@ -144,9 +145,11 @@ export const MessageSearchBody: React.FC<MessageSearchBodyProps> = ({
           ),
           endAdornment: query && (
             <InputAdornment position="end">
-              <IconButton size="small" onClick={() => setQuery("")}>
-                <CloseIcon fontSize="small" />
-              </IconButton>
+              <Tooltip title="Clear search">
+                <IconButton size="small" onClick={() => setQuery("")} aria-label="Clear search">
+                  <CloseIcon fontSize="small" />
+                </IconButton>
+              </Tooltip>
             </InputAdornment>
           ),
         }}

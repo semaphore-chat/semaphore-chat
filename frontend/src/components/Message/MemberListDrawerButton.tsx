@@ -65,9 +65,11 @@ export const MemberListDrawerButton: React.FC<MemberListDrawerButtonProps> = ({
             <Typography variant="h6" sx={{ fontSize: 'scale.lg', fontWeight: 600 }}>
               Members
             </Typography>
-            <IconButton size="small" aria-label="Close members" onClick={() => setOpen(false)} sx={{ mr: -1 }}>
-              <CloseIcon fontSize="small" />
-            </IconButton>
+            <Tooltip title="Close members">
+              <IconButton size="small" aria-label="Close members" onClick={() => setOpen(false)} sx={{ mr: -1 }}>
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           </Box>
           <Box sx={{ flex: 1, overflow: "auto" }}>
             <MemberListContainer

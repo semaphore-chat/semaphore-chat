@@ -192,15 +192,20 @@ const PendingAttachmentTile: React.FC<PendingAttachmentTileProps> = ({ clientId,
         )}
       </Box>
       {uploading && (
-        <Tooltip title="Cancel upload">
-          <IconButton
-            onClick={() => void run(() => removeAttachment(clientId, file.localId))}
-            disabled={busy}
-            aria-label={`Cancel uploading ${file.name}`}
-            sx={{ width: iconSize, height: iconSize, flexShrink: 0 }}
+        <Tooltip title="Cancel upload" describeChild>
+          <Box
+            component="span"
+            sx={{ display: "inline-flex", flexShrink: 0 }}
           >
-            <CloseIcon fontSize="small" />
-          </IconButton>
+            <IconButton
+              onClick={() => void run(() => removeAttachment(clientId, file.localId))}
+              disabled={busy}
+              aria-label={`Cancel uploading ${file.name}`}
+              sx={{ width: iconSize, height: iconSize, flexShrink: 0 }}
+            >
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </Box>
         </Tooltip>
       )}
     </Box>

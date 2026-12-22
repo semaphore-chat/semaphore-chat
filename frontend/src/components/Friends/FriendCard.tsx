@@ -8,6 +8,7 @@ import {
   Menu,
   MenuItem,
   ListItemIcon,
+  Tooltip,
 } from "@mui/material";
 import {
   MoreVert as MoreIcon,
@@ -57,9 +58,11 @@ const FriendCard: React.FC<FriendCardProps> = ({
     <ListItem
       disablePadding
       secondaryAction={
-        <IconButton edge="end" onClick={handleMenuOpen}>
-          <MoreIcon />
-        </IconButton>
+        <Tooltip title="More options">
+          <IconButton edge="end" onClick={handleMenuOpen} aria-label="More options">
+            <MoreIcon />
+          </IconButton>
+        </Tooltip>
       }
     >
       <ListItemButton onClick={handleMessage}>

@@ -715,6 +715,8 @@ export function generateTheme(
 
       // Tooltip
       MuiTooltip: {
+        // The pointer passes through, so a label never covers the button it opened over.
+        defaultProps: { disableInteractive: true },
         styleOverrides: {
           tooltip: {
             backgroundColor: isDark ? '#2a2d35' : '#333',

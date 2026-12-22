@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Typography, Avatar, IconButton, styled } from "@mui/material";
+import { Box, Typography, Avatar, IconButton, Tooltip, styled } from "@mui/material";
 import { PhotoCamera } from "@mui/icons-material";
 import { useAuthenticatedImage } from "../../hooks/useAuthenticatedImage";
 
@@ -63,22 +63,25 @@ const UserAvatarUpload: React.FC<UserAvatarUploadProps> = React.memo(({
           onChange={onChange}
         />
         <label htmlFor="avatar-upload">
-          <IconButton
-            component="span"
-            sx={{
-              position: "absolute",
-              bottom: 0,
-              right: 0,
-              backgroundColor: "background.paper",
-              border: "2px solid",
-              borderColor: "divider",
-              "&:hover": {
-                backgroundColor: "grey.100",
-              },
-            }}
-          >
-            <PhotoCamera />
-          </IconButton>
+          <Tooltip title="Upload avatar">
+            <IconButton
+              component="span"
+              aria-label="Upload avatar"
+              sx={{
+                position: "absolute",
+                bottom: 0,
+                right: 0,
+                backgroundColor: "background.paper",
+                border: "2px solid",
+                borderColor: "divider",
+                "&:hover": {
+                  backgroundColor: "grey.100",
+                },
+              }}
+            >
+              <PhotoCamera />
+            </IconButton>
+          </Tooltip>
         </label>
       </AvatarUpload>
       <Typography variant="body2" color="text.secondary">

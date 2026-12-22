@@ -337,6 +337,8 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
                     const isFirst = index === 0;
                     const isLastBeforeMember = index === communityRoles.roles.length - 2 && communityRoles.roles[communityRoles.roles.length - 1]?.isDefault && communityRoles.roles[communityRoles.roles.length - 1]?.name === "Member";
                     const isLast = index === communityRoles.roles.length - 1;
+                    const moveUpLabel = `Move ${role.name} up`;
+                    const moveDownLabel = `Move ${role.name} down`;
 
                     return (
                     <TableRow key={role.id}>
@@ -344,22 +346,30 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
                         <TableCell>
                           {!isMemberRole && (
                             <Box display="flex" gap={0}>
-                              <IconButton
-                                size="small"
-                                disabled={isFirst}
-                                onClick={() => handleMoveRole(role.id, "up")}
-                                aria-label={`Move ${role.name} up`}
-                              >
-                                <ArrowUpIcon fontSize="small" />
-                              </IconButton>
-                              <IconButton
-                                size="small"
-                                disabled={isLastBeforeMember || (isLast && !isMemberRole && communityRoles.roles.length === 1)}
-                                onClick={() => handleMoveRole(role.id, "down")}
-                                aria-label={`Move ${role.name} down`}
-                              >
-                                <ArrowDownIcon fontSize="small" />
-                              </IconButton>
+                              <Tooltip title={moveUpLabel} describeChild>
+                                <span>
+                                  <IconButton
+                                    size="small"
+                                    disabled={isFirst}
+                                    onClick={() => handleMoveRole(role.id, "up")}
+                                    aria-label={moveUpLabel}
+                                  >
+                                    <ArrowUpIcon fontSize="small" />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                              <Tooltip title={moveDownLabel} describeChild>
+                                <span>
+                                  <IconButton
+                                    size="small"
+                                    disabled={isLastBeforeMember || (isLast && !isMemberRole && communityRoles.roles.length === 1)}
+                                    onClick={() => handleMoveRole(role.id, "down")}
+                                    aria-label={moveDownLabel}
+                                  >
+                                    <ArrowDownIcon fontSize="small" />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
                             </Box>
                           )}
                         </TableCell>

@@ -379,6 +379,7 @@ const AdminInvitePage: React.FC = () => {
               {filteredInvites.map((invite) => {
                 const status = getInviteStatus(invite);
                 const isDisabled = status !== 'active';
+                const copyLabel = copiedInvite === invite.code ? "Copied!" : "Copy invite link";
                 
                 return (
                   <Box
@@ -409,14 +410,17 @@ const AdminInvitePage: React.FC = () => {
                           >
                             {invite.code}
                           </Typography>
-                          <Tooltip title={copiedInvite === invite.code ? "Copied!" : "Copy invite link"}>
-                            <IconButton
-                              size="small"
-                              onClick={() => handleCopyInvite(invite.code)}
-                              disabled={isDisabled}
-                            >
-                              <CopyIcon fontSize="small" />
-                            </IconButton>
+                          <Tooltip title={copyLabel} describeChild>
+                            <span>
+                              <IconButton
+                                size="small"
+                                onClick={() => handleCopyInvite(invite.code)}
+                                disabled={isDisabled}
+                                aria-label={copyLabel}
+                              >
+                                <CopyIcon fontSize="small" />
+                              </IconButton>
+                            </span>
                           </Tooltip>
                         </Box>
                         <Box display="flex" gap={1} alignItems="center" flexWrap="wrap" mb={1}>
@@ -474,14 +478,18 @@ const AdminInvitePage: React.FC = () => {
                       </Box>
                     </Box>
                     {canDeleteInvites && (
-                      <IconButton
-                        color="error"
-                        onClick={() => handleDeleteInvite(invite)}
-                        disabled={deletingInvite}
-                        sx={{ ml: 1 }}
-                      >
-                        <DeleteIcon />
-                      </IconButton>
+                      <Tooltip title="Delete invite" describeChild>
+                        <Box component="span" sx={{ display: "inline-flex", ml: 1 }}>
+                          <IconButton
+                            color="error"
+                            onClick={() => handleDeleteInvite(invite)}
+                            disabled={deletingInvite}
+                            aria-label="Delete invite"
+                          >
+                            <DeleteIcon />
+                          </IconButton>
+                        </Box>
+                      </Tooltip>
                     )}
                   </Box>
                 );

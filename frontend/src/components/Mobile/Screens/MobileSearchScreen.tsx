@@ -20,6 +20,7 @@ import {
   ToggleButton,
   ToggleButtonGroup,
   Toolbar,
+  Tooltip,
 } from '@mui/material';
 import { ArrowBack as BackIcon, Close as CloseIcon } from '@mui/icons-material';
 import { useNavigate, useSearchParams } from 'react-router-dom';
@@ -114,14 +115,16 @@ export const MobileSearchScreen: React.FC<MobileSearchScreenProps> = ({ communit
         }}
       >
         <Toolbar sx={{ minHeight: LAYOUT_CONSTANTS.APPBAR_HEIGHT_MOBILE, px: 1, gap: 0.5 }}>
-          <IconButton
-            edge="start"
-            onClick={goBack}
-            aria-label="Go back"
-            sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM }}
-          >
-            <BackIcon />
-          </IconButton>
+          <Tooltip title="Go back">
+            <IconButton
+              edge="start"
+              onClick={goBack}
+              aria-label="Go back"
+              sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM }}
+            >
+              <BackIcon />
+            </IconButton>
+          </Tooltip>
           <InputBase
             inputRef={inputRef}
             value={query}
@@ -146,16 +149,18 @@ export const MobileSearchScreen: React.FC<MobileSearchScreenProps> = ({ communit
             }}
           />
           {query && (
-            <IconButton
-              onClick={() => {
-                setQuery('');
-                inputRef.current?.focus();
-              }}
-              aria-label="Clear search"
-              sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM }}
-            >
-              <CloseIcon />
-            </IconButton>
+            <Tooltip title="Clear search">
+              <IconButton
+                onClick={() => {
+                  setQuery('');
+                  inputRef.current?.focus();
+                }}
+                aria-label="Clear search"
+                sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM }}
+              >
+                <CloseIcon />
+              </IconButton>
+            </Tooltip>
           )}
         </Toolbar>
         <Box sx={{ px: 2, pb: 1 }}>

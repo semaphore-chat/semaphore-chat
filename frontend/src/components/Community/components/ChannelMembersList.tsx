@@ -8,6 +8,7 @@ import {
   Divider,
   IconButton,
   Alert,
+  Tooltip,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import ConfirmDialog from "../../Common/ConfirmDialog";
@@ -158,14 +159,18 @@ export const ChannelMembersList: React.FC<ChannelMembersListProps> = ({
                     </Box>
                   </Box>
                   {canDeleteMembers && (
-                    <IconButton
-                      color="error"
-                      onClick={() => handleRemoveMember(member.userId, member.user?.username || 'Unknown User')}
-                      disabled={isRemoving}
-                      sx={{ ml: 1 }}
-                    >
-                      <DeleteIcon />
-                    </IconButton>
+                    <Tooltip title="Remove member" describeChild>
+                      <Box component="span" sx={{ display: "inline-flex", ml: 1 }}>
+                        <IconButton
+                          color="error"
+                          onClick={() => handleRemoveMember(member.userId, member.user?.username || 'Unknown User')}
+                          disabled={isRemoving}
+                          aria-label="Remove member"
+                        >
+                          <DeleteIcon />
+                        </IconButton>
+                      </Box>
+                    </Tooltip>
                   )}
                 </Box>
               ))}

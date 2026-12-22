@@ -16,6 +16,7 @@ import {
   MenuItem,
   Toolbar,
   Typography,
+  Tooltip,
 } from '@mui/material';
 import {
   Menu as MenuIcon,
@@ -75,9 +76,11 @@ export const CommunityHeader: React.FC<CommunityHeaderProps> = ({ communityId })
         disableGutters
         sx={{ minHeight: LAYOUT_CONSTANTS.APPBAR_HEIGHT_MOBILE, px: 0.5, gap: 1 }}
       >
-        <IconButton onClick={openDrawer} aria-label="Switch community" sx={buttonSx}>
-          <MenuIcon />
-        </IconButton>
+        <Tooltip title="Switch community">
+          <IconButton onClick={openDrawer} aria-label="Switch community" sx={buttonSx}>
+            <MenuIcon />
+          </IconButton>
+        </Tooltip>
 
         <Avatar
           src={avatarUrl || undefined}
@@ -95,14 +98,16 @@ export const CommunityHeader: React.FC<CommunityHeaderProps> = ({ communityId })
           {name}
         </Typography>
 
-        <IconButton
-          onClick={(e) => setMenuAnchor(e.currentTarget)}
-          aria-label="Community options"
-          aria-haspopup="menu"
-          sx={buttonSx}
-        >
-          <MoreIcon />
-        </IconButton>
+        <Tooltip title="Community options">
+          <IconButton
+            onClick={(e) => setMenuAnchor(e.currentTarget)}
+            aria-label="Community options"
+            aria-haspopup="menu"
+            sx={buttonSx}
+          >
+            <MoreIcon />
+          </IconButton>
+        </Tooltip>
       </Toolbar>
 
       <Menu

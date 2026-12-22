@@ -9,6 +9,7 @@ import {
   CircularProgress,
   IconButton,
   Chip,
+  Tooltip,
 } from "@mui/material";
 import type { SxProps, Theme } from "@mui/material";
 import {
@@ -97,41 +98,55 @@ const ChannelSection: React.FC<ChannelSectionProps> = ({
               <Box display="flex" gap={0.5}>
                 {canUpdateChannels && (
                   <>
-                    <IconButton
-                      size="small"
-                      onClick={() => onMoveUp(channel.id)}
-                      disabled={isFirst || movingUp || movingDown}
-                      title="Move up"
-                    >
-                      <ArrowUpIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton
-                      size="small"
-                      onClick={() => onMoveDown(channel.id)}
-                      disabled={isLast || movingUp || movingDown}
-                      title="Move down"
-                    >
-                      <ArrowDownIcon fontSize="small" />
-                    </IconButton>
-                    <IconButton
-                      size="small"
-                      onClick={() => onEdit(channel)}
-                      title="Edit channel"
-                    >
-                      <EditIcon fontSize="small" />
-                    </IconButton>
+                    <Tooltip title="Move up" describeChild>
+                      <span>
+                        <IconButton
+                          size="small"
+                          onClick={() => onMoveUp(channel.id)}
+                          disabled={isFirst || movingUp || movingDown}
+                          aria-label="Move up"
+                        >
+                          <ArrowUpIcon fontSize="small" />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                    <Tooltip title="Move down" describeChild>
+                      <span>
+                        <IconButton
+                          size="small"
+                          onClick={() => onMoveDown(channel.id)}
+                          disabled={isLast || movingUp || movingDown}
+                          aria-label="Move down"
+                        >
+                          <ArrowDownIcon fontSize="small" />
+                        </IconButton>
+                      </span>
+                    </Tooltip>
+                    <Tooltip title="Edit channel">
+                      <IconButton
+                        size="small"
+                        onClick={() => onEdit(channel)}
+                        aria-label="Edit channel"
+                      >
+                        <EditIcon fontSize="small" />
+                      </IconButton>
+                    </Tooltip>
                   </>
                 )}
                 {canDeleteChannels && channel.name !== "general" && (
-                  <IconButton
-                    size="small"
-                    color="error"
-                    onClick={() => onDelete(channel.id, channel.name)}
-                    disabled={deletingChannel}
-                    title="Delete channel"
-                  >
-                    <DeleteIcon fontSize="small" />
-                  </IconButton>
+                  <Tooltip title="Delete channel" describeChild>
+                    <span>
+                      <IconButton
+                        size="small"
+                        color="error"
+                        onClick={() => onDelete(channel.id, channel.name)}
+                        disabled={deletingChannel}
+                        aria-label="Delete channel"
+                      >
+                        <DeleteIcon fontSize="small" />
+                      </IconButton>
+                    </span>
+                  </Tooltip>
                 )}
               </Box>
             )}

@@ -11,6 +11,7 @@ import {
   List,
   Fab,
   CircularProgress,
+  Tooltip,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -137,19 +138,21 @@ export const MobileMessagesPanel: React.FC = () => {
       </Box>
 
       {/* FAB for create DM */}
-      <Fab
-        color="primary"
-        aria-label="start conversation"
-        onClick={() => setShowCreateDialog(true)}
-        data-chrome-offset={fabOffset.px}
-        sx={{
-          position: 'fixed',
-          bottom: `calc(${fabOffset.css} + 16px)`,
-          right: 16,
-        }}
-      >
-        <AddIcon />
-      </Fab>
+      <Tooltip title="Start conversation">
+        <Fab
+          color="primary"
+          aria-label="start conversation"
+          onClick={() => setShowCreateDialog(true)}
+          data-chrome-offset={fabOffset.px}
+          sx={{
+            position: 'fixed',
+            bottom: `calc(${fabOffset.css} + 16px)`,
+            right: 16,
+          }}
+        >
+          <AddIcon />
+        </Fab>
+      </Tooltip>
 
       <CreateDmDialog
         open={showCreateDialog}

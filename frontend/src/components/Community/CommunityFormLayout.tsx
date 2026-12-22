@@ -8,6 +8,7 @@ import {
   CircularProgress,
   Alert,
   styled,
+  Tooltip,
 } from "@mui/material";
 import { ArrowBack } from "@mui/icons-material";
 
@@ -70,9 +71,11 @@ const CommunityFormLayout: React.FC<CommunityFormLayoutProps> = ({
     <Root>
       <FormContainer>
         <HeaderSection>
-          <IconButton onClick={onGoBack} edge="start">
-            <ArrowBack />
-          </IconButton>
+          <Tooltip title="Go back">
+            <IconButton onClick={onGoBack} edge="start" aria-label="Go back">
+              <ArrowBack />
+            </IconButton>
+          </Tooltip>
           <Typography variant="h4" component="h1" fontWeight={600}>
             {title}
           </Typography>

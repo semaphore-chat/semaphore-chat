@@ -10,6 +10,7 @@ import {
   Chip,
   Divider,
   IconButton,
+  Tooltip,
   TextField,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
@@ -230,24 +231,30 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                       </Typography>
                     )}
                     {canManageRoles && (
-                      <IconButton
-                        color="primary"
-                        onClick={() => handleManageRoles(member.userId, member.user?.username || 'Unknown User')}
-                        sx={{ ml: 1 }}
-                        title="Manage roles"
-                      >
-                        <SettingsIcon />
-                      </IconButton>
+                      <Tooltip title="Manage roles">
+                        <IconButton
+                          color="primary"
+                          onClick={() => handleManageRoles(member.userId, member.user?.username || 'Unknown User')}
+                          sx={{ ml: 1 }}
+                          aria-label="Manage roles"
+                        >
+                          <SettingsIcon />
+                        </IconButton>
+                      </Tooltip>
                     )}
                     {canDeleteMembers && (
-                      <IconButton
-                        color="error"
-                        onClick={() => handleRemoveMember(member.userId, member.user?.username || 'Unknown User')}
-                        disabled={removingMember}
-                        sx={{ ml: 1 }}
-                      >
-                        <DeleteIcon />
-                      </IconButton>
+                      <Tooltip title="Remove member" describeChild>
+                        <Box component="span" sx={{ display: "inline-flex", ml: 1 }}>
+                          <IconButton
+                            color="error"
+                            onClick={() => handleRemoveMember(member.userId, member.user?.username || 'Unknown User')}
+                            disabled={removingMember}
+                            aria-label="Remove member"
+                          >
+                            <DeleteIcon />
+                          </IconButton>
+                        </Box>
+                      </Tooltip>
                     )}
                   </Box>
                 </Box>

@@ -8,7 +8,7 @@
 
 import { stripBidiOverrides } from "../../utils/bidi";
 import React from "react";
-import { Box, Typography, IconButton } from "@mui/material";
+import { Box, Typography, IconButton, Tooltip } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import { useQuery } from "@tanstack/react-query";
 import { userControllerGetUserByIdOptions } from "../../api-client/@tanstack/react-query.gen";
@@ -101,18 +101,20 @@ const ReplyComposerBanner: React.FC<ReplyComposerBannerProps> = ({
           {snippet}
         </Typography>
       </Box>
-      <IconButton
-        size="small"
-        onClick={onCancel}
-        aria-label="cancel reply"
-        sx={
-          shouldUseTouchUI
-            ? { width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }
-            : { flexShrink: 0 }
-        }
-      >
-        <CloseIcon sx={{ fontSize: 'icon.md' }} />
-      </IconButton>
+      <Tooltip title="Cancel reply">
+        <IconButton
+          size="small"
+          onClick={onCancel}
+          aria-label="cancel reply"
+          sx={
+            shouldUseTouchUI
+              ? { width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }
+              : { flexShrink: 0 }
+          }
+        >
+          <CloseIcon sx={{ fontSize: 'icon.md' }} />
+        </IconButton>
+      </Tooltip>
     </Box>
   );
 };

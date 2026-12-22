@@ -1,5 +1,5 @@
 import React, { Suspense, lazy } from 'react';
-import { Box, IconButton } from '@mui/material';
+import { Box, IconButton, Tooltip } from '@mui/material';
 import { alpha, useTheme } from '@mui/material/styles';
 import { Close } from '@mui/icons-material';
 import { useVoice } from '../../contexts/VoiceContext';
@@ -68,22 +68,24 @@ export const PersistentVideoOverlay: React.FC = () => {
             zIndex: 1,
           }}
         >
-          <IconButton
-            size="small"
-            aria-label="Close video tiles"
-            onClick={() => actions.setShowVideoTiles(false)}
-            sx={{
-              minWidth: TOUCH_TARGETS.MINIMUM,
-              minHeight: TOUCH_TARGETS.MINIMUM,
-              backgroundColor: alpha(theme.palette.background.paper, 0.7),
-              color: theme.palette.text.primary,
-              '&:hover': {
-                backgroundColor: alpha(theme.palette.background.paper, 0.9),
-              },
-            }}
-          >
-            <Close fontSize="small" />
-          </IconButton>
+          <Tooltip title="Close video tiles">
+            <IconButton
+              size="small"
+              aria-label="Close video tiles"
+              onClick={() => actions.setShowVideoTiles(false)}
+              sx={{
+                minWidth: TOUCH_TARGETS.MINIMUM,
+                minHeight: TOUCH_TARGETS.MINIMUM,
+                backgroundColor: alpha(theme.palette.background.paper, 0.7),
+                color: theme.palette.text.primary,
+                '&:hover': {
+                  backgroundColor: alpha(theme.palette.background.paper, 0.9),
+                },
+              }}
+            >
+              <Close fontSize="small" />
+            </IconButton>
+          </Tooltip>
         </Box>
 
         {/* Video content */}

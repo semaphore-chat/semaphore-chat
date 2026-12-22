@@ -22,6 +22,7 @@ import {
   CircularProgress,
   Button,
   Divider,
+  Tooltip,
 } from '@mui/material';
 import {
   CheckCircle as CheckIcon,
@@ -185,23 +186,25 @@ const NotificationItem: React.FC<NotificationItemProps> = ({
   // order for them — visually hidden until it takes keyboard/switch focus, so
   // the row layout for sighted touch users is unchanged.
   const touchActions = (
-    <IconButton
-      onClick={(e) => {
-        e.stopPropagation();
-        onOpenActions(notification);
-      }}
-      aria-label="More actions"
-      aria-haspopup="dialog"
-      sx={{
-        flexShrink: 0,
-        minWidth: TOUCH_TARGETS.MINIMUM,
-        minHeight: TOUCH_TARGETS.MINIMUM,
-        color: 'text.secondary',
-        '&:not(:focus-visible)': visuallyHidden,
-      }}
-    >
-      <MoreIcon />
-    </IconButton>
+    <Tooltip title="More actions">
+      <IconButton
+        onClick={(e) => {
+          e.stopPropagation();
+          onOpenActions(notification);
+        }}
+        aria-label="More actions"
+        aria-haspopup="dialog"
+        sx={{
+          flexShrink: 0,
+          minWidth: TOUCH_TARGETS.MINIMUM,
+          minHeight: TOUCH_TARGETS.MINIMUM,
+          color: 'text.secondary',
+          '&:not(:focus-visible)': visuallyHidden,
+        }}
+      >
+        <MoreIcon />
+      </IconButton>
+    </Tooltip>
   );
 
   // Sibling of the row button (not nested inside it, not an absolutely
@@ -209,31 +212,33 @@ const NotificationItem: React.FC<NotificationItemProps> = ({
   const actions = touch ? touchActions : (
     <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, pr: 1, flexShrink: 0 }}>
       {unread && (
+        <Tooltip title="Mark as read">
+          <IconButton
+            size="small"
+            onClick={(e) => {
+              e.stopPropagation();
+              onMarkRead(notification.id);
+            }}
+            aria-label="Mark as read"
+            sx={{ color: 'text.secondary' }}
+          >
+            <CheckIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
+      )}
+      <Tooltip title="Dismiss">
         <IconButton
           size="small"
           onClick={(e) => {
             e.stopPropagation();
-            onMarkRead(notification.id);
+            onDismiss(notification.id);
           }}
-          aria-label="Mark as read"
-          title="Mark as read"
+          aria-label="Dismiss"
           sx={{ color: 'text.secondary' }}
         >
-          <CheckIcon fontSize="small" />
+          <DismissIcon fontSize="small" />
         </IconButton>
-      )}
-      <IconButton
-        size="small"
-        onClick={(e) => {
-          e.stopPropagation();
-          onDismiss(notification.id);
-        }}
-        aria-label="Dismiss"
-        title="Dismiss"
-        sx={{ color: 'text.secondary' }}
-      >
-        <DismissIcon fontSize="small" />
-      </IconButton>
+      </Tooltip>
     </Box>
   );
 

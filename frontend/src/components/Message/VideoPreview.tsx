@@ -7,6 +7,7 @@ import {
   Typography,
   CircularProgress,
   styled,
+  Tooltip,
 } from "@mui/material";
 import PlayArrowIcon from "@mui/icons-material/PlayArrow";
 import VideocamIcon from "@mui/icons-material/Videocam";
@@ -189,21 +190,23 @@ export const VideoPreview: React.FC<VideoPreviewProps> = ({ metadata }) => {
         )}
 
         <PlayOverlay className="play-overlay">
-          <IconButton
-            className="play-button"
-            aria-label="Play video"
-            sx={{
-              color: "#fff",
-              backgroundColor: "rgba(255, 255, 255, 0.15)",
-              transition: "transform 0.2s",
-              "&:hover": {
-                backgroundColor: "rgba(255, 255, 255, 0.25)",
-              },
-            }}
-            size="large"
-          >
-            <PlayArrowIcon sx={{ fontSize: 'icon.5xl' }} />
-          </IconButton>
+          <Tooltip title="Play video">
+            <IconButton
+              className="play-button"
+              aria-label="Play video"
+              sx={{
+                color: "#fff",
+                backgroundColor: "rgba(255, 255, 255, 0.15)",
+                transition: "transform 0.2s",
+                "&:hover": {
+                  backgroundColor: "rgba(255, 255, 255, 0.25)",
+                },
+              }}
+              size="large"
+            >
+              <PlayArrowIcon sx={{ fontSize: 'icon.5xl' }} />
+            </IconButton>
+          </Tooltip>
         </PlayOverlay>
 
         <SizeBadge>{formatFileSize(metadata.size)}</SizeBadge>

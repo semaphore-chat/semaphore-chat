@@ -11,6 +11,7 @@ import {
   TextField,
   IconButton,
   CircularProgress,
+  Tooltip,
 } from "@mui/material";
 import SendIcon from "@mui/icons-material/Send";
 import EmojiEmotionsOutlinedIcon from "@mui/icons-material/EmojiEmotionsOutlined";
@@ -191,38 +192,46 @@ export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
 
   const hasContent = content.trim().length > 0;
   const emojiButton = (
-    <IconButton
-      ref={emojiButtonRef}
-      onClick={handleEmojiButtonClick}
-      disabled={isSending}
-      aria-label="add emoji"
-      aria-haspopup="true"
-      aria-expanded={emojiPickerOpen}
-      sx={{
-        width: actionButtonSize,
-        height: actionButtonSize,
-      }}
-    >
-      <EmojiEmotionsOutlinedIcon />
-    </IconButton>
+    <Tooltip title="Add emoji" describeChild>
+      <Box
+        component="span"
+        sx={{ display: "inline-flex" }}
+      >
+        <IconButton
+          ref={emojiButtonRef}
+          onClick={handleEmojiButtonClick}
+          disabled={isSending}
+          aria-label="add emoji"
+          aria-haspopup="true"
+          aria-expanded={emojiPickerOpen}
+          sx={{ width: actionButtonSize, height: actionButtonSize }}
+        >
+          <EmojiEmotionsOutlinedIcon />
+        </IconButton>
+      </Box>
+    </Tooltip>
   );
   const sendButton = (
-    <IconButton
-      color="primary"
-      onClick={handleSend}
-      disabled={!content.trim() || isSending}
-      aria-label="send"
-      sx={{
-        width: actionButtonSize,
-        height: actionButtonSize,
-      }}
-    >
-      {isSending ? (
-        <CircularProgress size={20} />
-      ) : (
-        <SendIcon />
-      )}
-    </IconButton>
+    <Tooltip title="Send" describeChild>
+      <Box
+        component="span"
+        sx={{ display: "inline-flex" }}
+      >
+        <IconButton
+          color="primary"
+          onClick={handleSend}
+          disabled={!content.trim() || isSending}
+          aria-label="send"
+          sx={{ width: actionButtonSize, height: actionButtonSize }}
+        >
+          {isSending ? (
+            <CircularProgress size={20} />
+          ) : (
+            <SendIcon />
+          )}
+        </IconButton>
+      </Box>
+    </Tooltip>
   );
 
   if (availability.state !== "ok") {

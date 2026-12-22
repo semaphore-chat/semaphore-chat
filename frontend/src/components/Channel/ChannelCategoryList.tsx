@@ -8,6 +8,7 @@ import {
   Collapse,
   IconButton,
   Skeleton,
+  Tooltip,
 } from "@mui/material";
 import {
   ExpandLess,
@@ -152,24 +153,27 @@ const ChannelCategoryList: React.FC<ChannelCategoryListProps> = ({
   const renderCategory = (label: string, items: Channel[]) => {
     if (items.length === 0) return null;
     const expanded = expandedCategories.has(label);
+    const toggleLabel = expanded ? `Collapse ${label}` : `Expand ${label}`;
 
     return (
       <React.Fragment key={label}>
         <ListItem
           disablePadding
           secondaryAction={
-            <IconButton
-              edge="end"
-              size="small"
-              onClick={() => toggleCategory(label)}
-              aria-label={expanded ? `Collapse ${label}` : `Expand ${label}`}
-            >
-              {expanded ? (
-                <ExpandLess fontSize={compact ? "small" : "medium"} />
-              ) : (
-                <ExpandMore fontSize={compact ? "small" : "medium"} />
-              )}
-            </IconButton>
+            <Tooltip title={toggleLabel}>
+              <IconButton
+                edge="end"
+                size="small"
+                onClick={() => toggleCategory(label)}
+                aria-label={toggleLabel}
+              >
+                {expanded ? (
+                  <ExpandLess fontSize={compact ? "small" : "medium"} />
+                ) : (
+                  <ExpandMore fontSize={compact ? "small" : "medium"} />
+                )}
+              </IconButton>
+            </Tooltip>
           }
         >
           <ListItemButton
