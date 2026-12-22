@@ -2800,3 +2800,17 @@ mod previews {
         assert_eq!(pixel, [0, 0, 255, 255]);
     }
 }
+
+#[gpui_kit::test]
+fn here_says_who_it_notifies(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.typed(cx, "@he");
+    let names: Vec<String> = rig.with(cx, |_, window, _| {
+        window
+            .find_all_by_role(Role::ListBoxOption)
+            .iter()
+            .filter_map(|option| option.label().map(str::to_owned))
+            .collect()
+    });
+    assert_eq!(names, ["@here, Notify online members in this channel"]);
+}

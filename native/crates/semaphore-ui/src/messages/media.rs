@@ -38,6 +38,15 @@ pub trait MediaSource: 'static {
     fn attachment(&self, attachment: &AttachmentView) -> MediaRef;
     fn emoji(&self, emoji_id: &str) -> MediaRef;
     fn avatar(&self, file_id: &str) -> MediaRef;
+    /// The small picture of a file this client is uploading, as the composer drew it: the server
+    /// has nothing to show until the upload lands. Named by the file's name and size.
+    fn upload_preview(&self, _name: &str, _size_bytes: u64) -> Option<Arc<RenderImage>> {
+        None
+    }
+    /// A video's server still, for a small preview.
+    fn video_still(&self, _attachment: &AttachmentView) -> MediaRef {
+        MediaRef::Missing
+    }
     /// A custom emoji's name (without colons), for a reaction chip's label and tooltip; `None`
     /// when unknown.
     fn emoji_name(&self, _emoji_id: &str) -> Option<String> {
@@ -127,6 +136,16 @@ impl SizeHint {
     /// [`MAX_SIZED_PIXELS`] bounds it; a square or tall banner on the page at scale 2 then draws a
     /// little scaled up.
     pub const BANNER: Self = Self::cover(900, 200, None);
+    /// A banner behind a card in the left column (the community's header): the column's width, a
+    /// line of content tall, and always over three times as wide as tall, so the rows it never
+    /// shows aren't kept. The cache holds one for every community visited, and at
+    /// [`Self::BANNER`]'s size each may be 8 MiB. On a phone-width window, where the card is wider,
+    /// it draws scaled up, under the card's veil.
+    pub const CARD_BACKDROP: Self = Self::cover(
+        semaphore_design::lounge::LAYOUT_LEFT_COLUMN as u32,
+        72,
+        Some(3),
+    );
 
     pub const fn contain(width: u32, height: u32) -> Self {
         Self {
@@ -741,6 +760,12 @@ impl LruImageCache {
         self.items.len()
     }
 
+    /// What it holds or is loading, by key.
+    #[cfg(test)]
+    pub fn keys(&self) -> Vec<Resource> {
+        self.items.keys().cloned().collect()
+    }
+
     /// Lets go of every picture and its GPU copy (a closed viewer, a sign-out).
     pub fn release(&mut self, mut window: Option<&mut Window>, cx: &mut App) {
         DECODED_BYTES.fetch_sub(self.ledger.bytes(), Ordering::Relaxed);
@@ -1166,6 +1191,19 @@ mod tests {
             SizeHint::BANNER.plan(4500, 1500, 2.),
             plan((0, 0, 4500, 1500), (2250, 750))
         );
+    }
+
+    #[test]
+    fn a_cards_backdrop_keeps_only_what_the_card_shows() {
+        // The card's width x 1.25 at scale 2 is 720; rows past 3:1 are cropped away.
+        for (width, height) in [(3000, 1000), (3024, 4032), (2000, 2000)] {
+            let kept = SizeHint::CARD_BACKDROP.plan(width, height, 2.).unwrap();
+            let (w, h) = kept.size;
+            assert!(
+                (720..=721).contains(&w) && (240..=241).contains(&h),
+                "{width}x{height} -> {w}x{h}"
+            );
+        }
     }
 
     #[test]

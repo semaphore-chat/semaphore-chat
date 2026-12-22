@@ -12,6 +12,7 @@ mod link_card;
 mod pane;
 mod quote;
 mod reaction;
+pub(crate) use reaction::is_context_menu_key;
 mod row;
 #[cfg(feature = "stories")]
 pub(crate) mod stories;

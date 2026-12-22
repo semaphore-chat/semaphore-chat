@@ -187,6 +187,22 @@ describe('MobileSearchScreen', () => {
     expect(await screen.findByTestId('chat-panel')).toHaveTextContent('chat ch1');
   });
 
+  it('tapping a thread reply opens the chat on its parent and names the thread (#919)', async () => {
+    server.use(
+      http.get(`${BASE}/api/messages/search/channel/:channelId`, () =>
+        HttpResponse.json([{ ...deployMsg, parentMessageId: 'm-parent' }]),
+      ),
+    );
+    const { user } = renderMobileAt('/community/c1/channel/ch1/search?q=deploy');
+    await user.click(await screen.findByText('the deploy went out at noon'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/community/c1/channel/ch1?highlight=m-parent&thread=m-parent',
+      ),
+    );
+  });
+
   it('searches all channels and jumps to the other channel', async () => {
     const { user } = renderMobileAt(SEARCH_PATH);
     await user.click(await screen.findByRole('button', { name: 'All Channels' }));

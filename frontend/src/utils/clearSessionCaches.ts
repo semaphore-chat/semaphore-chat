@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { abortAllAttachmentSends } from "./attachmentSend";
+import { cancelNotificationsRefetch } from "../socket-hub/handlers/notificationsRefetch";
 
 /**
  * Drop everything the TanStack Query client holds about the signed-out
@@ -15,6 +16,8 @@ import { abortAllAttachmentSends } from "./attachmentSend";
  */
 export function clearSessionCaches(queryClient: QueryClient): void {
   queryClient.clear();
+  // A refetch still waiting for its burst to end belongs to the account too.
+  cancelNotificationsRefetch(queryClient);
   // In-flight uploads and their pending tiles belong to the account too.
   abortAllAttachmentSends();
 }

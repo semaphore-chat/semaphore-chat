@@ -207,8 +207,11 @@ class AttachmentLoader(
     /** The file's bytes, or its small copy: core's `file`, or a test's. */
     private val fetch: suspend (fileId: String, thumbnail: Boolean) -> ByteArray,
     private val scope: CoroutineScope,
-    /** Pixels on the longer side a decoded picture needs at most (a 320 dp box on this screen). */
-    private val maxSide: Int,
+    /**
+     * Pixels on the longer side a decoded picture needs at most (a 320 dp box on this screen),
+     * asked at each decode: a fold onto a screen of another density changes it.
+     */
+    private val maxSide: () -> Int,
     /** The clock the failure cache reads, in milliseconds: a test's own. */
     private val now: () -> Long = { SystemClock.elapsedRealtime() },
     /** What the decoded pictures may hold, in bytes: an eighth of the heap unless said otherwise. */
@@ -340,11 +343,12 @@ class AttachmentLoader(
             if (!imageDecodable(bytes.size, bounds.outWidth, bounds.outHeight, bounds.outMimeType)) {
                 return@withPermit failed(key) to false
             }
+            val side = maxSide()
             val shorter = minOf(bounds.outWidth, bounds.outHeight)
-            val sample = if (cover) sampleSize(shorter, shorter, maxSide) else sampleSize(bounds.outWidth, bounds.outHeight, maxSide)
+            val sample = if (cover) sampleSize(shorter, shorter, side) else sampleSize(bounds.outWidth, bounds.outHeight, side)
             val options = BitmapFactory.Options().apply { inSampleSize = sample }
             var bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return@withPermit failed(key) to false
-            if (cover) bitmap = coverScaled(bitmap, maxSide)
+            if (cover) bitmap = coverScaled(bitmap, side)
             val image = bitmap.asImageBitmap()
             // The session may have ended while it decoded: another account's picture is not cached.
             if (stale(started)) {

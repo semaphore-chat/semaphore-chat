@@ -256,6 +256,18 @@ impl Core {
         })
     }
 
+    /// Whether someone other than this user is in the DM's call now, asked of the server.
+    pub async fn dm_call_has_others(&self, dm_group_id: String) -> Result<bool, CoreError> {
+        let (services, _) = self.begin("DM call presence")?;
+        let presence = services
+            .backend
+            .dm_voice_presence_controller_get_dm_presence(dm_group_id)
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        let me = self.read(|state| state.me_id().to_owned());
+        Ok(presence.users.iter().any(|user| user.id != me))
+    }
+
     /// A voice channel this user isn't in, as the pre-join screen shows it: who's here, which join
     /// controls the channel's permissions allow, and whether joining would move them from another
     /// call. `ViewKey::Voice` says when to read again.
@@ -539,6 +551,12 @@ impl Core {
                             epoch,
                         }));
                     }
+                    // A channel's only, as the web's join button: a DM answer that fails rings again.
+                    if matches!(room, VoiceRoom::Channel { .. }) {
+                        state.push_event(CoreEvent::Sound {
+                            cue: SoundCue::Error,
+                        });
+                    }
                     state.voice = VoiceView::default();
                     state.media = None;
                     state.w4.diagnostics.media = None;
@@ -593,6 +611,11 @@ impl Core {
                 // The engine connected and dropped again before this finished. The server has heard
                 // of the join, so it hears of the leave too.
                 Some(error) => {
+                    if matches!(room, VoiceRoom::Channel { .. }) {
+                        state.push_event(CoreEvent::Sound {
+                            cue: SoundCue::Error,
+                        });
+                    }
                     state.voice = VoiceView {
                         error: error.clone(),
                         ..VoiceView::default()
@@ -688,6 +711,12 @@ impl Core {
 
     pub async fn set_deafened(&self, deafened: bool) -> Result<(), CoreError> {
         let room = self.write(|state, _| {
+            // Only undeafening, as the web: deafening is silent.
+            if state.voice.deafened && !deafened && in_call(state.voice.status) {
+                state.push_event(CoreEvent::Sound {
+                    cue: SoundCue::Undeafened,
+                });
+            }
             state.voice.deafened = deafened;
             if let Some(media) = &mut state.media {
                 media.deafened = deafened;
@@ -754,6 +783,15 @@ impl Core {
                     (Err(error), _) => failed(error),
                 };
                 state.view_changed(ViewKey::Voice);
+                if result.is_ok() {
+                    state.push_event(CoreEvent::Sound {
+                        cue: if on {
+                            SoundCue::CameraOn
+                        } else {
+                            SoundCue::CameraOff
+                        },
+                    });
+                }
             }
             result.clone()
         })
@@ -1205,6 +1243,19 @@ impl Core {
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.set_participant_volume(identity, percent);
         }
+    }
+
+    /// Whose mic this user turned off for themselves (volume 0), by identity (their user id).
+    pub fn muted_for_you(&self) -> std::collections::HashSet<String> {
+        self.read(|state| {
+            state
+                .w4
+                .volumes
+                .iter()
+                .filter(|(_, percent)| **percent == 0)
+                .map(|(identity, _)| identity.clone())
+                .collect()
+        })
     }
 
     /// W4: how loud the audio of a participant's screen share plays here, 0 to 200 percent, apart

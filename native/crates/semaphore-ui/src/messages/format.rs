@@ -49,6 +49,13 @@ impl TimeFormat {
         self.zoned(ms).strftime("%-I:%M %p").to_string()
     }
 
+    /// "Friday, September 18, 2026 at 4:12 PM", the tooltip over a row's time.
+    pub fn full(&self, ms: i64) -> String {
+        self.zoned(ms)
+            .strftime("%A, %B %-d, %Y at %-I:%M %p")
+            .to_string()
+    }
+
     /// `ms` in this zone, written with `format`, or `""` when it isn't a time.
     pub fn format_at(&self, ms: i64, format: &str) -> String {
         self.at(ms)
@@ -98,6 +105,14 @@ mod tests {
         let format = TimeFormat::fixed(NOW);
         assert_eq!(format.clock(NOW), "4:12 PM");
         assert_eq!(format.clock(NOW - 12 * 3_600_000), "4:12 AM");
+    }
+
+    #[test]
+    fn the_full_form_names_the_day_date_year_and_time() {
+        assert_eq!(
+            TimeFormat::fixed(NOW).full(NOW),
+            "Thursday, November 5, 2026 at 4:12 PM"
+        );
     }
 
     #[test]

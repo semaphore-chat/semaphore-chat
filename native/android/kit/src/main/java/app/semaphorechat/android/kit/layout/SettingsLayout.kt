@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.movableContentOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.unit.Constraints
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.IslandFrame
 import app.semaphorechat.android.kit.OverlayFrame
 import app.semaphorechat.android.kit.SurfacePadding
 
@@ -48,7 +45,7 @@ fun SettingsLayout(
     modifier: Modifier = Modifier,
     /**
      * A phone showing the content draws it bare, as [ThreeIslands]' centre: the section draws its
-     * own frame, as it does as the whole window. The content keeps its composition position.
+     * own frame, as it does as the whole window. One call site either way: the content keeps its composition.
      */
     phoneContentBare: Boolean = false,
     /** Whether the shown pane is a named landmark on a phone too (false keeps a phone's semantics as they were). */
@@ -75,14 +72,6 @@ private fun SettingsPanes(
 ) {
     val phone = LocalWidthRange.current == WidthRange.Phone
     val bare = phone && phoneContentBare && phonePane == PhonePane.Centre
-    val inPane by rememberUpdatedState(!bare)
-    val beside by rememberUpdatedState(!phone)
-    val contentBody by rememberUpdatedState(content)
-    val movableContent = remember {
-        movableContentOf {
-            CompositionLocalProvider(LocalInPane provides inPane, LocalDetailBeside provides beside) { contentBody() }
-        }
-    }
     val navShown = !phone || phonePane == PhonePane.Left
     val contentShown = !phone || phonePane == PhonePane.Centre
     val target = if (phone && phonePane == PhonePane.Left) 0 else 1
@@ -100,10 +89,10 @@ private fun SettingsPanes(
             }
             Slot(callSlot)
             PaneHost(shown = contentShown, label = if (phone && !phonePaneTitles) null else contentLabel, focus = focus, index = 1) {
-                if (bare) {
-                    movableContent()
-                } else {
-                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { Box(Modifier.fillMaxSize()) { movableContent() } }
+                IslandFrame(framed = !bare, modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
+                    CompositionLocalProvider(LocalInPane provides !bare, LocalDetailBeside provides !phone) {
+                        Box(Modifier.fillMaxSize()) { content() }
+                    }
                 }
             }
         },

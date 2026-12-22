@@ -4,6 +4,7 @@ package app.semaphorechat.android
 
 import android.app.Application
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -27,8 +28,11 @@ import androidx.compose.ui.test.assertIsNotFocused
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.kit.KitPalette
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
@@ -123,10 +127,17 @@ class TabletLayoutRobolectricTest {
         key(route.channelId) {
             chatInPane = LocalInPane.current
             chatBeside = LocalDetailBeside.current
-            var draft by remember { mutableStateOf("") }
+            // Plain remember: only staying composed across the width change keeps these.
+            var draft by remember { mutableStateOf(TextFieldValue()) }
+            var menuOpen by remember { mutableStateOf(false) }
+            observedDraft = draft
             scroll = rememberLazyListState()
             Column {
                 Text("chat in ${route.channelId}")
+                Text(
+                    if (menuOpen) "message menu open" else "open message menu",
+                    Modifier.testTag("message-menu").clickable { menuOpen = true },
+                )
                 // Reversed like the real chat: item 0 is the newest message, at the bottom, and the list anchors there.
                 LazyColumn(Modifier.testTag("messages"), state = scroll, reverseLayout = true) { items((0 until MESSAGES).toList()) { Text("message $it") } }
                 BasicTextField(draft, { draft = it }, Modifier.testTag("draft"))
@@ -141,6 +152,8 @@ class TabletLayoutRobolectricTest {
         rule.setContent { SemaphoreTheme(palette) { KitRoot { Lounge() } } }
         rule.waitForIdle()
     }
+
+    private var observedDraft: TextFieldValue? = null
 
     @Test
     fun aTabletOpensTheDefaultChannelBesideTheList() {
@@ -237,6 +250,52 @@ class TabletLayoutRobolectricTest {
             listOf(Route.Community("c1"), Route.Channel("c1", "design")),
             navigator.stack.value,
         )
+    }
+
+    // Guards the layout and the navigator: one composition crosses the width ranges without
+    // resetting the stack, the draft and its selection, or the open menu. It cannot tell whether the
+    // activity restarts (DeviceUnfoldTest does), and the real panes' focus is LoungeUnfoldTest's.
+    @Test
+    fun phoneToTabletAndBackKeepsTheOpenChannelTheDraftSelectionAndTheOpenMessageMenu() {
+        width.value = WidthRange.Phone
+        show()
+        navigator.openChannelFromList("c1", "design")
+        rule.waitForIdle()
+        rule.onNodeWithText("chat in design").assertExists()
+
+        rule.onNodeWithTag("draft").performTextInput("half a thought")
+        rule.waitForIdle()
+        assertEquals("half a thought", observedDraft?.text)
+        assertEquals(TextRange("half a thought".length), observedDraft?.selection)
+        rule.onNodeWithTag("message-menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("message menu open").assertExists()
+
+        rule.runOnIdle { width.value = WidthRange.Wide }
+        rule.waitForIdle()
+        assertEquals(
+            "the open channel stays open",
+            listOf<Route>(Route.Community("c1"), Route.Channel("c1", "design")),
+            navigator.stack.value,
+        )
+        rule.onNodeWithText("the channel list").assertExists()
+        rule.onNodeWithText("chat in design").assertExists()
+        rule.onNodeWithText("message menu open").assertExists()
+        assertEquals("the draft text", "half a thought", observedDraft?.text)
+        assertEquals("the draft selection", TextRange("half a thought".length), observedDraft?.selection)
+
+        rule.runOnIdle { width.value = WidthRange.Phone }
+        rule.waitForIdle()
+        assertEquals(
+            "still on the same channel",
+            listOf<Route>(Route.Community("c1"), Route.Channel("c1", "design")),
+            navigator.stack.value,
+        )
+        rule.onNodeWithText("the channel list").assertDoesNotExist()
+        rule.onNodeWithText("chat in design").assertExists()
+        rule.onNodeWithText("message menu open").assertExists()
+        assertEquals("the draft text after folding", "half a thought", observedDraft?.text)
+        assertEquals("the draft selection after folding", TextRange("half a thought".length), observedDraft?.selection)
     }
 
     @Test

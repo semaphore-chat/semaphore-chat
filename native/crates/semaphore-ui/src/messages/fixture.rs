@@ -202,6 +202,7 @@ pub fn conversation() -> (Vec<MessageRow>, HashMap<i64, ReplyPreview>) {
         reaction("custom:party", 2, false),
     ];
     row.reply_count = 4;
+    row.last_reply_at_ms = Some(NOW_MS - 130 * MINUTE);
     rows.push(row);
 
     rows.push(message(
@@ -444,6 +445,52 @@ pub fn removed() -> (Vec<MessageRow>, HashMap<i64, ReplyPreview>) {
         ],
         replies,
     )
+}
+
+/// My own sends refused for each of the reasons a row words itself.
+pub fn failure_reasons() -> Vec<MessageRow> {
+    let refused = [
+        ("SLOWMODE", "Slowmode is enabled.", true, Some(30_000)),
+        ("FORBIDDEN", "You can't send messages here", false, None),
+        (
+            "DM_BLOCKED",
+            "Your message could not be delivered.",
+            false,
+            None,
+        ),
+        ("MESSAGE_TOO_LONG", "Message is too long.", false, None),
+        (
+            "NOT_CONNECTED",
+            "Not connected. Please try again.",
+            true,
+            None,
+        ),
+        ("INTERNAL", "Failed to send", true, None),
+    ];
+    refused
+        .into_iter()
+        .enumerate()
+        .map(|(index, (code, text, retryable, retry_after_ms))| {
+            let seq = index as i64 + 1;
+            let mut row = message(
+                seq,
+                me(),
+                NOW_MS - (10 - seq) * MINUTE,
+                Body::default().text(code),
+            );
+            row.id = None;
+            row.client_nonce = Some(format!("n-{seq}"));
+            row.send_state = SendState::Failed {
+                error: ErrorView {
+                    code: code.into(),
+                    message: text.into(),
+                    retryable,
+                    retry_after_ms,
+                },
+            };
+            row
+        })
+        .collect()
 }
 
 fn error(retryable: bool, message: &str) -> SendState {

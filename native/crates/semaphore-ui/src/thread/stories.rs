@@ -213,6 +213,19 @@ pub fn stories() -> Vec<Story> {
             });
             framed(pane.into(), cx)
         }),
+        Story::new("thread-replies-failed", |_, window, cx| {
+            let count = replies().len() as u32;
+            let list = list(parent_row(), Vec::new(), count, cx);
+            let composer = composer(window, cx);
+            let pane = cx.new(|cx| {
+                let mut pane = ThreadPane::new(list, composer, cx);
+                pane.set_channel(Some("#general".into()), cx);
+                pane.set_info(ready(true, count), cx);
+                pane.set_replies_failed(true, cx);
+                pane
+            });
+            framed(pane.into(), cx)
+        }),
         Story::new("thread-missing-parent", |_, window, cx| {
             pane(failed("NOT_FOUND"), Vec::new(), window, cx)
         }),

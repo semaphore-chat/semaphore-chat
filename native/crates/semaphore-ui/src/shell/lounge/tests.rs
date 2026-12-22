@@ -719,6 +719,31 @@ fn a_room_persons_row_reports_a_right_click_with_their_id(cx: &mut TestAppContex
     assert_eq!(entries(&log), ["menu u-pri"]);
 }
 
+#[gpui_kit::test]
+fn a_room_whose_people_failed_to_load_says_so_and_retries(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, 1280., |log, _, _, _| {
+        let retry = logs(log, "retry");
+        VoiceRoomCard::new("vc-squad", "Squad Up", Vec::new())
+            .people_state(RoomPeople::Failed(Retry::new(move |window, cx| {
+                retry(window, cx)
+            })))
+            .into_any_element()
+    });
+    assert!(rig.has(cx, "room-vc-squad-failed"));
+    rig.click(cx, "room-vc-squad-retry");
+    assert_eq!(entries(&log), ["retry"]);
+}
+
+#[gpui_kit::test]
+fn a_room_still_loading_its_people_does_not_look_empty(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, 1280., |_, _, _, _| {
+        VoiceRoomCard::new("vc-squad", "Squad Up", Vec::new())
+            .people_state(RoomPeople::Loading)
+            .into_any_element()
+    });
+    assert!(rig.has(cx, "room-vc-squad-loading"));
+}
+
 #[test]
 fn a_watch_button_says_what_it_does_next() {
     use crate::voice::StreamKind;
@@ -1440,4 +1465,94 @@ fn a_loading_home_shows_the_skeleton(cx: &mut TestAppContext) {
     });
     assert!(rig.has(cx, "community-home-face"));
     assert!(!rig.has(cx, "community-home-line"));
+}
+
+#[gpui_kit::test]
+fn a_channel_row_asks_for_its_menu_from_the_keyboard(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, 1280., |log, _, _, _| {
+        let menu = log.clone();
+        ChannelSection::new(items(), Face::Ready)
+            .on_menu(move |id, _, _, _| menu.borrow_mut().push(format!("menu {id}")))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| window.activate_window());
+    rig.click(cx, "channel-ch-clips");
+    rig.with(cx, |_, window, cx| window.press("shift-f10", cx));
+    assert_eq!(entries(&log), ["menu ch-clips"]);
+}
+
+#[gpui_kit::test]
+fn a_cards_backdrop_asks_the_app_for_the_banner(cx: &mut TestAppContext) {
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = asked.clone();
+    let cache = cx.update(|cx| {
+        let cache = crate::messages::LruImageCache::new(1 << 20, cx);
+        cx.set_global(crate::kit::AvatarImages {
+            resolve: Rc::new(move |file_id| {
+                log.borrow_mut().push(file_id.to_owned());
+                Some(gpui_kit::Resource::Embedded(file_id.to_owned().into()))
+            }),
+            cache: cache.clone(),
+        });
+        cache
+    });
+    let (rig, _) = host(cx, 320., |_, _, _, _| {
+        CommunityHeader::new(Some("Couch Co-op"))
+            .banner(Some("banner-file".into()))
+            .into_any_element()
+    });
+    rig.with(cx, |_, _, _| {});
+    assert!(asked.borrow().iter().any(|id| id == "banner-file"));
+    // Decoded at the card's size, not a profile page's: one stays cached for every community.
+    let keys = rig.with(cx, |_, _, cx| cache.read(cx).keys());
+    let scaled = |key: &gpui_kit::Resource| matches!(key, gpui_kit::Resource::Embedded(path) if path.starts_with("banner-file#288x72c3@"));
+    assert!(keys.len() == 1 && keys.iter().all(scaled), "{keys:?}");
+}
+
+#[gpui_kit::test]
+fn a_persons_marks_have_names(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, 1280., |_, _, _, _| {
+        let person = |id: &str| RoomPerson {
+            id: id.into(),
+            name: id.into(),
+            ..RoomPerson::default()
+        };
+        VoiceRoomCard::new(
+            "vc-squad",
+            "Squad Up",
+            vec![
+                RoomPerson {
+                    muted: true,
+                    server_muted: true,
+                    ..person("u-mod")
+                },
+                RoomPerson {
+                    muted: true,
+                    deafened: true,
+                    ..person("u-self")
+                },
+                RoomPerson {
+                    muted_for_you: true,
+                    ..person("u-you")
+                },
+            ],
+        )
+        .into_any_element()
+    });
+    assert_eq!(
+        label_of(&rig, cx, "room-muted-u-mod").as_deref(),
+        Some("Muted by a moderator")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "room-muted-u-self").as_deref(),
+        Some("Muted")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "room-deafened-u-self").as_deref(),
+        Some("Deafened")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "room-muted-for-you-u-you").as_deref(),
+        Some("Muted for you")
+    );
 }

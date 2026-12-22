@@ -65,6 +65,27 @@ fn a_group_lists_up_to_three_names_then_folds_the_rest() {
 }
 
 #[test]
+fn a_folded_group_row_says_how_many_others_there_are() {
+    let named = |names: &[&str]| {
+        let mut row = group(&vec!["x"; names.len()]);
+        for (member, name) in row.members.iter_mut().zip(names) {
+            member.display_name = Some((*name).to_owned());
+        }
+        row
+    };
+    assert_eq!(
+        row_title(&named(&["Ann Lee", "Ben Ode", "Cleo", "Dev", "Aiko"])),
+        "Ann, Ben and 3 others"
+    );
+    // Two long names would push the count off the row: one, then.
+    assert_eq!(
+        row_title(&named(&["Bartholomew", "Genevieve", "Cleo", "Dev"])),
+        "Bartholo\u{2026} and 3 others"
+    );
+    assert_eq!(row_title(&named(&["Ann", "Ben", "Cleo"])), "Ann, Ben, Cleo");
+}
+
+#[test]
 fn a_group_name_wins_over_its_members() {
     let mut row = group(&["a", "b", "c", "d"]);
     row.name = Some("Launch crew".into());

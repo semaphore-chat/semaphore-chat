@@ -55,8 +55,8 @@ class FullscreenWindowControllerTest {
 
     @Test
     fun aRepeatedEnterKeepsThePriorOrientationForTheExit() {
-        // The process-wide orientation survives the recreation the landscape switch causes: the
-        // second controller enters on the new activity and must still exit to the old orientation.
+        // The process-wide orientation survives a recreation: the second controller enters on the
+        // new activity and must still exit to the old orientation.
         val prior = FullscreenOrientation()
         val first = FakeWindow(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED)
         FullscreenWindowController(first, prior).enter()

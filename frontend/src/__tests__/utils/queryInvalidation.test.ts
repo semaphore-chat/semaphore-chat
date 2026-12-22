@@ -61,14 +61,15 @@ describe('queryInvalidation', () => {
   });
 
   describe('invalidateMemberQueries', () => {
-    it('calls invalidateQueries 5 times with correct keys', () => {
+    it('calls invalidateQueries 6 times with correct keys', () => {
       invalidateMemberQueries(mockQueryClient);
-      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(5);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(6);
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindAllForUser' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindMyMemberships' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerSearchCommunityMembers' }] });
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'userControllerSearchUsers' }] });
     });
   });
 

@@ -218,6 +218,7 @@ screen readers.
 |`badgeMeaning`|`unread`, `mentions`|`unread`|What `badge` counts, in the name: "9 unread", or "1 mention" / "2 mentions".|
 |`current`|true, false|false|The place you are in, for an item on the Dock: the accent ring a current DockItem has (a surface gap, then the accent), ", current" in the name before the count, and `aria-current="page"`. Not a toggle: use `selected` for that. With keyboard focus the focus ring moves outside the current ring (its usual offset, past the ring), so the two never overlap. Web kit only so far.|
 |`hold`|`{ onStart, onEnd }`|none|Makes it a press-and-hold control (hold to talk). See below.|
+|`transmitting`|true, false|false|Your voice is going out: a ring in the positive colour around the button. For a call's mic button. Native kit only so far (the web's call bar draws its own).|
 
 **Press and hold.** With `hold` the button is held, not clicked: `onStart` runs
 when a finger, pen or the main mouse button goes down on it, and `onEnd` runs
@@ -1163,6 +1164,12 @@ to its accessible name after the main line, and `unread` adds ", unread". A chan
 row reads "clips, unread, 2 mentions"; a member row "Samira, admin, keeping the
 server warm". Never put a per-screen `aria-label` on a row instead. Web kit only so
 far.
+
+### The row's own actions
+
+A right-click, the Menu key or Shift+F10 opens a Menu of what can be done with the row, at the
+pointer or under the row. Native kit: `ListRow::on_menu` (the channel list's Mark as read and
+notification level). The web kit has no counterpart yet; a row with no actions of its own has none.
 
 ### A keyboard list
 
@@ -2460,6 +2467,12 @@ are mixed over the Card's fill. A Card inside a Card is `surface`, not fill on
 fill (but avoid it: see above). A Dialog, Sheet, Menu or Popover opened from
 inside a Card is its own `surface` layer and draws normally. You do not do
 anything for this.
+
+### A backdrop picture
+
+A plain Card may have a picture behind its content, under a veil of the card's own fill so the
+text reads in both themes: the community header's banner. Native kit only so far:
+`Card::backdrop(file_id)`.
 
 ### Two signs for "this one"
 

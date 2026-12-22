@@ -135,7 +135,7 @@ pub(super) struct Calls {
     ring_timer: Option<(u64, Task<()>)>,
     /// Accept was pressed and the join hasn't finished.
     accepting: bool,
-    menu: Option<(Entity<ParticipantMenu>, Subscription)>,
+    pub(super) menu: Option<(Entity<ParticipantMenu>, Subscription)>,
     /// The room a channel-list menu is for; `None` for a call tile's.
     menu_room: Option<MenuRoom>,
     soundboard_open: bool,
@@ -746,6 +746,7 @@ impl AppRoot {
 
     /// Before any join: the voice settings and the volumes kept per user.
     pub(super) fn prepare_join(&mut self) {
+        self.call_memory.user_joined();
         if let Some(voice) = &self.voice {
             voice.apply_settings(&self.settings.get().voice);
         }
@@ -772,7 +773,7 @@ impl AppRoot {
 
     /// A DM call, as `options` chose (`None`: the mute and deafen already chosen). A join that
     /// fails is the voice notice's, with Retry, and keeps the options it failed with.
-    fn start_dm_call_with(
+    pub(super) fn start_dm_call_with(
         &mut self,
         dm_group_id: String,
         video: bool,

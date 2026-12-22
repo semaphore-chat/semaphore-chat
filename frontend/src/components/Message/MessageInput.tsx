@@ -168,12 +168,11 @@ export default function MessageInput({
   // composer unmounting (e.g. switching screens on mobile).
   const draftKey = `${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`;
   const [text, setText, clearDraft] = useComposerDraft(draftKey);
-  // LOAD-BEARING for optimistic-send correctness: `sending` serializes
-  // composer submits until the current send's ack/timeout settles, which is
-  // what makes two same-author PENDING rows with identical content
-  // unreachable from the composer alone (echo correlation is content-based —
-  // see messageCacheUpdaters.ts). If this ever becomes fire-and-forget, land
-  // the server-echoed client nonce follow-up first.
+  // `sendingRef` blocks a second submit only while `onSendMessage` is pending.
+  // In the app its wrapper (useReplyAndEdit) returns at once, so sends are not
+  // serialized until the server's ack.
+  // The ref holds it: two submits can land before a re-render (#832).
+  const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const timeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -400,8 +399,9 @@ export default function MessageInput({
   const sendMessageContent = useCallback(
     async (rawText: string, files: File[]): Promise<boolean> => {
       if ((!rawText || !rawText.trim()) && files.length === 0) return false;
-      if (sending) return false;
+      if (sendingRef.current) return false;
 
+      sendingRef.current = true;
       setSending(true);
       try {
         const messageText = rawText.trim() || "";
@@ -419,10 +419,11 @@ export default function MessageInput({
         showNotification("Failed to send message. Please try again.", "error");
         return false;
       } finally {
+        sendingRef.current = false;
         setSending(false);
       }
     },
-    [sending, userMentions, channelMentions, aliasMentions, emojiMentions, onSendMessage, sendTypingStop, showNotification],
+    [userMentions, channelMentions, aliasMentions, emojiMentions, onSendMessage, sendTypingStop, showNotification],
   );
 
   // --- Send handler (composer) ---
@@ -430,7 +431,7 @@ export default function MessageInput({
     const messageText = text;
     const filesToSend = selectedFiles;
     if ((!messageText || !messageText.trim()) && filesToSend.length === 0) return;
-    if (sending) return;
+    if (sendingRef.current) return;
 
     // Clear the field as soon as the send is under way (as the new shell's
     // composer does): a failed send with no optimistic row can then put the

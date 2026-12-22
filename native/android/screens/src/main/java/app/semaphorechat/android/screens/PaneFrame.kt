@@ -19,7 +19,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Tokens
-import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.IslandFrame
 import app.semaphorechat.android.kit.SurfacePadding
 import app.semaphorechat.android.kit.layout.LocalInPane
 
@@ -30,32 +30,22 @@ import app.semaphorechat.android.kit.layout.LocalInPane
  * itself there as it always did.
  */
 
-/** [content] with the screen's outer frame: the safe area and the gutter, or nothing in a pane. */
+/** The safe area and the gutter, or nothing in a pane, which has drawn them. */
+@Composable
+private fun Modifier.paneFrame(): Modifier =
+    if (LocalInPane.current) this else safeDrawingPadding().padding(Tokens.Space.Sm)
+
+/** [content] with the screen's outer frame. One call site: a width change keeps what is in it. */
 @Composable
 internal fun PaneColumn(
     verticalArrangement: Arrangement.Vertical = Arrangement.Top,
     content: @Composable ColumnScope.() -> Unit,
-) {
-    if (LocalInPane.current) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = verticalArrangement, content = content)
-    } else {
-        Column(
-            Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
-            verticalArrangement = verticalArrangement,
-            content = content,
-        )
-    }
-}
+) = Column(Modifier.fillMaxSize().paneFrame(), verticalArrangement = verticalArrangement, content = content)
 
 /** [PaneColumn]'s twin for a screen whose frame is a box (it has things over the island). */
 @Composable
-internal fun PaneBox(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
-    if (LocalInPane.current) {
-        Box(modifier.fillMaxSize(), content = content)
-    } else {
-        Box(modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm), content = content)
-    }
-}
+internal fun PaneBox(modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) =
+    Box(modifier.fillMaxSize().paneFrame(), content = content)
 
 /** An island with [padding], or in a pane (which is an island already) just the padding. */
 @Composable
@@ -64,9 +54,6 @@ internal fun PaneIsland(
     padding: SurfacePadding = SurfacePadding.Lg,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    if (LocalInPane.current) {
-        Column(modifier.fillMaxSize().padding(padding.value), content = content)
-    } else {
-        Island(modifier, padding, content)
-    }
+    val inPane = LocalInPane.current
+    IslandFrame(framed = !inPane, modifier = if (inPane) modifier.fillMaxSize() else modifier, padding = padding, content = content)
 }

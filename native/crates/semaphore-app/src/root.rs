@@ -58,6 +58,7 @@ pub mod moderation;
 pub mod onboarding;
 pub mod openh264;
 pub mod prejoin;
+pub mod rejoin;
 pub mod replay;
 pub mod roles;
 pub mod server;
@@ -138,6 +139,9 @@ pub struct AppRoot {
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
     last_channel_save: Option<Task<()>>,
+    call_memory: rejoin::CallMemory,
+    /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
+    call_refresh: Option<Task<()>>,
     /// This session's conversation pane (`build_pane`), and what it asks of the shell.
     pane: Option<Entity<ConversationPane>>,
     pane_subscription: Option<Subscription>,
@@ -348,6 +352,8 @@ impl AppRoot {
             auth: None,
             shell: None,
             last_channel_save: None,
+            call_memory: Default::default(),
+            call_refresh: None,
             pane: None,
             pane_subscription: None,
             shown: None,
@@ -485,6 +491,7 @@ impl AppRoot {
             )),
             arrived,
             community: std::cell::RefCell::new(None),
+            upload_previews: Default::default(),
         });
         let avatars = media.clone();
         let small = LruImageCache::new(semaphore_ui::messages::SMALL_BUDGET_BYTES, cx);
@@ -1040,7 +1047,14 @@ impl AppRoot {
             } => self.land(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
-            } => self.refresh_stage(cx),
+            } => {
+                self.remember_call(cx);
+                self.refresh_stage(cx);
+            }
+            // A rejoin waits for its community's channels (`reconcile`).
+            CoreEvent::ViewChanged {
+                view: ViewKey::Channels { .. },
+            } if self.call_memory.waiting() => cx.notify(),
             _ => {}
         }
         self.inbox_on_core(event, cx);
@@ -1098,6 +1112,10 @@ impl AppRoot {
             // A store that was slow to answer is read again at each draw until it has.
             self.show_password_store(&session, cx);
         }
+        // Once this session's screens are up; again at each draw while its lists load.
+        if matches!(session, SessionState::SignedIn { .. }) && self.shell.is_some() {
+            self.rejoin_call(window, cx);
+        }
         if self.shown.as_ref() == Some(&session) {
             return;
         }
@@ -1123,6 +1141,8 @@ impl AppRoot {
                 // Nothing of the last session's files stays in memory, or keeps playing.
                 if matches!(session, SessionState::SignedOut) {
                     files::store().clear();
+                    // A call isn't rejoined after signing out.
+                    self.forget_call();
                 }
                 if let Some(players) = &self.players {
                     players.stop_all(cx);
@@ -1464,6 +1484,9 @@ impl AppRoot {
         };
         match event {
             ShellEvent::Retry => core.retry_failed(),
+            ShellEvent::MarkCommunityRead { .. }
+            | ShellEvent::MarkChannelRead { .. }
+            | ShellEvent::SetChannelLevel { .. } => self.channel_action(event, window, cx),
             ShellEvent::SignOut => self.sign_out(cx),
             ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),

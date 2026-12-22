@@ -53,6 +53,11 @@ pub(crate) struct W2State {
     /// A channel level change on its way, by channel: the change and the level shown.
     level_overlays: HashMap<String, (u64, Option<NotifyLevel>)>,
     level_applied: HashMap<String, u64>,
+    /// The community whose channels' levels are loading, and which load it is.
+    levels_loading: Option<(String, u64)>,
+    levels_loads: u64,
+    /// Communities whose channels' levels have all been asked for.
+    levels_loaded: HashSet<String>,
     /// A next page of notifications is on its way.
     more_loading: bool,
     /// Notification ids raised lately, oldest first.
@@ -850,6 +855,9 @@ impl State {
     }
 }
 
+/// At most four channel levels a second, for the server's rate limits.
+const LEVEL_PACE: std::time::Duration = std::time::Duration::from_millis(250);
+
 impl Core {
     /// The first page of the centre, or as many rows as are loaded now, for a refetch.
     pub(crate) async fn fetch_notifications(&self) -> Result<CacheValue, CoreError> {
@@ -1197,6 +1205,81 @@ impl Core {
                 effective: level.unwrap_or(state.effective_settings().default_level),
             }
         })
+    }
+
+    /// A channel's level if it is already known; unlike `channel_notify_level`, asks for nothing.
+    pub fn channel_notify_level_known(&self, channel_id: String) -> Option<ChannelNotifyLevelView> {
+        self.read(|state| {
+            let level = state.shown_level(&channel_id)?;
+            Some(ChannelNotifyLevelView {
+                state: LoadState::Ready,
+                level,
+                effective: level.unwrap_or(state.effective_settings().default_level),
+            })
+        })
+    }
+
+    /// Asks for the level of each text channel in the community's cached list, `LEVEL_PACE` apart
+    /// (the server's rate limits), once per community per session. Another community's call stops
+    /// this one. Does nothing until the channel list is in.
+    pub async fn load_channel_levels(&self, community_id: String) {
+        let begun = self.write(|state, _| {
+            let loading = state.w2.levels_loading.as_ref();
+            if loading.is_some_and(|(id, _)| *id == community_id) {
+                return None;
+            }
+            state.w2.levels_loading = None;
+            if state.w2.levels_loaded.contains(&community_id) {
+                return None;
+            }
+            let channels: Vec<String> = state
+                .cache
+                .channels(&keys::scoped(keys::CHANNELS, &community_id))?
+                .iter()
+                .filter(|channel| channel.type_ == semaphore_wire::enums::ChannelType::Text)
+                .map(|channel| channel.id.clone())
+                .collect();
+            state.w2.levels_loads += 1;
+            let load = state.w2.levels_loads;
+            state.w2.levels_loading = Some((community_id.clone(), load));
+            Some((state.session_epoch, load, channels))
+        });
+        let Some((epoch, load, channels)) = begun else {
+            return;
+        };
+        let current = |state: &State| {
+            state.session_epoch == epoch
+                && state
+                    .w2
+                    .levels_loading
+                    .as_ref()
+                    .is_some_and(|(_, now)| *now == load)
+        };
+        for channel_id in channels {
+            let asked = self.write(|state, _| {
+                if !current(state) {
+                    return None;
+                }
+                state.ensure_query(keys::op(keys::NOTIFY_SETTINGS));
+                let key = keys::scoped(keys::CHANNEL_LEVEL, &channel_id);
+                if state.cache.get(&key).is_some() || state.fetching.contains_key(&key) {
+                    return Some(false);
+                }
+                state.ensure_query(key.clone());
+                Some(state.fetching.contains_key(&key))
+            });
+            match asked {
+                None => return,
+                Some(true) => tokio::time::sleep(LEVEL_PACE).await,
+                Some(false) => {}
+            }
+        }
+        self.write(|state, _| {
+            if current(state) {
+                state.w2.levels_loading = None;
+                state.w2.levels_loaded.insert(community_id);
+            }
+        });
     }
 
     /// Gives a channel its own level, or (`None`) puts it back to the default. Shown at once; back

@@ -155,10 +155,10 @@ impl LiveKitEngine {
                 if !preview.due() {
                     return;
                 }
-                let Some(buffer) = to_i420(&frame, (*width, *height)) else {
+                let Some(mut buffer) = to_i420(&frame, (*width, *height)) else {
                     return;
                 };
-                if preview.send(shared.sink.as_ref(), CAMERA_TEST_TRACK_SID, &buffer) {
+                if preview.send(shared.sink.as_ref(), CAMERA_TEST_TRACK_SID, &mut buffer) {
                     shared.frames.fetch_add(1, Ordering::Relaxed);
                 }
             })

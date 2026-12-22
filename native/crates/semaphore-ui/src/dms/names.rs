@@ -64,6 +64,39 @@ pub fn dm_name(row: &DmRow) -> CompactName {
     }
 }
 
+/// The longest two first names that leave room for "and N others" on a list row.
+const ROW_NAMES_CHARS: usize = 8;
+/// The most of one first name a row shows before "and N others".
+const ROW_NAME_CHARS: usize = 9;
+
+/// A list row's title: [`CompactName::names`], or for a folded group "Ann, Ben and 3 others". The
+/// row cuts its title at the end, which would lose the count, so a folded group goes by first
+/// names, and by one of them when two would not fit.
+pub fn row_title(row: &DmRow) -> String {
+    let name = dm_name(row);
+    if name.extra == 0 {
+        return name.names;
+    }
+    let mut firsts = row.members.iter().map(|member| {
+        let name = user_name(member);
+        name.split_whitespace().next().unwrap_or(&name).to_owned()
+    });
+    let (first, second) = (
+        firsts.next().unwrap_or_default(),
+        firsts.next().unwrap_or_default(),
+    );
+    if first.chars().count() + second.chars().count() <= ROW_NAMES_CHARS {
+        return format!("{first}, {second} and {} others", name.extra);
+    }
+    let first = if first.chars().count() > ROW_NAME_CHARS {
+        let cut: String = first.chars().take(ROW_NAME_CHARS - 1).collect();
+        format!("{cut}\u{2026}")
+    } else {
+        first
+    };
+    format!("{first} and {} others", name.extra + 1)
+}
+
 /// What the empty composer says, as `DirectMessageContainer`: "Message <name>" for a named group,
 /// "Message the group" for an unnamed one (its title is a list of names), "Message @Ava" for a 1:1.
 pub fn dm_placeholder(row: &DmRow) -> String {

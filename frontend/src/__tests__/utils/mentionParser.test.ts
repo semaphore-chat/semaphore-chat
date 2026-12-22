@@ -3,6 +3,7 @@ import {
   findMentions,
   getCodeRegions,
   parseMessageWithMentions,
+  ownMentionsOf,
   spansToText,
   getCurrentMention,
   insertMention,
@@ -484,5 +485,42 @@ describe('parseMessageWithMentions custom emojis', () => {
   it('round-trips an EMOJI span back to its :shortcode:', () => {
     const spans = parseMessageWithMentions('yo :party_blob:', [], [], [], emojis);
     expect(spansToText(spans)).toBe('yo :party_blob:');
+  });
+});
+
+describe('parseMessageWithMentions — own mentions', () => {
+  const channelNames: Record<string, string> = { g: 'general', go: 'general old' };
+  const own = (...spans: Parameters<typeof ownMentionsOf>[0]) => ownMentionsOf(spans, (id) => channelNames[id]);
+  const channel = (channelId: string) => ({ type: SpanType.CHANNEL_MENTION, channelId });
+  const parse = (value: string, mentions: ReturnType<typeof own>) =>
+    parseMessageWithMentions(value, [], [], [], [], mentions);
+
+  it('takes the longest name first', () => {
+    const spans = parse('#general old #general', own(channel('g'), channel('go')));
+    expect(spans.filter((span) => span.channelId).map((span) => span.channelId)).toEqual(['go', 'g']);
+  });
+
+  it('does not match inside a longer name', () => {
+    expect(parse('#general-chat', own(channel('g'))).some((span) => span.channelId)).toBe(false);
+  });
+
+  it('hands out mentions that render alike in their order', () => {
+    const spans = parse(
+      '@sam @sam',
+      own(
+        { type: SpanType.ALIAS_MENTION, text: '@sam', aliasId: 'a' },
+        { type: SpanType.USER_MENTION, text: '@sam', userId: 'u' },
+      ),
+    );
+    expect(spans.filter((span) => span.type !== SpanType.PLAINTEXT).map((span) => span.type)).toEqual([
+      SpanType.ALIAS_MENTION,
+      SpanType.USER_MENTION,
+    ]);
+  });
+
+  it('works inside formatting and leaves code alone', () => {
+    const spans = parse('_#general old_ `#general old`', own(channel('go')));
+    expect(spans.filter((span) => span.channelId)).toHaveLength(1);
+    expect(spans).toContainEqual(expect.objectContaining({ code: true, text: '#general old' }));
   });
 });

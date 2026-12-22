@@ -76,7 +76,7 @@ class AvatarLoaderTest {
         val loader = AttachmentLoader(
             { _, _ -> fetches.incrementAndGet(); if (online.get()) bytes else throw IllegalStateException("offline") },
             scope,
-            maxSide = 64,
+            maxSide = { 64 },
             cover = true,
         )
         val flow = loader.image("f-ava", false, null)
@@ -99,7 +99,7 @@ class AvatarLoaderTest {
         val loader = AttachmentLoader(
             { _, _ -> if (online.get()) bytes else throw IllegalStateException("5xx") },
             scope,
-            maxSide = 64,
+            maxSide = { 64 },
             cover = true,
             retryAfterMs = 200,
         )
@@ -117,7 +117,7 @@ class AvatarLoaderTest {
         val loader = AttachmentLoader(
             { _, _ -> fetches.incrementAndGet(); throw IllegalStateException("offline") },
             scope,
-            maxSide = 64,
+            maxSide = { 64 },
             retryAfterMs = 20,
         )
         val flow = loader.image("f-ava", false, null)
@@ -145,7 +145,7 @@ class AvatarLoaderTest {
                 bytes
             },
             scope,
-            maxSide = 64,
+            maxSide = { 64 },
             cover = true,
         )
         val old = loader.image("f-icon", false, null)
@@ -179,7 +179,7 @@ class AvatarLoaderTest {
                 bytes
             },
             scope,
-            maxSide = 64,
+            maxSide = { 64 },
             cover = true,
         )
         loader.image("f-icon", false, null)
@@ -201,8 +201,8 @@ class AvatarLoaderTest {
         val asked = java.util.concurrent.CopyOnWriteArrayList<Pair<String, Boolean>>()
         val fetch: suspend (String, Boolean) -> ByteArray = { id, thumbnail -> asked += id to thumbnail; bytes }
         val avatars = AvatarLoaders(
-            small = AttachmentLoader(fetch, scope, maxSide = 96, cover = true),
-            large = AttachmentLoader(fetch, scope, maxSide = 192, cover = true),
+            small = AttachmentLoader(fetch, scope, maxSide = { 96 }, cover = true),
+            large = AttachmentLoader(fetch, scope, maxSide = { 192 }, cover = true),
         )
         for (size in listOf(AvatarSize.Xs, AvatarSize.Sm, AvatarSize.Md)) {
             val image = avatars.avatar("f-ava", size).ready().image
@@ -220,7 +220,7 @@ class AvatarLoaderTest {
     @Test
     fun aPictureSmallerThanItsBucketIsKeptAsItIs() = runBlocking<Unit> {
         val bytes = png(40, 40)
-        val loader = AttachmentLoader({ _, _ -> bytes }, scope, maxSide = 96, cover = true)
+        val loader = AttachmentLoader({ _, _ -> bytes }, scope, maxSide = { 96 }, cover = true)
         val image = loader.image("f", false, null).ready().image
         assertEquals(40, image.width)
         assertEquals(40, image.height)

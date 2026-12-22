@@ -7,6 +7,7 @@ mod debug;
 pub mod demands;
 pub(crate) mod frames;
 mod icons;
+pub(crate) use icons::voice_mark;
 mod incoming;
 mod menu;
 mod model;
@@ -37,7 +38,7 @@ pub use demands::DemandKeeper;
 pub(crate) use frames::Fit;
 pub use frames::VideoFrames;
 
-pub(crate) use bar::soundboard_anchor;
+pub(crate) use bar::{recording_dot, soundboard_anchor};
 pub use incoming::{
     DmCallActions, DmCallState, IncomingActions, IncomingProps, dm_call_controls,
     incoming_call_banner, incoming_subtitle,

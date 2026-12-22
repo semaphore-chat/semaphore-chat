@@ -37,7 +37,8 @@ import uniffi.semaphore.SoundCue
 
 /**
  * A cue's sound file, or null for the cues a phone doesn't play: the ring ([Ringer] has it), and
- * disconnected and call ended (after the call: see above).
+ * disconnected and call ended (after the call: see above), and the desktop-only undeafen, camera and
+ * error cues.
  */
 fun cueSound(cue: SoundCue): Int? = when (cue) {
     SoundCue.USER_JOINED -> R.raw.cue_user_joined
@@ -49,7 +50,9 @@ fun cueSound(cue: SoundCue): Int? = when (cue) {
     SoundCue.SCREEN_SHARE_STOPPED -> R.raw.cue_share_stopped
     SoundCue.SCREEN_SHARE_FAILED -> R.raw.cue_share_failed
     SoundCue.DISCONNECTED, SoundCue.CALL_ENDED,
-    SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP -> null
+    SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP,
+    // Desktop only: the phone stays silent for these.
+    SoundCue.UNDEAFENED, SoundCue.CAMERA_ON, SoundCue.CAMERA_OFF, SoundCue.ERROR -> null
 }
 
 /** The settings row a cue belongs to; null for the cues a phone doesn't play. */
@@ -62,7 +65,9 @@ fun cueRow(cue: SoundCue): CallSoundRow? = when (cue) {
     SoundCue.SCREEN_SHARE_STOPPED -> CallSoundRow.ShareStopped
     SoundCue.SCREEN_SHARE_FAILED -> CallSoundRow.ShareFailed
     SoundCue.DISCONNECTED, SoundCue.CALL_ENDED,
-    SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP -> null
+    SoundCue.INCOMING_RING_START, SoundCue.INCOMING_RING_STOP,
+    // Desktop only: the phone stays silent for these.
+    SoundCue.UNDEAFENED, SoundCue.CAMERA_ON, SoundCue.CAMERA_OFF, SoundCue.ERROR -> null
 }
 
 /**

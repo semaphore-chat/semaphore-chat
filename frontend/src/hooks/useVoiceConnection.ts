@@ -24,6 +24,7 @@ import {
   playSoundboard,
 } from "../features/voice/voiceActions";
 import { useTrackSubscriptionActions } from "./useTrackSubscription";
+import { showNotice } from "../contexts/noticeChannel";
 
 type LivekitConnectionInfo = {
   url: string;
@@ -91,6 +92,7 @@ export const useVoiceConnection = () => {
     getVoiceState: () => stateRef.current,
     getRoom,
     setRoom,
+    showNotification: showNotice,
   }), [dispatch, stateRef, getRoom, setRoom]);
 
   const handleJoinVoiceChannel = useCallback(

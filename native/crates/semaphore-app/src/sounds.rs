@@ -145,7 +145,7 @@ pub enum Sound {
 }
 
 /// Every sound with a file, for decoding once at the thread's start.
-const ALL: [Sound; 14] = [
+const ALL: [Sound; 18] = [
     Sound::Notify(NotifySound::Default),
     Sound::Notify(NotifySound::Dm),
     Sound::Notify(NotifySound::Mention),
@@ -160,6 +160,10 @@ const ALL: [Sound; 14] = [
     Sound::Cue(SoundCue::ScreenShareStarted),
     Sound::Cue(SoundCue::ScreenShareStopped),
     Sound::Cue(SoundCue::ScreenShareFailed),
+    Sound::Cue(SoundCue::Undeafened),
+    Sound::Cue(SoundCue::CameraOn),
+    Sound::Cue(SoundCue::CameraOff),
+    Sound::Cue(SoundCue::Error),
 ];
 
 /// The file a sound plays, as the web's `useSound.ts` maps them. `IncomingRingStop` has none: it
@@ -178,7 +182,9 @@ pub fn sound_file(sound: Sound) -> Option<&'static [u8]> {
         Sound::Cue(SoundCue::MicUnmuted) => TOGGLE_ON,
         Sound::Cue(SoundCue::ScreenShareStarted) => SHARE_STARTED,
         Sound::Cue(SoundCue::ScreenShareStopped) => SHARE_STOPPED,
-        Sound::Cue(SoundCue::ScreenShareFailed) => ERROR,
+        Sound::Cue(SoundCue::ScreenShareFailed | SoundCue::Error) => ERROR,
+        Sound::Cue(SoundCue::Undeafened | SoundCue::CameraOn) => TOGGLE_ON,
+        Sound::Cue(SoundCue::CameraOff) => TOGGLE_OFF,
         Sound::Cue(SoundCue::IncomingRingStop) => return None,
     })
 }
@@ -605,6 +611,19 @@ mod tests {
             assert!(samples.iter().any(|&s| s != 0), "{sound:?} is silent");
         }
         assert!(sound_file(Sound::Cue(SoundCue::IncomingRingStop)).is_none());
+    }
+
+    #[test]
+    fn the_later_cues_play_the_webs_files() {
+        for (cue, file) in [
+            (SoundCue::Undeafened, TOGGLE_ON),
+            (SoundCue::CameraOn, TOGGLE_ON),
+            (SoundCue::CameraOff, TOGGLE_OFF),
+            (SoundCue::Error, ERROR),
+        ] {
+            assert_eq!(sound_file(Sound::Cue(cue)), Some(file), "{cue:?}");
+            assert!(ALL.contains(&Sound::Cue(cue)), "{cue:?} is decoded");
+        }
     }
 
     /// The ring has a stream of its own: a message's sound beside it opens another, and the ring

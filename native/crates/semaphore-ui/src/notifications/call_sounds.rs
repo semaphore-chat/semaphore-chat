@@ -25,10 +25,13 @@ pub enum CueRow {
     ShareStarted,
     ShareStopped,
     ShareFailed,
+    Undeafened,
+    Camera,
+    Errors,
 }
 
 impl CueRow {
-    pub const ALL: [CueRow; 8] = [
+    pub const ALL: [CueRow; 11] = [
         CueRow::JoinLeave,
         CueRow::Connection,
         CueRow::Calls,
@@ -37,6 +40,9 @@ impl CueRow {
         CueRow::ShareStarted,
         CueRow::ShareStopped,
         CueRow::ShareFailed,
+        CueRow::Undeafened,
+        CueRow::Camera,
+        CueRow::Errors,
     ];
 
     pub fn label(self) -> &'static str {
@@ -49,6 +55,9 @@ impl CueRow {
             CueRow::ShareStarted => "Screen share started",
             CueRow::ShareStopped => "Screen share stopped",
             CueRow::ShareFailed => "Screen share failed",
+            CueRow::Undeafened => "Undeafened",
+            CueRow::Camera => "Camera on and off",
+            CueRow::Errors => "Join failed or muted by a moderator",
         }
     }
 
@@ -63,6 +72,9 @@ impl CueRow {
             CueRow::ShareStarted => "share-started",
             CueRow::ShareStopped => "share-stopped",
             CueRow::ShareFailed => "share-failed",
+            CueRow::Undeafened => "undeafened",
+            CueRow::Camera => "camera",
+            CueRow::Errors => "errors",
         }
     }
 
@@ -84,6 +96,9 @@ impl CueRow {
             SoundCue::ScreenShareStarted => CueRow::ShareStarted,
             SoundCue::ScreenShareStopped => CueRow::ShareStopped,
             SoundCue::ScreenShareFailed => CueRow::ShareFailed,
+            SoundCue::Undeafened => CueRow::Undeafened,
+            SoundCue::CameraOn | SoundCue::CameraOff => CueRow::Camera,
+            SoundCue::Error => CueRow::Errors,
         }
     }
 
@@ -98,6 +113,9 @@ impl CueRow {
             CueRow::ShareStarted => SoundCue::ScreenShareStarted,
             CueRow::ShareStopped => SoundCue::ScreenShareStopped,
             CueRow::ShareFailed => SoundCue::ScreenShareFailed,
+            CueRow::Undeafened => SoundCue::Undeafened,
+            CueRow::Camera => SoundCue::CameraOn,
+            CueRow::Errors => SoundCue::Error,
         }
     }
 }
@@ -307,6 +325,14 @@ mod tests {
             assert_eq!(CueRow::of(row.preview()), row);
         }
         assert_eq!(CueRow::from_key("nope"), None);
+    }
+
+    #[test]
+    fn undeafen_camera_and_errors_have_their_own_rows() {
+        assert_eq!(CueRow::of(SoundCue::Undeafened), CueRow::Undeafened);
+        assert_eq!(CueRow::of(SoundCue::CameraOn), CueRow::Camera);
+        assert_eq!(CueRow::of(SoundCue::CameraOff), CueRow::Camera);
+        assert_eq!(CueRow::of(SoundCue::Error), CueRow::Errors);
     }
 
     #[test]

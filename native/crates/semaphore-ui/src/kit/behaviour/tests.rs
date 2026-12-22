@@ -624,3 +624,17 @@ fn without_a_host_an_announcement_does_nothing(cx: &mut TestAppContext) {
     });
     assert_eq!(found, 0);
 }
+
+#[gpui_kit::test]
+fn a_shortcut_can_tell_that_a_menu_or_dialog_is_open(cx: &mut TestAppContext) {
+    let (rig, _) = bench(cx, true);
+    let open =
+        |cx: &mut TestAppContext| rig.with(cx, |_, window, cx| crate::kit::layer_open(window, cx));
+    assert!(!open(cx));
+    set(&rig, cx, |bench| bench.menu = true);
+    assert!(open(cx));
+    set(&rig, cx, |bench| bench.menu = false);
+    assert!(!open(cx));
+    set(&rig, cx, |bench| bench.dialog = true);
+    assert!(open(cx));
+}

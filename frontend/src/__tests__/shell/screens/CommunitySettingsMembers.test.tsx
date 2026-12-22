@@ -75,6 +75,8 @@ let communityActions: string[];
 let members: { id: string; userId: string; communityId: string; joinedAt: string; user: ReturnType<typeof user>; roles: ReturnType<typeof role>[] }[];
 let failKick: boolean;
 let failAdd: boolean;
+let failSearch: boolean;
+let searches: { q: string | null; communityId: string | null }[];
 
 const record = async (request: Request, path: string) => {
   const text = request.method === 'GET' || request.method === 'DELETE' ? '' : await request.text();
@@ -95,6 +97,8 @@ beforeEach(() => {
   communityActions = ['UPDATE_MEMBER', 'DELETE_MEMBER', 'KICK_USER', 'BAN_USER', 'TIMEOUT_USER', 'CREATE_MEMBER'];
   failKick = false;
   failAdd = false;
+  failSearch = false;
+  searches = [];
   members = [
     memberRow('me', ME, ['r-admin', 'r-member']),
     memberRow('samira', 'u-samira', ['r-member']),
@@ -133,7 +137,16 @@ beforeEach(() => {
       members = members.map((member) => (member.userId === params.userId ? { ...member, roles: member.roles.filter((role) => role.id !== params.roleId) } : member));
       return new HttpResponse(null, { status: 204 });
     }),
-    http.get(`${API}/users`, () => HttpResponse.json({ users: [PEOPLE[ME], PEOPLE['u-samira'], PEOPLE['u-diego']], continuationToken: undefined })),
+    // A community admin without an instance role: the full list is refused, search answers non-members.
+    http.get(`${API}/users`, () => HttpResponse.json({ message: 'Forbidden resource' }, { status: 403 })),
+    http.get(`${API}/users/search`, ({ request }) => {
+      const params = new URL(request.url).searchParams;
+      searches.push({ q: params.get('q'), communityId: params.get('communityId') });
+      if (failSearch) return HttpResponse.json({ message: 'nope' }, { status: 500 });
+      const q = (params.get('q') ?? '').toLowerCase();
+      const found = q === '' ? [] : Object.values(PEOPLE).filter((person) => person.username.includes(q) && !members.some((member) => member.userId === person.id));
+      return HttpResponse.json(found);
+    }),
     http.post(`${API}/membership`, async ({ request }) => {
       await record(request, 'membership');
       if (failAdd) return HttpResponse.json({ message: 'This account is banned.' }, { status: 403 });
@@ -305,19 +318,41 @@ describe('Members', () => {
     const { user } = renderAt('/community/c-1/settings/members');
     await user.click(await screen.findByRole('button', { name: 'Add member' }));
     const sheet = await screen.findByRole('dialog', { name: 'Add member' });
-    await user.click(within(sheet).getByRole('button', { name: 'Add' }));
+    await user.type(within(sheet).getByRole('searchbox'), 'die');
+    await user.click(await within(sheet).findByRole('button', { name: 'Add' }));
     expect(await within(sheet).findByText('This account is banned.')).toBeInTheDocument();
     expect(screen.getByRole('dialog', { name: 'Add member' })).toBeInTheDocument();
   });
 
-  it('Add member lists the accounts not in the community and adds the one picked', async () => {
+  it('Add member searches for people to add, without the instance’s user list, and adds the one picked', async () => {
     const { user } = renderAt('/community/c-1/settings/members');
     await user.click(await screen.findByRole('button', { name: 'Add member' }));
     const sheet = await screen.findByRole('dialog', { name: 'Add member' });
+    expect(await within(sheet).findByText('Search by name or username to find people to add.')).toBeInTheDocument();
+    await user.type(within(sheet).getByRole('searchbox'), 'die');
     expect(await within(sheet).findByText('Diego')).toBeInTheDocument();
-    expect(within(sheet).queryByText('Samira')).toBeNull();
+    expect(searches).toContainEqual({ q: 'die', communityId: 'c-1' });
+    expect(searches.map((search) => search.q)).not.toContain('d');
     await user.click(within(sheet).getByRole('button', { name: 'Add' }));
     await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'membership', body: { userId: 'u-diego', communityId: 'c-1' } }));
     expect(await screen.findAllByText('Added Diego')).not.toHaveLength(0);
+    await waitFor(() => expect(within(sheet).queryByRole('button', { name: 'Add' })).toBeNull());
+  });
+
+  it('Add member says when a search finds no one, and members are not offered', async () => {
+    const { user } = renderAt('/community/c-1/settings/members');
+    await user.click(await screen.findByRole('button', { name: 'Add member' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Add member' });
+    await user.type(within(sheet).getByRole('searchbox'), 'samira');
+    expect(await within(sheet).findByText('No one called “samira” to add. People already here aren’t listed.')).toBeInTheDocument();
+  });
+
+  it('Add member reports a failed search', async () => {
+    failSearch = true;
+    const { user } = renderAt('/community/c-1/settings/members');
+    await user.click(await screen.findByRole('button', { name: 'Add member' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Add member' });
+    await user.type(within(sheet).getByRole('searchbox'), 'die');
+    expect(await within(sheet).findByText('Couldn\'t search for people.', {}, { timeout: 4000 })).toBeInTheDocument();
   });
 });

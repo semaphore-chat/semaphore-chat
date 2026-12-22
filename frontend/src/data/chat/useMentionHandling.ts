@@ -66,7 +66,8 @@ export function useMentionHandling(): UseMentionHandlingReturn {
 
       const mentionData = {
         type: mention.type,
-        username: mention.type === "user" ? mention.displayName : undefined,
+        // A DM's list shows display names; the send resolves mentions by username.
+        username: mention.type === "user" ? (mention.username ?? mention.displayName) : undefined,
         specialKind: mention.type === "special" ? mention.displayName : undefined,
       };
 

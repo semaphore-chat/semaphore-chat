@@ -121,8 +121,8 @@ class CommunityOverviewStore(
     }
 
     /**
-     * The page went off screen (another section, or the activity going for a rotation): the
-     * draft stays for the return. [CoreStore.keepOverviews] drops the store when the settings close.
+     * The page went off screen (another section, or the activity being recreated): the draft stays
+     * for the return. [CoreStore.keepOverviews] drops the store when the settings close.
      */
     fun hide() {
         watched = false

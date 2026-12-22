@@ -317,7 +317,7 @@ class RemotePictureLoader(
     private val fetch: suspend (url: String, kind: RemoteKind) -> ByteArray,
     private val scope: CoroutineScope,
     /** Pixels on the longer side a decoded picture needs at most. */
-    private val maxSide: Int,
+    private val maxSide: () -> Int,
     private val now: () -> Long = { SystemClock.elapsedRealtime() },
     cacheBytes: Int = defaultCacheBytes(),
 ) : RemotePictures {
@@ -384,7 +384,7 @@ class RemotePictureLoader(
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         if (!imageDecodable(bytes.size, bounds.outWidth, bounds.outHeight, bounds.outMimeType)) return null
-        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxSide) }
+        val options = BitmapFactory.Options().apply { inSampleSize = sampleSize(bounds.outWidth, bounds.outHeight, maxSide()) }
         val first = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)?.asImageBitmap() ?: return null
         val animates = bounds.outMimeType == "image/gif" || bounds.outMimeType == "image/webp"
         return if (kind == RemoteKind.Gif && animates) RemotePicture.Animated(bytes, first) else RemotePicture.Still(first)

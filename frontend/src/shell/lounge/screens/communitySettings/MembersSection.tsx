@@ -155,18 +155,14 @@ interface AddMemberDialogProps {
   onClose(): void;
 }
 
-/** Add someone the community does not have yet (`CREATE_MEMBER`), from the instance's first page of accounts. */
+/** Add someone the community does not have yet (`CREATE_MEMBER`), found by name or username. */
 function AddMemberDialog({ communityId, members, open, onClose }: AddMemberDialogProps): JSX.Element {
   const [search, setSearch] = useState('');
   const [failure, setFailure] = useState<string | null>(null);
   const memberUserIds = useMemo(() => new Set(members.map((member) => member.userId)), [members]);
-  const { people, status, retry } = useAddableUsers(communityId, memberUserIds, { enabled: open });
+  const { people, status, retry } = useAddableUsers(communityId, memberUserIds, search, { enabled: open });
   const { add, adding } = useMemberAdmin(communityId);
   const toasts = useToasts();
-  const shown = people.filter((person) => {
-    const needle = search.trim().toLocaleLowerCase();
-    return needle === '' || person.name.toLocaleLowerCase().includes(needle) || person.username.toLocaleLowerCase().includes(needle);
-  });
 
   const addOne = async (person: CommunityPerson) => {
     setFailure(null);
@@ -182,7 +178,7 @@ function AddMemberDialog({ communityId, members, open, onClose }: AddMemberDialo
   let body: JSX.Element;
   if (status === 'pending') {
     body = (
-      <div role="status" aria-label="Loading accounts">
+      <div role="status" aria-label="Searching">
         <Stack gap="xs">
           {[0, 1, 2].map((row) => (
             <Skeleton key={row} shape="rect" height="lg" />
@@ -193,19 +189,19 @@ function AddMemberDialog({ communityId, members, open, onClose }: AddMemberDialo
   } else if (status === 'error') {
     body = (
       <Alert severity="danger" action={{ label: 'Try again', onClick: retry }}>
-        Couldn&apos;t load the instance&apos;s accounts.
+        Couldn&apos;t search for people.
       </Alert>
     );
-  } else if (shown.length === 0) {
+  } else if (people.length === 0) {
     body = (
       <Text tone="secondary" as="p">
-        {search.trim() === '' ? 'Everyone on the first page is already here.' : `No one called “${search.trim()}” to add.`}
+        {search.trim() === '' ? 'Search by name or username to find people to add.' : `No one called “${search.trim()}” to add. People already here aren’t listed.`}
       </Text>
     );
   } else {
     body = (
-      <div role="list" aria-label="Accounts to add">
-        {shown.map((person) => (
+      <div role="list" aria-label="People to add">
+        {people.map((person) => (
           <div role="listitem" key={person.userId}>
             <ListRow
               size="lg"
@@ -229,7 +225,7 @@ function AddMemberDialog({ communityId, members, open, onClose }: AddMemberDialo
       open={open}
       onClose={onClose}
       title="Add member"
-      top={<TextField label="Search accounts" labelHidden type="search" startIcon="Search" placeholder="Search accounts" value={search} onChange={setSearch} />}
+      top={<TextField label="Search people" labelHidden type="search" startIcon="Search" placeholder="Search people" value={search} onChange={setSearch} />}
       actions={
         <Button variant="ghost" onClick={onClose}>
           Done

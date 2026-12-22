@@ -849,7 +849,7 @@ class VoiceStore(
 
     /**
      * The streams the user watches. Held here, for the process, not in the call screen: an
-     * activity recreation (the fullscreen share's landscape switch) keeps every watch.
+     * activity recreation (a configuration change) keeps every watch.
      */
     private val watches = CallWatches(watchLog)
 

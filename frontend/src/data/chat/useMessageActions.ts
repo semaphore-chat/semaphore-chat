@@ -6,18 +6,27 @@
  */
 
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { findCachedChannel } from "../../hooks/useChannelMentionTarget";
 import {
   messagesControllerUpdateMutation,
   messagesControllerRemoveMutation,
   messagesControllerAddReactionMutation,
   messagesControllerRemoveReactionMutation,
+  channelsControllerFindOneOptions,
+  channelsControllerGetMentionableChannelsOptions,
+  aliasGroupsControllerGetCommunityAliasGroupsOptions,
 } from "../../api-client/@tanstack/react-query.gen";
 import type { Message as MessageType, FileMetadata, Span } from "../../types/message.type";
 import { SpanType } from "../../types/message.type";
 import type { MessagesInfiniteData } from "../../utils/messageCacheUpdaters";
-import { spansToText, parseMessageWithMentions } from "../../utils/mentionParser";
+import {
+  spansToText,
+  parseMessageWithMentions,
+  ownMentionsOf,
+  type ChannelMention,
+  type AliasMention,
+} from "../../utils/mentionParser";
 import {
   moderationControllerPinMessageMutation,
   moderationControllerUnpinMessageMutation,
@@ -36,11 +45,64 @@ import { draftLength, tooLongText, useMessageLimit, type DraftLength } from "./m
 /** Said when a refused edit gives no reason of its own. */
 export const EDIT_FAILED_TEXT = "Couldn't save your edit. Try again.";
 
+/** The channels and alias groups an edit's text can name, besides the message's own. */
+export interface EditMentionLists {
+  channels: ChannelMention[];
+  aliases: AliasMention[];
+}
+
+const NO_LISTS: EditMentionLists = { channels: [], aliases: [] };
+
+/**
+ * The lists the composer resolves a send against, for a message in a community channel (none in a DM). A list that
+ * cannot be fetched is empty: the message's own mentions are kept without it.
+ */
+async function loadEditMentionLists(queryClient: QueryClient, channelId: string | null | undefined): Promise<EditMentionLists> {
+  if (!channelId) return NO_LISTS;
+  try {
+    const { communityId } = await queryClient.ensureQueryData(channelsControllerFindOneOptions({ path: { id: channelId } }));
+    const [channels, aliases] = await Promise.all([
+      queryClient
+        .ensureQueryData(channelsControllerGetMentionableChannelsOptions({ path: { communityId } }))
+        .catch(() => []),
+      queryClient
+        .ensureQueryData(aliasGroupsControllerGetCommunityAliasGroupsOptions({ path: { communityId } }))
+        .catch(() => []),
+    ]);
+    return { channels, aliases };
+  } catch (error) {
+    logger.error("Failed to load mention lists:", error);
+    return NO_LISTS;
+  }
+}
+
+/** The same lists, as far as they are already cached: for counting while typing, which fetches nothing. */
+function cachedEditMentionLists(queryClient: QueryClient, channelId: string | null | undefined): EditMentionLists {
+  if (!channelId) return NO_LISTS;
+  const communityId =
+    queryClient.getQueryData(channelsControllerFindOneOptions({ path: { id: channelId } }).queryKey)?.communityId ??
+    findCachedChannel(queryClient, channelId)?.communityId;
+  if (!communityId) return NO_LISTS;
+  return {
+    channels:
+      queryClient.getQueryData(channelsControllerGetMentionableChannelsOptions({ path: { communityId } }).queryKey) ?? [],
+    aliases:
+      queryClient.getQueryData(aliasGroupsControllerGetCommunityAliasGroupsOptions({ path: { communityId } }).queryKey) ??
+      [],
+  };
+}
+
 /**
  * Pure: the spans an edit saves. The edited text is parsed back to spans, keeping the message's own mentions and
- * custom emoji (so editing never turns them back into literal text); never empty.
+ * custom emoji (so editing never turns them back into literal text); never empty. `channelName` names the message's
+ * own #channel mentions, as `spansToText` did for the edit field.
  */
-export function editSpans(message: Pick<MessageType, "spans">, editText: string): Span[] {
+export function editSpans(
+  message: Pick<MessageType, "spans">,
+  editText: string,
+  channelName?: (channelId: string) => string | undefined,
+  lists: EditMentionLists = NO_LISTS,
+): Span[] {
   const mentionedUsers = message.spans
     .filter(span => span.type === SpanType.USER_MENTION && span.userId)
     .map(span => ({
@@ -54,7 +116,21 @@ export function editSpans(message: Pick<MessageType, "spans">, editText: string)
       id: span.emojiId!,
       name: (span.text || '').replace(/:/g, ''),
     }));
-  const parsed: Span[] = parseMessageWithMentions(editText, mentionedUsers, [], [], messageEmojis);
+  const ownChannels = message.spans.flatMap(span => {
+    const name = span.type === SpanType.CHANNEL_MENTION && span.channelId ? channelName?.(span.channelId) : undefined;
+    return name ? [{ id: span.channelId!, name }] : [];
+  });
+  const ownAliases = message.spans
+    .filter(span => span.type === SpanType.ALIAS_MENTION && span.aliasId)
+    .map(span => ({ id: span.aliasId!, name: (span.text || '').replace('@', '') }));
+  const parsed: Span[] = parseMessageWithMentions(
+    editText,
+    mentionedUsers,
+    [...ownChannels, ...lists.channels],
+    [...ownAliases, ...lists.aliases],
+    messageEmojis,
+    ownMentionsOf(message.spans, channelName),
+  );
   return parsed.length > 0 ? parsed : [{ type: SpanType.PLAINTEXT, text: editText || '' }];
 }
 
@@ -204,10 +280,25 @@ export function useMessageActions(
   const [editAttachments, setEditAttachments] = useState<FileMetadata[]>([]);
   const [editError, setEditError] = useState<string | null>(null);
   const limit = useMessageLimit();
-  const editLength = useMemo(
-    () => (isEditing ? draftLength(editSpans(message, editText), limit) : draftLength([], limit)),
-    [isEditing, message, editText, limit],
+  const channelName = useCallback((id: string) => findCachedChannel(queryClient, id)?.name, [queryClient]);
+  // The names the edit field was filled with: a rename mid-edit must not orphan the text.
+  const [writtenNames, setWrittenNames] = useState(new Map<string, string | undefined>());
+  const editChannelName = useCallback(
+    (id: string) => (writtenNames.has(id) ? writtenNames.get(id) : channelName(id)),
+    [writtenNames, channelName],
   );
+  const editLength = useMemo(
+    () =>
+      isEditing
+        ? draftLength(
+            editSpans(message, editText, editChannelName, cachedEditMentionLists(queryClient, message.channelId)),
+            limit,
+          )
+        : draftLength([], limit),
+    [isEditing, message, editText, limit, editChannelName, queryClient],
+  );
+  // The save under way; cleared by cancel, which tells it to stop. Leaving the screen does not: it was asked for.
+  const saveRef = useRef<{ done?: Promise<void> } | null>(null);
   const [stagedForDelete, setStagedForDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [showThreadDeleteConfirm, setShowThreadDeleteConfirm] = useState(false);
@@ -223,61 +314,78 @@ export function useMessageActions(
 
   const handleEditClick = useCallback(() => {
     // Convert all spans (including mentions) to editable text
-    const fullText = spansToText(
-      message.spans,
-      (id) => findCachedChannel(queryClient, id)?.name,
+    const names = new Map(
+      message.spans.flatMap(span => (span.channelId ? [[span.channelId, channelName(span.channelId)] as const] : [])),
     );
+    setWrittenNames(names);
+    const fullText = spansToText(message.spans, id => names.get(id));
     setEditText(fullText);
     // Initialize edit attachments with current attachments
     setEditAttachments([...message.attachments]);
     setEditError(null);
     setIsEditing(true);
-  }, [message.spans, message.attachments, queryClient]);
+  }, [message.spans, message.attachments, channelName]);
 
-  const handleEditSave = useCallback(async () => {
-    if (!message.channelId && !message.directMessageGroupId) return;
+  const handleEditSave = useCallback((): Promise<void> => {
+    if (!message.channelId && !message.directMessageGroupId) return Promise.resolve();
+    // A second Enter while saving joins the save under way.
+    if (saveRef.current) return saveRef.current.done ?? Promise.resolve();
+    const save: { done?: Promise<void> } = {};
+    saveRef.current = save;
+    const wanted = () => saveRef.current === save;
 
-    // Over the limit the server refuses it: say so without asking (the new shell's Save is off then anyway).
-    if (editLength.over) {
-      setEditError(tooLongText(editLength.remaining));
-      return;
-    }
-    setEditError(null);
-    try {
-      const parsedSpans = editSpans(message, editText);
+    save.done = (async () => {
+      setEditError(null);
+      try {
+        const lists = await loadEditMentionLists(queryClient, message.channelId);
+        if (!wanted()) return;
+        const parsedSpans = editSpans(message, editText, editChannelName, lists);
+        // Over the limit the server refuses it: say so without asking (the new shell's Save is off then anyway).
+        const length = draftLength(parsedSpans, limit);
+        if (length.over) {
+          setEditError(tooLongText(length.remaining));
+          return;
+        }
 
-      await updateMessageApi({
-        path: { id: message.id },
-        body: {
-          // The API DTO requires every span field to be present (null when
-          // unused); local Span uses optional fields instead. `specialKind`
-          // is the one exception: the API accepts only the known @here /
-          // @channel kinds, so an absent kind stays absent.
-          spans: parsedSpans.map((span) => ({
-            type: span.type,
-            text: span.text ?? null,
-            userId: span.userId ?? null,
-            specialKind:
-              span.specialKind === 'here' || span.specialKind === 'channel'
-                ? span.specialKind
-                : undefined,
-            communityId: span.communityId ?? null,
-            aliasId: span.aliasId ?? null,
-            emojiId: span.emojiId ?? null,
-          })),
-          attachments: editAttachments.map(att => att.id),
-        },
-      });
-      setIsEditing(false);
-      setEditText("");
-      setEditAttachments([]);
-    } catch (error) {
-      logger.error("Failed to update message:", error);
-      setEditError(serverErrorMessage(error, EDIT_FAILED_TEXT));
-    }
-  }, [message, editText, editAttachments, updateMessageApi, editLength]);
+        await updateMessageApi({
+          path: { id: message.id },
+          body: {
+            // The API DTO requires every span field to be present (null when
+            // unused); local Span uses optional fields instead. `specialKind`
+            // is the one exception: the API accepts only the known @here /
+            // @channel kinds, so an absent kind stays absent.
+            spans: parsedSpans.map((span) => ({
+              type: span.type,
+              text: span.text ?? null,
+              userId: span.userId ?? null,
+              channelId: span.channelId ?? null,
+              specialKind:
+                span.specialKind === 'here' || span.specialKind === 'channel'
+                  ? span.specialKind
+                  : undefined,
+              communityId: span.communityId ?? null,
+              aliasId: span.aliasId ?? null,
+              emojiId: span.emojiId ?? null,
+            })),
+            attachments: editAttachments.map(att => att.id),
+          },
+        });
+        if (!wanted()) return;
+        setIsEditing(false);
+        setEditText("");
+        setEditAttachments([]);
+      } catch (error) {
+        logger.error("Failed to update message:", error);
+        if (wanted()) setEditError(serverErrorMessage(error, EDIT_FAILED_TEXT));
+      } finally {
+        if (wanted()) saveRef.current = null;
+      }
+    })();
+    return save.done;
+  }, [message, editText, editAttachments, updateMessageApi, limit, queryClient, editChannelName]);
 
   const handleEditCancel = useCallback(() => {
+    saveRef.current = null;
     setEditError(null);
     setIsEditing(false);
     setEditText("");

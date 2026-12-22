@@ -13,6 +13,8 @@ import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import { useNavigate } from "react-router-dom";
 import { useDebounce } from "../../hooks/useDebounce";
+import { pinnedJumpTarget } from "../../data/chat/usePinnedList";
+import { searchWith, THREAD_PARAM } from "../../data/chat/threadParam";
 import { SearchScope, useMessageSearch, type SearchResult } from "../../hooks/useMessageSearch";
 import { MessageSearchResultList } from "./MessageSearchResults";
 
@@ -84,9 +86,10 @@ export const MessageSearchBody: React.FC<MessageSearchBodyProps> = ({
       // Navigate to the channel/message with highlight param
       const targetChannelId = result.channelId;
       if (targetChannelId) {
-        navigate(
-          `/community/${communityId}/channel/${targetChannelId}?highlight=${result.id}`
-        );
+        // A thread reply isn't in the channel's list: its parent, then its thread opens (as a pin).
+        const { highlight, thread } = pinnedJumpTarget(result);
+        const search = searchWith(new URLSearchParams({ highlight }), THREAD_PARAM, thread ?? null);
+        navigate(`/community/${communityId}/channel/${targetChannelId}${search}`);
       }
       onResultOpened?.();
     },

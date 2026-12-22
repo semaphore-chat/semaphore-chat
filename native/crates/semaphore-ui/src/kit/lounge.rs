@@ -10,10 +10,11 @@ use super::behaviour::list_focus::{ListFocusHost, ListKeys, ListOrientation, lis
 use super::overlays::{ShadowKind, shadow, state_over};
 use super::surface::stand_out_token;
 use super::{
-    Action, Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, CountMeaning, IconButton, Surface,
-    SurfaceScope, count_words, with_tip,
+    Action, Avatar, AvatarImages, AvatarShape, AvatarSize, Badge, BadgeTone, CountMeaning,
+    IconButton, Surface, SurfaceScope, count_words, with_tip,
 };
 use crate::kit::look::{outer_focus_ring, shows_focus};
+use crate::messages::SizeHint;
 use crate::theme::SemTheme;
 use crate::theme::color::hsla_of;
 use gpui_kit::base;
@@ -268,7 +269,13 @@ pub struct Card {
     on: Option<Surface>,
     on_click: Option<Action>,
     children: Vec<AnyElement>,
+    backdrop: Option<String>,
+    preview: Option<ImageSource>,
 }
+
+/// How much of the card's fill lies over its backdrop picture: enough for the card's own text to
+/// read on a white or a black picture, in the dark and the light theme.
+const BACKDROP_VEIL: f32 = 0.8;
 
 impl Card {
     pub fn new(id: impl Into<ElementId>) -> Self {
@@ -280,7 +287,22 @@ impl Card {
             on: None,
             on_click: None,
             children: Vec::new(),
+            backdrop: None,
+            preview: None,
         }
+    }
+
+    /// A picture (by file id) behind the card's content, veiled with the card's fill. A plain card
+    /// only. Without the app's image loader, or without a picture, the card looks as before.
+    pub fn backdrop(mut self, file_id: Option<String>) -> Self {
+        self.backdrop = file_id;
+        self
+    }
+
+    /// A decoded picture standing in for the backdrop's file, for stories.
+    pub fn backdrop_preview(mut self, source: Option<ImageSource>) -> Self {
+        self.preview = source;
+        self
     }
 
     /// The accessible name: a clickable card needs one; a plain one has it as a group's name.
@@ -382,10 +404,60 @@ impl RenderOnce for Card {
                         .test_support()
                         .when_some(name, |card, name| card.role(Role::Group).aria_label(name)),
                 )
+                .relative()
+                .children(backdrop_layer(
+                    self.backdrop.as_deref(),
+                    self.preview,
+                    look.fill,
+                    // Under the clear border too, or the card's fill rings the picture. A
+                    // selected card keeps its outline on top.
+                    if self.selected { 0. } else { BORDER_SELECTED },
+                    cx,
+                ))
                 .child(content)
                 .into_any_element(),
         }
     }
+}
+
+/// The picture and its veil, filling the card under its content.
+fn backdrop_layer(
+    file_id: Option<&str>,
+    preview: Option<ImageSource>,
+    fill: Hsla,
+    bleed: f32,
+    cx: &App,
+) -> Option<impl IntoElement> {
+    let picture = match preview {
+        Some(source) => img(source),
+        None => {
+            let images = cx.try_global::<AvatarImages>()?;
+            let resource = SizeHint::CARD_BACKDROP.apply((images.resolve)(file_id?)?);
+            img(ImageSource::Resource(resource)).image_cache(&images.cache)
+        }
+    };
+    Some(
+        div()
+            .id("card-backdrop")
+            .test_support()
+            .absolute()
+            .inset(px(-bleed))
+            .child(
+                picture
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(RADIUS_CARD))
+                    .object_fit(ObjectFit::Cover),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(RADIUS_CARD))
+                    .bg(fill.opacity(BACKDROP_VEIL)),
+            ),
+    )
 }
 
 /// One look for the plain and button forms.

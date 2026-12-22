@@ -14,7 +14,8 @@ import { RoomName } from '@/common/utils/room-name.util';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import { ServerEvents } from '@semaphore-chat/shared';
 import type { UserEntity } from '@/user/dto/user-response.dto';
-import type { ChannelType, ReadReceipt } from '@prisma/client';
+import { Prisma, type ChannelType, type ReadReceipt } from '@prisma/client';
+import type { ChannelReadPositionDto } from './dto/read-receipts-response.dto';
 
 type ReadReceiptAuthor = Pick<
   UserEntity,
@@ -32,6 +33,17 @@ export interface UnreadCount {
   mentionCount: number;
   lastReadMessageId?: string;
   lastReadAt?: Date;
+}
+
+/** Runs of the bulk watermark upsert when its newest message gets deleted. */
+const ADVANCE_ATTEMPTS = 3;
+
+/** Postgres foreign_key_violation, as a driver adapter reports it for raw SQL. */
+function isRawForeignKeyViolation(error: unknown): boolean {
+  if (!isPrismaError(error, 'P2010')) return false;
+  const meta = error.meta as
+    { driverAdapterError?: { cause?: { originalCode?: string } } } | undefined;
+  return meta?.driverAdapterError?.cause?.originalCode === '23503';
 }
 
 /** Filter to exclude thread replies from message counts. */
@@ -126,6 +138,102 @@ export class ReadReceiptsService {
     }
 
     return readReceipt;
+  }
+
+  /**
+   * Mark every channel of a community the user can see as read, up to its
+   * newest message (thread replies excluded, as in unread counts). Same effects
+   * as markReadAndAnnounce per channel, but set-based. Returns the positions
+   * that moved; only those are announced.
+   */
+  async markCommunityReadAndAnnounce(
+    userId: string,
+    communityId: string,
+  ): Promise<ChannelReadPositionDto[]> {
+    const channelIds = await this.channelAccessService.visibleChannelIds(
+      userId,
+      communityId,
+    );
+    if (channelIds.length === 0) return [];
+
+    const moved = await this.advanceToNewest(userId, channelIds);
+
+    // Announced as soon as they're committed: a failure below mustn't leave the
+    // other devices stale
+    for (const position of moved) {
+      this.websocketService.sendToRoom(
+        RoomName.user(userId),
+        ServerEvents.READ_RECEIPT_UPDATED,
+        {
+          channelId: position.channelId,
+          directMessageGroupId: null,
+          lastReadMessageId: position.lastReadMessageId,
+          lastReadAt: position.lastReadAt.toISOString(),
+        },
+      );
+    }
+
+    // Channels without messages too: their notifications are read all the same
+    await this.notificationsService.markChannelsNotificationsAsRead(
+      userId,
+      channelIds,
+    );
+
+    return moved;
+  }
+
+  /**
+   * One upsert for all the channels, so a concurrent mark-read can't be undone:
+   * the row is only updated if its watermark message is older than ours. A
+   * watermark this statement can't see was committed after it started (a
+   * receipt can't outlive its message, which cascades): the comparison is then
+   * NULL and the row is left alone. That watermark's message may still be older
+   * than ours; the row then stays there until the next mark.
+   *
+   * A newest message deleted while the statement waits fails the foreign key
+   * check and with it every channel, so run it again: it then picks the next
+   * newest.
+   */
+  private async advanceToNewest(
+    userId: string,
+    channelIds: string[],
+  ): Promise<ChannelReadPositionDto[]> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.upsertNewest(userId, channelIds);
+      } catch (error) {
+        if (attempt >= ADVANCE_ATTEMPTS || !isRawForeignKeyViolation(error)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  private async upsertNewest(
+    userId: string,
+    channelIds: string[],
+  ): Promise<ChannelReadPositionDto[]> {
+    return this.databaseService.$queryRaw<ChannelReadPositionDto[]>`
+      INSERT INTO "ReadReceipt" AS r
+        ("id", "userId", "channelId", "lastReadMessageId", "lastReadAt")
+      SELECT gen_random_uuid(), ${userId}, c."id", newest."id", ${new Date()}
+      FROM "Channel" c
+      CROSS JOIN LATERAL (
+        SELECT m."id" FROM "Message" m
+        WHERE m."channelId" = c."id" AND m."parentMessageId" IS NULL
+        ORDER BY m."sentAt" DESC
+        LIMIT 1
+      ) newest
+      WHERE c."id" IN (${Prisma.join(channelIds)})
+      -- One lock order for concurrent calls
+      ORDER BY c."id"
+      ON CONFLICT ("userId", "channelId") DO UPDATE
+        SET "lastReadMessageId" = EXCLUDED."lastReadMessageId",
+            "lastReadAt" = EXCLUDED."lastReadAt"
+        WHERE (SELECT "sentAt" FROM "Message" WHERE "id" = r."lastReadMessageId")
+            < (SELECT "sentAt" FROM "Message" WHERE "id" = EXCLUDED."lastReadMessageId")
+      RETURNING "channelId", "lastReadMessageId", "lastReadAt"
+    `;
   }
 
   async markAsRead(userId: string, markAsReadDto: MarkAsReadDto) {
@@ -241,10 +349,27 @@ export class ReadReceiptsService {
       return existingReceipt;
     }
 
-    return this.databaseService.readReceipt.update({
-      where: { id: existingReceipt.id },
-      data: { lastReadMessageId, lastReadAt: new Date() },
-    });
+    try {
+      return await this.databaseService.readReceipt.update({
+        // Only if nobody moved it since it was read
+        where: {
+          id: existingReceipt.id,
+          lastReadMessageId: existingReceipt.lastReadMessageId,
+        },
+        data: { lastReadMessageId, lastReadAt: new Date() },
+      });
+    } catch (error) {
+      if (!isPrismaError(error, 'P2025')) throw error;
+      const movedReceipt = await this.databaseService.readReceipt.findUnique({
+        where: { id: existingReceipt.id },
+      });
+      if (!movedReceipt) throw error;
+      return this.applyWatermark(
+        movedReceipt,
+        incomingSentAt,
+        lastReadMessageId,
+      );
+    }
   }
 
   /**

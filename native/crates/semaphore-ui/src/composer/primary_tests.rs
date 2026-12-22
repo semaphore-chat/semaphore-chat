@@ -620,3 +620,68 @@ fn a_masked_field_never_writes_primary(cx: &mut TestAppContext) {
     drag(cx, window, from, to, to);
     assert_eq!(primary_text(cx).as_deref(), Some("secret"));
 }
+
+#[cfg(not(target_os = "macos"))]
+fn press(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+    cx.update_window(window, |_, window, cx| window.press(key, cx))
+        .expect("window");
+    cx.run_until_parked();
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_clipboard(cx: &mut TestAppContext, text: &str) {
+    cx.update(|cx| cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned())));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn clipboard(cx: &mut TestAppContext) -> String {
+    cx.update(|cx| cx.read_from_clipboard())
+        .and_then(|item| item.text())
+        .unwrap_or_default()
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn the_insert_and_delete_clipboard_keys_paste_copy_and_cut(cx: &mut TestAppContext) {
+    let (window, field) = open_textarea(cx, "hello");
+    cx.update_window(window, |_, window, cx| {
+        field.update(cx, |field, cx| field.focus(window, cx));
+    })
+    .expect("window");
+    draw(cx, window);
+    let value = |cx: &mut TestAppContext| cx.update(|cx| field.read(cx).value().to_string());
+
+    set_clipboard(cx, "old");
+    press(cx, window, "ctrl-a");
+    press(cx, window, "ctrl-insert");
+    assert_eq!(clipboard(cx), "hello");
+    assert_eq!(value(cx), "hello");
+
+    set_clipboard(cx, "old");
+    press(cx, window, "shift-delete");
+    assert_eq!(clipboard(cx), "hello", "cut, not only deleted");
+    assert_eq!(value(cx), "");
+
+    press(cx, window, "shift-insert");
+    assert_eq!(value(cx), "hello");
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn a_password_field_is_never_copied_or_cut_by_those_keys(cx: &mut TestAppContext) {
+    let (window, field) = open_input(cx, "hunter2", true);
+    cx.update_window(window, |_, window, cx| {
+        field.update(cx, |field, cx| field.focus(window, cx));
+    })
+    .expect("window");
+    draw(cx, window);
+    set_clipboard(cx, "sentinel");
+    press(cx, window, "ctrl-a");
+    press(cx, window, "ctrl-insert");
+    press(cx, window, "shift-delete");
+    assert_eq!(clipboard(cx), "sentinel");
+    assert_eq!(
+        cx.update(|cx| field.read(cx).value().to_string()),
+        "hunter2"
+    );
+}

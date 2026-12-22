@@ -271,7 +271,7 @@ class AppModel(
         }
         scope.launch { store.session.collect(::onSession) }
         scope.launch { store.communities.collect(::onCommunities) }
-        // A community's Overview form lives while its settings are open (a rotation keeps it).
+        // A community's Overview form lives while its settings are open (a recreation keeps it).
         // On every change (revisions, not the stack: settings opened and closed again before this
         // ran leave an equal stack, which the stack's flow would not send).
         scope.launch {
@@ -1440,7 +1440,7 @@ class AppModel(
     }
 
     /** The system Back with no overlay open: one screen back, or `false` for the platform's. A
-     * settings section left this way drops its draft; a rotation only hides it. */
+     * settings section left this way drops its draft; a recreation only hides it. */
     fun back(range: WidthRange = widthRange.value): Boolean {
         val section = (navigator.top as? Route.Settings)?.section
         val popped = navigator.back(backRange(range))

@@ -59,10 +59,12 @@ type DraftState = { key: string; text: string };
 
 type DraftRestorer = (merge: (current: string) => string) => void;
 type FileRestorer = (files: File[]) => void;
+type ReplyRestorer = (replyToId: string) => void;
 
-/** Mounted composers by draft key, so a failed send can put its text and files back. */
+/** Mounted composers by draft key, so a failed send can put its text, files and reply target back. */
 const activeDrafts = new Map<string, Set<DraftRestorer>>();
 const activeFileTrays = new Map<string, Set<FileRestorer>>();
+const activeReplies = new Map<string, Set<ReplyRestorer>>();
 
 /** Texts put back after a failed send, by draft key, to keep them in the order they were sent. */
 const restoredTexts = new Map<string, { sent: number; text: string }[]>();
@@ -83,14 +85,15 @@ function register<T>(registry: Map<string, Set<T>>, key: string, entry: T): () =
 /**
  * Call when a send starts; call the result if it fails with no optimistic row to show that on (a list detached from
  * the live edge, #833). The text goes before whatever the composer holds now, on its own line, after any failed text
- * that was sent earlier: nothing is overwritten. The files go back only into a mounted composer. Does nothing once
- * the session that sent it has ended.
+ * that was sent earlier: nothing is overwritten. The files and the reply target go back only into a mounted
+ * composer. Does nothing once the session that sent it has ended.
  */
 export function beginComposerSend(draftKey: string) {
   const sent = ++sendCount;
   const generation = sessionGeneration;
-  return (text: string, files: File[] = []): void => {
+  return (text: string, files: File[] = [], replyToId?: string): void => {
     if (generation !== sessionGeneration) return;
+    if (replyToId) activeReplies.get(draftKey)?.forEach((restore) => restore(replyToId));
     if (files.length > 0) activeFileTrays.get(draftKey)?.forEach((restore) => restore(files));
     if (!text) return;
 
@@ -119,6 +122,11 @@ export function beginComposerSend(draftKey: string) {
 /** Lets a failed send put its files back into this composer's tray. */
 export function useComposerFileRestore(draftKey: string, restore: FileRestorer): void {
   useEffect(() => register(activeFileTrays, draftKey, restore), [draftKey, restore]);
+}
+
+/** Lets a failed reply put its target back on this conversation's composer. */
+export function useComposerReplyRestore(draftKey: string, restore: ReplyRestorer): void {
+  useEffect(() => register(activeReplies, draftKey, restore), [draftKey, restore]);
 }
 
 /**

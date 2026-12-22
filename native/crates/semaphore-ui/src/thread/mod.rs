@@ -43,6 +43,8 @@ pub struct ThreadPane {
     info: ThreadInfo,
     /// The parent's real row is known (not a stand-in for one still loading).
     parent_loaded: bool,
+    /// The last load of the replies failed.
+    replies_failed: bool,
     /// "#general", for the heading's "in #general" and Back's name. None until known.
     channel: Option<SharedString>,
     /// The pane's own handle, so the app can tell whether the caret is in it (a phone's cover).
@@ -56,6 +58,7 @@ impl ThreadPane {
             composer,
             info: ThreadInfo::default(),
             parent_loaded: true,
+            replies_failed: false,
             channel: None,
             focus: cx.focus_handle(),
         }
@@ -78,6 +81,14 @@ impl ThreadPane {
     pub fn set_parent_loaded(&mut self, loaded: bool, cx: &mut Context<Self>) {
         if self.parent_loaded != loaded {
             self.parent_loaded = loaded;
+            cx.notify();
+        }
+    }
+
+    /// The replies could not be fetched: the pane says so under the rows, with Try again.
+    pub fn set_replies_failed(&mut self, failed: bool, cx: &mut Context<Self>) {
+        if self.replies_failed != failed {
+            self.replies_failed = failed;
             cx.notify();
         }
     }
@@ -286,29 +297,47 @@ impl Render for ThreadPane {
         let mut pane = ChatPane::new("thread-chat").header(self.header(touch, cx));
         pane = match state {
             Some(state) => pane.state(state),
-            // A parent the channel has not loaded yet is a row-shaped placeholder over the list:
-            // the replies and the composer stay there, whatever the parent is doing.
-            None if parent_missing => pane.list(
-                div()
-                    .flex()
-                    .flex_col()
-                    .size_full()
-                    .min_h_0()
-                    .child(
-                        div()
-                            .id("thread-parent-error")
-                            .test_support()
-                            .flex_shrink_0()
-                            .child(error_block(
-                                "thread-parent-retry",
-                                "Couldn't load the original message",
-                                "Check your connection and try again.",
-                                cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
-                                cx,
-                            )),
-                    )
-                    .child(div().flex_1().min_h_0().child(self.list.clone())),
-            ),
+            // A parent the channel has not loaded yet is a row-shaped placeholder over the list,
+            // and replies that failed to load say so under it: the list and the composer stay
+            // there, whatever either is doing.
+            None if parent_missing || self.replies_failed => {
+                let parent_error = parent_missing.then(|| {
+                    div()
+                        .id("thread-parent-error")
+                        .test_support()
+                        .flex_shrink_0()
+                        .child(error_block(
+                            "thread-parent-retry",
+                            "Couldn't load the original message",
+                            "Check your connection and try again.",
+                            cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
+                            cx,
+                        ))
+                });
+                let replies_error = self.replies_failed.then(|| {
+                    div()
+                        .id("thread-replies-error")
+                        .test_support()
+                        .flex_shrink_0()
+                        .child(error_block(
+                            "thread-replies-retry",
+                            "Couldn't load the replies",
+                            "Check your connection and try again.",
+                            cx.listener(|_, _, _, cx| cx.emit(ThreadPaneEvent::Retry)),
+                            cx,
+                        ))
+                });
+                pane.list(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .size_full()
+                        .min_h_0()
+                        .children(parent_error)
+                        .child(div().flex_1().min_h_0().child(self.list.clone()))
+                        .children(replies_error),
+                )
+            }
             None => pane.list(self.list.clone()),
         };
         if interactive {
