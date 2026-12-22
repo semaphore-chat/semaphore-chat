@@ -4,6 +4,7 @@ import { clearComposerDrafts } from "../hooks/useComposerDraft";
 import { clearShellSessionState } from "../shell/sessionState";
 import { clearSessionCaches } from "./clearSessionCaches";
 import { closeShownNotifications } from "./pushSession";
+import { closeRaisedFriendRequestAlerts } from "./friendRequestAlerts";
 
 /**
  * Another account took over the session this tab was using (see
@@ -19,5 +20,8 @@ export function reloadForNewAccount(queryClient: QueryClient, previousUserId: st
   clearSessionCaches(queryClient);
   // Without a navigation event: nothing renders between here and the reload
   if (!window.location.hash.startsWith("#/join/")) window.history.replaceState(null, "", "#/");
-  void closeShownNotifications(previousUserId).then(() => window.location.reload());
+  // This tab's own alerts are the previous account's, whoever the push subscription belongs to by now
+  void Promise.all([closeRaisedFriendRequestAlerts(), closeShownNotifications(previousUserId)]).then(() =>
+    window.location.reload(),
+  );
 }

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type {
   DmCallCancelPushPayload,
   DmCallRingPushPayload,
@@ -16,7 +16,15 @@ import {
   buildMissedCallNotification,
   getDeclineRequest,
   DECLINE_TOKEN_TTL_MS,
+  handleFriendRequestPush,
+  clearsBadgeOnClick,
 } from '../../utils/swPush';
+
+const db = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../utils/swDb', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/swDb')>()),
+  swDbGet: async (key: string) => db.get(key) ?? null,
+}));
 
 describe('swPush', () => {
   describe('getNavigationHash', () => {
@@ -378,5 +386,58 @@ describe('friend request push', () => {
 
   it('shows a newer payload version as a plain notification', () => {
     expect(classifyPush({ ...push, data: { ...push.data, v: 2 } })?.kind).toBe('notification');
+  });
+});
+
+describe('handleFriendRequestPush', () => {
+  const push = {
+    title: 'Mira',
+    body: 'Sent you a friend request',
+    tag: 'friend-request:f-1',
+    data: {
+      type: 'FRIEND_REQUEST' as const,
+      v: 1,
+      friendshipId: 'f-1',
+      senderId: 'u-2',
+      senderName: 'Mira',
+      sentAt: 1,
+    },
+  };
+  const worker = (visible = false) => ({
+    hasVisibleClient: vi.fn().mockResolvedValue(visible),
+    show: vi.fn().mockResolvedValue(undefined),
+    setBadge: vi.fn().mockResolvedValue(undefined),
+  });
+
+  beforeEach(() => db.clear());
+
+  it('shows it, silent and tagged, and flags the app icon', async () => {
+    const sw = worker();
+    await handleFriendRequestPush(push, sw);
+    expect(sw.show).toHaveBeenCalledWith(
+      'Mira',
+      expect.objectContaining({ tag: push.tag, data: push.data, silent: true }),
+    );
+    expect(sw.setBadge).toHaveBeenCalled();
+  });
+
+  it('shows nothing for a request the app saw end', async () => {
+    db.set('push:endedFriendRequests', ['f-1']);
+    const sw = worker();
+    await handleFriendRequestPush(push, sw);
+    expect(sw.show).not.toHaveBeenCalled();
+    expect(sw.setBadge).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing while a window of the app is visible', async () => {
+    const sw = worker(true);
+    await handleFriendRequestPush(push, sw);
+    expect(sw.show).not.toHaveBeenCalled();
+  });
+
+  it('keeps the app icon flag on a friend request click only', () => {
+    expect(clearsBadgeOnClick(push.data)).toBe(false);
+    expect(clearsBadgeOnClick({ directMessageGroupId: 'g1' })).toBe(true);
+    expect(clearsBadgeOnClick(undefined)).toBe(true);
   });
 });

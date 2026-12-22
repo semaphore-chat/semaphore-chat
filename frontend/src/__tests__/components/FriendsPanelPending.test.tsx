@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { screen } from '@testing-library/react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { renderWithProviders } from '../test-utils';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
@@ -21,11 +21,16 @@ function Alert() {
   return <button onClick={() => navigate('/friends?tab=pending')}>click the alert</button>;
 }
 
+function Where() {
+  return <div data-testid="url">{useLocation().search}</div>;
+}
+
 const render = (entry: string) =>
   renderWithProviders(
     <>
       <FriendsPanel />
       <Alert />
+      <Where />
     </>,
     { routerProps: { initialEntries: [entry] } },
   );
@@ -46,5 +51,14 @@ describe('FriendsPanel and a friend request alert', () => {
     await user.click(screen.getByRole('tab', { name: /All/ }));
     await user.click(screen.getByRole('button', { name: 'click the alert' }));
     expect(screen.getByTestId('requests')).toBeInTheDocument();
+  });
+
+  it('drops ?tab when a tab is picked, keeping the rest of the URL', async () => {
+    const { user } = render('/friends?tab=pending&x=1');
+
+    await user.click(screen.getByRole('tab', { name: /All/ }));
+
+    expect(screen.getByTestId('url')).toHaveTextContent('?x=1');
+    expect(screen.getByTestId('all')).toBeInTheDocument();
   });
 });

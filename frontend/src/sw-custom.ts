@@ -11,13 +11,13 @@ import { ExpirationPlugin } from 'workbox-expiration';
 import { swDbGet, swDbSet, SW_DB_KEYS } from './utils/swDb';
 import {
   buildCallRingOptions,
-  buildFriendRequestOptions,
   buildMissedCallNotification,
   buildNotificationOptions,
   classifyPush,
   getDeclineRequest,
   getMarkReadRequest,
-  shouldShowFriendRequest,
+  handleFriendRequestPush,
+  clearsBadgeOnClick,
   shouldShowRing,
   getNavigationHash,
   supportsNotificationActions,
@@ -185,20 +185,12 @@ self.addEventListener('push', (event: PushEvent) => {
   }
 
   if (classified.kind === 'friendRequest') {
-    const request = classified.payload;
     event.waitUntil(
-      Promise.all([
-        hasVisibleClient(),
-        swDbGet<string[]>(SW_DB_KEYS.endedFriendRequests),
-      ]).then(([visible, ended]) => {
-        if (!shouldShowFriendRequest(request, visible, ended)) return;
-        return Promise.all([
-          self.registration.showNotification(
-            request.title,
-            buildFriendRequestOptions(request),
-          ),
-          setBadgeFlag(true),
-        ]);
+      handleFriendRequestPush(classified.payload, {
+        hasVisibleClient,
+        show: (title, options) =>
+          self.registration.showNotification(title, options),
+        setBadge: () => setBadgeFlag(true),
       }),
     );
     return;
@@ -250,11 +242,11 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
   const hash = getNavigationHash(data);
   const targetUrl = new URL(`/${hash}`, self.location.origin).href;
 
-  // Clear the SW-set badge flag, then focus an existing same-origin window
+  // Clear the SW-set badge flag (not for a friend request), then focus an existing same-origin window
   // or open a new one; once the app opens, useAppBadge takes over with the
   // exact unread count.
   event.waitUntil(
-    setBadgeFlag(false).then(() =>
+    (clearsBadgeOnClick(data) ? setBadgeFlag(false) : Promise.resolve()).then(() =>
       self.clients.matchAll({ type: 'window', includeUncontrolled: true }),
     ).then(async (clients) => {
       const existing = clients.find(

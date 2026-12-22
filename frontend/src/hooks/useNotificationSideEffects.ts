@@ -28,7 +28,7 @@ import { isNotificationShown, markNotificationAsShown } from '../utils/notificat
 import { getActiveDmGroupId } from '../utils/activeDmTracking';
 import { useElectronAPI } from '../contexts/ElectronContext';
 import { useWindowFocus } from './useWindowFocus';
-import { FRIEND_REQUEST_TAG_PREFIX } from './useFriendRequestAlerts';
+import { FRIEND_REQUEST_TAG_PREFIX } from '../utils/friendRequestAlerts';
 import { friendsTabPath } from '../data/friends';
 import { logger } from '../utils/logger';
 import { playSound as playSoundEffect, Sounds, type SoundName } from './useSound';

@@ -10,6 +10,7 @@ import type {
   DmCallRingPushPayload,
   FriendRequestPushPayload,
 } from '@semaphore-chat/shared';
+import { swDbGet, SW_DB_KEYS } from './swDb';
 
 // Push notification types
 export interface PushNotificationData {
@@ -105,6 +106,34 @@ export function buildFriendRequestOptions(payload: FriendRequestPushPayload): No
     data: payload.data,
     silent: true,
   };
+}
+
+/** The worker's handling of a friend request push. */
+export async function handleFriendRequestPush(
+  payload: FriendRequestPushPayload,
+  worker: {
+    hasVisibleClient: () => Promise<boolean>;
+    show: (title: string, options: NotificationOptions) => Promise<unknown>;
+    setBadge: () => Promise<unknown>;
+  },
+): Promise<void> {
+  const [visible, ended] = await Promise.all([
+    worker.hasVisibleClient(),
+    swDbGet<string[]>(SW_DB_KEYS.endedFriendRequests),
+  ]);
+  if (!shouldShowFriendRequest(payload, visible, ended)) return;
+  await Promise.all([
+    worker.show(payload.title, buildFriendRequestOptions(payload)),
+    worker.setBadge(),
+  ]);
+}
+
+/**
+ * Whether a click on the notification takes the app-icon flag off. Not for a
+ * friend request: looking at it answers nothing, so it still counts.
+ */
+export function clearsBadgeOnClick(data: PushNotificationData['data']): boolean {
+  return data?.type !== 'FRIEND_REQUEST';
 }
 
 /**

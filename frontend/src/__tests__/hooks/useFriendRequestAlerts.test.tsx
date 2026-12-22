@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import React from 'react';
+import { http, HttpResponse } from 'msw';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { createTestQueryClient, createFakeElectronAPI } from '../test-utils';
@@ -12,7 +13,17 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { useFriendRequestAlerts } from '../../hooks/useFriendRequestAlerts';
+import { server } from '../msw/server';
+import { OTHER_WINDOW_WAIT_MS, isAnotherWindowFocused } from '../../utils/friendRequestAlerts';
 import { useNotificationSideEffects } from '../../hooks/useNotificationSideEffects';
+
+vi.mock('../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
 
 const focus = { value: false };
 vi.mock('../../hooks/useWindowFocus', () => ({ useWindowFocus: () => focus.value }));
@@ -52,15 +63,15 @@ const alertFor = (friendshipId: string, sender: Record<string, unknown> = {}) =>
 });
 const ended = (friendshipId: string) => ({ friendshipId, userAId: 'u-2', userBId: 'u-1' });
 
-function setup({ settings = settingsRow() as Record<string, unknown>, incoming = [] as string[] } = {}) {
+function setup({ settings = settingsRow() as Record<string, unknown> | null, incoming = [] as string[] } = {}) {
   const queryClient = createTestQueryClient();
   queryClient.setDefaultOptions({ queries: { staleTime: Infinity, retry: false } });
-  queryClient.setQueryData(notificationsControllerGetSettingsQueryKey(), settings);
-  const listed = (ids: string[]) =>
+  if (settings) queryClient.setQueryData(notificationsControllerGetSettingsQueryKey(), settings);
+  const listed = (ids: string[], updatedAt?: number) =>
     queryClient.setQueryData(friendsControllerGetPendingRequestsQueryKey(), {
       sent: [],
       received: ids.map((id) => ({ id, status: 'PENDING', createdAt: '2026-01-01T00:00:00Z', userA: { id: 'u-2', username: 'mira' } })),
-    } as never);
+    } as never, { updatedAt });
   listed(incoming);
   const bus = createEventBus();
   const Hub = createTestHubWrapper({ queryClient, eventBus: bus });
@@ -76,7 +87,7 @@ function setup({ settings = settingsRow() as Record<string, unknown>, incoming =
       <Hub>{children}</Hub>
     </MemoryRouter>
   );
-  renderHook(
+  const view = renderHook(
     () => {
       useFriendRequestAlerts();
       useNotificationSideEffects();
@@ -87,7 +98,14 @@ function setup({ settings = settingsRow() as Record<string, unknown>, incoming =
     act(async () => {
       bus.emit(event as never, payload as never);
     });
-  return { emit, listed, path, notify: (id: string, sender?: Record<string, unknown>) => emit(ServerEvents.FRIEND_REQUEST_NOTIFY, alertFor(id, sender)) };
+  // Waits out the question to the other tabs
+  const notify = async (id: string, sender?: Record<string, unknown>) => {
+    await emit(ServerEvents.FRIEND_REQUEST_NOTIFY, alertFor(id, sender));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, OTHER_WINDOW_WAIT_MS + 50));
+    });
+  };
+  return { emit, listed, path, notify, unmount: view.unmount, queryClient };
 }
 
 describe('useFriendRequestAlerts', () => {
@@ -232,5 +250,148 @@ describe('useFriendRequestAlerts', () => {
 
     await emit(ServerEvents.FRIEND_REQUEST_ACCEPTED, ended(id));
     expect(api.clearNotifications).toHaveBeenCalledWith(`friend-request:${id}`);
+  });
+
+  /** A service worker registration that holds what it is asked to show. */
+  function fakeRegistration() {
+    const open: { title: string; tag: string; data: { sentAt: number }; close: ReturnType<typeof vi.fn> }[] = [];
+    const showNotification = vi.fn(async (title: string, options: NotificationOptions) => {
+      open.push({ title, tag: options.tag!, data: options.data as { sentAt: number }, close: vi.fn() });
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+      value: { getRegistration: async () => ({ showNotification, getNotifications: async () => open }) },
+      configurable: true,
+    });
+    return { open, showNotification };
+  }
+
+  it('raises the alert through the service worker registration, with the push\'s tag and data', async () => {
+    const { open, showNotification } = fakeRegistration();
+    const { notify, emit } = setup();
+    const id = newId();
+
+    await notify(id);
+
+    expect(shown).toHaveLength(0);
+    expect(showNotification).toHaveBeenCalledWith(
+      'Mira',
+      expect.objectContaining({
+        body: 'Sent you a friend request',
+        tag: `friend-request:${id}`,
+        silent: true,
+        data: expect.objectContaining({ type: 'FRIEND_REQUEST', v: 1, friendshipId: id, senderId: 'u-2' }),
+      }),
+    );
+    await emit(ServerEvents.FRIEND_REQUEST_ACCEPTED, ended(id));
+    await waitFor(() => expect(open[0].close).toHaveBeenCalled());
+  });
+
+  it('falls back to a page notification when the registration cannot show one', async () => {
+    fakeRegistration().showNotification.mockRejectedValue(new TypeError('no active worker'));
+    const { notify } = setup();
+    await notify(newId());
+    expect(shown).toHaveLength(1);
+  });
+
+  it('keeps a newer alert, the page\'s and a pushed one, when an older list arrives', async () => {
+    const { notify, listed } = setup();
+    const id = newId();
+    const now = Date.now();
+    const newer = { tag: 'friend-request:pushed-newer', data: { sentAt: now + 60_000 }, close: vi.fn() };
+    const older = { tag: 'friend-request:pushed-older', data: { sentAt: 1 }, close: vi.fn() };
+    await notify(id);
+    pushed.push(newer, older);
+
+    await act(async () => listed([], now - 10_000));
+
+    await waitFor(() => expect(older.close).toHaveBeenCalled());
+    expect(shown[0].close).not.toHaveBeenCalled();
+    expect(newer.close).not.toHaveBeenCalled();
+  });
+
+  it('takes its alerts down when it unmounts, without marking the requests ended', async () => {
+    const first = setup();
+    const id = newId();
+    await first.notify(id);
+
+    first.unmount();
+    expect(shown[0].close).toHaveBeenCalled();
+
+    await setup().notify(id);
+    expect(shown).toHaveLength(2);
+  });
+
+  it('clears its alerts by tag in Electron when it unmounts', async () => {
+    const api = createFakeElectronAPI({ showNotification: vi.fn(), clearNotifications: vi.fn() });
+    setElectronAPIOverride(api);
+    const { notify, unmount } = setup();
+    const id = newId();
+    await notify(id);
+    expect(api.clearNotifications).not.toHaveBeenCalled();
+
+    unmount();
+
+    expect(api.clearNotifications).toHaveBeenCalledWith(`friend-request:${id}`);
+  });
+
+  it('shows nothing while another tab of the app has focus', async () => {
+    const other = new BroadcastChannel('semaphore:window-focus');
+    other.onmessage = () => other.postMessage({ type: 'focused' });
+    const { notify } = setup();
+
+    await notify(newId());
+    other.close();
+
+    expect(shown).toHaveLength(0);
+  });
+
+  it('answers another tab only while this one has focus', async () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    setup();
+    expect(await isAnotherWindowFocused()).toBe(false);
+    hasFocus.mockReturnValue(true);
+    expect(await isAnotherWindowFocused()).toBe(true);
+    hasFocus.mockRestore();
+  });
+
+  it('waits for the settings before alerting, so Do Not Disturb holds', async () => {
+    let answer: () => void = () => {};
+    server.use(
+      http.get('*/api/notifications/settings', async () => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return HttpResponse.json(settingsRow({ doNotDisturb: true }));
+      }),
+    );
+    const { emit, queryClient } = setup({ settings: null });
+    await emit(ServerEvents.FRIEND_REQUEST_NOTIFY, alertFor(newId()));
+    expect(shown).toHaveLength(0);
+
+    await waitFor(() =>
+      expect(queryClient.isFetching({ queryKey: notificationsControllerGetSettingsQueryKey() })).toBe(1),
+    );
+    await act(async () => {
+      answer();
+      await new Promise((resolve) => setTimeout(resolve, OTHER_WINDOW_WAIT_MS + 50));
+    });
+
+    expect(shown).toHaveLength(0);
+  });
+
+  it('asks for the pending list again on window focus, and takes down what it no longer holds', async () => {
+    let asked = 0;
+    server.use(
+      http.get('*/api/friends/requests', () => {
+        asked++;
+        return HttpResponse.json({ sent: [], received: [] });
+      }),
+    );
+    setup();
+    const late = { tag: 'friend-request:late', data: { sentAt: 1 }, close: vi.fn() };
+    pushed.push(late);
+
+    act(() => void window.dispatchEvent(new Event('focus')));
+
+    await waitFor(() => expect(late.close).toHaveBeenCalled());
+    expect(asked).toBe(1);
   });
 });
