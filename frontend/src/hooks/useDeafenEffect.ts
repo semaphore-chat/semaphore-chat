@@ -5,7 +5,7 @@ import { useRoom } from './useRoom';
 import { Track } from 'livekit-client';
 import { audioBoostManager, boostKey } from '../features/voice/audioBoostManager';
 import { isBoostableAudioTrack } from '../features/voice/isBoostableAudioTrack';
-import { getStoredVolumePercent } from '../features/voice/volumeStorage';
+import { remoteAudioPercent } from '../features/voice/remoteVolume';
 import { SOUNDBOARD_TRACK_NAME } from '../features/voice/soundboardPlayer';
 
 function isBoostableAudioSource(source: Track.Source | string): boolean {
@@ -72,9 +72,7 @@ export const useDeafenEffect = () => {
         participant.audioTrackPublications.forEach((publication) => {
           const { track } = publication;
           if (track && isBoostableAudioTrack(track) && isDeafenableAudioPublication(publication)) {
-            // Soundboard tracks have no per-user stored volume; fall back to 100%.
-            const volumePercent =
-              getStoredVolumePercent(participant.identity, publication.source) ?? 100;
+            const volumePercent = remoteAudioPercent(participant.identity, publication);
             audioBoostManager.applyVolume(
               track,
               boostKey(participant.identity, publication.source),

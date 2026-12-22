@@ -9,6 +9,7 @@
  */
 import type { JSX } from 'react';
 import {
+  Button,
   LoadState,
   PickerGrid,
   Skeleton,
@@ -17,13 +18,25 @@ import {
   type LoadController,
   type PickerGridSection,
 } from '../../../../kit';
-import { useSoundboard, type SoundboardSound, type SoundboardStatus } from '../../../../data/soundboard';
+import {
+  useSoundboard,
+  useSoundboardBoard,
+  type SoundboardSound,
+  type SoundboardStatus,
+} from '../../../../data/soundboard';
 
 export interface RoomSoundboardViewProps {
   status: SoundboardStatus;
   sounds: readonly SoundboardSound[];
-  play(fileId: string): void;
+  play(sound: SoundboardSound): void;
   retry(): void;
+  /** Why you can't play right now (deafened, muted by a moderator, may not speak). */
+  blockedReason?: string | null;
+  /** The server said to wait: the sounds are off for a moment. */
+  coolingDown?: boolean;
+  /** Your sound that is playing: offers Stop. */
+  playingSoundId?: string | null;
+  stop?(): void;
 }
 
 /** At least the classic soundboard's 320 px (20rem) in a Popover; in a Sheet it fills the Sheet's width. */
@@ -37,7 +50,17 @@ const SKELETON = (
   </Stack>
 );
 
-export function RoomSoundboardView({ status, sounds, play, retry }: RoomSoundboardViewProps): JSX.Element {
+export function RoomSoundboardView({
+  status,
+  sounds,
+  play,
+  retry,
+  blockedReason = null,
+  coolingDown = false,
+  playingSoundId = null,
+  stop,
+}: RoomSoundboardViewProps): JSX.Element {
+  const playing = sounds.find((sound) => sound.id === playingSoundId);
   // The kit's load face wants a controller; this board's status is the simpler union the data hook reports.
   const loading = status === 'idle' || status === 'loading';
   const state: LoadController = {
@@ -67,15 +90,28 @@ export function RoomSoundboardView({ status, sounds, play, retry }: RoomSoundboa
         empty={<Text tone="secondary">No sounds yet. An admin can add some in community settings.</Text>}
         errorTitle="Couldn't load the soundboard"
       >
-        <PickerGrid
-          label="Sounds"
-          variant="labelled"
-          sections={sections}
-          onPick={(item) => {
-            const picked = sounds.find((sound) => sound.id === item.id);
-            if (picked !== undefined) play(picked.fileId);
-          }}
-        />
+        <Stack gap="sm">
+          {blockedReason !== null && (
+            <Text variant="meta" tone="secondary">
+              {blockedReason}
+            </Text>
+          )}
+          <PickerGrid
+            label="Sounds"
+            variant="labelled"
+            sections={sections}
+            disabled={blockedReason !== null || coolingDown}
+            onPick={(item) => {
+              const picked = sounds.find((sound) => sound.id === item.id);
+              if (picked !== undefined) play(picked);
+            }}
+          />
+          {playing !== undefined && stop !== undefined && (
+            <Button variant="soft" size="sm" fullWidth onClick={stop}>
+              {`Stop ${playing.name}`}
+            </Button>
+          )}
+        </Stack>
       </LoadState>
     </div>
   );
@@ -89,5 +125,6 @@ export interface RoomSoundboardProps {
 
 export function RoomSoundboard({ communityId, open = true }: RoomSoundboardProps): JSX.Element {
   const { status, sounds, play, retry } = useSoundboard(communityId, open);
-  return <RoomSoundboardView status={status} sounds={sounds} play={play} retry={retry} />;
+  const board = useSoundboardBoard();
+  return <RoomSoundboardView status={status} sounds={sounds} play={play} retry={retry} {...board} />;
 }

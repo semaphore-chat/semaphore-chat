@@ -22,6 +22,7 @@ import {
   switchAudioOutputDevice,
   switchVideoInputDevice,
   playSoundboard,
+  stopSoundboard,
 } from "../features/voice/voiceActions";
 import { useTrackSubscriptionActions } from "./useTrackSubscription";
 import { showNotice } from "../contexts/noticeChannel";
@@ -288,11 +289,15 @@ export const useVoiceConnection = () => {
   );
 
   const handlePlaySoundboard = useCallback(
-    async (fileId: string) => {
-      await playSoundboard(fileId, getDeps());
+    async (sound: { id: string; fileId: string }) => {
+      await playSoundboard(sound, getDeps());
     },
     [getDeps]
   );
+
+  const handleStopSoundboard = useCallback(async () => {
+    await stopSoundboard(getDeps());
+  }, [getDeps]);
 
   const trackActions = useTrackSubscriptionActions();
 
@@ -319,6 +324,7 @@ export const useVoiceConnection = () => {
       switchAudioOutputDevice: handleSwitchAudioOutputDevice,
       switchVideoInputDevice: handleSwitchVideoInputDevice,
       playSoundboard: handlePlaySoundboard,
+      stopSoundboard: handleStopSoundboard,
       watchCamera: trackActions?.watchCamera ?? undefined,
       stopWatchingCamera: trackActions?.stopWatchingCamera ?? undefined,
       watchScreenShare: trackActions?.watchScreenShare ?? undefined,

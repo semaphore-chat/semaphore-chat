@@ -82,6 +82,34 @@ vi.mock('../../api-client/sdk.gen', () => ({
   voicePresenceControllerUpdateDeafenState: vi.fn().mockResolvedValue(undefined),
   dmVoicePresenceControllerUpdateDmDeafenState: vi.fn().mockResolvedValue(undefined),
   voiceDiagnosticsControllerReportJoinFailure: vi.fn().mockResolvedValue(undefined),
+  soundboardControllerPlaySound: vi.fn(),
+  soundboardControllerStopSound: vi.fn().mockResolvedValue(undefined),
+}));
+
+const soundboard = vi.hoisted(() => ({
+  played: vi.fn(),
+  stopAll: vi.fn(),
+  setCooldown: vi.fn(),
+  stopped: vi.fn(),
+  getSnapshot: vi.fn(),
+  dispose: vi.fn(),
+  trackPlay: vi.fn(),
+  trackStop: vi.fn(),
+  trackDispose: vi.fn(),
+  fetch: vi.fn(),
+}));
+vi.mock('../../features/voice/soundEventPlayer', () => ({
+  soundEvents: soundboard,
+  soundEventPlayer: { dispose: soundboard.dispose },
+}));
+vi.mock('../../features/voice/soundboardPlayer', () => ({
+  SOUNDBOARD_TRACK_NAME: 'soundboard',
+  soundboardPlayer: { play: soundboard.trackPlay, stop: soundboard.trackStop, dispose: soundboard.trackDispose },
+}));
+vi.mock('../../utils/authenticatedFetch', () => ({ fetchWithSession: soundboard.fetch }));
+vi.mock('../../utils/tokenService', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/tokenService')>()),
+  getAccessToken: () => 'token',
 }));
 
 vi.mock('../../main', () => ({
@@ -149,7 +177,10 @@ import {
   TOKEN_REQUEST_TIMEOUT_MS,
   MIC_RESTORE_WAIT_MS,
   cancelMicWait,
+  playSoundboard,
+  stopSoundboard,
 } from '../../features/voice/voiceActions';
+import { soundboardControllerPlaySound, soundboardControllerStopSound } from '../../api-client/sdk.gen';
 import { definitiveRejoinFailure } from '../../features/voice/voiceEndReason';
 import { FORCED_RELAY_MEMORY_MS } from '../../features/voice/joinAttemptLog';
 import { isCallMicMuted, isMicTurnedOff, setCallMicMuted, setMicTurnedOff } from '../../features/voice/callMic';
@@ -378,7 +409,7 @@ describe('voiceActions', () => {
       await joinVoiceChannel(params, deps);
 
       expect(livekitControllerGenerateToken).toHaveBeenCalledWith({
-        body: { roomId: 'ch-1', identity: 'user-1', name: 'Test User' },
+        body: { roomId: 'ch-1', identity: 'user-1', name: 'Test User', soundEvents: true },
         throwOnError: true,
         signal: expect.any(AbortSignal),
       });
@@ -2315,5 +2346,119 @@ describe('microphone after a reconnect', () => {
       expect(mockLocalParticipant.unpublishTrack).not.toHaveBeenCalled();
       expect(only.mute).not.toHaveBeenCalled();
     });
+  });
+});
+
+describe('soundboard presses (#1309)', () => {
+  const params = {
+    channelId: 'ch-1',
+    channelName: 'General',
+    communityId: 'c1',
+    isPrivate: false,
+    createdAt: '2025-01-01',
+    user: { id: 'user-1', username: 'testuser' },
+    connectionInfo: { url: 'ws://localhost:7880' },
+  };
+  const press = { id: 'sound-1', fileId: 'file-1' };
+  const answer = (carrier: 'event' | 'track') => ({ data: { playId: 'play-1', userId: 'user-1', carrier } });
+
+  async function joined(serverTakesPresses: boolean) {
+    vi.mocked(livekitControllerGenerateToken).mockResolvedValueOnce({
+      data: { token: 't', ...(serverTakesPresses && { soundEvents: true }) },
+    } as never);
+    // A new object per call: what the server said is remembered per Room.
+    const deps = createMockDeps();
+    await joinVoiceChannel(params, deps);
+    return deps;
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    soundboard.played.mockResolvedValue('played');
+    soundboard.trackPlay.mockResolvedValue({ ended: Promise.resolve() });
+    soundboard.fetch.mockImplementation(() => Promise.resolve(new Response(new ArrayBuffer(4))));
+    vi.mocked(soundboardControllerPlaySound).mockResolvedValue(answer('event') as never);
+  });
+
+  it('asks for sound events with the token', async () => {
+    await joined(true);
+    expect(vi.mocked(livekitControllerGenerateToken).mock.calls[0][0]?.body).toMatchObject({ soundEvents: true });
+  });
+
+  // Runs before the new-server cases: the fake Room is one object, and it has not answered yet here.
+  it('with an old server, plays the track the old way and never POSTs', async () => {
+    const deps = await joined(false);
+    await playSoundboard(press, deps);
+    expect(soundboardControllerPlaySound).not.toHaveBeenCalled();
+    expect(soundboard.trackPlay).toHaveBeenCalledTimes(1);
+  });
+
+  it("POSTs and plays what the answer says; `event` publishes no track", async () => {
+    const deps = await joined(true);
+    await playSoundboard(press, deps);
+    expect(soundboardControllerPlaySound).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { channelId: 'ch-1' }, body: expect.objectContaining({ soundId: 'sound-1' }) }),
+    );
+    expect(soundboard.played).toHaveBeenCalledTimes(1);
+    expect(soundboard.played).toHaveBeenCalledWith(expect.objectContaining({ playId: 'play-1' }), { own: true });
+    expect(soundboard.trackPlay).not.toHaveBeenCalled();
+  });
+
+  it('carrier `track`: publishes the track', async () => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockResolvedValue(answer('track') as never);
+    await playSoundboard(press, deps);
+    expect(soundboard.trackPlay).toHaveBeenCalledTimes(1);
+    expect(soundboard.played).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ own: true }));
+  });
+
+  it('429 disables for retryAfterMs, plays nothing and does not retry', async () => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockRejectedValue({ statusCode: 429, retryAfterMs: 700 });
+    await playSoundboard(press, deps);
+    expect(soundboard.setCooldown).toHaveBeenCalledWith(700);
+    expect(soundboardControllerPlaySound).toHaveBeenCalledTimes(1);
+    expect(soundboard.played).not.toHaveBeenCalled();
+    expect(soundboard.trackPlay).not.toHaveBeenCalled();
+    expect(deps.showNotification).not.toHaveBeenCalled();
+  });
+
+  it('tells the sender about a refused press', async () => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockRejectedValue({ statusCode: 409, message: 'You are not in this call' });
+    await playSoundboard(press, deps);
+    expect(deps.showNotification).toHaveBeenCalledWith('You are not in this call', 'error');
+  });
+
+  it('leaving while the server answers plays nothing', async () => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockImplementation((async () => {
+      await leaveVoiceChannel(deps);
+      return answer('event');
+    }) as never);
+    await playSoundboard(press, deps);
+    expect(soundboard.played).not.toHaveBeenCalled();
+    expect(soundboard.stopAll).toHaveBeenCalled();
+    expect(soundboard.dispose).toHaveBeenCalled();
+  });
+
+  it('a deafened user presses nothing', async () => {
+    const deps = await joined(true);
+    const state = deps.getVoiceState();
+    await playSoundboard(press, { ...deps, getVoiceState: () => ({ ...state, isDeafened: true }) });
+    expect(soundboardControllerPlaySound).not.toHaveBeenCalled();
+  });
+
+  it('Stop stops here and asks the server to stop it for everyone', async () => {
+    const deps = await joined(true);
+    soundboard.getSnapshot.mockReturnValue({ own: { playId: 'play-1', channelId: 'ch-1', soundId: 'sound-1' } });
+    const tokens = await import('../../utils/tokenService');
+    tokens.setAccessToken(`h.${btoa(JSON.stringify({ sub: 'user-1' }))}.s`);
+    await stopSoundboard(deps);
+    tokens.clearTokens();
+    expect(soundboard.stopped).toHaveBeenCalledWith({ playId: 'play-1', userId: 'user-1' });
+    expect(soundboardControllerStopSound).toHaveBeenCalledWith(
+      expect.objectContaining({ path: { channelId: 'ch-1' }, body: { playId: 'play-1' } }),
+    );
   });
 });

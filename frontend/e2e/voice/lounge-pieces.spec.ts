@@ -23,7 +23,7 @@
  *   V6. the call survives moving between communities in the Lounge (dock and sheet), on the fixture and on the
  *       real community home;
  *   V7. signing out mid-call from the account menu leaves the call;
- *   V8. a card joiner publishes the soundboard track like a classic one: B renders A's mic and soundboard, and
+ *   V8. a card joiner publishes no soundboard track (#1309): B renders one element, A's mic, and
  *       opening the classic shell afterwards (its Messages screen, and Back) adds no <audio> element on B;
  *   V9. in a call, the real channel chat crossing widths (390 to 1440 and back, #848 C3) keeps the call: the same
  *       Room and <audio> elements, no new getUserMedia, audio both ways, the Lounge call bar at every width;
@@ -40,8 +40,8 @@
  *        Leave ends the call and the stage returns to pre-join;
  *   V15. a reload on the room's route recovers exactly once (one token request), and an enabled Join never appears
  *        while the recovery runs.
- *   V16. at 1440, A opens the stage's Soundboard and picks the seeded sound: B's inbound soundboard energy and bytes
- *        grow (the clip is audible), and the board stays open for the next press.
+ *   V16. at 1440, A opens the stage's Soundboard and picks the seeded sound: B's sound output level rises (the clip
+ *        is audible), and the board stays open for the next press.
  *   V17. at 390, A opens More, then Soundboard, and plays a sound: the call is untouched (same Room and <audio>
  *        elements, no new getUserMedia) and B receives the clip.
  *   V18. at 1440, A switches the microphone in the stage's Voice settings: the live capture track swaps (its device
@@ -84,9 +84,6 @@
  *        Join leaves the channel call (its room drops A) and puts A in the DM call inline, audio both ways;
  *        Open call view from elsewhere returns to the conversation.
  *
- * The soundboard warm-up runs above both shells (VoiceSessionEffects → useSoundboardWarmup), so a card joiner and a
- * classic joiner (`joinVoiceChannel`) publish the same tracks, and a shell change publishes nothing late.
- *
  * Requires the real-LiveKit stack: scripts/run-voice-e2e.sh lounge-pieces
  */
 import { test, expect, type Locator, type Page } from '@playwright/test';
@@ -97,8 +94,7 @@ import {
   closeParticipant,
   waitForAudioFlow,
   expectNoAudioGrowth,
-  getSoundboardInbound,
-  getSoundboardTrackState,
+  expectSoundHeard,
   getLocalMicDeviceId,
   listAudioInputs,
   moderatorMute,
@@ -850,7 +846,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       ).toBeVisible({ timeout: 20_000 });
       await expect(callBar(a.page)).toBeVisible();
 
-      // Both published their soundboard tracks (A from the card, B from the classic page): tag both sides.
+      // A joined from the card, B from the classic page: tag both sides.
       const before = await tagCall(a, b);
       const onB = await tagCall(b, a);
       expect(before.gum).toBeGreaterThan(0);
@@ -949,15 +945,14 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expectCallUntouched(a, before, 'after every width');
   });
 
-  test('V8: a card joiner publishes the soundboard track once; opening the classic shell adds no <audio> element on B', async () => {
+  test('V8: a card joiner publishes no soundboard track; opening the classic shell adds no <audio> element on B', async () => {
     test.setTimeout(180_000);
     await aOnFixtureWithBInRoom(CH);
     await joinFromRoomCard(a, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
 
-    // B renders exactly one element for A's mic and one for A's soundboard track (waitForRemoteAudioElements, in
-    // tagCall): before the warm-up moved above the shells, a card joiner never published the soundboard track.
+    // B renders exactly one element, for A's mic (waitForRemoteAudioElements, in tagCall).
     const onB = await tagCall(b, a);
     const soundboardTracks = (p: Participant) =>
       p.page.evaluate(() => {
@@ -966,7 +961,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
         } | null)?.localParticipant;
         return lp ? [...lp.trackPublications.values()].filter((pub) => pub.trackName === 'soundboard').length : -1;
       });
-    expect(await soundboardTracks(a), "A's soundboard publications").toBe(1);
+    expect(await soundboardTracks(a), "A's soundboard publications").toBe(0);
 
     // A opens a classic page (with the classic voice bar) and stays there while audio flows. Not a channel tap: on
     // the fixture (since 10c-1) and on the real route at phone width (since 10c-2b) a text channel opens the Lounge
@@ -977,7 +972,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(classicBar(a.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(b, a);
     await waitForAudioFlow(a, b);
-    expect(await soundboardTracks(a), "A's soundboard publications in the classic shell").toBe(1);
+    expect(await soundboardTracks(a), "A's soundboard publications in the classic shell").toBe(0);
     await expectCallUntouched(b, onB, 'A in the classic chat (on B)');
 
     // And back to the Lounge: the stage of the room (the card's join opened it), with its own controls.
@@ -985,7 +980,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
     await waitForAudioFlow(b, a);
-    expect(await soundboardTracks(a), "A's soundboard publications back in the Lounge").toBe(1);
+    expect(await soundboardTracks(a), "A's soundboard publications back in the Lounge").toBe(0);
     await expectCallUntouched(b, onB, 'A back in the Lounge (on B)');
   });
 
@@ -1349,36 +1344,14 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // The card's join opened the stage.
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
 
-    // The warmed-up track is on B before anyone picks anything: its clip is what must accrue energy.
-    await expect
-      .poll(async () => (await getSoundboardTrackState(b, a.identity)).subscribed, {
-        timeout: 20_000,
-        message: "B subscribed to A's soundboard track",
-      })
-      .toBe(true);
-    const before = await getSoundboardInbound(b, a.identity);
-    const beforeEnergy = before?.totalAudioEnergy ?? 0;
-    const beforeBytes = before?.bytesReceived ?? 0;
-
     const controls = roomControls(a.page);
     await controls.getByRole('button', { name: 'Open soundboard' }).click();
     const board = a.page.getByRole('dialog', { name: 'Soundboard' });
     const sound = board.getByRole('button', { name: soundName });
     await expect(sound).toBeVisible({ timeout: 20_000 });
-    await sound.click();
+    await expectSoundHeard(b, () => sound.click());
     // Picking leaves the board open (a second clip is one press away).
     await expect(board).toBeVisible();
-
-    await expect
-      .poll(
-        async () => {
-          const s = await getSoundboardInbound(b, a.identity);
-          if (!s) return false;
-          return s.totalAudioEnergy - beforeEnergy > 0.05 && s.bytesReceived - beforeBytes > 1_000;
-        },
-        { timeout: 20_000, message: `${a.name} → ${b.name}: the stage's soundboard clip carried no signal` },
-      )
-      .toBe(true);
   });
 
   test('V17: at 390, More then Soundboard plays without touching the call, and B receives it', async () => {
@@ -1404,20 +1377,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const sound = board.getByRole('button', { name: soundName });
     await expect(sound).toBeVisible({ timeout: 20_000 });
 
-    const onA = await getSoundboardInbound(b, a.identity);
-    const beforeEnergy = onA?.totalAudioEnergy ?? 0;
-    const beforeBytes = onA?.bytesReceived ?? 0;
-    await sound.click();
-    await expect
-      .poll(
-        async () => {
-          const s = await getSoundboardInbound(b, a.identity);
-          if (!s) return false;
-          return s.totalAudioEnergy - beforeEnergy > 0.05 && s.bytesReceived - beforeBytes > 1_000;
-        },
-        { timeout: 20_000, message: `${a.name} → ${b.name}: the phone soundboard clip carried no signal` },
-      )
-      .toBe(true);
+    await expectSoundHeard(b, () => sound.click());
 
     // The board was opened from the stage's controls, not from the call: the call itself is the one tagged.
     await expectCallUntouched(a, before, 'A after playing a sound from More');
