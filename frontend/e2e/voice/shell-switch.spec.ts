@@ -8,7 +8,7 @@
  *
  *   1. preview link to the marker: same Room, no new getUserMedia, same
  *      <audio> elements playing, audio both ways;
- *   2. "Back to the app": the old shell's voice bar is back;
+ *   2. "Back to the app", then the preview dropped: the old shell's voice bar is back;
  *   3. the account switch at /debug/design mid-call, then resizing across
  *      1200, 768 and 600 px on the marker: audio keeps flowing;
  *   4. deafened on the marker, a newcomer is not heard;
@@ -50,6 +50,16 @@ const micOn = (p: Participant) =>
     () => (window.__lkRoom?.localParticipant as unknown as { isMicrophoneEnabled?: boolean } | undefined)?.isMicrophoneEnabled ?? null,
   );
 
+/**
+ * "Back to the app", then drop the tab's preview: the home has a new-design screen too, so the old shell is back
+ * only once the account's setting (off for these users) applies again.
+ */
+async function backToTheOldShell(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Back to the app' }).click();
+  await expect(marker(page)).toHaveCount(0);
+  await goTo(page, '/?design=reset');
+}
+
 test.describe('The call across the shell switch', () => {
   let a: Participant;
   let b: Participant;
@@ -87,7 +97,7 @@ test.describe('The call across the shell switch', () => {
     await waitForAudioFlow(b, a);
 
     // 2. Back to the app: the old shell and its voice bar.
-    await a.page.getByRole('button', { name: 'Back to the app' }).click();
+    await backToTheOldShell(a.page);
     await expect(voiceBar(a.page)).toBeVisible();
     await expectCallUntouched(a, before, 'back in the old shell');
 
@@ -157,7 +167,7 @@ test.describe('The call across the shell switch', () => {
     expect(await micOn(a)).toBe(false);
 
     // Undeafen in the old shell, with the mic on.
-    await a.page.getByRole('button', { name: 'Back to the app' }).click();
+    await backToTheOldShell(a.page);
     await deafen.click();
     await expect(deafen).toHaveAttribute('aria-pressed', 'false', POLL);
     if (!(await micOn(a))) await setMicEnabled(a, true);
