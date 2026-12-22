@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { anchorsOf, mergeResync } from '../../utils/mergeResync';
+import { anchorsOf, mergeResync, serverIdsOf } from '../../utils/mergeResync';
 import type { MessagesInfiniteData, MessagesPage } from '../../utils/messageCacheUpdaters';
 import { MESSAGE_MAX_PAGES } from '../../utils/messageQueryKeys';
 import type { Message } from '../../types/message.type';
@@ -24,11 +24,16 @@ const ids = (result: MessagesInfiniteData) => result.pages.flatMap((p) => p.mess
 const find = (result: MessagesInfiniteData, id: string) =>
   result.pages.flatMap((p) => p.messages).find((m) => m.id === id);
 
-/** Merge, with the anchors taken from `loaded` and rows that arrived since added on top of it. */
-function resync(loaded: MessagesInfiniteData, answer: MessagesPage[], since: Message[] = []) {
+/**
+ * Merge, with the anchors taken from `loaded` and rows that arrived since added on top of it. They arrived during the
+ * read, unless named in `before` (cached when the read started).
+ */
+function resync(loaded: MessagesInfiniteData, answer: MessagesPage[], since: Message[] = [], before: Message[] = []) {
   const [first, ...rest] = loaded.pages;
   const cached = { ...loaded, pages: [{ ...first, messages: [...since, ...first.messages] }, ...rest] };
-  return mergeResync(cached, anchorsOf(loaded), answer);
+  const known = serverIdsOf(loaded);
+  for (const m of before) known.add(m.id);
+  return mergeResync(cached, anchorsOf(loaded), answer, known);
 }
 
 describe('mergeResync', () => {
@@ -75,15 +80,31 @@ describe('mergeResync', () => {
 
   it('5: keeps an acked row the answer lacks, also below a newer anchor', () => {
     const acked = msg(3, { clientId: 'pending-x' });
-    const loaded = anchorsOf(data(page([msg(2), msg(1)])));
-    const result = mergeResync(data(page([msg(4), acked, msg(2), msg(1)])), loaded, [page([msg(2), msg(1)])]);
+    const loaded = data(page([msg(2), msg(1)]));
+    const cached = data(page([msg(4), acked, msg(2), msg(1)]));
+    const known = new Set(['m4', 'm2', 'm1']); // m3 was acked during the read
+    const result = mergeResync(cached, anchorsOf(loaded), [page([msg(2), msg(1)])], known);
     expect(ids(result)).toContain('m3');
+  });
+
+  it('5: drops a row that was already cached when the read started and the answer lacks', () => {
+    const between = msg(10); // arrived between two gaps, deleted in the second
+    const result = resync(data(page([msg(2), msg(1)])), [page([msg(12), msg(2), msg(1)])], [between], [between]);
+    expect(ids(result)).toEqual(['m12', 'm2', 'm1']);
+  });
+
+  it('5: a sent row keeps its clientId for good, and does not move to the top for it', () => {
+    const mine = msg(3, { clientId: 'pending-x' });
+    const loaded = data(page([msg(2), msg(1)], 'm1'));
+    const result = resync(loaded, [page([msg(50), msg(49)], 'm49')], [mine], [mine]);
+    expect(ids(result)).toEqual(['m50', 'm49']);
   });
 
   it('6: keeps an older page loaded meanwhile, with its token', () => {
     const cached = data(page([msg(20), msg(19)], 'm19'), page([msg(18), msg(17)], 'm17'));
     const anchors = anchorsOf(data(page([msg(20), msg(19)], 'm19')));
-    const result = mergeResync(cached, anchors, [page([msg(21), msg(20), msg(19)], 'm19')]);
+    const known = serverIdsOf(data(page([msg(20), msg(19)], 'm19')));
+    const result = mergeResync(cached, anchors, [page([msg(21), msg(20), msg(19)], 'm19')], known);
     expect(ids(result)).toEqual(['m21', 'm20', 'm19', 'm18', 'm17']);
     expect(result.pages.map((p) => p.continuationToken)).toEqual(['m19', 'm17']);
     expect(result.pageParams).toEqual(['', 'm19']);

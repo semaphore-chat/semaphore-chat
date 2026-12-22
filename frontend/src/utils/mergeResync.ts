@@ -19,6 +19,9 @@ const time = (message: Message) => Date.parse(message.sentAt);
 const serverRows = (data: MessagesInfiniteData) =>
   data.pages.flatMap((page) => page.messages).filter((m) => !isOptimisticMessageId(m.id));
 
+/** The ids of the server rows cached now. */
+export const serverIdsOf = (data: MessagesInfiniteData) => new Set(serverRows(data).map((m) => m.id));
+
 export function anchorsOf(data: MessagesInfiniteData): Anchors {
   const rows = serverRows(data);
   const oldest = rows[rows.length - 1];
@@ -26,13 +29,17 @@ export function anchorsOf(data: MessagesInfiniteData): Anchors {
 }
 
 /**
- * The answer, read from the live edge, is the body. Unsent rows and rows newer than the read stay on top; rows below
- * what was read stay underneath, if the two join up. Any other cached row was deleted during the gap.
+ * The answer, read from the live edge, is the body. Unsent rows and rows that arrived during the read stay on top;
+ * rows below what was read stay underneath, if the two join up. Any other cached row was deleted during a gap.
+ *
+ * `known` holds the server rows cached when this read started. Unlike `anchors`, which only proves that the lists
+ * join, it decides what is new: the read covers everything that was already cached then.
  */
 export function mergeResync(
   cached: MessagesInfiniteData,
   anchors: Anchors,
   answer: MessagesPage[],
+  known: Set<string>,
 ): MessagesInfiniteData {
   const rows = cached.pages.flatMap((page) => page.messages);
   const answerRows = answer.flatMap((page) => page.messages);
@@ -71,13 +78,13 @@ export function mergeResync(
     if (trimmed && last) last.continuationToken = last.messages[last.messages.length - 1].id;
   }
 
-  const firstAnchor = rows.findIndex((m) => anchors.ids.has(m.id));
-  const cut = firstAnchor < 0 ? rows.length : firstAnchor;
-  const top = rows.filter((m, index) => {
+  const top = rows.filter((m) => {
+    // Pending or failed.
     if (isOptimisticMessageId(m.id)) return !replaced.has(m.id);
-    if (answerIds.has(m.id) || anchors.ids.has(m.id)) return false;
-    // Just acked, or arrived after the read.
-    return !!m.clientId || (index < cut && time(m) > oldestAnswer);
+    if (answerIds.has(m.id) || known.has(m.id)) return false;
+    // New since the read started. An acked row's time is this device's clock, so its `clientId` counts too; older
+    // pages loaded meanwhile are neither.
+    return !!m.clientId || time(m) > oldestAnswer;
   });
 
   // Older rows than the read reached. Without a shared anchor and more history below, there may be a hole between

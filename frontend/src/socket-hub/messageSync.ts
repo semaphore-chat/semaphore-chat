@@ -10,7 +10,7 @@ import type { Query, QueryClient, QueryKey } from '@tanstack/react-query';
 import { isDetachedFromLiveEdge, type MessagesInfiniteData, type MessagesPage } from '../utils/messageCacheUpdaters';
 import { MESSAGE_MAX_PAGES } from '../utils/messageQueryKeys';
 import { fetchMessagesPage, messageListFromKey, type MessageList } from '../utils/messagePages';
-import { anchorsOf, mergeResync, type Anchors } from '../utils/mergeResync';
+import { anchorsOf, mergeResync, serverIdsOf, type Anchors } from '../utils/mergeResync';
 import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
 
@@ -21,6 +21,12 @@ type Update = (old: any) => any;
 interface Run {
   abort: AbortController;
   journal: Update[];
+  /** The server rows cached when the run started (see mergeResync). */
+  known: Set<string>;
+  /** The quick retries are used up: the run goes on only while the list has observers. */
+  slow?: boolean;
+  /** The read was started over once, after a follow-up page came back empty. */
+  restarted?: boolean;
 }
 
 interface ListSync {
@@ -34,6 +40,8 @@ interface ListSync {
 
 /** Waits before the second and third attempt at a failing read. */
 const RETRY_DELAYS_MS = [2000, 10000];
+/** The wait between later attempts, made while the list is on screen. */
+const SLOW_RETRY_MS = 30_000;
 
 const clients = new WeakMap<QueryClient, Map<string, ListSync>>();
 
@@ -59,6 +67,8 @@ function recordsFor(queryClient: QueryClient): Map<string, ListSync> {
       records.delete(queryHash);
       return;
     }
+    // Nobody is waiting any more: opening the list starts a new read at once.
+    if (event.type === 'observerRemoved' && sync.run?.slow && !event.query.getObserversCount()) stopRun(sync);
     if (event.type !== 'updated') return;
     // Reset ("jump to present"): what is loaded next comes from the live edge.
     if (state.data === undefined) {
@@ -109,27 +119,40 @@ export async function writeFromEvent<T>(
 
 /**
  * Records that a loaded list may have a gap. An earlier record is kept: after a second disconnect, the rows from
- * between the two are already across a gap.
+ * between the two are already across a gap. A read in progress is dropped: its pages may predate this gap.
  */
 export function markStale(queryClient: QueryClient, query: Query): void {
   const data = query.state.data as MessagesInfiniteData | undefined;
-  if (data) syncFor(queryClient, query).anchors ??= anchorsOf(data);
+  if (!data) return;
+  const sync = syncFor(queryClient, query);
+  stopRun(sync);
+  sync.anchors ??= anchorsOf(data);
 }
 
-/** Read from the live edge down to the oldest anchor. Undefined if the run was stopped. */
+/**
+ * Read from the live edge down to the oldest anchor, adding to `pages`: after a failure it goes on from the last page
+ * read. False if the run was stopped.
+ */
 async function readPages(
   list: MessageList,
   anchors: Anchors,
   sync: ListSync,
   run: Run,
-): Promise<MessagesPage[] | undefined> {
+  pages: MessagesPage[],
+): Promise<boolean> {
   // 4 extra pages let about 100 missed messages arrive without the reader losing their place.
   const maxPages = Math.min(MESSAGE_MAX_PAGES, Math.ceil(anchors.ids.size / 25) + 4);
-  const pages: MessagesPage[] = [];
-  let pageParam = '';
   for (;;) {
+    const pageParam = pages[pages.length - 1]?.continuationToken ?? '';
     const page = await fetchMessagesPage({ ...list, pageParam, signal: run.abort.signal });
-    if (sync.run !== run) return undefined;
+    if (sync.run !== run) return false;
+    // The token is a message id. If that message has been deleted, the server answers with an empty last page, the
+    // same as at the end of the history: start over once to tell them apart.
+    if (pageParam && !page.messages.length && !page.continuationToken && !run.restarted) {
+      run.restarted = true;
+      pages.length = 0;
+      continue;
+    }
     pages.push(page);
     const last = page.messages[page.messages.length - 1];
     if (
@@ -139,9 +162,8 @@ async function readPages(
       page.messages.some((m) => m.id === anchors.oldestId) ||
       (last && Date.parse(last.sentAt) < anchors.oldestSentAt)
     ) {
-      return pages;
+      return true;
     }
-    pageParam = page.continuationToken;
   }
 }
 
@@ -164,11 +186,13 @@ async function resync(queryClient: QueryClient, query: Query, sync: ListSync, ru
   const { queryKey } = query;
   const list = messageListFromKey(queryKey);
   if (!list) return;
-  let pages: MessagesPage[] | undefined;
-  for (let attempt = 0; !pages; attempt++) {
+  const pages: MessagesPage[] = [];
+  let attempt = 0;
+  let readBefore = 0;
+  for (;;) {
     try {
-      pages = await readPages(list, anchors, sync, run);
-      if (!pages) return;
+      if (!(await readPages(list, anchors, sync, run, pages))) return;
+      break;
     } catch (error) {
       if (sync.run !== run) return;
       const status = getHttpStatus(error);
@@ -177,13 +201,20 @@ async function resync(queryClient: QueryClient, query: Query, sync: ListSync, ru
         void queryClient.resetQueries({ queryKey, exact: true });
         return;
       }
-      if (attempt >= RETRY_DELAYS_MS.length) {
-        // `anchors` stays: the next open or reconnect tries again.
+      // Progress since the last failure: a long read under a rate limit, not a read that does not work.
+      if (pages.length > readBefore) attempt = 0;
+      readBefore = pages.length;
+      if (attempt === RETRY_DELAYS_MS.length) {
         logger.warn('Could not fetch missed messages:', error);
+        run.slow = true;
+      }
+      if (attempt >= RETRY_DELAYS_MS.length && !query.getObserversCount()) {
+        // `anchors` stays: the next open or reconnect tries again.
         sync.run = undefined;
         return;
       }
-      if (!(await pause(RETRY_DELAYS_MS[attempt], run.abort.signal))) return;
+      if (!(await pause(RETRY_DELAYS_MS[attempt] ?? SLOW_RETRY_MS, run.abort.signal))) return;
+      attempt++;
     }
   }
 
@@ -196,7 +227,7 @@ async function resync(queryClient: QueryClient, query: Query, sync: ListSync, ru
   sync.run = undefined;
   sync.anchors = undefined;
   if (!cached || isDetachedFromLiveEdge(cached)) return;
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, replay(mergeResync(cached, anchors, pages), run.journal));
+  queryClient.setQueryData<MessagesInfiniteData>(queryKey, replay(mergeResync(cached, anchors, pages, run.known), run.journal));
 }
 
 /** Re-read a loaded list and merge the answer in. Replaces a read already running. */
@@ -211,7 +242,7 @@ export function startResync(queryClient: QueryClient, query: Query): void {
   markStale(queryClient, query);
   const sync = syncFor(queryClient, query);
   stopRun(sync);
-  const run: Run = { abort: new AbortController(), journal: [] };
+  const run: Run = { abort: new AbortController(), journal: [], known: serverIdsOf(data) };
   sync.run = run;
   void resync(queryClient, query, sync, run, sync.anchors!);
 }

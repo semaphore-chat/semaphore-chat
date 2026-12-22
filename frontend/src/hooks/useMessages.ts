@@ -45,6 +45,10 @@ export const useMessages = (type: 'channel' | 'dm', id: string | undefined) => {
   const shownId = useRef(id);
   useEffect(() => {
     shownId.current = id;
+    // Leaving cancels a page load, which must not be sent again.
+    return () => {
+      shownId.current = undefined;
+    };
   }, [id]);
 
   const handleLoadMore = useCallback(async () => {
