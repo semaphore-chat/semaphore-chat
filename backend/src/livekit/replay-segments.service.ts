@@ -67,6 +67,10 @@ export class ReplaySegmentsService {
   @Cron('*/5 * * * *')
   async trimActiveSessions(): Promise<void> {
     try {
+      // Left by sessions that ended before their rows were deleted with them
+      await this.databaseService.replayChunk.deleteMany({
+        where: { session: { status: { not: 'active' } } },
+      });
       const sessions = await this.databaseService.egressSession.findMany({
         where: { status: 'active' },
       });

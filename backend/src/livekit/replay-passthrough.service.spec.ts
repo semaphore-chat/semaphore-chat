@@ -39,6 +39,7 @@ function setup(env: Record<string, string> = {}) {
     scan: jest.fn().mockResolvedValue(['0', []]),
     hset: jest.fn().mockResolvedValue(1),
     hdel: jest.fn().mockResolvedValue(1),
+    del: jest.fn().mockResolvedValue(1),
     hkeys: jest.fn().mockResolvedValue([]),
     publish: jest.fn().mockResolvedValue(1),
     expire: jest.fn(),
@@ -470,11 +471,44 @@ describe('ReplayPassthroughService', () => {
       ]);
       await expect(fs.access(a.path)).resolves.toBeUndefined();
       await expect(fs.access(b.path)).resolves.toBeUndefined();
-      // and a third one made right after leaves both previews: in use
-      const c = await service.createSnapshot('user-1', session);
-      for (const snap of [a, b, c]) {
-        await expect(fs.access(snap.path)).resolves.toBeUndefined();
+    });
+
+    it('keeps at most two previews of five made in a row', async () => {
+      const { service, db } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+
+      const made: Awaited<ReturnType<typeof service.createSnapshot>>[] = [];
+      for (let i = 0; i < 5; i++) {
+        made.push(await service.createSnapshot('user-1', session));
+        // used at clearly different times
+        await age(made[i].dir, (5 - i) * 1000);
       }
+
+      const left = await Promise.all(
+        made.map((s) =>
+          fs.access(s.path).then(
+            () => true,
+            () => false,
+          ),
+        ),
+      );
+      expect(left).toEqual([false, false, false, true, true]);
+    });
+
+    it('writes no preview when none will be watched, and can discard it', async () => {
+      const { service, db } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+
+      const snapshot = await service.createSnapshot('user-1', session, {
+        preview: false,
+      });
+
+      await expect(fs.access(snapshot.path)).rejects.toThrow();
+      expect(ffmpeg).toEqual([]);
+      await service.discardSnapshot(snapshot);
+      await expect(fs.access(snapshot.dir)).rejects.toThrow();
     });
 
     it('prunes only previews unused for a while, and snapshots unused for long without queued clips', async () => {

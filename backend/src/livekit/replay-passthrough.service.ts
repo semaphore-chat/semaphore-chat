@@ -103,6 +103,11 @@ const CLIP_OUTCOME_TTL_SECONDS = 24 * 3600;
 const CLIP_LATE_WAIT_MS = 2 * 60 * 1000;
 /** One preview snapshot per user at a time (the lock's longest life). */
 const SNAPSHOT_LOCK_MS = 5 * 60 * 1000;
+/** How long one user's start may hold the others back, and how long they wait. */
+const START_LOCK_MS = 60_000;
+const START_LOCK_WAIT_MS = 15_000;
+/** Previews of a session kept when a new one is made (the new one included). */
+const PREVIEWS_KEPT = 2;
 /** Lock that keeps the work-directory sweep to one replica. */
 const WORK_SWEEP_LOCK_KEY = 'replay:work-sweep-lock';
 /** Chunk rows a snapshot looks at (the window needs at most 600 s / 2 s). */
@@ -418,6 +423,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   async createSnapshot(
     userId: string,
     session: EgressSession,
+    { preview = true }: { preview?: boolean } = {},
   ): Promise<ReplaySnapshot> {
     const snapshotsDir = this.snapshotsDir(session.id);
     const snapshotId = randomUUID();
@@ -451,11 +457,50 @@ export class ReplayPassthroughService implements OnModuleDestroy {
           unconsumed,
         ),
         open,
+        preview,
       });
     } catch (error) {
       await fs.rm(dir, { recursive: true, force: true });
       throw error;
     }
+  }
+
+  /**
+   * Run `make` (a recording's start) after any other start of the same user
+   * is done, on any replica: two at once would leave two recordings.
+   */
+  async withStartLock<T>(userId: string, make: () => Promise<T>): Promise<T> {
+    const key = `replay:start-lock:${userId}`;
+    const token = randomUUID();
+    const deadline = Date.now() + START_LOCK_WAIT_MS;
+    while (
+      (await this.redis.set(key, token, 'PX', START_LOCK_MS, 'NX')) !== 'OK'
+    ) {
+      if (Date.now() >= deadline) {
+        throw new HttpException(
+          'A replay is already being started. Wait for it to finish.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    try {
+      return await make();
+    } finally {
+      await this.releaseLock(key, token);
+    }
+  }
+
+  /** Delete a lock only if it is still ours (it may have expired and been taken). */
+  private async releaseLock(key: string, token: string): Promise<void> {
+    await this.redis
+      .eval(
+        "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
+        1,
+        key,
+        token,
+      )
+      .catch(() => undefined);
   }
 
   /**
@@ -484,15 +529,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     try {
       return await make();
     } finally {
-      // Only our own lock (it may have expired and been taken since)
-      await this.redis
-        .eval(
-          "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0",
-          1,
-          key,
-          token,
-        )
-        .catch(() => undefined);
+      await this.releaseLock(key, token);
     }
   }
 
@@ -503,6 +540,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     dir: string;
     chunks: RecorderChunk[];
     open: OpenChunk | null;
+    preview: boolean;
   }): Promise<ReplaySnapshot> {
     const { userId, session, snapshotId, dir } = params;
     const sessionDir = this.sessionDir(session);
@@ -570,9 +608,18 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const concatPath = path.join(dir, SNAPSHOT_PLAN_FILE);
     const output = path.join(dir, SNAPSHOT_PREVIEW.file);
     await fs.writeFile(concatPath, concat);
-    await runFfmpeg(snapshotArgs(plan, concatPath, output), {
-      timeoutMs: 120_000,
-    });
+    // The MP4 copy of the whole buffer is only for watching: a clip or a
+    // download reads the chunks by the plan
+    if (params.preview) {
+      await runFfmpeg(snapshotArgs(plan, concatPath, output), {
+        timeoutMs: 120_000,
+      });
+      await this.dropOldPreviews(path.dirname(dir), dir).catch((error) =>
+        this.logger.warn(
+          `Could not drop old previews of ${session.id}: ${getErrorMessage(error)}`,
+        ),
+      );
+    }
 
     const snapshot: ReplaySnapshot = {
       snapshotId,
@@ -753,6 +800,51 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       return Math.round(ns / 1e6 + plan.startSeconds * 1000);
     } catch {
       return fallback;
+    }
+  }
+
+  /** Remove a snapshot nobody was given (a download's), unless a clip holds it. */
+  async discardSnapshot(snapshot: ReplaySnapshot): Promise<void> {
+    try {
+      const files = await fs.readdir(snapshot.dir);
+      if (files.some((f) => f.startsWith(CLIP_REF_PREFIX))) return;
+      await this.redis.del(snapshotKey(snapshot.snapshotId));
+      await fs.rm(snapshot.dir, { recursive: true, force: true });
+    } catch (error) {
+      // The prune gets it later
+      this.logger.debug(
+        `Could not remove snapshot ${snapshot.snapshotId}: ${getErrorMessage(error)}`,
+      );
+    }
+  }
+
+  /**
+   * Keep the preview just made (`current`) and the one before it: each is a
+   * copy of the whole buffer. Those a queued clip was cut from are left.
+   */
+  private async dropOldPreviews(
+    snapshotsDir: string,
+    current: string,
+  ): Promise<void> {
+    const others: { preview: string; usedAt: number }[] = [];
+    for (const name of await fs.readdir(snapshotsDir)) {
+      const dir = path.join(snapshotsDir, name);
+      if (dir === current) continue;
+      const files = await fs.readdir(dir).catch((): string[] => []);
+      if (
+        !files.includes(SNAPSHOT_PREVIEW.file) ||
+        files.some((f) => f.startsWith(CLIP_REF_PREFIX))
+      ) {
+        continue;
+      }
+      others.push({
+        preview: path.join(dir, SNAPSHOT_PREVIEW.file),
+        usedAt: (await mtimeMs(path.join(dir, SNAPSHOT_USED_FILE))) ?? 0,
+      });
+    }
+    others.sort((a, b) => b.usedAt - a.usedAt);
+    for (const { preview } of others.slice(PREVIEWS_KEPT - 1)) {
+      await fs.rm(preview, { force: true });
     }
   }
 
@@ -1070,7 +1162,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       )
     ).filter((info) => info !== null);
     const newest = infos
-      .filter((info) => info.finished)
+      .filter((info) => info.finished && info.preview)
       .reduce<(typeof infos)[number] | null>(
         (a, b) => (a && a.usedAt >= b.usedAt ? a : b),
         null,

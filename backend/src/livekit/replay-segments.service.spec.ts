@@ -323,12 +323,11 @@ describe('ReplaySegmentsService', () => {
     }
 
     const onDisk = async () => (await fs.readdir(sessionDir)).sort();
+    /** The rows the trim deleted by id (ended sessions' go by status). */
     const deletedIds = () =>
-      (
-        databaseService.replayChunk.deleteMany.mock.calls[0][0]!.where!.id as {
-          in: string[];
-        }
-      ).in;
+      databaseService.replayChunk.deleteMany.mock.calls.flatMap(
+        ([args]) => (args?.where?.id as { in: string[] } | undefined)?.in ?? [],
+      );
 
     beforeEach(async () => {
       root = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-trim-'));
@@ -379,7 +378,7 @@ describe('ReplaySegmentsService', () => {
       await service.trimActiveSessions();
 
       expect(await onDisk()).toHaveLength(25);
-      expect(databaseService.replayChunk.deleteMany).not.toHaveBeenCalled();
+      expect(deletedIds()).toEqual([]);
     });
 
     it('counts a chunk of unknown length as nothing, keeping more', async () => {
