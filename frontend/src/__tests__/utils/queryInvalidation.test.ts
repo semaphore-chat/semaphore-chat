@@ -44,9 +44,9 @@ describe('queryInvalidation', () => {
   });
 
   describe('invalidateAllRoleQueries', () => {
-    it('calls invalidateQueries 10 times (2 from invalidateRoleQueries + 6 more + 2 membership)', () => {
+    it('calls invalidateQueries 11 times (2 from invalidateRoleQueries + 6 more + 2 membership)', () => {
       invalidateAllRoleQueries(mockQueryClient);
-      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(10);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(11);
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'rolesControllerGetUsersForRole' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
@@ -61,9 +61,9 @@ describe('queryInvalidation', () => {
   });
 
   describe('invalidateMemberQueries', () => {
-    it('calls invalidateQueries 6 times with correct keys', () => {
+    it('calls invalidateQueries 7 times with correct keys', () => {
       invalidateMemberQueries(mockQueryClient);
-      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(6);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(7);
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindAllForUser' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'membershipControllerFindMyMemberships' }] });
@@ -104,9 +104,9 @@ describe('queryInvalidation', () => {
   });
 
   describe('invalidateChannelMembershipQueries', () => {
-    it('calls invalidateQueries 4 times with correct keys', () => {
+    it('calls invalidateQueries 5 times with correct keys', () => {
       invalidateChannelMembershipQueries(mockQueryClient);
-      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(4);
+      expect(mockQueryClient.invalidateQueries).toHaveBeenCalledTimes(5);
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'channelMembershipControllerFindAllForChannel' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'channelMembershipControllerFindAllForUser' }] });
       expect(mockQueryClient.invalidateQueries).toHaveBeenCalledWith({ queryKey: [{ _id: 'channelMembershipControllerFindMyChannelMemberships' }] });
