@@ -7549,6 +7549,50 @@
         ]
       }
     },
+    "/api/read-receipts/communities/{communityId}/mark-read": {
+      "post": {
+        "operationId": "ReadReceiptsController_markCommunityAsRead",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelReadPositionDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Mark every channel of a community the user can see as read, up to each\nchannel's newest message. Returns the read positions that moved.\nPOST /read-receipts/communities/:communityId/mark-read",
+        "tags": [
+          "ReadReceipts"
+        ]
+      }
+    },
     "/api/read-receipts/unread-counts": {
       "get": {
         "operationId": "ReadReceiptsController_getUnreadCounts",
@@ -8107,6 +8151,41 @@
           }
         },
         "summary": "Update user notification settings\nPUT /notifications/settings",
+        "tags": [
+          "Notifications"
+        ]
+      }
+    },
+    "/api/notifications/channel-overrides": {
+      "get": {
+        "operationId": "NotificationsController_getChannelOverrides",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChannelNotificationOverrideDto"
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "All of the current user's channel notification overrides, for channels they\ncan still see\nGET /notifications/channel-overrides",
         "tags": [
           "Notifications"
         ]
@@ -15501,6 +15580,26 @@
           "lastReadAt"
         ]
       },
+      "ChannelReadPositionDto": {
+        "type": "object",
+        "properties": {
+          "channelId": {
+            "type": "string"
+          },
+          "lastReadMessageId": {
+            "type": "string"
+          },
+          "lastReadAt": {
+            "format": "date-time",
+            "type": "string"
+          }
+        },
+        "required": [
+          "channelId",
+          "lastReadMessageId",
+          "lastReadAt"
+        ]
+      },
       "UnreadCountDto": {
         "type": "object",
         "properties": {
@@ -15906,21 +16005,6 @@
           }
         }
       },
-      "UpdateChannelOverrideDto": {
-        "type": "object",
-        "properties": {
-          "level": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/NotificationLevel"
-              }
-            ]
-          }
-        },
-        "required": [
-          "level"
-        ]
-      },
       "ChannelNotificationOverrideDto": {
         "type": "object",
         "properties": {
@@ -15952,6 +16036,21 @@
           "level",
           "createdAt",
           "updatedAt"
+        ]
+      },
+      "UpdateChannelOverrideDto": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationLevel"
+              }
+            ]
+          }
+        },
+        "required": [
+          "level"
         ]
       },
       "SendTestNotificationDto": {

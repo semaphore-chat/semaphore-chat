@@ -182,6 +182,19 @@ export class NotificationsController {
   }
 
   /**
+   * All of the current user's channel notification overrides, for channels they
+   * can still see
+   * GET /notifications/channel-overrides
+   */
+  @Get('channel-overrides')
+  @ApiOkResponse({ type: [ChannelNotificationOverrideDto] })
+  async getChannelOverrides(
+    @Req() req: AuthenticatedRequest,
+  ): Promise<ChannelNotificationOverrideDto[]> {
+    return this.notificationsService.getChannelOverrides(req.user.id);
+  }
+
+  /**
    * Get channel notification override
    * GET /notifications/channels/:channelId/override
    *

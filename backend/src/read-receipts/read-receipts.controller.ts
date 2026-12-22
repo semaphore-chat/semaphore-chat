@@ -15,6 +15,14 @@ import { ReadReceiptsService } from './read-receipts.service';
 import { MarkAsReadDto } from './dto/mark-as-read.dto';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
+import { RbacGuard } from '@/auth/rbac.guard';
+import { RequiredActions } from '@/auth/rbac-action.decorator';
+import { RbacActions } from '@prisma/client';
+import {
+  RbacResource,
+  RbacResourceType,
+  ResourceIdSource,
+} from '@/auth/rbac-resource.decorator';
 
 import { OptionalParseUUIDPipe } from '@/common/pipes/optional-parse-uuid.pipe';
 import {
@@ -23,10 +31,11 @@ import {
   LastReadResponseDto,
   MessageReaderDto,
   DmPeerReadDto,
+  ChannelReadPositionDto,
 } from './dto/read-receipts-response.dto';
 
 @Controller('read-receipts')
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RbacGuard)
 export class ReadReceiptsController {
   constructor(private readonly readReceiptsService: ReadReceiptsService) {}
 
@@ -44,6 +53,30 @@ export class ReadReceiptsController {
     return this.readReceiptsService.markReadAndAnnounce(
       req.user,
       markAsReadDto,
+    );
+  }
+
+  /**
+   * Mark every channel of a community the user can see as read, up to each
+   * channel's newest message. Returns the read positions that moved.
+   * POST /read-receipts/communities/:communityId/mark-read
+   */
+  @Post('communities/:communityId/mark-read')
+  @HttpCode(200)
+  @RequiredActions(RbacActions.READ_CHANNEL)
+  @RbacResource({
+    type: RbacResourceType.COMMUNITY,
+    idKey: 'communityId',
+    source: ResourceIdSource.PARAM,
+  })
+  @ApiOkResponse({ type: [ChannelReadPositionDto] })
+  async markCommunityAsRead(
+    @Req() req: AuthenticatedRequest,
+    @Param('communityId', ParseUUIDPipe) communityId: string,
+  ): Promise<ChannelReadPositionDto[]> {
+    return this.readReceiptsService.markCommunityReadAndAnnounce(
+      req.user.id,
+      communityId,
     );
   }
 

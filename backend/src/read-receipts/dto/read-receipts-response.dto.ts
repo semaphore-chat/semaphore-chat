@@ -11,6 +11,12 @@ export class ReadReceiptDto {
   lastReadAt: Date;
 }
 
+export class ChannelReadPositionDto {
+  channelId: string;
+  lastReadMessageId: string;
+  lastReadAt: Date;
+}
+
 export class UnreadCountDto {
   channelId?: string;
   directMessageGroupId?: string;
