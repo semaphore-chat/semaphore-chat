@@ -359,6 +359,18 @@ describe('ChannelPermissionsTab', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent(`Now saved:${words}`);
   });
 
+  it('says the save failed when the stored set cannot be reloaded after a 409', async () => {
+    const { user, queryClient } = setup({ me: 'OWNER', myRoles: [] });
+    const db = movable();
+    await queryClient.invalidateQueries();
+    await user.click(await card('ANNOUNCEMENT'));
+    db.stored = theirs;
+    server.use(http.get(`${BASE}/api/channels/:id/overwrites`, () => new HttpResponse(null, { status: 500 })));
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(db.puts).toHaveLength(1));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't (save|load)/i);
+  });
+
   it("shows the server's words for the channel update's own 409, and writes no permissions", async () => {
     const { user, puts } = setup({ me: 'OWNER', myRoles: [] });
     server.use(
