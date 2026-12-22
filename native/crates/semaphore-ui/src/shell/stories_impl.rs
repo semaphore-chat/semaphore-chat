@@ -192,6 +192,8 @@ pub(crate) struct Options {
     pub account_menu: bool,
     /// The community menu open (Leave community at its end).
     pub community_menu: bool,
+    /// The menu of this channel open, as after a right-click on its row.
+    pub channel_menu: Option<&'static str>,
     /// The Leave community question open on the first frame; `Some(true)`: the owner, refused.
     pub leave: Option<bool>,
     /// The left island scrolled to its end (a long list under the update card).
@@ -225,6 +227,7 @@ impl Default for Options {
             update: None,
             account_menu: false,
             community_menu: false,
+            channel_menu: None,
             leave: None,
             left_at_end: false,
             route_sidebar: None,
@@ -263,6 +266,11 @@ pub(crate) fn shell_view(
     } else {
         BTreeMap::new()
     };
+    let menu_channel = options.channel_menu.and_then(|name| {
+        fixture
+            .channel_named(&community, name)
+            .map(|channel| channel.id.clone())
+    });
     let source = Rc::new(FixtureSource(RefCell::new(fixture)));
     cx.set_global(ActiveFixture(source.clone()));
 
@@ -341,6 +349,10 @@ pub(crate) fn shell_view(
         shell.more_open = more_open;
         shell.account_menu_open = account_menu;
         shell.menu_open = community_menu;
+        shell.channel_menu = menu_channel.map(|channel_id| super::ChannelMenu {
+            channel_id,
+            position: point(px(160.), px(180.)),
+        });
         // Leaving answers at once: the owner's refusal in the server's words, else done.
         shell.leave_community = Some(Rc::new(move |_, _, _| {
             Task::ready(match leave {
@@ -430,6 +442,16 @@ impl Render for PlaceholderAccessory {
 
 /// Mirrors `unreadCommunityScenario`: `resources` unread, and two mentions in `help-desk`.
 /// Twenty more text channels in the first community: a list longer than the left island.
+fn mute_channels(fixture: &mut Fixture) {
+    let community = fixture.first_community();
+    for name in ["announcements", "off-topic"] {
+        let id = fixture
+            .channel_named(&community, name)
+            .map(|channel| channel.id.clone());
+        fixture.muted_channels.extend(id);
+    }
+}
+
 fn many_channels(fixture: &mut Fixture) {
     let community = fixture.first_community();
     let Some(template) = fixture.channel_named(&community, "events").cloned() else {
@@ -602,6 +624,14 @@ pub fn stories() -> Vec<Story> {
         shell_story!("shell-account-menu", account_menu: true),
         // The community menu: any member may leave, after a question naming the community.
         shell_story!("shell-community-menu", community_menu: true),
+        // A channel row's right-click menu, and muted channels dimmed in the list.
+        shell_story!("shell-channel-menu", channel_menu: Some("general")),
+        shell_story!(
+            "shell-channel-menu-muted",
+            channel_menu: Some("announcements"),
+            edit: mute_channels,
+        ),
+        shell_story!("shell-channels-muted", edit: mute_channels),
         shell_story!("shell-leave-community", leave: Some(false)),
         shell_story!(
             "shell-leave-community-in-call",

@@ -39,9 +39,9 @@ use semaphore_ui::notifications::{
     NotificationSettingsSection, SettingsEvent,
 };
 use semaphore_ui::shell::lounge::{
-    DmAside, DmAsideEvent, DmAsideState, InboxLeft, InboxLeftEvent, InboxTab,
+    DmAside, DmAsideEvent, DmAsideState, InboxLeft, InboxLeftEvent, InboxTab, dm_in_call,
 };
-use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot};
+use semaphore_ui::shell::{RouteSidebarProps, RouteSidebarSlot, ShellEvent};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -403,7 +403,7 @@ impl AppRoot {
                 self.refresh_inbox(cx);
             }
             CoreEvent::ViewChanged {
-                view: ViewKey::Friends,
+                view: ViewKey::Friends | ViewKey::Voice,
             } => self.refresh_inbox(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Profile { .. },
@@ -480,6 +480,39 @@ impl AppRoot {
         }
     }
 
+    /// The community menu's and a channel row's menu's actions. Core shows each at once and
+    /// takes it back if the server refuses.
+    pub(super) fn channel_action(&self, event: &ShellEvent) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        match event.clone() {
+            ShellEvent::MarkCommunityRead { community_id } => exec.fire(async move {
+                log_failure(
+                    "marking a community read",
+                    core.mark_community_read(community_id).await,
+                )
+            }),
+            ShellEvent::MarkChannelRead { channel_id } => exec.fire(async move {
+                let conversation = Conversation::Channel { id: channel_id };
+                log_failure(
+                    "marking a channel read",
+                    core.mark_conversation_read(conversation).await.map(drop),
+                )
+            }),
+            ShellEvent::SetChannelLevel { channel_id, level } => exec.fire(async move {
+                log_failure(
+                    "setting a channel's notification level",
+                    core.set_channel_notify_level(channel_id, level).await,
+                )
+            }),
+            _ => {}
+        }
+    }
+
     /// The inbox's rows: core's DM list, its notifications (the Mentions tab) and its mention
     /// count (the badge's sum with the unread DMs, a DM counted once).
     fn refresh_inbox(&mut self, cx: &mut Context<Self>) {
@@ -496,7 +529,9 @@ impl AppRoot {
         let friends = core.friends();
         let friend_requests = friends.incoming.len() as u32;
         let friends_online = friends.friends.iter().filter(|row| row.online).count() as u32;
+        let in_call = dm_in_call(&core.voice());
         inbox.update(cx, |inbox, cx| {
+            inbox.set_in_call(in_call, cx);
             inbox.set_dms(dms, me, cx);
             inbox.set_notifications(notifications, mentions, cx);
             inbox.set_friend_requests(friend_requests, cx);

@@ -9,10 +9,10 @@
 //! The row keeps the old id, `channel-<id>`; a speaker's avatar keeps
 //! `voice-user-speaking-<id>`, which the voice steps wait on.
 
-use super::{Act, RoomPerson, column, text_line};
+use super::{Act, Retry, RoomPerson, column, text_line};
 use crate::kit::{
-    Avatar, AvatarSize, Icon, IconSize, ListRow, Pill, PillButton, PillSize, PillTone, Presence,
-    RowSize, Spinner, with_tip,
+    Avatar, AvatarSize, Button, ButtonSize, Icon, IconSize, ListRow, Pill, PillButton, PillSize,
+    PillTone, Presence, RowSize, Spinner, with_tip,
 };
 use crate::theme::SemTheme;
 use crate::voice::StreamKind;
@@ -30,6 +30,7 @@ pub type WatchAct = Rc<dyn Fn(&str, StreamKind, bool, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 pub struct VoiceRoomCard {
+    state: RoomPeople,
     id: String,
     name: SharedString,
     people: Vec<RoomPerson>,
@@ -56,6 +57,7 @@ impl VoiceRoomCard {
             id: id.into(),
             name: name.into(),
             people,
+            state: RoomPeople::Known,
             you: None,
             speaking: HashSet::new(),
             you_are_here: false,
@@ -70,6 +72,12 @@ impl VoiceRoomCard {
     }
 
     /// Your user id, to say "You".
+    /// Loading or failed: said under the room's row, so it does not look empty.
+    pub fn people_state(mut self, state: RoomPeople) -> Self {
+        self.state = state;
+        self
+    }
+
     pub fn you(mut self, you: Option<String>) -> Self {
         self.you = you;
         self
@@ -149,6 +157,19 @@ pub fn watch_label(name: &str, kind: StreamKind, watching: bool) -> String {
         format!("Watch {name}'s {what}")
     }
 }
+
+/// Whether the room's people are known, for the line that says they aren't.
+#[derive(Debug, Clone, Default)]
+pub enum RoomPeople {
+    #[default]
+    Known,
+    Loading,
+    /// The read failed: the line offers Try again.
+    Failed(Retry),
+}
+
+const PEOPLE_LOADING: &str = "Loading people";
+const PEOPLE_FAILED: &str = "Couldn't load who's here";
 
 /// Indent of a person's row: under the channel name, past the row's icon.
 const PERSON_INDENT: f32 = 28.;
@@ -362,10 +383,62 @@ impl RenderOnce for VoiceRoomCard {
                         .children(marks),
                 )
         });
+        let line = || div().pl(px(PERSON_INDENT)).min_h(px(PERSON_ROW));
+        let state = match self.state {
+            RoomPeople::Known => None,
+            // Only while there is nobody to show: a refetch over known people is not news.
+            RoomPeople::Loading if self.people.is_empty() => Some(
+                line()
+                    .id(SharedString::from(format!("room-{}-loading", self.id)))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(PEOPLE_LOADING)
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .child(
+                        Spinner::new(ElementId::Name(format!("room-{}-spinner", self.id).into()))
+                            .size(IconSize::Sm),
+                    )
+                    .child(
+                        text_line(t::TEXT_META, PEOPLE_LOADING)
+                            .truncate()
+                            .text_color(sem.role.text_secondary),
+                    )
+                    .into_any_element(),
+            ),
+            RoomPeople::Loading => None,
+            RoomPeople::Failed(retry) => Some(
+                line()
+                    .id(SharedString::from(format!("room-{}-failed", self.id)))
+                    .test_support()
+                    .role(Role::Status)
+                    .aria_label(PEOPLE_FAILED)
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .child(
+                        text_line(t::TEXT_META, PEOPLE_FAILED)
+                            .truncate()
+                            .text_color(sem.role.danger),
+                    )
+                    .child(
+                        Button::new(
+                            SharedString::from(format!("room-{}-retry", self.id)),
+                            "Try again",
+                        )
+                        .text()
+                        .size(ButtonSize::Sm)
+                        .on_click(move |_, window, cx| (retry.0)(window, cx)),
+                    )
+                    .into_any_element(),
+            ),
+        };
         column()
             .id(SharedString::from(format!("room-{}", self.id)))
             .test_support()
             .child(row)
             .children(people)
+            .children(state)
     }
 }

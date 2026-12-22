@@ -4,6 +4,8 @@
 //! A keyboard list (Up and Down, typeahead) is the list-focus host's (epic #848, B8): a row only
 //! takes the focus handle and Tab stop the host gives it.
 
+use super::behaviour::overlay::bounds_probe;
+use super::chat::is_context_menu_key;
 use super::overlays::{state_over, type_text};
 use super::{Action, Icon, Spinner, Surface, SurfaceScope};
 use crate::theme::{Sem, SemTheme};
@@ -17,6 +19,7 @@ use semaphore_design::lounge::{
     RADIUS_CARD, RADIUS_FULL, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS, STATE_DISABLED, STATE_HOVER,
     STATE_HOVER_ON_FILL, STATE_PRESSED, STATE_PRESSED_ON_FILL,
 };
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// A row's height and shape.
@@ -155,7 +158,11 @@ pub struct ListRow {
     focus: Option<FocusHandle>,
     tab_stop: Option<bool>,
     on_click: Option<Action>,
+    on_menu: Option<MenuRequest>,
 }
+
+/// Asks for the row's actions at a window position.
+type MenuRequest = Rc<dyn Fn(Point<Pixels>, &mut Window, &mut App)>;
 
 impl ListRow {
     pub fn new(id: impl Into<ElementId>, primary: impl Into<SharedString>) -> Self {
@@ -179,6 +186,7 @@ impl ListRow {
             focus: None,
             tab_stop: None,
             on_click: None,
+            on_menu: None,
         }
     }
 
@@ -277,6 +285,16 @@ impl ListRow {
 
     pub fn on_click(mut self, handler: impl Fn(&mut Window, &mut App) + 'static) -> Self {
         self.on_click = Some(Rc::new(handler));
+        self
+    }
+
+    /// The row's own actions: a right-click asks at the pointer, the Menu key and Shift+F10 at
+    /// the row's bottom left.
+    pub fn on_menu(
+        mut self,
+        handler: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_menu = Some(Rc::new(handler));
         self
     }
 }
@@ -424,6 +442,24 @@ impl RenderOnce for ListRow {
                 row.hover(move |style| style.bg(hover))
             })
             .when(self.disabled, |row| row.opacity(STATE_DISABLED))
+            .when_some(self.on_menu.clone(), |row, menu| {
+                let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
+                let (pointer, keys, anchor) = (menu.clone(), menu, bounds.clone());
+                row.relative()
+                    .child(bounds_probe(bounds))
+                    .on_mouse_down(MouseButton::Right, move |event, window, cx| {
+                        cx.stop_propagation();
+                        pointer(event.position, window, cx);
+                    })
+                    .on_key_down(move |event, window, cx| {
+                        if is_context_menu_key(&event.keystroke)
+                            && let Some(bounds) = anchor.get()
+                        {
+                            cx.stop_propagation();
+                            keys(bounds.bottom_left(), window, cx);
+                        }
+                    })
+            })
             .child(main)
             .children(self.trailing.map(|trailing| {
                 div()

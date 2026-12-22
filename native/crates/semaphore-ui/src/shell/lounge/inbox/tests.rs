@@ -406,6 +406,30 @@ fn idle_maps_to_the_away_dot_and_only_when_online() {
 }
 
 #[test]
+fn only_a_live_dm_call_marks_a_conversation() {
+    let view = |room, status| VoiceView {
+        room,
+        status,
+        ..VoiceView::default()
+    };
+    let dm = || {
+        Some(VoiceRoom::Dm {
+            dm_group_id: "dm-1".into(),
+        })
+    };
+    assert_eq!(
+        dm_in_call(&view(dm(), VoiceStatus::Connected)),
+        Some("dm-1".into())
+    );
+    assert_eq!(dm_in_call(&view(dm(), VoiceStatus::Disconnected)), None);
+    let room = Some(VoiceRoom::Channel {
+        channel_id: "dm-1".into(),
+        community_id: None,
+    });
+    assert_eq!(dm_in_call(&view(room, VoiceStatus::Connected)), None);
+}
+
+#[test]
 fn the_dock_and_the_tabs_share_one_sum() {
     assert_eq!(unread_total(5, 4), 9);
     assert_eq!(unread_total(u32::MAX, 4), u32::MAX, "never wraps");
@@ -840,4 +864,17 @@ mod aside {
         });
         assert_eq!(offline.online(), 1, "only me");
     }
+}
+
+#[gpui_kit::test]
+fn the_row_of_the_call_you_are_in_says_so(cx: &mut TestAppContext) {
+    let rig = inbox_rig(cx, 0, false);
+    rig.with(cx, |inbox, _, cx| {
+        inbox.update(cx, |inbox, cx| inbox.set_in_call(Some("dm-2".into()), cx))
+    });
+    rig.with(cx, |_, window, _| {
+        let name = |id: &'static str| window.find(id).label().unwrap_or_default().to_owned();
+        assert!(name("dm-row-dm-2").contains("you are in its call"));
+        assert!(!name("dm-row-dm-1").contains("you are in its call"));
+    });
 }

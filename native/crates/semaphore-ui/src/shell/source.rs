@@ -3,8 +3,8 @@
 
 use semaphore_core::Core;
 use semaphore_core::model::{
-    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState, MemberView, OwnPresence,
-    SessionState, UserView, ViewKey, VoiceView,
+    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState,
+    MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
 };
 use std::sync::Arc;
 
@@ -67,6 +67,18 @@ pub trait ShellSource {
         super::lounge::lines::community_mentions(communities)
     }
     fn voice(&self) -> VoiceView;
+    /// A community's banner picture, if it has one.
+    fn community_banner(&self, _community_id: &str) -> Option<String> {
+        None
+    }
+    /// A channel's notification level; `None` in sources that have none.
+    fn channel_notify(&self, _channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        None
+    }
+    /// Whether the people in a voice channel are known: loading and failed are not empty rooms.
+    fn voice_people_state(&self, _channel_id: &str) -> LoadState {
+        LoadState::Ready
+    }
     /// W5: what this user may do in the community, for the shell's gated entries (the settings
     /// button, the channel list's "+"). All false until known, and in sources that don't say.
     fn community_caps(&self, _community_id: &str) -> CommunityCaps {
@@ -138,6 +150,18 @@ impl ShellSource for CoreSource {
                 Load::Ready(list.members.into_iter().map(member_row).collect())
             }
         }
+    }
+
+    fn community_banner(&self, community_id: &str) -> Option<String> {
+        self.0.community_banner(community_id)
+    }
+
+    fn channel_notify(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        Some(self.0.channel_notify_level(channel_id.to_owned()))
+    }
+
+    fn voice_people_state(&self, channel_id: &str) -> LoadState {
+        self.0.voice_people_state(channel_id)
     }
 
     fn channel_members(&self, channel_id: &str) -> Load<Vec<MemberRow>> {

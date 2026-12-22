@@ -18,8 +18,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, OwnPresence,
-    SessionState, UserView, VoiceRoom, VoiceStatus, VoiceView,
+    ChannelKind, ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView,
+    LoadState, LocalMediaView, NotifyLevel, OwnPresence, SessionState, UserView, VoiceRoom,
+    VoiceStatus, VoiceView,
 };
 use semaphore_core::{ConnectionState, CoreEvent};
 use std::cell::{Cell, RefCell};
@@ -2134,4 +2135,102 @@ fn the_live_and_camera_buttons_of_your_room_watch_and_stop_watching(cx: &mut Tes
             .any(|event| matches!(event, ShellEvent::Navigated(_))),
         "the row still opens the room"
     );
+}
+
+fn right_click(cx: &mut VisualTestContext, id: &str) {
+    let id = id.to_owned();
+    cx.update(|window, cx| window.right_click(id, cx));
+    draw(cx);
+}
+
+#[gpui_kit::test]
+fn a_channel_rows_menu_marks_it_read_and_sets_its_level(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell_on(cx, 1280., general(), Rc::new(Noisy));
+    right_click(cx, "channel-general");
+    assert!(has(cx, "channel-menu"), "a right-click opens the menu");
+    click(cx, "channel-mark-read");
+    assert!(!has(cx, "channel-menu"), "the choice closes it");
+    right_click(cx, "channel-general");
+    click(cx, "channel-level-muted");
+    let sent = events.borrow();
+    assert!(sent.contains(&ShellEvent::MarkChannelRead {
+        channel_id: "general".into()
+    }));
+    assert!(sent.contains(&ShellEvent::SetChannelLevel {
+        channel_id: "general".into(),
+        level: Some(NotifyLevel::Muted),
+    }));
+}
+
+#[gpui_kit::test]
+fn the_community_menu_marks_everything_read(cx: &mut TestAppContext) {
+    let (view, cx, events, _) = shell(cx, 1280., general());
+    click(cx, "community-menu");
+    click(cx, "community-mark-read");
+    assert_eq!(
+        count(&events, |event| matches!(
+            event,
+            ShellEvent::MarkCommunityRead { community_id } if community_id == "c1"
+        )),
+        1
+    );
+    click(cx, "community-menu");
+    click(cx, "community-notifications");
+    let route = cx.update(|_, cx| view.read(cx).nav().current().clone());
+    assert_eq!(
+        route,
+        Route::Settings {
+            tab: crate::settings::SettingsTab::Notifications
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn a_muted_channel_is_dimmed_and_says_so(cx: &mut TestAppContext) {
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), Rc::new(Noisy));
+    let label = cx.update(|window, _| {
+        window
+            .find("channel-random")
+            .label()
+            .unwrap_or_default()
+            .to_owned()
+    });
+    assert!(label.contains("muted"), "{label}");
+    assert!(!label.contains("unread"), "{label}");
+}
+
+/// [`Couch`] with an unread channel that is muted, and levels it can read.
+struct Noisy;
+
+impl ShellSource for Noisy {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, _: &str) -> Load<Vec<ChannelRow>> {
+        let mut muted = channel("random", ChannelKind::Text, 1);
+        muted.unread_count = 3;
+        let mut general = channel("general", ChannelKind::Text, 0);
+        general.unread_count = 1;
+        Load::Ready(vec![general, muted])
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        Couch.voice()
+    }
+    fn channel_notify(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        let level = (channel_id == "random").then_some(NotifyLevel::Muted);
+        Some(ChannelNotifyLevelView {
+            state: LoadState::Ready,
+            level,
+            effective: level.unwrap_or(NotifyLevel::Mentions),
+        })
+    }
 }
