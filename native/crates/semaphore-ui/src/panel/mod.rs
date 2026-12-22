@@ -17,11 +17,14 @@ pub(crate) mod stories;
 mod tests;
 
 pub use common::PanelClock;
+pub(crate) use common::relative_time;
 
+use crate::messages::{Media, MediaSource};
 use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use search::SearchModel;
 use semaphore_core::model::{PinnedList, SearchHit};
+use std::rc::Rc;
 
 /// The pinned messages of a channel.
 pub struct PinsPanel {
@@ -35,6 +38,8 @@ pub struct PinsPanel {
     unpinned: Option<(String, usize)>,
     /// `focus_in` was asked: the first frame with the pins listed puts focus on the first one.
     focus_first: bool,
+    /// Where a pinned picture or video's preview comes from; none draws none.
+    media: Option<Media>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,7 +68,14 @@ impl PinsPanel {
             focus: cx.focus_handle(),
             unpinned: None,
             focus_first: false,
+            media: None,
         }
+    }
+
+    /// Loads the pins' picture and video previews.
+    pub fn set_media(&mut self, source: Rc<dyn MediaSource>, cx: &mut Context<Self>) {
+        self.media = Some(Media::new(source, cx));
+        cx.notify();
     }
 
     /// Moves focus into the panel, as the web's panel does when it opens: its first pin, else

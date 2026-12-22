@@ -38,6 +38,15 @@ pub trait MediaSource: 'static {
     fn attachment(&self, attachment: &AttachmentView) -> MediaRef;
     fn emoji(&self, emoji_id: &str) -> MediaRef;
     fn avatar(&self, file_id: &str) -> MediaRef;
+    /// The small picture of a file this client is uploading, as the composer drew it: the server
+    /// has nothing to show until the upload lands. Named by the file's name and size.
+    fn upload_preview(&self, _name: &str, _size_bytes: u64) -> Option<Arc<RenderImage>> {
+        None
+    }
+    /// A video's server still, for a small preview.
+    fn video_still(&self, _attachment: &AttachmentView) -> MediaRef {
+        MediaRef::Missing
+    }
     /// A custom emoji's name (without colons), for a reaction chip's label and tooltip; `None`
     /// when unknown.
     fn emoji_name(&self, _emoji_id: &str) -> Option<String> {

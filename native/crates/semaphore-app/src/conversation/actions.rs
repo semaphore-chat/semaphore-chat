@@ -17,7 +17,7 @@ use semaphore_ui::composer::{
 use semaphore_ui::emoji::{EmojiPick, EmojiPicker, EmojiPickerEvent};
 use semaphore_ui::kit::LiveElement;
 use semaphore_ui::kit::Toast;
-use semaphore_ui::messages::{MessageListEvent, author_label};
+use semaphore_ui::messages::{MessageListEvent, Page, author_label};
 use semaphore_ui::theme::SemTheme as _;
 use std::time::Duration;
 
@@ -171,6 +171,29 @@ impl ConversationPane {
 
     // ---- The lists. ----
 
+    /// Fetches a page of a list's history, the list saying so meanwhile.
+    fn load_page(
+        &mut self,
+        which: Which,
+        page: Page,
+        work: impl Future<Output = Result<(), CoreError>> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(list) = self.list_of(which) else {
+            return;
+        };
+        list.update(cx, |list, cx| list.set_loading_page(page, true, cx));
+        self.exec.run(window, cx, work, move |_, result, _, cx| {
+            let what = match page {
+                Page::Older => "loading older rows",
+                Page::Newer => "loading newer rows",
+            };
+            log_failure(what, result);
+            list.update(cx, |list, cx| list.set_loading_page(page, false, cx));
+        });
+    }
+
     pub(crate) fn on_list_event(
         &mut self,
         which: Which,
@@ -186,17 +209,31 @@ impl ConversationPane {
                 self.seen_by_hovered(which, message_id, cx)
             }
             MessageListEvent::LoadOlder => {
-                if let Some(conversation) = paged {
-                    self.exec.fire(async move {
-                        log_failure("loading older rows", core.load_older(conversation).await);
-                    });
+                // At the conversation's start there is no page to wait for.
+                if let Some(conversation) = paged
+                    && !core.at_history_start(conversation.clone())
+                {
+                    let work = async move { core.load_older(conversation).await };
+                    self.load_page(which, Page::Older, work, window, cx);
                 }
             }
             MessageListEvent::LoadNewer => {
                 if let Some(conversation) = paged {
-                    self.exec.fire(async move {
-                        log_failure("loading newer rows", core.load_newer(conversation).await);
-                    });
+                    let work = async move { core.load_newer(conversation).await };
+                    self.load_page(which, Page::Newer, work, window, cx);
+                }
+            }
+            MessageListEvent::FocusComposer => {
+                let composer = match which {
+                    Which::Main => self.composer.clone(),
+                    Which::Thread => self.thread.as_ref().map(|thread| thread.composer.clone()),
+                };
+                match composer.filter(|composer| composer.read(cx).can_compose()) {
+                    Some(composer) => {
+                        composer.update(cx, |composer, cx| composer.focus(window, cx))
+                    }
+                    // No box to go to: Escape does what it does elsewhere in the pane.
+                    None => self.escape(window, cx),
                 }
             }
             // "Jump to latest" came, went or counts something else: it is drawn by the pane.
@@ -576,6 +613,21 @@ impl ConversationPane {
             } => {
                 if mode == ComposerMode::Send {
                     self.stop_typing_for(conversation.clone());
+                }
+                // The rows show these pictures while they upload.
+                for file in &attachments {
+                    if let (Some(ImageSource::Render(image)), Some(size_bytes)) =
+                        (&file.preview, file.size_bytes)
+                    {
+                        let dropped = self.media.upload_previews.borrow_mut().keep(
+                            file.name.to_string(),
+                            size_bytes,
+                            image.clone(),
+                        );
+                        if let Some(dropped) = dropped {
+                            cx.drop_image(dropped, Some(window));
+                        }
+                    }
                 }
                 let composer = composer.downgrade();
                 let handle = self.exec.handle().clone();

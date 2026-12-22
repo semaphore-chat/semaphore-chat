@@ -203,6 +203,13 @@ pub(crate) struct RowText {
 }
 
 pub(crate) fn row_text(row: &MessageRow, me_id: &str) -> RowText {
+    row_text_without(row, me_id, &[])
+}
+
+/// `row_text` with the emoji at the segment indices `gone` written as their `:name:`: a deleted
+/// or unavailable custom emoji, which has no picture. Their ids stay in `emoji_ids`, so the list
+/// keeps asking for them.
+pub(crate) fn row_text_without(row: &MessageRow, me_id: &str, gone: &[usize]) -> RowText {
     let display = row.display.as_str();
     let mut segments = Vec::new();
     let mut parts = Vec::new();
@@ -246,6 +253,9 @@ pub(crate) fn row_text(row: &MessageRow, me_id: &str) -> RowText {
                     }
                     None => mention.unavailable(),
                 })
+            }
+            SegKind::Emoji { name, .. } if gone.contains(&segments.len()) => {
+                MessageSegment::styled(format!(":{name}:"), style_of(span.style))
             }
             SegKind::Emoji { name, .. } => MessageSegment::emoji(name.clone(), None),
             SegKind::CodeBlock => MessageSegment::code_block(words.to_owned()),

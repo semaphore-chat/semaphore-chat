@@ -1269,6 +1269,7 @@ async fn a_custom_emoji_is_looked_up_by_id_and_community() {
         "id": "e1", "communityId": "comm", "name": "wave", "fileId": "f1",
         "createdBy": null, "createdAt": "2026-09-22T18:00:00.000Z",
     }));
+    assert!(!rig.core.custom_emojis_loaded("comm".into()));
     // Like `custom_emojis`, it asks for the community's list when it isn't loaded yet.
     assert!(
         rig.core
@@ -1276,6 +1277,7 @@ async fn a_custom_emoji_is_looked_up_by_id_and_community() {
             .is_none()
     );
     rig.settle().await;
+    assert!(rig.core.custom_emojis_loaded("comm".into()));
     let found = rig
         .core
         .custom_emoji_by_id("comm".into(), "e1".into())

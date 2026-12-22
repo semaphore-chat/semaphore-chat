@@ -313,6 +313,7 @@ mod tests {
             previews: Arc::new(PreviewFetcher::new(false)),
             arrived,
             community: RefCell::new(None),
+            upload_previews: Default::default(),
         });
         let events: Rc<RefCell<Vec<ViewerEvent>>> = Rc::default();
         let escapes: Rc<RefCell<u32>> = Rc::default();
