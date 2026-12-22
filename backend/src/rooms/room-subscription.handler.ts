@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
 import { ChannelType } from '@prisma/client';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -54,8 +54,21 @@ import {
 /** How often a channel room is re-synced while its access keeps changing. */
 const MAX_SYNC_ROUNDS = 5;
 
-/** Waits between retries of a failed role-change room sync. */
+/** Waits before the first retries of a failed room sync, then every minute. */
 const SYNC_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
+const SYNC_RETRY_INTERVAL_MS = 60_000;
+
+/**
+ * The latest sync of one channel room, or of one user's rooms for a role.
+ * Kept while it runs or waits to be retried; a newer sync replaces it, which
+ * is how an older one knows it is outdated.
+ */
+interface SyncState {
+  failing: boolean;
+  timer?: NodeJS.Timeout;
+  /** Channels a failed user sync took the sockets out of. */
+  closed?: string[];
+}
 
 /** How many users one room call or delete covers. */
 const ROOM_CHUNK = 500;
@@ -105,8 +118,9 @@ const friendshipRecipients = ({
  * the correct real-time events without any client-side subscription logic.
  */
 @Injectable()
-export class RoomSubscriptionHandler {
+export class RoomSubscriptionHandler implements OnModuleDestroy {
   private readonly logger = new Logger(RoomSubscriptionHandler.name);
+  private readonly syncs = new Map<string, SyncState>();
 
   constructor(
     private readonly websocketService: WebsocketService,
@@ -397,36 +411,47 @@ export class RoomSubscriptionHandler {
    * community room; otherwise join the viewers and remove everyone else, so
    * a user who lost access stops receiving the channel's messages. Never
    * throws. If access can't be read, the room is emptied, and it is tried
-   * again.
+   * again until it can.
    */
   private async syncChannelRoom(channelId: string): Promise<void> {
+    const key = `channel:${channelId}`;
+    const what = `the room of channel ${channelId}`;
+    const state = this.startSync(key);
+    const current = () => this.syncs.get(key) === state;
     const sync = async () => {
       try {
-        await this.applyChannelRoom(channelId);
+        await this.applyChannelRoom(channelId, current);
       } catch (error) {
-        // Nobody can be confirmed
-        const room = RoomName.channel(channelId);
-        this.websocketService.removeSocketsFromRoom(room, room);
+        // Nobody can be confirmed. An outdated sync leaves the room to the
+        // newer one: emptying it here would undo that one's joins.
+        if (current()) {
+          const room = RoomName.channel(channelId);
+          this.websocketService.removeSocketsFromRoom(room, room);
+        }
         throw error;
       }
     };
     try {
       await sync();
+      this.finishSync(key, state, what);
     } catch (error) {
-      this.logger.error(`Failed to sync the room of ${channelId}`, error);
-      this.retrySync(`the room of channel ${channelId}`, sync, 0);
+      this.logger.error(`Failed to sync ${what}`, error);
+      this.retrySync(key, state, what, sync);
     }
   }
 
-  private async applyChannelRoom(channelId: string): Promise<void> {
+  private async applyChannelRoom(
+    channelId: string,
+    current: () => boolean,
+  ): Promise<void> {
     let plan = await this.channelAccessService.roomPlan(channelId);
     for (let round = 1; plan; round++) {
-      await this.applyRoomPlan(channelId, plan);
+      await this.applyRoomPlan(channelId, plan, current);
       // Read the plan again: a change that committed after the first read
       // and ran its own resync before this one's joins would otherwise be
       // undone. A change that commits after this read does its own resync.
       const next = await this.channelAccessService.roomPlan(channelId);
-      if (!next || samePlan(plan, next)) return;
+      if (!current() || !next || samePlan(plan, next)) return;
       if (round >= MAX_SYNC_ROUNDS) {
         this.logger.error(
           `Room of channel ${channelId} did not settle after ${MAX_SYNC_ROUNDS} rounds`,
@@ -440,7 +465,10 @@ export class RoomSubscriptionHandler {
   private async applyRoomPlan(
     channelId: string,
     plan: RoomPlan,
+    current: () => boolean,
   ): Promise<void> {
+    // A newer sync has read the access since this plan was made
+    if (!current()) return;
     const room = RoomName.channel(channelId);
     if (plan.everyone) {
       this.websocketService.joinSocketsToRoom(
@@ -461,6 +489,7 @@ export class RoomSubscriptionHandler {
         where: { userId: { in: userIds }, parentMessage: { channelId } },
       });
     }
+    if (!current()) return;
     for (const userIds of chunks(plan.viewers)) {
       this.websocketService.joinSocketsToRoom(
         userIds.map((id) => RoomName.user(id)),
@@ -479,7 +508,8 @@ export class RoomSubscriptionHandler {
    * of) the channels where that role decides View, and tell their clients
    * about those whose visibility changed. Their calls are handled by
    * resyncVoiceGrants. Never throws. If access can't be read, their sockets
-   * leave every channel that may be hidden from them, and it is tried again.
+   * leave every channel that may be hidden from them, and it is tried again
+   * until it can.
    */
   private async syncUserChannelRooms(
     communityId: string,
@@ -487,10 +517,24 @@ export class RoomSubscriptionHandler {
     roleId: string,
     held: boolean,
   ): Promise<void> {
-    const sync = (affected?: string[]) =>
-      this.applyUserChannelRooms(communityId, userId, roleId, held, affected);
+    // Per role too: a sync for another role covers other channels and sends
+    // other events, so it doesn't replace this one
+    const key = `user:${userId}:${communityId}:${roleId}`;
+    const what = `the channel rooms of ${userId}`;
+    const state = this.startSync(key);
+    const current = () => this.syncs.get(key) === state;
+    const sync = () =>
+      this.applyUserChannelRooms(
+        communityId,
+        userId,
+        roleId,
+        held,
+        current,
+        state.closed,
+      );
     try {
       await sync();
+      this.finishSync(key, state, what);
       return;
     } catch (error) {
       this.logger.error(
@@ -498,10 +542,15 @@ export class RoomSubscriptionHandler {
         error,
       );
     }
-    const closed = await this.closeChannelRooms(communityId, userId);
-    if (closed) {
-      this.retrySync(`the channel rooms of ${userId}`, () => sync(closed), 0);
+    if (!current()) return;
+    const closed = await this.closeChannelRooms(communityId, userId, current);
+    if (!current()) return;
+    if (!closed) {
+      this.syncs.delete(key);
+      return;
     }
+    state.closed = [...new Set([...(state.closed ?? []), ...closed])];
+    this.retrySync(key, state, what, sync);
   }
 
   private async applyUserChannelRooms(
@@ -509,14 +558,18 @@ export class RoomSubscriptionHandler {
     userId: string,
     roleId: string,
     held: boolean,
-    channelIds?: string[],
+    current: () => boolean,
+    closed: string[] = [],
   ): Promise<void> {
-    const affected =
-      channelIds ??
-      (await this.channelAccessService.channelsAffectedByRole(
-        communityId,
-        roleId,
-      ));
+    const affected = [
+      ...new Set([
+        ...(await this.channelAccessService.channelsAffectedByRole(
+          communityId,
+          roleId,
+        )),
+        ...closed,
+      ]),
+    ];
     if (affected.length === 0) return;
     const visibleNow = async () => {
       const { channelIds } = await this.channelAccessService.currentAccess(
@@ -528,6 +581,8 @@ export class RoomSubscriptionHandler {
 
     let visible = await visibleNow();
     for (let round = 1; ; round++) {
+      // A newer sync has read the access since
+      if (!current()) return;
       const lost = affected.filter((id) => !visible.includes(id));
       if (lost.length > 0) {
         this.websocketService.removeSocketsFromRoom(
@@ -585,11 +640,13 @@ export class RoomSubscriptionHandler {
    * Takes the user's sockets out of every channel of the community that not
    * everyone sees, or out of all of them if that can't be told. Returns those
    * ids, or null if not even they can be read: then the sockets are
-   * disconnected, and join afresh when they reconnect.
+   * disconnected, and join afresh when they reconnect. Does neither once
+   * `current` says a newer sync has started.
    */
   private async closeChannelRooms(
     communityId: string,
     userId: string,
+    current: () => boolean,
   ): Promise<string[] | null> {
     let ids: string[];
     try {
@@ -603,7 +660,9 @@ export class RoomSubscriptionHandler {
         `Failed to read the channels of ${communityId}, disconnecting ${userId}`,
         error,
       );
-      this.websocketService.disconnectSockets(RoomName.user(userId));
+      if (current()) {
+        this.websocketService.disconnectSockets(RoomName.user(userId));
+      }
       return null;
     }
     try {
@@ -616,7 +675,7 @@ export class RoomSubscriptionHandler {
         error,
       );
     }
-    if (ids.length > 0) {
+    if (ids.length > 0 && current()) {
       this.websocketService.removeSocketsFromRoom(
         RoomName.user(userId),
         ids.map((id) => RoomName.channel(id)),
@@ -625,24 +684,43 @@ export class RoomSubscriptionHandler {
     return ids;
   }
 
-  /** Gives access back once it can be read again. */
+  /** A new sync for `key`: the pending retry of an older one is dropped. */
+  private startSync(key: string): SyncState {
+    const old = this.syncs.get(key);
+    clearTimeout(old?.timer);
+    const state = { failing: old?.failing ?? false, closed: old?.closed };
+    this.syncs.set(key, state);
+    return state;
+  }
+
+  private finishSync(key: string, state: SyncState, what: string): void {
+    if (this.syncs.get(key) !== state) return;
+    if (state.failing) this.logger.log(`Synced ${what} again`);
+    this.syncs.delete(key);
+  }
+
+  /** Gives access back once it can be read again, however long that takes. */
   private retrySync(
+    key: string,
+    state: SyncState,
     what: string,
     sync: () => Promise<void>,
-    attempt: number,
+    attempt = 0,
   ): void {
-    if (attempt >= SYNC_RETRY_DELAYS_MS.length) {
-      this.logger.error(
-        `Gave up syncing ${what}; reconnecting restores access`,
+    if (this.syncs.get(key) !== state) return;
+    state.failing = true;
+    state.timer = setTimeout(() => {
+      sync().then(
+        () => this.finishSync(key, state, what),
+        () => this.retrySync(key, state, what, sync, attempt + 1),
       );
-      return;
-    }
-    setTimeout(() => {
-      sync().catch((error) => {
-        this.logger.error(`Retry of syncing ${what} failed`, error);
-        this.retrySync(what, sync, attempt + 1);
-      });
-    }, SYNC_RETRY_DELAYS_MS[attempt]).unref();
+    }, SYNC_RETRY_DELAYS_MS[attempt] ?? SYNC_RETRY_INTERVAL_MS);
+    state.timer.unref();
+  }
+
+  onModuleDestroy(): void {
+    for (const { timer } of this.syncs.values()) clearTimeout(timer);
+    this.syncs.clear();
   }
 
   /**

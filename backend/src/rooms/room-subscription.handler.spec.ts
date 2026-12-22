@@ -2243,14 +2243,51 @@ describe('RoomSubscriptionHandler', () => {
         );
       });
 
-      it('stops retrying after a bounded number of attempts', async () => {
+      it('goes on once a minute until access can be read, then gives it back', async () => {
         channelAccessService.currentAccess.mockRejectedValue(new Error('db'));
 
         await handler.onRoleUnassigned(event);
         await jest.advanceTimersByTimeAsync(10 * 60_000);
-
-        expect(channelAccessService.currentAccess).toHaveBeenCalledTimes(4);
         expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+        channelAccessService.currentAccess.mockResolvedValue({
+          communityIds: new Set(['community-456']),
+          channelIds: new Set(['ch-1']),
+        });
+        await jest.advanceTimersByTimeAsync(60_000);
+
+        expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          ['ch-1'],
+        );
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('a newer sync takes over the channels the failed one closed', async () => {
+        channelAccessService.channelsAffectedByRole
+          .mockResolvedValueOnce(['ch-1'])
+          .mockResolvedValue(['ch-2']);
+        channelAccessService.currentAccess.mockResolvedValue({
+          communityIds: new Set(['community-456']),
+          channelIds: new Set(['ch-1', 'ch-2']),
+        });
+
+        await handler.onRoleUnassigned(event);
+        await handler.onRoleUnassigned(event);
+
+        expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          ['ch-2', 'ch-1'],
+        );
+        expect(jest.getTimerCount()).toBe(0);
+      });
+
+      it('leaves no timer behind on shutdown', async () => {
+        channelAccessService.currentAccess.mockRejectedValue(new Error('db'));
+
+        await handler.onRoleUnassigned(event);
+        handler.onModuleDestroy();
+
+        expect(jest.getTimerCount()).toBe(0);
       });
     });
   });
@@ -2295,14 +2332,69 @@ describe('RoomSubscriptionHandler', () => {
       );
     });
 
-    it('stops retrying after a bounded number of attempts', async () => {
+    it('refills the room after a long outage, logging only the failure and the recovery', async () => {
+      const logger = (handler as any).logger;
+      const error = jest.spyOn(logger, 'error');
+      const log = jest.spyOn(logger, 'log');
       channelAccessService.roomPlan.mockRejectedValue(new Error('db'));
 
-      await handler.onChannelVisibilityChanged(event).catch(() => undefined);
+      await handler.onChannelVisibilityChanged(event);
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+      expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(1);
+
+      channelAccessService.roomPlan.mockResolvedValue(plan);
+      await jest.advanceTimersByTimeAsync(60_000);
+
+      expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
+        ['user:user-1'],
+        room,
+      );
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith(expect.stringContaining(room));
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it("an older sync's retry does nothing after a newer one succeeded", async () => {
+      channelAccessService.roomPlan.mockResolvedValue(plan);
+      channelAccessService.roomPlan.mockRejectedValueOnce(new Error('db'));
+      await handler.onChannelVisibilityChanged(event);
+      await handler.onChannelVisibilityChanged(event);
+      websocketService.removeSocketsFromRoom.mockClear();
+      channelAccessService.roomPlan.mockClear();
+      channelAccessService.roomPlan.mockRejectedValue(new Error('db'));
+
       await jest.advanceTimersByTimeAsync(10 * 60_000);
 
-      expect(channelAccessService.roomPlan).toHaveBeenCalledTimes(4);
-      expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+      expect(channelAccessService.roomPlan).not.toHaveBeenCalled();
+      expect(websocketService.removeSocketsFromRoom).not.toHaveBeenCalled();
+    });
+
+    it('a retry under way when a newer sync succeeds does not empty the room', async () => {
+      let fail!: (error: Error) => void;
+      channelAccessService.roomPlan
+        .mockRejectedValueOnce(new Error('db'))
+        .mockReturnValueOnce(new Promise((_, reject) => (fail = reject)))
+        .mockResolvedValue(plan);
+      await handler.onChannelVisibilityChanged(event);
+      await jest.advanceTimersByTimeAsync(1000);
+      await handler.onChannelVisibilityChanged(event);
+      websocketService.removeSocketsFromRoom.mockClear();
+
+      fail(new Error('db'));
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+      expect(websocketService.removeSocketsFromRoom).not.toHaveBeenCalled();
+      expect(jest.getTimerCount()).toBe(0);
+    });
+
+    it('leaves no timer behind on shutdown', async () => {
+      channelAccessService.roomPlan.mockRejectedValue(new Error('db'));
+
+      await handler.onChannelVisibilityChanged(event);
+      handler.onModuleDestroy();
+
+      expect(jest.getTimerCount()).toBe(0);
     });
   });
 
