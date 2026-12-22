@@ -2,6 +2,7 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -122,6 +123,38 @@ describe('ChannelPermissionsService', () => {
         where: { id: CHANNEL },
         data: { preset: ChannelPreset.ANNOUNCEMENT },
       });
+    });
+
+    const concurrentDeny = {
+      targetType: OverwriteTarget.ROLE,
+      roleId: MOD_ROLE,
+      allow: [],
+      deny: [A.ATTACH_FILES],
+    };
+
+    it('starts over when the channel changes between the check and the write', async () => {
+      db.channelPermissionOverwrite.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([concurrentDeny]);
+
+      await service.replaceOverwrites(CHANNEL, announcement(), admin);
+
+      // First try abandoned before writing, second one written
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
+      expect(db.channelPermissionOverwrite.deleteMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('409s without writing when the channel keeps changing', async () => {
+      let reads = 0;
+      db.channelPermissionOverwrite.findMany.mockImplementation(() =>
+        Promise.resolve(reads++ % 2 ? [concurrentDeny] : []),
+      );
+
+      await expect(
+        service.replaceOverwrites(CHANNEL, announcement(), admin),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.$transaction).toHaveBeenCalledTimes(4);
+      expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
     });
 
     it("resyncs the socket room, then tells the channel's audience", async () => {

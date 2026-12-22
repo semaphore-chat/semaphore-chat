@@ -11,6 +11,8 @@ import {
   loginUser,
   E2eApp,
 } from './helpers/e2e-app';
+import { holdAfter } from './helpers/hold';
+import { ChannelPermissionsService } from '@/channel-permissions/channel-permissions.service';
 
 /**
  * Channel permissions phase 1 against real Postgres + Redis through the real
@@ -1069,6 +1071,58 @@ describe('Channel permissions (e2e)', () => {
       await post('manager', generalId, 'admin still posts').expect(201);
       await post('mod', generalId, 'mod still posts').expect(201);
       await post('member', generalId, 'member cannot').expect(403);
+    });
+  });
+
+  describe('two admins editing at the same time', () => {
+    const deny = (roleId: string | null, ...actions: RbacActions[]) => ({
+      targetType: roleId ? 'ROLE' : 'EVERYONE',
+      roleId,
+      allow: [],
+      deny: actions,
+    });
+    const stored = (channelId: string) =>
+      db.channelPermissionOverwrite.findMany({ where: { channelId } });
+
+    it('checks a save against what was stored while it was in flight', async () => {
+      const channelId = await createChannel('cp-overlap', false);
+      const adminRoleId = (
+        await db.role.findFirstOrThrow({
+          where: { communityId, name: 'Community Admin' },
+        })
+      ).id;
+      const hold = holdAfter(
+        app.get(ChannelPermissionsService),
+        'validate',
+        id.manager,
+      );
+      try {
+        const first = as('manager')
+          .put(`/api/channels/${channelId}/overwrites`, {
+            preset: 'NORMAL',
+            overwrites: [deny(null, RbacActions.CREATE_MESSAGE)],
+          })
+          .then((res) => res);
+        await hold.reached;
+        // A deny on the manager's own rank, which they may not remove
+        await as('owner')
+          .put(`/api/channels/${channelId}/overwrites`, {
+            preset: 'NORMAL',
+            overwrites: [deny(adminRoleId, RbacActions.ATTACH_FILES)],
+          })
+          .expect(200);
+        hold.release();
+        expect((await first).status).toBe(403);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect(await stored(channelId)).toEqual([
+        expect.objectContaining({
+          roleId: adminRoleId,
+          deny: [RbacActions.ATTACH_FILES],
+        }),
+      ]);
     });
   });
 });

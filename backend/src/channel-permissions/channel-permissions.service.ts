@@ -1,11 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { InstanceRole, OverwriteTarget, RbacActions } from '@prisma/client';
+import {
+  InstanceRole,
+  OverwriteTarget,
+  Prisma,
+  RbacActions,
+} from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -26,6 +32,7 @@ import {
   ChannelCapabilitiesDto,
   CommunityChannelCapabilitiesDto,
 } from './dto/channel-capabilities.dto';
+import { overwritesRevision } from './overwrites-revision.util';
 
 const OVERWRITE_SELECT = {
   targetType: true,
@@ -36,6 +43,13 @@ const OVERWRITE_SELECT = {
 
 /** Targets the API manages; MEMBER rows (data model only) are left alone. */
 const API_TARGETS = [OverwriteTarget.EVERYONE, OverwriteTarget.ROLE];
+
+/** How often a save starts over because the channel changed under it. */
+const MAX_RETRIES = 3;
+
+type OverwriteRow = Prisma.ChannelPermissionOverwriteGetPayload<{
+  select: typeof OVERWRITE_SELECT;
+}>;
 
 @Injectable()
 export class ChannelPermissionsService {
@@ -125,22 +139,39 @@ export class ChannelPermissionsService {
       // An overwrite that changes nothing is not stored.
       .filter((o) => o.allow.length > 0 || o.deny.length > 0);
 
-    await this.validate(channelId, channel.communityId, rows, actor);
+    // Validation compares against what is stored, so the write only happens
+    // if that is still stored: otherwise start over against the new state.
+    let written = false;
+    for (let attempt = 0; !written && attempt <= MAX_RETRIES; attempt++) {
+      const stored = await this.readStored(this.databaseService, channelId);
+      await this.validate(channel.communityId, rows, actor, stored.overwrites);
 
-    await this.databaseService.$transaction(async (tx) => {
-      await tx.channelPermissionOverwrite.deleteMany({
-        where: { channelId, targetType: { in: API_TARGETS } },
-      });
-      if (rows.length > 0) {
-        await tx.channelPermissionOverwrite.createMany({
-          data: rows.map((r) => ({ ...r, channelId })),
+      written = await this.databaseService.$transaction(async (tx) => {
+        // Serializes saves of this channel until commit
+        await tx.$queryRaw`SELECT "id" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`;
+        const now = await this.readStored(tx, channelId);
+        if (now.revision !== stored.revision) return false;
+
+        await tx.channelPermissionOverwrite.deleteMany({
+          where: { channelId, targetType: { in: API_TARGETS } },
         });
-      }
-      await tx.channel.update({
-        where: { id: channelId },
-        data: { preset: dto.preset },
+        if (rows.length > 0) {
+          await tx.channelPermissionOverwrite.createMany({
+            data: rows.map((r) => ({ ...r, channelId })),
+          });
+        }
+        await tx.channel.update({
+          where: { id: channelId },
+          data: { preset: dto.preset },
+        });
+        return true;
       });
-    });
+    }
+    if (!written) {
+      throw new ConflictException(
+        "The channel's permissions changed, reload and try again",
+      );
+    }
 
     // Visibility may have changed (phase 3, when READ_CHANNEL is accepted):
     // resync the channel's socket room before telling clients.
@@ -184,8 +215,27 @@ export class ChannelPermissionsService {
     return caps;
   }
 
-  private async validate(
+  /** The preset and overwrites a save replaces, with their content hash. */
+  private async readStored(
+    database: Prisma.TransactionClient,
     channelId: string,
+  ): Promise<{ overwrites: OverwriteRow[]; revision: string }> {
+    const channel = await database.channel.findUnique({
+      where: { id: channelId },
+      select: { preset: true },
+    });
+    if (!channel) throw new NotFoundException('Channel not found');
+    const overwrites = await database.channelPermissionOverwrite.findMany({
+      where: { channelId, targetType: { in: API_TARGETS } },
+      select: OVERWRITE_SELECT,
+    });
+    return {
+      overwrites,
+      revision: overwritesRevision(channel.preset, overwrites),
+    };
+  }
+
+  private async validate(
     communityId: string,
     rows: {
       targetType: OverwriteTarget;
@@ -194,6 +244,7 @@ export class ChannelPermissionsService {
       deny: RbacActions[];
     }[],
     actor: UserEntity,
+    existing: OverwriteRow[],
   ): Promise<void> {
     let everyoneCount = 0;
     const roleIds = new Set<string>();
@@ -254,11 +305,6 @@ export class ChannelPermissionsService {
     // Anti-escalation, on the DIFF against what is stored: any entry the
     // actor adds, changes or removes counts, so removing someone else's
     // overwrite needs the same standing as writing it.
-    const existing =
-      await this.databaseService.channelPermissionOverwrite.findMany({
-        where: { channelId, targetType: { in: API_TARGETS } },
-        select: OVERWRITE_SELECT,
-      });
     const key = (o: { targetType: OverwriteTarget; roleId: string | null }) =>
       o.targetType === OverwriteTarget.EVERYONE
         ? 'EVERYONE'

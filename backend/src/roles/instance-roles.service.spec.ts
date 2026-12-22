@@ -9,7 +9,7 @@ import {
   PermissionsCacheService,
   type EpochBump,
 } from './permissions-cache.service';
-import { RbacActions, InstanceRole } from '@prisma/client';
+import { Prisma, RbacActions, InstanceRole } from '@prisma/client';
 import { createMockDatabase, UserFactory, RoleFactory } from '@/test-utils';
 import {
   BadRequestException,
@@ -386,6 +386,42 @@ describe('InstanceRolesService', () => {
         });
 
         expect(result.actions).toContain(RbacActions.READ_USER);
+      });
+
+      it('writes actions only if they are still the ones that were read', async () => {
+        const role = RoleFactory.build({ communityId: null, isDefault: false });
+        mockDatabase.role.findUnique.mockResolvedValue(role);
+        mockDatabase.role.update.mockRejectedValue(
+          new Prisma.PrismaClientKnownRequestError('not found', {
+            code: 'P2025',
+            clientVersion: 'test',
+          }),
+        );
+
+        await expect(
+          service.updateInstanceRole(role.id, {
+            actions: [RbacActions.READ_USER],
+          }),
+        ).rejects.toThrow(ConflictException);
+        expect(mockDatabase.role.update).toHaveBeenCalledWith({
+          where: { id: role.id, actions: { equals: role.actions } },
+          data: { name: undefined, actions: [RbacActions.READ_USER] },
+        });
+      });
+
+      it('leaves actions alone on a name-only edit', async () => {
+        const role = RoleFactory.build({ communityId: null, isDefault: false });
+        mockDatabase.role.findUnique.mockResolvedValue(role);
+        mockDatabase.role.findFirst.mockResolvedValue(null);
+        mockDatabase.role.update.mockResolvedValue(role);
+        mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
+        await service.updateInstanceRole(role.id, { name: 'Renamed' });
+
+        expect(mockDatabase.role.update).toHaveBeenCalledWith({
+          where: { id: role.id },
+          data: { name: 'Renamed', actions: undefined },
+        });
       });
 
       it('should throw NotFoundException when role not found', async () => {

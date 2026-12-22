@@ -1,6 +1,8 @@
 import { RbacActions } from '@prisma/client';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
+import { holdAfter } from './helpers/hold';
+import { InstanceRolesService } from '@/roles/instance-roles.service';
 
 /**
  * Who may assign, remove, edit, reorder and delete roles, community and
@@ -557,6 +559,43 @@ describe('Role hierarchy (e2e)', () => {
         .set('Authorization', f.bearer('helper'))
         .send({ name: unique('new'), actions: [RbacActions.DELETE_USER] })
         .expect(403);
+    });
+
+    it('a rename in flight does not bring back an action removed meanwhile', async () => {
+      const role = await f.db.role.create({
+        data: {
+          name: unique('renamed'),
+          communityId: null,
+          actions: [RbacActions.READ_USER, RbacActions.BAN_USER],
+        },
+      });
+      await f.giveInstance('admin', await f.instanceRole('Instance Admin'));
+      const hold = holdAfter(
+        f.app.get(InstanceRolesService),
+        'assertMayHandle',
+        f.id.admin,
+      );
+      try {
+        const rename = f
+          .http()
+          .put(`/api/roles/instance/${role.id}`)
+          .set('Authorization', f.bearer('admin'))
+          .send({ name: unique('new-name') })
+          .then((res) => res);
+        await hold.reached;
+        await f
+          .http()
+          .put(`/api/roles/instance/${role.id}`)
+          .set('Authorization', f.bearer('owner'))
+          .send({ actions: [RbacActions.READ_USER] })
+          .expect(200);
+        hold.release();
+        expect((await rename).status).toBe(200);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect((await roleRow(role.id)).actions).toEqual([RbacActions.READ_USER]);
     });
 
     it('still allows the legitimate flows', async () => {

@@ -381,13 +381,27 @@ export class InstanceRolesService implements OnModuleInit {
       }
     }
 
-    const updated = await this.databaseService.role.update({
-      where: { id: roleId },
-      data: {
-        name: dto.name || role.name,
-        actions: dto.actions || role.actions,
-      },
-    });
+    // Only write what was sent. The checks above compared against the role as
+    // read; when the edit sets actions, only write if they are still what was
+    // read, or two admins editing at once lose one change.
+    let updated: Awaited<ReturnType<typeof this.databaseService.role.update>>;
+    try {
+      updated = await this.databaseService.role.update({
+        where: {
+          id: roleId,
+          ...(dto.actions && { actions: { equals: role.actions } }),
+        },
+        data: {
+          name: dto.name || undefined,
+          actions: dto.actions || undefined,
+        },
+      });
+    } catch (error) {
+      if (isPrismaError(error, 'P2025')) {
+        throw new ConflictException('The role changed, reload and try again');
+      }
+      throw error;
+    }
 
     await this.permissionsCacheService.bumpInstanceEpoch();
 
