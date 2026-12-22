@@ -388,7 +388,7 @@ describe('ChannelPermissionsService', () => {
       );
     });
 
-    it('anti-escalation: an action the actor doesn\'t hold, added as an allow', async () => {
+    it("anti-escalation: an action the actor doesn't hold, added as an allow", async () => {
       permissions.getCommunityActions.mockResolvedValue([
         A.MANAGE_CHANNEL_PERMISSIONS,
       ]);
