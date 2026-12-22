@@ -75,7 +75,7 @@ describe('SoundboardController', () => {
     const req = { user: { id: 'user-1' } } as AuthenticatedRequest;
 
     await unit.playSound('ch1', { soundId: 's1' }, req);
-    unit.stopSound('ch1', { playId: 'p1' }, req);
+    await unit.stopSound('ch1', { playId: 'p1' }, req);
 
     expect(play.play).toHaveBeenCalledWith('user-1', 'ch1', { soundId: 's1' });
     expect(play.stop).toHaveBeenCalledWith('user-1', 'ch1', 'p1');

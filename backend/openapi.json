@@ -10874,7 +10874,7 @@
             }
           }
         },
-        "summary": "Stop a sound the caller played, for everyone.",
+        "summary": "Stop a sound the caller played, for everyone. Does nothing when the caller\nisn't in the call.",
         "tags": [
           "Soundboard"
         ]

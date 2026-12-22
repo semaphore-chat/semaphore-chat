@@ -60,7 +60,8 @@ export class SoundboardController {
   }
 
   /**
-   * Stop a sound the caller played, for everyone.
+   * Stop a sound the caller played, for everyone. Does nothing when the caller
+   * isn't in the call.
    */
   @Post('channel/:channelId/stop')
   @HttpCode(204)
@@ -70,12 +71,12 @@ export class SoundboardController {
     idKey: 'channelId',
     source: ResourceIdSource.PARAM,
   })
-  stopSound(
+  async stopSound(
     @Param('channelId', ParseUUIDPipe) channelId: string,
     @Body() dto: StopSoundboardSoundDto,
     @Req() req: AuthenticatedRequest,
-  ): void {
-    this.soundboardPlayService.stop(req.user.id, channelId, dto.playId);
+  ): Promise<void> {
+    await this.soundboardPlayService.stop(req.user.id, channelId, dto.playId);
   }
 
   /**

@@ -151,7 +151,10 @@ export class VoicePresenceService {
     }
   }
 
-  /** One user's presence in a voice channel; null when they aren't in it. */
+  /**
+   * One user's presence in a voice channel; null when they aren't in it.
+   * Throws when Redis does.
+   */
   async getUserPresence(
     channelId: string,
     userId: string,

@@ -287,7 +287,7 @@ export const ACTION_LABELS: Record<RbacAction, string> = {
   [RBAC_ACTIONS.CAPTURE_REPLAY]: 'Capture voice replays',
 
   // Soundboard
-  [RBAC_ACTIONS.READ_SOUNDBOARD_SOUND]: 'View soundboard sounds',
+  [RBAC_ACTIONS.READ_SOUNDBOARD_SOUND]: 'Use soundboard',
   [RBAC_ACTIONS.CREATE_SOUNDBOARD_SOUND]: 'Add soundboard sounds',
   [RBAC_ACTIONS.DELETE_SOUNDBOARD_SOUND]: 'Delete soundboard sounds',
 
@@ -382,7 +382,7 @@ export const ACTION_DESCRIPTIONS: Record<RbacAction, string> = {
   [RBAC_ACTIONS.MUTE_PARTICIPANT]: 'Mute people in a voice call.',
 
   // Soundboard
-  [RBAC_ACTIONS.READ_SOUNDBOARD_SOUND]: 'See the soundboard.',
+  [RBAC_ACTIONS.READ_SOUNDBOARD_SOUND]: 'Play soundboard sounds in voice calls.',
   [RBAC_ACTIONS.CREATE_SOUNDBOARD_SOUND]: 'Add sounds to the soundboard.',
   [RBAC_ACTIONS.DELETE_SOUNDBOARD_SOUND]: 'Remove soundboard sounds.',
 
