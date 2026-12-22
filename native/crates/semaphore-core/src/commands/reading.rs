@@ -48,6 +48,8 @@ pub(crate) struct ReadingState {
     pub server_url: Option<String>,
     /// Searches whose next page is on its way, by key.
     pub search_loading: HashSet<QueryKey>,
+    /// Communities being marked read.
+    pub marking_communities: HashSet<String>,
 }
 
 #[derive(Debug, Clone)]

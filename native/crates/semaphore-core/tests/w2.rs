@@ -2239,3 +2239,61 @@ async fn a_block_on_another_device_reads_the_block_list_again() {
     rig.core.run_until_idle().await;
     assert_eq!(rig.core.dm_blocked_partner(DM_ALICE.into()), None);
 }
+
+/// A rig whose community `id` lists these text channels, read into core.
+async fn with_channels(communities: &[(&str, &[&str])]) -> Rig {
+    let rig = w2_rig().await;
+    rig.backend.w2.answer("channel_level", Value::Null);
+    for (community, channels) in communities {
+        *rig.backend.channels.lock().unwrap() = channels
+            .iter()
+            .map(|id| {
+                json!({
+                    "id": id, "name": id, "communityId": community, "type": "TEXT",
+                    "position": 1, "slowmodeSeconds": 0, "preset": "NORMAL",
+                    "isPrivate": false, "createdAt": "2026-09-22T18:00:00.000Z",
+                })
+            })
+            .collect();
+        rig.core.channels((*community).into());
+        rig.core.run_until_idle().await;
+    }
+    rig
+}
+
+async fn after(rig: &Rig, ms: u64) -> usize {
+    tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+    rig.core.run_until_idle().await;
+    rig.backend.w2.count("channel_level")
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_levels_load_one_at_a_time_and_once() {
+    let rig = with_channels(&[("one", &["a", "b", "c"])]).await;
+    assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
+    assert_eq!(after(&rig, 0).await, 0, "looking asks for nothing");
+
+    let core = rig.core.clone();
+    let task = tokio::spawn(async move { core.load_channel_levels("one".into()).await });
+    assert_eq!(after(&rig, 10).await, 1);
+    assert_eq!(after(&rig, 250).await, 2);
+    task.await.unwrap();
+    assert_eq!(after(&rig, 0).await, 3);
+    let known = rig.core.channel_notify_level_known("a".into()).unwrap();
+    assert_eq!(known.effective, NotifyLevel::Mentions);
+
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(after(&rig, 0).await, 3, "once a session");
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_community_stops_the_channel_levels_loading() {
+    let rig = with_channels(&[("one", &["a", "b", "c"]), ("two", &["d"])]).await;
+    let core = rig.core.clone();
+    let first = tokio::spawn(async move { core.load_channel_levels("one".into()).await });
+    assert_eq!(after(&rig, 10).await, 1);
+    rig.core.load_channel_levels("two".into()).await;
+    first.await.unwrap();
+    assert_eq!(after(&rig, 1000).await, 2, "a, then d");
+    assert_eq!(rig.core.channel_notify_level_known("b".into()), None);
+}

@@ -1570,3 +1570,65 @@ async fn mark_community_read_marks_each_unread_channel_and_no_other() {
         vec![(CHANNEL.to_owned(), "m-4".to_owned())]
     );
 }
+
+/// Two communities' worth of channels in `comm`, `CHANNEL` and `other` unread.
+async fn two_unread() -> Rig {
+    let rig = Rig::new();
+    let channel_in = |id: &str, position: i64| {
+        json!({
+            "id": id, "name": id, "communityId": "comm", "type": "TEXT", "position": position,
+            "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        })
+    };
+    *rig.backend.channels.lock().unwrap() = vec![
+        channel_in(CHANNEL, 1),
+        channel_in("quiet", 2),
+        channel_in("other", 3),
+    ];
+    let mut unread = counts("m-3", 2, 0);
+    let mut second = unread[0].clone();
+    second["channelId"] = json!("other");
+    unread.push(second);
+    *rig.backend.unread.lock().unwrap() = unread;
+    rig.backend
+        .messages
+        .lock()
+        .unwrap()
+        .insert("other".into(), history("o", 2));
+    let rig = rig.signed_in().await.open_channel(history("m", 5)).await;
+    rig.core.channels("comm".into());
+    rig.core.run_until_idle().await;
+    rig
+}
+
+#[tokio::test(start_paused = true)]
+async fn mark_community_read_paces_the_channels_and_runs_once_at_a_time() {
+    let rig = two_unread().await;
+    let core = rig.core.clone();
+    let started = tokio::time::Instant::now();
+    let first = tokio::spawn(async move { core.mark_community_read("comm".into()).await });
+    tokio::task::yield_now().await;
+    // Pressed again while it runs.
+    rig.core.mark_community_read("comm".into()).await.unwrap();
+    assert_eq!(
+        started.elapsed().as_millis(),
+        0,
+        "not started a second time"
+    );
+    first.await.unwrap().unwrap();
+    assert!(started.elapsed().as_millis() >= 500, "a gap after each");
+    let marked: Vec<String> = read_marks(&rig).into_iter().map(|mark| mark.0).collect();
+    assert_eq!(marked, [CHANNEL, "other"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn mark_community_read_stops_when_the_session_ends() {
+    let rig = two_unread().await;
+    let core = rig.core.clone();
+    let task = tokio::spawn(async move { core.mark_community_read("comm".into()).await });
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    rig.core.sign_out().await.unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(read_marks(&rig).len(), 1);
+}

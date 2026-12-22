@@ -88,6 +88,27 @@ impl Drop for FirstLoad {
     }
 }
 
+/// At most four channels a second: the server allows 100 requests in 10 s, and 50 socket events
+/// in 10 s, which sending messages shares.
+const MARK_PACE: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Ends a community's "mark all as read", also when the command is dropped.
+struct MarkingCommunity {
+    core: Core,
+    community_id: String,
+    epoch: u64,
+}
+
+impl Drop for MarkingCommunity {
+    fn drop(&mut self) {
+        self.core.write(|state, _| {
+            if state.session_epoch == self.epoch {
+                state.reading.marking_communities.remove(&self.community_id);
+            }
+        });
+    }
+}
+
 impl Core {
     /// Makes this the conversation on screen, and sends its rows as `ListOp::Reset`. A thread opens
     /// beside the channel it's in. Returns once a first page has loaded, or failed to.
@@ -548,24 +569,54 @@ impl Core {
     }
 
     /// "Mark all as read" for a community: every channel of the cached list with unread messages,
-    /// each as [`Core::mark_conversation_read`]. One that fails doesn't stop the rest; the first
-    /// error is returned.
+    /// each as [`Core::mark_conversation_read`], `MARK_PACE` apart to stay under the server's rate
+    /// limits. One that fails doesn't stop the rest; the first error is returned. Stops when the
+    /// session ends. Does nothing while the community is already being marked.
     pub async fn mark_community_read(&self, community_id: String) -> Result<(), CoreError> {
-        let channels: Vec<String> = self.read(|state| {
-            state
+        let begun = self.write(|state, _| {
+            if !state
+                .reading
+                .marking_communities
+                .insert(community_id.clone())
+            {
+                return None;
+            }
+            let channels: Vec<String> = state
                 .cache
                 .channels(&keys::scoped(keys::CHANNELS, &community_id))
                 .into_iter()
                 .flatten()
                 .map(|channel| channel.id.clone())
-                .collect()
+                .filter(|id| state.unread_for(id).0 > 0)
+                .collect();
+            Some((state.session_epoch, channels))
         });
+        let Some((epoch, channels)) = begun else {
+            return Ok(());
+        };
+        let _marking = MarkingCommunity {
+            core: self.clone(),
+            community_id,
+            epoch,
+        };
+        let _turn = self.mark_turn().lock().await;
         let mut failed = None;
         for id in channels {
-            let conversation = Conversation::Channel { id };
-            if let Err(error) = self.mark_conversation_read(conversation).await {
-                failed.get_or_insert(error);
+            if self.read(|state| state.session_epoch) != epoch {
+                return Ok(());
             }
+            match self
+                .mark_conversation_read(Conversation::Channel { id })
+                .await
+            {
+                // Read meanwhile: nothing was asked of the server.
+                Ok(false) => continue,
+                Ok(true) => {}
+                Err(error) => {
+                    failed.get_or_insert(error);
+                }
+            }
+            tokio::time::sleep(MARK_PACE).await;
         }
         failed.map_or(Ok(()), Err)
     }
