@@ -316,7 +316,7 @@ impl State {
         self.view_changed(ViewKey::Badge);
         // After the queue was cleared above: a call mustn't outlive the session.
         if call_live {
-            self.push_effect(Effect::EndCall);
+            self.push_effect(Effect::EndCall(self.call));
         }
     }
 

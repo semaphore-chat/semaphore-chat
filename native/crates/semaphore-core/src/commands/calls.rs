@@ -746,7 +746,7 @@ impl State {
         {
             // The caller waited in this room for an answer that won't come.
             self.voice_lost_because(Some(VoiceEndReason::CallDeclined), None);
-            self.push_effect(Effect::EndCall);
+            self.push_effect(Effect::EndCall(self.call));
         }
     }
 

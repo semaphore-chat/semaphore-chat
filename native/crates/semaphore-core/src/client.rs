@@ -62,7 +62,8 @@ pub(crate) enum Effect {
     LeavePresence(String),
     /// The session ended under a live call: the engine leaves the room. No presence call, because
     /// the session that would make it is gone.
-    EndCall,
+    /// Carries the number of the call that ended: a join since has the engine now.
+    EndCall(u64),
     /// Upload this send's waiting files.
     Upload(String),
     /// Release a pending attachment slot on this message: a file the user gave up on. The upload
@@ -880,8 +881,10 @@ impl Core {
             Effect::KeepAwake { on, .. } => self.set_awake(on),
             Effect::StartReplay(call) => self.start_replay(call).await,
             Effect::StopReplay => self.stop_replay().await,
-            Effect::EndCall => {
-                if let Some(media) = self.services().and_then(|services| services.media.clone()) {
+            Effect::EndCall(call) => {
+                if self.read(|state| state.call == call)
+                    && let Some(media) = self.services().and_then(|services| services.media.clone())
+                {
                     media.disconnect().await;
                 }
             }

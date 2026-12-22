@@ -95,6 +95,10 @@ impl State {
         reason: Option<VoiceEndReason>,
         error: Option<String>,
     ) {
+        // Muted by me, or by the room: the engine's report says, which unlike its `muted` isn't
+        // set by push to talk's key being up. Read while the room is still here.
+        let room_muted =
+            self.me_server_muted() || self.media.as_ref().is_some_and(|media| media.server_muted);
         let channel_id = self.voice.channel_id.take();
         let room = self.voice.room.take();
         let was = self.voice.status;
@@ -102,7 +106,7 @@ impl State {
         // Retry joins the room again as the call was left, never with a mic the user had turned off
         // (see `VoiceJoinOptions`: deafened means muted).
         let options = VoiceJoinOptions {
-            muted: self.voice.muted || self.voice.deafened,
+            muted: self.voice.muted || self.voice.deafened || room_muted,
             deafened: self.voice.deafened,
         };
         self.voice = VoiceView {
@@ -193,6 +197,11 @@ fn left_while_starting() -> CoreError {
     CoreError::Failed {
         message: "the call ended while it was starting".into(),
     }
+}
+
+/// The call now has it on, or is starting it.
+fn wanted(share: &LocalShare) -> bool {
+    matches!(share, LocalShare::On | LocalShare::Starting)
 }
 
 /// The engine was sending it, isn't now, and core still thinks it's on.
@@ -699,6 +708,8 @@ impl Core {
             // Shown now, not when the engine's report comes back.
             if let Some(media) = &mut state.media {
                 media.muted = muted;
+                // My unmute ends a mute the room had left on.
+                media.server_muted &= muted;
             }
             state.view_changed(ViewKey::Voice);
         });
@@ -772,8 +783,12 @@ impl Core {
         let (call, ask) = ask.ok_or_else(|| unavailable("the camera outside a call"))?;
         log::debug!("voice camera on={on}");
         let result = media.set_camera(on).await;
-        self.write(|state, _| {
+        let mut stop = false;
+        let answer = self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
+                // It started for a call that's gone, and nothing shows it: it is stopped, unless
+                // the call since has a camera of its own.
+                stop = on && result.is_ok() && !wanted(&state.voice.local.camera);
                 return Err(left_while_starting());
             }
             if state.camera_ask == ask {
@@ -794,7 +809,11 @@ impl Core {
                 }
             }
             result.clone()
-        })
+        });
+        if stop && let Err(error) = media.set_camera(false).await {
+            log::warn!("stopping the camera of a call that ended failed: {error}");
+        }
+        answer
     }
 
     /// Starts sharing a screen or window, replacing any share. Only during a call. `local.screen`
@@ -826,8 +845,11 @@ impl Core {
         let (call, ask) = ask.ok_or_else(|| unavailable("a screen share outside a call"))?;
         log::debug!("voice screen share start");
         let result = media.start_screen_share(request).await;
-        self.write(|state, _| {
+        let mut stop = false;
+        let answer = self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
+                // As the camera above.
+                stop = result.is_ok() && !wanted(&state.voice.local.screen);
                 return Err(left_while_starting());
             }
             if state.screen_ask == ask {
@@ -873,7 +895,11 @@ impl Core {
                 state.view_changed(ViewKey::Voice);
             }
             result.clone().map(|_| ())
-        })
+        });
+        if stop {
+            media.stop_screen_share().await;
+        }
+        answer
     }
 
     /// Stops the screen share and its audio. Does nothing when there's none.
@@ -969,7 +995,7 @@ impl Core {
                 VoiceEndReason::AccessLost
             };
             state.voice_lost_because(Some(reason), Some(error.message.clone()));
-            state.push_effect(Effect::EndCall);
+            state.push_effect(Effect::EndCall(state.call));
         });
     }
 

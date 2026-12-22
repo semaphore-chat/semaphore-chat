@@ -1273,6 +1273,8 @@ pub struct FakeMedia {
     pub screen_audio_fails: Mutex<Option<String>>,
     /// The next screen start waits for this before it returns, as an open picker does.
     pub hold_screen: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next camera start waits for this, as a camera slow to give its first frame does.
+    pub hold_camera: Mutex<Option<oneshot::Receiver<()>>>,
     pub core: Mutex<Option<Core>>,
     /// W4: the next soundboard play fails with this.
     pub soundboard_fails: Mutex<Option<String>>,
@@ -1334,6 +1336,12 @@ impl MediaEngine for FakeMedia {
     }
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
         self.calls.lock().unwrap().push(format!("camera {on}"));
+        let hold = on
+            .then(|| self.hold_camera.lock().unwrap().take())
+            .flatten();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
         match self.camera_fails.lock().unwrap().take() {
             Some(message) if on => Err(CoreError::Failed { message }),
             _ => Ok(()),

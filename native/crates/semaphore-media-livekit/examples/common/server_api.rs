@@ -67,6 +67,30 @@ fn call(lk_url: &str, room: &str, method: &str, body: serde_json::Value) -> serd
     serde_json::from_str(payload).expect("JSON")
 }
 
+/// What `identity` publishes in `room`, by source (`MICROPHONE`, `CAMERA`, ...), or `None` when
+/// they aren't in it.
+#[allow(dead_code)]
+pub fn published(lk_url: &str, room: &str, identity: &str) -> Option<Vec<String>> {
+    let listed = call(
+        lk_url,
+        room,
+        "ListParticipants",
+        serde_json::json!({ "room": room }),
+    );
+    let participant = listed["participants"]
+        .as_array()?
+        .iter()
+        .find(|participant| participant["identity"] == identity)?;
+    Some(
+        participant["tracks"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|track| track["source"].as_str().unwrap_or("UNKNOWN").to_owned())
+            .collect(),
+    )
+}
+
 /// `identity`'s published tracks with this source (`MICROPHONE`, `SCREEN_SHARE_AUDIO`, ...).
 #[allow(dead_code)]
 pub fn track_sids(lk_url: &str, room: &str, identity: &str, source: &str) -> Vec<String> {

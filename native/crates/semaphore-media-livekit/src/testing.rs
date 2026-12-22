@@ -141,6 +141,7 @@ pub struct FakeVideoSource {
     i420: bool,
     control: Arc<FakeVideoControl>,
     hold: Option<StartHold>,
+    hold_frame: Option<StartHold>,
 }
 
 /// Holds a fake source's `start` (a slow camera opening) until the test lets it go: `start` sends
@@ -169,6 +170,7 @@ impl FakeVideoSource {
                 i420,
                 control: control.clone(),
                 hold: None,
+                hold_frame: None,
             },
             control,
         )
@@ -212,9 +214,22 @@ impl crate::video::local::VideoCaptureSource for FakeVideoSource {
         let control = self.control.clone();
         let (width, height, i420) = (self.width, self.height, self.i420);
         let period = std::time::Duration::from_secs_f64(1.0 / self.fps as f64);
+        let hold_frame = self.hold_frame;
         let thread = std::thread::Builder::new()
             .name("fake-video".into())
             .spawn(move || {
+                if let Some(hold) = hold_frame {
+                    let _ = hold.entered.send(());
+                    // Held until released; a capture dropped meanwhile just ends.
+                    while let Err(RecvTimeoutError::Timeout) = hold
+                        .release
+                        .recv_timeout(std::time::Duration::from_millis(10))
+                    {
+                        if let Err(std::sync::mpsc::TryRecvError::Disconnected) = rx.try_recv() {
+                            return;
+                        }
+                    }
+                }
                 let mut frame = 0u32;
                 let (chroma_w, chroma_h) = (width.div_ceil(2), height.div_ceil(2));
                 let mut y = vec![0u8; (width * height) as usize];
@@ -284,6 +299,9 @@ pub struct FakeVideoSources {
     camera_requests: Mutex<Vec<Option<String>>>,
     /// The next camera's `start` waits on this.
     pub hold_next_camera: Mutex<Option<StartHold>>,
+    /// The next camera, or screen, gives no frame until this is released.
+    pub hold_next_camera_frame: Mutex<Option<StartHold>>,
+    pub hold_next_screen_frame: Mutex<Option<StartHold>>,
 }
 
 impl Default for FakeVideoSources {
@@ -298,6 +316,8 @@ impl Default for FakeVideoSources {
             screen_requests: Mutex::default(),
             camera_requests: Mutex::default(),
             hold_next_camera: Mutex::default(),
+            hold_next_camera_frame: Mutex::default(),
+            hold_next_screen_frame: Mutex::default(),
         }
     }
 }
@@ -329,6 +349,7 @@ impl crate::video::local::VideoSources for FakeVideoSources {
         let (width, height) = self.camera_size;
         let (mut source, control) = FakeVideoSource::camera(width, height, 30);
         source.hold = lock(&self.hold_next_camera).take();
+        source.hold_frame = lock(&self.hold_next_camera_frame).take();
         lock(&self.cameras).push(control);
         Ok(Box::new(source))
     }
@@ -351,7 +372,8 @@ impl crate::video::local::VideoSources for FakeVideoSources {
             return Err(why);
         }
         let (width, height) = self.screen_size;
-        let (source, control) = FakeVideoSource::screen(width, height, request.fps);
+        let (mut source, control) = FakeVideoSource::screen(width, height, request.fps);
+        source.hold_frame = lock(&self.hold_next_screen_frame).take();
         lock(&self.screens).push(control);
         Ok(Box::new(source))
     }

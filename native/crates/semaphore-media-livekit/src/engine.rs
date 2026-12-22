@@ -430,6 +430,35 @@ impl VideoSink for DemandedPreview {
     }
 }
 
+/// Tests: where the engine can be made to wait ([`LiveKitEngine::hold_for_test`]).
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TestPoint {
+    /// A join's `Room::connect` has returned.
+    Connected,
+    /// A room, joined or rejoined, is about to be set up.
+    SetUp,
+    /// A room the call is done with is about to be closed.
+    Close,
+    /// A rejoin is about to publish the camera or screen again.
+    Republish,
+}
+
+/// Tests: one wait made by [`LiveKitEngine::hold_for_test`].
+#[doc(hidden)]
+pub struct TestHold {
+    /// Sent once the engine is waiting there.
+    pub entered: tokio::sync::oneshot::Receiver<()>,
+    /// Sending on it, or dropping it, lets the engine go on.
+    pub release: tokio::sync::oneshot::Sender<()>,
+}
+
+type PendingHold = (
+    TestPoint,
+    tokio::sync::oneshot::Sender<()>,
+    tokio::sync::oneshot::Receiver<()>,
+);
+
 struct Session {
     leave: watch::Sender<bool>,
     task: JoinHandle<()>,
@@ -450,7 +479,12 @@ struct Inner {
     wanted: Mutex<Wanted>,
     room: RwLock<Option<Arc<Room>>>,
     mic_source: Mutex<Option<NativeAudioSource>>,
+    /// Where the mic's audio goes while a call has audio, `None` otherwise. Held while a stream
+    /// is kept or dropped (never while one opens), so a device that opens late isn't kept.
     mic_tx: Mutex<Option<mpsc::Sender<Vec<i16>>>>,
+    /// Held for the whole of `apply_mic_state`, so a run that read an older mute can't apply it
+    /// after a newer one.
+    mic_apply: Mutex<()>,
     /// Closed while muted: audio stops here, ahead of the encoder.
     mic_gate: Arc<AtomicBool>,
     /// Latency of the render side, read by the capture side as the APM's delay hint.
@@ -481,7 +515,20 @@ struct Inner {
     snapshot: watch::Sender<MediaSnapshot>,
     event_sink: RwLock<Option<Arc<dyn EventSink>>>,
     token_source: RwLock<Option<Arc<dyn TokenSource>>>,
-    session: tokio::sync::Mutex<Option<Session>>,
+    /// The call in progress, once it is up. Written under `lifecycle`.
+    session: Mutex<Option<Session>>,
+    /// Held while a join or a leave changes which call is on. Every wait under it gives way to a
+    /// newer join or a leave (`until_superseded`) or is bounded by one, so none of them queues
+    /// behind a slow server. Mute, deafen and the other setters never take it.
+    lifecycle: tokio::sync::Mutex<()>,
+    /// The number of the latest join or leave asked for. An older one gives up.
+    joins: watch::Sender<u64>,
+    /// Bumped whenever a call's captures are dropped: a camera or share start from before then
+    /// belongs to a call that's over.
+    captures_dropped: watch::Sender<u64>,
+    /// Held while a camera or screen is published or unpublished, so a stop and a rejoin's
+    /// republish don't cross.
+    video_publish: tokio::sync::Mutex<()>,
     /// The screen share's system audio, while it runs. Outlives a `Room`, so a rejoin republishes.
     system_audio: Mutex<Option<SystemAudioShare>>,
     /// 10 ms system audio frames dropped because the publisher fell behind, since the engine began.
@@ -537,6 +584,11 @@ struct Inner {
     mic_publishes_in_flight: AtomicU64,
     fail_mic_publishes: AtomicU64,
     delay_mic_publish_ms: AtomicU64,
+    /// Run once by the next `apply_mic_state`, between reading what is wanted and applying it.
+    #[cfg(test)]
+    mic_apply_pause: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// `hold_for_test`, oldest first.
+    test_holds: Mutex<Vec<PendingHold>>,
     /// The settings page's mic test while it runs: a call stops it.
     input_test: Mutex<Option<std::sync::Weak<TestShared>>>,
     /// The settings page's camera test while it runs: a call sending the camera stops it.
@@ -670,6 +722,10 @@ const RING_PTT: u32 = 1 << 8;
 fn ring_follows_server(ptt_mode: bool, vad_threshold: u8) -> bool {
     !ptt_mode && vad_threshold == 0
 }
+/// How long `disconnect` waits for the room to close. Everything local has stopped by then.
+const CLOSE_WAIT: Duration = Duration::from_secs(3);
+const JOIN_ABANDONED: &str = "the call was left while joining";
+const CALL_OVER: &str = "the call ended while it was starting";
 const FIRST_FRAME: Duration = Duration::from_secs(10);
 const FIRST_FRAME_AFTER_PICKER: Duration = Duration::from_secs(300);
 
@@ -715,6 +771,7 @@ impl LiveKitEngine {
                 room: RwLock::new(None),
                 mic_source: Mutex::new(None),
                 mic_tx: Mutex::new(None),
+                mic_apply: Mutex::default(),
                 mic_gate: Arc::new(AtomicBool::new(true)),
                 render_latency: Arc::new(AtomicU32::new(0)),
                 input_stream: Mutex::new(None),
@@ -732,7 +789,11 @@ impl LiveKitEngine {
                 snapshot,
                 event_sink: RwLock::new(None),
                 token_source: RwLock::new(None),
-                session: tokio::sync::Mutex::new(None),
+                session: Mutex::new(None),
+                lifecycle: tokio::sync::Mutex::new(()),
+                joins: watch::channel(0).0,
+                captures_dropped: watch::channel(0).0,
+                video_publish: tokio::sync::Mutex::new(()),
                 system_audio: Mutex::new(None),
                 system_audio_dropped: Arc::new(AtomicU64::new(0)),
                 video_sources: options.video_sources,
@@ -764,6 +825,9 @@ impl LiveKitEngine {
                 mic_publishes_in_flight: AtomicU64::new(0),
                 fail_mic_publishes: AtomicU64::new(0),
                 delay_mic_publish_ms: AtomicU64::new(0),
+                test_holds: Mutex::default(),
+                #[cfg(test)]
+                mic_apply_pause: Mutex::default(),
                 input_test: Mutex::new(None),
                 camera_test: Mutex::new(None),
                 camera_starting: AtomicUsize::new(0),
@@ -976,8 +1040,8 @@ impl LiveKitEngine {
     }
 
     /// Starts capturing system audio (everything but our own call) and publishes it as the screen
-    /// share's audio track, in stereo with no voice processing, as the web client does. Works
-    /// before or during a call; a rejoin republishes it.
+    /// share's audio track, in stereo with no voice processing, as the web client does. During a
+    /// call: a rejoin republishes it, and leaving or joining ends it.
     pub fn start_system_audio(&self, capture: &dyn SystemAudioCapture) -> Result<(), String> {
         self.inner.start_system_audio(capture)
     }
@@ -1018,6 +1082,15 @@ impl LiveKitEngine {
     #[doc(hidden)]
     pub fn fail_mic_publishes_for_test(&self, count: u64) {
         self.inner.fail_mic_publishes.store(count, Ordering::SeqCst);
+    }
+
+    /// Tests: the next time the engine reaches `point` it waits there.
+    #[doc(hidden)]
+    pub fn hold_for_test(&self, point: TestPoint) -> TestHold {
+        let (entered_tx, entered) = tokio::sync::oneshot::channel();
+        let (release, release_rx) = tokio::sync::oneshot::channel();
+        lock(&self.inner.test_holds).push((point, entered_tx, release_rx));
+        TestHold { entered, release }
     }
 
     /// The network came or went, or the machine woke (`available`: the network as the host knows
@@ -1351,22 +1424,26 @@ impl MediaEngine for LiveKitEngine {
     /// Returns once joined, with the mic published if there is one. A failure here isn't retried:
     /// the app is still on its join screen and can say so. Only a call in progress rejoins.
     async fn connect(&self, url: String, token: String, call: u64) -> Result<(), CoreError> {
+        // Numbered before any wait, so joins and leaves count in the order they were asked.
+        let join = self.inner.next_join();
         let inner = self.inner.clone();
         self.inner
             .runtime
             .handle()
-            .spawn(async move { inner.join(url, token, call).await })
+            .spawn(async move { inner.join(url, token, call, join).await })
             .await
             .map_err(failed)?
     }
 
+    /// Everything is stopped when this returns; the room may still be closing.
     async fn disconnect(&self) {
+        let join = self.inner.next_join();
         // Never started: never joined.
         let Some(runtime) = self.inner.runtime.started() else {
             return;
         };
         let inner = self.inner.clone();
-        let _ = runtime.spawn(async move { inner.leave().await }).await;
+        let _ = runtime.spawn(async move { inner.leave(join).await }).await;
     }
 
     fn set_muted(&self, muted: bool) {
@@ -1496,6 +1573,21 @@ fn room_options() -> RoomOptions {
 }
 
 impl Inner {
+    /// Waits here if a test asked for it (`hold_for_test`).
+    async fn held(&self, point: TestPoint) {
+        let hold = {
+            let mut holds = lock(&self.test_holds);
+            holds
+                .iter()
+                .position(|(at, ..)| *at == point)
+                .map(|index| holds.remove(index))
+        };
+        if let Some((_, entered, release)) = hold {
+            let _ = entered.send(());
+            let _ = release.await;
+        }
+    }
+
     fn start_system_audio(&self, capture: &dyn SystemAudioCapture) -> Result<(), String> {
         self.stop_system_audio();
         let source = NativeAudioSource::new(
@@ -1670,30 +1762,81 @@ impl Inner {
         lock(&self.input_stream).is_some()
     }
 
-    async fn join(self: Arc<Self>, url: String, token: String, call: u64) -> Result<(), CoreError> {
+    fn next_join(&self) -> u64 {
+        let mut number = 0;
+        self.joins.send_modify(|latest| {
+            *latest += 1;
+            number = *latest;
+        });
+        number
+    }
+
+    /// Whether a join or a leave was asked for after number `join`.
+    fn superseded(&self, join: u64) -> bool {
+        *self.joins.borrow() != join
+    }
+
+    async fn until_superseded(&self, join: u64) {
+        let mut joins = self.joins.subscribe();
+        // The sender is ours, so this only returns once a newer number is there.
+        let _ = joins.wait_for(|latest| *latest != join).await;
+    }
+
+    async fn join(
+        self: Arc<Self>,
+        url: String,
+        token: String,
+        call: u64,
+        join: u64,
+    ) -> Result<(), CoreError> {
         // The call takes the mic: a settings-page test still running stops first.
         let test = lock(&self.input_test).take();
         if let Some(test) = test.and_then(|test| test.upgrade()) {
             test.stop();
         }
+        let _lifecycle = self.lifecycle.lock().await;
+        if self.superseded(join) {
+            return Err(failed(JOIN_ABANDONED));
+        }
         // The call this one replaces ends first, and everything it reports on its way out carries
-        // its own number: its teardown is never stamped with the call that replaced it.
-        let replaced = self.snapshot.borrow().call;
-        self.clone().leave_call(replaced).await;
+        // its own number: its teardown is never stamped with the call that replaced it. Its room
+        // closes in its own time.
+        self.end_current(None).await;
         // Only now does a report say this call: `set_status` writes the number with the status, so
         // no report pairs `call` with what the replaced call left behind.
         log::debug!("voice room connecting call={call}");
         self.set_status(call, VoiceStatus::Connecting, None);
+        // Given up on, whatever this got to is ended by the join or leave that superseded it,
+        // which is next to hold `lifecycle`.
+        let joined = tokio::select! {
+            biased;
+            () = self.until_superseded(join) => return Err(failed(JOIN_ABANDONED)),
+            joined = self.connect_call(url, token, call) => joined,
+        };
+        if let Err(error) = joined {
+            self.end_current(Some(error.clone())).await;
+            return Err(failed(error));
+        }
+        Ok(())
+    }
+
+    /// Connects `call`'s room and sets it up. Under `lifecycle`, and dropped at any wait if the
+    /// call is no longer wanted: what it has made by then is where `end_current` finds it.
+    async fn connect_call(
+        self: &Arc<Self>,
+        url: String,
+        token: String,
+        call: u64,
+    ) -> Result<(), String> {
         // libwebrtc reads its encoder list when a peer connection is made: this is what this
         // connection can offer H.264 with, whatever loads later.
         self.pc_had_h264
             .store(h264_encodable_now(), Ordering::Relaxed);
-        let (room, events) = match Room::connect(&url, &token, room_options()).await {
+        let (room, events) = match self.connect_room(&url, &token).await {
             Ok(connected) => connected,
             Err(error) => {
                 log::debug!("voice room connect failed call={call}");
-                self.set_status(call, VoiceStatus::Disconnected, Some(error.to_string()));
-                return Err(failed(error));
+                return Err(error);
             }
         };
         let room = Arc::new(room);
@@ -1712,18 +1855,11 @@ impl Inner {
             100,
         );
         *lock(&self.mic_source) = Some(source.clone());
+        // Ends by itself once the call's audio, and with it every sender, is gone.
         let mic_pump = tokio::spawn(pump_mic(source, mic_rx));
         self.start_audio(mic_tx);
-
         self.set_room(Some(room.clone()));
-        if let Err(error) = self.setup_room(&room).await {
-            let _ = room.close().await;
-            self.set_room(None);
-            self.stop_audio();
-            mic_pump.abort();
-            self.set_status(call, VoiceStatus::Disconnected, Some(error.clone()));
-            return Err(failed(error));
-        }
+        self.setup_room(&room).await?;
         self.set_status(call, VoiceStatus::Connected, None);
 
         let (leave, leave_rx) = watch::channel(false);
@@ -1733,7 +1869,7 @@ impl Inner {
         );
         let device_task = tokio::spawn(self.clone().watch_devices());
         let ring_task = tokio::spawn(self.clone().watch_ring());
-        *self.session.lock().await = Some(Session {
+        *lock(&self.session) = Some(Session {
             leave,
             task,
             device_task,
@@ -1743,43 +1879,105 @@ impl Inner {
         Ok(())
     }
 
-    async fn leave(self: Arc<Self>) {
-        let call = self.snapshot.borrow().call;
-        self.leave_call(call).await;
+    /// `Room::connect` on a task of its own: a join or rejoin that gives up on it doesn't wait,
+    /// and the room it then makes is closed.
+    async fn connect_room(
+        self: &Arc<Self>,
+        url: &str,
+        token: &str,
+    ) -> Result<(Room, mpsc::UnboundedReceiver<RoomEvent>), String> {
+        let (url, token) = (url.to_owned(), token.to_owned());
+        let (send, receive) = tokio::sync::oneshot::channel();
+        let this = self.clone();
+        tokio::spawn(async move {
+            let connected = Room::connect(&url, &token, room_options())
+                .await
+                .map(|connected| Unclaimed(Some(connected)))
+                .map_err(|error| error.to_string());
+            this.held(TestPoint::Connected).await;
+            // Nobody left to take it: `Unclaimed` closes it.
+            let _ = send.send(connected);
+        });
+        let mut connected = receive.await.map_err(|error| error.to_string())??;
+        connected
+            .0
+            .take()
+            .ok_or_else(|| "the room was already closed".to_owned())
     }
 
-    /// Ends `call`: whatever it reports on its way out is stamped with its number, never with the
-    /// number of a call that took its place.
-    async fn leave_call(self: Arc<Self>, call: u64) {
+    async fn leave(self: Arc<Self>, join: u64) {
+        let closing = {
+            let _lifecycle = self.lifecycle.lock().await;
+            // A newer join or leave ends this call itself.
+            if self.superseded(join) {
+                return;
+            }
+            self.end_current(None).await
+        };
+        // The call is over already; this only gives the server a moment to hear so.
+        if let Some(closing) = closing
+            && tokio::time::timeout(CLOSE_WAIT, closing).await.is_err()
+        {
+            log::warn!("closing the room takes over {CLOSE_WAIT:?}; it goes on in the background");
+        }
+    }
+
+    /// Ends whatever is on or half made, under `lifecycle`: whatever it reports on its way out is
+    /// stamped with its own call's number. Waits for nothing that can hang; returns the close of
+    /// its room, already under way.
+    async fn end_current(self: &Arc<Self>, error: Option<String>) -> Option<JoinHandle<()>> {
         // Watches are by person: one from this call must not receive their stream in the next
         // (a move from room to room joins without a leave in between).
         lock(&self.wanted).watched.clear();
-        let Some(session) = self.session.lock().await.take() else {
-            return;
+        let (call, live) = {
+            let snapshot = self.snapshot.borrow();
+            (
+                snapshot.call,
+                snapshot.voice.status != VoiceStatus::Disconnected,
+            )
         };
-        log::debug!("voice room disconnect call={call} reason=left");
-        let _ = session.leave.send(true);
-        session.device_task.abort();
-        session.ring_task.abort();
-        let _ = session.task.await;
-        session.mic_pump.abort();
-        // Leaving the call ends the share's audio, the camera and the screen with it.
-        if let Some(share) = lock(&self.system_audio).take() {
-            share.pump.abort();
+        let session = lock(&self.session).take();
+        if let Some(session) = session {
+            log::debug!("voice room disconnect call={call} reason=left");
+            let _ = session.leave.send(true);
+            session.device_task.abort();
+            session.ring_task.abort();
+            let _ = session.task.await;
+            session.mic_pump.abort();
         }
+        let room = self.current_room();
+        self.set_room(None);
+        self.end_media();
+        let closing = room.map(|room| {
+            let this = self.clone();
+            tokio::spawn(async move {
+                this.held(TestPoint::Close).await;
+                let _ = room.close().await;
+            })
+        });
+        if live {
+            self.set_status(call, VoiceStatus::Disconnected, error);
+            self.release_after(call);
+        } else {
+            self.publish_snapshot();
+        }
+        closing
+    }
+
+    /// Stops everything of a call's that captures or plays, however it ended.
+    fn end_media(&self) {
+        self.drop_local_captures();
         *lock(&self.screen_audio_failed) = None;
         *lock(&self.soundboard_source) = None;
         *lock(&self.last_totals) = None;
-        self.drop_local_video();
         self.clear_media();
         self.stop_audio();
         lock(&self.applied_quality).clear();
-        self.set_status(call, VoiceStatus::Disconnected, None);
-        self.release_after(call);
     }
 
     /// Publishes our mic and subscribes to what's there. Run for each new `Room`.
     async fn setup_room(self: &Arc<Self>, room: &Arc<Room>) -> Result<(), String> {
+        self.held(TestPoint::SetUp).await;
         lock(&self.applied_quality).clear();
         // A new room: a new mic publication, which no server has muted yet.
         self.server_muted.store(false, Ordering::SeqCst);
@@ -1803,20 +2001,27 @@ impl Inner {
         }
         // A rejoin puts the camera and the screen back.
         for slot in [&self.camera, &self.screen] {
+            let _publishing = self.video_publish.lock().await;
             let video = lock(slot).as_ref().map(|video| {
                 (
+                    video.kind,
                     video.track_name(),
                     video.source.clone(),
                     video.options.clone(),
                     video.sid.clone(),
                 )
             });
-            if let Some((name, source, options, sid)) = video {
+            if let Some((kind, name, source, options, sid)) = video {
+                // A start that finished after this room was made has published into it already.
+                if has_publication(room, kind) {
+                    continue;
+                }
                 // The old room's sid is gone with it: the preview moves to the new one.
                 let old = lock(&sid).take();
                 if let Some(old) = old {
                     self.notify_track_ended(&old);
                 }
+                self.held(TestPoint::Republish).await;
                 match publish_video(room, name, source, options.clone(), &sid).await {
                     Ok(publication) if requested_h264_screenshare(&options) => {
                         // A republished share can land on VP8 too (the H.264 encoder failed to
@@ -1863,11 +2068,8 @@ impl Inner {
                 .run_room(&room, &mut events, &mut token, &mut leave, call)
                 .await
             {
-                RoomEnd::Left => {
-                    let _ = room.close().await;
-                    self.set_room(None);
-                    return;
-                }
+                // Whoever asked us to leave closes the room.
+                RoomEnd::Left => return,
                 RoomEnd::Ended(reason) => {
                     self.end_call(call, reason);
                     return;
@@ -1902,16 +2104,8 @@ impl Inner {
     /// The call is over and no one here asked for that.
     fn end_call(&self, call: u64, reason: String) {
         log::debug!("voice room disconnect call={call} reason=ended");
-        if let Some(share) = lock(&self.system_audio).take() {
-            share.pump.abort();
-        }
-        *lock(&self.screen_audio_failed) = None;
-        *lock(&self.soundboard_source) = None;
-        *lock(&self.last_totals) = None;
-        self.drop_local_video();
-        self.clear_media();
         self.set_room(None);
-        self.stop_audio();
+        self.end_media();
         self.set_status(call, VoiceStatus::Disconnected, Some(reason));
         self.release_after(call);
     }
@@ -1968,23 +2162,29 @@ impl Inner {
             self.pc_had_h264
                 .store(h264_encodable_now(), Ordering::Relaxed);
             let attempt = tokio::select! {
-                attempt = Room::connect(url, token, room_options()) => attempt,
-                _ = leave.changed() => return Err(RejoinEnd::Left),
+                attempt = self.connect_room(url, token) => attempt,
+                () = asked_to_leave(leave) => return Err(RejoinEnd::Left),
             };
             let error = match attempt {
                 Ok((room, events)) => {
                     let room = Arc::new(room);
                     self.set_room(Some(room.clone()));
-                    match self.setup_room(&room).await {
+                    let set_up = tokio::select! {
+                        set_up = self.setup_room(&room) => set_up,
+                        () = asked_to_leave(leave) => return Err(RejoinEnd::Left),
+                    };
+                    match set_up {
                         Ok(()) => return Ok((room, events)),
                         Err(error) => {
-                            let _ = room.close().await;
+                            if let RoomEnd::Left = close_lost(&room, leave).await {
+                                return Err(RejoinEnd::Left);
+                            }
                             self.set_room(None);
                             error
                         }
                     }
                 }
-                Err(error) => error.to_string(),
+                Err(error) => error,
             };
             failures += 1;
             log::warn!("rejoin attempt {failures} failed: {error}");
@@ -2471,15 +2671,16 @@ impl Inner {
     /// key is held. Otherwise the user unmutes.
     fn release_forced_mute(&self) {
         let mut wanted = lock(&self.wanted);
-        if !std::mem::take(&mut wanted.forced_mute) {
+        // Outside push to talk the mic stays muted, and marked as the room's doing, until the
+        // user unmutes.
+        if !wanted.forced_mute || !wanted.ptt_mode {
             return;
         }
-        if wanted.ptt_mode {
-            // Undeafening restores this: it must not leave the key dead.
-            wanted.muted_before_deafen = false;
-            if !wanted.deafened {
-                wanted.muted = false;
-            }
+        wanted.forced_mute = false;
+        // Undeafening restores this: it must not leave the key dead.
+        wanted.muted_before_deafen = false;
+        if !wanted.deafened {
+            wanted.muted = false;
         }
     }
 
@@ -2491,6 +2692,7 @@ impl Inner {
     fn apply_mic_state(&self) {
         // The SDK's mute and unmute spawn on the ambient runtime, and callers can be UI threads.
         let _enter = self.runtime.enter_started();
+        let _one_at_a_time = lock(&self.mic_apply);
         let server_muted = self.server_muted.load(Ordering::SeqCst);
         let (open, threshold, ring) = {
             let wanted = lock(&self.wanted);
@@ -2502,6 +2704,13 @@ impl Inner {
             let ring = u32::from(wanted.vad_threshold) | if wanted.ptt_mode { RING_PTT } else { 0 };
             (wanted.mic_open(), threshold, ring)
         };
+        #[cfg(test)]
+        {
+            let pause = lock(&self.mic_apply_pause).take();
+            if let Some(pause) = pause {
+                pause();
+            }
+        }
         self.ring_config.store(ring, Ordering::Relaxed);
         self.mic_gate
             .store(open && !server_muted, Ordering::Relaxed);
@@ -2695,22 +2904,24 @@ impl Inner {
             wanted.input_gone = false;
             wanted.output_gone = false;
         }
-        self.open_output();
+        *lock(&self.mic_tx) = Some(mic_tx.clone());
+        self.open_output(&mic_tx);
         self.open_input(mic_tx);
     }
 
     fn stop_audio(&self) {
+        let mut call = lock(&self.mic_tx);
+        *call = None;
         *lock(&self.input_stream) = None;
         self.local_speaking.store(false, Ordering::Relaxed);
         *lock(&self.output_stream) = None;
         *lock(&self.mic_source) = None;
-        *lock(&self.mic_tx) = None;
+        drop(call);
         self.mixer.set_apm(None);
         *lock(&self.apm) = None;
     }
 
     fn open_input(&self, mic_tx: mpsc::Sender<Vec<i16>>) {
-        *lock(&self.mic_tx) = Some(mic_tx.clone());
         let device = {
             let wanted = lock(&self.wanted);
             wanted.input_device.clone().filter(|_| !wanted.input_gone)
@@ -2770,10 +2981,10 @@ impl Inner {
             log::warn!("chosen mic failed to open, using the default");
             result = open(None);
         }
-        self.record_stream(result, &self.input_stream, "microphone");
+        self.record_stream(result, &self.input_stream, "microphone", &mic_tx);
     }
 
-    fn open_output(&self) {
+    fn open_output(&self, call: &mpsc::Sender<Vec<i16>>) {
         let device = {
             let wanted = lock(&self.wanted);
             wanted.output_device.clone().filter(|_| !wanted.output_gone)
@@ -2803,7 +3014,7 @@ impl Inner {
             log::warn!("chosen speakers failed to open, using the default");
             result = open(None);
         }
-        self.record_stream(result, &self.output_stream, "speakers");
+        self.record_stream(result, &self.output_stream, "speakers", call);
     }
 
     /// A call with no sound card still shows video and chat, so this reports rather than fails.
@@ -2812,10 +3023,18 @@ impl Inner {
         result: Result<AudioStream, String>,
         slot: &Mutex<Option<AudioStream>>,
         what: &str,
+        call: &mpsc::Sender<Vec<i16>>,
     ) {
         match result {
             Ok(stream) => {
-                *lock(slot) = Some(stream);
+                {
+                    let current = lock(&self.mic_tx);
+                    // The call ended while the device was opening: dropping it closes it.
+                    if !current.as_ref().is_some_and(|tx| tx.same_channel(call)) {
+                        return;
+                    }
+                    *lock(slot) = Some(stream);
+                }
                 self.update_snapshot(|snapshot| snapshot.audio_error = None);
             }
             Err(error) => {
@@ -2829,16 +3048,18 @@ impl Inner {
     }
 
     fn reopen_lost_streams(&self) {
+        let call = lock(&self.mic_tx).clone();
         if self.input_lost.swap(false, Ordering::Relaxed) {
             *lock(&self.input_stream) = None;
-            let tx = lock(&self.mic_tx).clone();
-            if let Some(tx) = tx {
+            if let Some(tx) = call.clone() {
                 self.open_input(tx);
             }
         }
-        if self.output_lost.swap(false, Ordering::Relaxed) && lock(&self.apm).is_some() {
+        if self.output_lost.swap(false, Ordering::Relaxed)
+            && let Some(tx) = call
+        {
             *lock(&self.output_stream) = None;
-            self.open_output();
+            self.open_output(&tx);
         }
     }
 
@@ -2970,11 +3191,13 @@ impl Inner {
         let wanted_muted;
         let wanted_deafened;
         let ring_from_server;
+        let forced_mute;
         {
             let wanted = lock(&self.wanted);
             wanted_muted = !wanted.mic_open();
             wanted_deafened = wanted.deafened;
             ring_from_server = ring_follows_server(wanted.ptt_mode, wanted.vad_threshold);
+            forced_mute = wanted.forced_mute;
         }
         let server_muted = self.server_muted.load(Ordering::SeqCst);
         // With no threshold there is nothing on our side to tell speech from a mic's noise floor,
@@ -2997,6 +3220,9 @@ impl Inner {
             snapshot.voice.muted = wanted_muted;
             snapshot.voice.deafened = wanted_deafened;
             snapshot.voice.local = local_media;
+            // A mute the room applied and the user hasn't undone, which push to talk's `muted`
+            // doesn't tell apart: core keeps it over a lost call.
+            snapshot.voice.server_muted = server_muted || forced_mute;
             let Some(room) = &room else {
                 snapshot.voice.participants.clear();
                 // A rejoin is still this call, in this channel.
@@ -3057,6 +3283,26 @@ enum RejoinEnd {
     GaveUp(String),
 }
 
+/// Returns once the call is being left.
+async fn asked_to_leave(leave: &mut watch::Receiver<bool>) {
+    let _ = leave.wait_for(|left| *left).await;
+}
+
+/// A connected room nobody has taken yet: closed if nobody does.
+struct Unclaimed(Option<(Room, mpsc::UnboundedReceiver<RoomEvent>)>);
+
+impl Drop for Unclaimed {
+    fn drop(&mut self) {
+        if let Some((room, _)) = self.0.take()
+            && let Ok(runtime) = tokio::runtime::Handle::try_current()
+        {
+            runtime.spawn(async move {
+                let _ = room.close().await;
+            });
+        }
+    }
+}
+
 /// Closes a room we're abandoning, then says how `run_room` ends: `Lost` (rejoin), or `Left` if
 /// the user hung up meanwhile.
 ///
@@ -3077,7 +3323,7 @@ async fn close_lost(room: &Arc<Room>, leave: &mut watch::Receiver<bool>) -> Room
             }
             RoomEnd::Lost
         }
-        _ = leave.changed() => RoomEnd::Left,
+        () = asked_to_leave(leave) => RoomEnd::Left,
     }
 }
 
@@ -3439,12 +3685,22 @@ impl Inner {
                 sound
             }
         };
-        let source = lock(&self.soundboard_source)
-            .get_or_insert_with(|| {
-                // 100 ms of queue, as the mic: the pacing is ours, so it stays near empty.
-                NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100)
-            })
-            .clone();
+        let source = {
+            let mut source = lock(&self.soundboard_source);
+            // Decoding can outlast the call, whose end drops this source.
+            if self
+                .current_room()
+                .is_none_or(|current| !Arc::ptr_eq(&current, &room))
+            {
+                return Err("the call ended while the sound was starting".into());
+            }
+            source
+                .get_or_insert_with(|| {
+                    // 100 ms of queue, as the mic: the pacing is ours, so it stays near empty.
+                    NativeAudioSource::new(AudioSourceOptions::default(), SAMPLE_RATE, 1, 100)
+                })
+                .clone()
+        };
         self.ensure_soundboard_track(&room, source.clone())
             .await
             .map_err(|error| format!("the call refused the soundboard: {error}"))?;
@@ -3544,6 +3800,11 @@ impl Drop for CameraStarting<'_> {
     }
 }
 
+/// Whether the call a start or stop was asked in has ended since.
+fn ended(call_over: &watch::Receiver<u64>) -> bool {
+    call_over.has_changed().unwrap_or(true)
+}
+
 /// Our camera and screen share.
 impl Inner {
     /// The call sends the camera, or a `set_camera(true)` is on its way to: no camera test then.
@@ -3554,7 +3815,12 @@ impl Inner {
     async fn set_camera(self: Arc<Self>, on: bool) -> Result<(), String> {
         // Announced before waiting for our turn: a camera test starting meanwhile is refused.
         let _starting = on.then(|| CameraStarting::new(&self.camera_starting));
+        // Taken before any wait: a call that ends meanwhile takes this start with it.
+        let mut call_over = self.captures_dropped.subscribe();
         let _one_at_a_time = self.local_ops.lock().await;
+        if ended(&call_over) {
+            return if on { Err(CALL_OVER.into()) } else { Ok(()) };
+        }
         if on {
             // A settings-page test lets the camera go before the call opens it, and one still
             // opening its camera finishes (and closes it) first: the two never hold it at once.
@@ -3587,10 +3853,13 @@ impl Inner {
                 None,
                 None,
                 livekit::webrtc::rtp_sender::VideoEncoderBackend::Auto,
+                &mut call_over,
             )
             .await
             .map_err(String::from)?;
-        self.go_live(&room, &self.camera, video).await.map(|_| ())
+        self.go_live(&self.camera, video, &mut call_over)
+            .await
+            .map(|_| ())
     }
 
     /// This call's screen share codec, with the reasons the decision needs: our own encoder, the
@@ -3757,7 +4026,11 @@ impl Inner {
         self: Arc<Self>,
         request: ScreenShareRequest,
     ) -> Result<ScreenShareStarted, StartError> {
+        let mut call_over = self.captures_dropped.subscribe();
         let _one_at_a_time = self.local_ops.lock().await;
+        if ended(&call_over) {
+            return Err(CALL_OVER.into());
+        }
         log::debug!("screen share start");
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
@@ -3851,6 +4124,7 @@ impl Inner {
                 Some(&request),
                 Some(choice.codec),
                 screen_encoder,
+                &mut call_over,
             )
             .await?;
         let layers = video
@@ -3878,7 +4152,7 @@ impl Inner {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let negotiated = self.go_live(&room, &self.screen, video).await?;
+        let negotiated = self.go_live(&self.screen, video, &mut call_over).await?;
         // Whatever InitEncode recorded (settings, the MFT made, a failure) is
         // known now; the 10 s pump takes over from here.
         crate::encoder_log::drain();
@@ -3933,6 +4207,14 @@ impl Inner {
             log::warn!("screen share audio: {error}");
             *lock(&self.screen_audio_failed) = Some(error.clone());
         }
+        // Since `go_live` the call may have ended, after its captures were dropped: then what was
+        // set up here since goes too.
+        if ended(&call_over) {
+            self.stop_system_audio();
+            *lock(&self.screen_audio_failed) = None;
+            *lock(&self.screen_codec) = None;
+            return Err(CALL_OVER.into());
+        }
         self.start_encoder_diagnostics_pump();
         self.publish_snapshot();
         log::debug!(
@@ -3947,7 +4229,12 @@ impl Inner {
     }
 
     async fn stop_screen_share(self: Arc<Self>) {
+        let call_over = self.captures_dropped.subscribe();
         let _one_at_a_time = self.local_ops.lock().await;
+        // That call's share went with it, and a later one's isn't this stop's to end.
+        if ended(&call_over) {
+            return;
+        }
         log::debug!("screen share stop");
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
@@ -3965,7 +4252,11 @@ impl Inner {
         screen: Option<&ScreenShareRequest>,
         screen_codec: Option<ShareVideoCodec>,
         screen_encoder: livekit::webrtc::rtp_sender::VideoEncoderBackend,
+        call_over: &mut watch::Receiver<u64>,
     ) -> Result<LocalVideo, StartError> {
+        if ended(call_over) {
+            return Err(CALL_OVER.into());
+        }
         let id = self.next_capture.fetch_add(1, Ordering::Relaxed);
         let resolution = screen.map_or(ShareResolution::P720, |request| request.resolution);
         let fps = screen.map(|request| publish::normalize_fps(request.fps));
@@ -4064,7 +4355,13 @@ impl Inner {
         } else {
             FIRST_FRAME
         };
-        let (source, (width, height)) = match tokio::time::timeout(wait, first_rx).await {
+        // Returning drops `capture`: nothing is captured for a call that's over.
+        let first = tokio::select! {
+            biased;
+            _ = call_over.changed() => return Err(CALL_OVER.into()),
+            first = tokio::time::timeout(wait, first_rx) => first,
+        };
+        let (source, (width, height)) = match first {
             Ok(Ok(first)) => first?,
             Ok(Err(_)) => return Err("the capture stopped before its first frame".into()),
             Err(_) => return Err("no picture came in time".into()),
@@ -4091,14 +4388,14 @@ impl Inner {
     }
 
     /// Keeps `video` in its slot and publishes it. In the slot first, so a rejoin meanwhile
-    /// republishes it; a leave meanwhile takes it, and the start fails. Returns the codec the
-    /// sender actually negotiated for an H.264 screen share (none otherwise, or when the stats
+    /// republishes it; a call that ends meanwhile takes it, and the start fails. Returns the codec
+    /// the sender actually negotiated for an H.264 screen share (none otherwise, or when the stats
     /// never say), for the caller to check against what it requested.
     async fn go_live(
         &self,
-        room: &Arc<Room>,
         slot: &Mutex<Option<LocalVideo>>,
         video: LocalVideo,
+        call_over: &mut watch::Receiver<u64>,
     ) -> Result<Option<String>, String> {
         let (id, name, source, options, sid) = (
             video.id,
@@ -4107,29 +4404,61 @@ impl Inner {
             video.options.clone(),
             video.sid.clone(),
         );
-        *lock(slot) = Some(video);
-        let published = publish_video(room, name, source, options.clone(), &sid).await;
-        let negotiated = match &published {
-            Ok(publication) if requested_h264_screenshare(&options) => match publication.track() {
-                Some(track) => negotiated_video_codec(&track).await,
+        let published = {
+            let _publishing = self.video_publish.lock().await;
+            {
+                // Checked under the slot's lock, which dropping the captures takes after it
+                // says the call is over.
+                let mut slot = lock(slot);
+                if ended(call_over) {
+                    return Err(CALL_OVER.into());
+                }
+                *slot = Some(video);
+            }
+            // The room as it is now, which a rejoin may have changed while the capture started.
+            // With none, the rejoin under way publishes it.
+            match self.current_room() {
+                Some(room) => {
+                    let published = tokio::select! {
+                        biased;
+                        _ = call_over.changed() => return Err(CALL_OVER.into()),
+                        published = publish_video(&room, name, source, options.clone(), &sid) => {
+                            published
+                        }
+                    };
+                    Some((room, published))
+                }
                 None => None,
-            },
-            _ => None,
-        };
-        let still_ours = lock(slot).as_ref().is_some_and(|video| video.id == id);
-        let same_room = self
-            .current_room()
-            .is_some_and(|current| Arc::ptr_eq(&current, room));
-        let result = match (published, still_ours, same_room) {
-            (_, false, _) => Err("the call ended while it was starting".to_owned()),
-            (Ok(_), true, _) | (Err(_), true, false) => Ok(negotiated),
-            (Err(error), true, true) => {
-                lock(slot).take();
-                Err(error)
             }
         };
+        let negotiated = match published {
+            Some((_, Ok(publication))) if requested_h264_screenshare(&options) => {
+                match publication.track() {
+                    Some(track) => negotiated_video_codec(&track).await,
+                    None => None,
+                }
+            }
+            Some((room, Err(error)))
+                if self
+                    .current_room()
+                    .is_some_and(|current| Arc::ptr_eq(&current, &room)) =>
+            {
+                let mut slot = lock(slot);
+                if slot.as_ref().is_some_and(|video| video.id == id) {
+                    slot.take();
+                }
+                drop(slot);
+                self.publish_snapshot();
+                return Err(error);
+            }
+            // Published, or the room it failed in is gone and the next one publishes it.
+            _ => None,
+        };
+        if ended(call_over) {
+            return Err(CALL_OVER.into());
+        }
         self.publish_snapshot();
-        result
+        Ok(negotiated)
     }
 
     /// Unpublishes and stops one of them. Nothing happens if it isn't running.
@@ -4142,19 +4471,30 @@ impl Inner {
         let Some(video) = lock(slot).take() else {
             return;
         };
-        if let Some(room) = self.current_room() {
-            unpublish_source(&room, kind).await;
-        }
-        let sid = lock(&video.sid).take();
+        let sid = video.sid.clone();
+        // The capture ends at once, whatever the room is busy with.
         drop(video);
+        {
+            let _publishing = self.video_publish.lock().await;
+            if let Some(room) = self.current_room() {
+                unpublish_source(&room, kind).await;
+            }
+        }
+        let sid = lock(&sid).take();
         if let Some(sid) = sid {
             self.notify_track_ended(&sid);
         }
         self.publish_snapshot();
     }
 
-    /// The call is over: the captures stop. The room's tracks go with the room.
-    fn drop_local_video(&self) {
+    /// The call is over: every capture stops, and a start still on its way gives up. The room's
+    /// tracks go with the room.
+    fn drop_local_captures(&self) {
+        // First, so a start either sees this or has put its capture where it is taken below.
+        self.captures_dropped.send_modify(|drops| *drops += 1);
+        if let Some(share) = lock(&self.system_audio).take() {
+            share.pump.abort();
+        }
         *lock(&self.screen_codec) = None;
         for slot in [&self.camera, &self.screen] {
             let video = lock(slot).take();
@@ -4317,6 +4657,13 @@ fn has_mic_publication(room: &Room) -> bool {
         .track_publications()
         .values()
         .any(|publication| publication.source() == TrackSource::Microphone)
+}
+
+fn has_publication(room: &Room, source: TrackSource) -> bool {
+    room.local_participant()
+        .track_publications()
+        .values()
+        .any(|publication| publication.source() == source)
 }
 
 fn mic_permitted(room: &Room) -> bool {
@@ -4538,7 +4885,7 @@ mod tests {
         });
         // No task listens here: `leave_call` only sends, and ignores whether anyone heard.
         let (leave, _) = watch::channel(false);
-        *engine.inner.session.lock().await = Some(Session {
+        *lock(&engine.inner.session) = Some(Session {
             leave,
             device_task: tokio::spawn(async {}),
             ring_task: tokio::spawn(async {}),
@@ -4550,10 +4897,11 @@ mod tests {
     /// Nothing answers there, so call 2's own connect fails; how the reports on the way there are
     /// stamped is the point of these tests.
     async fn join_2(engine: &LiveKitEngine) -> Result<(), CoreError> {
+        let join = engine.inner.next_join();
         engine
             .inner
             .clone()
-            .join("ws://127.0.0.1:1".into(), "token".into(), 2)
+            .join("ws://127.0.0.1:1".into(), "token".into(), 2, join)
             .await
     }
 
@@ -5105,6 +5453,105 @@ mod tests {
                 Some(sorted),
                 "{reason:?}"
             );
+        }
+    }
+
+    /// A mute lands while another thread, having read the mic as open, is about to apply that:
+    /// the mute is what stands.
+    #[test]
+    fn a_mute_is_not_undone_by_a_run_that_read_an_older_one() {
+        use std::sync::mpsc;
+        let (engine, _) = engine();
+        let (paused_tx, paused) = mpsc::channel();
+        let (resume, resume_rx) = mpsc::channel::<()>();
+        *lock(&engine.inner.mic_apply_pause) = Some(Box::new(move || {
+            let _ = paused_tx.send(());
+            let _ = resume_rx.recv();
+        }));
+        std::thread::scope(|scope| {
+            scope.spawn(|| engine.inner.apply_mic_state());
+            paused.recv().unwrap();
+            let (muted_tx, muted) = mpsc::channel();
+            let engine = &engine;
+            scope.spawn(move || {
+                engine.set_muted(true);
+                let _ = muted_tx.send(());
+            });
+            // The mute either finishes or is waiting its turn behind the paused run.
+            let _ = muted.recv_timeout(Duration::from_millis(200));
+            resume.send(()).unwrap();
+        });
+        assert!(!engine.inner.mic_gate.load(Ordering::SeqCst));
+    }
+
+    /// A sound card whose next mic open waits to be let go.
+    struct SlowIo {
+        io: crate::audio::virtual_io::VirtualIo,
+        hold: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
+    }
+
+    impl AudioIo for SlowIo {
+        fn devices(&self) -> Result<AudioDevices, String> {
+            self.io.devices()
+        }
+
+        fn open_input(
+            &self,
+            device: Option<&str>,
+            on_audio: crate::audio::InputCallback,
+            on_error: ErrorCallback,
+        ) -> Result<AudioStream, String> {
+            let hold = lock(&self.hold).take();
+            if let Some((entered, release)) = hold {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
+            self.io.open_input(device, on_audio, on_error)
+        }
+
+        fn open_output(
+            &self,
+            device: Option<&str>,
+            on_audio: crate::audio::OutputCallback,
+            on_error: ErrorCallback,
+        ) -> Result<AudioStream, String> {
+            self.io.open_output(device, on_audio, on_error)
+        }
+    }
+
+    /// The device watcher, or a settings change, reopens the mic as the call ends.
+    #[test]
+    fn a_mic_that_opens_after_the_call_ended_is_closed_again() {
+        use std::sync::mpsc;
+        let slow = Arc::new(SlowIo {
+            io: crate::audio::virtual_io::VirtualIo::new(),
+            hold: Mutex::default(),
+        });
+        let engine = LiveKitEngine::new(EngineOptions {
+            audio_io: slow.clone(),
+            ..EngineOptions::default()
+        });
+        let (mic_tx, _mic_rx) = tokio::sync::mpsc::channel(1);
+        engine.inner.start_audio(mic_tx);
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        *lock(&slow.hold) = Some((entered_tx, release_rx));
+        engine.inner.input_lost.store(true, Ordering::Relaxed);
+        std::thread::scope(|scope| {
+            scope.spawn(|| engine.inner.reopen_lost_streams());
+            entered.recv().unwrap();
+            // Doesn't wait for the open.
+            engine.inner.stop_audio();
+            release.send(()).unwrap();
+        });
+        assert!(!engine.inner.input_stream_open());
+        let started = std::time::Instant::now();
+        while slow.io.open_streams() > 0 {
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the mic stayed open"
+            );
+            std::thread::yield_now();
         }
     }
 }

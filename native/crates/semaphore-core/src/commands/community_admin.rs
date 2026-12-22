@@ -574,7 +574,7 @@ impl State {
         self.voice = VoiceView::default();
         self.media = None;
         self.view_changed(ViewKey::Voice);
-        self.push_effect(Effect::EndCall);
+        self.push_effect(Effect::EndCall(self.call));
     }
 
     /// The community is gone for this user. The one place that handles that, for every cause:
