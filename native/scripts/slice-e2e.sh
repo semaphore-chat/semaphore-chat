@@ -16,7 +16,8 @@
 #
 # Each run starts a fresh fake server (scenario showcase) on 127.0.0.1 inside this container and
 # drives rig-slice through the steps: state checks, and screenshots into <run dir>/run-N. The
-# second run must give the same pixels for every static shot, the ones not named *-live-*.
+# second run must give the same pixels for every static shot, the ones not named *-live-* (at most
+# 16 pixels may be one level off per channel; the count is printed).
 # Each run also leaves the fake server's log (fake-server.log), the steps' (steps.log) and the
 # app's own, at SEMAPHORE_LOG (rig.log: where a dropped socket says why).
 # Exits non-zero on any failed step or differing shot, after running every steps file.
@@ -191,7 +192,9 @@ for suite in "${suites[@]}"; do
     if [ ! -f "$second" ]; then
       echo "slice-e2e: $steps: run 2 has no $name" >&2
       different=$((different + 1))
-    elif ! cmp -s "$first" "$second"; then
+    # A rounding step in the software renderer is allowed (#1077): `--same-shot` has the bounds,
+    # and prints what differed.
+    elif ! cmp -s "$first" "$second" && ! "$target/rig-slice" --same-shot "$first" "$second"; then
       echo "slice-e2e: $steps: $name differs between runs" >&2
       different=$((different + 1))
     fi
