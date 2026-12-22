@@ -1247,6 +1247,25 @@ describe('voiceActions resilience (#309)', () => {
   });
 
   describe('cancellable join', () => {
+    it('a session that ends while connecting drops the room and never opens the mic', async () => {
+      let connected: () => void = () => {};
+      mockRoomInstance.connect.mockReturnValueOnce(
+        new Promise<void>((resolve) => { connected = resolve; }),
+      );
+      const deps = connectingDeps();
+      const joining = joinVoiceChannel(params, deps);
+      await vi.waitFor(() => expect(mockRoomInstance.connect).toHaveBeenCalled());
+
+      const { endLocalSession } = await import('../../utils/endLocalSession');
+      endLocalSession({ clear: vi.fn(), removeQueries: vi.fn(), setQueryData: vi.fn() } as never);
+      connected();
+      await joining;
+
+      expect(mockRoomInstance.disconnect).toHaveBeenCalled();
+      expect(mockLocalParticipant.setMicrophoneEnabled).not.toHaveBeenCalledWith(true, expect.anything());
+      expect(deps.setRoom).not.toHaveBeenCalledWith(expect.anything());
+    });
+
     it('leave during "Connecting…" cancels the join', async () => {
       let rejectConnect: (e: Error) => void = () => {};
       mockRoomInstance.connect.mockReturnValueOnce(

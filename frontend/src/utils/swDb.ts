@@ -77,4 +77,5 @@ export const SW_DB_KEYS = {
   applicationServerKey: 'push:applicationServerKey',
   lastSyncedEndpoint: 'push:lastSyncedEndpoint',
   pendingEndpoint: 'push:pendingEndpoint',
+  lastSyncedUserId: 'push:lastSyncedUserId',
 } as const;

@@ -25,7 +25,9 @@ import {
   unsubscribeFromPush,
   extractSubscriptionData,
 } from '../utils/pushSubscription';
-import { swDbSet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
+import { swDbSet, SW_DB_KEYS } from '../utils/swDb';
+import { recordPushSync, forgetPushSync } from '../utils/pushSession';
+import { getAccessTokenUserId } from '../utils/tokenService';
 
 export interface UsePushNotificationsResult {
   /** Whether push notifications are supported in this environment */
@@ -93,8 +95,9 @@ export function usePushNotifications(): UsePushNotificationsResult {
       try {
         const subscription = await getCurrentPushSubscription();
         if (!subscription || turningOff.current) return;
+        const userId = getAccessTokenUserId();
         await subscribePushMutation({ body: extractSubscriptionData(subscription) });
-        await swDbSet(SW_DB_KEYS.lastSyncedEndpoint, subscription.endpoint);
+        await recordPushSync(subscription.endpoint, userId);
         refetchStatus();
       } catch (err) {
         // Best effort, like usePushResync: the switch still works by hand.
@@ -139,7 +142,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
       //  - the VAPID key so the SW can re-subscribe on pushsubscriptionchange
       //  - the synced endpoint so usePushResync can detect a later rotation
       await swDbSet(SW_DB_KEYS.applicationServerKey, vapidData.publicKey);
-      await swDbSet(SW_DB_KEYS.lastSyncedEndpoint, subscription.endpoint);
+      await recordPushSync(subscription.endpoint, getAccessTokenUserId());
 
       setIsSubscribed(true);
       refetchStatus();
@@ -196,8 +199,7 @@ export function usePushNotifications(): UsePushNotificationsResult {
 
       // Clear the synced-endpoint marker so a stale value can't trigger a
       // spurious re-sync of a subscription the user has removed.
-      await swDbDelete(SW_DB_KEYS.lastSyncedEndpoint);
-      await swDbDelete(SW_DB_KEYS.pendingEndpoint);
+      await forgetPushSync();
 
       setIsSubscribed(false);
       refetchStatus();

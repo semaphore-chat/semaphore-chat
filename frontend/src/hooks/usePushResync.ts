@@ -5,7 +5,8 @@
  * pushsubscriptionchange story: the SW re-subscribes best-effort but can't
  * authenticate, so on app startup (inside the authenticated tree) we compare
  * the live subscription endpoint against the last endpoint we synced to the
- * backend and re-POST it when the browser has rotated the subscription.
+ * backend and re-POST it when the browser has rotated the subscription, or
+ * when it was last synced for another account.
  *
  * Runs once on mount. Cheap and self-limiting: if the subscription is
  * unchanged (the common case) it makes no network call.
@@ -20,7 +21,9 @@ import {
   getCurrentPushSubscription,
   extractSubscriptionData,
 } from '../utils/pushSubscription';
-import { swDbGet, swDbSet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
+import { swDbGet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
+import { recordPushSync } from '../utils/pushSession';
+import { getAccessTokenUserId } from '../utils/tokenService';
 import { shouldResyncPush } from '../utils/pushResync';
 
 export function usePushResync(): void {
@@ -41,7 +44,10 @@ export function usePushResync(): void {
         const currentEndpoint = subscription?.endpoint ?? null;
         const lastSynced = await swDbGet<string>(SW_DB_KEYS.lastSyncedEndpoint);
 
-        if (!subscription || !shouldResyncPush(currentEndpoint, lastSynced)) {
+        const syncedUserId = await swDbGet<string>(SW_DB_KEYS.lastSyncedUserId);
+        const userId = getAccessTokenUserId();
+
+        if (!subscription || !shouldResyncPush(currentEndpoint, lastSynced, userId, syncedUserId)) {
           return;
         }
 
@@ -49,7 +55,7 @@ export function usePushResync(): void {
         // re-POST it with a valid JWT and record the new endpoint.
         const subscriptionData = extractSubscriptionData(subscription);
         await subscribePush({ body: subscriptionData });
-        await swDbSet(SW_DB_KEYS.lastSyncedEndpoint, subscription.endpoint);
+        await recordPushSync(subscription.endpoint, userId);
         await swDbDelete(SW_DB_KEYS.pendingEndpoint);
         logger.info('[usePushResync] Re-synced rotated push subscription');
       } catch (err) {

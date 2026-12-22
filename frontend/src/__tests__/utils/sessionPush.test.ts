@@ -1,0 +1,105 @@
+/**
+ * This browser's push subscription ends with the session: on a sign-out (removed on the backend
+ * while the session still works, then in the browser), and when the session ended some other way.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { createTestQueryClient } from '../test-utils';
+
+const calls = vi.hoisted(() => [] as string[]);
+const api = vi.hoisted(() => ({ unsubscribe: vi.fn(), logout: vi.fn() }));
+vi.mock('../../api-client/sdk.gen', () => ({
+  pushNotificationsControllerUnsubscribe: api.unsubscribe,
+  authControllerLogout: api.logout,
+}));
+const browser = vi.hoisted(() => ({ subscription: null as unknown }));
+vi.mock('../../utils/pushSubscription', () => ({
+  isPushSupported: () => true,
+  getCurrentPushSubscription: async () => browser.subscription,
+}));
+const deleted = vi.hoisted(() => [] as string[]);
+vi.mock('../../utils/swDb', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/swDb')>()),
+  swDbSet: vi.fn(),
+  swDbDelete: vi.fn(async (key: string) => {
+    deleted.push(key);
+  }),
+}));
+vi.mock('../../utils/socketSingleton', () => ({ disconnectSocket: vi.fn() }));
+
+import { signOutSession } from '../../utils/signOutSession';
+import { endLocalSession } from '../../utils/endLocalSession';
+import { PUSH_RELEASE_TIMEOUT_MS } from '../../utils/pushSession';
+
+const unsubscribeInBrowser = vi.fn();
+const endpoint = 'https://push.example/this-browser';
+
+const signOut = () =>
+  signOutSession({
+    queryClient: createTestQueryClient(),
+    voiceConnected: false,
+    leaveVoice: vi.fn(),
+    navigate: vi.fn(),
+  });
+
+describe('the push subscription when a session ends', () => {
+  beforeEach(() => {
+    calls.length = 0;
+    deleted.length = 0;
+    localStorage.clear();
+    browser.subscription = { endpoint, unsubscribe: unsubscribeInBrowser };
+    unsubscribeInBrowser.mockReset().mockImplementation(async () => {
+      calls.push('browser');
+      browser.subscription = null;
+      return true;
+    });
+    api.unsubscribe.mockReset().mockImplementation(async () => {
+      calls.push('backend');
+      return {};
+    });
+    api.logout.mockReset().mockImplementation(async () => {
+      calls.push('logout');
+      return { response: { ok: true, status: 201 } };
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it('sign-out removes it on the backend and in the browser before logging out, and forgets the markers', async () => {
+    await signOut();
+
+    expect(calls).toEqual(['backend', 'browser', 'logout']);
+    expect(api.unsubscribe).toHaveBeenCalledWith(expect.objectContaining({ body: { endpoint } }));
+    expect(deleted).toEqual(
+      expect.arrayContaining(['push:lastSyncedEndpoint', 'push:lastSyncedUserId', 'push:pendingEndpoint']),
+    );
+  });
+
+  it('offline, sign-out still removes it in the browser and completes', async () => {
+    api.unsubscribe.mockRejectedValue(new TypeError('Failed to fetch'));
+    api.logout.mockRejectedValue(new TypeError('Failed to fetch'));
+
+    await signOut();
+
+    expect(unsubscribeInBrowser).toHaveBeenCalledTimes(1);
+    expect(deleted).toContain('push:lastSyncedEndpoint');
+  });
+
+  it('a backend that never answers holds sign-out up only briefly, and the request is aborted', async () => {
+    vi.useFakeTimers();
+    api.unsubscribe.mockReturnValue(new Promise(() => {}));
+
+    const done = signOut();
+    await vi.advanceTimersByTimeAsync(PUSH_RELEASE_TIMEOUT_MS);
+    await done;
+
+    expect(api.unsubscribe.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(calls).toEqual(['browser', 'logout']);
+  });
+
+  it('a session ended elsewhere removes it in the browser, with no request', async () => {
+    endLocalSession(createTestQueryClient());
+
+    await vi.waitFor(() => expect(deleted).toContain('push:lastSyncedEndpoint'));
+    expect(unsubscribeInBrowser).toHaveBeenCalledTimes(1);
+    expect(api.unsubscribe).not.toHaveBeenCalled();
+  });
+});

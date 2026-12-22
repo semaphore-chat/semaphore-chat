@@ -9,6 +9,7 @@ import {
   refreshSessionUntilAnswered,
   endRefreshCooldown,
   onAuthFailure,
+  onAccountChanged,
   isServerSignOutOwed,
   type RefreshResult,
   type SignOutReason,
@@ -29,6 +30,8 @@ import { UserProfileProvider } from "../contexts/UserProfileProvider";
 import { logger } from "../utils/logger";
 import { removeUnobservedQueries } from "../utils/clearSessionCaches";
 import { endLocalSession } from "../utils/endLocalSession";
+import { reloadForNewAccount } from "../utils/reloadForNewAccount";
+import { releasePushSubscription } from "../utils/pushSession";
 import { isSigningOut } from "../utils/signOutSession";
 import { settleOwedServerSignOut } from "../utils/serverSignOut";
 import { clearShellSessionState } from "../shell/sessionState";
@@ -137,7 +140,11 @@ export function AuthGate() {
       // The session ended between visits. No session on this page, so no
       // endLocalSession: forget the new design's state of the one that ended,
       // but keep a `?design=` link opened now (it outlives the login redirect).
-      if (status === "rejected") clearShellSessionState(queryClient, { keepDesignPreview: true });
+      // Its push subscription goes too.
+      if (status === "rejected") {
+        clearShellSessionState(queryClient, { keepDesignPreview: true });
+        void releasePushSubscription();
+      }
       setAuthState(authStateAfterRefresh(status));
       return;
     }
@@ -186,6 +193,9 @@ export function AuthGate() {
       void validateToken();
     }
   }, [isCheckingOnboarding, onboardingChecked, onboardingCheckFailed, onboardingStatus, validateToken]);
+
+  // Another tab signed in as someone else: start over as them
+  useEffect(() => onAccountChanged(() => reloadForNewAccount(queryClient)), [queryClient]);
 
   // Listen for unrecoverable 401s during the session (e.g. refresh token
   // expired while the user was browsing). The interceptor calls

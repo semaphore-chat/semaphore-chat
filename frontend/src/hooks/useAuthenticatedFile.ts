@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useFileCache } from "../contexts/AvatarCacheContext";
 import { getAccessToken } from "../utils/tokenService";
+import { fetchWithSession } from "../utils/authenticatedFetch";
 import { getApiUrl } from "../config/env";
 import type { FileMetadata } from "../types/message.type";
 
@@ -123,16 +124,11 @@ export const useAuthenticatedFile = (
 
         // Fetch metadata if requested
         if (fetchMetadata) {
-          const token = getAccessToken();
-          if (!token) {
+          if (!getAccessToken()) {
             throw new Error("No authentication token found");
           }
 
-          const metadataResponse = await fetch(getApiUrl(`/file/${fileId}/metadata`), {
-            headers: {
-              Authorization: `Bearer ${token}`,
-            },
-          });
+          const metadataResponse = await fetchWithSession(getApiUrl(`/file/${fileId}/metadata`));
 
           if (!metadataResponse.ok) {
             throw new Error(`Failed to fetch metadata: ${metadataResponse.status}`);

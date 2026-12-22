@@ -2,6 +2,7 @@
 import React, { createContext, useContext, useRef, useCallback, useEffect, useMemo } from "react";
 import { getApiUrl } from "../config/env";
 import { getAccessToken } from "../utils/tokenService";
+import { fetchWithSession } from "../utils/authenticatedFetch";
 import { logger } from "../utils/logger";
 
 // Maximum number of cached blob URLs to prevent memory leaks
@@ -121,14 +122,11 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
     // 3. Start new fetch and track it
     const fetchPromise = (async () => {
       try {
-        const token = getAccessToken();
-        if (!token) {
+        if (!getAccessToken()) {
           throw new Error("No authentication token found");
         }
 
-        const response = await fetch(url, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const response = await fetchWithSession(url);
 
         if (!response.ok) {
           throw new Error(`Failed to fetch file: ${response.status}`);

@@ -38,6 +38,12 @@ vi.mock('../../utils/signOutSession', async (importOriginal) => ({
   isSigningOut: () => mockSigningOut,
 }));
 
+const mockReleasePush = vi.hoisted(() => vi.fn());
+vi.mock('../../utils/pushSession', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  releasePushSubscription: mockReleasePush,
+}));
+
 // Mock disconnectSocket so we can verify it's called on auth failure
 const mockDisconnectSocket = vi.fn();
 vi.mock('../../utils/socketSingleton', () => ({
@@ -523,6 +529,8 @@ describe('AuthGate', () => {
       // Refused, not unavailable: no retries
       expect(attempts).toBe(1);
       expect(screen.queryByText('Connecting...')).not.toBeInTheDocument();
+      // The session ended between visits: its push subscription goes too
+      expect(mockReleasePush).toHaveBeenCalled();
     });
 
     it('clears both access and refresh tokens on failed refresh', async () => {

@@ -1,7 +1,10 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { NavigateFunction } from "react-router-dom";
 import { disconnectSocket } from "./socketSingleton";
-import { clearSavedConnection } from "../features/voice/voiceActions";
+import { cancelPendingJoin, clearSavedConnection } from "../features/voice/voiceActions";
+import { cancelVoiceReconnect } from "../features/voice/reconnectControl";
+import { releasePushSubscription } from "./pushSession";
+import { isPushSupported } from "./pushSubscription";
 import { getElectronRefreshToken, markServerSignOutOwed } from "./tokenService";
 import { isElectron } from "./platform";
 import { endLocalSession } from "./endLocalSession";
@@ -52,10 +55,15 @@ async function run({
       // Best effort — don't block logout
     }
   }
+  // A join still connecting must not complete while the logout call runs
+  cancelVoiceReconnect();
+  cancelPendingJoin();
   // Before the logout call: no rejoin and no socket events (the server's
   // SESSION_TERMINATED for this very logout) while it runs
   clearSavedConnection();
   disconnectSocket();
+  // Needs the session, so before the logout call
+  if (isPushSupported()) await releasePushSubscription({ tellServer: true });
   let confirmed = false;
   try {
     // Electron clients must send refresh token in body since cookies don't work cross-origin
@@ -76,8 +84,8 @@ async function run({
 
 /**
  * The one user-initiated sign-out sequence (useLogout, behind every sign-out
- * control): leave voice (best effort), forget the saved voice connection and
- * drop the socket, call the logout endpoint (at most LOGOUT_REQUEST_TIMEOUT_MS,
+ * control): leave voice (best effort), cancel a join still connecting, forget
+ * the saved voice connection, drop the socket and the push subscription, call the logout endpoint (at most LOGOUT_REQUEST_TIMEOUT_MS,
  * with the Electron refresh token in the body), then always run the shared
  * local teardown (endLocalSession) and navigate to /login. Local sign-out
  * completes promptly even if the server can't be reached; on the web the

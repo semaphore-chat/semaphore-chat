@@ -33,7 +33,13 @@ vi.mock('../../utils/swDb', () => ({
     apiBaseUrl: 'push:apiBaseUrl',
     lastSyncedEndpoint: 'push:lastSyncedEndpoint',
     pendingEndpoint: 'push:pendingEndpoint',
+    lastSyncedUserId: 'push:lastSyncedUserId',
   },
+}));
+
+let signedInUserId: string | null = null;
+vi.mock('../../utils/tokenService', () => ({
+  getAccessTokenUserId: () => signedInUserId,
 }));
 
 import { usePushResync } from '../../hooks/usePushResync';
@@ -41,6 +47,7 @@ import { usePushResync } from '../../hooks/usePushResync';
 describe('usePushResync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    signedInUserId = null;
     swDbSet.mockResolvedValue(undefined);
     swDbDelete.mockResolvedValue(undefined);
     mutateAsync.mockResolvedValue({});
@@ -68,6 +75,36 @@ describe('usePushResync', () => {
     renderHook(() => usePushResync());
 
     await waitFor(() => expect(getCurrentPushSubscription).toHaveBeenCalled());
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['another user', 'user-a'],
+    ['no recorded user', null],
+  ])('re-POSTs an unchanged endpoint that was synced for %s', async (_name, syncedFor) => {
+    signedInUserId = 'user-b';
+    getCurrentPushSubscription.mockResolvedValue({ endpoint: 'https://push/same' });
+    swDbGet.mockImplementation(async (key: string) =>
+      key === 'push:lastSyncedUserId' ? syncedFor : 'https://push/same',
+    );
+
+    renderHook(() => usePushResync());
+
+    await waitFor(() => expect(swDbSet).toHaveBeenCalledWith('push:lastSyncedUserId', 'user-b'));
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+  });
+
+  it('does nothing for the same user and endpoint', async () => {
+    signedInUserId = 'user-a';
+    getCurrentPushSubscription.mockResolvedValue({ endpoint: 'https://push/same' });
+    swDbGet.mockImplementation(async (key: string) =>
+      key === 'push:lastSyncedUserId' ? 'user-a' : 'https://push/same',
+    );
+
+    renderHook(() => usePushResync());
+
+    await waitFor(() => expect(swDbGet).toHaveBeenCalledWith('push:lastSyncedUserId'));
+    await Promise.resolve();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 

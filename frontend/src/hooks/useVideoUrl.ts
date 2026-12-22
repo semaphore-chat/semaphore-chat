@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
+import { fetchWithSession } from '../utils/authenticatedFetch';
 import { isElectron } from '../utils/platform';
 import { logger } from '../utils/logger';
 
@@ -32,17 +33,14 @@ export function useVideoUrl(fileId: string | null): VideoUrlResult {
   const fetchSignedUrl = useCallback(async () => {
     if (!fileId) return;
 
-    const token = getAccessToken();
-    if (!token) {
+    if (!getAccessToken()) {
       logger.warn('[useVideoUrl] No access token for signed URL request');
       return;
     }
 
     setIsLoading(true);
     try {
-      const response = await fetch(getApiUrl(`/file/${fileId}/signed-url`), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const response = await fetchWithSession(getApiUrl(`/file/${fileId}/signed-url`));
 
       if (!response.ok) {
         throw new Error(`Signed URL request failed: ${response.status}`);

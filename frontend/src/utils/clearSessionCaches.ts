@@ -18,8 +18,20 @@ export function clearSessionCaches(queryClient: QueryClient): void {
   queryClient.clear();
   // A refetch still waiting for its burst to end belongs to the account too.
   cancelNotificationsRefetch(queryClient);
+  removeStoredProfiles();
   // In-flight uploads and their pending tiles belong to the account too.
   abortAllAttachmentSends();
+}
+
+/** Profiles that earlier versions kept in localStorage (`user_<id>`). */
+function removeStoredProfiles(): void {
+  try {
+    Object.keys(localStorage)
+      .filter((key) => key.startsWith("user_"))
+      .forEach((key) => localStorage.removeItem(key));
+  } catch {
+    // Storage unavailable: nothing was saved
+  }
 }
 
 /**

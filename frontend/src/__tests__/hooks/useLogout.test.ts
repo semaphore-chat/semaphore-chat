@@ -27,6 +27,7 @@ const mockClearSavedConnection = vi.fn().mockImplementation(() => {
 });
 vi.mock('../../features/voice/voiceActions', () => ({
   clearSavedConnection: () => mockClearSavedConnection(),
+  cancelPendingJoin: vi.fn(),
 }));
 
 const mockDisconnectSocket = vi.fn().mockImplementation(() => {

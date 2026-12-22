@@ -77,6 +77,16 @@ describe('endLocalSession: the new design session state', () => {
     expect(takeFirstAnnouncement('banner:heard')).toBe(true);
   });
 
+  it('removes profiles kept in localStorage, and leaves other keys', () => {
+    localStorage.setItem('user_u1', '{}');
+    localStorage.setItem('unrelated', 'keep');
+
+    endLocalSession(createTestQueryClient());
+
+    expect(localStorage.getItem('user_u1')).toBeNull();
+    expect(localStorage.getItem('unrelated')).toBe('keep');
+  });
+
   it('clears it once, with the per-tab state, before the cache clear', () => {
     endLocalSession(createTestQueryClient());
     expect(calls).toEqual(['clearComposerDrafts', 'clearShellSessionState', 'clearSessionCaches']);
