@@ -2,6 +2,20 @@ import { ApiProperty } from '@nestjs/swagger';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
 import { RegistrationModeValues } from '@/common/enums/swagger-enums';
 
+export class AttachmentTypeCapsDto {
+  @ApiProperty({ type: 'integer', format: 'int64' })
+  imageBytes: number;
+
+  @ApiProperty({ type: 'integer', format: 'int64' })
+  videoBytes: number;
+
+  @ApiProperty({ type: 'integer', format: 'int64' })
+  audioBytes: number;
+
+  @ApiProperty({ type: 'integer', format: 'int64' })
+  documentBytes: number;
+}
+
 export class PublicSettingsResponseDto {
   @ApiProperty()
   name: string;
@@ -11,6 +25,10 @@ export class PublicSettingsResponseDto {
 
   @ApiProperty({ type: 'integer', format: 'int64' })
   maxFileSizeBytes: number;
+
+  /** Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes. */
+  @ApiProperty({ type: AttachmentTypeCapsDto })
+  attachmentTypeCaps: AttachmentTypeCapsDto;
 
   /** The longest message text a client may send, in Unicode code points. */
   @ApiProperty({ type: 'integer', example: MAX_MESSAGE_LENGTH })

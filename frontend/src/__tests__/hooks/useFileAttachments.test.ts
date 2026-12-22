@@ -3,7 +3,20 @@ import { renderHook, act } from '@testing-library/react';
 import { useFileAttachments } from '../../data/chat/useFileAttachments';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
 // Mock the generated query options to return a controlled maxFileSizeBytes
-const mockPublicSettings = { registrationMode: 'OPEN', maxFileSizeBytes: 500 * 1024 * 1024 }; // 500MB
+interface MockPublicSettings {
+  registrationMode: string;
+  maxFileSizeBytes: number;
+  attachmentTypeCaps?: {
+    imageBytes: number;
+    videoBytes: number;
+    audioBytes: number;
+    documentBytes: number;
+  };
+}
+const mockPublicSettings: MockPublicSettings = {
+  registrationMode: 'OPEN',
+  maxFileSizeBytes: 500 * 1024 * 1024,
+}; // 500MB
 
 vi.mock('../../api-client/@tanstack/react-query.gen', () => ({
   instanceControllerGetPublicSettingsOptions: () => ({
@@ -16,6 +29,9 @@ let queryClient: ReturnType<typeof createTestQueryClient>;
 
 beforeEach(() => {
   queryClient = createTestQueryClient();
+  mockPublicSettings.registrationMode = 'OPEN';
+  mockPublicSettings.maxFileSizeBytes = 500 * 1024 * 1024;
+  delete mockPublicSettings.attachmentTypeCaps;
 });
 
 function renderFileAttachments() {
@@ -82,6 +98,149 @@ describe('useFileAttachments', () => {
 
       expect(result.current.validationError).not.toContain('10MB');
       expect(result.current.validationError).toContain('500 MB');
+    });
+  });
+
+  describe('with per-type attachment caps', () => {
+    beforeEach(() => {
+      mockPublicSettings.attachmentTypeCaps = {
+        imageBytes: 25 * 1024 * 1024,
+        videoBytes: 500 * 1024 * 1024,
+        audioBytes: 50 * 1024 * 1024,
+        documentBytes: 100 * 1024 * 1024,
+      };
+    });
+
+    it('rejects a 40 MB image over the image cap', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const file = createMockFile('photo.png', 40 * 1024 * 1024, 'image/png');
+      act(() => {
+        result.current.handleFileDrop([file]);
+      });
+
+      expect(result.current.selectedFiles).toHaveLength(0);
+      expect(result.current.validationError).toBe(
+        'File "photo.png" exceeds the 25 MB size limit',
+      );
+    });
+
+    it('accepts a 40 MB video under the 500 MB video cap', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const file = createMockFile('clip.mp4', 40 * 1024 * 1024, 'video/mp4');
+      act(() => {
+        result.current.handleFileDrop([file]);
+      });
+
+      expect(result.current.selectedFiles).toHaveLength(1);
+      expect(result.current.validationError).toBeNull();
+    });
+
+    it('uses the instance limit when it is smaller than the type cap', async () => {
+      mockPublicSettings.maxFileSizeBytes = 10 * 1024 * 1024;
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const file = createMockFile('clip.mp4', 40 * 1024 * 1024, 'video/mp4');
+      act(() => {
+        result.current.handleFileDrop([file]);
+      });
+
+      expect(result.current.selectedFiles).toHaveLength(0);
+      expect(result.current.validationError).toBe(
+        'File "clip.mp4" exceeds the 10 MB size limit',
+      );
+    });
+
+    it('keeps the good files of a mixed pick', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const bigImage = createMockFile('photo.png', 40 * 1024 * 1024, 'image/png');
+      const video = createMockFile('clip.mp4', 40 * 1024 * 1024, 'video/mp4');
+      const doc = createMockFile('notes.txt', 1024, 'text/plain');
+      act(() => {
+        result.current.handleFileDrop([bigImage, video, doc]);
+      });
+
+      expect(result.current.selectedFiles).toEqual([video, doc]);
+      expect(result.current.validationError).toBe(
+        'File "photo.png" exceeds the 25 MB size limit',
+      );
+    });
+
+    it('names every refused file of a pick', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const doc = createMockFile('notes.txt', 1024, 'text/plain');
+      act(() => {
+        result.current.handleFileDrop([
+          createMockFile('a.png', 40 * 1024 * 1024, 'image/png'),
+          createMockFile('b.mp3', 60 * 1024 * 1024, 'audio/mpeg'),
+          doc,
+        ]);
+      });
+
+      expect(result.current.selectedFiles).toEqual([doc]);
+      expect(result.current.validationError).toBe(
+        'File "a.png" exceeds the 25 MB size limit. File "b.mp3" exceeds the 50 MB size limit',
+      );
+    });
+
+    it('says both when a pick has a file that is too big and too many others', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const many = Array.from({ length: 11 }, (_, i) => createMockFile(`${i}.txt`, 10, 'text/plain'));
+      act(() => {
+        result.current.handleFileDrop([createMockFile('a.png', 40 * 1024 * 1024, 'image/png'), ...many]);
+      });
+
+      expect(result.current.selectedFiles).toEqual([]);
+      expect(result.current.validationError).toBe(
+        'File "a.png" exceeds the 25 MB size limit. Maximum 10 files per message',
+      );
+    });
+  });
+
+  describe('without attachmentTypeCaps from an older server', () => {
+    it('checks only the overall limit', async () => {
+      const { result } = renderFileAttachments();
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 10));
+      });
+
+      const image = createMockFile('photo.png', 40 * 1024 * 1024, 'image/png');
+      act(() => {
+        result.current.handleFileDrop([image]);
+      });
+      expect(result.current.selectedFiles).toHaveLength(1);
+      expect(result.current.validationError).toBeNull();
+
+      const huge = createMockFile('huge.png', 600 * 1024 * 1024, 'image/png');
+      act(() => {
+        result.current.handleFileDrop([huge]);
+      });
+      expect(result.current.selectedFiles).toHaveLength(1);
+      expect(result.current.validationError).toBe(
+        'File "huge.png" exceeds the 500 MB size limit',
+      );
     });
   });
 

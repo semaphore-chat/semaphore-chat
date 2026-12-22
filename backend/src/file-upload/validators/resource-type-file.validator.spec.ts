@@ -119,6 +119,28 @@ describe('ResourceTypeFileValidator', () => {
       expect(result).toBe(false);
     });
 
+    it('should accept each attachment type at its cap and reject one byte over', async () => {
+      const cases: Array<[string, string, number]> = [
+        ['image.png', 'image/png', 25 * 1024 * 1024],
+        ['video.mp4', 'video/mp4', 500 * 1024 * 1024],
+        ['audio.mp3', 'audio/mpeg', 50 * 1024 * 1024],
+        ['document.pdf', 'application/pdf', 100 * 1024 * 1024],
+      ];
+
+      for (const [originalname, mimetype, cap] of cases) {
+        expect(
+          await validator.isValid(
+            makeFile({ originalname, mimetype, size: cap }),
+          ),
+        ).toBe(true);
+        expect(
+          await validator.isValid(
+            makeFile({ originalname, mimetype, size: cap + 1 }),
+          ),
+        ).toBe(false);
+      }
+    });
+
     it('should return false when file is undefined', async () => {
       const result = await validator.isValid(undefined);
 

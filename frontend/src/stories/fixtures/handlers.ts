@@ -115,6 +115,12 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         name: scenario.instanceName,
         registrationMode: 'INVITE_ONLY',
         maxFileSizeBytes: 25 * 1024 * 1024,
+        attachmentTypeCaps: {
+          imageBytes: 25 * 1024 * 1024,
+          videoBytes: 500 * 1024 * 1024,
+          audioBytes: 50 * 1024 * 1024,
+          documentBytes: 100 * 1024 * 1024,
+        },
         maxMessageLength: MAX_MESSAGE_LENGTH,
         gifSearchEnabled: false,
         passwordResetEnabled: true,

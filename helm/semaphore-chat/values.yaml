@@ -256,7 +256,7 @@ ingress:
     nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
     nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
     # File upload size
-    nginx.ingress.kubernetes.io/proxy-body-size: "100m"
+    nginx.ingress.kubernetes.io/proxy-body-size: "512m"
     # WebSocket upgrade headers for Socket.IO and LiveKit
     nginx.ingress.kubernetes.io/websocket-services: "semaphore-backend"
     # Cookie-based sticky sessions (required for multi-replica Socket.IO)

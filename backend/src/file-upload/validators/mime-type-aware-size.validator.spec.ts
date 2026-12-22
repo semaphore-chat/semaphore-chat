@@ -194,6 +194,33 @@ describe('MimeTypeAwareSizeValidator', () => {
 
       expect(result).toBe(true);
     });
+
+    it.each([
+      ['video/mp4', 500],
+      ['image/png', 25],
+      ['audio/mpeg', 50],
+      ['application/pdf', 100],
+    ])(
+      'should accept %s at its cap and refuse one byte over',
+      (mimetype, capMB) => {
+        const makeFile = (size: number): Express.Multer.File => ({
+          fieldname: 'file',
+          originalname: 'test.bin',
+          encoding: '7bit',
+          mimetype,
+          size,
+          buffer: Buffer.from(''),
+          stream: null as any,
+          destination: '',
+          filename: '',
+          path: '',
+        });
+        const cap = capMB * 1024 * 1024;
+
+        expect(validator.isValid(makeFile(cap))).toBe(true);
+        expect(validator.isValid(makeFile(cap + 1))).toBe(false);
+      },
+    );
   });
 
   describe('buildErrorMessage', () => {
