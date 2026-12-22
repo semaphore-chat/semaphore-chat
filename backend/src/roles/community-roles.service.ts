@@ -6,6 +6,11 @@ import {
   PermissionsCacheService,
 } from './permissions-cache.service';
 import {
+  actionsToStore,
+  retryRoleEdit,
+  RoleChangedException,
+} from './merge-actions.util';
+import {
   Injectable,
   Logger,
   BadRequestException,
@@ -934,6 +939,29 @@ export class CommunityRolesService {
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
   ): Promise<RoleDto> {
+    return retryRoleEdit(updateRoleDto, () =>
+      this.applyRoleEdit(
+        roleId,
+        communityId,
+        updateRoleDto,
+        userId,
+        userInstanceRole,
+        tx,
+        pendingBumps,
+      ),
+    );
+  }
+
+  /** One read, check and write of a role edit. */
+  private async applyRoleEdit(
+    roleId: string,
+    communityId: string,
+    updateRoleDto: UpdateRoleDto,
+    userId?: string,
+    userInstanceRole?: string,
+    tx?: Prisma.TransactionClient,
+    pendingBumps?: EpochBump[],
+  ): Promise<RoleDto> {
     const database = tx || this.databaseService;
 
     // Check if role exists
@@ -977,6 +1005,8 @@ export class CommunityRolesService {
       );
     }
 
+    const actions = actionsToStore(existingRole.actions, updateRoleDto);
+
     // Validate actions if provided
     if (updateRoleDto.actions) {
       const validActions = Object.values(RbacActions);
@@ -993,8 +1023,8 @@ export class CommunityRolesService {
       // Privilege escalation prevention: only what you hold, and only for
       // what this edit adds — a role holding something you lack can still be
       // renamed or have that action removed (#690).
-      if (st) {
-        const added = updateRoleDto.actions.filter(
+      if (st && actions) {
+        const added = actions.filter(
           (action) => !existingRole.actions.includes(action),
         );
         this.assertHolds(st, added);
@@ -1030,13 +1060,11 @@ export class CommunityRolesService {
       updatedRole = await database.role.update({
         where: {
           id: roleId,
-          ...(updateRoleDto.actions && {
-            actions: { equals: existingRole.actions },
-          }),
+          ...(actions && { actions: { equals: existingRole.actions } }),
         },
         data: {
-          name: newName,
-          actions: updateRoleDto.actions,
+          name: updateRoleDto.name ? newName : undefined,
+          actions,
           ...(updateRoleDto.position !== undefined && {
             position: updateRoleDto.position,
           }),
@@ -1047,7 +1075,7 @@ export class CommunityRolesService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2025'
       ) {
-        throw new ConflictException('The role changed, reload and try again');
+        throw new RoleChangedException();
       }
       throw error;
     }

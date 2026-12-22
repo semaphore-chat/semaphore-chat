@@ -409,6 +409,40 @@ describe('InstanceRolesService', () => {
         });
       });
 
+      it('merges again from a fresh read when baseActions is sent', async () => {
+        const role = RoleFactory.build({
+          communityId: null,
+          isDefault: false,
+          actions: [RbacActions.READ_USER, RbacActions.BAN_USER],
+        });
+        const moved = { ...role, actions: [RbacActions.READ_USER] };
+        mockDatabase.role.findUnique
+          .mockResolvedValueOnce(role)
+          .mockResolvedValue(moved);
+        mockDatabase.role.update
+          .mockRejectedValueOnce(
+            new Prisma.PrismaClientKnownRequestError('not found', {
+              code: 'P2025',
+              clientVersion: 'test',
+            }),
+          )
+          .mockResolvedValue(moved);
+        mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
+        await service.updateInstanceRole(role.id, {
+          baseActions: role.actions,
+          actions: [...role.actions, RbacActions.UPDATE_USER],
+        });
+
+        expect(mockDatabase.role.update).toHaveBeenLastCalledWith({
+          where: { id: role.id, actions: { equals: moved.actions } },
+          data: {
+            name: undefined,
+            actions: [RbacActions.READ_USER, RbacActions.UPDATE_USER],
+          },
+        });
+      });
+
       it('leaves actions alone on a name-only edit', async () => {
         const role = RoleFactory.build({ communityId: null, isDefault: false });
         mockDatabase.role.findUnique.mockResolvedValue(role);

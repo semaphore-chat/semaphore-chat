@@ -7,6 +7,7 @@ import {
   IsEnum,
   IsIn,
   IsOptional,
+  IsString,
   IsUUID,
   ValidateNested,
 } from 'class-validator';
@@ -53,6 +54,9 @@ export class ChannelOverwritesDto {
 
   @ApiProperty({ type: [ChannelOverwriteDto] })
   overwrites: ChannelOverwriteDto[];
+
+  /** Changes whenever the preset or overwrites do; see `expectedRevision`. */
+  revision: string;
 }
 
 /** One channel in the management listing (shown even if not viewable). */
@@ -108,4 +112,13 @@ export class ReplaceChannelOverwritesDto {
   @ValidateNested({ each: true })
   @Type(() => ReplaceOverwriteInputDto)
   overwrites: ReplaceOverwriteInputDto[];
+
+  @ApiProperty({
+    required: false,
+    description:
+      'The `revision` the editor started from. If what is stored has changed since, the save is refused with 409.',
+  })
+  @IsOptional()
+  @IsString()
+  expectedRevision?: string;
 }

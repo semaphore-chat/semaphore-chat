@@ -79,6 +79,7 @@ export class ChannelPermissionsService {
       channelId: channel.id,
       preset: channel.preset,
       overwrites: channel.overwrites,
+      revision: overwritesRevision(channel.preset, channel.overwrites),
     };
   }
 
@@ -114,6 +115,7 @@ export class ChannelPermissionsService {
       position: c.position,
       preset: c.preset,
       overwrites: c.overwrites,
+      revision: overwritesRevision(c.preset, c.overwrites),
     }));
   }
 
@@ -144,6 +146,12 @@ export class ChannelPermissionsService {
     let written = false;
     for (let attempt = 0; !written && attempt <= MAX_RETRIES; attempt++) {
       const stored = await this.readStored(this.databaseService, channelId);
+      if (
+        dto.expectedRevision != null &&
+        dto.expectedRevision !== stored.revision
+      ) {
+        break;
+      }
       await this.validate(channel.communityId, rows, actor, stored.overwrites);
 
       written = await this.databaseService.$transaction(async (tx) => {

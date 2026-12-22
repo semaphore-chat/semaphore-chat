@@ -23,6 +23,7 @@ import { RoomEvents } from '@/rooms/room-subscription.events';
 import { createMockDatabase, UserFactory } from '@/test-utils';
 import { DEFAULT_ADMIN_ROLE } from '@/roles/default-roles.config';
 import { ReplaceChannelOverwritesDto } from './dto/channel-overwrite.dto';
+import { overwritesRevision } from './overwrites-revision.util';
 
 const CHANNEL = 'channel-1';
 const COMMUNITY = 'community-1';
@@ -155,6 +156,40 @@ describe('ChannelPermissionsService', () => {
       ).rejects.toBeInstanceOf(ConflictException);
       expect(db.$transaction).toHaveBeenCalledTimes(4);
       expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('saves when expectedRevision matches what is stored', async () => {
+      await service.replaceOverwrites(
+        CHANNEL,
+        {
+          ...announcement(),
+          expectedRevision: overwritesRevision(ChannelPreset.ANNOUNCEMENT, []),
+        },
+        admin,
+      );
+      expect(db.channelPermissionOverwrite.createMany).toHaveBeenCalled();
+    });
+
+    it('409s on a stale expectedRevision without writing or retrying', async () => {
+      db.channelPermissionOverwrite.findMany.mockResolvedValue([
+        concurrentDeny,
+      ]);
+
+      await expect(
+        service.replaceOverwrites(
+          CHANNEL,
+          {
+            ...announcement(),
+            expectedRevision: overwritesRevision(
+              ChannelPreset.ANNOUNCEMENT,
+              [],
+            ),
+          },
+          admin,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.channelPermissionOverwrite.findMany).toHaveBeenCalledTimes(1);
+      expect(db.$transaction).not.toHaveBeenCalled();
     });
 
     it("resyncs the socket room, then tells the channel's audience", async () => {
@@ -753,6 +788,7 @@ describe('ChannelPermissionsService', () => {
         channelId: CHANNEL,
         preset: ChannelPreset.ANNOUNCEMENT,
         overwrites: [],
+        revision: overwritesRevision(ChannelPreset.ANNOUNCEMENT, []),
       });
       expect(db.channel.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({

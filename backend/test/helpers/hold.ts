@@ -4,8 +4,9 @@
  * service's read and its write, so another request can land in between.
  */
 export function holdAfter(target: object, method: string, actorId: string) {
-  const methods = target as Record<string, (...args: unknown[]) => unknown>;
-  const original = methods[method].bind(target);
+  type Method = (...args: unknown[]) => Promise<unknown>;
+  const methods = target as Record<string, Method>;
+  const original: Method = methods[method].bind(target) as Method;
   let release!: () => void;
   let arrived!: () => void;
   const released = new Promise<void>((resolve) => (release = resolve));

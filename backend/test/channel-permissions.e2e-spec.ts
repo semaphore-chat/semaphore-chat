@@ -1124,5 +1124,41 @@ describe('Channel permissions (e2e)', () => {
         }),
       ]);
     });
+
+    it('refuses the second of two saves made from the same revision', async () => {
+      const channelId = await createChannel('cp-revision', false);
+      const url = `/api/channels/${channelId}/overwrites`;
+      const { revision } = (await as('owner').get(url).expect(200)).body as {
+        revision: string;
+      };
+      const save = (who: 'owner' | 'manager', action: RbacActions) =>
+        as(who)
+          .put(url, {
+            preset: 'NORMAL',
+            overwrites: [deny(null, action)],
+            expectedRevision: revision,
+          })
+          .then((res) => res);
+      const hold = holdAfter(
+        app.get(ChannelPermissionsService),
+        'validate',
+        id.manager,
+      );
+      try {
+        const first = save('manager', RbacActions.CREATE_MESSAGE);
+        await hold.reached;
+        expect((await save('owner', RbacActions.ATTACH_FILES)).status).toBe(
+          200,
+        );
+        hold.release();
+        expect((await first).status).toBe(409);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect(await stored(channelId)).toEqual([
+        expect.objectContaining({ deny: [RbacActions.ATTACH_FILES] }),
+      ]);
+    });
   });
 });

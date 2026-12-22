@@ -12096,6 +12096,13 @@
             "minimum": 1,
             "maximum": 100000,
             "description": "Position for ordering (lower = higher priority)"
+          },
+          "baseActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RbacAction"
+            },
+            "description": "The actions the editor started from. When sent, only the difference between it and `actions` is applied to what is stored, so changes made meanwhile are kept."
           }
         }
       },
@@ -16309,6 +16316,10 @@
           },
           "channelId": {
             "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Changes whenever the preset or overwrites do; see `expectedRevision`."
           }
         },
         "required": [
@@ -16318,7 +16329,8 @@
           "position",
           "name",
           "isPrivate",
-          "channelId"
+          "channelId",
+          "revision"
         ]
       },
       "ChannelOverwritesDto": {
@@ -16339,12 +16351,17 @@
           },
           "channelId": {
             "type": "string"
+          },
+          "revision": {
+            "type": "string",
+            "description": "Changes whenever the preset or overwrites do; see `expectedRevision`."
           }
         },
         "required": [
           "preset",
           "overwrites",
-          "channelId"
+          "channelId",
+          "revision"
         ]
       },
       "ReplaceOverwriteInputDto": {
@@ -16400,6 +16417,10 @@
             "items": {
               "$ref": "#/components/schemas/ReplaceOverwriteInputDto"
             }
+          },
+          "expectedRevision": {
+            "type": "string",
+            "description": "The `revision` the editor started from. If what is stored has changed since, the save is refused with 409."
           }
         },
         "required": [

@@ -459,6 +459,58 @@ describe('CommunityRolesService', () => {
   });
 
   describe('updateRole', () => {
+    const changed = () =>
+      new Prisma.PrismaClientKnownRequestError('not found', {
+        code: 'P2025',
+        clientVersion: 'test',
+      });
+    const stored = (actions: RbacActions[]) =>
+      RoleFactory.build({
+        id: 'role-123',
+        communityId: 'community-123',
+        isDefault: false,
+        actions,
+      });
+    const mergingEdit = () =>
+      service.updateRole('role-123', 'community-123', {
+        baseActions: [RbacActions.READ_MESSAGE],
+        actions: [RbacActions.READ_MESSAGE, RbacActions.CREATE_MESSAGE],
+      });
+
+    it('merges again from a fresh read when baseActions is sent', async () => {
+      const moved = stored([RbacActions.READ_MESSAGE, RbacActions.KICK_USER]);
+      mockDatabase.role.findUnique
+        .mockResolvedValueOnce(stored([RbacActions.READ_MESSAGE]))
+        .mockResolvedValue(moved);
+      mockDatabase.role.update
+        .mockRejectedValueOnce(changed())
+        .mockResolvedValue(moved);
+
+      await mergingEdit();
+
+      expect(mockDatabase.role.update).toHaveBeenLastCalledWith({
+        where: { id: 'role-123', actions: { equals: moved.actions } },
+        data: {
+          name: undefined,
+          actions: [
+            RbacActions.READ_MESSAGE,
+            RbacActions.KICK_USER,
+            RbacActions.CREATE_MESSAGE,
+          ],
+        },
+      });
+    });
+
+    it('409s after three retries', async () => {
+      mockDatabase.role.findUnique.mockResolvedValue(
+        stored([RbacActions.READ_MESSAGE]),
+      );
+      mockDatabase.role.update.mockRejectedValue(changed());
+
+      await expect(mergingEdit()).rejects.toThrow(ConflictException);
+      expect(mockDatabase.role.update).toHaveBeenCalledTimes(4);
+    });
+
     it('refuses with a conflict when the role changed since it was read', async () => {
       const existingRole = RoleFactory.build({
         id: 'role-123',
