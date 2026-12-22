@@ -32,3 +32,30 @@ export function MissedMessagesArrive(): JSX.Element {
     </div>
   );
 }
+
+/** Rows of uneven height, none of them the height the virtualiser guesses before it has measured them. */
+const LONG = Array.from({ length: 200 }, (_, i) =>
+  createMessage({ id: `l-${i + 1}`, sentAt: new Date(Date.UTC(2026, 0, 1) + (i + 1) * 60_000).toISOString() }),
+);
+
+/**
+ * A long history whose older rows are not measured yet: a reader who starts scrolling up while the list is still
+ * going to its newest message keeps the place they scroll to. `browser-tests/chat-reader-scrolls.spec.ts` drives it.
+ */
+export function LongHistory(): JSX.Element {
+  const [count, setCount] = useState(LONG.length - 1);
+  return (
+    <div style={{ height: '100dvh', display: 'flex', flexDirection: 'column' }}>
+      <button type="button" onClick={() => setCount(LONG.length)}>
+        Receive a message
+      </button>
+      <MessageListCore
+        orderedMessages={LONG.slice(0, count)}
+        isLoadingMore={false}
+        unreadCount={0}
+        lastReadIndex={-1}
+        renderRow={(message, { index }) => <p style={{ height: 30 + (index % 4) * 25 }}>message {message.id}</p>}
+      />
+    </div>
+  );
+}
