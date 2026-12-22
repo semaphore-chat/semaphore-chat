@@ -13,7 +13,6 @@
 //! wakes, and gives up after `max_attempts` (about 4 minutes, as the web). Proof against a real
 //! server that is frozen or restarted mid-call: `proof/test-blip.sh`.
 
-use crate::VideoSink;
 use crate::audio::apm::{Apm, AudioProcessing};
 use crate::audio::cpal_io::CpalIo;
 use crate::audio::mixer::{AudioSource, MAX_VOLUME_PERCENT, Mixer, MixerInput};
@@ -37,6 +36,7 @@ use crate::video::publish::{
     camera_publish_options, fit_capture,
 };
 use crate::video::{TrackCounters, TrackVideoStats, VideoDemand, layer_for, pump_frames};
+use crate::{ShownAt, VideoSink};
 use async_trait::async_trait;
 use futures_util::StreamExt;
 use livekit::options::{AudioEncoding, TrackPublishOptions};
@@ -377,6 +377,26 @@ impl Wanted {
     fn shows(&self, track_sid: &str) -> bool {
         self.demands.contains_key(track_sid)
     }
+
+    /// Where a tile shows `track_sid`: the largest size asked for, focused if any demand is.
+    fn shown_at(&self, track_sid: &str) -> Option<ShownAt> {
+        let mut shown: Option<ShownAt> = None;
+        for demand in self.demands.values().filter(|d| d.track_sid == track_sid) {
+            shown = Some(match shown {
+                None => ShownAt {
+                    width_px: demand.width_px,
+                    height_px: demand.height_px,
+                    focused: demand.focused,
+                },
+                Some(current) => ShownAt {
+                    width_px: current.width_px.max(demand.width_px),
+                    height_px: current.height_px.max(demand.height_px),
+                    focused: current.focused || demand.focused,
+                },
+            });
+        }
+        shown
+    }
 }
 
 /// Our own camera or screen, on its way to our preview tile. It is made and sent only while a tile
@@ -401,6 +421,12 @@ impl VideoSink for DemandedPreview {
         self.engine
             .upgrade()
             .is_some_and(|engine| lock(&engine.wanted).shows(track_sid))
+    }
+
+    fn shown_at(&self, track_sid: &str) -> Option<ShownAt> {
+        self.engine
+            .upgrade()
+            .and_then(|engine| lock(&engine.wanted).shown_at(track_sid))
     }
 }
 
@@ -4991,6 +5017,70 @@ mod tests {
             [usb(), None, None],
             "reopened on the new default"
         );
+    }
+
+    /// Our preview asks the engine where its tile is: the largest demand for its sid, focused if
+    /// any is.
+    #[test]
+    fn our_preview_is_shown_at_the_largest_demand_for_its_sid() {
+        struct NoSink;
+        impl VideoSink for NoSink {
+            fn on_frame(&self, _: &str, _: &crate::VideoFrameRef<'_>) {}
+            fn on_track_ended(&self, _: &str) {}
+        }
+        let mut wanted = Wanted::default();
+        wanted.demands.insert(
+            "one".into(),
+            VideoDemand {
+                track_sid: "own".into(),
+                width_px: 320,
+                height_px: 180,
+                focused: false,
+            },
+        );
+        wanted.demands.insert(
+            "two".into(),
+            VideoDemand {
+                track_sid: "own".into(),
+                width_px: 1280,
+                height_px: 720,
+                focused: true,
+            },
+        );
+        assert_eq!(
+            wanted.shown_at("own"),
+            Some(ShownAt {
+                width_px: 1280,
+                height_px: 720,
+                focused: true,
+            })
+        );
+        assert_eq!(wanted.shown_at("other"), None);
+
+        let (engine, _reports) = engine();
+        let shown = DemandedPreview {
+            sink: Arc::new(NoSink),
+            engine: Arc::downgrade(&engine.inner),
+        };
+        assert_eq!(shown.shown_at("own"), None);
+        engine.set_video_demands(vec![VideoDemand {
+            track_sid: "own".into(),
+            width_px: 640,
+            height_px: 360,
+            focused: false,
+        }]);
+        assert_eq!(
+            shown.shown_at("own"),
+            Some(ShownAt {
+                width_px: 640,
+                height_px: 360,
+                focused: false,
+            })
+        );
+        engine.set_video_demands(Vec::new());
+        assert_eq!(shown.shown_at("own"), None);
+        drop(engine);
+        assert_eq!(shown.shown_at("own"), None);
     }
 
     /// The reason strings the engine writes for the endings the server meant are the ones core

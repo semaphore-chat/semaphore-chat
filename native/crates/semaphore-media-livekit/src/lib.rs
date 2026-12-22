@@ -65,6 +65,14 @@ pub struct VideoFrameRef<'a> {
     pub uv_stride: u32,
 }
 
+/// Where a tile shows a track: its size in physical pixels, and whether it is the main view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ShownAt {
+    pub width_px: u32,
+    pub height_px: u32,
+    pub focused: bool,
+}
+
 /// Where decoded video goes, called from a media thread. This crate can't see GPUI, so the app
 /// implements it: over `VideoUploader` where the renderer has one, otherwise as an RGBA image.
 /// Core never sees frames, so a mobile build can render with its own LiveKit SDK.
@@ -75,5 +83,9 @@ pub trait VideoSink: Send + Sync {
     /// while this is false; frames we receive come only for demanded tracks anyway.
     fn wants(&self, _track_sid: &str) -> bool {
         true
+    }
+    /// Where `track_sid` is shown now; `None` when unknown.
+    fn shown_at(&self, _track_sid: &str) -> Option<ShownAt> {
+        None
     }
 }
