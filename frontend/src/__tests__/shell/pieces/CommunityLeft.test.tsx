@@ -15,7 +15,7 @@ import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
-import { createTestQueryClient, createChannel, createMockSocket } from '../../test-utils';
+import { createTestQueryClient, createChannel } from '../../test-utils';
 import type { MockSocket } from '../../test-utils/mockSocket';
 import { createTestHubWrapper } from '../../test-utils/wrappers';
 import { createEventBus } from '../../../socket-hub/emitter';
