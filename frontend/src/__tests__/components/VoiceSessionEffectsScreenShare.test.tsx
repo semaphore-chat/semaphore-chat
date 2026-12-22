@@ -23,6 +23,7 @@ vi.mock('../../hooks/useVoicePresenceHeartbeat', () => ({ useVoicePresenceHeartb
 vi.mock('../../hooks/useDeafenEffect', () => ({ useDeafenEffect: vi.fn() }));
 vi.mock('../../hooks/useServerMuteEffect', () => ({ useServerMuteEffect: vi.fn() }));
 vi.mock('../../hooks/useRemoteVolumeEffect', () => ({ useRemoteVolumeEffect: vi.fn() }));
+vi.mock('../../hooks/useSoundboardEvents', () => ({ useSoundboardEvents: vi.fn() }));
 vi.mock('../../hooks/useScreenShareSession', () => ({ useScreenShareSession: vi.fn() }));
 
 import VoiceSessionEffects from '../../components/Voice/VoiceSessionEffects';

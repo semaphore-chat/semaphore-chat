@@ -562,41 +562,25 @@ private fun ConversationChat(
     val composerState by composer.state.collectOnMain()
     val session = remember { checkNotNull(SemaphoreHost.current()) }
     val scope = rememberCoroutineScope()
-    // The system's pickers: no storage permission, a content URI per file, read only when sent.
+    // The system's pickers: no storage permission, a content URI per file, copied in at once.
     val picked: (List<Uri>) -> Unit = { uris ->
         if (uris.isNotEmpty()) {
-            scope.launch(UiDispatcher) {
-                // The limit current at this pick, not when the screen opened: a cold start from a
-                // notification opens the conversation before the server probe answers, so a cap
-                // remembered then would be the 10 MB fallback. One read feeds the picker's cap and
-                // the composer's check (the read is itself capped for this phone's heap).
-                val serverLimit = uploadLimitNow(session.host.core())
-                val readLimit = minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES)
-                // A pick that can't even be read (the provider refuses the query, the grant was
-                // revoked) is named in the tray instead of vanishing from the send.
-                val (files, unreadable) = withContext(Dispatchers.IO) {
-                    val readable = mutableListOf<PickedFile>()
-                    val refused = mutableListOf<String>()
-                    uris.forEach { uri ->
-                        try {
-                            readable += pickedFile(context.contentResolver, uri, readLimit)
-                        } catch (_: Exception) {
-                            refused += uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() } ?: "file"
-                        }
-                    }
-                    readable to refused
-                }
-                composer.attach(files, serverLimit)
-                unreadable.forEach(composer::unreadable)
+            // The limit current at this pick, not when the screen opened: a cold start from a
+            // notification opens the conversation before the server probe answers. The composer
+            // asks each URI about itself and copies it, so a rotation doesn't stop that.
+            val owner = { authority: String ->
+                runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
             }
+            val sources = pickSources(uris, context.packageName, owner, contentSource(context.contentResolver))
+            composer.prepare(sources, outgoingDir(context), uploadLimitNow(session.host.core()))
         }
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     // Take a photo or record a video with the camera app (#1178): into the tray like a pick.
-    val camera = rememberCamera(composer.conversation.toString(), readLimit = { attachmentReadLimit(session.host.core()) }) { captured ->
+    val camera = rememberCamera(composer.conversation.toString(), readLimit = { captureLimit(session.host.core()) }) { captured ->
         val serverLimit = uploadLimitNow(session.host.core())
-        composer.attach(listOf(captured.picked(minOf(serverLimit, ANDROID_MAX_ATTACHMENT_BYTES))), serverLimit)
+        composer.attach(listOf(captured.picked(outgoingDir(context))), serverLimit)
     }
     // The image and video viewer over a message's media, and its Save and Share.
     // Kept across a rotation: the viewer stays open, and a save picker's answer still has its item.
@@ -710,6 +694,7 @@ private fun ConversationChat(
             onTakePhoto = camera.takePhoto,
             onRecordVideo = camera.recordVideo,
             onRemoveFile = composer::removeFile,
+            onCancelPreparing = composer::cancelPreparing,
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
                     if (!session.files.open(file.fileId, file.name, file.mimeType)) {

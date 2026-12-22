@@ -285,7 +285,7 @@ describe('ChannelPermissionsService', () => {
         ],
       ],
       [
-        'READ_CHANNEL (visibility overwrites wait for phase 3)',
+        'View on EVERYONE (the private switch is that)',
         [
           {
             targetType: OverwriteTarget.EVERYONE,
@@ -360,7 +360,7 @@ describe('ChannelPermissionsService', () => {
       await expect(
         service.replaceOverwrites(
           CHANNEL,
-          { preset: ChannelPreset.CUSTOM, overwrites },
+          { preset: ChannelPreset.CUSTOM, overwrites, includesView: true },
           admin,
         ),
       ).rejects.toBeInstanceOf(BadRequestException);
@@ -486,10 +486,10 @@ describe('ChannelPermissionsService', () => {
       });
     });
 
-    it('says which actions it accepts, and View is not yet one', async () => {
+    it('says which actions it accepts, View among them', async () => {
       const result = await service.getOverwrites(CHANNEL);
       expect(result.overridableActions).toContain(A.CREATE_MESSAGE);
-      expect(result.overridableActions).not.toContain(A.READ_CHANNEL);
+      expect(result.overridableActions).toContain(A.READ_CHANNEL);
     });
 
     it('unchanged entries are not re-checked (an admin can keep a higher-ranked rule while editing others)', async () => {
@@ -927,6 +927,135 @@ describe('ChannelPermissionsService', () => {
           }),
         }),
       );
+    });
+  });
+
+  describe('View entries', () => {
+    const denyView = {
+      targetType: OverwriteTarget.ROLE,
+      roleId: MOD_ROLE,
+      allow: [],
+      deny: [A.READ_CHANNEL],
+    };
+    const save = (
+      extra: Partial<ReplaceChannelOverwritesDto> = {},
+      overwrites: ReplaceChannelOverwritesDto['overwrites'] = [denyView],
+    ) =>
+      service.replaceOverwrites(
+        CHANNEL,
+        {
+          preset: ChannelPreset.CUSTOM,
+          overwrites,
+          includesView: true,
+          ...extra,
+        },
+        admin,
+      );
+    /** The actor sees the channel now / after the save. */
+    const actorSees = (now: boolean, after: boolean) =>
+      channelAccess.viewersAmong.mockImplementation((_c, ids, change) =>
+        Promise.resolve(new Set((change?.overwrites ? after : now) ? ids : [])),
+      );
+
+    beforeEach(() => actorSees(true, true));
+
+    it('keeps the stored View entries unless the editor says it sends them', async () => {
+      db.channelPermissionOverwrite.findMany.mockResolvedValue([denyView]);
+      const post = {
+        targetType: OverwriteTarget.EVERYONE,
+        allow: [],
+        deny: [A.CREATE_MESSAGE],
+      };
+      for (const includesView of [undefined, false]) {
+        db.channelPermissionOverwrite.createMany.mockClear();
+        await save({ includesView }, [post]);
+        const [{ data }] = db.channelPermissionOverwrite.createMany.mock
+          .calls[0] as [{ data: object[] }];
+        expect(data).toContainEqual(
+          expect.objectContaining({
+            roleId: MOD_ROLE,
+            deny: [A.READ_CHANNEL],
+          }),
+        );
+      }
+      db.channelPermissionOverwrite.createMany.mockClear();
+      await save({}, [post]);
+      expect(
+        JSON.stringify(db.channelPermissionOverwrite.createMany.mock.calls),
+      ).not.toContain(A.READ_CHANNEL);
+    });
+
+    it('tells the whole community when View changed, else the audience', async () => {
+      channelAccess.audienceRoomFor.mockResolvedValue(CHANNEL);
+      await save();
+      expect(websocket.sendToRoom).toHaveBeenLastCalledWith(
+        `community:${COMMUNITY}`,
+        ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+        { communityId: COMMUNITY, channelId: CHANNEL },
+      );
+      await service.replaceOverwrites(CHANNEL, announcement(), admin);
+      expect(websocket.sendToRoom).toHaveBeenLastCalledWith(
+        CHANNEL,
+        ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+        { communityId: COMMUNITY, channelId: CHANNEL },
+      );
+    });
+
+    it.each([
+      [false, true, 'Only people who can see this channel'],
+      [true, false, 'would hide the channel from you'],
+    ])(
+      'refuses a View change (sees now %s, after %s)',
+      async (now, after, message) => {
+        actorSees(now, after);
+        await expect(save()).rejects.toThrow(message);
+        expect(db.$transaction).not.toHaveBeenCalled();
+      },
+    );
+
+    it('lets an instance owner change View of a channel they are not in', async () => {
+      actorSees(false, false);
+      await service.replaceOverwrites(
+        CHANNEL,
+        {
+          preset: ChannelPreset.CUSTOM,
+          overwrites: [denyView],
+          includesView: true,
+        },
+        UserFactory.build({ role: InstanceRole.OWNER }),
+      );
+      expect(db.$transaction).toHaveBeenCalled();
+    });
+
+    it('refuses a View deny that someone ranked at or above would lose sight by', async () => {
+      permissions.getRank.mockResolvedValue({ best: 10, isTop: false });
+      permissions.usersRankedAtOrAbove.mockResolvedValue(
+        new Map([['peer', []]]),
+      );
+      channelAccess.viewersAmong.mockImplementation((_c, ids, change) =>
+        Promise.resolve(
+          new Set(ids.filter((id) => !(id === 'peer' && change?.overwrites))),
+        ),
+      );
+      await expect(save()).rejects.toThrow('This would remove READ_CHANNEL');
+    });
+
+    it('starts over when the channel turned private under the save', async () => {
+      let reads = 0;
+      db.channel.findUnique.mockImplementation((args: { select: object }) =>
+        Promise.resolve(
+          'preset' in args.select
+            ? {
+                id: CHANNEL,
+                preset: ChannelPreset.CUSTOM,
+                isPrivate: ++reads > 1,
+                overwrites: [],
+              }
+            : { id: CHANNEL, communityId: COMMUNITY },
+        ),
+      );
+      await save();
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
     });
   });
 });

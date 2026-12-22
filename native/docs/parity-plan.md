@@ -189,7 +189,7 @@ All live under `pages/EditCommunityPage.tsx` tabs and `components/Community/`, `
 | Deep links `semaphore://` (community, channel, DM, invite, reset-password) | `electron/deep-link-parser.ts`, `hooks/useDeepLinks.ts`, `utils/deepLinkStash.ts` | done (`ui/src/nav` parses; `app/src/desktop.rs` routes a forwarded or clicked link; registration in `main.rs` and `links.rs` for Linux and Windows). `semaphore://reset-password?token=` is native's own addition: the web's parser has no reset host |
 | Single instance (second launch focuses the first, forwards links) | `electron/main.ts` `requestSingleInstanceLock` | done (`semaphore-platform-desktop/src/instance.rs`; `main.rs` forwards a second launch's links and exits, and an updated build waits for the lock) |
 | System tray: show/hide, close to tray, check updates, quit | `electron/main.ts` `setupTray`, `buildTrayContextMenu` | done: show/hide, close to tray, Check for Updates, quit and the unread dot/overlay (`semaphore-platform-desktop/src/tray/`); the item runs the settings button's check and is disabled exactly when that button is (no updater, or one already working) |
-| Application menu | `electron/main.ts` `setupApplicationMenu` | done (W13: the full tree below, About and Check for Updates included; reload, dev tools and zoom left out) |
+| Application menu | `electron/main.ts` `setupApplicationMenu` | done (W13: the full tree below, About and Check for Updates included; reload and dev tools left out) |
 | Auto-update (check, progress, install) | `electron/main.ts` electron-updater, `components/Electron/AutoUpdater.tsx` | done, with the differences `docs/packaging.md` lists: the feed is the signed `native-preview-feed` release, compiled into `release.yml` builds only (Ed25519 `latest.json.sig`, verified before parsing), the AppImage replaces itself and restarts, `.deb`/`.rpm` are downloaded and the user installs them (Electron does it under `pkexec`; native never elevates), and Windows is announced only (the card links the release page) |
 | Window position/size remembered | `electron/main.ts` window state | done (`app/src/desktop.rs`: bounds and maximized saved and restored) |
 | Native notifications with click | `electron/main.ts` `notification:*` | done (`app/src/notifier.rs`; `root/inbox.rs`) |
@@ -207,9 +207,8 @@ and renderer, links to the project site and docs, the package's `THIRD-PARTY-LIC
 shipped one, and Copy version. The tree goes to `cx.set_menus`, which the pinned GPUI draws only
 on macOS (its Linux and Windows platforms store the menus and never show them), so on those
 platforms the same actions are on key bindings (Ctrl+Q quit, Ctrl+W close or hide to tray, F11
-full screen) and About is also in the account menu. Left out on purpose: reload, force reload and
-the developer tools (there is no webview), zoom (the kit draws in px, so a window-level rem scale
-would need kit changes), and macOS's hide, hide others and unhide (GPUI has no menu item for those
+full screen, Ctrl+Plus, Ctrl+Minus and Ctrl+0 zoom) and About is also in the account menu. Left out on purpose: reload, force reload and
+the developer tools (there is no webview), and macOS's hide, hide others and unhide (GPUI has no menu item for those
 roles). Help also has Check for Updates, as Electron's does: it runs the settings' Desktop app
 tab's check (`ui/src/settings/desktop.rs`) and is disabled exactly when that button is, as the
 tray's item is.

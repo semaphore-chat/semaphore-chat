@@ -9,6 +9,7 @@ import {
   loginUser,
   E2eApp,
 } from './helpers/e2e-app';
+import { lockHarness } from './helpers/lock-harness';
 
 /**
  * Who ends up on a private channel's member list when requests overlap,
@@ -87,54 +88,7 @@ describe('Channel visibility races (e2e)', () => {
     return (res.body as { id: string }).id;
   }
 
-  /**
-   * Hold a lock in a transaction of the test's own. `release(finish)` runs
-   * `finish` inside that transaction, commits it, and resolves once done.
-   */
-  function hold(lock: (tx: Prisma.TransactionClient) => Promise<unknown>) {
-    let open!: (
-      finish?: (tx: Prisma.TransactionClient) => Promise<unknown>,
-    ) => void;
-    const gate = new Promise<
-      ((tx: Prisma.TransactionClient) => Promise<unknown>) | undefined
-    >((resolve) => (open = resolve));
-    let locked!: () => void;
-    const ready = new Promise<void>((resolve) => (locked = resolve));
-    const done = db.$transaction(
-      async (tx) => {
-        await lock(tx);
-        locked();
-        const finish = await gate;
-        await finish?.(tx);
-      },
-      { timeout: 60_000, maxWait: 10_000 },
-    );
-    return {
-      locked: Promise.race([ready, done]),
-      release: (
-        finish?: (tx: Prisma.TransactionClient) => Promise<unknown>,
-      ) => {
-        open(finish);
-        return done;
-      },
-    };
-  }
-
-  /** Bounded poll: wait until at least `n` backends wait for a lock. */
-  async function waitBlocked(n: number) {
-    const deadline = Date.now() + 15_000;
-    for (;;) {
-      const [{ count }] = await db.$queryRaw<{ count: number }[]>`
-        SELECT count(*)::int AS count FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'
-          AND pid <> pg_backend_pid()`;
-      if (count >= n) return;
-      if (Date.now() > deadline) {
-        throw new Error(`fewer than ${n} backends blocked on a lock`);
-      }
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-  }
+  const { hold, waitBlocked } = lockHarness(() => db);
 
   const lockChannelRow =
     (channelId: string) => (tx: Prisma.TransactionClient) =>
@@ -233,11 +187,11 @@ describe('Channel visibility races (e2e)', () => {
   it('a flip that overlaps the removal of its actor leaves no row behind', async () => {
     const admin = await newAdmin();
     const channelId = await newChannel(false);
-    // The flip's insert needs the user row (foreign key): holding it exclusively
-    // parks the flip right after its checks
+    // The flip share-locks the actor's roles after their membership: holding
+    // them exclusively parks the flip with the membership locked
     const gate = hold(
       (tx) =>
-        tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${id[admin]} FOR UPDATE`,
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "userId" = ${id[admin]} FOR UPDATE`,
     );
     await gate.locked;
 
@@ -284,6 +238,133 @@ describe('Channel visibility races (e2e)', () => {
 
     expect((await add).status).toBe(403);
     expect(await rows(channelId, admin)).toBe(0);
+  });
+
+  /** A private channel with `who` on its list, so they may add to it. */
+  async function channelManagedBy(who: string) {
+    const channelId = await newChannel(true);
+    await as('owner')
+      .post('/api/channel-membership', { userId: id[who], channelId })
+      .expect(201);
+    return channelId;
+  }
+
+  async function newMember() {
+    const who = await newUser('member');
+    await as('owner')
+      .post('/api/membership', { userId: id[who], communityId })
+      .expect(201);
+    return who;
+  }
+
+  it('adding someone while they leave: both finish', async () => {
+    const admin = await newAdmin();
+    const leaver = await newMember();
+    const channelId = await channelManagedBy(admin);
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "Membership" WHERE "userId" = ${id[leaver]} AND "communityId" = ${communityId} FOR SHARE`,
+    );
+    await gate.locked;
+
+    const leaving = start(
+      as(leaver).del(`/api/membership/leave/${communityId}`),
+    );
+    await waitBlocked(1);
+    const adding = start(
+      as(admin).post('/api/channel-membership', {
+        userId: id[leaver],
+        channelId,
+      }),
+    );
+    await Promise.race([adding, waitBlocked(2)]);
+    await gate.release();
+
+    expect((await leaving).status).toBe(204);
+    expect([201, 403]).toContain((await adding).status);
+    expect(await rows(channelId, leaver)).toBe(0);
+    expect(
+      await db.membership.count({
+        where: { userId: id[leaver], communityId },
+      }),
+    ).toBe(0);
+  });
+
+  it('taking a role from an admin while they add someone: both finish', async () => {
+    const remover = await newAdmin();
+    const adder = await newAdmin();
+    const member = await newMember();
+    const channelId = await channelManagedBy(adder);
+    const extra = await db.role.create({
+      data: { communityId, name: 'crv-extra', position: 500, actions: [] },
+    });
+    // The lowest id, so it is locked before the adder's admin role
+    const assignment = await db.userRoles.create({
+      data: {
+        id: '00000000-0000-0000-0000-000000000000',
+        userId: id[adder],
+        communityId,
+        roleId: extra.id,
+        isInstanceRole: false,
+      },
+    });
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "id" = ${assignment.id} FOR SHARE`,
+    );
+    await gate.locked;
+
+    const taking = start(
+      as(remover).del(
+        `/api/roles/community/${communityId}/users/${id[adder]}/roles/${extra.id}`,
+      ),
+    );
+    await waitBlocked(1);
+    const adding = start(
+      as(adder).post('/api/channel-membership', {
+        userId: id[member],
+        channelId,
+      }),
+    );
+    await waitBlocked(2);
+    await gate.release();
+
+    expect((await taking).status).toBe(204);
+    expect((await adding).status).toBe(201);
+  });
+
+  it("adding someone does not wait for the adder's roles in another community", async () => {
+    const admin = await newAdmin();
+    const member = await newMember();
+    const channelId = await channelManagedBy(admin);
+    const other = await as('owner')
+      .post('/api/community', { name: 'Races elsewhere', description: 'e2e' })
+      .expect(201);
+    const otherId = (other.body as { id: string }).id;
+    await as('owner')
+      .post('/api/membership', { userId: id[admin], communityId: otherId })
+      .expect(201);
+    // As a role removal in the other community holds them
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "userId" = ${id[admin]} AND "communityId" = ${otherId} FOR UPDATE`,
+    );
+    await gate.locked;
+
+    const adding = start(
+      as(admin).post('/api/channel-membership', {
+        userId: id[member],
+        channelId,
+      }),
+    );
+    const first = await Promise.race([
+      adding.then((res) => res.status),
+      waitBlocked(1).then(() => 'blocked'),
+    ]);
+    await gate.release();
+    await adding;
+
+    expect(first).toBe(201);
   });
 
   describe('invite sign-ups and the general channel', () => {

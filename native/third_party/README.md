@@ -6,7 +6,7 @@
 | File | What |
 |---|---|
 | `series` | Each vendored crate: version, sha256 of its `.crate`, its patch |
-| `patches/gpui-pre.patch` | `VideoSurfaceId`, `Nv12Frame`, `VideoUploader`, `Window::video_uploader`, `Window::paint_video_surface`; `image` formats cut to what the app can receive, see below; `ImageCacheItem::from_future`, so `LruImageCache` can shrink a decode to its drawn size in the load (off the UI thread) |
+| `patches/gpui-pre.patch` | `VideoSurfaceId`, `Nv12Frame`, `VideoUploader`, `Window::video_uploader`, `Window::paint_video_surface`; `image` formats cut to what the app can receive, see below; `ImageCacheItem::from_future`, so `LruImageCache` can shrink a decode to its drawn size in the load (off the UI thread); UI zoom in `Window`, see below |
 | `patches/gpui-pre-wgpu.patch` | Linux: NV12 textures updated in place from the latest parked frame before each draw, drawn in z-order with rounded corners; device-lost handling; images (polychrome sprites) filtered from tile-local coordinates; emoji to the colour emoji font, see below |
 | `patches/gpui-pre-windows.patch` | Windows: the same over D3D11: a `Surface` shader, dynamic R8 and R8G8 textures, parked frames flushed before each draw |
 | `patches/gpui-pre-linux.patch` | Ours, not the video agent's: close to tray and activation tokens on X11 and Wayland, see below; and the window appearance starts dark, and the Settings portal's "no preference" reads as dark, so "Match system" on a desktop without the portal (bare Hyprland or sway) gives the design default rather than light |
@@ -109,6 +109,35 @@ from the should-close callback twice and shows again (without the fix it panics 
 as the crash report), and `close-request quit` closes and the app goes on. A real compositor (Hyprland, KDE, GNOME) is on the manual checklist in
 `docs/slice-app.md`. If a GPUI bump changes `WaylandWindowState` or the frame loop, port this and
 rerun the probe.
+
+## UI zoom (ours)
+
+`Window` has a per-window `ui_zoom` (1.0 is the platform's own scale; `set_ui_zoom` recomputes
+through `bounds_changed`). The effective scale factor is `platform scale x zoom`, and every pixel
+value crossing between `Window` and the platform window is converted. Marked `Semaphore patch: UI
+zoom`. Three coordinate spaces:
+
+- **Desktop px**: what the platform window speaks (`content_size`, event positions,
+  its own `window_bounds`).
+- **UI px**: what elements see. `UI px = desktop px / zoom`.
+- **Device px**: `UI px x platform scale x zoom` = `UI px x Window::scale_factor()`.
+
+| Where | Conversion |
+|---|---|
+| `src/interactive.rs` `PlatformInput::scale_positions` | Input events divide positions by the zoom (`on_input` calls it with `1 / ui_zoom`). Exhaustive match: scroll pixel deltas scale, line deltas do not; touch, long-press, touch-drag, back-gesture and file-drop positions scale; keys do not |
+| `src/window.rs` `bounds_changed` | `scale_factor = platform.scale_factor() * zoom`; `viewport_size = content_size / zoom`; `mouse_position = platform.mouse_position() / zoom` |
+| `src/window.rs` `on_input` | The one place platform input is converted, before `dispatch_event`. Not inside `dispatch_event`: accessibility clicks and test helpers already pass UI px |
+| `src/window.rs` `bounds`, `visual_viewport_bounds`, `insets` | Divide by zoom (UI px). `fully_visible_bounds` calls `self.insets()`, not the platform's |
+| `src/window.rs` `resize`, `show_window_menu`, `set_client_inset`, `set_client_corner_radii`, `set_input_region` | Multiply by zoom before the platform call. `client_inset` stays UI px |
+| `src/window.rs` `window_bounds`, `inner_window_bounds` | Divide by zoom (UI px): gpui-component's `window_border.rs` and `popup_menu.rs` compare them with `mouse_position` and element sizes. `desktop_window_bounds` is the unconverted one, for what is saved and reopened (`save_window_state`, `default_bounds`). `set_exclusive_zone` and `set_traffic_light_position` are unchanged (layer-shell and macOS only, unused here) |
+| `src/window.rs` `test_platform`, `src/platform/test/window.rs` `TestPlatformValues` | Test support only: what a test window's platform reports (pointer, decorations, insets) and what GPUI last passed to it |
+| `src/platform.rs` `PlatformInputHandler` | `bounds_for_range`, `selection_bounds_for_range`, `element_bounds` multiply the handler's result by zoom; `selected_bounds` multiplies its result once (it calls the raw handler); `character_index_for_point` divides the incoming point. `ime_candidate_bounds` has no change: it goes through `bounds_for_range` |
+
+After a GPUI bump, `grep -n 'platform_window\.' src/window.rs`: any call that passes or returns
+`Pixels` needs a decision; then run the zoom tests (`cargo test --locked -p semaphore-ui zoom`,
+which are `src/kit/zoom_tests.rs`). `PlatformInput::scale_positions` must stay exhaustive, without
+`_`, so a new input variant fails to compile. The likeliest conflicts on a bump are `on_input` and
+`bounds_changed`.
 
 ## Swapping in a new patch set
 

@@ -10,7 +10,7 @@
 //!
 //! 1. once per notification id (a reconnect can replay one);
 //! 2. not when already read, nor for this user's own message;
-//! 3. not shown when desktop notifications are off (`desktopEnabled`, which the web ignores), but
+//! 3. not shown when desktop notifications are off (`desktopEnabled`), but
 //!    its sound still plays when `playSound` is on (`Verdict::SoundOnly`);
 //! 4. DMs only with `dmNotifications`; a channel's level (its own, else the default): `Muted`
 //!    stops everything, `Mentions` stops channel messages; thread replies ignore the level;

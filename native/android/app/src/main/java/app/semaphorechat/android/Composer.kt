@@ -20,17 +20,27 @@ import app.semaphorechat.android.screens.ComposerMode
 import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.MentionSuggestion
 import app.semaphorechat.android.screens.PickedFileModel
+import app.semaphorechat.android.screens.PreparingModel
 import app.semaphorechat.android.screens.SuggestionKind
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPermissions
 import uniffi.semaphore.Conversation
@@ -67,11 +77,11 @@ private const val SEEN_MAX = 500
 /** At most this many suggestions are listed; the list shows [ComposerCaps.SUGGESTIONS_SHOWN] then scrolls. */
 const val SUGGESTIONS_MAX = 25
 
-/**
- * Bytes a tray may bring back after reading its files ran out of memory: two full-cap files. What
- * doesn't fit is named in the tray's problem line rather than silently dropped.
- */
-const val RESTORE_BYTES = 20L * 1024 * 1024
+/** How often a copy's progress is shown: every hundredth of the file, and at least this far apart. */
+private const val PREPARING_STEP_BYTES = 256L * 1024
+
+/** Where a provider's blocking calls are left when they don't return. */
+private val readers = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
 /** The composer's problem line after a picked GIF couldn't be sent (no pending row to retry from). */
 const val GIF_NOT_SENT = "Couldn't send the GIF"
@@ -371,6 +381,8 @@ class ComposerStore(
     /** A saved edit was refused (core put the message back): the chat says so. */
     /** A save was refused: the reason in words fit to show, or null for the generic line. */
     private val onEditFailed: (String?) -> Unit = {},
+    /** Copies a picked file in, given its limit and the folder; a test's fakes the disk. */
+    private val copierFor: (limit: Long, dir: File) -> ShareCopier = { limit, dir -> pickCopier(limit, dir) },
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -383,6 +395,13 @@ class ComposerStore(
     /** Files picked for the next message, in the tray's order. */
     private val files = mutableListOf<PickedFile>()
     private var fileProblem: String? = null
+    /** Something joined the problem line while the composer wasn't on screen: the next pick keeps it. */
+    private var problemUnseen = false
+    /** The picks being copied in, and what the one in turn has come to. Under [lock]. */
+    private val preparing = LinkedHashSet<Job>()
+    private var preparingNow: PreparingModel? = null
+    /** One pick's files are copied at a time, so free space is checked against what is there. */
+    private val copying = Mutex()
     private var canAttach = true
     private var channelName = ""
     private var query: String? = null
@@ -426,7 +445,7 @@ class ComposerStore(
         val draft: TextFieldValue,
         val picked: List<MentionSuggestion>,
         val files: List<PickedFile>,
-        val fileProblem: String?,
+        var fileProblem: String?,
         val reply: ComposerMode.Replying?,
     )
 
@@ -543,12 +562,151 @@ class ComposerStore(
         if (picks.isEmpty()) return
         synchronized(lock) {
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
-            if (mode is ComposerMode.Editing) return
-            val limit = maxFileBytes ?: uploadLimitNow(core)
-            fileProblem = attachProblem(files.size, picks, canAttach, channelName, limit) { typeLimitNow(core, it.mimeType, limit) }
-            if (fileProblem == null) files += picks else picks.forEach { runCatching { it.discard() } }
+            if (closed || mode is ComposerMode.Editing) {
+                discard(picks)
+                return
+            }
+            newPick()
+            add(picks, maxFileBytes ?: uploadLimitNow(core))
+        }
+    }
+
+    /**
+     * [picks] into the tray (the one put aside, while an edit is open) unless the rules refuse
+     * them; else [problem], or nothing. Under [lock].
+     */
+    private fun add(picks: List<PickedFile>, limit: Long, problem: String? = null) {
+        val held = stash.takeIf { mode is ComposerMode.Editing }
+        val refused = attachProblem((held?.files ?: files).size, picks, canAttach, channelName, limit) {
+            typeLimitNow(core, it.mimeType, limit)
+        }
+        if (refused != null) discard(picks)
+        val added = if (refused == null) picks else emptyList()
+        if (held != null) {
+            stash = Stash(held.draft, held.picked, held.files + added, held.fileProblem, held.reply)
+        } else {
+            files += added
+        }
+        note(refused ?: problem)
+        publish()
+    }
+
+    /**
+     * [problem] on the tray's line (the one put aside, while an edit is open), after what is there:
+     * only the reader's own pick, removal or send clears it. Under [lock].
+     */
+    private fun note(problem: String?) {
+        if (problem == null) return
+        fun joined(old: String?) = (old?.lines().orEmpty() + problem.lines()).distinct().joinToString("\n")
+        val held = stash.takeIf { mode is ComposerMode.Editing }
+        if (held != null) held.fileProblem = joined(held.fileProblem) else fileProblem = joined(fileProblem)
+        if (!shown) problemUnseen = true
+    }
+
+    /** A new pick: a line the reader has seen goes; one that arrived while they were away stays. Under [lock]. */
+    private fun newPick() {
+        if (!problemUnseen) fileProblem = null
+    }
+
+    private fun discard(picks: List<PickedFile>) = picks.forEach { runCatching { it.discard() } }
+
+    /**
+     * Files were picked from another app: each is copied into [dir] as a stream, then joins the
+     * tray as [attach] would have it. The limits are checked on what the picker says before
+     * copying, and on the copy. Send waits meanwhile; [cancelPreparing] stops it. It runs on the
+     * composer's own scope, so a rotation or leaving the screen doesn't stop it.
+     */
+    fun prepare(picks: List<() -> ShareSource>, dir: File, maxFileBytes: Long? = null) {
+        if (picks.isEmpty()) return
+        val job = scope.launch(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            copying.withLock { copyIn(picks, dir, maxFileBytes) }
+        }
+        synchronized(lock) {
+            if (closed || mode is ComposerMode.Editing) {
+                job.cancel()
+                return
+            }
+            preparing += job
+            if (preparingNow == null) preparingNow = PreparingModel(null, 1, picks.size, 0, null)
+            newPick()
             publish()
         }
+        job.invokeOnCompletion {
+            synchronized(lock) {
+                if (preparing.remove(job)) {
+                    if (preparing.isEmpty()) preparingNow = null
+                    publish()
+                }
+            }
+        }
+        job.start()
+    }
+
+    /** Stops the copying: those picks' copies, finished or not, are deleted. */
+    fun cancelPreparing(): Unit = synchronized(lock) {
+        val jobs = preparing.toList()
+        preparing.clear()
+        preparingNow = null
+        jobs.forEach { it.cancel() }
+        publish()
+    }
+
+    private suspend fun copyIn(picks: List<() -> ShareSource>, dir: File, maxFileBytes: Long?) {
+        val job = currentCoroutineContext().job
+        val sources = picks.map { sourceOf(it) }
+        val limit = maxFileBytes ?: uploadLimitNow(core)
+        synchronized(lock) {
+            if (!job.isActive) return
+            val queued = (stash?.takeIf { mode is ComposerMode.Editing }?.files ?: files).size
+            val claimed = sources.map { source -> PickedFile(source.name, source.sizeBytes, source.mimeType) { ByteArray(0) } }
+            val refused = attachProblem(queued, claimed, canAttach, channelName, limit) { typeLimitNow(core, it.mimeType, limit) }
+            if (refused != null) {
+                note(refused)
+                publish()
+                return
+            }
+        }
+        val copies = mutableListOf<SharedFile>()
+        var problem: String? = null
+        var failed = 0
+        var handed = false
+        try {
+            sources.forEachIndexed { index, source ->
+                val step = maxOf((source.sizeBytes ?: 0) / 100, PREPARING_STEP_BYTES)
+                var shown = -1L
+                fun show(copied: Long) {
+                    if (copied / step == shown) return
+                    shown = copied / step
+                    synchronized(lock) {
+                        if (job !in preparing) return
+                        preparingNow = PreparingModel(source.name, index + 1, sources.size, copied, source.sizeBytes)
+                        publish()
+                    }
+                }
+                show(0)
+                val typeLimit = typeLimitNow(core, source.mimeType, limit)
+                val result = copierFor(typeLimit, dir).copy(listOf(source), written = ::show)
+                copies += result.files
+                if (result.failures.isNotEmpty()) {
+                    failed++
+                    if (problem == null) problem = failureText(result.failures, typeLimit)
+                }
+            }
+            synchronized(lock) {
+                if (!job.isActive || closed) return
+                handed = true
+                add(copies.map { it.picked() }, limit, problem?.let { if (failed > 1) "$it and ${failed - 1} more" else it })
+            }
+        } finally {
+            if (!handed) copies.forEach { it.file.delete() }
+        }
+    }
+
+    /** What a pick says about itself; one that doesn't answer in time can't be read. */
+    private suspend fun sourceOf(pick: () -> ShareSource): ShareSource {
+        val query = readers.async { runCatching(pick).getOrNull() }
+        return withTimeoutOrNull(SHARE_STALL_MS) { query.await() }
+            ?: ShareSource("file", null, "application/octet-stream") { null }
     }
 
     /**
@@ -564,11 +722,10 @@ class ComposerStore(
             setField(TextFieldValue(joined, TextRange(joined.length)), signal = false, suggest = false)
         }
         attach(picks, maxFileBytes)
-        // Why some of the share didn't come along (a file too large, unreadable), unless the tray
-        // already says something about this pick.
+        // Why some of the share didn't come along (a file too large, unreadable).
         if (problem != null) {
             synchronized(lock) {
-                if (fileProblem == null) fileProblem = problem
+                note(problem)
                 publish()
             }
         }
@@ -578,6 +735,7 @@ class ComposerStore(
     fun removeFile(index: Int): Unit = synchronized(lock) {
         if (index in files.indices) runCatching { files.removeAt(index).discard() }
         fileProblem = null
+        problemUnseen = false
         publish()
     }
 
@@ -587,7 +745,7 @@ class ComposerStore(
      */
     fun unreadable(name: String) {
         synchronized(lock) {
-            fileProblem = "Couldn't read \"$name\""
+            note("Couldn't read \"$name\"")
             publish()
         }
     }
@@ -611,8 +769,11 @@ class ComposerStore(
         val text = wellFormed(raw).trim()
         val reply = current as? ComposerMode.Replying
         val (picks, sending) = synchronized(lock) {
+            // The files still being copied in go with the words: Send waits for them.
+            if (preparing.isNotEmpty()) return
             if (text.isEmpty() && files.isEmpty()) return
             fileProblem = null
+            problemUnseen = false
             // The reply goes with this send; the bar closes at once, with the field.
             if (reply != null && mode == reply) mode = ComposerMode.Normal
             (picked.toList().also { picked.clear() }) to files.toList().also { files.clear() }
@@ -623,25 +784,18 @@ class ComposerStore(
         scope.launch {
             try {
                 val mentions = draftMentions(text, picks, ::lookup)
-                // Read only now, one at a time and capped while reading (a picker's size can be wrong).
-                val drafts = withContext(Dispatchers.IO) { sending.map { OutgoingFile(it.name, it.mimeType, FileBody.Bytes(it.read())) } }
+                // Core streams each copy from its path, and deletes it once it is attached or
+                // removed. A refused send leaves them, for the tray they come back to.
+                val drafts = withContext(Dispatchers.IO) { sending.map(::outgoingFile) }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
                 core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
-                // Sent: a shared file's or a photo's copy in the cache isn't needed any more.
-                sending.forEach { runCatching { it.discard() } }
+                // Sent: the copies are core's now; anything read into the draft is done with.
+                discard(sending.filter { it.file == null })
             } catch (cancelled: CancellationException) {
                 restore(raw, picks, sending, null, reply = reply)
                 throw cancelled
             } catch (unreadable: UnreadableFile) {
                 restore(raw, picks, sending, "Couldn't read \"${unreadable.name}\"", reply = reply)
-            } catch (_: OutOfMemoryError) {
-                // Reading the picks ran the device out of memory: the text must come back, and only
-                // as many files as the tray can honestly hold again. The tray says why, rather than
-                // "Couldn't bring back", which would blame the pick for a file that is fine.
-                restore(
-                    raw, picks, sending, null, budget = RESTORE_BYTES, reply = reply,
-                    droppedLead = "This phone ran out of memory for",
-                )
             } catch (error: Exception) {
                 // Not only CoreException: nothing that goes wrong here may end the process or the text.
                 // A refusal (core's "Messages can be at most ...") says why under the field.
@@ -661,7 +815,7 @@ class ComposerStore(
         val reply = synchronized(lock) {
             val current = mode
             if (current is ComposerMode.Editing) return
-            if (fileProblem == GIF_NOT_SENT) fileProblem = null
+            fileProblem = fileProblem?.lines()?.filter { it != GIF_NOT_SENT }?.joinToString("\n")?.ifEmpty { null }
             (current as? ComposerMode.Replying)?.also {
                 mode = ComposerMode.Normal
             }.also { publish() }
@@ -675,42 +829,33 @@ class ComposerStore(
             } catch (_: Exception) {
                 synchronized(lock) {
                     if (reply != null && mode == ComposerMode.Normal) mode = reply
-                    fileProblem = GIF_NOT_SENT
+                    note(GIF_NOT_SENT)
                     publish()
                 }
             }
         }
     }
 
-    /**
-     * Puts an unsent draft back: alone if the field is still empty, else before what was typed since.
-     * With a [budget], only files whose sizes fit it come back in order; the rest are named in
-     * [fileProblem] rather than dropped silently, after [droppedLead].
-     */
+    /** A picked file as core takes it. A copy the cache no longer has can't be sent. */
+    private fun outgoingFile(pick: PickedFile): OutgoingFile {
+        val copy = pick.file
+        val body = if (copy == null) {
+            FileBody.Bytes(pick.read())
+        } else {
+            if (!copy.isFile) throw UnreadableFile(pick.name)
+            FileBody.Path(copy.absolutePath, deleteWhenDone = true)
+        }
+        return OutgoingFile(pick.name, pick.mimeType, body)
+    }
+
+    /** Puts an unsent draft back: alone if the field is still empty, else before what was typed since. */
     private fun restore(
         text: String,
         picks: List<MentionSuggestion>,
         sent: List<PickedFile>,
         problem: String?,
-        budget: Long? = null,
         reply: ComposerMode.Replying? = null,
-        droppedLead: String = "Couldn't bring back",
     ) {
-        var kept = sent
-        val missing = mutableListOf<PickedFile>()
-        if (budget != null) {
-            var used = 0L
-            kept = sent.filter { file ->
-                val size = file.sizeBytes ?: 0L
-                if (used + size <= budget) {
-                    used += size
-                    true
-                } else {
-                    missing += file
-                    false
-                }
-            }
-        }
         synchronized(lock) {
             // While an edit is open, what comes back joins the draft put aside for it.
             val held = stash
@@ -719,21 +864,20 @@ class ComposerStore(
                 stash = Stash(
                     TextFieldValue(back, TextRange(back.length)),
                     held.picked + picks.filter { it !in held.picked },
-                    kept + held.files,
+                    sent + held.files,
                     held.fileProblem,
                     held.reply ?: reply,
                 )
+                note(problem)
                 publish()
                 return
             }
             // The reply comes back too, unless another has started since.
             if (reply != null && mode == ComposerMode.Normal) mode = reply
             picks.filter { it !in picked }.forEach { picked += it }
-            files.addAll(0, kept)
-            fileProblem = listOfNotNull(
-                problem,
-                missing.takeIf { it.isNotEmpty() }?.joinToString(", ") { "\"${it.name}\"" }?.let { "$droppedLead $it" },
-            ).joinToString("; ").ifEmpty { null }
+            // The session ended under the send: no tray will show them again.
+            if (closed) discard(sent) else files.addAll(0, sent)
+            note(problem)
             publish()
         }
         // Snapshot state may be written from any thread; the field picks it up next frame.
@@ -809,6 +953,7 @@ class ComposerStore(
         }
         fileProblem = held?.fileProblem
         mode = held?.reply ?: ComposerMode.Normal
+        if (shown) problemUnseen = false
         return held?.draft ?: TextFieldValue()
     }
 
@@ -861,7 +1006,11 @@ class ComposerStore(
 
     /** On screen with the app resumed, or not: a timeout's countdown runs only while shown. */
     fun setShown(shown: Boolean) {
-        synchronized(lock) { this.shown = shown }
+        synchronized(lock) {
+            this.shown = shown
+            // While an edit is open the line put aside isn't drawn: it is seen when the edit ends.
+            if (shown && mode !is ComposerMode.Editing) problemUnseen = false
+        }
         if (shown) {
             refresh()
         } else {
@@ -878,6 +1027,12 @@ class ComposerStore(
     /** The session ended: stop the typing sender and the countdown. */
     fun close(): Unit = synchronized(lock) {
         closed = true
+        preparing.toList().forEach { it.cancel() }
+        preparing.clear()
+        preparingNow = null
+        discard(files + stash?.files.orEmpty())
+        files.clear()
+        stash = null
         tick?.cancel()
         tick = null
         typingIdle?.cancel()
@@ -959,6 +1114,7 @@ class ComposerStore(
             mode,
             counter = length?.takeIf { it.showCounter }?.remaining?.toInt(),
             overLimit = length?.over == true,
+            preparing = preparingNow,
         )
     }
 

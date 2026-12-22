@@ -10,6 +10,7 @@ const m = vi.hoisted(() => ({ useSoundboard: vi.fn() }));
 vi.mock('../../../data/soundboard', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../data/soundboard')>()),
   useSoundboard: m.useSoundboard,
+  useSoundboardBoard: () => ({ blockedReason: null, coolingDown: false, playingSoundId: null, stop: vi.fn() }),
 }));
 
 import { RoomSoundboard, RoomSoundboardView } from '../../../shell/lounge/screens/room/RoomSoundboard';
@@ -63,7 +64,7 @@ describe('RoomSoundboardView', () => {
     // No emoji: the speaker glyph, with the name under it.
     expect(screen.getByRole('button', { name: 'Bruh' }).textContent).toContain('🔊');
     await user.click(airhorn);
-    expect(play).toHaveBeenCalledWith('f-0');
+    expect(play).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'f-0' }));
     // Picking leaves the board open, so a second clip is one press away.
     expect(screen.getByRole('group', { name: 'Sounds' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Airhorn' })).toBeInTheDocument();
@@ -81,8 +82,8 @@ describe('RoomSoundboardView', () => {
     ]);
     await user.click(screen.getByRole('button', { name: 'Airhorn' }));
     await user.click(screen.getByRole('button', { name: 'Big airhorn' }));
-    expect(play).toHaveBeenNthCalledWith(1, 'f-1');
-    expect(play).toHaveBeenNthCalledWith(2, 'f-1');
+    expect(play).toHaveBeenNthCalledWith(1, expect.objectContaining({ fileId: 'f-1' }));
+    expect(play).toHaveBeenNthCalledWith(2, expect.objectContaining({ fileId: 'f-1' }));
   });
 
   it('holds many sounds and long names (the cell ellipsises, its name is whole)', async () => {
@@ -92,7 +93,7 @@ describe('RoomSoundboardView', () => {
     expect(screen.getAllByRole('button')).toHaveLength(30);
     const long = screen.getByRole('button', { name: 'The extremely long airhorn sound from the Friday night raid' });
     await user.click(long);
-    expect(play).toHaveBeenCalledWith('f-3');
+    expect(play).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'f-3' }));
   });
 
   it('is idle before it opens (nothing to play yet)', () => {
@@ -107,7 +108,39 @@ describe('RoomSoundboard', () => {
     const { user } = renderWithKit(<RoomSoundboard communityId="c-1" open />);
     expect(m.useSoundboard).toHaveBeenCalledWith('c-1', true);
     await user.click(await screen.findByRole('button', { name: 'Airhorn' }));
-    expect(m.useSoundboard.mock.results[0].value.play).toHaveBeenCalledWith('f-0');
+    expect(m.useSoundboard.mock.results[0].value.play).toHaveBeenCalledWith(expect.objectContaining({ fileId: 'f-0' }));
     await waitFor(() => expect(screen.getByRole('group', { name: 'Sounds' })).toBeInTheDocument());
+  });
+});
+
+describe('RoomSoundboardView board states (#1309)', () => {
+  const board = (props: Partial<Parameters<typeof RoomSoundboardView>[0]>) => {
+    const play = vi.fn();
+    const stop = vi.fn();
+    const result = renderWithKit(
+      <RoomSoundboardView status="ready" sounds={SOUNDS} play={play} retry={vi.fn()} stop={stop} {...props} />,
+    );
+    return { ...result, play, stop };
+  };
+
+  it('offers Stop for your playing sound', async () => {
+    const { user, stop } = board({ playingSoundId: 's-0' });
+    await user.click(screen.getByRole('button', { name: 'Stop Airhorn' }));
+    expect(stop).toHaveBeenCalled();
+  });
+
+  it('says why it is off and plays nothing', async () => {
+    const { user, play } = board({ blockedReason: 'Undeafen to play sounds.' });
+    expect(screen.getByText('Undeafen to play sounds.')).toBeInTheDocument();
+    const cell = screen.getByRole('button', { name: 'Bruh' });
+    expect(cell).toHaveAttribute('aria-disabled', 'true');
+    await user.click(cell);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it('is off during the cooldown', async () => {
+    const { user, play } = board({ coolingDown: true });
+    await user.click(screen.getByRole('button', { name: 'Bruh' }));
+    expect(play).not.toHaveBeenCalled();
   });
 });

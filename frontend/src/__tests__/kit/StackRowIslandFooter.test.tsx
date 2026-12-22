@@ -162,3 +162,16 @@ describe('ListRow trailing slot', () => {
     expect(getComputedStyle(slot).flexShrink).toBe('0');
   });
 });
+
+describe('Stack inset', () => {
+  it('pads its sides from the space tokens', () => {
+    renderWithKit(
+      <Stack gap="sm" inset="sm">
+        <span>a</span>
+      </Stack>,
+    );
+    const style = getComputedStyle(screen.getByText('a').parentElement!);
+    expect(style.paddingLeft).toBe(`${tokens.space.sm}px`);
+    expect(style.paddingRight).toBe(`${tokens.space.sm}px`);
+  });
+});

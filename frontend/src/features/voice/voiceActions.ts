@@ -14,7 +14,7 @@ import {
   type VoiceJoinTarget,
   type VoiceState,
 } from "../../contexts/VoiceContext";
-import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState } from "../../api-client/sdk.gen";
+import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerRefreshPresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState, soundboardControllerPlaySound, soundboardControllerStopSound } from "../../api-client/sdk.gen";
 import { queryClient } from "../../queryClient";
 
 import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
@@ -36,6 +36,11 @@ import { recordJoinAttempt, recentlyMediaUnreachable, setJoinAttemptIce, type Jo
 import { reportJoinFailure } from "./joinFailureReport";
 import { getIceSummary } from "./iceSummary";
 import { TRACK_SOURCE } from "./livekitEvents";
+import { soundEvents, soundEventPlayer } from "./soundEventPlayer";
+import { soundboardGrantAllows } from "./soundboardGrant";
+import { ErrorCode } from "@semaphore-chat/shared";
+import { getSoundboardVolume } from "./soundboardVolume";
+import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
 import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
 
 // Storage key must match useDeviceSettings.ts
@@ -483,7 +488,14 @@ async function connectToLiveKitRoom(
   token: string,
   setRoom: (room: Room | null) => void,
   dispatch: React.Dispatch<VoiceAction>,
-  options: { startMuted?: boolean; pending?: PendingJoin; attempt?: AttemptStart; deps?: VoiceActionDeps } = {},
+  options: {
+    startMuted?: boolean;
+    pending?: PendingJoin;
+    attempt?: AttemptStart;
+    deps?: VoiceActionDeps;
+    /** The server takes soundboard presses for this room (#1309). */
+    soundEvents?: boolean;
+  } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
   // Dynamically import livekit-client (and its Web Worker timer shim) here —
@@ -501,6 +513,8 @@ async function connectToLiveKitRoom(
   installLivekitWorkerTimers();
   throwIfCancelled(options.pending);
   const room = new Room(getRoomOptions());
+  // Marked before anyone can reach the room: it is published (setRoom) while the mic is still opening.
+  if (options.soundEvents) roomsWithSoundEvents.add(room);
   if (options.pending) {
     // A hang-up from here on disconnects this room, which aborts connect().
     options.pending.room = room;
@@ -698,6 +712,14 @@ async function connectToLiveKitRoom(
   return room;
 }
 
+/** Rooms whose token answer had `soundEvents`: a server that takes presses (#1309). Others play the old way. */
+const roomsWithSoundEvents = new WeakSet<Room>();
+
+/** True except when an E2E test plays an old client (`window.__lkWithoutSoundEvents`). */
+function canPlaySoundEvents(): boolean {
+  return !(isVoiceTestHookEnabled() && (window as unknown as VoiceTestHookWindow).__lkWithoutSoundEvents);
+}
+
 // =============================================================================
 // CHANNEL VOICE ACTIONS
 // =============================================================================
@@ -803,7 +825,12 @@ export async function joinVoiceChannel(
     // refreshes the session and retries the request (api-client-config.ts).
     const { data: tokenResponse } = await requestVoiceToken(join, (signal) =>
       livekitControllerGenerateToken({
-        body: { roomId: channelId, identity: user.id, name: user.displayName || user.username },
+        body: {
+          roomId: channelId,
+          identity: user.id,
+          name: user.displayName || user.username,
+          ...(canPlaySoundEvents() && { soundEvents: true }),
+        },
         throwOnError: true,
         signal,
       }),
@@ -813,7 +840,8 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps });
+    const soundEvents = !!tokenResponse.soundEvents && canPlaySoundEvents();
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps, soundEvents });
     throwIfCancelled(join);
 
     dispatch({
@@ -938,6 +966,9 @@ function sendLeavePresence(channelId: string): void {
 
 /** Tear down a room: soundboard graph and LiveKit connection, in parallel. */
 async function disposeRoom(room: Room): Promise<void> {
+  // Nothing keeps sounding once the call is left, switched or lost.
+  soundEvents.stopAll();
+  soundEventPlayer.dispose();
   const { soundboardPlayer } = await import("./soundboardPlayer");
   const results = await Promise.allSettled([
     soundboardPlayer.dispose(room),
@@ -1190,20 +1221,14 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   }
 }
 
-/**
- * Play a soundboard sound to everyone in the voice channel.
- *
- * Fetches the authenticated audio blob for `fileId`, then hands it to the
- * WebAudio-backed soundboard player which publishes a mixed track into the
- * LiveKit room (audible to remote participants) and monitors locally.
- */
-export async function playSoundboard(fileId: string, deps: VoiceActionDeps) {
-  const room = deps.getRoom();
-  if (!room) {
-    logger.warn('[Voice] playSoundboard: not connected to a room');
-    return;
-  }
-
+/** The old way: fetch the file and publish it as the `soundboard` track (an old server, or `carrier: 'track'`). */
+async function playSoundboardTrack(
+  room: Room,
+  fileId: string,
+  deps: VoiceActionDeps,
+  cancelled: () => boolean = () => false,
+): Promise<{ ended: Promise<void> }> {
+  const dropped = { ended: Promise.resolve() };
   if (!getAccessToken()) {
     throw new Error('Not authenticated');
   }
@@ -1215,7 +1240,133 @@ export async function playSoundboard(fileId: string, deps: VoiceActionDeps) {
   const arrayBuffer = await response.arrayBuffer();
 
   const { soundboardPlayer } = await import("./soundboardPlayer");
-  await soundboardPlayer.play(room, fileId, arrayBuffer);
+  // Left or stopped during the fetch: nothing to play.
+  if (deps.getRoom() !== room || cancelled()) return dropped;
+  const monitorGain = deps.getVoiceState().isDeafened ? 0 : getSoundboardVolume() / 100;
+  return soundboardPlayer.play(room, fileId, arrayBuffer, { monitorGain });
+}
+
+/** The body of a refused press, as far as it is read. */
+interface PlayRefusal {
+  statusCode?: number;
+  errorCode?: unknown;
+  message?: unknown;
+  retryAfterMs?: number;
+}
+
+/**
+ * Play a soundboard sound to everyone in the voice channel (#1309).
+ *
+ * With a server that takes presses: POST, then play what the answer says (never
+ * from the event). `carrier: 'event'`: every client plays the file itself.
+ * `carrier: 'track'` (someone in the call has an old client): publish it as a
+ * track, the old way. With an old server: the old way, without the POST. A 429
+ * disables the board for `retryAfterMs`; nothing is retried.
+ */
+export async function playSoundboard(sound: { id: string; fileId: string }, deps: VoiceActionDeps) {
+  const room = deps.getRoom();
+  const state = deps.getVoiceState();
+  const channelId = state.currentChannelId;
+  if (!room || !channelId) {
+    logger.warn('[Voice] playSoundboard: not connected to a room');
+    return;
+  }
+  if (state.isDeafened) return;
+
+  if (!roomsWithSoundEvents.has(room)) {
+    await playSoundboardTrack(room, sound.fileId, deps);
+    return;
+  }
+
+  const canSendTrack =
+    room.state === 'connected' &&
+    !state.isServerMuted &&
+    soundboardGrantAllows(room.localParticipant.permissions);
+  const press = () =>
+    soundboardControllerPlaySound({
+      path: { channelId },
+      body: { soundId: sound.id, canSendTrack },
+      throwOnError: true,
+    });
+  let played;
+  try {
+    try {
+      ({ data: played } = await press());
+    } catch (error) {
+      const notInCall = (error as PlayRefusal | undefined)?.errorCode === ErrorCode.SOUNDBOARD_NOT_IN_CALL;
+      if (!notInCall || deps.getRoom() !== room) throw error;
+      // Presence can lapse while still in the call: refresh it and press once more.
+      await voicePresenceControllerRefreshPresence({ path: { channelId }, throwOnError: true });
+      if (deps.getRoom() !== room) return;
+      ({ data: played } = await press());
+    }
+  } catch (error) {
+    // Left or switched meanwhile: the refusal is about a call you are no longer in.
+    if (deps.getRoom() !== room) return;
+    const refusal = (error ?? {}) as PlayRefusal;
+    if (refusal.statusCode === 429) {
+      soundEvents.setCooldown(refusal.retryAfterMs ?? 1_000);
+      return;
+    }
+    logger.warn('[Voice] The soundboard press was refused:', error);
+    deps.showNotification?.(
+      typeof refusal.message === 'string' ? refusal.message : "Couldn't play the sound",
+      'error',
+    );
+    return;
+  }
+  // Left or switched while the server answered.
+  if (deps.getRoom() !== room) return;
+
+  if (played.carrier === 'track') {
+    let cancelled = false;
+    let finish: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    // Recorded first: this replaces (and stops) your last sound before the new clip starts.
+    void soundEvents.played(played, {
+      own: true,
+      track: {
+        ended,
+        stop: () => {
+          cancelled = true;
+          void import("./soundboardPlayer").then(({ soundboardPlayer }) => soundboardPlayer.stop());
+        },
+      },
+    });
+    try {
+      const clip = await playSoundboardTrack(room, sound.fileId, deps, () => cancelled);
+      void clip.ended.then(finish);
+    } catch (error) {
+      finish();
+      deps.showNotification?.("Couldn't play the sound", 'error');
+      throw error;
+    }
+    return;
+  }
+
+  if ((await soundEvents.played(played, { own: true })) === 'failed') {
+    deps.showNotification?.("Couldn't play the sound", 'error');
+  }
+}
+
+/** Stop your own sound, here and for everyone. */
+export async function stopSoundboard(deps: VoiceActionDeps) {
+  const playing = soundEvents.getSnapshot().own;
+  const userId = getAccessTokenUserId();
+  if (!playing || !userId) return;
+  soundEvents.stopped({ playId: playing.playId, userId });
+  try {
+    await soundboardControllerStopSound({
+      path: { channelId: playing.channelId },
+      body: { playId: playing.playId },
+      throwOnError: true,
+    });
+  } catch (error) {
+    logger.warn('[Voice] Could not stop the sound for the others:', error);
+    deps.showNotification?.("Couldn't stop the sound for everyone", 'error');
+  }
 }
 
 export async function toggleCameraUnified(deps: VoiceActionDeps) {

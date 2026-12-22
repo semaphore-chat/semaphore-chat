@@ -67,6 +67,7 @@ function fakeWorker() {
 
 const settingsRow = (overrides: Record<string, unknown> = {}) => ({
   desktopEnabled: true,
+  playSound: true,
   doNotDisturb: false,
   dndStartTime: null,
   dndEndTime: null,
@@ -391,6 +392,40 @@ describe('message alerts without a service worker', () => {
 
     await emit(ServerEvents.NOTIFICATION_READ, { notificationId: payload.notificationId });
     expect(api.clearNotifications).toHaveBeenCalledWith(payload.notificationId);
+  });
+});
+
+describe('message alerts and the notification settings (#1487)', () => {
+  it('only sounds with desktop notifications off', async () => {
+    const { showNotification } = fakeWorker();
+    const { emit } = setup({ settings: settingsRow({ desktopEnabled: false }) });
+
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(paged).toHaveLength(0);
+    expect(sound).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the notification without any sound with sounds off', async () => {
+    const { showNotification } = fakeWorker();
+    const { emit } = setup({ settings: settingsRow({ playSound: false }) });
+
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    expect(sound).not.toHaveBeenCalled();
+    expect(showNotification).toHaveBeenCalledTimes(1);
+    expect(showNotification).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ silent: true }));
+  });
+
+  it('does nothing with both off', async () => {
+    const { showNotification } = fakeWorker();
+    const { emit } = setup({ settings: settingsRow({ desktopEnabled: false, playSound: false }) });
+
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    expect(showNotification).not.toHaveBeenCalled();
+    expect(sound).not.toHaveBeenCalled();
   });
 });
 

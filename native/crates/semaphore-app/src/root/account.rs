@@ -162,6 +162,8 @@ impl AppRoot {
             section.set_local_timezone(semaphore_core::notify::system_timezone(), cx)
         });
         voice.update(cx, |voice, cx| voice.set_limits(VoiceLimits::default(), cx));
+        let zoom_percent = self.settings.get().zoom_percent;
+        appearance.update(cx, |tab, cx| tab.set_zoom(zoom_percent, window, cx));
         let clock = self.config.time.now;
         sessions.update(cx, |sessions, cx| sessions.set_clock(clock, cx));
         self.account = Account {
@@ -1024,7 +1026,7 @@ impl AppRoot {
         }
     }
 
-    fn appearance_tab(&self, cx: &App) -> Option<Entity<AppearanceSettings>> {
+    pub(super) fn appearance_tab(&self, cx: &App) -> Option<Entity<AppearanceSettings>> {
         self.account
             .settings
             .as_ref()
@@ -1089,8 +1091,13 @@ impl AppRoot {
         _: &Entity<AppearanceSettings>,
         event: &AppearanceEvent,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        // The zoom is this device's own: it needs no server.
+        if let AppearanceEvent::SetZoom(percent) = *event {
+            self.set_zoom(percent, cx);
+            return;
+        }
         let (Some(core), Some(exec)) = (
             self.core(),
             self.services.as_ref().map(|services| services.exec.clone()),
@@ -1104,6 +1111,7 @@ impl AppRoot {
                 }
             }),
             AppearanceEvent::Retry => core.retry_failed(),
+            AppearanceEvent::SetZoom(_) => {}
         }
     }
 

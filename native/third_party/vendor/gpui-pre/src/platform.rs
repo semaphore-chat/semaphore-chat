@@ -175,7 +175,9 @@ pub enum ActivationPolicy {
 pub(crate) use test::*;
 
 #[cfg(any(test, feature = "test-support"))]
-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
+pub use test::{
+    TestDispatcher, TestPlatformValues, TestScreenCaptureSource, TestScreenCaptureStream,
+};
 
 #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
 pub use threaded_dispatcher::ThreadedDispatcher;
@@ -2211,7 +2213,13 @@ impl PlatformInputHandler {
 
     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
         self.cx
-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
+            .update(|window, cx| {
+                // Semaphore patch: UI zoom. Platforms place the IME popup in desktop px.
+                let zoom = window.ui_zoom();
+                self.handler
+                    .bounds_for_range(range_utf16, window, cx)
+                    .map(|bounds| bounds.map(|v| v * zoom))
+            })
             .ok()
             .flatten()
     }
@@ -2219,8 +2227,13 @@ impl PlatformInputHandler {
     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
         self.cx
             .update(|window, cx| {
+                // Semaphore patch: UI zoom. Platforms draw selections in desktop px.
+                let zoom = window.ui_zoom();
                 self.handler
                     .selection_bounds_for_range(range_utf16, window, cx)
+                    .into_iter()
+                    .map(|bounds| bounds.map(|v| v * zoom))
+                    .collect()
             })
             .unwrap_or_default()
     }
@@ -2275,6 +2288,8 @@ impl PlatformInputHandler {
         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
             self.handler.bounds_for_range(range, window, cx)
         })
+        // Semaphore patch: UI zoom. It called the raw handler, so there is no double conversion.
+        .map(|bounds| bounds.map(|v| v * window.ui_zoom()))
     }
 
     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
@@ -2288,7 +2303,11 @@ impl PlatformInputHandler {
     #[allow(unused)]
     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
         self.cx
-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
+            .update(|window, cx| {
+                // Semaphore patch: UI zoom. The point arrives in desktop px.
+                self.handler
+                    .character_index_for_point(point / window.ui_zoom(), window, cx)
+            })
             .ok()
             .flatten()
     }
@@ -2306,7 +2325,13 @@ impl PlatformInputHandler {
     /// See [`InputHandler::element_bounds`].
     pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
         self.cx
-            .update(|window, cx| self.handler.element_bounds(window, cx))
+            .update(|window, cx| {
+                // Semaphore patch: UI zoom. Platforms draw this in desktop px.
+                let zoom = window.ui_zoom();
+                self.handler
+                    .element_bounds(window, cx)
+                    .map(|bounds| bounds.map(|v| v * zoom))
+            })
             .ok()
             .flatten()
     }

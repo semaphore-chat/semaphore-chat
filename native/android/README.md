@@ -286,6 +286,10 @@ x86_64 system image — and runs one container on it, as the host user, with `--
 5. the results, one line per test, and a count that fails the script on any failure, any skip or
    no tests at all.
 
+`DeviceLargeUploadTest` shares and then attaches a 300 MB video from MediaStore, sends both and
+checks that the fake server got every byte while the Java and native heaps each grew under
+100 MB. It does not prove a slow or broken network, or a send with the app in the background.
+
 The container is named per checkout (`native-android-device-<8 hex>`), removed on exit (`EXIT`,
 `INT`, `TERM`; a TERM removes it within seconds), labelled so `scripts/test-stack.sh ls` lists a
 leftover from a killed run, and removed again at the next run's start. The AVD lives under the

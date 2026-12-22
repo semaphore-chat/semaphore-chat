@@ -264,6 +264,21 @@ describe('LivekitController', () => {
       );
     });
 
+    it('refuses a token once JOIN_CHANNEL is gone, after the guard passed', async () => {
+      channelAccessService.channelCapabilities.mockResolvedValue({
+        ...allCaps,
+        connect: false,
+      });
+
+      await expect(
+        controller.generateToken(
+          { roomId: 'room-1', identity: '' },
+          mockRequest,
+        ),
+      ).rejects.toThrow(ForbiddenException);
+      expect(service.generateToken).not.toHaveBeenCalled();
+    });
+
     it('a partial voice grant lists only the allowed sources', async () => {
       channelAccessService.channelCapabilities.mockResolvedValue({
         ...allCaps,

@@ -146,6 +146,22 @@ describe('ChannelAccessService', () => {
     });
   });
 
+  describe('channelsAffectedByRole', () => {
+    it('is every private channel once the role and its rows are deleted', async () => {
+      db.channelPermissionOverwrite.findMany.mockResolvedValue([]);
+      db.role.findUnique.mockResolvedValue(null);
+      db.channel.findMany.mockResolvedValue([{ id: 'private-1' }]);
+
+      await expect(
+        service.channelsAffectedByRole(COMMUNITY, 'gone'),
+      ).resolves.toEqual(['private-1']);
+      expect(db.channel.findMany).toHaveBeenCalledWith({
+        where: { communityId: COMMUNITY, isPrivate: true },
+        select: { id: true },
+      });
+    });
+  });
+
   describe('viewerUserIds', () => {
     const role = (roleId: string, allow: A[], deny: A[]) => ({
       targetType: OverwriteTarget.ROLE,
@@ -191,7 +207,7 @@ describe('ChannelAccessService', () => {
       expect(db.membership.findMany).toHaveBeenCalledWith({
         where: {
           communityId: COMMUNITY,
-          OR: [owners, { AND: [listed('private')] }],
+          OR: [owners, listed('private')],
         },
         select: { userId: true },
       });
@@ -219,38 +235,24 @@ describe('ChannelAccessService', () => {
         communityId: COMMUNITY,
         OR: [
           owners,
-          {
-            AND: [
-              {
-                OR: [
-                  { userId: { in: [] } },
-                  {
-                    AND: [
-                      { userId: { notIn: [] } },
-                      {
-                        OR: [
-                          { user: { UserRoles: { some: holds(['yes']) } } },
-                          { user: { UserRoles: { none: holds(['no']) } } },
-                        ],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
+          { user: { UserRoles: { some: holds(['yes']) } } },
+          { user: { UserRoles: { none: holds(['no']) } } },
         ],
       });
     });
 
-    it('a role allow never opens a private channel to someone not listed', () => {
+    it('a role allow opens a private channel next to the member list', () => {
       expect(
         viewerWhere(
           channel('private', true, [role('yes', [A.READ_CHANNEL], [])]),
         ),
       ).toEqual({
         communityId: COMMUNITY,
-        OR: [owners, { AND: [listed('private')] }],
+        OR: [
+          owners,
+          { user: { UserRoles: { some: holds(['yes']) } } },
+          listed('private'),
+        ],
       });
     });
 

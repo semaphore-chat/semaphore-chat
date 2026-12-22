@@ -45,6 +45,7 @@ import {
 import {
   lockCommunityShared,
   lockUserForMembership,
+  lockMembershipForRemoval,
 } from '@/channels/channel-lock.util';
 
 @Injectable()
@@ -197,6 +198,7 @@ export class MembershipService {
           userId,
           roleId: memberRole.id,
           roleName: memberRole.name,
+          joined: true,
         });
       }
 
@@ -485,6 +487,8 @@ export class MembershipService {
 
       await this.databaseService.$transaction(async (tx) => {
         await lockCommunityShared(tx, communityId);
+        // The membership before any role rows (order in channel-lock.util)
+        await lockMembershipForRemoval(tx, userId, communityId);
         if (!allowLastTopHolder) {
           await this.communityRolesService.assertKeepsTopHolder(
             tx,

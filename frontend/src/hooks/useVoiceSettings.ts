@@ -1,5 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getCachedItem, setCachedItem } from '../utils/storage';
+import {
+  DEFAULT_SOUNDBOARD_VOLUME,
+  toSoundboardVolume,
+  VOICE_SETTINGS_CHANGED_EVENT,
+  VOICE_SETTINGS_STORAGE_KEY,
+} from '../features/voice/soundboardVolume';
 import { DEFAULT_MIC_QUALITY, isMicQuality, type MicQuality } from '../utils/voiceQuality';
 
 export type VoiceInputMode = 'voice_activity' | 'push_to_talk';
@@ -14,15 +20,16 @@ export interface VoiceSettings {
   autoGainControl: boolean;      // default: true
   voiceIsolation: boolean;       // default: false (experimental)
   micQuality: MicQuality;        // default: 'high'
+  soundboardVolume: number;      // 0-100, default 100; 0 is off
 }
 
-const VOICE_SETTINGS_KEY = 'semaphore_voice_settings';
+const VOICE_SETTINGS_KEY = VOICE_SETTINGS_STORAGE_KEY;
 
 // Same-tab sync event: each useVoiceSettings() call holds its own useState,
 // and localStorage 'storage' events only fire in OTHER tabs. Without this
 // event, a mode change made in the settings dialog would never reach other
 // mounted instances (e.g. usePushToTalk inside VoiceBottomBar) until remount.
-const VOICE_SETTINGS_EVENT = 'semaphore:voice-settings-changed';
+const VOICE_SETTINGS_EVENT = VOICE_SETTINGS_CHANGED_EVENT;
 
 const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   inputMode: 'voice_activity',
@@ -34,6 +41,7 @@ const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   autoGainControl: true,
   voiceIsolation: false,
   micQuality: DEFAULT_MIC_QUALITY,
+  soundboardVolume: DEFAULT_SOUNDBOARD_VOLUME,
 };
 
 /**
@@ -98,6 +106,7 @@ export const useVoiceSettings = () => {
     const merged = { ...DEFAULT_VOICE_SETTINGS, ...saved };
     // A hand-edited or future value must not reach LiveKit.
     if (!isMicQuality(merged.micQuality)) merged.micQuality = DEFAULT_MIC_QUALITY;
+    merged.soundboardVolume = toSoundboardVolume(merged.soundboardVolume);
     return merged;
   });
 
@@ -162,6 +171,10 @@ export const useVoiceSettings = () => {
     saveVoiceSettings({ micQuality: quality });
   }, [saveVoiceSettings]);
 
+  const setSoundboardVolume = useCallback((volume: number) => {
+    saveVoiceSettings({ soundboardVolume: toSoundboardVolume(volume) });
+  }, [saveVoiceSettings]);
+
   return {
     // Current settings
     settings: voiceSettings,
@@ -177,6 +190,7 @@ export const useVoiceSettings = () => {
     autoGainControl: voiceSettings.autoGainControl,
     voiceIsolation: voiceSettings.voiceIsolation,
     micQuality: voiceSettings.micQuality,
+    soundboardVolume: voiceSettings.soundboardVolume,
 
     // Setters
     setInputMode,
@@ -185,6 +199,7 @@ export const useVoiceSettings = () => {
     setVoiceActivityThreshold,
     setAudioProcessing,
     setMicQuality,
+    setSoundboardVolume,
     saveVoiceSettings,
   };
 };
