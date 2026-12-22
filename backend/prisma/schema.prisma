@@ -19,6 +19,9 @@ model Message {
   deletedAt            DateTime?
   pendingAttachments   Int?      @default(0) // Count of files currently uploading
   searchText           String? // Flattened text from spans for searching
+  // Generated from searchText by the database (see migration 20260307210420). Read it only through raw SQL.
+  // The default is the generation expression as Prisma introspects it; without it `migrate dev` wants to drop it.
+  searchVector         Unsupported("tsvector")? @default(dbgenerated("to_tsvector('english'::regconfig, COALESCE(\"searchText\", ''::text))"))
 
   // Pinning fields
   pinned   Boolean   @default(false)
@@ -83,6 +86,7 @@ model Message {
   @@index([parentMessageId]) // For fetching thread replies
   @@index([replyToId]) // For fetching inline replies
   @@index([authorId]) // Author-based lookups
+  @@index([searchVector], type: Gin) // Full-text search
 
   // NULLs stay distinct: sends without a nonce and webhook posts aren't limited
   @@unique([authorId, clientNonce])
