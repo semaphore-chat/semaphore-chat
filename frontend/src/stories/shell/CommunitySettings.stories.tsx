@@ -590,12 +590,12 @@ const MIXED_OVERWRITES = [
   { targetType: 'ROLE', roleId: 'r-host', allow: ['CREATE_MESSAGE', 'PIN_MESSAGE', 'READ_SOUNDBOARD_SOUND'], deny: ['ATTACH_FILES', 'CREATE_REACTION'] },
 ];
 const MODS_SEE = [{ targetType: 'ROLE', roleId: 'r-mod', allow: ['READ_CHANNEL'], deny: [] }];
-const LONG_ROLES = [
+const ACCESS_LONG_ROLES = [
   ...STORY_ROLES,
   { id: 'r-long', name: 'The people who keep the Friday tournament running and also water the plants', position: 20, isDefault: false, createdAt: AT, actions: ['CREATE_MESSAGE'] },
   { id: 'r-unbroken', name: 'Averyveryveryveryveryveryveryveryveryveryveryveryverylongrolename', position: 21, isDefault: false, createdAt: AT, actions: [] },
 ];
-const MANY_ROLES = [
+const ACCESS_MANY_ROLES = [
   ...STORY_ROLES,
   ...Array.from({ length: 46 }, (_, i) => ({ id: `r-n${i}`, name: `Squad ${i + 1}`, position: 11 + i, isDefault: false, createdAt: AT, actions: ['CREATE_MESSAGE'] })),
 ];
@@ -642,10 +642,10 @@ export const ChannelEditSaving = accessStory({
 export const ChannelEditOldServer = accessStory({ oldServer: true, clicks: () => openPermissions('#mod-room') });
 
 /** Long role names in the roles that can see a private channel. */
-export const ChannelEditLongRoleNames = accessStory({ overwrites: MODS_SEE, roles: LONG_ROLES, clicks: () => openPermissions('#mod-room') });
+export const ChannelEditLongRoleNames = accessStory({ overwrites: MODS_SEE, roles: ACCESS_LONG_ROLES, clicks: () => openPermissions('#mod-room') });
 
 /** Fifty roles, on a phone. */
-export const ChannelEditManyRoles = accessStory({ overwrites: MODS_SEE, roles: MANY_ROLES, clicks: () => openPermissions('#mod-room') });
+export const ChannelEditManyRoles = accessStory({ overwrites: MODS_SEE, roles: ACCESS_MANY_ROLES, clicks: () => openPermissions('#mod-room') });
 ChannelEditManyRoles.meta = { viewports: ['phone'] };
 
 /** The editor's Webhooks: the channel's webhooks and Create. */
