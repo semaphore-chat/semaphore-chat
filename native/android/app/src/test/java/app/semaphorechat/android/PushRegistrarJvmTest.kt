@@ -56,7 +56,7 @@ class PushRegistrarJvmTest {
         override fun nowMs(): ULong = System.currentTimeMillis().toULong()
     }
 
-    private class MemoryPushStore : PushStore {
+    internal class MemoryPushStore : PushStore {
         override var endpoint: String? = null
         override var endpointServer: String? = null
         override var endpointPubKey: String? = null
@@ -76,7 +76,7 @@ class PushRegistrarJvmTest {
         }
     }
 
-    private class FakeDistributor(private val installedPackages: List<String>) : PushDistributor {
+    internal class FakeDistributor(private val installedPackages: List<String>) : PushDistributor {
         var saved: String? = null
         val registrations = mutableListOf<Pair<String, String>>()
         var unregistered = 0

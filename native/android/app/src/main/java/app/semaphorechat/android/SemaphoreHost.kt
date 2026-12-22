@@ -330,7 +330,10 @@ object SemaphoreHost {
      * A notification's Reply or Mark as read started or ended ([NotificationActionService]):
      * like [inCall], core stays connected while one runs and suspends after unless kept.
      */
-    fun notificationAction(on: Boolean) = applyLifecycle { state.notificationAction(on) }
+    fun notificationAction(on: Boolean) {
+        applyLifecycle { state.notificationAction(on) }
+        if (on) session?.model?.actionBegan()
+    }
 
     private fun applyLifecycle(change: () -> HostLifecycle.Action) {
         var action = HostLifecycle.Action.None
@@ -558,7 +561,11 @@ object SemaphoreHost {
                 // The instance admin pages, their forms and the settings base were this account's.
                 store.instanceAdmin.reset()
             },
-            onRestoredSignedOut = notifications::sessionEnded,
+            onRestoredSignedOut = restoredSignedOut(
+                endPush = { PushController.sessionEnded(app) },
+                withdrawRing = { IncomingCallNotification.withdraw(app, it) },
+                notifications,
+            ),
             voice = voice,
             voiceSettings = voiceSettings,
             callSounds = callSounds,
@@ -567,6 +574,7 @@ object SemaphoreHost {
             pictures = pictures,
             recents = FileRecentConversations(java.io.File(app.filesDir, "recent-conversations")),
             inForeground = { SemaphoreHost.inForeground },
+            actionRunning = { synchronized(lifecycle) { state.actionRunning } },
         )
         telecom?.started(model)
         // Published with whatever the activity recorded meanwhile: a start that finished in the

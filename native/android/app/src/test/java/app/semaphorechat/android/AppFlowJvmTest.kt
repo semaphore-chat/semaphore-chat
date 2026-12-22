@@ -38,6 +38,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import java.util.concurrent.CopyOnWriteArrayList
@@ -65,6 +66,7 @@ import uniffi.semaphore.WallClock
 import uniffi.semaphore_mobile.MobileConfig
 import uniffi.semaphore_mobile.MobileHost
 import uniffi.semaphore_mobile.SecretStore
+import uniffi.semaphore_mobile.SecretStoreException
 import uniffi.semaphore_mobile.start
 
 /**
@@ -76,6 +78,7 @@ import uniffi.semaphore_mobile.start
  */
 class AppFlowJvmTest {
     private val server: String? = System.getProperty("semaphore.fakeServer")
+    private val channelId: String? = System.getProperty("semaphore.channelId")
 
     private class MemorySecrets : SecretStore {
         val values = ConcurrentHashMap<String, String>()
@@ -267,6 +270,9 @@ class AppFlowJvmTest {
         offline: Boolean = false,
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         inForeground: () -> Boolean = { true },
+        endPush: () -> Unit = {},
+        actionRunning: () -> Boolean = { false },
+        recents: RecentConversations? = null,
     ): Run {
         val pipe = EventPipe()
         val host = runBlocking {
@@ -293,9 +299,11 @@ class AppFlowJvmTest {
                     onSignedOut()
                     notifications?.sessionEnded()
                 },
-                onRestoredSignedOut = { notifications?.sessionEnded() },
+                onRestoredSignedOut = notifications?.let { restoredSignedOut(endPush, {}, it) } ?: {},
                 networkDebounceMs = 100,
                 inForeground = inForeground,
+                actionRunning = actionRunning,
+                recents = recents ?: RecentConversations.InMemory(),
             ),
             scope,
             pipe,
@@ -955,6 +963,168 @@ class AppFlowJvmTest {
         until("cleared after the empty restore") { stale.cleared.get() == 1 }
         third.close()
     }
+
+    /** A start with an owner in the push store, whose restore comes back signed out. */
+    private fun assertRestoreEndsPush(dir: File, secrets: SecretStore, last: LastCommunity) {
+        val store = PushRegistrarJvmTest.MemoryPushStore().apply { owner = PushOwner(server!!, "me") }
+        val distributor = PushRegistrarJvmTest.FakeDistributor(emptyList())
+        val registrar = PushRegistrar(store, distributor, "test")
+        val notifier = CountingNotifier()
+        val run = launch(
+            dir, secrets, last,
+            notifications = SessionNotifications(notifier, MemoryOwner()),
+            endPush = { runBlocking { registrar.sessionEnded() } },
+        )
+        try {
+            until("the restore to clear") { notifier.cleared.get() == 1 }
+            assertNull(store.owner)
+            assertEquals(1, distributor.unregistered)
+        } finally {
+            run.close()
+        }
+    }
+
+    @Test
+    fun aRestoreWithNoSessionEndsPush() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-push-none").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, server!!)
+        first.close()
+        // The stored session can't be read any more.
+        secrets.values.clear()
+        assertRestoreEndsPush(dir, secrets, last)
+    }
+
+    @Test
+    fun aRefusedRestoreEndsPush() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-push-refused").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, server!!)
+        first.close()
+        control("fail_route", """{"operationId":"AuthController_refresh","status":401,"code":"UNAUTHORIZED"}""")
+        assertRestoreEndsPush(dir, secrets, last)
+    }
+
+    @Test
+    fun aStoreThatCantBeReadEndsNothingAndTheNextStartSignsIn() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val dir = Files.createTempDirectory("semaphore-flow-unreadable").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, server!!)
+        first.close()
+
+        // A passing Keystore error: every read fails.
+        val unreadable = object : SecretStore by secrets {
+            override fun load(key: String): String = throw SecretStoreException.Failed("KeyStoreException: busy")
+        }
+        val notifier = CountingNotifier()
+        val ended = AtomicInteger()
+        val recents = RecentConversations.InMemory().apply { opened("dm:kept") }
+        val second = launch(
+            dir, unreadable, last,
+            notifications = SessionNotifications(notifier, MemoryOwner()),
+            endPush = { ended.incrementAndGet() },
+            recents = recents,
+        )
+        try {
+            until("the sign-in screens") { second.model.start.value is StartState.Starting }
+            assertEquals(Route.Connect, second.model.navigator.top)
+            assertEquals("push stays", 0, ended.get())
+            assertEquals("what was posted stays", 0, notifier.cleared.get())
+            assertEquals(listOf("dm:kept"), recents.keys.value)
+        } finally {
+            second.close()
+        }
+
+        val third = launch(dir, secrets, last)
+        try {
+            until("the restored Lounge") { third.host.core().session() is SessionState.SignedIn }
+        } finally {
+            third.close()
+        }
+    }
+
+    private class Replies : ActionNotifier {
+        val sent = CopyOnWriteArrayList<String>()
+        val failed = CopyOnWriteArrayList<ReplyFailure>()
+        override fun replied(target: ActionTarget, text: String) {
+            sent += text
+        }
+        override fun replyFailed(target: ActionTarget, text: String, why: ReplyFailure) {
+            failed += why
+        }
+        override fun readUpTo(tag: String, messageId: String) = Unit
+        override fun withdraw(tag: String) = Unit
+    }
+
+    /**
+     * A process a notification's Reply started (no window), whose first restore can't reach the
+     * server. The server comes back while the reply waits ([whileRunning]), or between an action
+     * that ended and the next one.
+     */
+    private fun assertReplyAfterAnUnreachableRestore(whileRunning: Boolean) {
+        assumeTrue("android.sh passes the fake server", server != null && channelId != null)
+        val dir = Files.createTempDirectory("semaphore-flow-reply").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val proxy = Proxy(URI(server!!))
+        val port = proxy.port
+        val first = launch(dir, secrets, last)
+        runBlocking { first.host.core().signIn(proxy.url, "me", "pw") }
+        until("the first session") { first.host.core().session() is SessionState.SignedIn }
+        val me = (first.host.core().session() as SessionState.SignedIn).me.id
+        first.close()
+        proxy.close()
+
+        val lifecycle = HostLifecycle()
+        if (whileRunning) lifecycle.notificationAction(true)
+        val network = FakeNetwork()
+        val second = launch(
+            dir, secrets, last, network,
+            inForeground = { lifecycle.foreground },
+            actionRunning = { lifecycle.actionRunning },
+        )
+        var back: Proxy? = null
+        try {
+            until("the unreachable start") { second.model.start.value is StartState.Unreachable }
+            until("the network watch") { network.callbacks.size == 1 }
+            back = Proxy(URI(server), port)
+            if (whileRunning) {
+                network.available()
+            } else {
+                // No action runs: the returning network is not waited for.
+                network.available()
+                Thread.sleep(400)
+                assertEquals(1, second.core.restores.get())
+                lifecycle.notificationAction(true)
+                second.model.actionBegan()
+            }
+            val replies = Replies()
+            val handler = NotificationActionHandler({ SemaphoreActionCore(second.host.core()) }, replies)
+            val link = MessageLink(null, Conversation.Channel(channelId!!), null)
+            val target = ActionTarget("channel:$channelId", NotificationTap(link, null), PushOwner(proxy.url, me))
+            val sent = runBlocking { withTimeout(flowTimeoutMs) { handler.reply(target, "from the notification") } }
+            assertTrue("not sent: ${replies.failed}", sent)
+            assertEquals(listOf("from the notification"), replies.sent.toList())
+        } finally {
+            second.close()
+            back?.close()
+        }
+    }
+
+    @Test
+    fun aReplyInAProcessWithNoWindowGoesOutOnceTheNetworkIsBack() = assertReplyAfterAnUnreachableRestore(whileRunning = true)
+
+    @Test
+    fun aLaterActionRetriesAnUnreachableRestore() = assertReplyAfterAnUnreachableRestore(whileRunning = false)
 
     @Test
     fun anOfflineStartThenASignInAsAnotherAccountClearsTheFirstOnesNotifications() {

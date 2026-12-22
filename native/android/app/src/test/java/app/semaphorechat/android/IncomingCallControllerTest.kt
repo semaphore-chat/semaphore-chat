@@ -71,6 +71,18 @@ class IncomingCallControllerTest {
     )
 
     @Test
+    fun aRingInAProcessWithNoWindowIsANotification() = runTest {
+        val state = HostLifecycle()
+        state.notificationAction(true)
+        state.started()
+        state.notificationAction(false)
+        val outputs = FakeOutputs()
+        controller(outputs, mutableListOf()).update(ring(), state.foreground, false)
+        runCurrent()
+        assertEquals(listOf("notify dm-1"), outputs.log)
+    }
+
+    @Test
     fun inTheForegroundItRingsInTheAppWithNoNotification() = runTest {
         val outputs = FakeOutputs()
         val controller = controller(outputs, mutableListOf())

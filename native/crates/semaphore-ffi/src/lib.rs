@@ -29,6 +29,7 @@
 //!
 //! Without a runtime (a core from `new`) both run the call in place, as before.
 
+use semaphore_core::backend::SessionStorage;
 use semaphore_core::cache::QueryKey;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ChannelKind, ChannelModeration, ChannelModerationView,
@@ -826,6 +827,13 @@ pub enum RestoreOutcome {
 }
 
 #[uniffi::remote(Enum)]
+pub enum SessionStorage {
+    Unknown,
+    Stored,
+    Unavailable,
+}
+
+#[uniffi::remote(Enum)]
 pub enum NetworkState {
     Available,
     Unavailable,
@@ -1251,6 +1259,13 @@ impl SemaphoreCore {
             .await
     }
 
+    /// Whether the secret store's last read or write of the session worked. After a
+    /// [`RestoreOutcome::NoSession`], `Unavailable` says the store couldn't be read, not that it
+    /// holds no session.
+    pub fn session_storage(&self) -> SessionStorage {
+        self.sync(move |core| core.session_storage())
+    }
+
     /// Stops waiting for a restore that is running: its result writes nothing, and the stored
     /// session is kept. Core is signed out afterwards.
     pub fn cancel_restore(&self) {
@@ -1547,7 +1562,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 151, "async exports found");
-        assert_eq!(syncs, 122, "sync exports found");
+        assert_eq!(syncs, 123, "sync exports found");
     }
 
     #[test]

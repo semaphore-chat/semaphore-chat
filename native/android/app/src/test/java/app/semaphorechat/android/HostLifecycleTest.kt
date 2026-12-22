@@ -77,7 +77,9 @@ class HostLifecycleTest {
 
     @Test
     fun foregroundFollowsTheWindowAndNotTheService() {
-        assertTrue("before onStop", state.foreground)
+        assertFalse("no window has started", state.foreground)
+        state.foregrounded()
+        assertTrue(state.foreground)
         state.backgrounded()
         assertFalse(state.foreground)
         state.foregrounded()
@@ -174,6 +176,14 @@ class HostLifecycleTest {
         state.notificationAction(true)
         assertEquals("the action still needs the socket", Action.None, state.keepConnected(false))
         assertEquals(Action.Suspend, state.notificationAction(false))
+    }
+
+    @Test
+    fun aProcessAnActionStartedIsNotOnScreenAfterIt() {
+        state.notificationAction(true)
+        state.started()
+        state.notificationAction(false)
+        assertFalse(state.foreground)
     }
 
     @Test
