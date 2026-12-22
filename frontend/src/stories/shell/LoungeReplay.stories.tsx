@@ -4,7 +4,7 @@
  */
 import { useState, type JSX } from 'react';
 import { delay, http, HttpResponse, type HttpHandler } from 'msw';
-import { Stack } from '../../kit';
+import { Button, Icon, Stack } from '../../kit';
 import CaptureDialog from '../../shell/lounge/pieces/replay/CaptureDialog';
 import { ClipLibrary } from '../../shell/lounge/pieces/replay/ClipLibrary';
 import { ReplayTrimView } from '../../shell/lounge/pieces/replay/ReplayTrim';
@@ -133,7 +133,22 @@ function TrimDialog({ mode = 'dark', error = null }: { mode?: ModeName; error?: 
   const [range, setRange] = useState({ start: 60, end: 120 });
   return (
     <KitStage mode={mode}>
-      <AdaptiveDialog open onClose={noop} title="Capture Replay" size="md" actions={null}>
+      <AdaptiveDialog
+        open
+        onClose={noop}
+        title="Capture Replay"
+        size="md"
+        actions={
+          <>
+            <Button variant="ghost" onClick={noop}>
+              Cancel
+            </Button>
+            <Button variant="primary" startIcon={<Icon name="ImagePlay" size="sm" />} onClick={noop}>
+              Capture
+            </Button>
+          </>
+        }
+      >
         <Stack gap="md">
           <ReplayTrimView
             trim={{

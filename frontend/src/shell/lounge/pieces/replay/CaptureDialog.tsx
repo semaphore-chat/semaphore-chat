@@ -47,6 +47,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
             Cancel
           </Button>
           <Button
+            variant="primary"
             startIcon={<Icon name="ImagePlay" size="sm" />}
             loading={busy}
             disabled={waitingForPreview}

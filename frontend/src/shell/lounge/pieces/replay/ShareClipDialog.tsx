@@ -22,7 +22,7 @@ export function ShareClipDialog({ open, clipId, onClose }: ShareClipDialogProps)
           <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
-          <Button loading={share.isSharing} onClick={() => void share.share()}>
+          <Button variant="primary" loading={share.isSharing} onClick={() => void share.share()}>
             Share
           </Button>
         </>
