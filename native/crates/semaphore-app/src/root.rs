@@ -51,6 +51,7 @@ pub mod calls;
 pub mod community;
 pub mod crash_notice;
 pub mod downloads;
+pub mod in_use;
 pub mod inbox;
 pub mod last_channel;
 pub mod media;
@@ -553,6 +554,11 @@ impl AppRoot {
         self.voice = Some(voice);
         let audio = services.audio.clone();
         self.services = Some(services);
+        in_use::keep_fresh(cx, |this: &Self| {
+            let signed_in = matches!(this.core()?.session(), SessionState::SignedIn { .. });
+            let services = this.services.as_ref().filter(|_| signed_in)?;
+            Some(services.data_dir.clone())
+        });
         self.start_updates(window, cx);
         self.watch_openh264_needed(cx);
         self.sync_openh264(cx);
