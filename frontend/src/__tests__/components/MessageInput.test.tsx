@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders, runAxe, expectNoAxeViolations } from '../test-utils';
 import MessageInput from '../../components/Message/MessageInput';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
@@ -220,6 +220,22 @@ describe('MessageInput', () => {
 
       expect(onSendMessage).not.toHaveBeenCalled();
       expect(input.value).toBe('hi\n');
+    });
+  });
+
+  describe('double Enter (#832)', () => {
+    it('sends once for two Enter keydowns before a re-render', async () => {
+      const onSendMessage = vi.fn(() => new Promise<void>(() => {}));
+      const { user, input } = setup(onSendMessage);
+      await user.type(input, 'hi');
+
+      act(() => {
+        fireEvent.keyDown(input, { key: 'Enter' });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      });
+
+      expect(onSendMessage).toHaveBeenCalledTimes(1);
+      expect(input.value).toBe('');
     });
   });
 
