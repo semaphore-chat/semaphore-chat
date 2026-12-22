@@ -3,7 +3,7 @@
 //! included, comes back here.
 
 use crate::AppConfig;
-use crate::conversation::{ConversationPane, PaneEvent};
+use crate::conversation::{ConversationPane, Hidden, PaneEvent};
 use crate::files::{self, AppMedia, PreviewFetcher};
 use crate::runtime::Activity;
 use crate::services::{self, Services, StartOptions};
@@ -1345,7 +1345,8 @@ impl AppRoot {
                 // A phone showing the left pane, or the shell's community home: no conversation is
                 // on screen, so none is marked read or counted as seen (B12).
                 if !props.shown {
-                    pane.update(cx, |pane, cx| pane.hide(cx));
+                    let to = hidden_as(&props.route, props.centre_drawn);
+                    pane.update(cx, |pane, cx| pane.hide(to, cx));
                     shown.set(false);
                     return div().into_any_element();
                 }
@@ -1934,6 +1935,7 @@ fn content(
     };
     let voice = core.voice();
     let stage_shown = props.call_stage_drawn(&voice);
+    let mut pane_drawn = false;
     let element = match (&props.route, &props.channel) {
         (_, Some(channel)) if channel.kind == ChannelKind::Text => {
             let conversation = props.route.conversation();
@@ -1949,6 +1951,7 @@ fn content(
                         pane.focus_composer(window, cx);
                     }
                 });
+                pane_drawn = true;
             }
             pane.clone().into_any_element()
         }
@@ -1988,6 +1991,7 @@ fn content(
         (Route::DirectMessage { dm_group_id }, _) => root
             .upgrade()
             .and_then(|root| inbox::dm_conversation(&root, dm_group_id, window, cx))
+            .inspect(|_| pane_drawn = true)
             .unwrap_or_else(|| placeholder("Loading".into(), "")),
         (
             route @ (Route::Settings { .. }
@@ -2044,7 +2048,35 @@ fn content(
         (route, None) if route.community_id().is_some() => placeholder("Loading".into(), ""),
         _ => placeholder("Home".into(), "Pick a community from the dock."),
     };
+    if !pane_drawn {
+        let to = hidden_as(&props.route, props.centre_drawn);
+        pane.update(cx, |pane, cx| pane.hide(to, cx));
+    }
     (element, stage_shown)
+}
+
+/// What becomes of the pane's conversation while `route` draws something else: kept where Back
+/// returns to it (#1415), left where it is gone from the screen.
+fn hidden_as(route: &Route, centre_drawn: bool) -> Hidden {
+    // A phone with the channel list in front.
+    if !centre_drawn {
+        return Hidden::Covered;
+    }
+    match route {
+        // A voice channel or a row still loading, and the screens over a conversation.
+        Route::Channel { .. }
+        | Route::ChannelSearch { .. }
+        | Route::DirectMessage { .. }
+        | Route::Settings { .. }
+        | Route::Profile { .. }
+        | Route::ProfileEdit
+        | Route::OwnProfile
+        | Route::Admin { .. }
+        | Route::CommunitySettings { .. }
+        | Route::Notifications
+        | Route::Invite { .. } => Hidden::Covered,
+        _ => Hidden::Left,
+    }
 }
 
 impl Render for AppRoot {
@@ -2163,6 +2195,57 @@ impl AppRoot {
 /// "Loading" for a screen reader (the kit's spinner is decorative without a label).
 fn app_loader(id: &'static str) -> Spinner {
     Spinner::new(id).size(IconSize::Xl).label("Loading")
+}
+
+#[cfg(test)]
+mod hidden_tests {
+    use super::*;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn screens_over_a_conversation_keep_it_and_places_apart_leave_it() {
+        let kept = [
+            "/community/c/channel/v",
+            "/community/c/channel/x/search",
+            "/direct-messages/d",
+            "/settings",
+            "/profile/u",
+            "/profile/edit",
+            "/profile",
+            "/admin/users",
+            "/community/c/edit",
+            "/notifications",
+            "/join/code",
+        ];
+        let left = [
+            "/",
+            "/login",
+            "/community/c",
+            "/direct-messages",
+            "/friends",
+            "/community/create",
+            "/reset-password",
+            "/nowhere",
+        ];
+        for path in kept {
+            assert_eq!(
+                hidden_as(&Route::parse(path), true),
+                Hidden::Covered,
+                "{path}"
+            );
+        }
+        for path in left {
+            assert_eq!(hidden_as(&Route::parse(path), true), Hidden::Left, "{path}");
+        }
+        // The channel list in front of a narrow window covers whatever is behind it.
+        for path in kept.into_iter().chain(left) {
+            assert_eq!(
+                hidden_as(&Route::parse(path), false),
+                Hidden::Covered,
+                "{path}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

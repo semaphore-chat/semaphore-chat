@@ -27,7 +27,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{ListOp, MessageRow, ReactionUsers, SendState, UnreadMarker};
+use semaphore_core::model::{Landing, ListOp, MessageRow, ReactionUsers, SendState, UnreadMarker};
 use semaphore_design::lounge::{BREAKPOINT_PHONE, SPACE_XS};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -120,6 +120,12 @@ pub enum MessageListEvent {
     },
     /// Few rows left above the viewport: `Core::load_older`.
     LoadOlder,
+    /// `Core::set_at_newest`: whether the newest row is in view after the landing numbered
+    /// `landing` (`MessageList::land`). Sent once it is drawn, then on each change.
+    AtNewest {
+        landing: u64,
+        at: bool,
+    },
     /// `Core::hold_rows`: core keeps this span loaded while a selection needs it.
     HoldRows(Option<(i64, i64)>),
     /// A link in a row was followed. `url` is always `check_link`'s address: the words' links come
@@ -313,6 +319,14 @@ pub struct MessageList {
     start_at_top: bool,
     /// Room under the last row (`set_bottom_room`).
     bottom_room: Pixels,
+    /// The number of the last landing (`land`), which the `AtNewest` reports carry.
+    landing: Option<u64>,
+    /// What was last reported for it.
+    reported_at_newest: Option<bool>,
+    /// The rows have been drawn since that landing: before that, a report would be of the old place.
+    landing_drawn: bool,
+    /// A reset since the last draw: what was painted says nothing about the rows now.
+    reset_undrawn: bool,
     auto: AutoScroll,
     dragging: bool,
     moved: bool,
@@ -609,6 +623,10 @@ impl MessageList {
             scrollbar: options.scrollbar,
             start_at_top: false,
             bottom_room: px(8.),
+            landing: None,
+            reported_at_newest: None,
+            landing_drawn: false,
+            reset_undrawn: false,
             auto: AutoScroll::default(),
             dragging: false,
             moved: false,
@@ -1430,6 +1448,7 @@ impl MessageList {
             .retain_rows(self.shared.rows.borrow().iter().map(|row| row.as_ref()));
         match change {
             RowChange::Reset { count } => {
+                self.reset_undrawn = true;
                 self.shared.prepared.borrow_mut().clear();
                 self.shared.frozen_decor.borrow_mut().clear();
                 // Seqs aren't stable across a reset, so a held selection now means nothing.
@@ -1573,6 +1592,46 @@ impl MessageList {
 
     pub fn is_following_tail(&self) -> bool {
         self.list.is_following_tail()
+    }
+
+    /// Places the list for `CoreEvent::Landed`, once: the rows are already here. `Unread` puts the
+    /// divider's row at the top, and a list with little below it stays at the newest, following.
+    pub fn land(&mut self, landing: u64, at: &Landing, cx: &mut Context<Self>) {
+        self.landing = Some(landing);
+        self.reported_at_newest = None;
+        self.landing_drawn = false;
+        match at {
+            Landing::Kept => {}
+            Landing::Newest => self.scroll_to_latest(),
+            Landing::Unread { after_seq } => {
+                let item_ix = self.shared.rows.borrow().index_of(*after_seq);
+                if let Some(item_ix) = item_ix {
+                    self.list.scroll_to(ListOffset {
+                        item_ix,
+                        offset_in_item: px(0.),
+                    });
+                }
+            }
+            // The owner scrolls to a jump's message. A reload of the rows under it (a gap while
+            // it loaded) leaves the list at the newest, and lands on the message again.
+            Landing::Message { message_id } => {
+                let seq = self
+                    .shared
+                    .rows
+                    .borrow()
+                    .iter()
+                    .find(|row| row.id.as_ref() == Some(message_id))
+                    .map(|row| row.seq);
+                if let Some(seq) = seq
+                    && (self.reset_undrawn
+                        || !self.painted_blocks().iter().any(|(on, _)| *on == seq))
+                {
+                    self.scroll_to_seq(seq, 0.);
+                }
+            }
+        }
+        self.refresh_jump(cx);
+        cx.notify();
     }
 
     pub fn selection(&self) -> Option<Selection> {
@@ -1984,6 +2043,16 @@ impl MessageList {
                 cx.emit(MessageListEvent::LoadNewer);
             }
         }
+        // Not from a frame drawn before the landing, whose callback may run after it.
+        if let Some(landing) = self.landing.filter(|_| self.landing_drawn)
+            && self.status == ListStatus::Ready
+        {
+            let at = !self.detached && !self.away_from_bottom();
+            if self.reported_at_newest != Some(at) {
+                self.reported_at_newest = Some(at);
+                cx.emit(MessageListEvent::AtNewest { landing, at });
+            }
+        }
         self.arm_animation(cx);
     }
 
@@ -2077,6 +2146,8 @@ impl Render for MessageList {
             return root.child(render_empty());
         }
 
+        self.landing_drawn = true;
+        self.reset_undrawn = false;
         let width = f32::from(self.list.viewport_bounds().size.width);
         self.shared.phone.set(width > 0. && width < PHONE_WIDTH);
         // The editor grows as it's typed in; its row is measured afresh each frame.

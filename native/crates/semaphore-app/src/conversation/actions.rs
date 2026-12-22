@@ -217,6 +217,12 @@ impl ConversationPane {
                     self.load_page(which, Page::Older, work, window, cx);
                 }
             }
+            // The thread beside the channel reads nothing: core marks the conversation itself.
+            MessageListEvent::AtNewest { landing, at } => {
+                if let Some(conversation) = paged.filter(|_| which == Which::Main) {
+                    core.set_at_newest(conversation, landing, at);
+                }
+            }
             MessageListEvent::LoadNewer => {
                 if let Some(conversation) = paged {
                     let work = async move { core.load_newer(conversation).await };
@@ -929,8 +935,11 @@ impl ConversationPane {
             window,
             cx,
             async move { core.open_message_link(url, None).await },
-            move |this, result, _, cx| match result {
-                Err(error) => this.report("opening the link", &error, cx),
+            move |this, result, window, cx| match result {
+                Err(error) => {
+                    this.take_back(&link.conversation, window, cx);
+                    this.report("opening the link", &error, cx)
+                }
                 Ok(conversation) => this.landed(conversation, community_id, target, cx),
             },
         );
@@ -960,6 +969,7 @@ impl ConversationPane {
                 if let Err(error) = result {
                     // No thread opened: the next one is not from this result.
                     this.from_result = None;
+                    this.take_back(&conversation, window, cx);
                     this.report("opening the message", &error, cx);
                     return;
                 }

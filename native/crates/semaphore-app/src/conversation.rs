@@ -1,8 +1,9 @@
 //! The middle column for a text conversation: core's rows in the message list, and the composer.
 //!
 //! Core sends rows as `ListOp`s for the conversation on screen. The pane hands them to the list, keeps
-//! a mirror for what the list doesn't expose (the reply quotes it draws, the newest id for read
-//! marks, and the rig's checks), and answers what the list and composer ask by calling core.
+//! a mirror for what the list doesn't expose (the reply quotes it draws and the rig's checks), and
+//! answers what the list and composer ask by calling core. Core decides where the list lands and
+//! when messages are read (`CoreEvent::Landed`, `Core::set_at_newest`).
 //!
 //! W1's message features live in two children: `actions` (edit in place, delete, pins, reactions
 //! and the emoji picker, links and jumps, the error notice) and `side` (the pins and search panels
@@ -11,6 +12,8 @@
 
 mod actions;
 mod media;
+#[cfg(test)]
+mod reopen_tests;
 mod seen;
 mod side;
 
@@ -59,6 +62,25 @@ pub enum OpenHow {
 
 /// The server this session is on, for telling its message links from the rest.
 pub type ServerUrl = Rc<dyn Fn() -> Option<String>>;
+
+/// Why the shell isn't drawing the pane, which decides what choosing its conversation again does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hidden {
+    /// Another screen is over it (settings, a call, the channel list on a phone): the reading
+    /// place is kept.
+    Covered,
+    /// It is gone from the screen: coming back is a new visit.
+    Left,
+}
+
+/// How an open asks core for a conversation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Open {
+    /// Chosen by the reader: core keeps the place, or lands at the first unread, else the newest.
+    Visit,
+    /// Core already opened it, at a message: its rows are sent again.
+    Jumped,
+}
 
 /// What the pane asks of the app.
 #[derive(Clone)]
@@ -161,10 +183,8 @@ pub struct ConversationPane {
     typing_idle: Option<Task<()>>,
     /// Where "typing" goes: core's socket, or a rig counting the signals.
     typing_out: Rc<dyn Fn(Conversation, bool)>,
-    marked_read: Option<String>,
-    focused: bool,
     /// [`Self::hide`]: the shell isn't drawing the pane.
-    hidden: bool,
+    hidden: Option<Hidden>,
     media: Rc<AppMedia>,
     /// Inline audio and video players for every list, or `None` (the app built without them).
     players: Option<semaphore_ui::player::Players>,
@@ -220,6 +240,8 @@ impl ConversationPane {
         cx: &mut Context<Self>,
     ) -> Self {
         on_core_event(cx.entity().downgrade(), Self::on_core, cx);
+        // Core takes an app as focused until told otherwise, and marks only then.
+        core.set_focused(window.is_window_active());
         let panel_clock = time.now;
         let typing_core = core.clone();
         let typing_exec = exec.clone();
@@ -253,9 +275,7 @@ impl ConversationPane {
             last_typing: None,
             typing_idle: None,
             typing_out,
-            marked_read: None,
-            focused: window.is_window_active(),
-            hidden: false,
+            hidden: None,
             media,
             players,
             open_attachment,
@@ -311,11 +331,8 @@ impl ConversationPane {
         }
     }
 
-    pub fn set_focused(&mut self, focused: bool, cx: &mut Context<Self>) {
-        self.focused = focused;
-        if focused {
-            self.mark_read(cx);
-        } else if let Some(conversation) = self.conversation.clone() {
+    pub fn set_focused(&mut self, focused: bool, _: &mut Context<Self>) {
+        if !focused && let Some(conversation) = self.conversation.clone() {
             // The window went to the background: no one can keep typing here.
             self.stop_typing_for(conversation);
         }
@@ -351,18 +368,22 @@ impl ConversationPane {
         (self.typing_out)(conversation, false);
     }
 
-    /// The shell isn't drawing the pane (a phone showing the left pane, or the community home in
-    /// its place): core has no conversation on screen, and nothing is marked read until
-    /// [`Self::show`] again.
-    pub fn hide(&mut self, _: &mut Context<Self>) {
-        if self.hidden || self.conversation.is_none() {
+    /// The shell isn't drawing the pane: core has its conversation covered or left, and nothing
+    /// is marked read until [`Self::show`] again. Called on every draw, so it acts on a change
+    /// only: covered can turn into left, never back.
+    pub fn hide(&mut self, to: Hidden, _: &mut Context<Self>) {
+        let Some(conversation) = self.conversation.clone() else {
+            return;
+        };
+        if self.hidden == Some(to) || self.hidden == Some(Hidden::Left) {
             return;
         }
-        self.hidden = true;
-        if let Some(conversation) = self.conversation.clone() {
-            self.stop_typing_for(conversation);
+        self.hidden = Some(to);
+        self.stop_typing_for(conversation.clone());
+        match to {
+            Hidden::Covered => self.core.cover_conversation(conversation),
+            Hidden::Left => self.core.close_conversation(conversation),
         }
-        self.core.close_main_conversation();
     }
 
     /// Shows `conversation`, or keeps showing it with this channel row's permissions.
@@ -380,7 +401,7 @@ impl ConversationPane {
             Conversation::DirectMessage { id } => Some(id.clone()),
             _ => None,
         };
-        let unhidden = std::mem::replace(&mut self.hidden, false);
+        let hidden = self.hidden.take();
         let permissions_changed = self.channel.as_ref().map(|row| &row.permissions)
             != channel.as_ref().map(|row| &row.permissions)
             || self.channel.as_ref().map(|row| row.slowmode_seconds)
@@ -397,10 +418,11 @@ impl ConversationPane {
             }
             self.open(conversation, window, cx);
         } else {
-            if unhidden {
-                // On screen again: core's conversation, and what's newest is read now.
-                self.reopen(conversation.clone(), window, cx);
-                self.mark_read(cx);
+            match hidden {
+                // Underneath all along: the same list, where it was.
+                Some(Hidden::Covered) => self.reopen(conversation.clone(), Open::Visit, window, cx),
+                Some(Hidden::Left) => self.open(conversation.clone(), window, cx),
+                None => {}
             }
             if permissions_changed {
                 self.apply_availability(window, cx);
@@ -553,10 +575,26 @@ impl ConversationPane {
     }
 
     fn open(&mut self, conversation: Conversation, window: &mut Window, cx: &mut Context<Self>) {
-        self.conversation = Some(conversation.clone());
+        if let Some(previous) = self.conversation.replace(conversation.clone())
+            && previous != conversation
+        {
+            self.core.close_conversation(previous);
+        }
+        let how = if self
+            .flash
+            .as_ref()
+            .is_some_and(|(at, _)| *at == conversation)
+        {
+            Open::Jumped
+        } else {
+            // A jump whose message never came isn't waited for in another conversation.
+            self.flash = None;
+            // A new list: core may have it open already (a link), and this list needs its rows.
+            self.core.close_conversation(conversation.clone());
+            Open::Visit
+        };
         self.rows.clear();
         self.replies.clear();
-        self.marked_read = None;
         self.editing = None;
         self.picker = None;
         self.hovered_reaction = None;
@@ -613,16 +651,16 @@ impl ConversationPane {
         self.refresh_moderation(cx);
         self.refresh_unread(cx);
 
-        let opening = conversation.clone();
-        self.reopen(opening, window, cx);
+        self.reopen(conversation, how, window, cx);
         cx.notify();
     }
 
     /// Opens `conversation` in core and hands the answer to the same settlement path, whether the
     /// conversation just opened, was shown again, or was retried.
-    pub(crate) fn reopen(
+    fn reopen(
         &mut self,
         conversation: Conversation,
+        how: Open,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -631,7 +669,12 @@ impl ConversationPane {
         self.exec.run(
             window,
             cx,
-            async move { core.open_conversation(opening).await },
+            async move {
+                match how {
+                    Open::Visit => core.open_conversation_unread(opening).await,
+                    Open::Jumped => core.open_conversation(opening).await,
+                }
+            },
             move |this, result, _, cx| this.open_settled(&conversation, result, cx),
         );
     }
@@ -650,7 +693,12 @@ impl ConversationPane {
             Ok(()) => ListStatus::Ready,
             Err(error) => {
                 log::warn!("opening {conversation:?} failed: {error}");
-                ListStatus::Failed(open_failure(&error))
+                // The failure face is for a conversation with nothing to show.
+                if self.rows.is_empty() {
+                    ListStatus::Failed(open_failure(&error))
+                } else {
+                    ListStatus::Ready
+                }
             }
         };
         if let Some(list) = &self.list {
@@ -669,7 +717,23 @@ impl ConversationPane {
             list.update(cx, |list, cx| list.set_status(ListStatus::Loading, cx));
         }
         cx.notify();
-        self.reopen(conversation, window, cx);
+        self.reopen(conversation, Open::Visit, window, cx);
+    }
+
+    /// A jump elsewhere failed: core has its target on screen now, so the conversation still shown
+    /// is taken back, where it was.
+    pub(crate) fn take_back(
+        &mut self,
+        jumped_to: &Conversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(conversation) = self.conversation.clone()
+            && conversation != *jumped_to
+            && self.hidden.is_none()
+        {
+            self.reopen(conversation, Open::Visit, window, cx);
+        }
     }
 
     /// The failure face the list is showing, if the first page failed with no rows.
@@ -833,9 +897,13 @@ impl ConversationPane {
                 let detached = !self.core.at_live_edge(conversation);
                 if let Some(list) = &self.list {
                     let was = list.read(cx).is_detached();
+                    let empty = self.rows.is_empty();
                     list.update(cx, |list, cx| {
                         list.set_detached(detached, cx);
-                        list.set_status(ListStatus::Ready, cx);
+                        // An empty change doesn't take "Try again" away.
+                        if !(empty && list.failure().is_some()) {
+                            list.set_status(ListStatus::Ready, cx);
+                        }
                     });
                     if list.read(cx).is_detached() != was {
                         // The pane draws the jump control outside the list.
@@ -852,7 +920,25 @@ impl ConversationPane {
                 }
                 self.parent_changed(cx);
                 self.flash_if_loaded(cx);
-                self.mark_read(cx);
+            }
+            CoreEvent::Landed {
+                conversation: landed,
+                id,
+                at,
+            } if *landed == conversation => {
+                // The divider first: its row is taller with it.
+                self.refresh_unread(cx);
+                let detached = !self.core.at_live_edge(conversation);
+                if let Some(list) = &self.list {
+                    let (id, at) = (*id, at.clone());
+                    list.update(cx, |list, cx| {
+                        list.set_detached(detached, cx);
+                        list.set_status(ListStatus::Ready, cx);
+                        list.land(id, &at, cx);
+                    });
+                }
+                self.flash_if_loaded(cx);
+                cx.notify();
             }
             CoreEvent::MessagesChanged {
                 conversation: changed,
@@ -871,7 +957,7 @@ impl ConversationPane {
             CoreEvent::ConnectionChanged {
                 state: ConnectionState::Connected,
             } => {
-                if !self.hidden && self.load_failure(cx) == Some(OpenFailure::Other) {
+                if self.hidden.is_none() && self.load_failure(cx) == Some(OpenFailure::Other) {
                     let window = self.window;
                     let this = cx.entity().downgrade();
                     cx.defer(move |cx| {
@@ -1022,30 +1108,6 @@ impl ConversationPane {
             }
         }
         replies_changed
-    }
-
-    /// Marks the newest message read while the window has focus and the list is at the live edge,
-    /// as the web does for what's on screen.
-    fn mark_read(&mut self, _: &mut Context<Self>) {
-        let Some(conversation) = self.conversation.clone() else {
-            return;
-        };
-        if self.hidden || !self.focused || !self.core.at_live_edge(conversation.clone()) {
-            return;
-        }
-        let Some(newest) = self.rows.iter().rev().find_map(|row| row.id.clone()) else {
-            return;
-        };
-        if self.marked_read.as_ref() == Some(&newest) {
-            return;
-        }
-        self.marked_read = Some(newest.clone());
-        let core = self.core.clone();
-        self.exec.fire(async move {
-            if let Err(error) = core.mark_read(conversation, newest).await {
-                log::debug!("marking read: {error}");
-            }
-        });
     }
 
     /// Escape that the list, the composer, the search field and every dialog left alone:
@@ -1536,7 +1598,7 @@ mod tests {
         let here = channel("ch");
         open(&rig, cx, here.clone());
         type_text(&rig, cx, "h");
-        rig.pane.update(cx, |pane, cx| pane.hide(cx));
+        rig.pane.update(cx, |pane, cx| pane.hide(Hidden::Left, cx));
         assert_eq!(*sent.borrow(), [(here.clone(), true), (here, false)]);
 
         idle(cx, Duration::from_secs(30));
@@ -1696,7 +1758,7 @@ mod tests {
                 }),
                 cx,
             );
-            pane.hide(cx);
+            pane.hide(Hidden::Left, cx);
             pane.on_core(
                 &CoreEvent::ConnectionChanged {
                     state: ConnectionState::Connected,
