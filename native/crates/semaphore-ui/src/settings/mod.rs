@@ -145,7 +145,7 @@ impl SettingsScreen {
             phone_open: false,
             notifications: cx.new(|cx| NotificationSettingsSection::new(window, cx)),
             voice: cx.new(|cx| VoiceVideoSettings::new(window, cx)),
-            appearance: cx.new(AppearanceSettings::new),
+            appearance: cx.new(|cx| AppearanceSettings::new(window, cx)),
             privacy: cx.new(PrivacySettings::new),
             language: cx.new(|cx| LanguageSettings::new(window, cx)),
             sessions: cx.new(SessionsSettings::new),
@@ -441,19 +441,51 @@ pub enum AppearanceEvent {
     Update(AppearancePatch),
     /// The settings failed to load and the user asked again: `Core::retry_failed`.
     Retry,
+    /// A step picked in "Zoom", in percent. This device's own: it needs no server.
+    SetZoom(u16),
 }
 
 pub struct AppearanceSettings {
     view: AppearanceView,
+    zoom_percent: u16,
+    zoom: Entity<SelectState<Vec<SharedString>>>,
+    _zoom_changes: Subscription,
 }
 
 impl EventEmitter<AppearanceEvent> for AppearanceSettings {}
 
 impl AppearanceSettings {
-    pub fn new(_: &mut Context<Self>) -> Self {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let zoom = crate::kit::select_state(
+            crate::zoom::ZOOM_STEPS
+                .into_iter()
+                .map(appearance::zoom_label)
+                .collect(),
+            appearance::zoom_row(crate::zoom::DEFAULT_ZOOM),
+            window,
+            cx,
+        );
+        let changes = cx.subscribe_in(&zoom, window, Self::on_zoom);
         Self {
             view: AppearanceView::default(),
+            zoom_percent: crate::zoom::DEFAULT_ZOOM,
+            zoom,
+            _zoom_changes: changes,
         }
+    }
+
+    /// Shows the app's zoom, as saved on this device.
+    pub fn set_zoom(&mut self, percent: u16, window: &mut Window, cx: &mut Context<Self>) {
+        self.zoom_percent = crate::zoom::nearest(percent);
+        let row = appearance::zoom_row(self.zoom_percent);
+        self.zoom.update(cx, |select, cx| {
+            select.set_selected_index(
+                row.map(|row| gpui_kit::component::IndexPath::default().row(row)),
+                window,
+                cx,
+            )
+        });
+        cx.notify();
     }
 
     /// `Core::appearance`, read again on `ViewChanged { Appearance }`.

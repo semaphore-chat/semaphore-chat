@@ -5,25 +5,25 @@
 //!   Tray, Quit. Edit: undo, redo, cut, copy, paste, select all, which are the text inputs' and the
 //!   message list's own actions. View: toggle full screen. Help: About Semaphore Chat and Check
 //!   for Updates, which runs the same check as the settings button (and is disabled exactly when
-//!   that button is). Every label and item is in [`FILE_MENU`] and the tables beside it, so a test
+//!   that button is). View also has Actual Size, Zoom In and Zoom Out, the app's zoom
+//!   (`root/zoom.rs`). Every label and item is in [`FILE_MENU`] and the tables beside it, so a test
 //!   can compare the built tree.
 //! - **What is left out, and why.** Reload, force reload and the developer tools drive the
-//!   webview this app doesn't have. Zoom needs a UI scale, and the kit draws in px (a window-level
-//!   rem scale would change nothing without kit changes), so Electron's zoom roles have no
-//!   counterpart yet. macOS's hide, hide others and unhide are menu roles GPUI has no item for.
+//!   webview this app doesn't have. macOS's hide, hide others and unhide are menu roles GPUI has no item for.
 //! - **Where it is drawn.** `cx.set_menus` hands the tree to platforms with a native menu bar
 //!   (macOS). The pinned GPUI's Linux (X11 and Wayland) and Windows platforms copy it into
 //!   `OwnedMenu`s and never show it, so this file is not the only way to an action: on those
 //!   platforms Quit, Close Window and Toggle Full Screen keep their key bindings, About is also in
 //!   the account menu (the rail's user menu), and Close to Tray is in the settings screen and the
 //!   tray menu.
-//! - **Bindings.** Only the three actions whose keys the app didn't already have are bound
+//! - **Bindings.** Only the actions whose keys the app didn't already have are bound
 //!   globally. The edit actions keep their existing bindings (the text inputs', in their own key
 //!   context; the message list's, for selection), because a context-free binding would outrank
 //!   them. [`BINDINGS`] is checked against every binding the app already has.
 
 use crate::desktop::DesktopShell;
 use crate::root::AppRoot;
+use crate::root::zoom::ZoomStep;
 use gpui_kit::*;
 use std::path::PathBuf;
 
@@ -35,7 +35,10 @@ actions!(
         ToggleFullScreen,
         ToggleCloseToTray,
         About,
-        CheckForUpdates
+        CheckForUpdates,
+        ZoomIn,
+        ZoomOut,
+        ActualSize
     ]
 );
 
@@ -63,11 +66,38 @@ pub const FULLSCREEN_KEYS: &str = if cfg!(target_os = "macos") {
     "f11"
 };
 
+/// Zoom in: Ctrl+= (with or without Shift on a US keyboard), Ctrl++ (German, Nordic) and the
+/// numpad, which Linux names `add`.
+pub const ZOOM_IN_KEYS: [&str; 3] = if cfg!(target_os = "macos") {
+    ["cmd-=", "cmd-+", "cmd-add"]
+} else {
+    ["ctrl-=", "ctrl-+", "ctrl-add"]
+};
+/// Zoom out: the main key and the numpad's (`subtract` on Linux).
+pub const ZOOM_OUT_KEYS: [&str; 2] = if cfg!(target_os = "macos") {
+    ["cmd--", "cmd-subtract"]
+} else {
+    ["ctrl--", "ctrl-subtract"]
+};
+/// Actual size: Ctrl+0, and the unshifted 0 key of French and Belgian AZERTY.
+pub const ACTUAL_SIZE_KEYS: [&str; 2] = if cfg!(target_os = "macos") {
+    ["cmd-0", "cmd-à"]
+} else {
+    ["ctrl-0", "ctrl-à"]
+};
+
 /// The global bindings this file adds, and what each does.
 pub const BINDINGS: &[(&str, &str)] = &[
     (QUIT_KEYS, "Quit"),
     (CLOSE_KEYS, "Close Window"),
     (FULLSCREEN_KEYS, "Toggle Full Screen"),
+    (ZOOM_IN_KEYS[0], "Zoom In"),
+    (ZOOM_IN_KEYS[1], "Zoom In"),
+    (ZOOM_IN_KEYS[2], "Zoom In"),
+    (ZOOM_OUT_KEYS[0], "Zoom Out"),
+    (ZOOM_OUT_KEYS[1], "Zoom Out"),
+    (ACTUAL_SIZE_KEYS[0], "Actual Size"),
+    (ACTUAL_SIZE_KEYS[1], "Actual Size"),
 ];
 
 /// Every action this file handles.
@@ -79,17 +109,23 @@ pub enum MenuAction {
     ToggleFullScreen,
     About,
     CheckForUpdates,
+    ActualSize,
+    ZoomIn,
+    ZoomOut,
 }
 
 impl MenuAction {
     /// Every action the menu offers, in the order the tables below use them.
-    pub const ALL: [MenuAction; 6] = [
+    pub const ALL: [MenuAction; 9] = [
         MenuAction::Quit,
         MenuAction::CloseWindow,
         MenuAction::CloseToTray,
         MenuAction::ToggleFullScreen,
         MenuAction::About,
         MenuAction::CheckForUpdates,
+        MenuAction::ActualSize,
+        MenuAction::ZoomIn,
+        MenuAction::ZoomOut,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -100,6 +136,9 @@ impl MenuAction {
             MenuAction::ToggleFullScreen => "Toggle Full Screen",
             MenuAction::About => "About Semaphore Chat",
             MenuAction::CheckForUpdates => "Check for Updates",
+            MenuAction::ActualSize => "Actual Size",
+            MenuAction::ZoomIn => "Zoom In",
+            MenuAction::ZoomOut => "Zoom Out",
         }
     }
 
@@ -111,6 +150,9 @@ impl MenuAction {
             MenuAction::ToggleFullScreen => MenuItem::action(self.label(), ToggleFullScreen),
             MenuAction::About => MenuItem::action(self.label(), About),
             MenuAction::CheckForUpdates => MenuItem::action(self.label(), CheckForUpdates),
+            MenuAction::ActualSize => MenuItem::action(self.label(), ActualSize),
+            MenuAction::ZoomIn => MenuItem::action(self.label(), ZoomIn),
+            MenuAction::ZoomOut => MenuItem::action(self.label(), ZoomOut),
         };
         item.disabled(self == MenuAction::CheckForUpdates && !updates_enabled)
             .checked(self == MenuAction::CloseToTray && close_to_tray)
@@ -126,6 +168,9 @@ impl MenuAction {
             MenuAction::ToggleFullScreen => toggle_full_screen(cx),
             MenuAction::About => open_about(cx),
             MenuAction::CheckForUpdates => check_for_updates(cx),
+            MenuAction::ActualSize => zoom(ZoomStep::Reset, cx),
+            MenuAction::ZoomIn => zoom(ZoomStep::In, cx),
+            MenuAction::ZoomOut => zoom(ZoomStep::Out, cx),
         }
     }
 }
@@ -266,7 +311,13 @@ pub const EDIT_MENU: MenuSpec = MenuSpec {
 
 pub const VIEW_MENU: MenuSpec = MenuSpec {
     label: "View",
-    items: &[ItemSpec::own(MenuAction::ToggleFullScreen)],
+    items: &[
+        ItemSpec::own(MenuAction::ActualSize),
+        ItemSpec::own(MenuAction::ZoomIn),
+        ItemSpec::own(MenuAction::ZoomOut),
+        ItemSpec::separator(),
+        ItemSpec::own(MenuAction::ToggleFullScreen),
+    ],
 };
 
 pub const HELP_MENU: MenuSpec = MenuSpec {
@@ -316,6 +367,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(CLOSE_KEYS, CloseWindow, None),
         KeyBinding::new(FULLSCREEN_KEYS, ToggleFullScreen, None),
     ]);
+    cx.bind_keys(ZOOM_IN_KEYS.map(|keys| KeyBinding::new(keys, ZoomIn, None)));
+    cx.bind_keys(ZOOM_OUT_KEYS.map(|keys| KeyBinding::new(keys, ZoomOut, None)));
+    cx.bind_keys(ACTUAL_SIZE_KEYS.map(|keys| KeyBinding::new(keys, ActualSize, None)));
+    cx.on_action(|_: &ActualSize, cx| MenuAction::ActualSize.run(cx));
+    cx.on_action(|_: &ZoomIn, cx| MenuAction::ZoomIn.run(cx));
+    cx.on_action(|_: &ZoomOut, cx| MenuAction::ZoomOut.run(cx));
     cx.on_action(|_: &Quit, cx| MenuAction::Quit.run(cx));
     cx.on_action(|_: &CloseWindow, cx| MenuAction::CloseWindow.run(cx));
     cx.on_action(|_: &ToggleFullScreen, cx| MenuAction::ToggleFullScreen.run(cx));
@@ -357,6 +414,13 @@ fn check_for_updates(cx: &mut App) {
         return;
     };
     root.update(cx, |root, cx| root.check_for_updates(cx)).ok();
+}
+
+fn zoom(step: ZoomStep, cx: &mut App) {
+    let Some(root) = target_root(cx) else {
+        return;
+    };
+    root.update(cx, |root, cx| root.step_zoom(step, cx)).ok();
 }
 
 fn toggle_full_screen(cx: &mut App) {
@@ -475,7 +539,13 @@ mod tests {
                 ),
                 (
                     "View".to_owned(),
-                    vec![item("Toggle Full Screen", "semaphore::ToggleFullScreen")]
+                    vec![
+                        item("Actual Size", "semaphore::ActualSize"),
+                        item("Zoom In", "semaphore::ZoomIn"),
+                        item("Zoom Out", "semaphore::ZoomOut"),
+                        separator(),
+                        item("Toggle Full Screen", "semaphore::ToggleFullScreen"),
+                    ]
                 ),
                 (
                     "Help".to_owned(),
@@ -573,6 +643,78 @@ mod tests {
                 "{keys} ({what}) would shadow an existing binding"
             );
         }
+    }
+
+    #[test]
+    fn every_binding_parses() {
+        for (keys, what) in BINDINGS {
+            assert!(Keystroke::parse(keys).is_ok(), "{keys} ({what})");
+        }
+    }
+
+    /// Keystrokes as the platforms send them reach the zoom actions while a text field has the
+    /// focus, and type nothing into it.
+    #[gpui_kit::test]
+    fn zoom_keys_work_while_typing(cx: &mut gpui_kit::TestAppContext) {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+
+        struct Field(Entity<base::input::InputState>);
+        impl Render for Field {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                base::input::Input::new(&self.0)
+            }
+        }
+
+        let ran: Rc<RefCell<Vec<&'static str>>> = Rc::default();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            init(cx);
+            // Registered after `init`'s, so these run instead of them.
+            let log = ran.clone();
+            cx.on_action(move |_: &ZoomIn, _| log.borrow_mut().push("in"));
+            let log = ran.clone();
+            cx.on_action(move |_: &ZoomOut, _| log.borrow_mut().push("out"));
+            let log = ran.clone();
+            cx.on_action(move |_: &ActualSize, _| log.borrow_mut().push("actual"));
+        });
+        let window = cx.add_window(|window, cx| {
+            let input = cx.new(|cx| base::input::InputState::new(window, cx));
+            input.update(cx, |input, cx| input.focus(window, cx));
+            Field(input)
+        });
+        cx.run_until_parked();
+        let secondary = cx.update(|cx| Modifiers::secondary_key(cx));
+
+        let typed = [
+            ("=", None, "in"),
+            ("+", None, "in"),
+            ("add", Some("+"), "in"),
+            ("-", None, "out"),
+            ("0", None, "actual"),
+            // Linux's name and character for the French 0 key.
+            ("agrave", Some("à"), "actual"),
+        ];
+        for (key, key_char, action) in typed {
+            ran.borrow_mut().clear();
+            let keystroke = Keystroke {
+                modifiers: secondary,
+                key: key.into(),
+                key_char: key_char.map(str::to_owned),
+            };
+            // Not `window.update`: the dispatch updates the root view itself.
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_keystroke(keystroke, cx)
+            })
+            .expect("the window");
+            cx.run_until_parked();
+            assert_eq!(ran.borrow().as_slice(), [action], "{key}");
+        }
+        window
+            .update(cx, |field, _, cx| {
+                assert_eq!(field.0.read(cx).value().as_ref(), "");
+            })
+            .expect("the window");
     }
 
     #[test]

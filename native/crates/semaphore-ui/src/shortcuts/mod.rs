@@ -31,6 +31,9 @@ pub enum ShortcutKey {
     Down,
     Escape,
     Slash,
+    Plus,
+    Minus,
+    Zero,
 }
 
 impl ShortcutKey {
@@ -48,6 +51,9 @@ impl ShortcutKey {
             ShortcutKey::Down => "↓",
             ShortcutKey::Escape => "Esc",
             ShortcutKey::Slash => "/",
+            ShortcutKey::Plus => "+",
+            ShortcutKey::Minus => "-",
+            ShortcutKey::Zero => "0",
         }
     }
 
@@ -63,6 +69,9 @@ impl ShortcutKey {
             ShortcutKey::Down => "Down arrow",
             ShortcutKey::Escape => "Escape",
             ShortcutKey::Slash => "Slash",
+            ShortcutKey::Plus => "Plus",
+            ShortcutKey::Minus => "Minus",
+            ShortcutKey::Zero => "Zero",
         }
     }
 }
@@ -91,7 +100,7 @@ impl Shortcut {
     }
 }
 
-/// The web's `SHORTCUTS`, in its order.
+/// The web's `SHORTCUTS`, in its order, and before "Help" the desktop app's own "View" group.
 pub const SHORTCUTS: &[Shortcut] = &[
     Shortcut {
         group: "Navigation",
@@ -122,6 +131,21 @@ pub const SHORTCUTS: &[Shortcut] = &[
         group: "Messages",
         description: "Edit your last message (in an empty message box)",
         keys: &[ShortcutKey::Up],
+    },
+    Shortcut {
+        group: "View",
+        description: "Zoom in",
+        keys: &[ShortcutKey::Mod, ShortcutKey::Plus],
+    },
+    Shortcut {
+        group: "View",
+        description: "Zoom out",
+        keys: &[ShortcutKey::Mod, ShortcutKey::Minus],
+    },
+    Shortcut {
+        group: "View",
+        description: "Reset zoom",
+        keys: &[ShortcutKey::Mod, ShortcutKey::Zero],
     },
     Shortcut {
         group: "Help",
@@ -170,6 +194,9 @@ impl ShortcutSheet {
         cx.notify();
     }
 }
+
+/// What the dialog takes around its list, measured by `close_stays_in_a_short_window`.
+const CHROME: f32 = 160.;
 
 /// One key cap: MUI's `<kbd>`, 24px tall with a 2px bottom border.
 fn key_cap(label: &'static str, sem: &Sem) -> Div {
@@ -275,6 +302,15 @@ fn shortcut_section(
         )
 }
 
+/// The list's tallest: what the window leaves beside the dialog's title, padding and Close
+/// button, so Close never leaves the window (a zoom makes the window short in UI px). Never under
+/// a few rows: shorter than that the dialog scrolls as a whole.
+fn body_height(window: &Window) -> Pixels {
+    (window.viewport_size().height - px(CHROME))
+        .min(px(540.))
+        .max(px(120.))
+}
+
 impl Render for ShortcutSheet {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if !self.took_focus {
@@ -288,7 +324,7 @@ impl Render for ShortcutSheet {
             .id("shortcuts-body")
             .test_support()
             .relative()
-            .max_h(px(540.))
+            .max_h(body_height(window))
             .overflow_y_scroll()
             .flex()
             .flex_col()

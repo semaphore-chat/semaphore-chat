@@ -1281,6 +1281,32 @@ pub(crate) mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_zoom_closes_the_emoji_picker(cx: &mut TestAppContext) {
+        let rig = pane_rig(cx, 900.);
+        let open = |cx: &mut TestAppContext| {
+            cx.update_window(rig.window, |_, window, cx| {
+                window.render_frame(cx);
+                rig.pane.read(cx).picker.is_some()
+            })
+            .unwrap()
+        };
+        assert!(!open(cx));
+        cx.update_window(rig.window, |_, window, cx| {
+            let what = crate::conversation::actions::PickFor::React {
+                message_id: "m".into(),
+            };
+            rig.pane.update(cx, |pane, cx| {
+                pane.open_picker(what, point(px(100.), px(100.)), window, cx)
+            });
+        })
+        .unwrap();
+        assert!(open(cx));
+        cx.update_window(rig.window, |_, window, cx| window.set_ui_zoom(1.5, cx))
+            .unwrap();
+        assert!(!open(cx));
+    }
+
+    #[gpui_kit::test]
     fn a_phone_thread_takes_the_caret_and_escape_closes_it(cx: &mut TestAppContext) {
         let rig = pane_rig(cx, 390.);
         let channel = channel();

@@ -189,6 +189,8 @@ pub struct ConversationPane {
     pub(crate) seen: seen::SeenAsk,
     /// WM: the open GIF picker, and whether the server offers GIFs (the root says).
     pub(crate) gif: Option<media::GifHost>,
+    /// The zoom the pickers' anchors were taken at (`zoom::changed`).
+    zoom: Option<f32>,
     pub(crate) gifs_enabled: bool,
     /// The reaction whose tooltip shows: its list, message and emoji.
     hovered_reaction: Option<(Which, String, String)>,
@@ -272,6 +274,7 @@ impl ConversationPane {
             picker: None,
             seen: seen::SeenAsk::default(),
             gif: None,
+            zoom: None,
             gifs_enabled: false,
             hovered_reaction: None,
             notice: None,
@@ -1212,6 +1215,11 @@ fn read_files(files: Vec<FileSource>) -> Result<Vec<OutgoingFile>, semaphore_cor
 
 impl Render for ConversationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pickers opened at a point, which a zoom moves.
+        if semaphore_ui::zoom::changed(&mut self.zoom, window) {
+            self.close_picker(cx);
+            self.gif = None;
+        }
         let notice = self.notice_element(cx);
         let picker = self.picker_element(cx);
         // A failed load has no conversation to write in: the old app hides the composer.

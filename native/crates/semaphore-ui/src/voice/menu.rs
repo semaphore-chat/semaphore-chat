@@ -190,6 +190,8 @@ pub fn toggled_volume(percent: u32) -> u32 {
 pub struct ParticipantMenu {
     model: ParticipantMenuModel,
     position: Point<Pixels>,
+    /// The zoom `position` was taken at (`zoom::changed`).
+    zoom: Option<f32>,
     slider: Entity<SliderState>,
     _slider_events: Subscription,
     /// The share's own slider, while their screen share carries audio.
@@ -232,6 +234,7 @@ impl ParticipantMenu {
         Self {
             model,
             position,
+            zoom: None,
             slider,
             _slider_events: events,
             screen_share_slider,
@@ -918,6 +921,10 @@ impl ParticipantMenu {
 
 impl Render for ParticipantMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Opened at a point, which a zoom moves.
+        if crate::zoom::changed(&mut self.zoom, window) {
+            self.close(window, cx);
+        }
         deferred(
             anchored()
                 .position(self.position)
@@ -1051,6 +1058,13 @@ mod tests {
         crate::dms::rig::rig(cx, 1200., move |window, cx| {
             ParticipantMenu::new(model, point(px(100.), px(100.)), window, cx)
         })
+    }
+
+    #[gpui_kit::test]
+    fn a_zoom_closes_the_menu(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, moderator(false, true, false));
+        rig.with(cx, |_, window, cx| window.set_ui_zoom(1.5, cx));
+        assert_eq!(rig.events(), [ParticipantMenuEvent::Close]);
     }
 
     #[gpui_kit::test]

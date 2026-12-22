@@ -1264,6 +1264,8 @@ pub struct Window {
     modifiers: Modifiers,
     capslock: Capslock,
     scale_factor: f32,
+    /// Semaphore patch: UI zoom. 1.0 is the platform's own scale.
+    ui_zoom: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
@@ -1566,6 +1568,16 @@ pub(crate) struct ElementStateBox {
     pub(crate) type_name: &'static str,
 }
 
+/// Semaphore patch: UI zoom. The platform's bounds (desktop px) in UI px.
+fn zoomed_out(bounds: WindowBounds, zoom: f32) -> WindowBounds {
+    let ui = |bounds: Bounds<Pixels>| bounds.map(|v| v / zoom);
+    match bounds {
+        WindowBounds::Windowed(bounds) => WindowBounds::Windowed(ui(bounds)),
+        WindowBounds::Maximized(bounds) => WindowBounds::Maximized(ui(bounds)),
+        WindowBounds::Fullscreen(bounds) => WindowBounds::Fullscreen(ui(bounds)),
+    }
+}
+
 fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> WindowBounds {
     // TODO, BUG: if you open a window with the currently active window
     // on the stack, this will erroneously fallback to `None`
@@ -1573,7 +1585,11 @@ fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> WindowBounds {
     // TODO these should be the initial window bounds not considering maximized/fullscreen
     let active_window_bounds = cx
         .active_window()
-        .and_then(|w| w.update(cx, |_, window, _| window.window_bounds()).ok());
+        // Semaphore patch: UI zoom. A new window opens in desktop px.
+        .and_then(|w| {
+            w.update(cx, |_, window, _| window.desktop_window_bounds())
+                .ok()
+        });
 
     const CASCADE_OFFSET: f32 = 25.0;
 
@@ -2239,7 +2255,14 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        // Semaphore patch: UI zoom. The platform speaks desktop px; elements see
+                        // UI px. Convert only here, not in `dispatch_event`: accessibility clicks
+                        // and test helpers already pass UI px.
+                        let mut event = event;
+                        event.scale_positions(1. / window.ui_zoom);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -2387,6 +2410,8 @@ impl Window {
             modifiers,
             capslock,
             scale_factor,
+            // Semaphore patch: UI zoom.
+            ui_zoom: 1.0,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
             appearance_observers: SingleSubscriberSet::new(),
@@ -2728,18 +2753,42 @@ impl Window {
     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
     /// - `None` resets the region to the default, so the whole window receives input again.
     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
-        self.platform_window.set_input_region(region);
+        // Semaphore patch: UI zoom. The platform takes desktop px.
+        let zoom = self.ui_zoom;
+        if zoom == 1.0 {
+            self.platform_window.set_input_region(region);
+        } else {
+            let scaled = region.map(|rects| {
+                rects
+                    .iter()
+                    .map(|bounds| bounds.map(|v| v * zoom))
+                    .collect::<Vec<_>>()
+            });
+            self.platform_window.set_input_region(scaled.as_deref());
+        }
     }
 
     /// Return the `WindowBounds` to indicate that how a window should be opened
-    /// after it has been closed
+    /// after it has been closed.
+    ///
+    /// Semaphore patch: UI zoom. In UI px, like [`Self::viewport_size`] and
+    /// [`Self::mouse_position`], which callers compare it with. To save a window and open it
+    /// again, use [`Self::desktop_window_bounds`].
     pub fn window_bounds(&self) -> WindowBounds {
+        zoomed_out(self.platform_window.window_bounds(), self.ui_zoom)
+    }
+
+    /// Semaphore patch: UI zoom. [`Self::window_bounds`] in desktop px, unaffected by the zoom:
+    /// what [`WindowOptions::window_bounds`] takes.
+    pub fn desktop_window_bounds(&self) -> WindowBounds {
         self.platform_window.window_bounds()
     }
 
-    /// Return the `WindowBounds` excluding insets (Wayland and X11)
+    /// Return the `WindowBounds` excluding insets (Wayland and X11).
+    ///
+    /// Semaphore patch: UI zoom. In UI px.
     pub fn inner_window_bounds(&self) -> WindowBounds {
-        self.platform_window.inner_window_bounds()
+        zoomed_out(self.platform_window.inner_window_bounds(), self.ui_zoom)
     }
 
     /// Encode the window's native restorable state into an opaque blob.
@@ -2998,9 +3047,12 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        self.scale_factor = self.platform_window.scale_factor();
-        self.viewport_size = self.platform_window.content_size();
-        self.mouse_position = self.platform_window.mouse_position();
+        // Semaphore patch: UI zoom. The effective scale is platform scale x zoom, and sizes and
+        // positions read from the platform are in desktop px.
+        let zoom = self.ui_zoom;
+        self.scale_factor = self.platform_window.scale_factor() * zoom;
+        self.viewport_size = self.platform_window.content_size().map(|v| v / zoom);
+        self.mouse_position = self.platform_window.mouse_position() / zoom;
 
         self.refresh();
 
@@ -3077,12 +3129,20 @@ impl Window {
 
     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
     pub fn bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.bounds()
+        // Semaphore patch: UI zoom.
+        self.platform_window.bounds().map(|v| v / self.ui_zoom)
     }
 
     /// Returns the regions of this window obscured by system UI and the keyboard.
     pub fn insets(&self) -> WindowInsets {
-        self.platform_window.insets()
+        // Semaphore patch: UI zoom.
+        let zoom = self.ui_zoom;
+        let insets = self.platform_window.insets();
+        WindowInsets {
+            safe_area: insets.safe_area.map(|v| *v / zoom),
+            ime: insets.ime.map(|v| *v / zoom),
+            corner_radii: insets.corner_radii.map(|v| *v / zoom),
+        }
     }
 
     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
@@ -3111,7 +3171,9 @@ impl Window {
 
     /// Set the content size of the window.
     pub fn resize(&mut self, size: Size<Pixels>) {
-        self.platform_window.resize(size);
+        // Semaphore patch: UI zoom. The platform takes desktop px.
+        let zoom = self.ui_zoom;
+        self.platform_window.resize(size.map(|v| v * zoom));
     }
 
     /// Returns whether or not the window is currently fullscreen
@@ -3156,7 +3218,10 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        // Semaphore patch: UI zoom.
+        self.platform_window
+            .visual_viewport_bounds()
+            .map(|v| v / self.ui_zoom)
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3164,7 +3229,8 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        // Semaphore patch: UI zoom. Use our UI-px insets, not the platform's desktop px.
+        let insets = self.insets().effective();
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -3217,7 +3283,10 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        // Semaphore patch: UI zoom. The platform takes desktop px.
+        let zoom = self.ui_zoom;
+        self.platform_window
+            .show_window_menu(position.map(|v| v * zoom))
     }
 
     /// Handle window movement for Linux and macOS.
@@ -3230,13 +3299,29 @@ impl Window {
 
     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
     pub fn set_client_inset(&mut self, inset: Pixels) {
+        // Semaphore patch: UI zoom. Keep `client_inset` in UI px; the platform takes desktop px.
+        let zoom = self.ui_zoom;
         self.client_inset = Some(inset);
-        self.platform_window.set_client_inset(inset);
+        self.platform_window.set_client_inset(inset * zoom);
     }
 
     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
-        self.platform_window.set_client_corner_radii(radii);
+        // Semaphore patch: UI zoom.
+        let zoom = self.ui_zoom;
+        self.platform_window
+            .set_client_corner_radii(radii.map(|v| *v * zoom));
+    }
+
+    /// Semaphore patch: UI zoom. A test window's platform side: what a test sets for GPUI to
+    /// read, and what GPUI last passed to it, all in desktop px. `None` on a real window.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn test_platform<R>(
+        &mut self,
+        f: impl FnOnce(&mut crate::TestPlatformValues) -> R,
+    ) -> Option<R> {
+        let window = self.platform_window.as_test()?;
+        Some(f(&mut window.0.lock().values))
     }
 
     /// Returns the client_inset value by [`Self::set_client_inset`].
@@ -3316,6 +3401,20 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Semaphore patch: UI zoom. 1.0 is the platform's own scale.
+    pub fn ui_zoom(&self) -> f32 {
+        self.ui_zoom
+    }
+
+    /// Semaphore patch: UI zoom. 1.0 is the platform's own scale.
+    pub fn set_ui_zoom(&mut self, zoom: f32, cx: &mut App) {
+        if !zoom.is_finite() || zoom <= 0. || zoom == self.ui_zoom {
+            return;
+        }
+        self.ui_zoom = zoom;
+        self.bounds_changed(cx); // recomputes, refreshes, notifies bounds observers
     }
 
     /// Overrides the display scale factor for tests.
