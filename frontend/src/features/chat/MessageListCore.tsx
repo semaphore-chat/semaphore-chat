@@ -188,6 +188,9 @@ export interface MessageListCoreProps {
  *   "first positioning only" the way the initial-positioning effect is.
  *   Both positioning paths use the double-rAF re-assert pattern (a single
  *   rAF races virtua's measurement readiness on first mount).
+ * - **The reader wins**: a wheel turn, a touch drag, Page Up/Down or a press on the scrollbar ends a scroll of ours
+ *   that is still under way (see `yieldToReader`), so starting to read back while the list opens, follows a new
+ *   message or jumps to one does not end at that message.
  * - **atBottom**: derived on scroll from the scroller's live layout (its scrollTop, clientHeight and
  *   scrollHeight, not virtua's cached sizes, which lag a resize; #930), reported upward for FABs.
  * - **Visible range without scrolling**: read tracking is fed from the
@@ -268,6 +271,41 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     const listContainerRef = useRef<HTMLDivElement>(null);
     const pinnedRef = useRef(true);
     const initialPositionedRef = useRef(false);
+
+    // ── The reader's own scrolling wins over ours ─────────────────────
+    // Going to a row takes several steps: our second-frame re-assert, and virtua, which scrolls to the row again
+    // whenever a row is measured, until 150 ms pass without one. Neither looks at the reader, so one who starts to
+    // scroll in between was thrown back (scrolling up measures new rows, which kept virtua at it).
+    /** Goes up with each scroll input of the reader; a later step runs only if it is still what it was at the first. */
+    const readerScrollSeqRef = useRef(0);
+    /** virtua may still be going to a row we asked for. */
+    const goingToRowRef = useRef(false);
+
+    /** The scroller itself: the VList's root element. */
+    const getScroller = useCallback(
+      () => listContainerRef.current?.querySelector<HTMLElement>(':scope > [role="list"]') ?? null,
+      [],
+    );
+
+    /** Every scroll to a row goes through here, so `yieldToReader` knows there may be one to end. */
+    const goToRow = useCallback((index: number, align: "start" | "center" | "end" | "nearest") => {
+      goingToRowRef.current = true;
+      vlistRef.current?.scrollToIndex(index, { align });
+    }, []);
+
+    /** The reader scrolls: end whatever scroll of ours is under way. */
+    const yieldToReader = useCallback(() => {
+      readerScrollSeqRef.current += 1;
+      if (!goingToRowRef.current) return;
+      goingToRowRef.current = false;
+      const scroller = getScroller();
+      if (!scroller) return;
+      // virtua has no call to stop a scroll, but a new one replaces it. This one goes to wherever the reader is:
+      // virtua hands the offset to the browser at each step, which reads it as a number only then (`valueOf`), so
+      // no step moves anything.
+      const readerOffset = { valueOf: () => scroller.scrollTop } as unknown as number;
+      vlistRef.current?.scrollTo(readerOffset);
+    }, [getScroller]);
 
     // Prepend detection: compare against the previous render's first/length.
     const prevOldestIdRef = useRef<string | undefined>(undefined);
@@ -369,7 +407,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       if (!targetMessage) return;
 
       setFocusedRowKey(targetMessage.clientId ?? targetMessage.id);
-      vlistRef.current?.scrollToIndex(targetIndex, { align: 'nearest' });
+      goToRow(targetIndex, 'nearest');
 
       // Cancel any still-pending retry loop from a prior moveFocus call
       // before starting this one, and claim a fresh seq so that loop's
@@ -414,7 +452,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         }
       };
       pendingFocusRafRef.current = requestAnimationFrame(tryFocus);
-    }, []);
+    }, [goToRow]);
 
     const handleRowKeyDown = useCallback(
       (event: KeyboardEvent<HTMLDivElement>, index: number) => {
@@ -506,15 +544,13 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       !isCapEvictionAppend;
 
     const scrollToBottom = useCallback(() => {
-      const handle = vlistRef.current;
-      if (!handle || len === 0) return;
-      handle.scrollToIndex(len - 1, { align: "end" });
-    }, [len]);
+      if (len > 0) goToRow(len - 1, "end");
+    }, [len, goToRow]);
 
     const scrollToMessage = useCallback((messageId: string) => {
       const index = orderedMessagesRef.current.findIndex((m) => m.id === messageId);
-      if (index >= 0) vlistRef.current?.scrollToIndex(index, { align: "nearest" });
-    }, []);
+      if (index >= 0) goToRow(index, "nearest");
+    }, [goToRow]);
 
     useImperativeHandle(ref, () => ({ scrollToBottom, scrollToMessage }), [scrollToBottom, scrollToMessage]);
 
@@ -763,9 +799,10 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         if (highlightMessageIdRef.current) return;
         const idx = Math.max(0, Math.floor((len - 1) / 2));
         const raf1 = requestAnimationFrame(() => {
-          handle.scrollToIndex(idx, { align: "center" });
+          goToRow(idx, "center");
+          const readerSeq = readerScrollSeqRef.current;
           positioningRafsRef.current[1] = requestAnimationFrame(() => {
-            handle.scrollToIndex(idx, { align: "center" });
+            if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
           });
         });
         positioningRafsRef.current = [raf1, 0];
@@ -780,9 +817,10 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         // thread still follows the bottom.
         const fits = () => handle.scrollSize - handle.viewportSize < BOTTOM_PIN_THRESHOLD_PX;
         const raf1 = requestAnimationFrame(() => {
-          handle.scrollToIndex(0, { align: "start" });
+          goToRow(0, "start");
+          const readerSeq = readerScrollSeqRef.current;
           positioningRafsRef.current[1] = requestAnimationFrame(() => {
-            handle.scrollToIndex(0, { align: "start" });
+            if (readerSeq === readerScrollSeqRef.current) goToRow(0, "start");
             pinnedRef.current = fits();
             onAtBottomChange?.(pinnedRef.current);
           });
@@ -798,9 +836,10 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       // second frame later, after the first measurement pass corrects the
       // estimated offsets.
       const raf1 = requestAnimationFrame(() => {
-        handle.scrollToIndex(len - 1, { align: "end" });
+        goToRow(len - 1, "end");
+        const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
-          handle.scrollToIndex(len - 1, { align: "end" });
+          if (readerSeq === readerScrollSeqRef.current) goToRow(len - 1, "end");
         });
       });
       positioningRafsRef.current = [raf1, 0];
@@ -811,7 +850,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       // doesn't re-run on every highlight change — only at the start of a
       // positioning epoch. resetKey/mode are deps so a context/mode switch
       // re-positions even when the new context has the same message count.
-    }, [len, resetKey, mode, onAtBottomChange, startAt]);
+    }, [len, resetKey, mode, onAtBottomChange, startAt, goToRow]);
 
     // Stick-to-bottom: a newer message appended while pinned (not a prepend), or rows added above the newest one
     // with the first row unchanged (messages missed during a disconnect, #839).
@@ -840,8 +879,12 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         !isPrepend &&
         (newestId !== prevNewestIdRef.current || addedAbove())
       ) {
-        // Defer to let virtua measure the new row before scrolling to it.
-        requestAnimationFrame(() => scrollToBottom());
+        // Defer to let virtua measure the new row before scrolling to it, unless the reader scrolls away before that
+        // (the scroll event of a turn of the wheel comes before the frame's callbacks).
+        const readerSeq = readerScrollSeqRef.current;
+        requestAnimationFrame(() => {
+          if (pinnedRef.current || readerSeq === readerScrollSeqRef.current) scrollToBottom();
+        });
       }
       prevNewestIdRef.current = newestId;
       // isPrepend is derived from the same inputs; intentionally not a dep.
@@ -878,9 +921,10 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
 
       cancelPositioningRafs();
       const raf1 = requestAnimationFrame(() => {
-        handle.scrollToIndex(idx, { align: "center" });
+        goToRow(idx, "center");
+        const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
-          handle.scrollToIndex(idx, { align: "center" });
+          if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
         });
       });
       positioningRafsRef.current = [raf1, 0];
@@ -891,7 +935,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         initialPositionedRef.current = true;
         onAtBottomChange?.(false);
       }
-    }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange]);
+    }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange, goToRow]);
 
     const handleScroll = useCallback(
       (offset: number) => {
@@ -904,7 +948,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         // after the list got taller can arrive first: with the old, shorter viewport a reader at the very bottom
         // looked hundreds of px above it, was unpinned, and the next shrink left them stranded. Without layout (a
         // hidden list, or jsdom) virtua's sizes are all there is.
-        const scroller = listContainerRef.current?.querySelector<HTMLElement>(':scope > [role="list"]') ?? null;
+        const scroller = getScroller();
         const live = scroller !== null && scroller.clientHeight > 0;
         const distanceFromBottom = live
           ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
@@ -970,8 +1014,40 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         onLoadNewer,
         len,
         startAt,
+        getScroller,
       ],
     );
+
+    // The reader's scroll input. Not the scroll event: it does not say who scrolled, and virtua's own corrections
+    // cause it too. Towards the end while pinned there is nowhere to go, so the list keeps following the newest.
+    useEffect(() => {
+      const container = listContainerRef.current;
+      if (!container) return;
+      const onWheel = (event: WheelEvent) => {
+        // Ctrl + wheel zooms.
+        if (event.ctrlKey || event.deltaY === 0 || (event.deltaY > 0 && pinnedRef.current)) return;
+        yieldToReader();
+      };
+      const onKeyDown = (event: globalThis.KeyboardEvent) => {
+        // The keys the browser scrolls with; the arrows, Home and End move the row focus (handleRowKeyDown).
+        if (event.key === "PageUp" || (event.key === "PageDown" && !pinnedRef.current)) yieldToReader();
+      };
+      const onPointerDown = (event: PointerEvent) => {
+        // The scrollbar belongs to the scroller; a press on a row has the row as its target.
+        if (event.target === getScroller()) yieldToReader();
+      };
+      const passive = { passive: true };
+      container.addEventListener("wheel", onWheel, passive);
+      container.addEventListener("touchmove", yieldToReader, passive);
+      container.addEventListener("pointerdown", onPointerDown, passive);
+      container.addEventListener("keydown", onKeyDown);
+      return () => {
+        container.removeEventListener("wheel", onWheel);
+        container.removeEventListener("touchmove", yieldToReader);
+        container.removeEventListener("pointerdown", onPointerDown);
+        container.removeEventListener("keydown", onKeyDown);
+      };
+    }, [getScroller, yieldToReader]);
 
     // Where DaySeparators go, and whether each row's day is already named by
     // one above it (header then shows "4:12 PM", not "Yesterday 4:12 PM").

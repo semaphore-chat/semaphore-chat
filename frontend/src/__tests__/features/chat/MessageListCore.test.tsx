@@ -1,5 +1,5 @@
 import React from 'react';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, act, fireEvent } from '@testing-library/react';
 import MessageListCore, {
   type MessageListCoreHandle,
@@ -12,6 +12,7 @@ import type { Message } from '../../../types/message.type';
 // exposes a controllable handle.
 const fakeHandle = {
   scrollToIndex: vi.fn(),
+  scrollTo: vi.fn(),
   findItemIndex: vi.fn(() => 0),
   scrollSize: 1000,
   viewportSize: 400,
@@ -58,6 +59,7 @@ describe('MessageListCore', () => {
   beforeEach(() => {
     resetFactoryCounter();
     fakeHandle.scrollToIndex.mockClear();
+    fakeHandle.scrollTo.mockClear();
   });
 
   const baseProps = { isLoadingMore: false, unreadCount: 0, lastReadIndex: -1, renderRow };
@@ -161,5 +163,88 @@ describe('MessageListCore', () => {
     fakeHandle.scrollToIndex.mockClear();
     act(() => ref.current!.scrollToMessage('missing'));
     expect(fakeHandle.scrollToIndex).not.toHaveBeenCalled();
+  });
+
+  describe('the reader scrolls while the list is going to a row', () => {
+    /** Runs animation frames one at a time. */
+    let frames: Map<number, FrameRequestCallback>;
+    const frame = () =>
+      act(() => {
+        const due = [...frames.values()];
+        frames.clear();
+        due.forEach((callback) => callback(0));
+      });
+    beforeEach(() => {
+      frames = new Map();
+      let id = 0;
+      vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+        frames.set(++id, callback);
+        return id;
+      });
+      vi.stubGlobal('cancelAnimationFrame', (handle: number) => frames.delete(handle));
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+    });
+
+    const messages = ['a', 'b', 'c'].map((id) => createMessage({ id }));
+    const list = () => screen.getByRole('list', { name: 'Messages' });
+
+    it.each([
+      ['a wheel turn up', () => fireEvent.wheel(list(), { deltaY: -100 })],
+      ['a touch drag', () => fireEvent.touchMove(screen.getByTestId('row-b'))],
+      ['Page Up', () => fireEvent.keyDown(screen.getByTestId('row-c'), { key: 'PageUp' })],
+      ['a press on the scrollbar', () => fireEvent.pointerDown(list())],
+    ])('%s ends the scroll to the newest message under way, and the second step does not run', (_name, input) => {
+      render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      expect(fakeHandle.scrollToIndex).toHaveBeenCalledTimes(1);
+
+      input();
+      // virtua's scroll is replaced by one to wherever the reader is, read at each of its steps.
+      expect(fakeHandle.scrollTo).toHaveBeenCalledTimes(1);
+      const target: unknown = fakeHandle.scrollTo.mock.calls[0][0];
+      list().scrollTop = 120;
+      expect(Number(target)).toBe(120);
+      list().scrollTop = 80;
+      expect(Number(target)).toBe(80);
+
+      frame();
+      expect(fakeHandle.scrollToIndex).toHaveBeenCalledTimes(1);
+      // Nothing of ours is under way any more: the next input has nothing to end.
+      input();
+      expect(fakeHandle.scrollTo).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      ['a wheel turn down at the newest message', () => fireEvent.wheel(list(), { deltaY: 100 })],
+      ['a sideways wheel turn', () => fireEvent.wheel(list(), { deltaX: 100 })],
+      ['a zoom (Ctrl + wheel)', () => fireEvent.wheel(list(), { deltaY: -100, ctrlKey: true })],
+      ['Page Down at the newest message', () => fireEvent.keyDown(screen.getByTestId('row-c'), { key: 'PageDown' })],
+      ['a press on a row', () => fireEvent.pointerDown(screen.getByTestId('row-b'))],
+    ])('%s does not', (_name, input) => {
+      render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      input();
+      frame();
+      expect(fakeHandle.scrollTo).not.toHaveBeenCalled();
+      expect(fakeHandle.scrollToIndex).toHaveBeenCalledTimes(2);
+    });
+
+    it('a jump to a message does not go back to it once the reader scrolls', () => {
+      const { rerender } = render(<MessageListCore {...baseProps} orderedMessages={messages} />);
+      frame();
+      frame();
+      fakeHandle.scrollToIndex.mockClear();
+      rerender(
+        <MessageListCore {...baseProps} orderedMessages={messages} highlightMessageId="a" highlightSeq={1} />,
+      );
+      frame();
+      expect(fakeHandle.scrollToIndex).toHaveBeenCalledWith(0, { align: 'center' });
+      fireEvent.wheel(list(), { deltaY: -100 });
+      frame();
+      expect(fakeHandle.scrollToIndex).toHaveBeenCalledTimes(1);
+      expect(fakeHandle.scrollTo).toHaveBeenCalledTimes(1);
+    });
   });
 });
