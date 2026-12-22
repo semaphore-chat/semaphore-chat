@@ -169,6 +169,8 @@ fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto 
         identity: me.id.clone(),
         name: Some(me.username.clone()),
         room_id: channel_id.to_owned(),
+        // Sounds still come as a track (#1309).
+        sound_events: None,
         ttl: None,
     }
 }

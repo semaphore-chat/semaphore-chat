@@ -6588,6 +6588,62 @@
         ]
       }
     },
+    "/api/membership/channel/{channelId}/viewers": {
+      "get": {
+        "operationId": "MembershipController_findViewersForChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "continuationToken",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedMembershipsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Membership"
+        ]
+      }
+    },
     "/api/membership/user/{userId}": {
       "get": {
         "operationId": "MembershipController_findAllForUser",
@@ -10729,6 +10785,101 @@
         ]
       }
     },
+    "/api/soundboard/channel/{channelId}/play": {
+      "post": {
+        "operationId": "SoundboardController_playSound",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaySoundboardSoundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoundboardSoundPlayedPayloadDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Play a sound to everyone in the voice channel's call. The caller must be\nin it, not server-muted and not deafened.",
+        "tags": [
+          "Soundboard"
+        ]
+      }
+    },
+    "/api/soundboard/channel/{channelId}/stop": {
+      "post": {
+        "operationId": "SoundboardController_stopSound",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopSoundboardSoundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop a sound the caller played, for everyone. Does nothing when the caller\nisn't in the call.",
+        "tags": [
+          "Soundboard"
+        ]
+      }
+    },
     "/api/soundboard/community/{communityId}": {
       "get": {
         "operationId": "SoundboardController_listCommunitySounds",
@@ -13973,6 +14124,10 @@
           "name": {
             "type": "string",
             "description": "Ignored: the display name in the token is the account's. Accepted because\nclients send it, and the whitelist would otherwise only strip it."
+          },
+          "soundEvents": {
+            "type": "boolean",
+            "description": "This client plays soundboard sounds from the `soundboardSoundPlayed`\nevent. Send true only then: others in the call keep using a LiveKit\ntrack while anyone lacks it."
           }
         },
         "required": [
@@ -13998,6 +14153,10 @@
           "expiresAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "soundEvents": {
+            "type": "boolean",
+            "description": "The server has the soundboard play endpoint and events. Always true;\nmissing means an older server."
           }
         },
         "required": [
@@ -15915,6 +16074,9 @@
           "dmNotifications": {
             "type": "boolean"
           },
+          "friendRequestNotifications": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -15936,6 +16098,7 @@
           "dndTimezone",
           "defaultChannelLevel",
           "dmNotifications",
+          "friendRequestNotifications",
           "createdAt",
           "updatedAt"
         ]
@@ -16001,6 +16164,9 @@
             "type": "boolean"
           },
           "dmNotifications": {
+            "type": "boolean"
+          },
+          "friendRequestNotifications": {
             "type": "boolean"
           }
         }
@@ -16335,6 +16501,10 @@
           "seeRemoved": {
             "type": "boolean",
             "description": "Keep seeing the text of messages removed by a moderator here."
+          },
+          "restricted": {
+            "type": "boolean",
+            "description": "The channel is private or hidden from everyone by an overwrite (denies of\nREAD_CHANNEL on a role or member are not counted): list its viewers\n(GET /membership/channel/:channelId/viewers), not the community."
           }
         },
         "required": [
@@ -16353,7 +16523,8 @@
           "managePermissions",
           "pin",
           "deleteAny",
-          "seeRemoved"
+          "seeRemoved",
+          "restricted"
         ]
       },
       "CommunityChannelCapabilitiesDto": {
@@ -16433,6 +16604,13 @@
               "$ref": "#/components/schemas/ChannelOverwriteDto"
             }
           },
+          "overridableActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RbacAction"
+            },
+            "description": "The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says."
+          },
           "type": {
             "allOf": [
               {
@@ -16483,6 +16661,13 @@
             "items": {
               "$ref": "#/components/schemas/ChannelOverwriteDto"
             }
+          },
+          "overridableActions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RbacAction"
+            },
+            "description": "The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says."
           },
           "channelId": {
             "type": "string"
@@ -16556,6 +16741,10 @@
           "expectedRevision": {
             "type": "string",
             "description": "The `revision` the editor started from. If what is stored has changed since, the save is refused with 409."
+          },
+          "includesView": {
+            "type": "boolean",
+            "description": "Set by editors whose `overwrites` are the whole set including View (READ_CHANNEL) entries. It has no effect unless `overridableActions` lists READ_CHANNEL."
           }
         },
         "required": [
@@ -16664,6 +16853,10 @@
             "items": {
               "$ref": "#/components/schemas/IceCandidateType"
             }
+          },
+          "forcedRelay": {
+            "type": "boolean",
+            "description": "The voice server told the client to use TURN only"
           },
           "platform": {
             "allOf": [
@@ -17731,6 +17924,82 @@
           "fileId"
         ]
       },
+      "PlaySoundboardSoundDto": {
+        "type": "object",
+        "properties": {
+          "soundId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "canSendTrack": {
+            "type": "boolean",
+            "description": "The sender can publish the sound as a LiveKit track right now, for people\non clients that can't play it from the event. Missing means no."
+          }
+        },
+        "required": [
+          "soundId"
+        ]
+      },
+      "SoundboardSoundPlayedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "type": "string",
+            "nullable": true
+          },
+          "carrier": {
+            "enum": [
+              "event",
+              "track"
+            ],
+            "type": "string"
+          },
+          "playId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "communityId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "soundId": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emoji",
+          "carrier",
+          "playId",
+          "channelId",
+          "communityId",
+          "userId",
+          "soundId",
+          "fileId",
+          "name"
+        ]
+      },
+      "StopSoundboardSoundDto": {
+        "type": "object",
+        "properties": {
+          "playId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "playId"
+        ]
+      },
       "SoundboardSoundDto": {
         "type": "object",
         "properties": {
@@ -18579,6 +18848,25 @@
           "user"
         ]
       },
+      "SoundboardSoundStoppedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "playId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "playId",
+          "channelId",
+          "userId"
+        ]
+      },
       "DmVoiceCallStarterDto": {
         "type": "object",
         "properties": {
@@ -19134,6 +19422,26 @@
           "userBId"
         ]
       },
+      "FriendRequestNotifyPayloadDto": {
+        "type": "object",
+        "properties": {
+          "friendshipId": {
+            "type": "string"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/NotificationAuthorDto"
+          },
+          "sentAt": {
+            "type": "string",
+            "description": "ISO 8601"
+          }
+        },
+        "required": [
+          "friendshipId",
+          "sender",
+          "sentAt"
+        ]
+      },
       "UserBlocksChangedPayloadDto": {
         "type": "object",
         "properties": {
@@ -19463,7 +19771,10 @@
           "INVITE_EXHAUSTED",
           "INVITE_DISABLED",
           "ACCOUNT_BANNED",
-          "ACCOUNT_DELETED"
+          "ACCOUNT_DELETED",
+          "SOUNDBOARD_NOT_IN_CALL",
+          "SOUNDBOARD_SERVER_MUTED",
+          "SOUNDBOARD_DEAFENED"
         ]
       },
       "SendAckErrorDto": {

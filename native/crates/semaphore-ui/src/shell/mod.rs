@@ -664,6 +664,7 @@ impl Shell {
             CoreEvent::QueriesInvalidated { .. }
             | CoreEvent::MessagesChanged { .. }
             | CoreEvent::Notify { .. }
+            | CoreEvent::FriendRequestNotify { .. }
             | CoreEvent::NotificationSound { .. }
             | CoreEvent::WithdrawNotifications { .. }
             | CoreEvent::DesktopSignedIn { .. }

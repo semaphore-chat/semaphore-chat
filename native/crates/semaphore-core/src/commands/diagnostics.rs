@@ -94,6 +94,7 @@ impl JoinFailureReport {
             _ => None,
         };
         Some(wire::ReportJoinFailureDto {
+            forced_relay: None,
             app_version: capped(app_version, TEXT_MAX).parse().ok()?,
             candidate_types: Vec::new(),
             channel_id,

@@ -16,7 +16,7 @@ use super::plain_tag;
 use crate::links::APP_ID;
 use crate::{DesktopEvent, DesktopEventSink};
 use futures_util::StreamExt as _;
-use semaphore_core::model::OsNotification;
+use semaphore_core::model::{FriendRequestAlert, OsNotification};
 use semaphore_core::platform::{CoreError, Notifier};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -86,6 +86,14 @@ impl Notifier for FreedesktopNotifier {
             tag: notification.tag,
             title: notification.title,
             body: notification.body,
+        })
+    }
+
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
+        self.send(Command::Show {
+            tag: request.tag,
+            title: request.title,
+            body: request.body,
         })
     }
 

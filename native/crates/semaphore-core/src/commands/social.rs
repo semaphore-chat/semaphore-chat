@@ -102,6 +102,22 @@ impl State {
     fn apply_friend_change(&mut self, change: FriendChange, friendship_id: &str) {
         let key = keys::op(keys::FRIENDS);
         self.note_direct_update(&key);
+        // Answering one (or blocking its sender) takes its alert down without waiting to hear so.
+        let answered: Vec<String> = match change {
+            FriendChange::Accept | FriendChange::Decline => vec![friendship_id.to_owned()],
+            FriendChange::Block => self
+                .cache
+                .friends(&key)
+                .into_iter()
+                .flat_map(|data| &data.requests.received)
+                .filter(|request| request.user_a_id == friendship_id)
+                .map(|request| request.id.clone())
+                .collect(),
+            _ => Vec::new(),
+        };
+        for id in &answered {
+            self.w2_friend_request_ended(id);
+        }
         let Some(data) = self.cache.friends_mut(&key) else {
             return;
         };
@@ -335,6 +351,7 @@ impl Core {
                 state.ensure_query(key);
             }
             state.view_changed(ViewKey::Friends);
+            state.view_changed(ViewKey::Badge);
         });
         result
     }

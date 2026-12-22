@@ -6,9 +6,9 @@
 use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    Conversation, ListOp, MediaDiagnostics, NotifySound, OsNotification, RemovalCause,
-    ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand, ViewKey,
-    WatchedStream,
+    Conversation, FriendRequestAlert, ListOp, MediaDiagnostics, NotifySound, OsNotification,
+    RemovalCause, ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand,
+    ViewKey, WatchedStream,
 };
 use async_trait::async_trait;
 
@@ -59,6 +59,12 @@ pub enum CoreEvent {
     /// app hands it to `Notifier::show`. A newer one with the same `tag` replaces the older.
     Notify {
         notification: OsNotification,
+    },
+    /// Alert about an incoming friend request: core has applied the settings, Do Not Disturb and
+    /// focus. The app hands it to `Notifier::show_friend_request`; silent. It is taken down by
+    /// `WithdrawNotifications` with its tag.
+    FriendRequestNotify {
+        request: FriendRequestAlert,
     },
     /// Desktop notifications are off but sounds are on (`notify::decide`): play this sound. A
     /// notification that does show carries its own sound in [`Self::Notify`].
@@ -138,6 +144,11 @@ pub trait Notifier: Send + Sync {
     /// shows the text alone, with no click route or sound.
     fn show(&self, notification: OsNotification) -> Result<(), CoreError> {
         self.notify(notification.title, notification.body)
+    }
+
+    /// Shows a friend request alert, silent, under its tag. The default shows the text alone.
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
+        self.notify(request.title, request.body)
     }
 
     /// Takes down what is shown under this tag (`CoreEvent::WithdrawNotifications`). Nothing to do

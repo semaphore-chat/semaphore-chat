@@ -1988,3 +1988,53 @@ async fn a_dms_mention_count_is_its_unread_notifications() {
             .all(|count| count["mentionCount"] == 0)
     );
 }
+
+/// `__control/friend_request`: another user's side of a request, with the events the backend
+/// sends the receiver (#1251), and nothing to alert about once the setting is off.
+#[tokio::test]
+async fn a_friend_request_to_me_is_notified_unless_switched_off() {
+    let (server, client, base) = showcase().await;
+    let mut me = connect_as(&base, &id("me")).await;
+    let (_, friends) = get(&client, &base, "/api/friends").await;
+    let friend_ids: Vec<&str> = friends
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|friend| friend["id"].as_str())
+        .collect();
+    let (_, pending) = get(&client, &base, "/api/friends/requests").await;
+    let pending = pending.to_string();
+    let (_, settings) = get(&client, &base, "/api/notifications/settings").await;
+    assert!(settings["id"].is_string());
+    let stranger = ["u-samira", "u-mateo", "u-priya"]
+        .map(id)
+        .into_iter()
+        .find(|user| !friend_ids.contains(&user.as_str()) && !pending.contains(user.as_str()))
+        .expect("someone who is neither a friend nor pending");
+
+    let control = "/__control/friend_request";
+    let (status, sent) = post(&client, &base, control, json!({ "senderId": stranger })).await;
+    assert_eq!(status, 200, "{sent}");
+    let heard = settle(&server, &mut [&mut me]).await;
+    assert_eq!(
+        names(&heard[0]),
+        vec!["friendRequestSent", "friendRequestNotify"]
+    );
+    assert_eq!(heard[0][1].1["friendshipId"], sent["friendshipId"]);
+    assert_eq!(heard[0][1].1["sender"]["id"], stranger);
+
+    let cancel = json!({ "senderId": stranger, "kind": "cancel" });
+    post(&client, &base, control, cancel).await;
+    let heard = settle(&server, &mut [&mut me]).await;
+    assert_eq!(names(&heard[0]), vec!["friendRequestCancelled"]);
+
+    let off = json!({ "friendRequestNotifications": false });
+    let (status, body) = put(&client, &base, "/api/notifications/settings", off).await;
+    assert_eq!(
+        (status, &body["friendRequestNotifications"]),
+        (200, &json!(false))
+    );
+    post(&client, &base, control, json!({ "senderId": stranger })).await;
+    let heard = settle(&server, &mut [&mut me]).await;
+    assert_eq!(names(&heard[0]), vec!["friendRequestSent"]);
+}

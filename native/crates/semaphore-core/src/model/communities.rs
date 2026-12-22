@@ -106,10 +106,13 @@ pub struct RailCounts {
     pub notifications_unread: u32,
 }
 
-/// The tray, dock and Inbox counters: unread DM messages plus channel mentions and replies.
+/// The tray, dock and Inbox counters: unread DM messages, channel mentions and replies, and
+/// incoming friend requests. The Inbox entry's own badge leaves the requests out: Friends counts
+/// them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct InboxUnread {
     pub direct_messages: u32,
     pub mentions: u32,
+    pub friend_requests: u32,
     pub total: u32,
 }
