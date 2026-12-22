@@ -38,6 +38,7 @@ vi.mock('../../utils/socketSingleton', () => ({
 const mockClearSavedConnection = vi.fn();
 vi.mock('../../features/voice/voiceActions', () => ({
   clearSavedConnection: () => mockClearSavedConnection(),
+  cancelPendingJoin: vi.fn(),
 }));
 
 function renderPanel(queryClient = createTestQueryClient()) {
