@@ -419,8 +419,11 @@ class ReconnectPublishTest : MockE2ETest() {
     @Test
     fun aClosingRoomStartsNothingForTheEnablesThatWaited() = runTest {
         connect()
-        publish()
-        assertTrue(local.setMicrophoneEnabled(false))
+        // Only a camera, so that enabling the mic has to make its track.
+        assertTrue(local.publishVideoTrack(cameraTrack()))
+        component.rtcEngine().negotiatePublisher()
+        settle()
+        added.clear()
         // The server's answer to the leave would close the connection before the cleanup.
         val ignoreLeave: (LivekitRtc.SignalRequest) -> Boolean = { it.hasLeave() }
         wsFactory.registerSignalRequestHandler(ignoreLeave)
@@ -439,7 +442,7 @@ class ReconnectPublishTest : MockE2ETest() {
         settle()
 
         enables.forEach { assertEquals(Result.success(false), it.await()) }
-        assertEquals("nothing is published on a closing room", emptyList<LivekitRtc.AddTrackRequest>(), added)
+        assertEquals("nothing is published on a closing room", 0, added.count { it.source == LivekitModels.TrackSource.MICROPHONE })
         // The next connect works again.
         app.grantPermissions(Manifest.permission.RECORD_AUDIO)
         wsFactory.unregisterSignalRequestHandler(ignoreLeave)
