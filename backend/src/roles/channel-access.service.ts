@@ -15,6 +15,7 @@ import { RoomName } from '@/common/utils/room-name.util';
 import {
   ALL_CAPABILITIES,
   canViewChannel,
+  channelActionsGranted,
   ChannelCapabilities,
   ChannelPermissionInput,
   OverwriteInput,
@@ -448,6 +449,65 @@ export class ChannelAccessService {
     return true;
   }
 
+  /**
+   * Whether the user may still do `actions` in the channel, inside the
+   * transaction that writes on their behalf (the instance owner always may).
+   * The caller has locked the channel and the user's membership; this keeps
+   * their member-list row and roles until commit, so a removal that is still
+   * open is waited for.
+   */
+  async stillAllows(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    channelId: string,
+    actions: RbacActions[],
+  ): Promise<boolean> {
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    if (user?.role === InstanceRole.OWNER) return true;
+    await tx.$queryRaw`
+      SELECT "id" FROM "ChannelMembership"
+      WHERE "userId" = ${userId} AND "channelId" = ${channelId} FOR SHARE`;
+    await this.lockUserRoles(tx, userId);
+    const channel = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel) return false;
+    const { communityId } = channel;
+    const membership = await tx.membership.findUnique({
+      where: { userId_communityId: { userId, communityId } },
+      select: { id: true },
+    });
+    const listed = await tx.channelMembership.findUnique({
+      where: { userId_channelId: { userId, channelId } },
+      select: { id: true },
+    });
+    const roles = await tx.userRoles.findMany({
+      where: { userId, communityId, isInstanceRole: false },
+      select: { roleId: true, role: { select: { actions: true } } },
+    });
+    const timeout = await tx.communityTimeout.findUnique({
+      where: { communityId_userId: { communityId, userId } },
+      select: { expiresAt: true },
+    });
+    return channelActionsGranted(
+      {
+        userId,
+        baseActions: roles.flatMap((r) => r.role.actions),
+        roleIds: roles.map((r) => r.roleId),
+        isCommunityMember: !!membership,
+        isPrivate: channel.isPrivate,
+        hasChannelMembership: !!listed,
+        overwrites: channel.overwrites,
+        timedOut: !!timeout && timeout.expiresAt > new Date(),
+      },
+      actions,
+    );
+  }
+
   /** Makes taking a role from this user wait for the transaction. */
   async lockUserRoles(
     tx: Prisma.TransactionClient,
@@ -632,8 +692,9 @@ export class ChannelAccessService {
   async channelMemberIds(
     channelId: string,
     userIds: string[],
+    db: Prisma.TransactionClient = this.databaseService,
   ): Promise<string[]> {
-    const rows = await this.databaseService.channelMembership.findMany({
+    const rows = await db.channelMembership.findMany({
       where: { channelId, userId: { in: userIds } },
       select: { userId: true },
     });

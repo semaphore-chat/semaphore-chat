@@ -2,7 +2,7 @@ import { Server } from 'http';
 import { AddressInfo } from 'net';
 import type { Server as IoServer } from 'socket.io';
 import { io, Socket } from 'socket.io-client';
-import { RbacActions } from '@prisma/client';
+import { Prisma, RbacActions } from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { RoomName } from '@/common/utils/room-name.util';
 import type { AuthenticatedSocket } from '@/common/utils/socket.utils';
@@ -245,6 +245,16 @@ describe('Channel role visibility (e2e)', () => {
 
   afterAll(async () => {
     for (const client of sockets) client.close();
+    // Role events are handled after the response: closing under a handler that
+    // is still querying fails whichever suite runs next
+    await until(async () => {
+      const [{ busy }] = await f.db.$queryRaw<{ busy: number }[]>`
+        SELECT count(*)::int AS busy FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND (state <> 'idle'
+            OR state_change > now() - interval '500 milliseconds')`;
+      return busy === 0;
+    }, 'database quiet');
     await f?.app.close();
   });
 
@@ -608,6 +618,84 @@ describe('Channel role visibility (e2e)', () => {
       expect(await take.res).toBe(403);
     });
 
+    /** The test holds the channel; `change` commits while the request waits. */
+    const overtaken = async (
+      channelId: string,
+      request: () => PromiseLike<{ status: number }>,
+      change: (tx: Prisma.TransactionClient) => Promise<unknown>,
+    ) => {
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`,
+      );
+      await gate.locked;
+      const sent = await startAndSettle(request());
+      await gate.release(change);
+      return sent.res;
+    };
+
+    const unlist = (channelId: string) => (tx: Prisma.TransactionClient) =>
+      tx.channelMembership.delete({
+        where: { userId_channelId: { userId: f.id.manager, channelId } },
+      });
+
+    it('adding themselves back is refused', async () => {
+      const id = await createChannel(true);
+      await listManager(id);
+      const add = () =>
+        as('manager').post('/channel-membership', {
+          userId: f.id.manager,
+          channelId: id,
+        });
+      expect(await overtaken(id, add, unlist(id))).toBe(403);
+      await as('manager').get(`/messages/channel/${id}`).expect(403);
+    });
+
+    it('adding someone while the removal is still open is refused', async () => {
+      const id = await createChannel(true);
+      await listManager(id);
+      const removal = removing(id);
+      await removal.locked;
+      const adding = await startAndSettle(
+        as('manager').post('/channel-membership', {
+          userId: f.id.member,
+          channelId: id,
+        }),
+      );
+      await removal.release();
+      expect(await adding.res).toBe(403);
+      await as('member').get(`/messages/channel/${id}`).expect(403);
+    });
+
+    it('making it public is refused', async () => {
+      const id = await createChannel(true);
+      await listManager(id);
+      // Nobody ranked above the manager is on the list to refuse it instead
+      await f.db.channelMembership.deleteMany({
+        where: { channelId: id, userId: f.id.owner },
+      });
+      const publish = () =>
+        as('manager').patch(`/channels/${id}`, { isPrivate: false });
+      expect(await overtaken(id, publish, unlist(id))).toBe(403);
+      await as('member').get(`/messages/channel/${id}`).expect(403);
+    });
+
+    it('making it public is refused once someone higher is on the list', async () => {
+      const id = await createChannel(true);
+      await listManager(id);
+      await f.db.channelMembership.deleteMany({
+        where: { channelId: id, userId: f.id.owner },
+      });
+      const publish = () =>
+        as('manager').patch(`/channels/${id}`, { isPrivate: false });
+      const listBoss = (tx: Prisma.TransactionClient) =>
+        tx.channelMembership.create({
+          data: { userId: f.id.boss, channelId: id },
+        });
+      expect(await overtaken(id, publish, listBoss)).toBe(403);
+      await as('member').get(`/messages/channel/${id}`).expect(403);
+    });
+
     it('removing someone from the member list takes the channel lock', async () => {
       const id = await createChannel(true);
       await listManager(id);
@@ -624,6 +712,66 @@ describe('Channel role visibility (e2e)', () => {
       expect(removal.answered()).toBe(false);
       await gate.release();
       expect(await removal.res).toBeLessThan(300);
+    });
+  });
+
+  it('a role being assigned is not deleted under the assignment', async () => {
+    const role = await f.customRole(communityId, 620, [], unique('doomed'));
+    const id = await createChannel();
+    await save('owner', id, [denyView(role)]).expect(200);
+    const assigning = hold((tx) =>
+      tx.userRoles.create({
+        data: {
+          userId: f.id.member,
+          communityId,
+          roleId: role,
+          isInstanceRole: false,
+        },
+      }),
+    );
+    await assigning.locked;
+    const deletion = Promise.resolve(
+      as('owner').delete(`/roles/community/${communityId}/${role}`),
+    ).then((r) => r.status);
+    await waitBlocked(1);
+    await assigning.release();
+
+    expect(await deletion).toBe(400);
+    await as('member').get(`/messages/channel/${id}`).expect(403);
+  });
+
+  it("two admins lifting each other's restriction at once both finish", async () => {
+    const adminRole = (
+      await f.db.role.findFirstOrThrow({
+        where: { communityId, name: 'Community Admin' },
+      })
+    ).id;
+    await f.give(communityId, 'manager', adminRole);
+    // Different channels, so no channel lock orders the two removals
+    const onBoss = await f.customRole(communityId, 630, [], unique('b'));
+    const onManager = await f.customRole(communityId, 631, [], unique('m'));
+    for (const role of [onBoss, onManager]) {
+      const id = await createChannel();
+      await save('owner', id, [denyView(role)]).expect(200);
+    }
+    await assign('owner', 'boss', onBoss).expect(204);
+    await assign('owner', 'manager', onManager).expect(204);
+
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "roleId" = ${adminRole} FOR SHARE`,
+    );
+    await gate.locked;
+    const both = [
+      unassign('boss', 'manager', onManager),
+      unassign('manager', 'boss', onBoss),
+    ].map((req) => Promise.resolve(req).then((r) => r.status));
+    await waitBlocked(2);
+    await gate.release();
+
+    expect(await Promise.all(both)).toEqual([204, 204]);
+    await f.db.userRoles.deleteMany({
+      where: { userId: f.id.manager, roleId: adminRole },
     });
   });
 });

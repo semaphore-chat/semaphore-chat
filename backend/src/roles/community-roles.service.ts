@@ -599,6 +599,10 @@ export class CommunityRolesService {
         throw new ForbiddenException(seenBy.message);
       }
 
+      // A delete of the role waits for the insert, or the read below sees it
+      await database.$queryRaw`
+        SELECT "id" FROM "Role" WHERE "id" = ${roleId} FOR KEY SHARE`;
+
       // Verify the role belongs to this community
       const role = await database.role.findUnique({ where: { id: roleId } });
       if (!role || role.communityId !== communityId) {
@@ -1242,42 +1246,49 @@ export class CommunityRolesService {
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
   ): Promise<void> {
-    const database = tx || this.databaseService;
+    const remove = async (database: Prisma.TransactionClient) => {
+      // No assignment can land between the holder check and the delete: its
+      // foreign key waits for this lock, or this waits for it
+      await database.$queryRaw`
+        SELECT "id" FROM "Role" WHERE "id" = ${roleId} FOR UPDATE`;
 
-    // Check if role exists
-    const existingRole = await database.role.findUnique({
-      where: { id: roleId },
-      include: {
-        UserRoles: true,
-      },
-    });
+      // Check if role exists
+      const existingRole = await database.role.findUnique({
+        where: { id: roleId },
+        include: {
+          UserRoles: true,
+        },
+      });
 
-    if (!existingRole) {
-      throw new NotFoundException(`Role with ID ${roleId} not found`);
-    }
+      if (!existingRole) {
+        throw new NotFoundException(`Role with ID ${roleId} not found`);
+      }
 
-    // Verify the role belongs to this community
-    if (existingRole.communityId !== communityId) {
-      throw new NotFoundException(
-        `Role with ID ${roleId} not found in this community`,
-      );
-    }
+      // Verify the role belongs to this community
+      if (existingRole.communityId !== communityId) {
+        throw new NotFoundException(
+          `Role with ID ${roleId} not found in this community`,
+        );
+      }
 
-    // Prevent deleting default roles
-    if (existingRole.isDefault) {
-      throw new BadRequestException('Cannot delete default roles.');
-    }
+      // Prevent deleting default roles
+      if (existingRole.isDefault) {
+        throw new BadRequestException('Cannot delete default roles.');
+      }
 
-    // Check if role is assigned to any users
-    if (existingRole.UserRoles.length > 0) {
-      throw new BadRequestException(
-        `Cannot delete role "${existingRole.name}" because it is assigned to ${existingRole.UserRoles.length} user(s). Remove all role assignments first.`,
-      );
-    }
+      // Check if role is assigned to any users
+      if (existingRole.UserRoles.length > 0) {
+        throw new BadRequestException(
+          `Cannot delete role "${existingRole.name}" because it is assigned to ${existingRole.UserRoles.length} user(s). Remove all role assignments first.`,
+        );
+      }
 
-    await database.role.delete({
-      where: { id: roleId },
-    });
+      await database.role.delete({
+        where: { id: roleId },
+      });
+    };
+    if (tx) await remove(tx);
+    else await this.databaseService.$transaction(remove);
 
     this.logger.log(`Deleted role ${roleId}`);
 

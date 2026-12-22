@@ -187,11 +187,11 @@ describe('Channel visibility races (e2e)', () => {
   it('a flip that overlaps the removal of its actor leaves no row behind', async () => {
     const admin = await newAdmin();
     const channelId = await newChannel(false);
-    // The flip's insert needs the user row (foreign key): holding it exclusively
-    // parks the flip right after its checks
+    // The flip share-locks the actor's roles after their membership: holding
+    // them exclusively parks the flip with the membership locked
     const gate = hold(
       (tx) =>
-        tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${id[admin]} FOR UPDATE`,
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "userId" = ${id[admin]} FOR UPDATE`,
     );
     await gate.locked;
 

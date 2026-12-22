@@ -16,7 +16,8 @@ import {
 } from '@/channels/channel-lock.util';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { PermissionsService } from '@/roles/permissions.service';
-import { InstanceRole, ModerationAction } from '@prisma/client';
+import { ChannelAccessService } from '@/roles/channel-access.service';
+import { InstanceRole, ModerationAction, RbacActions } from '@prisma/client';
 
 @Injectable()
 export class ChannelMembershipService {
@@ -26,6 +27,7 @@ export class ChannelMembershipService {
     private readonly databaseService: DatabaseService,
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionsService: PermissionsService,
+    private readonly channelAccessService: ChannelAccessService,
   ) {}
 
   async create(
@@ -76,8 +78,27 @@ export class ChannelMembershipService {
           );
         }
 
+        // Users in id order
+        const lock = new Map<string, boolean>();
+        for (const id of [...new Set([userId, addedById ?? userId])].sort()) {
+          lock.set(id, await lockMembershipShared(tx, id, channel.communityId));
+        }
+
+        // The guard's check again: the person adding may have been removed
+        if (
+          addedById &&
+          !(await this.channelAccessService.stillAllows(
+            tx,
+            addedById,
+            channelId,
+            [RbacActions.CREATE_MEMBER],
+          ))
+        ) {
+          throw new ForbiddenException("You can't add members to this channel");
+        }
+
         // Check if user is a member of the community
-        if (!(await lockMembershipShared(tx, userId, channel.communityId))) {
+        if (!lock.get(userId)) {
           throw new ForbiddenException(
             'User must be a member of the community before being added to a private channel',
           );

@@ -150,30 +150,61 @@ export class ChannelsService {
     }
   }
 
+  private assertPrivacyChangeRespectsRanks(
+    toPrivate: boolean,
+    channelId: string,
+    communityId: string,
+    actorId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    return toPrivate
+      ? this.assertPrivatizingKeepsHigherRanks(
+          channelId,
+          communityId,
+          actorId,
+          tx,
+        )
+      : this.assertPublishingRespectsHigherRanks(
+          channelId,
+          communityId,
+          actorId,
+          tx,
+        );
+  }
+
   private async assertPrivatizingKeepsHigherRanks(
     channelId: string,
     communityId: string,
     actorId: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     const { best, isTop } = await this.permissionsService.getRank(
       actorId,
       communityId,
+      tx,
     );
     if (isTop) return;
     const higher = await this.permissionsService.usersRankedAtOrAbove(
       communityId,
       best,
       actorId,
+      tx,
     );
     const userIds = [...higher.keys()];
     // Who sees it now and would not once private (the member list and roles
     // allowed View keep it)
-    const [before, after] = await Promise.all([
-      this.channelAccessService.viewersAmong(channelId, userIds),
-      this.channelAccessService.viewersAmong(channelId, userIds, {
-        private: true,
-      }),
-    ]);
+    const before = await this.channelAccessService.viewersAmong(
+      channelId,
+      userIds,
+      {},
+      tx,
+    );
+    const after = await this.channelAccessService.viewersAmong(
+      channelId,
+      userIds,
+      { private: true },
+      tx,
+    );
     if ([...before].some((u) => !after.has(u))) {
       throw new ForbiddenException(
         'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
@@ -190,24 +221,27 @@ export class ChannelsService {
     channelId: string,
     communityId: string,
     actorId: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     const { best, isTop } = await this.permissionsService.getRank(
       actorId,
       communityId,
+      tx,
     );
     if (isTop) return;
     const higher = await this.permissionsService.usersRankedAtOrAbove(
       communityId,
       best,
       actorId,
+      tx,
     );
     const userIds = [...higher.keys()];
     // On the member list, or seeing it through a role. An instance owner sees
     // every channel anyway, so only their listing counts.
     const [onList, viewers, owners] = await Promise.all([
-      this.channelAccessService.channelMemberIds(channelId, userIds),
-      this.channelAccessService.viewersAmong(channelId, userIds),
-      this.permissionsService.instanceOwnerIds(userIds),
+      this.channelAccessService.channelMemberIds(channelId, userIds, tx),
+      this.channelAccessService.viewersAmong(channelId, userIds, {}, tx),
+      this.permissionsService.instanceOwnerIds(userIds, tx),
     ]);
     if (onList.length > 0 || [...viewers].some((u) => !owners.has(u))) {
       throw new ForbiddenException(
@@ -290,22 +324,14 @@ export class ChannelsService {
         // Public -> private is an @everyone view deny: it must not lock out
         // anyone ranked at or above the actor (peers included) unless they
         // are on the channel's member list already. Holders of the top
-        // role are exempt. These checks run outside the update's
-        // transaction, so they can be slightly outdated; we accept that.
-        // channel-visibility: public -> private, checked by rank below
-        if (updateChannelDto.isPrivate) {
-          await this.assertPrivatizingKeepsHigherRanks(
-            id,
-            before.communityId,
-            actor.id,
-          );
-        } else {
-          await this.assertPublishingRespectsHigherRanks(
-            id,
-            before.communityId,
-            actor.id,
-          );
-        }
+        // role are exempt. Checked here to refuse early, and again in
+        // the transaction.
+        await this.assertPrivacyChangeRespectsRanks(
+          updateChannelDto.isPrivate, // channel-visibility: direction
+          id,
+          before.communityId,
+          actor.id,
+        );
       }
 
       const { channel: updated, visibilityChanged } =
@@ -324,6 +350,35 @@ export class ChannelsService {
           ) {
             // The rights check above ran against an outdated state
             throw new ConflictException('The channel just changed. Try again.');
+          }
+
+          // The rights and rank checks above again, under the lock: the actor
+          // or someone ranked above them may have changed meanwhile
+          if (
+            locked &&
+            // channel-visibility: this request toggles privacy
+            locked.isPrivate !== updateChannelDto.isPrivate &&
+            before &&
+            actor.role !== InstanceRole.OWNER
+          ) {
+            await lockMembershipShared(tx, actor.id, before.communityId);
+            if (
+              !(await this.channelAccessService.stillAllows(tx, actor.id, id, [
+                RbacActions.UPDATE_CHANNEL,
+                RbacActions.MANAGE_CHANNEL_PERMISSIONS,
+              ]))
+            ) {
+              throw new ForbiddenException(
+                "You can't change the privacy of this channel",
+              );
+            }
+            await this.assertPrivacyChangeRespectsRanks(
+              !!updateChannelDto.isPrivate, // channel-visibility: direction
+              id,
+              before.communityId,
+              actor.id,
+              tx,
+            );
           }
 
           const hiding =

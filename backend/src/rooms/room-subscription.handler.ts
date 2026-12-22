@@ -395,9 +395,30 @@ export class RoomSubscriptionHandler {
    * Make the channel's socket room hold exactly its viewers
    * (ChannelAccessService): when everyone can see it, join the whole
    * community room; otherwise join the viewers and remove everyone else, so
-   * a user who lost access stops receiving the channel's messages.
+   * a user who lost access stops receiving the channel's messages. Never
+   * throws. If access can't be read, the room is emptied, and it is tried
+   * again.
    */
   private async syncChannelRoom(channelId: string): Promise<void> {
+    const sync = async () => {
+      try {
+        await this.applyChannelRoom(channelId);
+      } catch (error) {
+        // Nobody can be confirmed
+        const room = RoomName.channel(channelId);
+        this.websocketService.removeSocketsFromRoom(room, room);
+        throw error;
+      }
+    };
+    try {
+      await sync();
+    } catch (error) {
+      this.logger.error(`Failed to sync the room of ${channelId}`, error);
+      this.retrySync(`the room of channel ${channelId}`, sync, 0);
+    }
+  }
+
+  private async applyChannelRoom(channelId: string): Promise<void> {
     let plan = await this.channelAccessService.roomPlan(channelId);
     for (let round = 1; plan; round++) {
       await this.applyRoomPlan(channelId, plan);
@@ -478,7 +499,9 @@ export class RoomSubscriptionHandler {
       );
     }
     const closed = await this.closeChannelRooms(communityId, userId);
-    if (closed) this.retrySync(userId, () => sync(closed), 0);
+    if (closed) {
+      this.retrySync(`the channel rooms of ${userId}`, () => sync(closed), 0);
+    }
   }
 
   private async applyUserChannelRooms(
@@ -602,22 +625,22 @@ export class RoomSubscriptionHandler {
     return ids;
   }
 
-  /** Gives the channels back once access can be read again. */
+  /** Gives access back once it can be read again. */
   private retrySync(
-    userId: string,
+    what: string,
     sync: () => Promise<void>,
     attempt: number,
   ): void {
     if (attempt >= SYNC_RETRY_DELAYS_MS.length) {
       this.logger.error(
-        `Gave up syncing the channel rooms of ${userId}; reconnecting restores them`,
+        `Gave up syncing ${what}; reconnecting restores access`,
       );
       return;
     }
     setTimeout(() => {
       sync().catch((error) => {
-        this.logger.error(`Retry of the room sync of ${userId} failed`, error);
-        this.retrySync(userId, sync, attempt + 1);
+        this.logger.error(`Retry of syncing ${what} failed`, error);
+        this.retrySync(what, sync, attempt + 1);
       });
     }, SYNC_RETRY_DELAYS_MS[attempt]).unref();
   }

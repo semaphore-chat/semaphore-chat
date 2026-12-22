@@ -2255,6 +2255,57 @@ describe('RoomSubscriptionHandler', () => {
     });
   });
 
+  describe('channel room sync when access cannot be read', () => {
+    const room = 'ch-1';
+    const event = { channelId: 'ch-1', communityId: 'community-456' };
+    const plan = {
+      everyone: false as const,
+      communityId: 'community-456',
+      viewers: ['user-1'],
+      nonViewers: [],
+    };
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      mockDatabase.channel.findMany.mockResolvedValue([]);
+      mockDatabase.channel.findUnique.mockResolvedValue({ type: 'TEXT' });
+    });
+
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('empties the room, then gives the viewers back on retry', async () => {
+      channelAccessService.roomPlan.mockResolvedValue(plan);
+      channelAccessService.roomPlan.mockRejectedValueOnce(new Error('db'));
+
+      await handler.onChannelVisibilityChanged(event).catch(() => undefined);
+
+      expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+        room,
+        room,
+      );
+      expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+
+      await jest.advanceTimersByTimeAsync(1000);
+
+      expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
+        ['user:user-1'],
+        room,
+      );
+    });
+
+    it('stops retrying after a bounded number of attempts', async () => {
+      channelAccessService.roomPlan.mockRejectedValue(new Error('db'));
+
+      await handler.onChannelVisibilityChanged(event).catch(() => undefined);
+      await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+      expect(channelAccessService.roomPlan).toHaveBeenCalledTimes(4);
+      expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+    });
+  });
+
   describe('channel room sync in a big community', () => {
     it('covers 500 users per room call and delete', async () => {
       const ids = (prefix: string) =>

@@ -2,6 +2,7 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { ChannelMembershipService } from './channel-membership.service';
+import { ChannelAccessService } from '@/roles/channel-access.service';
 import { DatabaseService } from '@/database/database.service';
 import {
   ConflictException,
@@ -51,6 +52,7 @@ describe('ChannelMembershipService', () => {
 
     service = unit;
     eventEmitter = unitRef.get(EventEmitter2);
+    unitRef.get(ChannelAccessService).stillAllows.mockResolvedValue(true);
   });
 
   afterEach(() => {

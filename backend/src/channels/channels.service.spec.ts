@@ -37,6 +37,7 @@ describe('ChannelsService', () => {
     channelAccessService = unitRef.get(ChannelAccessService);
     websocketService = unitRef.get(WebsocketService);
     permissionsService = unitRef.get(PermissionsService);
+    channelAccessService.stillAllows.mockResolvedValue(true);
     channelAccessService.audienceRoomFor.mockImplementation((id) =>
       Promise.resolve(`community:of-${id}`),
     );
@@ -409,6 +410,7 @@ describe('ChannelsService', () => {
           'community-1',
           20,
           manager.id,
+          undefined,
         );
         expect(channelAccessService.channelMemberIds).toHaveBeenCalledWith(
           channelId,
@@ -452,9 +454,10 @@ describe('ChannelsService', () => {
         await service.update(channelId, { isPrivate: true }, manager);
 
         expect(upsertInTransaction).toBe(true);
-        // Channel locked for the change first, then the membership (shared)
+        // Channel locked for the change first, then the membership (shared):
+        // once for the rights recheck, once for the member-list row
         const sql = lockSql();
-        expect(sql).toHaveLength(3);
+        expect(sql).toHaveLength(5);
         expect(sql[0]).toContain('"Channel"');
         expect(sql[0]).toContain('FOR UPDATE');
         expect(sql[1]).toContain('"User"');
