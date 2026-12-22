@@ -400,12 +400,11 @@ mod tests {
     #[tokio::test]
     async fn a_closed_port_is_unreachable() {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        // Bind and drop a listener: nothing is listening on that port any more.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // Bound but not listening: a connect is refused, and no test running in parallel can
+        // be given the port while `socket` lives.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = socket.local_addr().unwrap().port();
         let error = reqwest::Client::new()
             .get(format!("http://127.0.0.1:{port}/"))
             .send()
