@@ -168,12 +168,9 @@ export default function MessageInput({
   // composer unmounting (e.g. switching screens on mobile).
   const draftKey = `${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`;
   const [text, setText, clearDraft] = useComposerDraft(draftKey);
-  // LOAD-BEARING for optimistic-send correctness: `sendingRef` serializes
-  // composer submits until the current send's ack/timeout settles, which is
-  // what makes two same-author PENDING rows with identical content
-  // unreachable from the composer alone (echo correlation is content-based —
-  // see messageCacheUpdaters.ts). If this ever becomes fire-and-forget, land
-  // the server-echoed client nonce follow-up first.
+  // `sendingRef` blocks a second submit only while `onSendMessage` is pending.
+  // In the app its wrapper (useReplyAndEdit) returns at once, so sends are not
+  // serialized until the server's ack.
   // The ref holds it: two submits can land before a re-render (#832).
   const sendingRef = useRef(false);
   const [sending, setSending] = useState(false);

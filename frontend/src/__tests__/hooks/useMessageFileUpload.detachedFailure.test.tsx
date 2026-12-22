@@ -21,7 +21,7 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 
 import { useMessageFileUpload } from '../../hooks/useMessageFileUpload';
 import { useReplyAndEdit } from '../../data/chat/useReplyAndEdit';
-import { useComposerDraft } from '../../hooks/useComposerDraft';
+import { useComposerDraft, composerDraftStorageKey } from '../../hooks/useComposerDraft';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
 import { SocketContext } from '../../utils/SocketContext';
@@ -188,7 +188,7 @@ describe('useMessageFileUpload — a failed reply in a detached list (#1420)', (
   const other = createMessage({ id: 'm-other', channelId: 'ch-1' });
   const refused = { ok: false, error: { errorCode: 'INTERNAL', message: 'Server down' } };
 
-  function renderReplying() {
+  function renderReplying(answer: unknown = refused) {
     let ack!: (answer: unknown) => void;
     mockSocket.emit.mockImplementation((_event, _payload, ackFn) => {
       ack = ackFn as (answer: unknown) => void;
@@ -215,13 +215,24 @@ describe('useMessageFileUpload — a failed reply in a detached list (#1420)', (
     act(() => view.result.current.handleQuoteReply(target));
     act(() => view.result.current.wrappedOnSendMessage('hello', spans));
     expect(view.result.current.replyToMessage).toBeNull();
-    return { ...view, refuse: () => act(async () => ack(refused)) };
+    return { ...view, refuse: () => act(async () => ack(answer)) };
   }
 
   it('brings the reply target back', async () => {
     const { result, refuse } = renderReplying();
     await refuse();
     expect(result.current.replyToMessage).toBe(target);
+  });
+
+  it('does not bring back a target that was deleted, only the text', async () => {
+    const { result, refuse } = renderReplying({
+      ok: false,
+      error: { errorCode: 'QUOTE_NOT_FOUND', message: 'That message was deleted' },
+    });
+    await refuse();
+    expect(result.current.replyToMessage).toBeNull();
+    expect(onErrorSpy).toHaveBeenCalledWith('That message was deleted');
+    expect(sessionStorage.getItem(composerDraftStorageKey('channel:ch-1'))).toBe('hello');
   });
 
   it('leaves a reply target picked meanwhile', async () => {
