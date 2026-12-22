@@ -228,7 +228,7 @@ const weight = (element: HTMLElement) => Number(getComputedStyle(element).fontWe
 const line = (name: string) => screen.getAllByText((_, el) => !!el && el.childNodes[0]?.nodeValue === name)[0];
 
 describe('CommunityLeft (connected)', () => {
-  it('a plain member: the header is a heading, not a button; the menu offers only Leave community', async () => {
+  it('a plain member: the header is a heading, not a button; the menu offers Mark all as read and Leave community', async () => {
     serve();
     const { user } = renderLeft();
     const heading = await screen.findByRole('heading', { name: 'Couch Co-op', level: 2 });
@@ -236,7 +236,7 @@ describe('CommunityLeft (connected)', () => {
     expect(screen.getByText('9 online')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Leave community']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Leave community']);
   });
 
   it('only the channels the server returned: a private channel the user is not in never shows', async () => {
@@ -261,7 +261,7 @@ describe('CommunityLeft (connected)', () => {
     expect(button).toHaveAttribute('aria-expanded', 'false');
     await user.click(button);
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Community settings', 'Leave community']);
+    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark all as read', 'Community settings', 'Leave community']);
     await user.click(within(menu).getByRole('menuitem', { name: 'Community settings' }));
     await waitFor(() => expect(location).toBe('/community/c-1/settings'));
   });
@@ -277,6 +277,55 @@ describe('CommunityLeft (connected)', () => {
     await user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
     const menu = await screen.findByRole('menu', { name: 'Couch Co-op menu' });
     expect(within(menu).queryByRole('menuitem', { name: 'Community settings' })).toBeNull();
+  });
+
+  describe('Mark all as read', () => {
+    const counts = [
+      { channelId: 'ch-clips', communityId: 'c-1', unreadCount: 4, mentionCount: 2 },
+      { channelId: 'ch-lfg', communityId: 'c-1', unreadCount: 3, mentionCount: 0 },
+    ];
+    const openMenu = async (user: ReturnType<typeof userEvent.setup>) =>
+      user.click(await screen.findByRole('button', { name: 'Couch Co-op, community menu' }));
+    const item = () => screen.findByRole('menuitem', { name: 'Mark all as read' });
+
+    it('clears the channel rows from the answer', async () => {
+      serve({ counts });
+      let marked = false;
+      server.use(
+        http.post(`${BASE}/api/read-receipts/communities/c-1/mark-read`, () => {
+          marked = true;
+          server.use(http.get(`${BASE}/api/read-receipts/unread-counts`, () => HttpResponse.json([])));
+          return HttpResponse.json(
+            counts.map((c) => ({ channelId: c.channelId, lastReadMessageId: 'm', lastReadAt: '2026-01-01T00:00:00Z' })),
+          );
+        }),
+      );
+      const { user } = renderLeft();
+      await screen.findByRole('link', { name: /^clips, unread, 2 mentions/ });
+      await openMenu(user);
+      expect(await item()).not.toHaveAttribute('aria-disabled', 'true');
+      await user.click(await item());
+      expect(await screen.findByRole('link', { name: 'clips' })).toBeInTheDocument();
+      expect(marked).toBe(true);
+    });
+
+    it('is off with nothing unread', async () => {
+      serve({ counts: [] });
+      const { user } = renderLeft();
+      await openMenu(user);
+      expect(await item()).toHaveAttribute('aria-disabled', 'true');
+    });
+
+    it('a failure says so in a toast', async () => {
+      serve({ counts });
+      server.use(http.post(`${BASE}/api/read-receipts/communities/c-1/mark-read`, () => HttpResponse.json({}, { status: 500 })));
+      const { user } = renderLeft();
+      await screen.findByRole('link', { name: /^clips, unread, 2 mentions/ });
+      await openMenu(user);
+      await user.click(await item());
+      expect((await screen.findAllByText("Couldn't mark all channels as read. Try again.")).length).toBeGreaterThan(0);
+      expect(screen.getByRole('link', { name: /^clips, unread, 2 mentions/ })).toBeInTheDocument();
+    });
   });
 
   describe('Leave community', () => {

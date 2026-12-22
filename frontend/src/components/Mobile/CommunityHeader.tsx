@@ -19,6 +19,7 @@ import {
   Tooltip,
 } from '@mui/material';
 import {
+  Check as CheckIcon,
   Menu as MenuIcon,
   MoreVert as MoreIcon,
   Settings as SettingsIcon,
@@ -30,6 +31,8 @@ import { communityControllerFindOneOptions } from '../../api-client/@tanstack/re
 import { useAuthenticatedImage } from '../../hooks/useAuthenticatedImage';
 import { useCanPerformAction } from '../../features/roles/useUserPermissions';
 import { LAYOUT_CONSTANTS, TOUCH_TARGETS } from '../../utils/breakpoints';
+import { useNotification } from '../../contexts/NotificationContext';
+import { MARK_ALL_READ_LABEL, useMarkCommunityRead } from '../../hooks/useMarkCommunityRead';
 import { useMobileNavigation } from './Navigation/MobileNavigationContext';
 
 interface CommunityHeaderProps {
@@ -46,6 +49,9 @@ export const CommunityHeader: React.FC<CommunityHeaderProps> = ({ communityId })
 
   const name = community?.name || 'Community';
   const closeMenu = () => setMenuAnchor(null);
+  const { showNotification } = useNotification();
+  const onMarkReadFailure = React.useCallback((message: string) => showNotification(message, 'error'), [showNotification]);
+  const { unread, markRead } = useMarkCommunityRead(communityId, onMarkReadFailure);
 
   const handleEditCommunity = () => {
     closeMenu();
@@ -117,6 +123,19 @@ export const CommunityHeader: React.FC<CommunityHeaderProps> = ({ communityId })
         anchorOrigin={{ vertical: 'bottom', horizontal: 'right' }}
         transformOrigin={{ vertical: 'top', horizontal: 'right' }}
       >
+        <MenuItem
+          disabled={!unread}
+          onClick={() => {
+            closeMenu();
+            markRead();
+          }}
+          sx={{ minHeight: TOUCH_TARGETS.MINIMUM }}
+        >
+          <ListItemIcon>
+            <CheckIcon fontSize="small" />
+          </ListItemIcon>
+          <ListItemText>{MARK_ALL_READ_LABEL}</ListItemText>
+        </MenuItem>
         {canEditCommunity && (
           <MenuItem onClick={handleEditCommunity} sx={{ minHeight: TOUCH_TARGETS.MINIMUM }}>
             <ListItemIcon>
