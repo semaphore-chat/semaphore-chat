@@ -29,6 +29,7 @@ import {
   notificationsControllerSetChannelOverrideMutation,
   notificationsControllerDeleteChannelOverrideMutation,
   notificationsControllerGetSettingsOptions,
+  notificationsControllerGetChannelOverridesQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 
 import { logger } from '../../utils/logger';
@@ -62,6 +63,8 @@ export const ChannelNotificationMenu: React.FC<ChannelNotificationMenuProps> = (
     ...notificationsControllerSetChannelOverrideMutation(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }] });
+      // The list of them all dims muted channels in the channel list.
+      queryClient.invalidateQueries({ queryKey: notificationsControllerGetChannelOverridesQueryKey() });
     },
   });
 
@@ -69,6 +72,8 @@ export const ChannelNotificationMenu: React.FC<ChannelNotificationMenuProps> = (
     ...notificationsControllerDeleteChannelOverrideMutation(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }] });
+      // The list of them all dims muted channels in the channel list.
+      queryClient.invalidateQueries({ queryKey: notificationsControllerGetChannelOverridesQueryKey() });
     },
   });
 

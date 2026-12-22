@@ -32,8 +32,16 @@ describe('markConversationRead', () => {
     sdk.markAsRead.mockResolvedValue({ data: {} });
   });
 
-  it('does nothing when the conversation has no unread messages', async () => {
+  it('marks a conversation with mentions but no unread messages', async () => {
     const qc = client(0);
+    sdk.findForChannel.mockResolvedValue({ data: { messages: [{ id: 'm-1' }] } });
+    await expect(markConversationRead(qc, 'channel', 'ch-1')).resolves.toBe(true);
+    expect(sdk.markAsRead).toHaveBeenCalled();
+  });
+
+  it('does nothing when the conversation has no unread messages or mentions', async () => {
+    const qc = client(0);
+    qc.setQueryData(unreadKey, [{ channelId: 'ch-1', unreadCount: 0, mentionCount: 0 }]);
     await expect(markConversationRead(qc, 'channel', 'ch-1')).resolves.toBe(false);
     expect(sdk.markAsRead).not.toHaveBeenCalled();
   });

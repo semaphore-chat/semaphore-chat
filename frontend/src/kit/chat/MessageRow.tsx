@@ -15,6 +15,7 @@ import {
 } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
+import { GHOST_CLICK_MS, KEY_ECHO_MS, LONG_PRESS_MS, LONG_PRESS_SLOP, NESTED_CONTROL, within } from '../behaviour/press';
 import { kitTheme } from '../theme/KitProvider';
 import { mix } from '../theme/mix';
 import { focusRing } from '../theme/states';
@@ -108,29 +109,10 @@ export interface MessageRowProps {
   id?: string;
 }
 
-/** A press held this long without moving is a long press (as the classic chat's). */
-export const LONG_PRESS_MS = 500;
-/** A finger that moves further than this before the long press fires is scrolling, not pressing. */
-const LONG_PRESS_SLOP = tokens.space.sm;
-/** A context menu this soon after the keyboard asked for the actions is the browser's echo of the same request. */
-const KEY_ECHO_MS = 1000;
-/**
- * After a fired long press is released, a click this soon is its ghost (iOS) and is swallowed. Later, a press is a
- * press again: Android raises no ghost click, and a keyboard press or a screen reader's menu must not be eaten.
- */
-export const GHOST_CLICK_MS = 400;
+export { GHOST_CLICK_MS, LONG_PRESS_MS };
 
-/** A control inside the row that keeps its own press: a long press there is not the row's (as classic). */
-const NESTED_CONTROL = 'a, button, input, textarea, select, [role="button"], [contenteditable]:not([contenteditable="false"])';
 /** A field: its context menu (paste, select) is always the browser's. */
 const EDITABLE = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
-
-/** Whether `target` is inside an element matching `selector` that is inside `row` (not the row itself). */
-function within(target: EventTarget | null, row: Element, selector: string): boolean {
-  if (!(target instanceof Element)) return false;
-  const hit = target.closest(selector);
-  return hit !== null && hit !== row && row.contains(hit);
-}
 
 interface RootProps {
   $continued: boolean;

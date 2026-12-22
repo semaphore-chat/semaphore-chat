@@ -266,3 +266,15 @@ describe('Menu', () => {
     }
   });
 });
+
+describe('Menu and the browser context menu', () => {
+  it('opened without a point, a context menu on an item is prevented and the menu stays open', async () => {
+    const onClose = vi.fn();
+    const { user } = renderWithKit(<Harness onClose={onClose} />);
+    await user.click(trigger());
+    // What Windows Chromium sends on the Menu key's release, at the focused item. False: default prevented.
+    expect(fireEvent.contextMenu(screen.getByRole('menuitem', { name: /Reply/ }))).toBe(false);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+  });
+});

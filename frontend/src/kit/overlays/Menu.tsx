@@ -144,14 +144,19 @@ export function Menu({ open, anchor, point, onClose, label, items, placement = '
       slotProps={{
         root: {
           ref: setModalRoot,
-          // A right-click away from a cursor menu closes it, as a press outside does, and the browser's menu stays hidden.
-          ...(point !== undefined && {
-            onContextMenu: (event: MouseEvent<HTMLElement>) => {
-              if (paper.current?.contains(event.target as Node)) return;
-              event.preventDefault();
-              onClose();
-            },
-          }),
+          onContextMenu: (event: MouseEvent<HTMLElement>) => {
+            const inMenu = paper.current?.contains(event.target as Node) ?? false;
+            // Opened without a point (the keyboard): the context-menu key's own event can follow on key-up, on the
+            // item that now has focus (Windows Chromium). The browser's menu must not open over ours.
+            if (point === undefined) {
+              if (inMenu) event.preventDefault();
+              return;
+            }
+            // A right-click away from a cursor menu closes it, as a press outside does, and the browser's menu stays hidden.
+            if (inMenu) return;
+            event.preventDefault();
+            onClose();
+          },
         },
         paper: { sx: [paperSx, { marginTop: `${point === undefined ? gap : 0}px` }], ref: paper },
         list: { 'aria-label': label, sx: listSx },

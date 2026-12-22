@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
+import { QueryClient, focusManager } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
 import { createTestQueryClient, createTestWrapper } from '../test-utils';
@@ -12,7 +13,7 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-import { useChannelNotifications } from '../../data/channelNotifications';
+import { useChannelNotifications, useMutedChannels } from '../../data/channelNotifications';
 
 const BASE = 'http://localhost:3000';
 const OVERRIDE = `${BASE}/api/notifications/channels/ch-1/override`;
@@ -113,5 +114,29 @@ describe('useChannelNotifications', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(server_.requests).toEqual([]);
     expect(result.current.choice).toBe('default');
+  });
+});
+
+describe('useMutedChannels', () => {
+  it('reads the overrides again when the window gets focus, for a level changed elsewhere', async () => {
+    let level = 'all';
+    serve();
+    server.use(http.get(`${BASE}/api/notifications/channel-overrides`, () => HttpResponse.json([{ channelId: 'ch-1', level }])));
+    // The app's own default is no refetch on focus.
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
+    const ids = ['ch-1'];
+    const { result } = renderHook(() => useMutedChannels(ids), { wrapper: createTestWrapper({ queryClient }) });
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    expect(result.current.has('ch-1')).toBe(false);
+    level = 'none';
+    act(() => {
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+    });
+    try {
+      await waitFor(() => expect(result.current.has('ch-1')).toBe(true));
+    } finally {
+      focusManager.setFocused(undefined);
+    }
   });
 });

@@ -13,11 +13,12 @@
  */
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, Stack, Text, useQueryLoadState, useWidthRange } from '../../../../kit';
+import { Button, Stack, Text, useQueryLoadState, useWidthRange, type RowActionsRequest } from '../../../../kit';
 import { useCommunity } from '../../../../data/communities';
 import { hasCommunitySettings, useCommunitySettingsAccess } from '../../../../data/communitySettings';
 import { communitySettingsPath } from '../../../loungeRoutes';
 import { sortCommunityChannels, useCommunityChannels } from '../../../../data/channels';
+import { useMutedChannels } from '../../../../data/channelNotifications';
 import type { Channel } from '../../../../types/channel.type';
 import { useCommunityPresence, useIdentityCache } from '../../../../data/members';
 import { useUnreadSummary } from '../../../../data/unread';
@@ -31,6 +32,7 @@ import { useLoungeLinks } from '../../links';
 import { CommunityHeader, type CommunityAction, type CommunityHeaderProps } from './CommunityHeader';
 import { ChannelSection, SectionTitle, type ChannelItem, type ChannelSectionProps } from './ChannelSection';
 import { useChannelDialogs } from '../channelAdmin/useChannelDialogs';
+import { useChannelActions } from './useChannelActions';
 import { VoiceRoomCardConnected } from './VoiceRoomCard';
 import { useLeaveCommunityConfirm } from './leaveCommunity';
 
@@ -86,7 +88,7 @@ export function CommunityLeftView({ access, header, channels, rooms, onCreateRoo
 }
 
 const sameChannelItem = (a: ChannelItem, b: ChannelItem) =>
-  a.name === b.name && a.unread === b.unread && a.mentions === b.mentions && a.isPrivate === b.isPrivate && a.announcement === b.announcement;
+  a.name === b.name && a.unread === b.unread && a.mentions === b.mentions && a.isPrivate === b.isPrivate && a.announcement === b.announcement && a.muted === b.muted;
 
 /** No text channel in the server's list (voice rooms have their own section). */
 const noTextChannels = (data: Channel[]) => sortCommunityChannels(data).text.length === 0;
@@ -110,6 +112,8 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   // Loaded channels stay through a failed refetch (a toast says so); the error face only with nothing to show.
   const channelsState = useQueryLoadState(query, { notifyId: 'lounge-channels', resetKey: communityId, isEmpty: noTextChannels });
 
+  const textIds = useMemo(() => text.map((channel) => channel.id), [text]);
+  const muted = useMutedChannels(textIds);
   const freshItems = useMemo<ChannelItem[]>(
     () =>
       text.map((channel) => {
@@ -121,9 +125,10 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
           mentions: counts.mentions,
           isPrivate: channel.isPrivate,
           announcement: channel.preset === 'ANNOUNCEMENT',
+          muted: muted.has(channel.id),
         };
       }),
-    [text, unread],
+    [text, unread, muted],
   );
   // An unchanged channel keeps its object, so its memoised row skips the render.
   const channelItems = useIdentityCache(freshItems, sameChannelItem);
@@ -196,6 +201,15 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     [openEdit],
   );
 
+  const { ask: askChannelActions, element: channelActions } = useChannelActions();
+  const onOpenActions = useCallback(
+    (id: string, request: RowActionsRequest) => {
+      const channel = latestChannels.current?.find((entry) => entry.id === id);
+      if (channel) askChannelActions({ channelId: id, name: channel.name, request });
+    },
+    [askChannelActions],
+  );
+
   const notMember =
     (communityStatus === 'error' && isPermanentAccessError(communityError)) ||
     (status === 'error' && isPermanentAccessError(error));
@@ -224,6 +238,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
         busyId,
         onCreate: rights.create ? onCreateChannel : undefined,
         onEdit: rights.update ? onEditChannel : undefined,
+        onOpenActions,
       }}
       rooms={voice.map((room) => (
         <VoiceRoomCardConnected key={room.id} room={room} communityId={communityId} onEdit={rights.update ? openEdit : undefined} />
@@ -234,6 +249,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
     />
     {/* Outside the view: the island turns to "not a member" when the server agrees, mid-question. */}
     {leaveConfirm.dialog}
+    {channelActions}
     </>
   );
 }

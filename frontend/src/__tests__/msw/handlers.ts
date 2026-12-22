@@ -306,6 +306,8 @@ const backgroundHandlers = [
 ];
 
 export const handlers = [
+  // A server older than the list of channel overrides (#1444): no channel is dimmed. Tests of muting override it.
+  http.get(`${BASE_URL}/api/notifications/channel-overrides`, () => new HttpResponse(null, { status: 404 })),
   http.get(`${BASE_URL}/api/messages/channel/:channelId`, () => {
     return HttpResponse.json(channelMessagesResponse);
   }),

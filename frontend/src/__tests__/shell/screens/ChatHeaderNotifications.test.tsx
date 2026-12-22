@@ -12,6 +12,7 @@ function setup(overrides: Partial<ChannelNotifications> = {}) {
     defaultLevel: 'mentions',
     effective: 'mentions',
     loading: false,
+    known: true,
     busy: false,
     setChoice: vi.fn(async () => undefined),
     ...overrides,

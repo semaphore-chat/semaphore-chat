@@ -18,7 +18,7 @@ function newestConfirmedId(messages: readonly { id: string }[] | undefined): str
 /**
  * Mark a channel or DM read up to its newest message (the Esc shortcut).
  *
- * Does nothing when it has no unread messages. The newest message comes from
+ * Does nothing when it has no unread messages and no mentions. The newest message comes from
  * the live messages cache; when the window is scrolled back into history
  * (detached from the live edge) or not cached, it is fetched (one message).
  * Clears the unread and mention counts in the cache before the request, the
@@ -34,7 +34,7 @@ export async function markConversationRead(
   const unreadKey = readReceiptsControllerGetUnreadCountsQueryKey();
   const counts = queryClient.getQueryData<UnreadCountDto[]>(unreadKey);
   const entry = counts?.find((c) => (c.channelId || c.directMessageGroupId) === id);
-  if (!entry || (entry.unreadCount ?? 0) === 0) return false;
+  if (!entry || ((entry.unreadCount ?? 0) === 0 && (entry.mentionCount ?? 0) === 0)) return false;
 
   const messagesKey = kind === 'channel' ? channelMessagesQueryKey(id) : dmMessagesQueryKey(id);
   const cached = queryClient.getQueryData<InfiniteData<PaginatedMessagesResponseDto>>(messagesKey);

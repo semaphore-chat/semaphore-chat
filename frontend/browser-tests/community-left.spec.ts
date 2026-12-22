@@ -9,6 +9,8 @@ import { openStory } from './story.ts';
  */
 const PHONE = { width: 320, height: 700 };
 const TABLET = { width: 820, height: 1180 };
+// Menus, not sheets: below wide the row's actions are a sheet.
+const WIDE = { width: 1440, height: 900 };
 
 const island = (page: Page) => page.getByRole('navigation', { name: 'Couch Co-op' });
 const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.textContent?.trim() ?? null);
@@ -144,4 +146,87 @@ test('resizing across the phone breakpoint keeps the island: its scroll position
     expect(await page.evaluate(() => document.activeElement?.textContent ?? '')).toMatch(/^channel-40\b/);
     expect(await body()).toBeGreaterThan(0);
   }
+});
+
+test.describe('community-left channel actions', () => {
+  const row = (page: Page, id: string) => page.locator(`[data-lounge-row="${id}"]`);
+
+  test('@keyboard Shift+F10 and the Menu key open the row menu beside it; Escape gives focus back', async ({ page }) => {
+    await openStory(page, 'community-left--channel-menu-read', WIDE);
+    const menu = page.getByRole('menu', { name: 'general channel menu' });
+    await expect(menu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(menu).toBeHidden();
+    const lfg = row(page, 'ch-lfg');
+    for (const key of ['Shift+F10', 'ContextMenu']) {
+      await lfg.focus();
+      await page.keyboard.press(key);
+      const opened = page.getByRole('menu', { name: 'lfg channel menu' });
+      await expect(opened).toBeVisible();
+      const [rowBox, menuBox] = [await lfg.boundingBox(), await opened.boundingBox()];
+      expect(menuBox!.y).toBeGreaterThanOrEqual(rowBox!.y);
+      await page.keyboard.press('Escape');
+      await expect(opened).toBeHidden();
+      await expect(lfg).toBeFocused();
+    }
+  });
+
+  test('a right-click opens the menu at the pointer and does not follow the link', async ({ page }) => {
+    await openStory(page, 'community-left--channel-menu-read', WIDE);
+    // The story opens its own menu after it renders: an Escape before that closes nothing.
+    await expect(page.getByRole('menu', { name: 'general channel menu' })).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('menu')).toBeHidden();
+    // The closing layer's backdrop would take the press until it has faded.
+    await expect(page.locator('.MuiModal-root')).toHaveCount(0);
+    const url = page.url();
+    const box = (await row(page, 'ch-memes').boundingBox())!;
+    await page.mouse.click(box.x + 30, box.y + 10, { button: 'right' });
+    const menu = page.getByRole('menu', { name: 'memes channel menu' });
+    await expect(menu).toBeVisible();
+    const menuBox = (await menu.boundingBox())!;
+    expect(Math.abs(menuBox.x - (box.x + 30))).toBeLessThan(16);
+    expect(page.url()).toBe(url);
+  });
+
+  test('a muted row is dimmed and not bold, and keeps its mention badge', async ({ page }) => {
+    await openStory(page, 'community-left--channels-muted', WIDE);
+    const look = (name: string) =>
+      island(page)
+        .getByRole('link', { name: new RegExp(`^${name}\\b`) })
+        .evaluate((link) => {
+          const line = link.querySelector('span span') ?? link;
+          const style = getComputedStyle(line);
+          return { color: style.color, weight: style.fontWeight };
+        });
+    const [muted, plain, unread] = [await look('lfg'), await look('general'), await look('memes')];
+    expect(muted.color).not.toBe(plain.color);
+    expect(muted.color).not.toBe(unread.color);
+    expect(Number(muted.weight)).toBeLessThan(Number(unread.weight));
+    await expect(island(page).getByRole('link', { name: /^clips ?, 2 mentions, muted$/ })).toBeVisible();
+  });
+});
+
+test.describe('community-left channel actions on touch', () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test('a long press opens the sheet and does not follow the link', async ({ page }) => {
+    await openStory(page, 'community-left--channel-menu-read', PHONE);
+    const sheet = page.getByRole('dialog', { name: '#general' });
+    await expect(sheet).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    // The closing layer's backdrop would take the press until it has faded.
+    await expect(page.locator('.MuiModal-root')).toHaveCount(0);
+    const url = page.url();
+    const box = (await page.locator('[data-lounge-row="ch-memes"]').boundingBox())!;
+    const point = { x: box.x + 40, y: box.y + box.height / 2 };
+    const session = await page.context().newCDPSession(page);
+    await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] });
+    const opened = page.getByRole('dialog', { name: '#memes' });
+    await expect(opened).toBeVisible();
+    await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await expect(opened).toBeVisible();
+    expect(page.url()).toBe(url);
+  });
 });

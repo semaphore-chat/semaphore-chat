@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, vi, type MockInstance } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
+import { notificationsControllerGetChannelOverridesQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 import { handleReconnect } from '../../../socket-hub/handlers/reconnectHandlers';
 import { createInfiniteData, createMessage } from '../../test-utils';
 import { channelMessagesQueryKey, dmMessagesQueryKey } from '../../../utils/messageQueryKeys';
@@ -53,6 +54,12 @@ describe('handleReconnect', () => {
     // live window: not reset (still handled by invalidation)
     expect(resetSpy).not.toHaveBeenCalledWith({ queryKey: channelMessagesQueryKey('chan-live'), exact: true });
     expect(queryClient.getQueryState(channelMessagesQueryKey('chan-live'))?.isInvalidated).toBe(true);
+  });
+
+  it('invalidates the list of channel notification overrides', () => {
+    handleReconnect(queryClient);
+
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: notificationsControllerGetChannelOverridesQueryKey() });
   });
 
   it('invalidates read receipts', () => {
