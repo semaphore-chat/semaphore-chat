@@ -10,7 +10,6 @@ import { useEffect, useState } from 'react';
 import { NATIVE_NUDGE_DISMISS_KEY } from '../../data/nativeAppNudge';
 import { NEW_DESIGN_BANNER_DISMISSED_KEY } from '../../shell/newDesignBanner';
 import type { NativeAppPlatform } from '../../utils/nativeApps';
-import { useDriver } from './edge/chat';
 import type { LadleStoryComponent } from './screenStory';
 
 /** `mac` has no native app. */
@@ -74,7 +73,6 @@ export function withWebInstall(Story: LadleStoryComponent): LadleStoryComponent 
 export function onDevice(
   Story: LadleStoryComponent,
   device: Device,
-  { awaitOffer = false }: { awaitOffer?: boolean } = {},
 ): LadleStoryComponent {
   const DeviceStory: LadleStoryComponent = () => {
     // In place before the story's first render; the effect restores the browser when the story goes.
@@ -84,8 +82,6 @@ export function onDevice(
       localStorage.setItem(NEW_DESIGN_BANNER_DISMISSED_KEY, 'true');
       localStorage.removeItem(NATIVE_NUDGE_DISMISS_KEY);
     });
-    // The classic shell's offer shows only after a delay: the screenshot waits for it.
-    useDriver([() => !awaitOffer || document.querySelector('[data-testid="native-app-offer"]') !== null]);
     useEffect(() => {
       apply(device);
       return () => {
