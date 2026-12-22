@@ -1,5 +1,5 @@
 /**
- * The Lounge's not-found page (the old router's `*`, #848 C4): the message and the ways back to the inbox and home.
+ * The Lounge's not-found page (the old router's `*`, #848 C4): the message and the way back to the inbox.
  */
 import { describe, expect, it } from 'vitest';
 import { screen } from '@testing-library/react';
@@ -25,16 +25,11 @@ function renderNotFound() {
 }
 
 describe('The not-found page', () => {
-  it('says the page is not there and offers the inbox and home', async () => {
-    const first = renderNotFound();
+  it('says the page is not there and offers the inbox', async () => {
+    const view = renderNotFound();
     expect(screen.getByRole('heading', { name: 'Page not found' })).toBeInTheDocument();
     expect(screen.getByText(/This page doesn't exist/)).toBeInTheDocument();
-    await first.user.click(screen.getByRole('button', { name: 'Go to inbox' }));
+    await view.user.click(screen.getByRole('button', { name: 'Go to inbox' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/direct-messages');
-    first.unmount();
-
-    const again = renderNotFound();
-    await again.user.click(again.getByRole('button', { name: 'Go home' }));
-    expect(again.getByTestId('where')).toHaveTextContent('/');
   });
 });

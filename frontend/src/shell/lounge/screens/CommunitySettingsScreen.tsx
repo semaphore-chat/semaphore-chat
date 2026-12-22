@@ -9,6 +9,7 @@
  * settings were opened from in this community, else to the community.
  */
 import { startTransition, useEffect, useState, type JSX } from 'react';
+import { navigateAfterLayers } from '../../../data/systemBack';
 import { useNavigate } from 'react-router-dom';
 import { Alert, Button, Icon, ListRow, Stack, Text, useScreenEscape, useToasts, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
 import { useCommunity } from '../../../data/communities';
@@ -109,7 +110,8 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
               setDeleting(false);
               forgetSettingsReturn();
               toasts.show({ id: 'community-deleted', tone: 'positive', message: `Deleted ${name}` });
-              startTransition(() => void navigate('/', { replace: true }));
+              // As Leave community: once the closed dialog's history entry is gone.
+              navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
             }}
           />
         </>

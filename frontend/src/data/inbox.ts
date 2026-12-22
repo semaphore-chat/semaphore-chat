@@ -275,6 +275,11 @@ export function useDmConversations() {
   return { conversations, query: query as UseQueryResult<DmGroupResponseDto[]> };
 }
 
+/** Whether the user's conversations are loaded and there are none. */
+export function useNoConversations(): boolean {
+  return useQuery(directMessagesControllerFindUserDmGroupsOptions()).data?.length === 0;
+}
+
 /** The Mentions tab's rows (the notifications query of the old page, limit 50), and marking them read. */
 export function useInboxMentions() {
   const { notifications, query, handleMarkAsRead, handleMarkAllAsRead, isMarkingAllRead } = useNotifications();

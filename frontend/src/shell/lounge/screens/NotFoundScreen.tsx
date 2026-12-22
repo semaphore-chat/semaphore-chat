@@ -1,5 +1,5 @@
 /**
- * The Lounge's not-found screen (the old router's `*`, #848 C4): a plain message and the ways back, in the kit's one
+ * The Lounge's not-found screen (the old router's `*`, #848 C4): a plain message and the way back, in the kit's one
  * column. It shows only for a path neither shell serves (`chooseShell`); a known old page keeps its own shell. Signed
  * out, `AuthGate`'s screens still answer first.
  */
@@ -26,9 +26,6 @@ export function NotFoundBody(): JSX.Element {
       <Stack direction="row" gap="sm" wrap>
         <Button variant="primary" onClick={() => void navigate('/direct-messages')}>
           Go to inbox
-        </Button>
-        <Button variant="soft" onClick={() => void navigate('/')}>
-          Go home
         </Button>
       </Stack>
     </SingleColumn>

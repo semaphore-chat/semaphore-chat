@@ -17,7 +17,7 @@ import {
 } from '../../../data/communitySettings';
 import { logger } from '../../../utils/logger';
 import type { BareScreen, LoungeScreenProps } from '../screen';
-import { previousPathname } from '../../routeMemory';
+import { useHistoryBack } from '../historyBack';
 
 const TITLE = 'Create a community';
 
@@ -33,11 +33,7 @@ function CreateCommunityBody(_props: LoungeScreenProps): JSX.Element {
   const nameError = touched ? communityNameError(name) : null;
   const descriptionError = communityDescriptionError(description);
 
-  const back = () => {
-    // A screen of this app came before (the route memory): back to it. A link opened on its own goes home.
-    if (previousPathname() !== null) void navigate(-1);
-    else void navigate('/', { replace: true });
-  };
+  const back = useHistoryBack('/');
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setTouched(true);

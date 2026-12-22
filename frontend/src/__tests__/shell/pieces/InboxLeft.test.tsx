@@ -276,6 +276,31 @@ describe('InboxLeft', () => {
     expect(await within(inbox()).findByText('Nothing here yet')).toBeInTheDocument();
   });
 
+  it('on a phone, a new user in no community has the first step in place of the empty face', async () => {
+    const original = window.matchMedia;
+    // A 390 px window: of the kit's width queries only "below a width" holds.
+    window.matchMedia = ((query: string) => ({
+      matches: query.startsWith('not all and (min-width') || query.startsWith('(max-width'),
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+      addListener: () => undefined,
+      removeListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      serve({ dms: [], notifications: [] });
+      server.use(http.get(`${BASE}/api/community/mine`, () => HttpResponse.json([])));
+      renderInbox();
+      expect(
+        await within(inbox()).findByRole('heading', { level: 3, name: "You're not in any communities yet" }),
+      ).toBeInTheDocument();
+      expect(within(inbox()).getByRole('button', { name: 'Open communities' })).toBeInTheDocument();
+      expect(within(inbox()).queryByText('Nothing here yet')).toBeNull();
+    } finally {
+      window.matchMedia = original;
+    }
+  });
+
   it('the header has a New message button that opens the picker; Escape returns focus to it', async () => {
     serve();
     const { user } = renderInbox();

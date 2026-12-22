@@ -18,7 +18,9 @@
  * width: the community home (`COMMUNITY_HOME_PATH`), a channel's chat or room (`CHANNEL_CHAT_PATH`) the inbox
  * (`INBOX_PATH`, with `MENTIONS_PATH` as its Mentions tab), the friends page (`FRIENDS_PATH`), the user's settings (`USER_SETTINGS_PATH`,
  * `USER_SETTINGS_SECTION_PATH`), a community's settings (`COMMUNITY_SETTINGS_PATH`, `COMMUNITY_SETTINGS_SECTION_PATH`)
- * and creating a community (`CREATE_COMMUNITY_PATH`). Every
+ * creating a community (`CREATE_COMMUNITY_PATH`), a person's profile (`USER_PROFILE_PATH`) and the old
+ * addresses that only redirect (`HOME_PATH`, `OWN_PROFILE_PATH`, `OWN_PROFILE_EDIT_PATH`, `COMMUNITY_EDIT_PATH`).
+ * Only the debug pages stay the old shell's (the registry test holds that). Every
  * `/__lounge...` path is a fixture: with the new design off it is the old
  * shell's not-found page, and only a fixture's descriptor may set `links`.
  * A real (non-fixture) route is never the new shell in the desktop app
@@ -154,6 +156,22 @@ export const USER_SETTINGS_PATH = '/settings';
 export const USER_SETTINGS_SECTION_PATH = '/settings/:section';
 
 /**
+ * The app's start (#848 C5): the inbox, which replaces it (`RedirectScreens`). Sign-in, leaving a community, the
+ * PWA's start URL and notifications with no target land here.
+ */
+export const HOME_PATH = '/';
+
+/** The classic own-profile addresses: Settings > Profile replaces them. */
+export const OWN_PROFILE_PATH = '/profile';
+export const OWN_PROFILE_EDIT_PATH = '/profile/edit';
+
+/** A person's profile by address (`ProfileScreen`); your own id is Settings > Profile. */
+export const USER_PROFILE_PATH = '/profile/:userId';
+
+/** The classic community settings address: replaced by the section its `?tab=` names (`RedirectScreens`). */
+export const COMMUNITY_EDIT_PATH = '/community/:communityId/edit';
+
+/**
  * The old shell's static routes that a registered pattern would also match (as `/community/create` was
  * `/community/:communityId` with `communityId = 'create'` until it was converted). `chooseShell` ranks them with the
  * registered routes the way the old router does (a static segment outranks a param), so the old shell keeps them.
@@ -163,8 +181,7 @@ export const CLASSIC_STATIC_PATHS: readonly string[] = [];
 
 /**
  * A community's settings (C4 U3a, `CommunitySettingsScreen`): the list of sections. The old shell shows the same
- * path as its community settings page (`EditCommunityPage`), which also keeps `/community/:communityId/edit`: the
- * sections the new shell has not converted yet open there (`?tab=`).
+ * path as its community settings page (`EditCommunityPage`).
  */
 export const COMMUNITY_SETTINGS_PATH = '/community/:communityId/settings';
 
@@ -332,6 +349,31 @@ export const LOUNGE_ROUTES: readonly LoungeRoute[] = [
     path: COMMUNITIES_PATH,
     widths: ['phone', 'compact', 'wide'],
     load: () => import('./lounge/screens/CommunitiesScreen'),
+  },
+  {
+    path: HOME_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/RedirectScreens'),
+  },
+  {
+    path: OWN_PROFILE_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/RedirectScreens').then((m) => ({ default: m.ownProfileScreen })),
+  },
+  {
+    path: OWN_PROFILE_EDIT_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/RedirectScreens').then((m) => ({ default: m.ownProfileScreen })),
+  },
+  {
+    path: USER_PROFILE_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/ProfileScreen'),
+  },
+  {
+    path: COMMUNITY_EDIT_PATH,
+    widths: ['phone', 'compact', 'wide'],
+    load: () => import('./lounge/screens/RedirectScreens').then((m) => ({ default: m.communityEditScreen })),
   },
   {
     path: NOT_FOUND_PATH,

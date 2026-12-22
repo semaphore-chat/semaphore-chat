@@ -233,7 +233,7 @@ test.describe('The Lounge community settings', () => {
       await dialog.getByRole('textbox', { name: /Type the community's name/ }).fill(doomed.name);
       await shot(page, testInfo, 'delete-community');
       await confirm.click();
-      await expect(page).toHaveURL(/#\/$/, EVENTUAL);
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
       const gone = await request.get(`${API_BASE}/community/${doomed.id}`, { headers: auth(world.owner.token) });
       expect([403, 404]).toContain(gone.status());
     } finally {

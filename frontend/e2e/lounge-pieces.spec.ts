@@ -213,7 +213,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await openFixture(member.page, elsewhere.id);
       await expect(member.page.getByRole('heading', { name: "You're not a member of this community" })).toBeVisible(EVENTUAL);
       await member.page.getByRole('button', { name: 'Go to your communities' }).click();
-      await expect(member.page).toHaveURL(/#\/(\?.*)?$/);
+      await expect(member.page).toHaveURL(/#\/communities(\?.*)?$/);
     } finally {
       await member.context.close();
       await owner.context.close();
@@ -647,8 +647,8 @@ test.describe('The Lounge pieces on the community fixture', () => {
       await expect(page).toHaveURL(loungeUrl('real', world.c2.id), EVENTUAL);
       await expect(header(page, world.c2.name)).toBeVisible(EVENTUAL);
 
-      // The profile tab is the old shell's, with its bottom nav (the inbox is the Lounge's since C4 I1a).
-      await goTo(page, '/profile');
+      // Only a debug page is still the old shell's, with its bottom nav.
+      await goTo(page, '/debug/notifications');
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0, EVENTUAL);
       await page.getByRole('button', { name: 'Home', exact: true }).click();
       await expect(page).toHaveURL(loungeUrl('real', world.c2.id), EVENTUAL);

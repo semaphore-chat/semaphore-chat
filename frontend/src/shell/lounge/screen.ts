@@ -49,6 +49,8 @@ export interface ThreeIslandsScreen {
 /** No template: the screen fills the frame on its own (the marker). */
 export interface BareScreen {
   readonly template: 'bare';
+  /** The screen shows nothing (a redirect): no call bar under it either. */
+  readonly blank?: boolean;
   readonly Body: ComponentType<LoungeScreenProps>;
   readonly useTitle: UseScreenTitle;
 }

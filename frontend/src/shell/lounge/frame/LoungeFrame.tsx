@@ -22,6 +22,7 @@ import { ShellEffects } from './ShellEffects';
 import { RouteFocus } from './RouteFocus';
 import { ThreeIslandsFrame } from './ThreeIslandsFrame';
 import { SettingsFrame } from './SettingsFrame';
+import { BareCallSlot } from './BareCallSlot';
 import { notePathname } from '../../routeMemory';
 
 type ScreenLoad =
@@ -150,7 +151,10 @@ function ScreenFrame({ choice, rootRef }: { choice: LoungeChoice; rootRef: RefOb
         <ShowsCallProbe key={`shows:${routeKey}:${kind}`} useShowsCall={active.useShowsCall} params={choice.params} onValue={onShowsCall} />
       )}
       {active.template === 'bare' ? (
-        <active.Body params={choice.params} />
+        <>
+          <active.Body params={choice.params} />
+          {active.blank !== true && <BareCallSlot />}
+        </>
       ) : active.template === 'settings' ? (
         <SettingsFrame screen={active} params={choice.params} resetKey={pathname} title={title} />
       ) : (

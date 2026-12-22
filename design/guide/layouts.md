@@ -615,6 +615,15 @@ Do not put a dock, a call bar or a right island on this template: there is
 nothing to switch to before the app, and no conversation to give context to.
 A screen that needs them is one of the templates above.
 
+**During a call** the app's screens on this template (profile, communities,
+create a community, not found) still need Mute, Deafen and Leave. The template
+does not take a call bar; the Lounge frame puts the call slot *under* it, in a
+kit [CallFooter](components.md#callfooter), at every width: centred, no wider
+than the `wide` column. The screen above takes what is left and scrolls, so the
+bar covers nothing. A redirect, which shows nothing, has none. The signed-out
+screens have no call. In a voice notice (a join failed, the call ended) the slot
+holds the notice, as elsewhere. The native client has no such screen footer yet.
+
 Stories: `kit-single-column--sign-in-form`, `kit-single-column--wide`,
 `kit-single-column--long-title`, `kit-single-column--overflowing-content`.
 
