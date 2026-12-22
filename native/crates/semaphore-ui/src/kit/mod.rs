@@ -54,6 +54,8 @@ mod tests_lists_overlays;
 #[cfg(test)]
 mod tests_lounge;
 mod typography;
+#[cfg(test)]
+mod zoom_tests;
 
 pub use assets::{UiAssets, icon_path};
 pub(crate) use behaviour::list_focus;

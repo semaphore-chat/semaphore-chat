@@ -1,10 +1,10 @@
 use crate::{
-    AnyWindowHandle, Bounds, DevicePixels, DispatchEventResult, DisplayId, GpuSpecs, HeadlessAtlas,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput,
-    PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions, Scene, Size,
-    TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange, WindowAppearance,
-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
-    WindowVisibility,
+    AnyWindowHandle, Bounds, Corners, Decorations, DevicePixels, DispatchEventResult, DisplayId,
+    GpuSpecs, HeadlessAtlas, Pixels, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer,
+    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
+    ResizeEdge, Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration,
+    TextInputStateChange, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
+    WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
 };
 use gpui_util::ResultExt as _;
 #[cfg(any(test, feature = "test-support"))]
@@ -18,7 +18,34 @@ use std::{
     sync::{self, Arc},
 };
 
+/// Semaphore patch: UI zoom. A test window's platform values, through `Window::test_platform`.
+/// All in desktop px.
+#[derive(Default)]
+pub struct TestPlatformValues {
+    /// Read by GPUI.
+    pub mouse_position: Point<Pixels>,
+    /// Read by GPUI; `None` is server decorations.
+    pub decorations: Option<Decorations>,
+    /// Read by GPUI; `None` keeps the test window's own.
+    pub insets: Option<WindowInsets>,
+    /// Read by GPUI; `None` keeps the test window's own.
+    pub visual_viewport: Option<Bounds<Pixels>>,
+    /// The last `resize`.
+    pub resize: Option<Size<Pixels>>,
+    /// The last `show_window_menu`.
+    pub window_menu: Option<Point<Pixels>>,
+    /// The last `set_input_region`.
+    pub input_region: Option<Vec<Bounds<Pixels>>>,
+    /// The last `set_client_inset`.
+    pub client_inset: Option<Pixels>,
+    /// The last `set_client_corner_radii`.
+    pub corner_radii: Option<Corners<Pixels>>,
+    /// The last `start_window_resize`.
+    pub resize_edge: Option<ResizeEdge>,
+}
+
 pub(crate) struct TestWindowState {
+    pub(crate) values: TestPlatformValues,
     pub(crate) bounds: Bounds<Pixels>,
     pub(crate) handle: AnyWindowHandle,
     display: Rc<dyn PlatformDisplay>,
@@ -95,6 +122,7 @@ impl TestWindow {
             None => Arc::new(HeadlessAtlas::default()),
         };
         Self(Rc::new(Mutex::new(TestWindowState {
+            values: TestPlatformValues::default(),
             bounds: params.bounds,
             display,
             platform,
@@ -318,7 +346,9 @@ impl PlatformWindow for TestWindow {
     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
         let state = self.0.lock();
         state
+            .values
             .visual_viewport
+            .or(state.visual_viewport)
             .unwrap_or_else(|| Bounds::new(Point::default(), state.bounds.size))
     }
 
@@ -327,7 +357,12 @@ impl PlatformWindow for TestWindow {
     }
 
     fn insets(&self) -> WindowInsets {
-        self.0.lock().insets.clone()
+        let state = self.0.lock();
+        state
+            .values
+            .insets
+            .clone()
+            .unwrap_or_else(|| state.insets.clone())
     }
 
     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
@@ -361,6 +396,7 @@ impl PlatformWindow for TestWindow {
     fn resize(&mut self, size: Size<Pixels>) {
         let mut lock = self.0.lock();
         lock.bounds.size = size;
+        lock.values.resize = Some(size);
     }
 
     fn scale_factor(&self) -> f32 {
@@ -376,7 +412,7 @@ impl PlatformWindow for TestWindow {
     }
 
     fn mouse_position(&self) -> Point<Pixels> {
-        Point::default()
+        self.0.lock().values.mouse_position
     }
 
     fn modifiers(&self) -> crate::Modifiers {
@@ -592,8 +628,28 @@ impl PlatformWindow for TestWindow {
         unimplemented!()
     }
 
-    fn show_window_menu(&self, _position: Point<Pixels>) {
-        unimplemented!()
+    fn show_window_menu(&self, position: Point<Pixels>) {
+        self.0.lock().values.window_menu = Some(position);
+    }
+
+    fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
+        self.0.lock().values.input_region = region.map(<[_]>::to_vec);
+    }
+
+    fn set_client_inset(&self, inset: Pixels) {
+        self.0.lock().values.client_inset = Some(inset);
+    }
+
+    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
+        self.0.lock().values.corner_radii = Some(radii);
+    }
+
+    fn window_decorations(&self) -> Decorations {
+        self.0.lock().values.decorations.unwrap_or(Decorations::Server)
+    }
+
+    fn start_window_resize(&self, edge: ResizeEdge) {
+        self.0.lock().values.resize_edge = Some(edge);
     }
 
     fn start_window_move(&self) {
