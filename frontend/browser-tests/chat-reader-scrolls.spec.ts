@@ -165,13 +165,17 @@ test('a flick on an iPhone in an idle list moves nothing under the finger', asyn
     const moves = await page.evaluate(async () => {
       const list = document.querySelector<HTMLElement>('[role="list"][aria-label="Messages"]')!;
       const count = { scrollBy: 0, overflow: 0 };
+      // Only while the flick is moving: after a stall of the machine, virtua takes it for over and rightly applies
+      // what it held back.
+      let steppedAt = 0;
+      const moving = () => performance.now() - steppedAt < 100;
       const scrollBy = list.scrollBy.bind(list);
       list.scrollBy = ((options: ScrollToOptions) => {
-        count.scrollBy += 1;
+        if (moving()) count.scrollBy += 1;
         scrollBy(options);
       }) as typeof list.scrollBy;
       const styles = new MutationObserver(() => {
-        if (list.style.overflowY === 'hidden') count.overflow += 1;
+        if (list.style.overflowY === 'hidden' && moving()) count.overflow += 1;
       });
       styles.observe(list, { attributes: true, attributeFilter: ['style'] });
       const touch = (type: string, y: number) => {
@@ -186,6 +190,7 @@ test('a flick on an iPhone in an idle list moves nothing under the finger', asyn
         if (i <= 8) touch('touchmove', 100 + i * 40);
         if (i === 9) touch('touchend', 420);
         list.scrollTop -= 60;
+        steppedAt = performance.now();
         await frame();
         await frame();
       }
