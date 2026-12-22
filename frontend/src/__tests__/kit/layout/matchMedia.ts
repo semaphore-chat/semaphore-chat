@@ -25,6 +25,8 @@ interface Fake {
 export function matches(query: string, width: number, height = 800): boolean {
   // The touch-device query (`data/touchFirst`): the fake is a mouse-and-keyboard device.
   if (query === '(hover: none) and (pointer: coarse)') return false;
+  // The primary pointer (`kit/lists/useCoarsePointer`): a mouse.
+  if (query === '(pointer: coarse)') return false;
   // The OS colour scheme ("match system" in Settings > Appearance): the fake's device prefers dark.
   if (query === '(prefers-color-scheme: dark)') return true;
   // The fake's device does not ask for reduced motion.
