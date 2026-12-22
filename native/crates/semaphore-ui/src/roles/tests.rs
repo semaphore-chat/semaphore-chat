@@ -1089,8 +1089,96 @@ fn a_save_expects_the_set_the_choice_started_from(cx: &mut TestAppContext) {
         view.update(cx, |e, cx| e.set_overwrites(refused, cx))
     });
     rig.clear();
+    assert!(rig.has(cx, "roles-overrides-conflict-action"));
     rig.click(cx, "overrides-save");
     assert_eq!(expected_revisions(&rig.events()), [Some("two".to_owned())]);
+}
+
+#[gpui_kit::test]
+fn use_theirs_fills_the_choice_from_the_stored_set(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-save");
+    let mut refused = revised("two");
+    refused.op = with_ends(
+        op(vec![state(
+            AdminActionKind::ReplaceOverwrites,
+            Some("ch"),
+            false,
+            true,
+        )]),
+        &[(AdminActionKind::ReplaceOverwrites, Some("ch"), 1, true)],
+    );
+    if let Some(error) = refused.op.actions[0].error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    if let Some(error) = refused.op.finished[0].error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.set_overwrites(refused, cx))
+    });
+    rig.click(cx, "roles-overrides-conflict-action");
+    assert!(!rig.has(cx, "roles-overrides-conflict-action"));
+    rig.clear();
+    rig.click(cx, "overrides-save");
+    assert!(rig.events().is_empty(), "nothing left to save");
+}
+
+/// Role "a" after someone else added a permission to it.
+fn moved_roles() -> RolesView {
+    let mut view = roles_view(vec![]);
+    view.roles[0].actions = strings(&["READ_MESSAGE", "SPEAK", "X_UNKNOWN"]);
+    view
+}
+
+fn sent_base(events: &[RolesEvent]) -> Option<Vec<String>> {
+    events.iter().find_map(|event| match event {
+        RolesEvent::Update { patch, .. } => patch.base_actions.clone(),
+        _ => None,
+    })
+}
+
+#[gpui_kit::test]
+fn a_changed_role_editor_keeps_what_it_opened_with(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, roles_view(vec![]));
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| {
+            panel.open_edit("a", window, cx);
+            panel.toggle_action("VIDEO", cx);
+        })
+    });
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |p, cx| p.set_roles(moved_roles(), cx))
+    });
+    rig.with(cx, |view, _, cx| view.update(cx, |p, cx| p.save(cx)));
+    assert_eq!(
+        sent_base(&rig.events()),
+        Some(strings(&["SPEAK", "X_UNKNOWN"]))
+    );
+}
+
+#[gpui_kit::test]
+fn an_untouched_role_editor_follows_the_reload(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, roles_view(vec![]));
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| panel.open_edit("a", window, cx))
+    });
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |p, cx| p.set_roles(moved_roles(), cx))
+    });
+    // Drawn once, which is when the editor takes the new role.
+    assert!(rig.has(cx, "role-editor"));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |p, cx| {
+            p.toggle_action("VIDEO", cx);
+            p.save(cx);
+        })
+    });
+    assert_eq!(
+        sent_base(&rig.events()),
+        Some(strings(&["READ_MESSAGE", "SPEAK", "X_UNKNOWN"]))
+    );
 }
 
 /// `op` with these ends recorded, as (kind, target, seq, failed).

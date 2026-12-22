@@ -260,7 +260,7 @@ object RoleText {
     const val SAVE_FAILED = "Couldn't save the role. Try again."
     const val CREATE_FAILED = "Couldn't create the role. Try again."
     const val SAVED = "Role updated."
-    const val MERGED = "Saved. Another admin's changes were kept."
+    const val MERGED = "Saved. Changes made in the meantime were kept."
     const val CHANGED_WHILE_SAVING = "This role changed while saving. Check it and save again."
     const val CREATE_HINT = "Name the role and turn on its permissions."
     const val PERMISSIONS = "Permissions"

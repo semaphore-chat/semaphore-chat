@@ -338,6 +338,32 @@ fn controls_follow_the_caps(cx: &mut TestAppContext) {
     assert!(!allowed.has(cx, "admin-storage-locked"));
 }
 
+#[gpui_kit::test]
+fn a_role_editor_follows_a_reload_only_while_untouched(cx: &mut TestAppContext) {
+    let moved = |name: &str| {
+        let mut view = ready();
+        view.roles[1].name = name.into();
+        view
+    };
+    let rig = ready_rig(cx);
+    rig.click(cx, "admin-role-edit-r-support");
+    rig.with(cx, |page, _, cx| {
+        page.update(cx, |page, cx| page.set_view(moved("Helpers"), cx))
+    });
+    // Drawn once, which is when the editor takes the new role.
+    assert!(rig.has(cx, "admin-role-editor-save"));
+    type_name(&rig, cx, "Crew");
+    rig.with(cx, |page, _, cx| {
+        page.update(cx, |page, cx| page.set_view(moved("Moved again"), cx))
+    });
+    rig.click(cx, "admin-role-editor-save");
+    let base = rig.events().into_iter().find_map(|event| match event {
+        InstanceRolesEvent::Update { draft, .. } => draft.base_name,
+        _ => None,
+    });
+    assert_eq!(base.as_deref(), Some("Helpers"));
+}
+
 fn sorted(mut actions: Vec<String>) -> Vec<String> {
     actions.sort();
     actions

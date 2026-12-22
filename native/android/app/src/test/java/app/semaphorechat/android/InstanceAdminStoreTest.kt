@@ -1398,6 +1398,24 @@ class InstanceAdminStoreTest {
     }
 
     @Test
+    fun anUntouchedRoleEditorFollowsTheReloadAndAChangedOneKeepsWhatItOpenedWith() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        core.instanceRoles = rolesRead(role.copy(name = "Helpers"))
+        store.read()
+        assertEquals("Helpers", store.model.value.roles.editor?.name)
+        store.setRoleName("Support team")
+        core.instanceRoles = rolesRead(role.copy(name = "Moved again"))
+        store.read()
+        store.saveRole()
+        advanceUntilIdle()
+        assertEquals("Helpers", core.updatedRoles.single().second.baseName)
+    }
+
+    @Test
     fun aRefusedRoleSaveStaysOpenWithWhy() = runTest {
         val core = FakeBackend().apply { roleWriteFails = true }
         val store = InstanceAdminStore(core, this)

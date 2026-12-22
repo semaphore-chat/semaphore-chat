@@ -82,6 +82,13 @@ private fun PermissionsFields(model: ChannelPermissionsModel, info: ChannelPermi
     val editable = model.editable
     model.notice?.let { Alert(AlertSeverity.Success, it) }
     if (!info.editable) Alert(AlertSeverity.Info, ChannelPermissionsText.READ_ONLY)
+    model.conflict?.let { message ->
+        Alert(
+            AlertSeverity.Danger,
+            (listOf(message, ChannelPermissionsText.NOW_SAVED) + storedSetLines(info)).joinToString("\n"),
+            action = AlertAction(ChannelPermissionsText.USE_THEIRS, actions.onReset),
+        )
+    }
     if (model.changedElsewhere) Alert(AlertSeverity.Warning, ChannelPermissionsText.CHANGED_ELSEWHERE)
     RadioGroup(
         label = ChannelPermissionsText.PRESET,

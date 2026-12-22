@@ -665,6 +665,7 @@ impl RolesPanel {
 
 impl Render for RolesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_role(window, cx);
         let narrow = phone(window);
         let content: AnyElement = if self.editor.is_some() {
             self.editor_view(window, cx)

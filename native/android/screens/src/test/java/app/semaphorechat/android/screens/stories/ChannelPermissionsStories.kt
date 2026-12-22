@@ -124,7 +124,8 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
         Page(
             page(READ_ONLY).copy(
                 draft = PresetChoice(PresetCard.Announcement, listOf("r-mods")),
-                saveError = "Someone else changed this channel's permissions. Check them, then save again.",
+                saveError = ChannelPermissionsText.NOT_SAVED,
+                conflict = "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
             ),
         )
     },

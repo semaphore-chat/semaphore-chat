@@ -151,6 +151,8 @@ data class ChannelPermissionsState(
     val sent: PresetChoice? = null,
     val before: PresetChoice? = null,
     val saveError: String? = null,
+    /** The last save was refused because the set changed: the server's words, until Save or Reset. */
+    val conflict: String? = null,
     val flagged: Boolean = false,
     val notice: String? = null,
     val changedElsewhere: Boolean = false,
@@ -164,8 +166,9 @@ data class ChannelPermissionsState(
         saveError = saveError,
         flagged = flagged,
         notice = notice,
+        conflict = conflict,
         // A save refused for that reason says it already.
-        changedElsewhere = changedElsewhere && saveError == null,
+        changedElsewhere = changedElsewhere && saveError == null && conflict == null,
     )
 }
 
@@ -234,7 +237,9 @@ class ChannelPermissionsStore(
         if (current.saving) return next
         return when {
             // The stored set caught up with the choice: nothing is unsaved any more.
-            !presetDirty(draft, info.stored, pickable) -> next.copy(draft = null, autoAllowed = null, changedElsewhere = false)
+            !presetDirty(draft, info.stored, pickable) -> next.copy(draft = null, autoAllowed = null, saveError = null, conflict = null, changedElsewhere = false)
+            // Nothing was changed in it (picked and picked back): it follows the stored set.
+            current.conflict == null && was != null && sameChoice(draft, was.stored, pickable) -> next.copy(draft = null, autoAllowed = null)
             was != null && !sameChoice(was.stored, info.stored, pickable) -> next.copy(changedElsewhere = true)
             else -> next
         }
@@ -293,7 +298,7 @@ class ChannelPermissionsStore(
     }
 
     fun reset() = state.update {
-        if (it.saving || it.landing) it else it.copy(draft = null, autoAllowed = null, saveError = null, flagged = false, changedElsewhere = false)
+        if (it.saving || it.landing) it else it.copy(draft = null, autoAllowed = null, saveError = null, conflict = null, flagged = false, changedElsewhere = false)
     }
 
     /** Back with unsaved changes: the bar says so, and the page stays. */
@@ -308,7 +313,7 @@ class ChannelPermissionsStore(
             if (!info.editable || current.saving || current.landing || !presetDirty(draft, info.stored, info.pickable)) return@update current
             send = draft
             expected = current.basis ?: info.revision
-            current.copy(saving = true, saveError = null, flagged = false, changedElsewhere = false, before = info.stored)
+            current.copy(saving = true, saveError = null, conflict = null, flagged = false, changedElsewhere = false, before = info.stored)
         }
         val choice = send ?: return
         scope.launch {
@@ -322,7 +327,13 @@ class ChannelPermissionsStore(
             }
             state.update {
                 if (error != null) {
-                    it.copy(saving = false, before = null, saveError = error, basis = if (changed) null else it.basis)
+                    it.copy(
+                        saving = false,
+                        before = null,
+                        saveError = if (changed) ChannelPermissionsText.NOT_SAVED else error,
+                        conflict = error.takeIf { changed },
+                        basis = if (changed) null else it.basis,
+                    )
                 } else {
                     it.copy(saving = false, landing = true, sent = choice)
                 }

@@ -52,6 +52,9 @@ pub struct ChannelOverrides {
     /// The stored set's revision when the choice first differed from it. `None` (and after a
     /// refusal because the set changed): the one shown when saving.
     based_on: Option<String>,
+    /// The last save was refused because the set changed: core's words for it, shown with the
+    /// set as it is now while the choice still differs from it.
+    conflict: Option<String>,
 }
 
 impl EventEmitter<ChannelOverridesEvent> for ChannelOverrides {}
@@ -65,6 +68,7 @@ impl ChannelOverrides {
             choice: None,
             pending: None,
             based_on: None,
+            conflict: None,
         }
     }
 
@@ -80,16 +84,18 @@ impl ChannelOverrides {
                 Outcome::Failed => {
                     // Refused as changed: the set is read again, and the next save is made on
                     // what that shows.
-                    if failure(&view.op, &pending.action)
-                        .is_some_and(|error| error.code == "CONFLICT")
+                    if let Some(error) = failure(&view.op, &pending.action)
+                        && error.code == "CONFLICT"
                     {
                         self.based_on = None;
+                        self.conflict = Some(error.message.clone());
                     }
                     self.pending = None;
                 }
                 Outcome::Succeeded => {
                     self.pending = None;
                     self.based_on = None;
+                    self.conflict = None;
                     self.choice = None;
                     self.kept = None;
                 }
@@ -205,12 +211,32 @@ impl ChannelOverrides {
             return;
         }
         self.pending = Some(Pending::new(self.action(), &self.view.op));
+        self.conflict = None;
         cx.emit(ChannelOverridesEvent::Save {
             channel_id: self.channel_id.clone(),
             choice,
             expected_revision: self.based_on.clone().or_else(|| self.view.revision.clone()),
         });
         cx.notify();
+    }
+
+    /// Drops the choice for the stored set, after a refusal.
+    pub(crate) fn use_theirs(&mut self, cx: &mut Context<Self>) {
+        self.conflict = None;
+        self.set_choice(self.stored(), cx);
+        self.based_on = None;
+    }
+
+    /// The stored set in words: its preset's name where it is one, then each overwrite.
+    fn stored_lines(&self) -> Vec<String> {
+        if self.view.overwrites.is_empty() {
+            return vec!["Normal: everyone can talk".to_owned()];
+        }
+        let card = self.stored().card;
+        let name = (card != Card::Custom).then(|| card.title().to_owned());
+        name.into_iter()
+            .chain(summarize(&self.view.overwrites))
+            .collect()
     }
 
     fn card_view(&self, card: Card, choice: &PresetChoice, cx: &mut Context<Self>) -> AnyElement {
@@ -521,7 +547,20 @@ impl Render for ChannelOverrides {
         });
         let posters = choice.card.has_posters().then(|| self.posters(&choice, cx));
         let custom = (choice.card == Card::Custom).then(|| self.custom_section(cx));
-        let error = failure(&self.view.op, &self.action()).map(|error| {
+        let conflict = self.conflict.clone().filter(|_| dirty).map(|message| {
+            let entity = cx.weak_entity();
+            Alert::new(
+                "roles-overrides-conflict",
+                Severity::Danger,
+                format!("{message}\nNow saved:\n{}", self.stored_lines().join("\n")),
+            )
+            .action("Use theirs", move |_, cx| {
+                entity.update(cx, |view, cx| view.use_theirs(cx)).ok();
+            })
+        });
+        // A refusal for a changed set is the alert above.
+        let error = failure(&self.view.op, &self.action()).filter(|error| error.code != "CONFLICT");
+        let error = error.map(|error| {
             Alert::new(
                 "roles-overrides-alert-2",
                 Severity::Danger,
@@ -547,6 +586,7 @@ impl Render for ChannelOverrides {
         .children(posters)
         .children(attach)
         .children(error)
+        .children(conflict)
         .child(
             div().flex().justify_end().child(
                 Button::new("overrides-save", "Save permissions")

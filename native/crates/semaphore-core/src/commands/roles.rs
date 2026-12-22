@@ -159,8 +159,7 @@ fn uuid(id: &str, what: &str) -> Result<uuid::Uuid, CoreError> {
 }
 
 /// What a save of channel permissions says when the stored set moved under it.
-const OVERWRITES_CONFLICT: &str =
-    "Someone else changed this channel's permissions. Check them, then save again.";
+const OVERWRITES_CONFLICT: &str = "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
 
 /// The same actions, whatever their order.
 fn same_actions(a: &[String], b: &[String]) -> bool {
@@ -502,12 +501,14 @@ impl Core {
             };
             let actions = match &patch.actions {
                 Some(actions) => {
-                    let unchanged = current.as_ref().is_some_and(|role| {
-                        action_names(&role.actions).collect::<Vec<_>>() == *actions
-                    }) || patch
-                        .base_actions
-                        .as_ref()
-                        .is_some_and(|base| same_actions(base, actions));
+                    // Against what the editor opened with, never the cached role when there
+                    // is one: that may have moved since.
+                    let unchanged = match &patch.base_actions {
+                        Some(base) => same_actions(base, actions),
+                        None => current.as_ref().is_some_and(|role| {
+                            action_names(&role.actions).collect::<Vec<_>>() == *actions
+                        }),
+                    };
                     if unchanged {
                         Vec::new()
                     } else {

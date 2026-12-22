@@ -548,7 +548,7 @@ async fn two_admins_editing_at_once_keep_both_changes_or_are_told() {
         (error.code.as_str(), error.message.as_str()),
         (
             "CONFLICT",
-            "Someone else changed this channel's permissions. Check them, then save again."
+            "Someone else changed this channel's permissions. Saving again replaces their changes with yours."
         )
     );
 }

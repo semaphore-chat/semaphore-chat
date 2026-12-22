@@ -414,6 +414,7 @@ impl InstanceRolesPage {
 
 impl Render for InstanceRolesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_role(window, cx);
         let narrow = phone(window);
         let actions = if self.editor.is_some() {
             Vec::new()

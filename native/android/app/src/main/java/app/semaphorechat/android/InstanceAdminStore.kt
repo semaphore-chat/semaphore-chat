@@ -1387,8 +1387,28 @@ class InstanceAdminStore(
                     )
                     else -> fresh
                 }
+                // An editor nothing was changed in follows its role: what it opened on may have been an old read.
+                val editor = state.value.roles.editor
+                val role = (rows as? Load.Ready)?.value?.firstOrNull { it.id == editor?.roleId }
+                val follows = editor != null && role != null && !editor.busy && !editor.isDirty()
                 state.value = state.value.copy(
-                    roles = state.value.roles.copy(rows = rows, grantable = read.grantable, groups = read.groups),
+                    roles = state.value.roles.copy(
+                        rows = rows,
+                        grantable = read.grantable,
+                        groups = read.groups,
+                        editor = if (follows) {
+                            editor!!.copy(
+                                isDefault = role!!.isDefault,
+                                editable = role.editable,
+                                name = role.name,
+                                originalName = role.name,
+                                actions = role.actions.toSet(),
+                                originalActions = role.actions.toSet(),
+                            )
+                        } else {
+                            editor
+                        },
+                    ),
                 )
             }
             settlePendingRole()

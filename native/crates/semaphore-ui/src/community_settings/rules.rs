@@ -596,7 +596,7 @@ pub enum Outcome {
 }
 
 /// What a role editor's page says after a save that kept someone else's changes.
-pub const ROLE_MERGED_NOTICE: &str = "Saved. Another admin's changes were kept.";
+pub const ROLE_MERGED_NOTICE: &str = "Saved. Changes made in the meantime were kept.";
 
 /// A change a view sent, followed until core records that it ended (`AdminOp::finished`): a
 /// start and an end that reach the view in one batch can't be missed.

@@ -1294,7 +1294,7 @@ pub(super) fn all() -> Vec<Story> {
             let mut refused = failed(
                 K::ReplaceOverwrites,
                 Some("ch-1"),
-                "Someone else changed this channel's permissions. Check them, then save again.",
+                "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
             );
             if let Some(error) = refused.error.as_mut() {
                 error.code = "CONFLICT".into();

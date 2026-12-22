@@ -207,12 +207,42 @@ class ChannelPermissionsStoreTest {
         assertEquals(listOf<String?>("one"), core.expected)
         // Refused: the choice stays, and only the refusal says so.
         assertEquals(PresetCard.ReadOnly, store.page.draft?.card)
-        assertEquals("Someone else changed this channel's permissions.", store.page.saveError)
+        assertEquals(ChannelPermissionsText.NOT_SAVED, store.page.saveError)
+        assertEquals("Someone else changed this channel's permissions.", store.page.conflict)
         assertFalse(store.page.changedElsewhere)
         core.conflict = false
         store.save()
         advanceUntilIdle()
         assertEquals(listOf<String?>("one", "two"), core.expected)
+    }
+
+    @Test
+    fun useTheirsDropsTheRefusedChoiceForTheStoredSet() = runTest {
+        val core = FakeBackend().apply { revision = "one" }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.revision = "two"
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        core.conflict = true
+        store.save()
+        advanceUntilIdle()
+        assertTrue(store.page.conflict != null)
+        store.reset()
+        assertNull(store.page.conflict)
+        assertNull(store.page.draft)
+        assertEquals(PresetCard.Announcement, store.page.choice?.card)
+    }
+
+    @Test
+    fun aChoicePickedBackFollowsTheReload() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        store.pick(PresetCard.Normal)
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        store.reread()
+        assertNull(store.page.draft)
+        assertFalse(store.page.changedElsewhere)
     }
 
     @Test
