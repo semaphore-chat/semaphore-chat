@@ -109,6 +109,60 @@ describe('ReadReceiptsService', () => {
       ]);
     });
 
+    it('announces the moved positions even if reading notifications fails', async () => {
+      mockDatabase.$queryRaw.mockResolvedValue([
+        { channelId: 'ch-1', lastReadMessageId: 'msg-1', lastReadAt },
+      ]);
+      notifications.markChannelsNotificationsAsRead.mockRejectedValue(
+        new Error('db down'),
+      );
+
+      await expect(
+        service.markCommunityReadAndAnnounce('user-1', 'community-1'),
+      ).rejects.toThrow('db down');
+
+      expect(websocket.sendToRoom).toHaveBeenCalledTimes(1);
+    });
+
+    describe('newest message deleted under the upsert', () => {
+      const rawError = (originalCode: string) =>
+        new Prisma.PrismaClientKnownRequestError('Raw query failed', {
+          code: 'P2010',
+          clientVersion: 'test',
+          meta: { driverAdapterError: { cause: { originalCode } } },
+        });
+      const mark = () =>
+        service.markCommunityReadAndAnnounce('user-1', 'community-1');
+
+      beforeEach(() => mockDatabase.$queryRaw.mockReset());
+
+      it('runs it again', async () => {
+        mockDatabase.$queryRaw
+          .mockRejectedValueOnce(rawError('23503'))
+          .mockResolvedValueOnce([]);
+
+        await expect(mark()).resolves.toEqual([]);
+
+        expect(mockDatabase.$queryRaw).toHaveBeenCalledTimes(2);
+      });
+
+      it('gives up after three tries', async () => {
+        mockDatabase.$queryRaw.mockRejectedValue(rawError('23503'));
+
+        await expect(mark()).rejects.toThrow('Raw query failed');
+
+        expect(mockDatabase.$queryRaw).toHaveBeenCalledTimes(3);
+      });
+
+      it('does not retry another error', async () => {
+        mockDatabase.$queryRaw.mockRejectedValue(rawError('40P01'));
+
+        await expect(mark()).rejects.toThrow('Raw query failed');
+
+        expect(mockDatabase.$queryRaw).toHaveBeenCalledTimes(1);
+      });
+    });
+
     it('does nothing when the user can see no channel', async () => {
       channelAccessService.visibleChannelIds.mockResolvedValue([]);
 
@@ -561,6 +615,66 @@ describe('ReadReceiptsService', () => {
 
       expect(result).toEqual(movedReceipt);
       expect(mockDatabase.readReceipt.update).toHaveBeenCalledTimes(1);
+    });
+
+    describe('the receipt moved under the update', () => {
+      const message = MessageFactory.build({
+        id: 'message-mine',
+        channelId: 'channel-123',
+        sentAt: new Date('2024-01-03'),
+      });
+      const receipt = ReadReceiptFactory.build({
+        userId: 'user-123',
+        channelId: 'channel-123',
+        lastReadMessageId: 'message-old',
+      });
+      const gone = () =>
+        new Prisma.PrismaClientKnownRequestError('gone', {
+          code: 'P2025',
+          clientVersion: 'test',
+        });
+      const mark = () =>
+        service.markAsRead(userId, {
+          lastReadMessageId: message.id,
+          channelId,
+        });
+
+      beforeEach(() => {
+        mockDatabase.message.findUnique.mockReset();
+        mockDatabase.message.findUnique
+          .mockResolvedValueOnce(message)
+          .mockResolvedValueOnce({ sentAt: new Date('2024-01-01') } as any)
+          .mockResolvedValueOnce({ sentAt: new Date('2024-01-02') } as any);
+        mockDatabase.readReceipt.findFirst.mockResolvedValue(receipt);
+        mockDatabase.readReceipt.update.mockReset();
+        mockDatabase.readReceipt.update.mockRejectedValueOnce(gone());
+      });
+
+      it('retries from a position that is still older', async () => {
+        const moved = { ...receipt, lastReadMessageId: 'message-between' };
+        const updated = { ...receipt, lastReadMessageId: message.id };
+        mockDatabase.readReceipt.findUnique.mockResolvedValue(moved);
+        mockDatabase.readReceipt.update.mockResolvedValueOnce(updated);
+
+        await expect(mark()).resolves.toEqual(updated);
+
+        expect(mockDatabase.readReceipt.update).toHaveBeenCalledTimes(2);
+        expect(mockDatabase.readReceipt.update).toHaveBeenLastCalledWith({
+          where: { id: receipt.id, lastReadMessageId: 'message-between' },
+          data: {
+            lastReadMessageId: message.id,
+            lastReadAt: expect.any(Date),
+          },
+        });
+      });
+
+      it('throws when the receipt was deleted meanwhile', async () => {
+        mockDatabase.readReceipt.findUnique.mockResolvedValue(null);
+
+        await expect(mark()).rejects.toThrow('gone');
+
+        expect(mockDatabase.readReceipt.update).toHaveBeenCalledTimes(1);
+      });
     });
 
     describe('create race (P2002)', () => {

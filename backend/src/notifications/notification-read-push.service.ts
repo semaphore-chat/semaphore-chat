@@ -54,6 +54,21 @@ export class NotificationReadPushService {
     }
   }
 
+  /**
+   * Which of these channels have a pushed notification not yet withdrawn (one
+   * Redis read), so a bulk read only runs conversationRead for those.
+   */
+  async shownChannelIds(
+    userId: string,
+    channelIds: string[],
+  ): Promise<string[]> {
+    if (!this.pushNotificationsService.isEnabled()) return [];
+    const shown = new Set(await this.redis.smembers(this.shownKey(userId)));
+    return channelIds.filter((channelId) =>
+      shown.has(this.member({ channelId })!),
+    );
+  }
+
   /** Withdraw a conversation's pushed notifications once it is fully read. */
   async conversationRead(
     userId: string,

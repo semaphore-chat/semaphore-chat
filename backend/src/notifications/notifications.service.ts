@@ -1184,8 +1184,10 @@ export class NotificationsService {
 
   /**
    * markContextNotificationsAsRead for many channels at once (marking a whole
-   * community read): one update, then the same per-channel events and read
-   * pushes, only for channels that had something unread.
+   * community read): one update, then the same per-channel events for the
+   * channels that had something unread. Read pushes go to the channels with a
+   * notification shown on the phone, which includes one whose earlier read push
+   * failed and has nothing unread now.
    */
   async markChannelsNotificationsAsRead(
     userId: string,
@@ -1212,7 +1214,11 @@ export class NotificationsService {
 
     // One at a time: each read push does its own queries
     this.sendReadPush(userId, async () => {
-      for (const channelId of affected) {
+      const shown = await this.notificationReadPushService.shownChannelIds(
+        userId,
+        channelIds,
+      );
+      for (const channelId of shown) {
         await this.notificationReadPushService.conversationRead(userId, {
           channelId,
         });

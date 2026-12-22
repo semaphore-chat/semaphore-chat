@@ -20,6 +20,7 @@ import type {
 } from '../../api-client';
 import { NotificationType } from '../../types/notification.type';
 import type { SocketEventHandler } from './types';
+import { scheduleNotificationsRefetch } from './notificationsRefetch';
 
 export const handleNewNotification: SocketEventHandler<typeof ServerEvents.NEW_NOTIFICATION> = (
   payload: NewNotificationPayload,
@@ -216,17 +217,13 @@ export const handleNotificationRead: SocketEventHandler<typeof ServerEvents.NOTI
  * Notifications were marked read in bulk: mark-all-read, or the mentions of a
  * channel/DM whose read receipt was just advanced. The payload names the scope
  * rather than the rows (a read-all can cover many), so the list and the badge
- * are both refetched instead of patched.
+ * are both refetched instead of patched. Marking a community read sends one
+ * event per channel, so a burst shares one refetch.
  */
 export const handleNotificationsRead: SocketEventHandler<
   typeof ServerEvents.NOTIFICATIONS_READ
 > = (_payload: NotificationsReadPayload, queryClient: QueryClient) => {
-  queryClient.invalidateQueries({
-    queryKey: notificationsControllerGetNotificationsQueryKey(),
-  });
-  queryClient.invalidateQueries({
-    queryKey: notificationsControllerGetUnreadCountQueryKey(),
-  });
+  scheduleNotificationsRefetch(queryClient);
 };
 
 /**

@@ -2409,6 +2409,7 @@ describe('NotificationsService', () => {
         { channelId: 'ch1' },
         { channelId: 'ch1' },
       ] as never);
+      notificationReadPushService.shownChannelIds.mockResolvedValue(['ch1']);
 
       await service.markChannelsNotificationsAsRead('user-1', ['ch1', 'ch2']);
       await new Promise(setImmediate);
@@ -2435,8 +2436,9 @@ describe('NotificationsService', () => {
       ]);
     });
 
-    it('signals nothing when nothing was unread', async () => {
+    it('signals nothing when nothing was unread or shown', async () => {
       mockDatabase.notification.updateManyAndReturn.mockResolvedValue([]);
+      notificationReadPushService.shownChannelIds.mockResolvedValue([]);
 
       await service.markChannelsNotificationsAsRead('user-1', ['ch1']);
       await new Promise(setImmediate);
@@ -2445,6 +2447,23 @@ describe('NotificationsService', () => {
       expect(
         notificationReadPushService.conversationRead,
       ).not.toHaveBeenCalled();
+    });
+
+    it('retries the read push of a shown channel with nothing unread', async () => {
+      mockDatabase.notification.updateManyAndReturn.mockResolvedValue([]);
+      notificationReadPushService.shownChannelIds.mockResolvedValue(['ch2']);
+
+      await service.markChannelsNotificationsAsRead('user-1', ['ch1', 'ch2']);
+      await new Promise(setImmediate);
+
+      expect(notificationReadPushService.shownChannelIds).toHaveBeenCalledWith(
+        'user-1',
+        ['ch1', 'ch2'],
+      );
+      expect(notificationReadPushService.conversationRead.mock.calls).toEqual([
+        ['user-1', { channelId: 'ch2' }],
+      ]);
+      expect(notificationsGateway.emitNotificationsRead).not.toHaveBeenCalled();
     });
   });
 

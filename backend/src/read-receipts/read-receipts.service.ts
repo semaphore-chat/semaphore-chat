@@ -35,6 +35,17 @@ export interface UnreadCount {
   lastReadAt?: Date;
 }
 
+/** Runs of the bulk watermark upsert when its newest message gets deleted. */
+const ADVANCE_ATTEMPTS = 3;
+
+/** Postgres foreign_key_violation, as a driver adapter reports it for raw SQL. */
+function isRawForeignKeyViolation(error: unknown): boolean {
+  if (!isPrismaError(error, 'P2010')) return false;
+  const meta = error.meta as
+    { driverAdapterError?: { cause?: { originalCode?: string } } } | undefined;
+  return meta?.driverAdapterError?.cause?.originalCode === '23503';
+}
+
 /** Filter to exclude thread replies from message counts. */
 const EXCLUDE_THREAD_REPLIES = { parentMessageId: null };
 
@@ -147,12 +158,8 @@ export class ReadReceiptsService {
 
     const moved = await this.advanceToNewest(userId, channelIds);
 
-    // Channels without messages too: their notifications are read all the same
-    await this.notificationsService.markChannelsNotificationsAsRead(
-      userId,
-      channelIds,
-    );
-
+    // Announced as soon as they're committed: a failure below mustn't leave the
+    // other devices stale
     for (const position of moved) {
       this.websocketService.sendToRoom(
         RoomName.user(userId),
@@ -166,17 +173,43 @@ export class ReadReceiptsService {
       );
     }
 
+    // Channels without messages too: their notifications are read all the same
+    await this.notificationsService.markChannelsNotificationsAsRead(
+      userId,
+      channelIds,
+    );
+
     return moved;
   }
 
   /**
    * One upsert for all the channels, so a concurrent mark-read can't be undone:
    * the row is only updated if its watermark message is older than ours. A
-   * watermark this statement can't see was written after it started, so it is
-   * newer: the comparison is then NULL and the row is left alone (a receipt
-   * can't outlive its message, which cascades).
+   * watermark this statement can't see was committed after it started (a
+   * receipt can't outlive its message, which cascades): the comparison is then
+   * NULL and the row is left alone. That watermark's message may still be older
+   * than ours; the row then stays there until the next mark.
+   *
+   * A newest message deleted while the statement waits fails the foreign key
+   * check and with it every channel, so run it again: it then picks the next
+   * newest.
    */
   private async advanceToNewest(
+    userId: string,
+    channelIds: string[],
+  ): Promise<ChannelReadPositionDto[]> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.upsertNewest(userId, channelIds);
+      } catch (error) {
+        if (attempt >= ADVANCE_ATTEMPTS || !isRawForeignKeyViolation(error)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  private async upsertNewest(
     userId: string,
     channelIds: string[],
   ): Promise<ChannelReadPositionDto[]> {

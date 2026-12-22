@@ -71,6 +71,20 @@ describe('Mark a community read and list channel overrides (e2e)', () => {
       where: { userId_channelId: { userId: f.id.member, channelId } },
     });
 
+  /** Bounded poll until a statement is blocked on another's lock. */
+  const lockWait = async () => {
+    for (let i = 0; i < 100; i++) {
+      const [{ waiting }] = await f.db.$queryRaw<{ waiting: boolean }[]>`
+        SELECT EXISTS (
+          SELECT 1 FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND datname = current_database()
+        ) AS waiting`;
+      if (waiting) return;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error('The bulk mark never waited on the lock');
+  };
+
   /** Bounded poll over what the second device has received. */
   const until = async (done: () => boolean) => {
     for (let i = 0; i < 100 && !done(); i++) {
@@ -231,20 +245,30 @@ describe('Mark a community read and list channel overrides (e2e)', () => {
       pending = markRead('member')
         .expect(200)
         .then((res) => res.body as unknown);
-      for (let i = 0; i < 100; i++) {
-        const [{ waiting }] = await f.db.$queryRaw<{ waiting: boolean }[]>`
-          SELECT EXISTS (
-            SELECT 1 FROM pg_stat_activity
-            WHERE wait_event_type = 'Lock' AND datname = current_database()
-          ) AS waiting`;
-        if (waiting) return;
-        await new Promise((r) => setTimeout(r, 20));
-      }
-      throw new Error('The bulk mark never waited on the receipt row');
+      await lockWait();
     });
     await pending;
 
     expect((await receipt(empty))?.lastReadMessageId).toBe(newer);
+    await f.db.message.deleteMany({ where: { channelId: empty } });
+  });
+
+  it('retries when the newest message is deleted while it waits', async () => {
+    const next = await message(empty, 8);
+    const newest = await message(empty, 7);
+    let pending: Promise<unknown> | undefined;
+
+    // Delete the newest message, start the bulk mark, then commit the delete
+    await f.db.$transaction(async (tx) => {
+      await tx.message.delete({ where: { id: newest } });
+      pending = markRead('member')
+        .expect(200)
+        .then((res) => res.body as unknown);
+      await lockWait();
+    });
+    await pending;
+
+    expect((await receipt(empty))?.lastReadMessageId).toBe(next);
     await f.db.message.deleteMany({ where: { channelId: empty } });
   });
 

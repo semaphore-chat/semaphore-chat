@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import type {
   NotificationListResponseDto,
@@ -17,6 +17,11 @@ import {
   handleNotificationsRead,
   handleNotificationDismissed,
 } from '../../../socket-hub/handlers/notificationHandlers';
+import {
+  NOTIFICATIONS_REFETCH_DELAY_MS,
+  NOTIFICATIONS_REFETCH_MAX_WAIT_MS,
+} from '../../../socket-hub/handlers/notificationsRefetch';
+import { clearSessionCaches } from '../../../utils/clearSessionCaches';
 import { NotificationType } from '../../../types/notification.type';
 import type { NewNotificationPayload } from '@semaphore-chat/shared';
 
@@ -700,29 +705,58 @@ describe('notificationHandlers', () => {
   // =========================================================================
 
   describe('handleNotificationsRead', () => {
-    it('refetches the notification list and the unread badge', () => {
+    const refetchCalls = () => [
+      [{ queryKey: notificationsKey }],
+      [{ queryKey: unreadCountKey }],
+    ];
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    const read = (channelId = 'ch-1') =>
+      handleNotificationsRead({ scope: 'channel', channelId }, queryClient);
+
+    it('refetches the notification list and the unread badge shortly after one event', () => {
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
       handleNotificationsRead({ scope: 'all' }, queryClient);
+      vi.advanceTimersByTime(NOTIFICATIONS_REFETCH_DELAY_MS);
 
-      expect(invalidate.mock.calls).toEqual([
-        [{ queryKey: notificationsKey }],
-        [{ queryKey: unreadCountKey }],
-      ]);
+      expect(invalidate.mock.calls).toEqual(refetchCalls());
     });
 
-    it('refetches the same two queries for a channel-scoped read', () => {
+    it('refetches once for a burst', () => {
       const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
 
-      handleNotificationsRead(
-        { scope: 'channel', channelId: 'ch-1' },
-        queryClient,
-      );
+      for (let i = 0; i < 30; i++) {
+        read(`ch-${i}`);
+        vi.advanceTimersByTime(5);
+      }
+      vi.advanceTimersByTime(NOTIFICATIONS_REFETCH_MAX_WAIT_MS);
 
-      expect(invalidate.mock.calls).toEqual([
-        [{ queryKey: notificationsKey }],
-        [{ queryKey: unreadCountKey }],
-      ]);
+      expect(invalidate.mock.calls).toEqual(refetchCalls());
+    });
+
+    it('does not let a burst that never pauses put the refetch off', () => {
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+      const step = NOTIFICATIONS_REFETCH_DELAY_MS / 2;
+
+      for (let t = 0; t < NOTIFICATIONS_REFETCH_MAX_WAIT_MS; t += step) {
+        read();
+        vi.advanceTimersByTime(step);
+      }
+
+      expect(invalidate.mock.calls).toEqual(refetchCalls());
+    });
+
+    it('drops a pending refetch when the session ends', () => {
+      const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+
+      read();
+      clearSessionCaches(queryClient);
+      vi.advanceTimersByTime(NOTIFICATIONS_REFETCH_MAX_WAIT_MS);
+
+      expect(invalidate).not.toHaveBeenCalled();
     });
   });
 

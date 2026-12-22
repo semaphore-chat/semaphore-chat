@@ -393,6 +393,27 @@ describe('NotificationReadPushService', () => {
     });
   });
 
+  describe('shownChannelIds', () => {
+    it('returns the asked-for channels with a shown notification', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      await service.pushed(userId, { channelId: 'ch-9' });
+      await service.pushed(userId, { directMessageGroupId: 'ch-2' });
+
+      await expect(
+        service.shownChannelIds(userId, ['ch-1', 'ch-2']),
+      ).resolves.toEqual(['ch-1']);
+    });
+
+    it('returns nothing when push is disabled', async () => {
+      await service.pushed(userId, { channelId: 'ch-1' });
+      push.isEnabled.mockReturnValue(false);
+
+      await expect(service.shownChannelIds(userId, ['ch-1'])).resolves.toEqual(
+        [],
+      );
+    });
+  });
+
   describe('readAll', () => {
     it('deletes the set and sends one all-read push with readUpTo when it had members', async () => {
       await service.pushed(userId, { channelId: 'ch-1' });
