@@ -6,7 +6,12 @@
  * see backend channel-permissions.service.ts).
  *
  * Positions follow the backend: a LOWER position is a HIGHER rank.
+ *
+ * View (`READ_CHANNEL`) entries are not part of a preset: they say who sees
+ * the channel, and travel alongside whichever preset is chosen.
  */
+
+import { mergeView, splitView } from './channel-overwrites';
 
 export type PresetId = 'NORMAL' | 'READ_ONLY' | 'ANNOUNCEMENT';
 export type StoredPresetId = PresetId | 'MODS_ONLY' | 'CUSTOM';
@@ -49,6 +54,8 @@ export interface BuildPresetInput {
    * deny may not strip them), and it keeps the actor's own role posting.
    */
   actorBestPosition: number | null;
+  /** The channel's stored rows; their View entries are kept in the result. */
+  viewRows?: readonly PresetOverwrite[];
 }
 
 export interface BuiltPreset {
@@ -67,7 +74,11 @@ export function presetDenies(preset: PresetId, membersCanAttach: boolean): strin
 export function buildPresetOverwrites(input: BuildPresetInput): BuiltPreset {
   const deny = presetDenies(input.preset, input.membersCanAttach);
   if (deny.length === 0) {
-    return { preset: input.preset, overwrites: [], autoAllowedRoleIds: [] };
+    return {
+      preset: input.preset,
+      overwrites: mergeView([], input.viewRows ?? []),
+      autoAllowedRoleIds: [],
+    };
   }
 
   const allows = new Map<string, Set<string>>();
@@ -103,17 +114,18 @@ export function buildPresetOverwrites(input: BuildPresetInput): BuiltPreset {
     (a, b) => (rank.get(a) ?? 0) - (rank.get(b) ?? 0) || a.localeCompare(b),
   );
 
+  const built: PresetOverwrite[] = [
+    { targetType: 'EVERYONE', roleId: null, allow: [], deny },
+    ...roleIds.map((roleId) => ({
+      targetType: 'ROLE' as const,
+      roleId,
+      allow: deny.filter((a) => allows.get(roleId)!.has(a)),
+      deny: [],
+    })),
+  ];
   return {
     preset: input.preset,
-    overwrites: [
-      { targetType: 'EVERYONE', roleId: null, allow: [], deny },
-      ...roleIds.map((roleId) => ({
-        targetType: 'ROLE' as const,
-        roleId,
-        allow: deny.filter((a) => allows.get(roleId)!.has(a)),
-        deny: [],
-      })),
-    ],
+    overwrites: mergeView(built, input.viewRows ?? []),
     autoAllowedRoleIds,
   };
 }
@@ -134,13 +146,14 @@ const sameSet = (a: readonly string[], b: readonly string[]) =>
  * above" allows, not post roles.
  */
 export function detectPreset(
-  overwrites: readonly {
+  stored: readonly {
     targetType: string;
     roleId: string | null;
     allow: readonly string[];
     deny: readonly string[];
   }[],
 ): DetectedPreset {
+  const overwrites = splitView(stored).rows;
   const custom: DetectedPreset = {
     preset: 'CUSTOM',
     postRoleIds: [],

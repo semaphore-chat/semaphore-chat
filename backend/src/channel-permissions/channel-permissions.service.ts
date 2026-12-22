@@ -51,6 +51,24 @@ type OverwriteRow = Prisma.ChannelPermissionOverwriteGetPayload<{
   select: typeof OVERWRITE_SELECT;
 }>;
 
+/** The actions whose allow / inherit / deny differs between two entries. */
+function changedActions(
+  old: { allow: RbacActions[]; deny: RbacActions[] } | undefined,
+  next: { allow: RbacActions[]; deny: RbacActions[] } | undefined,
+): RbacActions[] {
+  const all = new Set([
+    ...(old?.allow ?? []),
+    ...(old?.deny ?? []),
+    ...(next?.allow ?? []),
+    ...(next?.deny ?? []),
+  ]);
+  return [...all].filter(
+    (a) =>
+      !!old?.allow.includes(a) !== !!next?.allow.includes(a) ||
+      !!old?.deny.includes(a) !== !!next?.deny.includes(a),
+  );
+}
+
 @Injectable()
 export class ChannelPermissionsService {
   constructor(
@@ -80,6 +98,7 @@ export class ChannelPermissionsService {
       preset: channel.preset,
       overwrites: channel.overwrites,
       revision: overwritesRevision(channel.preset, channel.overwrites),
+      overridableActions: [...OVERWRITABLE_ACTIONS],
     };
   }
 
@@ -360,35 +379,21 @@ export class ChannelPermissionsService {
       o.targetType === OverwriteTarget.EVERYONE
         ? 'EVERYONE'
         : `ROLE:${o.roleId}`;
-    const sameActions = (a: RbacActions[], b: RbacActions[]) =>
-      a.length === b.length && a.every((x) => b.includes(x));
     const before = new Map(existing.map((o) => [key(o), o]));
     const after = new Map(rows.map((o) => [key(o), o]));
     const changed: { roleId: string | null; actions: RbacActions[] }[] = [];
     for (const k of new Set([...before.keys(), ...after.keys()])) {
       const old = before.get(k);
       const next = after.get(k);
-      if (
-        old &&
-        next &&
-        sameActions(old.allow, next.allow) &&
-        sameActions(old.deny, next.deny)
-      ) {
-        continue;
+      const actions = changedActions(old, next);
+      if (actions.length > 0) {
+        changed.push({ roleId: (old ?? next)!.roleId, actions });
       }
-      changed.push({
-        roleId: (old ?? next)!.roleId,
-        actions: [
-          ...(old?.allow ?? []),
-          ...(old?.deny ?? []),
-          ...(next?.allow ?? []),
-          ...(next?.deny ?? []),
-        ],
-      });
     }
     if (changed.length === 0) return;
 
-    // 1. The actor must hold every action in every changed entry.
+    // 1. The actor must hold every action they change. Other actions of the
+    // same entry may stay as they are.
     const held = new Set(
       await this.permissionsService.getCommunityActions(actor.id, communityId),
     );

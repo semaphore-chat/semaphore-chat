@@ -388,6 +388,33 @@ describe('ChannelPermissionsService', () => {
       );
     });
 
+    it("anti-escalation: an action the actor doesn't hold, added as an allow", async () => {
+      permissions.getCommunityActions.mockResolvedValue([
+        A.MANAGE_CHANNEL_PERMISSIONS,
+      ]);
+      await expect(
+        service.replaceOverwrites(
+          CHANNEL,
+          {
+            preset: ChannelPreset.CUSTOM,
+            overwrites: [
+              {
+                targetType: OverwriteTarget.EVERYONE,
+                allow: [A.ATTACH_FILES],
+                deny: [],
+              },
+            ],
+          },
+          admin,
+        ),
+      ).rejects.toThrow(
+        new ForbiddenException(
+          "You can't change permissions you don't have: ATTACH_FILES",
+        ),
+      );
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
     it('anti-escalation is checked on the DIFF: removing an entry needs its actions too', async () => {
       // Stored: EVERYONE deny ATTACH_FILES. The actor (no ATTACH_FILES)
       // submits an empty set, i.e. deletes it.
@@ -412,6 +439,57 @@ describe('ChannelPermissionsService', () => {
       ).rejects.toThrow(
         "You can't change permissions you don't have: ATTACH_FILES",
       );
+    });
+
+    describe('actions of a changed entry that stay as they are', () => {
+      const everyone = (allow: A[], deny: A[]) => ({
+        targetType: OverwriteTarget.EVERYONE,
+        roleId: null,
+        allow,
+        deny,
+      });
+      const save = (allow: A[], deny: A[]) =>
+        service.replaceOverwrites(
+          CHANNEL,
+          {
+            preset: ChannelPreset.CUSTOM,
+            overwrites: [everyone(allow, deny)],
+          },
+          admin,
+        );
+
+      beforeEach(() => {
+        db.channelPermissionOverwrite.findMany.mockResolvedValue([
+          everyone([], [A.ATTACH_FILES]),
+        ]);
+        permissions.getCommunityActions.mockResolvedValue([
+          A.MANAGE_CHANNEL_PERMISSIONS,
+          A.CREATE_MESSAGE,
+        ]);
+      });
+
+      it('lets the actor change one they hold beside one they lack', async () => {
+        await save([], [A.ATTACH_FILES, A.CREATE_MESSAGE]);
+        expect(db.$transaction).toHaveBeenCalled();
+      });
+
+      it.each<[string, A[], A[]]>([
+        ['removed', [], [A.CREATE_MESSAGE]],
+        ['turned into an allow', [A.ATTACH_FILES], [A.CREATE_MESSAGE]],
+      ])('refuses the one they lack being %s', async (_name, allow, deny) => {
+        await expect(save(allow, deny)).rejects.toThrow(
+          new ForbiddenException(
+            "You can't change permissions you don't have: ATTACH_FILES",
+          ),
+        );
+        expect(db.$transaction).not.toHaveBeenCalled();
+      });
+    });
+
+    it('says which actions it accepts, and View is not yet one', async () => {
+      const result = await service.getOverwrites(CHANNEL);
+      expect(result.overridableActions).toContain(A.CREATE_MESSAGE);
+      expect(result.overridableActions).not.toContain(A.READ_CHANNEL);
     });
 
     it('unchanged entries are not re-checked (an admin can keep a higher-ranked rule while editing others)', async () => {
@@ -834,6 +912,7 @@ describe('ChannelPermissionsService', () => {
         preset: ChannelPreset.ANNOUNCEMENT,
         overwrites: [],
         revision: overwritesRevision(ChannelPreset.ANNOUNCEMENT, []),
+        overridableActions: expect.arrayContaining([A.CREATE_MESSAGE]),
       });
       expect(db.channel.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({
