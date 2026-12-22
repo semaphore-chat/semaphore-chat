@@ -378,7 +378,12 @@ const myRoles = (actions: string[]) =>
       roles: [{ id: 'r-admin', name: 'Admin', position: 1, isDefault: false, createdAt: AT, actions }],
     }),
   );
-const permissionHandlers = (overwrites: unknown[] = []): HttpHandler[] => [
+/** What a current server accepts in an overwrite; an older one sends no list. */
+const OVERRIDABLE = [
+  'READ_CHANNEL', 'CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION', 'PIN_MESSAGE', 'UNPIN_MESSAGE', 'DELETE_ANY_MESSAGE',
+  'JOIN_CHANNEL', 'SPEAK', 'VIDEO', 'SCREEN_SHARE', 'MUTE_PARTICIPANT', 'CAPTURE_REPLAY',
+];
+const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = STORY_ROLES, oldServer = false } = {}): HttpHandler[] => [
   http.get(`${CHANNELS_URL}/permissions/me`, () =>
     HttpResponse.json({
       communityId: LOUNGE_COMMUNITY_ID,
@@ -390,8 +395,9 @@ const permissionHandlers = (overwrites: unknown[] = []): HttpHandler[] => [
       })),
     }),
   ),
-  http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles: STORY_ROLES })),
-  http.get('/api/channels/:id/overwrites', ({ params }) => HttpResponse.json({ channelId: params.id, preset: 'NORMAL', overwrites })),
+  http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles: storyRoles })),
+  http.get('/api/channels/:id/overwrites', ({ params }) => HttpResponse.json({ channelId: params.id, preset: 'NORMAL', overwrites, ...(oldServer ? {} : { overridableActions: OVERRIDABLE }) }),
+  ),
   http.get('/api/channels/:channelId/webhooks', () =>
     HttpResponse.json([
       { id: 'w-ci', name: 'CI bot', channelId: 'ch-general', avatarUrl: null, createdAt: AT },
@@ -516,6 +522,131 @@ export const ChannelEditCustom = settingsStory('channels', {
   handlers: [channelsHandler(ADMIN_CHANNELS), myRoles([...ADMIN, ...POSTING]), ...permissionHandlers(CUSTOM_OVERWRITES)],
   clicks: () => [...rowAction('Edit #general', '#general', 'Edit channel'), wait(300), click('[role="tab"]', 'Permissions')],
 });
+
+// Who may see and do what (#1306): the roles that can see a private channel, and the advanced permissions.
+
+/** Clicks the first element of `selector` whose text has `part` in it. */
+const clickPart = (selector: string, part: string): DriverStep => () => {
+  const element = Array.from(document.querySelectorAll<HTMLElement>(selector)).find((candidate) => candidate.textContent?.includes(part));
+  if (!element) return false;
+  element.click();
+  return true;
+};
+
+/** Picks a target in the advanced permissions (the select opens on mouse down). */
+const pickTarget = (name: string): DriverStep[] => [
+  () => {
+    const box = document.querySelector('[role="dialog"] [role="combobox"]');
+    if (!box) return false;
+    box.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    return true;
+  },
+  clickPart('[role="option"]', name),
+  wait(300),
+];
+
+const openPermissions = (row = '#general'): DriverStep[] => [...rowAction(`Edit ${row}`, row, 'Edit channel'), wait(300), click('[role="tab"]', 'Permissions'), wait(300)];
+const openAdvanced = (target?: string, row?: string): DriverStep[] => [
+  ...openPermissions(row),
+  clickPart('button', 'Advanced permissions'),
+  wait(300),
+  ...(target ? pickTarget(target) : []),
+];
+
+interface AccessStory {
+  overwrites?: unknown[];
+  roles?: typeof STORY_ROLES;
+  oldServer?: boolean;
+  /** The signed-in user's role: below Admin, so Admin is above them. */
+  as?: { position: number; actions: string[] };
+  handlers?: HttpHandler[];
+  clicks: () => DriverStep[];
+}
+
+const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServer, as, handlers = [], clicks }: AccessStory) =>
+  settingsStory('channels', {
+    handlers: [
+      ...handlers,
+      channelsHandler(ADMIN_CHANNELS),
+      as
+        ? http.get('/api/roles/my/community/:communityId', () =>
+            HttpResponse.json({
+              resourceType: 'COMMUNITY',
+              userId: me.id,
+              resourceId: LOUNGE_COMMUNITY_ID,
+              roles: [{ id: 'r-host', name: 'Event host', isDefault: false, createdAt: AT, ...as }],
+            }),
+          )
+        : myRoles([...ADMIN, ...OVERRIDABLE]),
+      ...(as ? [http.get('/api/users/profile', () => HttpResponse.json({ ...me, role: 'USER' }))] : []),
+      channelMembersHandler(PRIVATE_MEMBERS),
+      ...permissionHandlers(overwrites, { roles: storyRoles, oldServer }),
+    ],
+    clicks,
+  });
+
+const MIXED_OVERWRITES = [
+  { targetType: 'EVERYONE', roleId: null, allow: [], deny: ['CREATE_MESSAGE'] },
+  { targetType: 'ROLE', roleId: 'r-host', allow: ['CREATE_MESSAGE', 'PIN_MESSAGE', 'READ_SOUNDBOARD_SOUND'], deny: ['ATTACH_FILES', 'CREATE_REACTION'] },
+];
+const MODS_SEE = [{ targetType: 'ROLE', roleId: 'r-mod', allow: ['READ_CHANNEL'], deny: [] }];
+const LONG_ROLES = [
+  ...STORY_ROLES,
+  { id: 'r-long', name: 'The people who keep the Friday tournament running and also water the plants', position: 20, isDefault: false, createdAt: AT, actions: ['CREATE_MESSAGE'] },
+  { id: 'r-unbroken', name: 'Averyveryveryveryveryveryveryveryveryveryveryveryverylongrolename', position: 21, isDefault: false, createdAt: AT, actions: [] },
+];
+const MANY_ROLES = [
+  ...STORY_ROLES,
+  ...Array.from({ length: 46 }, (_, i) => ({ id: `r-n${i}`, name: `Squad ${i + 1}`, position: 11 + i, isDefault: false, createdAt: AT, actions: ['CREATE_MESSAGE'] })),
+];
+
+/** A private channel opened to Moderator: the roles that can see it, and who that is in words. */
+export const ChannelEditPrivateRoles = accessStory({ overwrites: MODS_SEE, clicks: () => openPermissions('#mod-room') });
+
+/** Turning Private on and choosing a role: what the save will do, the history included. */
+export const ChannelEditPrivateRolesUnsaved = accessStory({
+  clicks: () => [...openPermissions(), clickPart('label', 'Private channel'), wait(300), clickPart('label', 'Moderator')],
+});
+
+/** Turning Private off says that everyone will see it, old messages included. */
+export const ChannelEditMadePublic = accessStory({ clicks: () => [...openPermissions('#mod-room'), clickPart('label', 'Private channel')] });
+
+/** Advanced permissions for @everyone: no View row. */
+export const ChannelAdvancedEveryone = accessStory({ overwrites: MIXED_OVERWRITES, clicks: () => openAdvanced() });
+
+/** Advanced permissions for a role with allows, denies, inherits and a setting the screen doesn't list. */
+export const ChannelAdvancedMixed = accessStory({ overwrites: MIXED_OVERWRITES, clicks: () => openAdvanced('Event host') });
+
+/** A voice channel: the voice group too. */
+export const ChannelAdvancedVoice = accessStory({ overwrites: CUSTOM_OVERWRITES, clicks: () => openAdvanced('Event host', 'Squad Up') });
+
+/** A role denied View: who will still see the channel. */
+export const ChannelAdvancedDeniedView = accessStory({
+  overwrites: [{ targetType: 'ROLE', roleId: 'r-host', allow: [], deny: ['READ_CHANNEL'] }],
+  clicks: () => openAdvanced('Event host'),
+});
+
+/** A role above the user's: Deny blocked, and actions the user lacks disabled, each with why. */
+export const ChannelAdvancedDisabledByRank = accessStory({
+  as: { position: 10, actions: ['READ_CHANNEL', 'CREATE_MESSAGE', 'CREATE_REACTION', 'UPDATE_CHANNEL', 'MANAGE_CHANNEL_PERMISSIONS', 'READ_MEMBER'] },
+  clicks: () => openAdvanced('Admin'),
+});
+
+/** A save on its way. */
+export const ChannelEditSaving = accessStory({
+  handlers: [http.put('/api/channels/:id/overwrites', async () => { await delay('infinite'); return HttpResponse.json({}); })],
+  clicks: () => [...openPermissions(), clickPart('label', 'Announcement'), wait(200), clickPart('[role="dialog"] button', 'Save changes')],
+});
+
+/** An older server: no roles to choose for a private channel, and no View row. */
+export const ChannelEditOldServer = accessStory({ oldServer: true, clicks: () => openPermissions('#mod-room') });
+
+/** Long role names in the roles that can see a private channel. */
+export const ChannelEditLongRoleNames = accessStory({ overwrites: MODS_SEE, roles: LONG_ROLES, clicks: () => openPermissions('#mod-room') });
+
+/** Fifty roles, on a phone. */
+export const ChannelEditManyRoles = accessStory({ overwrites: MODS_SEE, roles: MANY_ROLES, clicks: () => openPermissions('#mod-room') });
+ChannelEditManyRoles.meta = { viewports: ['phone'] };
 
 /** The editor's Webhooks: the channel's webhooks and Create. */
 export const ChannelEditWebhooks = channelStory('channels', {
