@@ -439,6 +439,48 @@ fn differing(first: &RgbaImage, second: &RgbaImage) -> u64 {
         .sum()
 }
 
+/// How far [`same_shot`] lets two renders of one shot drift: this many pixels, each at most one
+/// level off per channel. Seen as two pixels of an otherwise identical settings page (#1077).
+const SHOT_PIXELS: u64 = 16;
+
+/// Whether two PNGs are the same shot, within the bounds above. Prints what differed.
+pub fn same_shot(first: &Path, second: &Path) -> Result<bool> {
+    let open = |path: &Path| -> Result<RgbaImage> {
+        Ok(image::open(path)
+            .with_context(|| format!("decoding {}", path.display()))?
+            .into_rgba8())
+    };
+    let (a, b) = (open(first)?, open(second)?);
+    if a.dimensions() != b.dimensions() {
+        eprintln!(
+            "{}: {:?} and {:?} pixels",
+            second.display(),
+            a.dimensions(),
+            b.dimensions()
+        );
+        return Ok(false);
+    }
+    let Some((x, y, _)) = a
+        .enumerate_pixels()
+        .find(|(x, y, pixel)| *pixel != b.get_pixel(*x, *y))
+    else {
+        return Ok(true);
+    };
+    let count = differing(&a, &b);
+    let most = a
+        .as_raw()
+        .iter()
+        .zip(b.as_raw())
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap_or(0);
+    eprintln!(
+        "{}: {count} pixels differ by at most {most}, the first at ({x}, {y})",
+        second.display()
+    );
+    Ok(most <= 1 && count <= SHOT_PIXELS)
+}
+
 fn same_bytes(a: &Path, b: &Path) -> Result<bool> {
     if size(a)? != size(b)? {
         return Ok(false);
@@ -609,6 +651,32 @@ mod tests {
         assert_eq!(*marked.get_pixel(1, 0), MARK);
         assert_eq!(*marked.get_pixel(0, 1), MARK);
         assert_eq!(*marked.get_pixel(1, 1), MARK);
+    }
+
+    #[test]
+    fn same_shot_allows_a_few_pixels_one_level_off_and_nothing_more() {
+        let dir = std::env::temp_dir().join("rig-shot-same-shot");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let base = flat([10, 10, 10, 255], 20, 2);
+        let same = |name: &str, other: &RgbaImage| {
+            let (first, second) = (dir.join("base.png"), dir.join(format!("{name}.png")));
+            base.save(&first).unwrap();
+            other.save(&second).unwrap();
+            same_shot(&first, &second).unwrap()
+        };
+        let changed = |pixels: u32, level: u8| {
+            let mut image = base.clone();
+            for x in 0..pixels {
+                image.put_pixel(x, 0, Rgba([level, 10, 10, 255]));
+            }
+            image
+        };
+        assert!(same("equal", &base));
+        assert!(same("rounding", &changed(16, 11)));
+        assert!(!same("too-many", &changed(17, 11)));
+        assert!(!same("too-far", &changed(1, 12)));
+        assert!(!same("size", &flat([10, 10, 10, 255], 20, 3)));
     }
 
     #[test]

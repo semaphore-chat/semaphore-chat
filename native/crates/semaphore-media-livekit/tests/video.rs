@@ -651,16 +651,20 @@ async fn an_audio_track_that_arrives_after_its_share_stopped_is_taken_down() {
     // At once: the audio's publish is still on its way.
     me.engine.stop_screen_share().await;
     let audio = || server_api::track_sids(&url, &room, "sender", "SCREEN_SHARE_AUDIO");
-    eventually("no screen audio is left published", WAIT, || {
-        audio().is_empty()
-    })
-    .await;
+    // The late track is published for a moment before the engine takes it down, so "none
+    // published" must hold for a while, not just be seen once.
     let started = Instant::now();
-    while started.elapsed() < Duration::from_millis(1500) {
+    let mut clear_since = Instant::now();
+    let mut last = Vec::new();
+    while clear_since.elapsed() < Duration::from_millis(1500) {
+        let sids = audio();
+        if !sids.is_empty() {
+            clear_since = Instant::now();
+            last = sids;
+        }
         assert!(
-            audio().is_empty(),
-            "a stale screen audio track: {:?}",
-            audio()
+            started.elapsed() < WAIT,
+            "a stale screen audio track: {last:?}"
         );
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
