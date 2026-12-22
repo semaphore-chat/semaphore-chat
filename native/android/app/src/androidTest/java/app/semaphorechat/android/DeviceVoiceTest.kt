@@ -686,7 +686,7 @@ class DeviceVoiceTest {
             .lines().takeLast(30).joinToString(" | ").ifEmpty { "none logged" }
 
     /**
-     * A full reconnect, as the server orders one when it moves the room, against the real server
+     * A full reconnect, as when the server's node dies and it no longer knows us, on the real server
      * (#1426): an unmute pressed while it runs must end with our mic published, unmuted and heard.
      * A mock server cannot show how it queues a second AddTrack for the same track.
      */
@@ -696,6 +696,7 @@ class DeviceVoiceTest {
         assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
 
         val scenario = joinSquadUp(server)
+        var failure: Throwable? = null
         try {
             val session = checkNotNull(SemaphoreHost.current())
             val core = session.host.core()
@@ -727,8 +728,11 @@ class DeviceVoiceTest {
             DeviceUi.waitUntil(compose, SOUND_WAIT_MS) {
                 core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
             }
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
         } finally {
-            leaveAndClose(scenario)
+            closeSoundboardAndLeave(scenario, failure)
         }
     }
 
@@ -831,19 +835,25 @@ class DeviceVoiceTest {
             failure = thrown
             throw thrown
         } finally {
-            // The sheet covers the call controls: close it, then leave. A failure while leaving
-            // must not hide the one that ended the test.
-            try {
-                if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
-                    compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
-                    DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
-                        compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
-                    }
+            closeSoundboardAndLeave(scenario, failure)
+        }
+    }
+
+    /**
+     * The soundboard's sheet covers the call controls: closes it if it is open, then leaves. A
+     * failure while leaving must not hide [failure], the one that ended the test.
+     */
+    private fun closeSoundboardAndLeave(scenario: ActivityScenario<MainActivity>, failure: Throwable?) {
+        try {
+            if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                    compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
                 }
-                leaveAndClose(scenario)
-            } catch (cleanup: Throwable) {
-                failure?.addSuppressed(cleanup) ?: throw cleanup
             }
+            leaveAndClose(scenario)
+        } catch (cleanup: Throwable) {
+            failure?.addSuppressed(cleanup) ?: throw cleanup
         }
     }
 
