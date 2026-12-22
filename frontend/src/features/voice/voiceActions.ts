@@ -33,6 +33,7 @@ import { classifyJoinFailure, joinErrorMessage } from "./joinFailure";
 import { recordJoinAttempt, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
 import { reportJoinFailure } from "./joinFailureReport";
 import { getIceSummary } from "./iceSummary";
+import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
 
 // Storage key must match useDeviceSettings.ts
 const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
@@ -280,6 +281,7 @@ interface VoiceActionDeps {
   getVoiceState: () => VoiceState;
   getRoom: () => Room | null;
   setRoom: (room: Room | null) => void;
+  showNotification?: (message: string, severity?: 'error' | 'warning') => void;
 }
 
 function dispatchSelectedDevice(
@@ -1229,7 +1231,10 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
     } else if (!newDeafenedState && room) {
       // Restore mic state from before deafen (but not if server-muted)
       const currentState = getVoiceState();
-      if (!currentState.wasMutedBeforeDeafen && !currentState.isServerMuted) {
+      // In push-to-talk the mic rests muted: a deafen during a hold (or before
+      // a mode switch) must not leave it open after undeafening.
+      const isPushToTalk = getCachedItem<VoiceSettings>(VOICE_SETTINGS_KEY)?.inputMode === 'push_to_talk';
+      if (!currentState.wasMutedBeforeDeafen && !currentState.isServerMuted && !isPushToTalk) {
         noteMicIntent(room, true);
         await room.localParticipant.setMicrophoneEnabled(true, getAudioCaptureOptions());
       }
@@ -1247,27 +1252,123 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
 // DEVICE SWITCHING ACTIONS
 // =============================================================================
 
+const MICROPHONE_PERMISSION_DENIED_MESSAGE =
+  "Couldn't open your microphone. Check the browser's permission and try again.";
+
+function isMicrophonePermissionDenied(error: unknown): boolean {
+  if (!error || typeof error !== 'object' || !('name' in error)) return false;
+  return error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError';
+}
+
+/** The newest microphone pick per room: an older one stops falling back, saving and notifying. */
+const latestAudioInputPick = new WeakMap<Room, number>();
+
+/** The browser's microphones, or null when they can't be told apart (no list, or blank ids before permission). */
+async function listAudioInputs(): Promise<MediaDeviceInfo[] | null> {
+  try {
+    const devices = await navigator.mediaDevices?.enumerateDevices?.();
+    const inputs = devices?.filter((device) => device.kind === 'audioinput');
+    return inputs && !inputs.some((device) => device.deviceId === '') ? inputs : null;
+  } catch (error) {
+    logger.warn('[Voice] Failed to list audio input devices:', error);
+    return null;
+  }
+}
+
+async function audioInputDeviceName(deviceId: string): Promise<string> {
+  try {
+    const devices = await navigator.mediaDevices?.enumerateDevices?.();
+    const label = devices
+      ?.find((device) => device.kind === 'audioinput' && device.deviceId === deviceId)
+      ?.label.trim();
+    if (label) return label;
+  } catch (error) {
+    logger.warn('[Voice] Failed to read the audio input device name:', error);
+  }
+  return deviceId === 'default' ? 'System default' : 'Microphone';
+}
+
 export async function switchAudioInputDevice(
   deviceId: string,
   deps: VoiceActionDeps
 ) {
-  const { dispatch, getVoiceState, getRoom } = deps;
-  const { currentChannelId, currentDmGroupId } = getVoiceState();
+  const { dispatch, getVoiceState, getRoom, showNotification } = deps;
+  const state = getVoiceState();
+  const { currentChannelId, currentDmGroupId } = state;
   const room = getRoom();
 
   if (!room || (!currentChannelId && !currentDmGroupId)) return;
 
-  try {
-    await room.switchActiveDevice('audioinput', deviceId);
-    dispatch({ type: VoiceActionType.SetSelectedAudioInputId, payload: deviceId });
+  const pick = (latestAudioInputPick.get(room) ?? 0) + 1;
+  latestAudioInputPick.set(room, pick);
+  const superseded = () => latestAudioInputPick.get(room) !== pick || getRoom() !== room;
+  // Read before switching. The voice state's selection may be from an earlier call.
+  const previousDeviceId = room.getActiveDevice('audioinput') ?? state.selectedAudioInputId;
+
+  const rememberInput = (id: string) => {
+    dispatch({ type: VoiceActionType.SetSelectedAudioInputId, payload: id });
     // Persist so the preference survives page refresh
     const saved = getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY);
-    setCachedItem(DEVICE_PREFERENCES_KEY, { ...saved, audioInputDeviceId: deviceId });
-    logger.info('[Voice] Switched audio input device:', deviceId);
-  } catch (error) {
-    logger.error("Failed to switch audio input device:", error);
-    throw error;
+    setCachedItem(DEVICE_PREFERENCES_KEY, { ...saved, audioInputDeviceId: id });
+    window.dispatchEvent(new Event(DEVICE_PREFERENCES_CHANGED_EVENT));
+  };
+
+  // With the mic muted or unpublished, LiveKit "switches" to a missing device
+  // without opening anything, so check the list first.
+  const inputs = await listAudioInputs();
+  const isListed = (id: string) => !inputs || inputs.some((device) => device.deviceId === id);
+  if (superseded()) return;
+
+  if (isListed(deviceId)) {
+    try {
+      await room.switchActiveDevice('audioinput', deviceId);
+      if (superseded()) return;
+      rememberInput(deviceId);
+      logger.info('[Voice] Switched audio input device:', deviceId);
+      return;
+    } catch (error) {
+      logger.error("Failed to switch audio input device:", error);
+      if (superseded()) return;
+      if (isMicrophonePermissionDenied(error)) {
+        showNotification?.(MICROPHONE_PERMISSION_DENIED_MESSAGE, 'error');
+        return;
+      }
+    }
+  } else {
+    logger.warn('[Voice] Audio input device is not available:', deviceId);
   }
+
+  // Firefox and Safari have no 'default' device: take the first listed one.
+  const systemDefaultId = isListed('default')
+    ? 'default'
+    : inputs?.find((device) => device.deviceId !== deviceId)?.deviceId;
+  const candidates = [previousDeviceId, systemDefaultId].filter(
+    (candidate, index, all): candidate is string =>
+      Boolean(candidate) && candidate !== deviceId && all.indexOf(candidate) === index,
+  ).filter(isListed);
+  for (const candidate of candidates) {
+    if (superseded()) return;
+    try {
+      await room.switchActiveDevice('audioinput', candidate);
+      if (superseded()) return;
+      rememberInput(candidate);
+      const name = await audioInputDeviceName(candidate);
+      if (superseded()) return;
+      logger.info('[Voice] Switched back to audio input device:', candidate, name);
+      showNotification?.(`That microphone isn't available. Switched back to ${name}.`, 'error');
+      return;
+    } catch (error) {
+      logger.warn('[Voice] Fallback audio input device failed:', candidate, error);
+      if (superseded()) return;
+      if (isMicrophonePermissionDenied(error)) {
+        showNotification?.(MICROPHONE_PERMISSION_DENIED_MESSAGE, 'error');
+        return;
+      }
+    }
+  }
+
+  if (superseded()) return;
+  showNotification?.("That microphone isn't available, and no other one could be started.", 'error');
 }
 
 export async function switchAudioOutputDevice(

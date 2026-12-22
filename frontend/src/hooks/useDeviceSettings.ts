@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getCachedItem, setCachedItem } from '../utils/storage';
 import { logger } from '../utils/logger';
+import { DEVICE_PREFERENCES_CHANGED_EVENT } from '../features/voice/devicePreferencesEvent';
 
 export interface MediaDeviceInfo extends MediaDeviceInfoLike {
   deviceId: string;
@@ -47,10 +48,25 @@ export const useDeviceSettings = () => {
 
   // Save device preferences
   const saveDevicePreferences = useCallback((preferences: Partial<DevicePreferences>) => {
-    const newPreferences = { ...devicePreferences, ...preferences };
+    // Onto the stored value: a call may have saved another device since this copy was read.
+    const newPreferences = {
+      ...devicePreferences,
+      ...getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY),
+      ...preferences,
+    };
     setDevicePreferences(newPreferences);
     setCachedItem(DEVICE_PREFERENCES_KEY, newPreferences);
   }, [devicePreferences]);
+
+  // A call saves the device it really switched to (it may have fallen back)
+  useEffect(() => {
+    const reread = () => {
+      const saved = getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY);
+      if (saved) setDevicePreferences((current) => ({ ...current, ...saved }));
+    };
+    window.addEventListener(DEVICE_PREFERENCES_CHANGED_EVENT, reread);
+    return () => window.removeEventListener(DEVICE_PREFERENCES_CHANGED_EVENT, reread);
+  }, []);
 
   // Request permissions for media devices
   const requestPermissions = useCallback(async () => {

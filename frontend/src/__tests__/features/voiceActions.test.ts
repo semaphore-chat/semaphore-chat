@@ -165,14 +165,17 @@ function createMockDeps(overrides: Partial<{
   isDeafened: boolean;
   isServerMuted: boolean;
   wasMutedBeforeDeafen: boolean;
+  selectedAudioInputId: string | null;
   room: unknown;
 }> = {}) {
   const dispatch = vi.fn();
+  const showNotification = vi.fn();
   const hasRoomOverride = 'room' in overrides;
   // Like RoomProvider: setRoom changes what getRoom returns (synchronously)
   let room = hasRoomOverride ? overrides.room : mockRoomInstance;
   return {
     dispatch,
+    showNotification,
     getVoiceState: (): VoiceState => ({
       isConnected: true,
       isConnecting: false,
@@ -192,7 +195,7 @@ function createMockDeps(overrides: Partial<{
       showVideoTiles: false,
       pipCollapsed: false,
       screenShareAudioFailed: false,
-      selectedAudioInputId: null,
+      selectedAudioInputId: 'selectedAudioInputId' in overrides ? (overrides.selectedAudioInputId ?? null) : null,
       selectedAudioOutputId: null,
       selectedVideoInputId: null,
       wasMutedBeforeDeafen: overrides.wasMutedBeforeDeafen ?? false,
@@ -578,8 +581,28 @@ describe('voiceActions', () => {
     });
   });
 
+  describe('undeafen in push-to-talk', () => {
+    it('leaves the mic muted even if it was open when deafened', async () => {
+      vi.mocked(getCachedItem).mockReturnValue({ inputMode: 'push_to_talk' });
+      mockRoomInstance.localParticipant.isMicrophoneEnabled = false;
+      const deps = createMockDeps({ isDeafened: true, wasMutedBeforeDeafen: false });
+
+      await toggleDeafenUnified(deps);
+
+      expect(mockRoomInstance.localParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+    });
+  });
+
   describe('switchAudioInputDevice', () => {
+    const setDevices = (devices: Array<{ deviceId: string; kind: string; label: string }>) => {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        value: { enumerateDevices: vi.fn().mockResolvedValue(devices) },
+        configurable: true,
+      });
+    };
+
     it('calls room.switchActiveDevice and dispatches', async () => {
+      setDevices([{ deviceId: 'device-123', kind: 'audioinput', label: 'Mic' }]);
       const deps = createMockDeps();
       await switchAudioInputDevice('device-123', deps);
 
@@ -592,6 +615,196 @@ describe('voiceActions', () => {
       await switchAudioInputDevice('device-123', deps);
 
       expect(mockRoomInstance.switchActiveDevice).not.toHaveBeenCalled();
+    });
+
+    it('falls back to the previous device and says which one it switched back to', async () => {
+      setDevices([
+        { deviceId: 'prev-mic', kind: 'audioinput', label: 'Desk Mic' },
+        { deviceId: 'gone-mic', kind: 'audioinput', label: 'Gone Mic' },
+        { deviceId: 'default', kind: 'audioinput', label: 'Default Mic' },
+      ]);
+      mockRoomInstance.switchActiveDevice.mockRejectedValueOnce(new Error('device gone'));
+      const deps = createMockDeps({ selectedAudioInputId: 'prev-mic' });
+
+      await switchAudioInputDevice('gone-mic', deps);
+
+      expect(mockRoomInstance.switchActiveDevice.mock.calls).toEqual([
+        ['audioinput', 'gone-mic'],
+        ['audioinput', 'prev-mic'],
+      ]);
+      expect(deps.dispatch).toHaveBeenCalledWith({ type: VoiceActionType.SetSelectedAudioInputId, payload: 'prev-mic' });
+      expect(setCachedItem).toHaveBeenCalledWith(
+        'semaphore_device_preferences',
+        expect.objectContaining({ audioInputDeviceId: 'prev-mic' }),
+      );
+      expect(deps.showNotification).toHaveBeenCalledTimes(1);
+      expect(deps.showNotification).toHaveBeenCalledWith(
+        "That microphone isn't available. Switched back to Desk Mic.",
+        'error',
+      );
+    });
+
+    it('falls back to default when the previous device is gone too', async () => {
+      setDevices(['default', 'prev-mic', 'gone-mic'].map((deviceId) => ({ deviceId, kind: 'audioinput', label: deviceId === 'default' ? 'Default Mic' : deviceId })));
+      mockRoomInstance.switchActiveDevice
+        .mockRejectedValueOnce(new Error('device gone'))
+        .mockRejectedValueOnce(new Error('previous gone'));
+      const deps = createMockDeps({ selectedAudioInputId: 'prev-mic' });
+
+      await switchAudioInputDevice('gone-mic', deps);
+
+      expect(mockRoomInstance.switchActiveDevice.mock.calls).toEqual([
+        ['audioinput', 'gone-mic'],
+        ['audioinput', 'prev-mic'],
+        ['audioinput', 'default'],
+      ]);
+      expect(deps.dispatch).toHaveBeenCalledWith({ type: VoiceActionType.SetSelectedAudioInputId, payload: 'default' });
+      expect(setCachedItem).toHaveBeenCalledWith(
+        'semaphore_device_preferences',
+        expect.objectContaining({ audioInputDeviceId: 'default' }),
+      );
+      expect(deps.showNotification).toHaveBeenCalledTimes(1);
+      expect(deps.showNotification).toHaveBeenCalledWith(
+        "That microphone isn't available. Switched back to Default Mic.",
+        'error',
+      );
+    });
+
+    it('says no other microphone could be started when every fallback fails', async () => {
+      setDevices(['default', 'prev-mic', 'gone-mic'].map((deviceId) => ({ deviceId, kind: 'audioinput', label: deviceId === 'default' ? 'Default Mic' : deviceId })));
+      mockRoomInstance.switchActiveDevice
+        .mockRejectedValueOnce(new Error('device gone'))
+        .mockRejectedValueOnce(new Error('previous gone'))
+        .mockRejectedValueOnce(new Error('default gone'));
+      const deps = createMockDeps({ selectedAudioInputId: 'prev-mic' });
+
+      await expect(switchAudioInputDevice('gone-mic', deps)).resolves.toBeUndefined();
+
+      expect(mockRoomInstance.switchActiveDevice.mock.calls).toEqual([
+        ['audioinput', 'gone-mic'],
+        ['audioinput', 'prev-mic'],
+        ['audioinput', 'default'],
+      ]);
+      expect(deps.dispatch).not.toHaveBeenCalled();
+      expect(setCachedItem).not.toHaveBeenCalled();
+      expect(deps.showNotification).toHaveBeenCalledTimes(1);
+      expect(deps.showNotification).toHaveBeenCalledWith(
+        "That microphone isn't available, and no other one could be started.",
+        'error',
+      );
+    });
+
+    it('does not fall back when microphone permission was denied', async () => {
+      setDevices(['default', 'prev-mic', 'gone-mic'].map((deviceId) => ({ deviceId, kind: 'audioinput', label: deviceId === 'default' ? 'Default Mic' : deviceId })));
+      mockRoomInstance.switchActiveDevice.mockRejectedValueOnce(
+        Object.assign(new Error('Permission denied'), { name: 'NotAllowedError' }),
+      );
+      const deps = createMockDeps({ selectedAudioInputId: 'prev-mic' });
+
+      await switchAudioInputDevice('gone-mic', deps);
+
+      expect(mockRoomInstance.switchActiveDevice).toHaveBeenCalledTimes(1);
+      expect(mockRoomInstance.switchActiveDevice).toHaveBeenCalledWith('audioinput', 'gone-mic');
+      expect(deps.dispatch).not.toHaveBeenCalled();
+      expect(deps.showNotification).toHaveBeenCalledTimes(1);
+      expect(deps.showNotification).toHaveBeenCalledWith(
+        "Couldn't open your microphone. Check the browser's permission and try again.",
+        'error',
+      );
+    });
+  });
+
+  describe('switchAudioInputDevice: devices that are not there, and newer picks', () => {
+    const setDevices = (...ids: string[]) => {
+      Object.defineProperty(navigator, 'mediaDevices', {
+        value: {
+          enumerateDevices: vi.fn().mockResolvedValue(
+            ids.map((deviceId) => ({ deviceId, kind: 'audioinput', label: deviceId ? `Label ${deviceId}` : '' })),
+          ),
+        },
+        configurable: true,
+      });
+    };
+    const switches = () => mockRoomInstance.switchActiveDevice.mock.calls.map((call) => call[1]);
+    const savedInput = (id: string) =>
+      expect.objectContaining({ audioInputDeviceId: id });
+
+    beforeEach(() => mockRoomInstance.switchActiveDevice.mockReset().mockResolvedValue(true));
+
+    it('never switches to a device that is not listed (a muted mic would "succeed")', async () => {
+      setDevices('default', 'prev-mic');
+      mockRoomInstance.getActiveDevice.mockReturnValue('prev-mic');
+      const deps = createMockDeps();
+
+      await switchAudioInputDevice('gone-mic', deps);
+
+      expect(switches()).toEqual(['prev-mic']);
+      expect(setCachedItem).not.toHaveBeenCalledWith('semaphore_device_preferences', savedInput('gone-mic'));
+      expect(deps.showNotification).toHaveBeenCalledWith(
+        "That microphone isn't available. Switched back to Label prev-mic.",
+        'error',
+      );
+    });
+
+    it('does not treat blank ids (no permission yet) as missing', async () => {
+      setDevices('');
+      await switchAudioInputDevice('some-mic', createMockDeps());
+
+      expect(switches()).toEqual(['some-mic']);
+    });
+
+    it('falls back to the first listed input where there is no "default" device', async () => {
+      setDevices('first-mic', 'second-mic');
+      await switchAudioInputDevice('gone-mic', createMockDeps());
+
+      expect(switches()).toEqual(['first-mic']);
+    });
+
+    it("prefers the room's active device over an earlier call's selection", async () => {
+      setDevices('default', 'room-mic', 'old-mic');
+      mockRoomInstance.getActiveDevice.mockReturnValue('room-mic');
+      mockRoomInstance.switchActiveDevice.mockRejectedValueOnce(new Error('busy'));
+      const deps = createMockDeps({ selectedAudioInputId: 'old-mic' });
+
+      await switchAudioInputDevice('default', deps);
+
+      expect(switches()).toEqual(['default', 'room-mic']);
+    });
+
+    it("an older pick's failure does not override a newer pick", async () => {
+      setDevices('default', 'slow-mic', 'new-mic');
+      let fail!: (error: Error) => void;
+      mockRoomInstance.switchActiveDevice.mockImplementationOnce(
+        () => new Promise((_, reject) => { fail = reject; }),
+      );
+      const deps = createMockDeps();
+
+      const older = switchAudioInputDevice('slow-mic', deps);
+      await vi.waitFor(() => expect(switches()).toEqual(['slow-mic']));
+      await switchAudioInputDevice('new-mic', deps);
+      fail(new Error('gone'));
+      await older;
+
+      expect(switches()).toEqual(['slow-mic', 'new-mic']);
+      expect(deps.showNotification).not.toHaveBeenCalled();
+      expect(setCachedItem).toHaveBeenLastCalledWith('semaphore_device_preferences', savedInput('new-mic'));
+    });
+
+    it.each(['resolves', 'rejects'])('does nothing more when the call is left before the switch %s', async (outcome) => {
+      setDevices('default', 'slow-mic');
+      let room: unknown = mockRoomInstance;
+      const deps = { ...createMockDeps(), getRoom: () => room as Room | null };
+      mockRoomInstance.switchActiveDevice.mockImplementationOnce(async () => {
+        room = null;
+        if (outcome === 'rejects') throw new Error('disconnected');
+        return true;
+      });
+
+      await switchAudioInputDevice('slow-mic', deps);
+
+      expect(switches()).toEqual(['slow-mic']);
+      expect(setCachedItem).not.toHaveBeenCalled();
+      expect(deps.showNotification).not.toHaveBeenCalled();
     });
   });
 

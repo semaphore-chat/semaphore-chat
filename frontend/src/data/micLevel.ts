@@ -83,7 +83,20 @@ export function useMicLevel(active: boolean): number {
     const source = context.createMediaStreamSource(new MediaStream([track]));
     source.connect(analyser);
     const data = new Uint8Array(analyser.frequencyBinCount);
-    const timer = setInterval(() => setLevel(computeVoiceLevel(analyser, data)), SAMPLE_MS);
+    let attachedTrack: MediaStreamTrack | null = track;
+    const timer = setInterval(() => {
+      // LiveKit can swap the mic track in place without emitting one of the
+      // events above. Re-read the publication on every sample and re-attach
+      // (the effect cleanup closes the old nodes) when it changed.
+      const publication = room?.localParticipant.getTrackPublication(TRACK_SOURCE.Microphone as Track.Source);
+      const published = publication?.track?.mediaStreamTrack ?? null;
+      if (published !== attachedTrack) {
+        attachedTrack = published;
+        setVersion((current) => current + 1);
+        return;
+      }
+      setLevel(computeVoiceLevel(analyser, data));
+    }, SAMPLE_MS);
     return () => {
       clearInterval(timer);
       source.disconnect();
@@ -91,7 +104,7 @@ export function useMicLevel(active: boolean): number {
       context.close().catch(() => undefined);
       setLevel(0);
     };
-  }, [active, track]);
+  }, [active, track, room]);
 
   return level;
 }

@@ -63,6 +63,7 @@ function createMockRoom() {
   });
   const unpublishTrack = vi.fn().mockResolvedValue(undefined);
   return {
+    state: 'connected',
     localParticipant: {
       trackPublications: publications,
       publishTrack,
@@ -97,6 +98,16 @@ describe('soundboardPlayer', () => {
     expect(lastSource.start).toHaveBeenCalled();
     // Connects to both the remote destination and the local monitor
     expect(lastSource.connect).toHaveBeenCalledTimes(2);
+  });
+
+  it('drops the clip while the Room is not connected', async () => {
+    const room = createMockRoom();
+    room.state = 'reconnecting';
+
+    await soundboardPlayer.play(room as never, 'file-1', new ArrayBuffer(8));
+
+    expect(room.localParticipant.publishTrack).not.toHaveBeenCalled();
+    expect(decodeSpy).not.toHaveBeenCalled();
   });
 
   it('reuses the published track and caches the decoded buffer on repeat plays', async () => {
