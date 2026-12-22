@@ -14,6 +14,7 @@ import { pinClientAddress } from './common/http/pin-client-address';
 import { buildCorsOptions } from './common/http/cors-options';
 import {
   dropStalledRequestBodies,
+  limitOtherBodies,
   setRequestTimeouts,
 } from './common/http/request-limits';
 import {
@@ -62,6 +63,7 @@ async function bootstrap() {
   // Slow uploads get hours to arrive; silent ones are still dropped
   setRequestTimeouts(app.getHttpServer());
   app.use(dropStalledRequestBodies());
+  app.use(limitOtherBodies());
   configureBodyParsers(app);
 
   const redisIoAdapter = new RedisIoAdapter(app);

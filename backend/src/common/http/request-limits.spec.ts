@@ -1,10 +1,15 @@
 import * as express from 'express';
 import { createServer, Server } from 'http';
 import { AddressInfo, connect, Socket } from 'net';
-import { dropStalledRequestBodies } from './request-limits';
+import {
+  dropStalledRequestBodies,
+  limitOtherBodies,
+  UPLOAD_PATH,
+} from './request-limits';
 
 // Long against the pauses below, so a busy machine does not trip the timer
 const IDLE_MS = 1000;
+const OTHER_BODY_MS = IDLE_MS * 2;
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 describe('dropStalledRequestBodies', () => {
@@ -20,8 +25,9 @@ describe('dropStalledRequestBodies', () => {
     received = '';
     const app = express();
     app.use(dropStalledRequestBodies(IDLE_MS));
+    app.use(limitOtherBodies(OTHER_BODY_MS));
     // Reads the body late, as a route does after its guards
-    app.post('/read', (req, res) => {
+    app.post(['/read', UPLOAD_PATH], (req, res) => {
       req.on('aborted', onAborted);
       setTimeout(() => {
         let bytes = 0;
@@ -87,4 +93,25 @@ describe('dropStalledRequestBodies', () => {
     client.write('d');
     await got;
   });
+
+  /** Sends a byte every quarter of the idle limit, past OTHER_BODY_MS. */
+  const trickle = async (path: string) => {
+    const bytes = 11;
+    send(path, bytes, 'a');
+    for (let sent = 1; sent < bytes && !client.destroyed; sent++) {
+      await wait(IDLE_MS / 4);
+      client.write('a');
+    }
+  };
+
+  it('drops a body that trickles in for too long', async () => {
+    await Promise.all([trickle('/read'), closed, aborted]);
+    expect(received).toBe('');
+  }, 20_000);
+
+  it('gives an upload longer', async () => {
+    const got = answer('got 11');
+    await trickle(UPLOAD_PATH);
+    await got;
+  }, 20_000);
 });

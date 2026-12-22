@@ -23,6 +23,16 @@ export const HEADERS_TIMEOUT_MS = 60 * 1000;
  */
 export const BODY_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
+/** The one route that takes files, and so gets REQUEST_TIMEOUT_MS. */
+export const UPLOAD_PATH = '/api/file-upload';
+
+/**
+ * How long the body of any other request may take (Node's default for a whole
+ * request). Bodies are read before the token is checked, so without it anyone
+ * could hold connections for hours.
+ */
+export const OTHER_BODY_TIMEOUT_MS = 5 * 60 * 1000;
+
 export function setRequestTimeouts(server: Server): void {
   server.requestTimeout = REQUEST_TIMEOUT_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
@@ -46,6 +56,20 @@ export function dropStalledRequestBodies(idleMs = BODY_IDLE_TIMEOUT_MS) {
         if (req.complete) socket.setTimeout(0);
         else socket.destroy();
       });
+    }
+    next();
+  };
+}
+
+/** Drops a request to any route but the upload one whose body takes too long. */
+export function limitOtherBodies(limitMs = OTHER_BODY_TIMEOUT_MS) {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.complete && req.path !== UPLOAD_PATH) {
+      const timer = setTimeout(() => {
+        if (!req.complete) req.socket.destroy();
+      }, limitMs);
+      timer.unref();
+      res.on('close', () => clearTimeout(timer));
     }
     next();
   };
