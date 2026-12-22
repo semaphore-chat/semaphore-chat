@@ -15,7 +15,6 @@ import type { NativePackage } from '../../types/electron-api';
 import { KitFrameStage } from '../fixtures/kitStory';
 
 const noop = () => undefined;
-const WIDE = { viewports: ['tablet', 'desktop'] };
 
 const offer: NativeMoveNotice = {
   moved: false,
@@ -49,33 +48,33 @@ function Dialog({ mode, pkg, done = false }: { mode: ModeName; pkg: NativePackag
 }
 
 export const BannerOffer = () => <Banner mode="dark" notice={offer} />;
-BannerOffer.meta = WIDE;
+BannerOffer.meta = { viewports: ['tablet', 'desktop'] };
 export const BannerOfferLight = () => <Banner mode="light" notice={offer} />;
-BannerOfferLight.meta = WIDE;
+BannerOfferLight.meta = { viewports: ['tablet', 'desktop'] };
 export const BannerMoved = () => <Banner mode="dark" notice={moved} />;
-BannerMoved.meta = WIDE;
+BannerMoved.meta = { viewports: ['tablet', 'desktop'] };
 export const BannerMovedLight = () => <Banner mode="light" notice={moved} />;
-BannerMovedLight.meta = WIDE;
+BannerMovedLight.meta = { viewports: ['tablet', 'desktop'] };
 
 /** The classic shell's banner and settings card (its own appearance setting decides the mode). */
 export const ClassicOffer = () => <NativeMoveClassic kind="offer" notice={offer} />;
-ClassicOffer.meta = WIDE;
+ClassicOffer.meta = { viewports: ['tablet', 'desktop'] };
 export const ClassicMoved = () => <NativeMoveClassic kind="offer" notice={moved} />;
-ClassicMoved.meta = WIDE;
+ClassicMoved.meta = { viewports: ['tablet', 'desktop'] };
 export const ClassicSettingsCard = () => <NativeMoveClassic kind="card" moved={false} onOpen={noop} />;
-ClassicSettingsCard.meta = WIDE;
+ClassicSettingsCard.meta = { viewports: ['tablet', 'desktop'] };
 
 export const DialogAppImage = () => <Dialog mode="dark" pkg="appimage" />;
-DialogAppImage.meta = WIDE;
+DialogAppImage.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogDeb = () => <Dialog mode="dark" pkg="deb" />;
-DialogDeb.meta = WIDE;
+DialogDeb.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogDebLight = () => <Dialog mode="light" pkg="deb" />;
-DialogDebLight.meta = WIDE;
+DialogDebLight.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogRpm = () => <Dialog mode="dark" pkg="rpm" />;
-DialogRpm.meta = WIDE;
+DialogRpm.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogWindows = () => <Dialog mode="dark" pkg="windows" />;
-DialogWindows.meta = WIDE;
+DialogWindows.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogMoved = () => <Dialog mode="dark" pkg="appimage" done />;
-DialogMoved.meta = WIDE;
+DialogMoved.meta = { viewports: ['tablet', 'desktop'] };
 export const DialogMovedLight = () => <Dialog mode="light" pkg="deb" done />;
-DialogMovedLight.meta = WIDE;
+DialogMovedLight.meta = { viewports: ['tablet', 'desktop'] };

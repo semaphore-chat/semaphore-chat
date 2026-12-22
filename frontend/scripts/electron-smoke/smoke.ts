@@ -647,7 +647,16 @@ async function main() {
   };
   ({ app, win } = await launch('notice', debLaunch));
   await check('native app notice: banner, dialog, and Download opens the .deb of our releases', async () => {
-    await win.getByText('Semaphore Chat has a new desktop app that replaces this one.').waitFor({ timeout: 45_000 });
+    // The earlier voice call is rejoined at start, and the notice stays away during a call.
+    const leave = win.getByRole('button', { name: 'Disconnect' }).or(win.locator('[title="Disconnect"]')).first();
+    await leave.click({ timeout: 30_000 });
+    await win.getByText('Semaphore Chat has a new desktop app that replaces this one.').waitFor({ timeout: 45_000 })
+      .catch(async (error: unknown) => {
+        await shot(win, '17-native-notice-missing');
+        results.noticeMissing = await win.evaluate(() => `${location.hash}\n${document.body.innerText.slice(0, 1500)}`);
+        console.log(results.noticeMissing);
+        throw error;
+      });
     await shot(win, '17-native-notice');
     await app.evaluate(({ shell }) => {
       const g = globalThis as unknown as { __openedUrls: string[] };
