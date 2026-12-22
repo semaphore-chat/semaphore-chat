@@ -102,4 +102,31 @@ describe('Upload file names (e2e)', () => {
     const id = await uploadAs('re‮port-ö⁦.png');
     expect(await storedName(id)).toBe('report-ö.png');
   });
+
+  it.each([
+    'отчёт-日本語.png',
+    '写真.png',
+    'party 🎉.png',
+    'Screenshot 2026-12-21 at 3.04.05\u202fPM.png',
+    'say "hi" (1).png',
+  ])('serves a file named %j', async (name) => {
+    const id = await uploadAs(name);
+    const stored = await storedName(id);
+    const res = await http()
+      .get(`/api/file/${id}`)
+      .set('Authorization', auth())
+      .expect(200);
+    expect(res.headers['content-disposition']).toContain(
+      `filename*=UTF-8''${encodeURIComponent(stored)}`,
+    );
+  });
+
+  it('cuts a very long emoji name between characters and serves it', async () => {
+    const id = await uploadAs('😀'.repeat(150));
+    expect(await storedName(id)).toBe('😀'.repeat(127));
+    await http()
+      .get(`/api/file/${id}`)
+      .set('Authorization', auth())
+      .expect(200);
+  });
 });

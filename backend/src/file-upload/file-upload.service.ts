@@ -426,7 +426,12 @@ export class FileUploadService {
       .replace(/[\u0000-\u001f\u007f]/g, '')
       .trim();
 
-    return (sanitized.length > 0 ? sanitized : 'file').slice(0, 255);
+    return (
+      (sanitized.length > 0 ? sanitized : 'file')
+        .slice(0, 255)
+        // The cut can fall between the two halves of an emoji.
+        .replace(/[\ud800-\udbff]$/, '')
+    );
   }
 
   /**
