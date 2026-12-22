@@ -1,19 +1,40 @@
+/**
+ * Push comes back by itself for a user who had it on in this browser, after a
+ * sign-out or an expired session, and never for someone who didn't turn it on.
+ */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor } from '@testing-library/react';
 
-// --- Mocks ---
-const mutateAsync = vi.fn().mockResolvedValue({});
-vi.mock('@tanstack/react-query', () => ({
-  useMutation: () => ({ mutateAsync }),
-}));
-vi.mock('../../api-client/@tanstack/react-query.gen', () => ({
-  pushNotificationsControllerSubscribeMutation: () => ({}),
+const db = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../utils/swDb', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/swDb')>()),
+  swDbGet: async (key: string) => db.get(key) ?? null,
+  swDbSet: async (key: string, value: unknown) => {
+    if (value === null) db.delete(key);
+    else db.set(key, value);
+  },
+  swDbDelete: async (key: string) => {
+    db.delete(key);
+  },
 }));
 
-const getCurrentPushSubscription = vi.fn();
+const api = vi.hoisted(() => ({ subscribe: vi.fn(), vapid: vi.fn() }));
+vi.mock('../../api-client/sdk.gen', () => ({
+  pushNotificationsControllerSubscribe: api.subscribe,
+  pushNotificationsControllerGetVapidPublicKey: api.vapid,
+  pushNotificationsControllerUnsubscribe: vi.fn(),
+}));
+
+const browser = vi.hoisted(() => ({
+  subscription: null as null | { endpoint: string; unsubscribe: () => Promise<boolean> },
+  permission: true,
+  create: vi.fn(),
+}));
 vi.mock('../../utils/pushSubscription', () => ({
   isPushSupported: () => true,
-  getCurrentPushSubscription: () => getCurrentPushSubscription(),
+  hasNotificationPermission: () => browser.permission,
+  getCurrentPushSubscription: async () => browser.subscription,
+  subscribeToPush: browser.create,
   extractSubscriptionData: (sub: { endpoint: string }) => ({
     endpoint: sub.endpoint,
     keys: { p256dh: 'p', auth: 'a' },
@@ -21,100 +42,195 @@ vi.mock('../../utils/pushSubscription', () => ({
   }),
 }));
 
-const swDbGet = vi.fn();
-const swDbSet = vi.fn().mockResolvedValue(undefined);
-const swDbDelete = vi.fn().mockResolvedValue(undefined);
-vi.mock('../../utils/swDb', () => ({
-  swDbGet: (key: string) => swDbGet(key),
-  swDbSet: (...args: unknown[]) => swDbSet(...args),
-  swDbDelete: (...args: unknown[]) => swDbDelete(...args),
-  SW_DB_KEYS: {
-    applicationServerKey: 'push:applicationServerKey',
-    apiBaseUrl: 'push:apiBaseUrl',
-    lastSyncedEndpoint: 'push:lastSyncedEndpoint',
-    pendingEndpoint: 'push:pendingEndpoint',
-    lastSyncedUserId: 'push:lastSyncedUserId',
-  },
-}));
-
-let signedInUserId: string | null = null;
+const session = vi.hoisted(() => ({ userId: 'user-a' as string | null }));
 vi.mock('../../utils/tokenService', () => ({
-  getAccessTokenUserId: () => signedInUserId,
+  getAccessTokenUserId: () => session.userId,
+}));
+vi.mock('../../utils/logger', () => ({
+  logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
 import { usePushResync } from '../../hooks/usePushResync';
+import { recordPushSync, releasePushSubscription, forgetPushWanted } from '../../utils/pushSession';
+
+let endpoints = 0;
+function makeSubscription() {
+  const subscription = {
+    endpoint: `https://push.example/${++endpoints}`,
+    unsubscribe: vi.fn(async () => {
+      if (browser.subscription === subscription) browser.subscription = null;
+      return true;
+    }),
+  };
+  return subscription;
+}
+
+/** user-a has turned push on. */
+async function turnedOn() {
+  browser.subscription = makeSubscription();
+  await recordPushSync(browser.subscription.endpoint, 'user-a');
+}
+
+/** The signed-in tree mounts; resolves when its push work is over. */
+async function start(userId: string) {
+  session.userId = userId;
+  const { unmount } = renderHook(() => usePushResync());
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  unmount();
+}
+
+const posted = () => api.subscribe.mock.calls.map(([options]) => options.body.endpoint);
 
 describe('usePushResync', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
-    signedInUserId = null;
-    swDbSet.mockResolvedValue(undefined);
-    swDbDelete.mockResolvedValue(undefined);
-    mutateAsync.mockResolvedValue({});
-  });
-
-  it('re-POSTs the subscription when the endpoint has rotated', async () => {
-    getCurrentPushSubscription.mockResolvedValue({ endpoint: 'https://push/new' });
-    swDbGet.mockResolvedValue('https://push/old');
-
-    renderHook(() => usePushResync());
-
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
-    expect(mutateAsync).toHaveBeenCalledWith({
-      body: expect.objectContaining({ endpoint: 'https://push/new' }),
+    db.clear();
+    browser.subscription = null;
+    browser.permission = true;
+    browser.create.mockReset().mockImplementation(async () => {
+      browser.subscription = makeSubscription();
+      return browser.subscription;
     });
-    // records the new endpoint as synced and clears the pending marker
-    expect(swDbSet).toHaveBeenCalledWith('push:lastSyncedEndpoint', 'https://push/new');
-    expect(swDbDelete).toHaveBeenCalledWith('push:pendingEndpoint');
+    api.subscribe.mockReset().mockResolvedValue({});
+    api.vapid.mockReset().mockResolvedValue({ data: { enabled: true, publicKey: 'key' } });
   });
 
-  it('does nothing when the endpoint is unchanged', async () => {
-    getCurrentPushSubscription.mockResolvedValue({ endpoint: 'https://push/same' });
-    swDbGet.mockResolvedValue('https://push/same');
+  it('gives push back to the same user after the session ended', async () => {
+    await turnedOn();
+    await releasePushSubscription(); // sign-out and expiry both end here
 
-    renderHook(() => usePushResync());
+    await start('user-a');
 
-    await waitFor(() => expect(getCurrentPushSubscription).toHaveBeenCalled());
-    expect(mutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.subscribe).toHaveBeenCalledTimes(1));
+    expect(browser.create).toHaveBeenCalledWith('key');
+    expect(posted()).toEqual([browser.subscription?.endpoint]);
+    expect(db.get('push:lastSyncedUserId')).toBe('user-a');
   });
 
-  it.each([
-    ['another user', 'user-a'],
-    ['no recorded user', null],
-  ])('re-POSTs an unchanged endpoint that was synced for %s', async (_name, syncedFor) => {
-    signedInUserId = 'user-b';
-    getCurrentPushSubscription.mockResolvedValue({ endpoint: 'https://push/same' });
-    swDbGet.mockImplementation(async (key: string) =>
-      key === 'push:lastSyncedUserId' ? syncedFor : 'https://push/same',
-    );
+  it('waits for a release still under way, so it does not post the dying subscription', async () => {
+    await turnedOn();
+    const old = browser.subscription!.endpoint;
+    const released = releasePushSubscription();
 
-    renderHook(() => usePushResync());
+    await start('user-a');
+    await released;
 
-    await waitFor(() => expect(swDbSet).toHaveBeenCalledWith('push:lastSyncedUserId', 'user-b'));
-    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(api.subscribe).toHaveBeenCalledTimes(1));
+    expect(posted()).not.toContain(old);
+    expect(browser.subscription).not.toBeNull();
   });
 
-  it('does nothing for the same user and endpoint', async () => {
-    signedInUserId = 'user-a';
-    getCurrentPushSubscription.mockResolvedValue({ endpoint: 'https://push/same' });
-    swDbGet.mockImplementation(async (key: string) =>
-      key === 'push:lastSyncedUserId' ? 'user-a' : 'https://push/same',
-    );
+  it('posts an unchanged endpoint on every start: the server may have dropped it', async () => {
+    await turnedOn();
 
-    renderHook(() => usePushResync());
+    await start('user-a');
+    await start('user-a');
 
-    await waitFor(() => expect(swDbGet).toHaveBeenCalledWith('push:lastSyncedUserId'));
-    await Promise.resolve();
-    expect(mutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.subscribe).toHaveBeenCalledTimes(2));
+    expect(browser.create).not.toHaveBeenCalled();
   });
 
-  it('does nothing when there is no active subscription', async () => {
-    getCurrentPushSubscription.mockResolvedValue(null);
-    swDbGet.mockResolvedValue('https://push/old');
+  it('adopts a subscription with no recorded user (from before users were recorded)', async () => {
+    browser.subscription = makeSubscription();
 
-    renderHook(() => usePushResync());
+    await start('user-a');
 
-    await waitFor(() => expect(getCurrentPushSubscription).toHaveBeenCalled());
-    expect(mutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(api.subscribe).toHaveBeenCalledTimes(1));
+    expect(db.get('push:wantedUserIds')).toEqual(['user-a']);
+  });
+
+  it('remembers the user even when the post fails', async () => {
+    await turnedOn();
+    db.delete('push:wantedUserIds');
+    api.subscribe.mockRejectedValue(new TypeError('offline'));
+
+    await start('user-a');
+
+    expect(db.get('push:wantedUserIds')).toEqual(['user-a']);
+    expect(browser.subscription).not.toBeNull();
+  });
+
+  it('another user signing in gets no subscription', async () => {
+    await turnedOn();
+    await releasePushSubscription();
+
+    await start('user-b');
+
+    expect(browser.create).not.toHaveBeenCalled();
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+
+  it("another user signing in does not take over a subscription that survived", async () => {
+    await turnedOn();
+    vi.mocked(browser.subscription!.unsubscribe).mockRejectedValue(new Error('no'));
+    await releasePushSubscription();
+
+    await start('user-b');
+
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('stays off for a user who turned it off', async () => {
+    await turnedOn();
+    await forgetPushWanted('user-a');
+    await releasePushSubscription();
+
+    await start('user-a');
+
+    expect(browser.create).not.toHaveBeenCalled();
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when permission was revoked', async () => {
+    await turnedOn();
+    await releasePushSubscription();
+    browser.permission = false;
+
+    await start('user-a');
+
+    expect(browser.create).not.toHaveBeenCalled();
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('does nothing when the server has push off', async () => {
+    await turnedOn();
+    api.vapid.mockResolvedValue({ data: { enabled: false, publicKey: null } });
+
+    await start('user-a');
+
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('drops the new subscription and does not retry when the post is refused', async () => {
+    await turnedOn();
+    await releasePushSubscription();
+    api.subscribe.mockRejectedValue({ statusCode: 401 });
+
+    await start('user-a');
+
+    expect(api.subscribe).toHaveBeenCalledTimes(1);
+    expect(browser.subscription).toBeNull();
+    expect(db.get('push:wantedUserIds')).toEqual(['user-a']);
+  });
+
+  it('leaves no subscription when the session ends while one is being created', async () => {
+    await turnedOn();
+    await releasePushSubscription();
+    browser.create.mockImplementation(async () => {
+      await releasePushSubscription();
+      browser.subscription = makeSubscription();
+      return browser.subscription;
+    });
+
+    await start('user-a');
+
+    expect(browser.subscription).toBeNull();
+    expect(api.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('keeps a short list of users', async () => {
+    for (let i = 0; i < 12; i++) await recordPushSync('https://push.example/x', `user-${i}`);
+
+    expect(db.get('push:wantedUserIds')).toHaveLength(10);
+    expect(db.get('push:wantedUserIds')).toContain('user-11');
   });
 });

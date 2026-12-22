@@ -81,8 +81,7 @@ export async function subscribeToPush(vapidPublicKey: string): Promise<PushSubsc
   }
 
   // Request permission if not already granted
-  const permission = await requestNotificationPermission();
-  if (permission !== 'granted') {
+  if (!hasNotificationPermission() && (await requestNotificationPermission()) !== 'granted') {
     throw new Error('Notification permission denied');
   }
 

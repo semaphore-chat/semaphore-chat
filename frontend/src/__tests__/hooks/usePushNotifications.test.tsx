@@ -40,20 +40,28 @@ vi.mock('../../utils/pushSubscription', () => ({
 }));
 
 const swDbSet = vi.fn().mockResolvedValue(undefined);
+const stored = new Map<string, unknown>();
 vi.mock('../../utils/swDb', () => ({
+  swDbGet: async (key: string) => stored.get(key) ?? null,
   swDbSet: (...args: unknown[]) => swDbSet(...args),
   swDbDelete: vi.fn().mockResolvedValue(undefined),
   SW_DB_KEYS: {
     applicationServerKey: 'push:applicationServerKey',
     lastSyncedEndpoint: 'push:lastSyncedEndpoint',
     pendingEndpoint: 'push:pendingEndpoint',
+    lastSyncedUserId: 'push:lastSyncedUserId',
+    wantedUserIds: 'push:wantedUserIds',
   },
+}));
+vi.mock('../../utils/tokenService', () => ({
+  getAccessTokenUserId: () => 'user-a',
 }));
 vi.mock('../../utils/logger', () => ({
   logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn(), debug: vi.fn() },
 }));
 
 import { usePushNotifications } from '../../hooks/usePushNotifications';
+import { recordPushSync } from '../../utils/pushSession';
 
 const subscription = { endpoint: 'https://push.example/this-device' };
 const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
@@ -61,6 +69,7 @@ const flush = () => act(async () => { await Promise.resolve(); await Promise.res
 describe('usePushNotifications: giving the server this device back', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    stored.clear();
     vapid = { enabled: true, publicKey: 'key' };
     permission = true;
     subscribeMutate.mockResolvedValue({});
@@ -151,5 +160,37 @@ describe('usePushNotifications: giving the server this device back', () => {
 
     expect(subscribeMutate).not.toHaveBeenCalled();
     expect(unsubscribeMutate).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows off, and posts nothing, for a subscription left by another user", async () => {
+    stored.set('push:lastSyncedUserId', 'user-b');
+
+    const { result } = renderHook(() => usePushNotifications());
+    await flush();
+
+    expect(subscribeMutate).not.toHaveBeenCalled();
+    expect(result.current.isSubscribed).toBe(false);
+  });
+
+  it('forgets that the user wants push when they turn it off', async () => {
+    const { result } = renderHook(() => usePushNotifications());
+    await waitFor(() => expect(result.current.isSubscribed).toBe(true));
+
+    await act(async () => {
+      await result.current.unsubscribe();
+    });
+
+    expect(swDbSet).toHaveBeenLastCalledWith('push:wantedUserIds', []);
+  });
+
+  it('switches on when the startup restore syncs a subscription after it mounted', async () => {
+    getCurrentPushSubscription.mockResolvedValue(null);
+    const { result } = renderHook(() => usePushNotifications());
+    await flush();
+    expect(result.current.isSubscribed).toBe(false);
+
+    await act(() => recordPushSync(subscription.endpoint, 'user-a'));
+
+    expect(result.current.isSubscribed).toBe(true);
   });
 });

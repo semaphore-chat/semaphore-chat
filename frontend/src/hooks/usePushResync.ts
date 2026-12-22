@@ -1,35 +1,82 @@
 /**
  * usePushResync
  *
- * Startup re-sync for push subscriptions. This is the *reliable* half of the
- * pushsubscriptionchange story: the SW re-subscribes best-effort but can't
- * authenticate, so on app startup (inside the authenticated tree) we compare
- * the live subscription endpoint against the last endpoint we synced to the
- * backend and re-POST it when the browser has rotated the subscription, or
- * when it was last synced for another account.
+ * Startup sync of this browser's push subscription, run once when the
+ * signed-in tree mounts (so also after signing in without a reload):
  *
- * Runs once on mount. Cheap and self-limiting: if the subscription is
- * unchanged (the common case) it makes no network call.
+ * - A user who has push turned on here gets the subscription posted, or a new
+ *   one created (the last one is dropped when a session ends). Never prompts:
+ *   it needs the permission already granted.
+ * - It is posted on every start, changed or not: the server drops a
+ *   subscription when its session ends, and subscribing is an upsert.
+ * - A subscription left by another user is not posted.
  */
 
 import { useEffect, useRef } from 'react';
-import { useMutation } from '@tanstack/react-query';
 import { logger } from '../utils/logger';
-import { pushNotificationsControllerSubscribeMutation } from '../api-client/@tanstack/react-query.gen';
+import {
+  pushNotificationsControllerGetVapidPublicKey,
+  pushNotificationsControllerSubscribe,
+} from '../api-client/sdk.gen';
 import {
   isPushSupported,
+  hasNotificationPermission,
   getCurrentPushSubscription,
+  subscribeToPush,
   extractSubscriptionData,
 } from '../utils/pushSubscription';
-import { swDbGet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
-import { recordPushSync } from '../utils/pushSession';
+import { swDbSet, swDbDelete, SW_DB_KEYS } from '../utils/swDb';
+import {
+  isPushWanted,
+  mayClaimPushSubscription,
+  pushGeneration,
+  pushReleased,
+  recordPushSync,
+  rememberPushWanted,
+} from '../utils/pushSession';
 import { getAccessTokenUserId } from '../utils/tokenService';
-import { shouldResyncPush } from '../utils/pushResync';
+
+async function syncPush(): Promise<void> {
+  const userId = getAccessTokenUserId();
+  if (!userId || !hasNotificationPermission()) return;
+  // A session that just ended may still be letting its subscription go
+  await pushReleased();
+  const generation = pushGeneration();
+  const stale = () => generation !== pushGeneration();
+
+  let subscription = await getCurrentPushSubscription();
+  if (subscription) {
+    if (!(await mayClaimPushSubscription(userId))) return;
+    // Before the post: it must be remembered even if the server is unreachable
+    await rememberPushWanted(userId);
+  } else if (!(await isPushWanted(userId))) {
+    return;
+  }
+
+  const { data: vapid } = await pushNotificationsControllerGetVapidPublicKey({ throwOnError: true });
+  if (!vapid.enabled || !vapid.publicKey || stale()) return;
+
+  let created: PushSubscription | null = null;
+  try {
+    if (!subscription) subscription = created = await subscribeToPush(vapid.publicKey);
+    if (stale()) return void (await created?.unsubscribe());
+    await pushNotificationsControllerSubscribe({
+      body: extractSubscriptionData(subscription),
+      throwOnError: true,
+    });
+  } catch (err) {
+    // Like the settings switch: don't keep one the server never got
+    await created?.unsubscribe();
+    throw err;
+  }
+  if (stale()) return void (await created?.unsubscribe());
+
+  await swDbSet(SW_DB_KEYS.applicationServerKey, vapid.publicKey);
+  await recordPushSync(subscription.endpoint, userId);
+  await swDbDelete(SW_DB_KEYS.pendingEndpoint);
+}
 
 export function usePushResync(): void {
-  const { mutateAsync: subscribePush } = useMutation(
-    pushNotificationsControllerSubscribeMutation(),
-  );
   const ran = useRef(false);
 
   useEffect(() => {
@@ -38,31 +85,7 @@ export function usePushResync(): void {
 
     if (!isPushSupported()) return;
 
-    void (async () => {
-      try {
-        const subscription = await getCurrentPushSubscription();
-        const currentEndpoint = subscription?.endpoint ?? null;
-        const lastSynced = await swDbGet<string>(SW_DB_KEYS.lastSyncedEndpoint);
-
-        const syncedUserId = await swDbGet<string>(SW_DB_KEYS.lastSyncedUserId);
-        const userId = getAccessTokenUserId();
-
-        if (!subscription || !shouldResyncPush(currentEndpoint, lastSynced, userId, syncedUserId)) {
-          return;
-        }
-
-        // The subscription rotated (or was re-created by the SW handler) —
-        // re-POST it with a valid JWT and record the new endpoint.
-        const subscriptionData = extractSubscriptionData(subscription);
-        await subscribePush({ body: subscriptionData });
-        await recordPushSync(subscription.endpoint, userId);
-        await swDbDelete(SW_DB_KEYS.pendingEndpoint);
-        logger.info('[usePushResync] Re-synced rotated push subscription');
-      } catch (err) {
-        // Best-effort — a failed re-sync just means the user re-subscribes via
-        // the UI if push stops working. Never surface an error to the user.
-        logger.warn('[usePushResync] Push re-sync failed:', err);
-      }
-    })();
-  }, [subscribePush]);
+    // Best effort: the settings switch still works by hand
+    void syncPush().catch((err) => logger.warn('[usePushResync] Push sync failed:', err));
+  }, []);
 }

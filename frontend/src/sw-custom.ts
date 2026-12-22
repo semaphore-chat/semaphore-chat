@@ -258,14 +258,14 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
  * Best-effort re-subscription when the browser rotates/expires the push
  * subscription. The SW has no reliable access to the user's JWT (we
  * deliberately never store auth tokens in the SW for a self-hosted app), so
- * the authoritative re-sync happens on next app startup (see usePushResync).
+ * the new subscription reaches the backend on the next app startup, which
+ * always posts it (see usePushResync).
  *
  * Here we do two things, both best-effort and error-swallowed:
  *   1. Re-subscribe with the VAPID key stashed in IndexedDB at subscribe time,
  *      so a valid subscription exists as early as possible.
  *   2. Record the new endpoint as "pending" in IndexedDB and clear the
- *      "last synced" marker, so the startup re-sync detects the change and
- *      POSTs the new subscription to the backend with proper auth.
+ *      "last synced" endpoint, which no longer holds.
  */
 self.addEventListener('pushsubscriptionchange', (rawEvent: Event) => {
   // `pushsubscriptionchange` isn't in the TS SW event map; it's an
@@ -286,8 +286,7 @@ self.addEventListener('pushsubscriptionchange', (rawEvent: Event) => {
           applicationServerKey: urlBase64ToUint8Array(vapidKey),
         });
 
-        // Signal the window layer that a re-sync is needed. Clearing the
-        // last-synced endpoint guarantees usePushResync re-POSTs on startup.
+        // The backend doesn't have this endpoint until the app next starts.
         await swDbSet(SW_DB_KEYS.pendingEndpoint, newSub.endpoint);
         await swDbSet(SW_DB_KEYS.lastSyncedEndpoint, null);
       } catch (err) {

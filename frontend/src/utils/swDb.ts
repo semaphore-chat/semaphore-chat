@@ -9,9 +9,9 @@
  * as from ordinary app code.
  *
  * It stores small PWA/push bookkeeping values (the VAPID application server
- * key and push-subscription endpoint markers) so the `pushsubscriptionchange`
- * SW handler can re-subscribe, and so the app can detect a rotated
- * subscription on startup and re-sync it to the backend.
+ * key, push-subscription markers and who wants push) so the
+ * `pushsubscriptionchange` SW handler can re-subscribe, and so the app can
+ * restore the right user's subscription on startup.
  */
 
 const DB_NAME = 'semaphore-pwa';
@@ -78,4 +78,6 @@ export const SW_DB_KEYS = {
   lastSyncedEndpoint: 'push:lastSyncedEndpoint',
   pendingEndpoint: 'push:pendingEndpoint',
   lastSyncedUserId: 'push:lastSyncedUserId',
+  /** Ids of the users who have push turned on in this browser. */
+  wantedUserIds: 'push:wantedUserIds',
 } as const;
