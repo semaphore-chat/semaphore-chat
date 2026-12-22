@@ -808,6 +808,38 @@ impl HttpBackend {
             .map(|token| token.0.clone())
     }
 
+    /// The server requests go to now, and which session on it: for the socket, which stays with
+    /// the one it was started for. A sign-out, a server change and a new sign-in each end it.
+    pub(crate) fn session(&self) -> Option<(String, u64)> {
+        let state = self.inner.lock();
+        Some((state.server_url.clone()?, state.generation))
+    }
+
+    /// `session`'s access token, empty when it holds none. `None` once the session is over.
+    pub(crate) fn access_token_of(&self, session: u64) -> Option<String> {
+        let state = self.inner.lock();
+        (state.generation == session).then(|| {
+            state
+                .access
+                .as_ref()
+                .map_or_else(String::new, |token| token.0.clone())
+        })
+    }
+
+    /// [`refresh_access_token`](Self::refresh_access_token) for `session` only. `None` once the
+    /// session is over, and no refresh of a later one is started for it.
+    pub(crate) async fn refresh_access_token_of(
+        &self,
+        session: u64,
+    ) -> Option<BackendResult<String>> {
+        let seen = self.inner.lock().seen();
+        if seen.generation != session {
+            return None;
+        }
+        let result = self.refresh_shared(seen, None).await.map(|token| token.0);
+        (self.inner.lock().generation == session).then_some(result)
+    }
+
     /// Refreshes the session, or joins the refresh already running, and returns the new access
     /// token. What the socket's reauthentication calls.
     pub async fn refresh_access_token(&self) -> BackendResult<String> {

@@ -37,6 +37,7 @@ mod voice;
 
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, Effect, State, user_view};
+use crate::lifecycle::ConnectionState;
 use crate::model::{
     BrowserSignInView, Conversation, ErrorView, SessionState, SignOutReason, UserView, ViewKey,
     VoiceView,
@@ -48,7 +49,6 @@ use semaphore_wire::types as wire;
 const MENTION_SEARCH_LIMIT: i64 = 10;
 /// Special mentions, from the web's `useMentionAutocomplete`.
 const SPECIAL_MENTIONS: [&str; 2] = ["here", "channel"];
-const REAUTHENTICATE_TIMEOUT_MS: u64 = 10_000;
 /// A page of members, and the most rows read. `MemberList::truncated` says when that wasn't all.
 const MEMBER_PAGE_SIZE: i64 = 100;
 const MAX_MEMBERS: usize = 1000;
@@ -267,8 +267,20 @@ impl State {
         self.sign_out_reason = Some(reason);
     }
 
+    /// The live socket is being dropped, and none of its events, its own `Disconnected` included,
+    /// reach core any more. Offline and suspended stand: they carry their own way back.
+    pub(crate) fn socket_ended(&mut self) {
+        if !matches!(
+            self.connection,
+            ConnectionState::Offline | ConnectionState::Suspended
+        ) {
+            self.set_connection(ConnectionState::Disconnected);
+        }
+    }
+
     /// Everything a session leaves behind, forgotten. Sign-out and a lost session both end here.
     pub(crate) fn reset_signed_out(&mut self) {
+        self.socket_ended();
         self.termination = None;
         self.sign_in_is_new = false;
         let call_live = self.voice.channel_id.is_some() || self.voice.room.is_some();

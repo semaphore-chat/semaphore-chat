@@ -187,6 +187,7 @@ impl PreviewFetcher {
         }
         let parsed = reqwest::Url::parse(url).map_err(|error| error.to_string())?;
         if !fetchable_url(&parsed) || !self.destinations.allows_url(&parsed) {
+            report.refused = true;
             return Err("not a URL this fetcher may ask for".into());
         }
         let client = self.client().ok_or("no HTTP client")?;
@@ -208,6 +209,16 @@ impl PreviewFetcher {
             .and_then(|value| value.to_str().ok())
             .map(|value| value.trim().chars().take(64).collect());
         if !response.status().is_success() {
+            let status = response.status();
+            // The other 4xx say the request is wrong, and it would be the same next time.
+            report.refused = status.is_client_error() && !matches!(status.as_u16(), 408 | 429);
+            // Seconds only: a date is left to the caller's own wait.
+            report.retry_after = response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.trim().parse().ok())
+                .map(Duration::from_secs);
             return Err(format!("status {}", response.status()));
         }
         let is_image = report
@@ -215,12 +226,14 @@ impl PreviewFetcher {
             .as_deref()
             .is_some_and(|value| value.to_ascii_lowercase().starts_with("image/"));
         if !is_image {
+            report.refused = true;
             return Err("not an image".into());
         }
         if let Some(length) = response.content_length()
             && length > max_bytes as u64
         {
             report.bytes = Some(length);
+            report.refused = true;
             return Err("too big".into());
         }
         let mut body = Vec::new();
@@ -230,6 +243,7 @@ impl PreviewFetcher {
             let chunk = chunk.map_err(|error| error.without_url().to_string())?;
             if body.len() + chunk.len() > max_bytes {
                 report.bytes = Some((body.len() + chunk.len()) as u64);
+                report.refused = true;
                 return Err("too big".into());
             }
             body.extend_from_slice(&chunk);
@@ -252,6 +266,11 @@ pub struct FetchReport {
     /// The body's length, or as much of it as was seen before it went over the cap.
     pub bytes: Option<u64>,
     pub result: Result<Vec<u8>, String>,
+    /// The failure is an answer that won't change (a 4xx but 408 and 429, not an image, over the
+    /// cap, a URL that isn't allowed), rather than one of the network's or a busy server's.
+    pub refused: bool,
+    /// How long a failed answer's `Retry-After` asked to be left alone.
+    pub retry_after: Option<Duration>,
 }
 
 impl Default for FetchReport {
@@ -263,6 +282,8 @@ impl Default for FetchReport {
             content_type: None,
             bytes: None,
             result: Err("not fetched".into()),
+            refused: false,
+            retry_after: None,
         }
     }
 }

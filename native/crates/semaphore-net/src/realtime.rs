@@ -5,9 +5,13 @@
 //! Its events go to [`Core::ingest`] once [`SocketRealtime::attach`] has given it the core, which
 //! can't exist before the services it is built from.
 //!
+//! A socket is started for one session (a server and a sign-in) and ends with it: it is given no
+//! other's tokens, and once replaced or disconnected none of its events reach core.
+//!
 //! Tokens come from the backend, so the socket's reauthentication and a REST call that finds the
 //! access token expired share one refresh.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -20,16 +24,23 @@ use tokio::sync::mpsc::UnboundedReceiver;
 use crate::backend::HttpBackend;
 use crate::socket::{EmitError, Refresh, SocketClient, SocketConfig, SocketEvent, TokenSource};
 
-struct BackendTokens(HttpBackend);
+/// The tokens of the one session the socket was started for.
+struct BackendTokens {
+    backend: HttpBackend,
+    session: u64,
+}
 
 #[async_trait]
 impl TokenSource for BackendTokens {
     async fn access_token(&self) -> Option<String> {
-        self.0.access_token()
+        self.backend.access_token_of(self.session)
     }
 
     async fn refresh(&self) -> Refresh {
-        match self.0.refresh_access_token().await {
+        let Some(result) = self.backend.refresh_access_token_of(self.session).await else {
+            return Refresh::Ended;
+        };
+        match result {
             Ok(token) => Refresh::Refreshed(token),
             // The same words as the rig: the server refused the session; only its code travels.
             Err(error) if matches!(error.status, 401 | 403) => {
@@ -41,8 +52,19 @@ impl TokenSource for BackendTokens {
 }
 
 struct Live {
-    base_url: String,
+    session: u64,
     client: SocketClient,
+    /// Whether this socket's events still go to core.
+    open: Arc<AtomicBool>,
+}
+
+impl Live {
+    /// Disconnects. Nothing more of this socket's is applied to core from here on.
+    fn end(self) {
+        self.open.store(false, Ordering::SeqCst);
+        self.client.set_idle(false);
+        self.client.disconnect();
+    }
 }
 
 #[derive(Default)]
@@ -78,13 +100,8 @@ impl SocketRealtime {
     /// holds this as its realtime, so without it neither is ever freed: what a host that starts
     /// more than one core in a process (a test, a restart) calls when it shuts one down.
     pub fn detach(&self) {
-        let mut state = self.lock();
-        state.core = None;
-        state.idle = false;
-        if let Some(live) = state.live.take() {
-            live.client.set_idle(false);
-            live.client.disconnect();
-        }
+        self.lock().core = None;
+        self.disconnect();
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -98,10 +115,10 @@ impl SocketRealtime {
     }
 }
 
-fn forward(core: Core, mut events: UnboundedReceiver<SocketEvent>) {
+fn forward(core: Core, mut events: UnboundedReceiver<SocketEvent>, open: Arc<AtomicBool>) {
     tokio::spawn(async move {
         while let Some(event) = events.recv().await {
-            core.ingest(match event {
+            let event = match event {
                 SocketEvent::Connected { sid } => RealtimeEvent::Connected { sid },
                 SocketEvent::Disconnected { reason } => RealtimeEvent::Disconnected { reason },
                 SocketEvent::ConnectError { message } => RealtimeEvent::ConnectError { message },
@@ -111,7 +128,11 @@ fn forward(core: Core, mut events: UnboundedReceiver<SocketEvent>) {
                     RealtimeEvent::Reauthenticated { result }
                 }
                 SocketEvent::AuthLost { reason } => RealtimeEvent::AuthLost { reason },
-            });
+            };
+            core.ingest_while(event, || open.load(Ordering::SeqCst));
+            if !open.load(Ordering::SeqCst) {
+                break;
+            }
         }
     });
 }
@@ -119,39 +140,54 @@ fn forward(core: Core, mut events: UnboundedReceiver<SocketEvent>) {
 #[async_trait]
 impl Realtime for SocketRealtime {
     fn connect(&self) {
-        let Some(base_url) = self.backend.server_url() else {
+        // Read under the lock: a concurrent `connect` must not replace a later session's socket
+        // with one for what was read before it.
+        let mut state = self.lock();
+        let Some((base_url, session)) = self.backend.session() else {
             log::warn!("realtime connect with no server URL set");
             return;
         };
-        let mut state = self.lock();
-        if let Some(live) = &state.live {
-            if live.base_url == base_url {
-                live.client.connect();
-                return;
-            }
-            // Another server: the old session ends with its client.
-            live.client.disconnect();
+        if let Some(live) = &state.live
+            && live.session == session
+        {
+            live.client.connect();
+            return;
         }
         let Some(core) = state.core.clone() else {
             log::warn!("realtime connect before attach: no core to send events to");
             return;
         };
         let mut config = self.config.clone();
-        config.base_url = base_url.clone();
-        let (client, events) =
-            SocketClient::start(config, Arc::new(BackendTokens(self.backend.clone())));
-        forward(core, events);
+        config.base_url = base_url;
+        let tokens = BackendTokens {
+            backend: self.backend.clone(),
+            session,
+        };
+        let (client, events) = SocketClient::start(config, Arc::new(tokens));
+        let open = Arc::new(AtomicBool::new(true));
+        forward(core, events, open.clone());
         client.set_idle(state.idle);
         client.connect();
-        state.live = Some(Live { base_url, client });
+        let replaced = state.live.replace(Live {
+            session,
+            client,
+            open,
+        });
+        drop(state);
+        // Another server or sign-in: the old socket ends with its session.
+        if let Some(replaced) = replaced {
+            replaced.end();
+        }
     }
 
     fn disconnect(&self) {
-        let mut state = self.lock();
-        state.idle = false;
-        if let Some(live) = &state.live {
-            live.client.set_idle(false);
-            live.client.disconnect();
+        let live = {
+            let mut state = self.lock();
+            state.idle = false;
+            state.live.take()
+        };
+        if let Some(live) = live {
+            live.end();
         }
     }
 
@@ -207,5 +243,84 @@ fn map_error(error: EmitError) -> RealtimeError {
         EmitError::NotConnected => RealtimeError::NotConnected,
         EmitError::ConnectionLost | EmitError::Timeout => RealtimeError::AckTimedOut,
         EmitError::Closed => RealtimeError::Closed,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semaphore_core::ConnectionState;
+    use semaphore_core::Services;
+    use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
+
+    struct Nothing;
+    impl Clock for Nothing {
+        fn now_ms(&self) -> u64 {
+            0
+        }
+    }
+    impl EventSink for Nothing {
+        fn on_event(&self, _: CoreEvent) {}
+    }
+    impl SecretStore for Nothing {
+        fn load(&self, _: String) -> Result<Option<String>, CoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: String, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn delete(&self, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    /// Events already queued when a socket ends stay where they are.
+    #[tokio::test]
+    async fn an_ended_socket_delivers_nothing_more_to_core() {
+        let backend = HttpBackend::new(Arc::new(Nothing), crate::ClientInfo::desktop());
+        let realtime = SocketRealtime::new(SocketConfig::new("unused"), backend.clone());
+        let core = Core::with_services(
+            Arc::new(Nothing),
+            Arc::new(Nothing),
+            Services {
+                backend: Arc::new(backend),
+                realtime,
+                media: None,
+            },
+        );
+        let (events, receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (client, _) = SocketClient::start(
+            SocketConfig::new("unused"),
+            Arc::new(BackendTokens {
+                backend: HttpBackend::new(Arc::new(Nothing), crate::ClientInfo::desktop()),
+                session: 0,
+            }),
+        );
+        let open = Arc::new(AtomicBool::new(true));
+        forward(core.clone(), receiver, open.clone());
+        let live = Live {
+            session: 0,
+            client,
+            open,
+        };
+        events
+            .send(SocketEvent::Connected { sid: "s".into() })
+            .unwrap();
+        while core.connection() != ConnectionState::Connected {
+            tokio::task::yield_now().await;
+        }
+
+        // What a sign-out leaves, with a late event of the old socket still queued.
+        core.ingest(RealtimeEvent::Disconnected {
+            reason: "signed out".into(),
+        });
+        events
+            .send(SocketEvent::Connected { sid: "late".into() })
+            .unwrap();
+        live.end();
+        // The forwarder lets go of the queue once it has seen that the socket ended.
+        let _ = tokio::time::timeout(Duration::from_secs(2), events.closed()).await;
+
+        assert_eq!(core.connection(), ConnectionState::Disconnected);
     }
 }

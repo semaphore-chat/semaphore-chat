@@ -1219,3 +1219,106 @@ async fn a_sign_out_that_ends_late_leaves_the_new_session_alone() {
         "{calls:?}"
     );
 }
+
+fn connection_changes(rig: &Rig) -> Vec<ConnectionState> {
+    rig.events
+        .take()
+        .into_iter()
+        .filter_map(|event| match event {
+            CoreEvent::ConnectionChanged { state } => Some(state),
+            _ => None,
+        })
+        .collect()
+}
+
+async fn sign_in_again(rig: &Rig) {
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core.run_until_idle().await;
+}
+
+/// The transport stops delivering before its own `Disconnected`, so core says it itself: the
+/// next session must not start "Connected".
+#[tokio::test]
+async fn the_session_after_a_sign_out_starts_disconnected_and_hears_its_connection() {
+    let rig = Rig::new().signed_in().await;
+    rig.core.sign_out().await.unwrap();
+    assert_eq!(rig.core.connection(), ConnectionState::Disconnected);
+    assert_eq!(connection_changes(&rig), [ConnectionState::Disconnected]);
+
+    sign_in_again(&rig).await;
+    for _ in 0..3 {
+        rig.core
+            .ingest(semaphore_core::realtime::RealtimeEvent::ConnectError {
+                message: "refused".into(),
+            });
+    }
+    assert_eq!(rig.core.connection(), ConnectionState::Disconnected);
+    // The network comes back during the backoff: skip it, don't replace a socket there is none of.
+    rig.core.network_changed(NetworkState::Available);
+    assert_eq!(
+        rig.realtime.calls().last().map(String::as_str),
+        Some("resume(false)")
+    );
+    rig.core.ingest(connected());
+    assert_eq!(connection_changes(&rig), [ConnectionState::Connected]);
+}
+
+#[tokio::test]
+async fn a_lost_session_is_disconnected_but_offline_and_suspended_stand() {
+    let rig = Rig::new();
+    *rig.backend.communities_error.lock().unwrap() = Some(error(401, "UNAUTHENTICATED"));
+    // Signed in by hand: the socket connects before the queries sign-in queued have run.
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core.ingest(connected());
+    assert_eq!(rig.core.connection(), ConnectionState::Connected);
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.session(), SessionState::SignedOut);
+    assert_eq!(rig.core.connection(), ConnectionState::Disconnected);
+
+    let offline = Rig::new().signed_in().await;
+    offline.core.network_changed(NetworkState::Unavailable);
+    offline.core.sign_out().await.unwrap();
+    assert_eq!(offline.core.connection(), ConnectionState::Offline);
+
+    let asleep = Rig::new().signed_in().await;
+    asleep.core.suspend();
+    asleep.core.sign_out().await.unwrap();
+    assert_eq!(asleep.core.connection(), ConnectionState::Suspended);
+}
+
+/// Another sign-in or restore over a live session ends its socket before the backend moves, even
+/// if it then fails.
+#[tokio::test]
+async fn signing_in_over_a_live_session_ends_its_socket_first() {
+    let rig = Rig::new().signed_in().await;
+    rig.backend
+        .w3
+        .errors
+        .lock()
+        .unwrap()
+        .insert("login", error(401, "INVALID_CREDENTIALS"));
+    sign_in_again(&rig).await;
+    assert_eq!(
+        rig.realtime.calls().last().map(String::as_str),
+        Some("disconnect")
+    );
+    assert_eq!(rig.core.connection(), ConnectionState::Disconnected);
+
+    let rig = Rig::new().signed_in().await;
+    *rig.backend.stored_session.lock().unwrap() = false;
+    rig.core
+        .restore_session("http://other".into())
+        .await
+        .unwrap();
+    assert_eq!(
+        rig.realtime.calls().last().map(String::as_str),
+        Some("disconnect")
+    );
+    assert_eq!(rig.core.connection(), ConnectionState::Disconnected);
+}

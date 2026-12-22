@@ -1200,6 +1200,16 @@ pub(crate) mod tests {
     }
 
     impl PaneRig {
+        /// Runs the commands queued on `Exec`, and delivers their results.
+        pub(crate) fn run_commands(&self, cx: &mut TestAppContext) {
+            self._runtime.block_on(async {
+                for _ in 0..10 {
+                    tokio::task::yield_now().await;
+                }
+            });
+            cx.run_until_parked();
+        }
+
         pub(crate) fn draw(&self, cx: &mut TestAppContext) {
             cx.update_window(self.window, |_, window, cx| {
                 window.render_frame(cx);

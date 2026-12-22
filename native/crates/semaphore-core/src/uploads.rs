@@ -183,6 +183,27 @@ pub(crate) fn has_text(dto: &wire::MessageDto) -> bool {
     crate::text::message_text_length(&spans) > 0
 }
 
+/// Why a file didn't arrive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFailure {
+    pub error: CoreError,
+    /// The server said no (403): asking again gets the same answer.
+    pub refused: bool,
+    /// A 404: usually for good, but the server can also answer it for a passing fault.
+    pub missing: bool,
+    /// How long the server asked to be left alone.
+    pub retry_after_ms: Option<u64>,
+}
+
+/// Whether the server refused a file or has none, and how long it asked for.
+fn file_refusal(error: &crate::backend::BackendError) -> (bool, bool, Option<u64>) {
+    (
+        error.status == 403,
+        error.status == 404,
+        error.retry_after_ms,
+    )
+}
+
 fn failed(error: &crate::backend::BackendError) -> ErrorView {
     let mut view = error.view();
     if error.status == 413 && view.message.is_empty() {
@@ -492,7 +513,23 @@ impl Core {
     /// A file's bytes, with the session's auth: an attachment, its thumbnail, an avatar or an
     /// emoji. Nothing is kept here; the caller caches.
     pub async fn file(&self, file_id: String, thumbnail: bool) -> Result<Vec<u8>, CoreError> {
-        let services = self.services().ok_or_else(|| unavailable("files"))?;
+        self.file_or_failure(file_id, thumbnail)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    /// [`Self::file`], saying of a failure whether asking again could help.
+    pub async fn file_or_failure(
+        &self,
+        file_id: String,
+        thumbnail: bool,
+    ) -> Result<Vec<u8>, FileFailure> {
+        let services = self.services().ok_or_else(|| FileFailure {
+            error: unavailable("files"),
+            refused: false,
+            missing: false,
+            retry_after_ms: None,
+        })?;
         let fetched = if thumbnail {
             services
                 .backend
@@ -501,7 +538,15 @@ impl Core {
         } else {
             services.backend.file_controller_get_file(file_id).await
         };
-        fetched.map_err(|error| self.backend_failed(error))
+        fetched.map_err(|error| {
+            let (refused, missing, retry_after_ms) = file_refusal(&error);
+            FileFailure {
+                error: self.backend_failed(error),
+                refused,
+                missing,
+                retry_after_ms,
+            }
+        })
     }
 
     /// Bytes `start..=end` of a file, with the session's auth, for a client writing it out as it
@@ -518,5 +563,31 @@ impl Core {
             .file_controller_get_file_range(file_id, start, end)
             .await
             .map_err(|error| self.backend_failed(error))
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_refusal_is_final() {
+        let error = |status| crate::backend::BackendError {
+            status,
+            code: semaphore_wire::enums::ErrorCode::Unknown("UNKNOWN".into()),
+            message: String::new(),
+            retryable: false,
+            retry_after_ms: Some(7),
+        };
+        assert_eq!(file_refusal(&error(403)), (true, false, Some(7)));
+        // Not for good at once: the server can answer it for a passing fault.
+        assert_eq!(file_refusal(&error(404)), (false, true, Some(7)));
+        for status in [0, 401, 408, 429, 500, 502, 503] {
+            assert_eq!(
+                file_refusal(&error(status)),
+                (false, false, Some(7)),
+                "{status}"
+            );
+        }
     }
 }

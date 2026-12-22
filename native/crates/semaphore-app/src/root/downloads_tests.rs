@@ -269,3 +269,25 @@ fn a_download_is_named_by_the_clean_name() {
     let download = Download::new("..\\..\\evil\u{202E}fdp.exe", "f");
     assert_eq!(download.name, "evilfdp.exe");
 }
+
+/// A picture that failed while the connection was away is asked for again once it is back.
+#[gpui_kit::test]
+fn a_reconnect_lets_failed_pictures_be_asked_for_again(cx: &mut TestAppContext) {
+    use semaphore_core::ConnectionState;
+    use semaphore_core::platform::CoreEvent;
+    let rig = app_rig(cx, false);
+    let path = "semaphore-file/file/failed-before-a-reconnect";
+    let store = files::store();
+    assert!(store.begin(path));
+    store.finish(path, Err(files::FetchFailure::passing("offline", None)));
+    let connection = |cx: &mut TestAppContext, state| {
+        rig.root.update(cx, |root, cx| {
+            root.on_core(&CoreEvent::ConnectionChanged { state }, cx)
+        });
+    };
+
+    connection(cx, ConnectionState::Disconnected);
+    assert_eq!(store.have(path), files::Have::Unavailable);
+    connection(cx, ConnectionState::Connected);
+    assert_eq!(store.have(path), files::Have::Nothing);
+}
