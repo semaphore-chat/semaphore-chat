@@ -10,7 +10,6 @@ import type { PaginatedMessagesResponseDto } from '../../api-client/types.gen';
 import { isDetachedFromLiveEdge } from '../../utils/messageCacheUpdaters';
 import { threadFromKey } from '../../utils/messagePages';
 import { markStale, startResync } from '../messageSync';
-import { invalidateFriendQueries } from '../../utils/queryInvalidation';
 import { scheduleListsRefetch } from './listsRefetch';
 
 /**
@@ -18,7 +17,7 @@ import { scheduleListsRefetch } from './listsRefetch';
  * caches that may have missed updates during the disconnect gap.
  */
 export function handleReconnect(queryClient: QueryClient): void {
-  // The lists around the messages, once per burst of reconnects.
+  // The lists around the messages, friend requests with their badge and alerts included, once per burst of reconnects.
   scheduleListsRefetch(queryClient);
 
   // Messages (see messageSync.ts). A detached window (newest page evicted at
@@ -85,9 +84,6 @@ export function handleReconnect(queryClient: QueryClient): void {
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'presenceControllerGetCommunityPresence' }],
   });
-
-  // Friend requests answered or withdrawn during the gap (the badge, and alerts still on screen)
-  invalidateFriendQueries(queryClient);
 
   // Voice presence (safety net for missed events during disconnect)
   queryClient.invalidateQueries({
