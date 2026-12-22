@@ -43,8 +43,8 @@ interface ChannelPermissionsBackend {
     fun read(communityId: String, channelId: String): PermissionsRead
     /** The roles at or above the user that [choice] keeps (core's `build_preset` preview). */
     fun preview(channelId: String, choice: PresetChoice): List<String>
-    /** Builds [choice]'s set and replaces the channel's with it. */
-    suspend fun save(channelId: String, choice: PresetChoice)
+    /** Builds [choice]'s set and replaces the channel's with it, if it is still at [expectedRevision]. */
+    suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?)
 }
 
 /**
@@ -70,9 +70,9 @@ class CoreChannelPermissions(private val core: SemaphoreCoreInterface) : Channel
     override fun preview(channelId: String, choice: PresetChoice): List<String> =
         core.buildPreset(channelId, choice.card.core(), choice.postRoleIds, choice.membersCanAttach).autoAllowedRoleIds
 
-    override suspend fun save(channelId: String, choice: PresetChoice) {
+    override suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?) {
         val built = core.buildPreset(channelId, choice.card.core(), choice.postRoleIds, choice.membersCanAttach)
-        core.replaceChannelOverwrites(channelId, OverwritesDraft(built.preset, built.overwrites))
+        core.replaceChannelOverwrites(channelId, OverwritesDraft(built.preset, built.overwrites, expectedRevision))
     }
 }
 
@@ -112,6 +112,7 @@ fun permissionsInfo(view: ChannelOverwritesView): ChannelPermissionsInfo = Chann
     roles = view.roles.map { PresetRole(it.id, it.name, it.belowMe) },
     missing = view.presetAccess.associate { presetCard(it.preset) to it.missing },
     defaultPosters = view.defaultPostRoleIds,
+    revision = view.revision,
 )
 
 /** Core's preset as a card; one this app doesn't know shows as Custom. */
@@ -136,6 +137,11 @@ data class ChannelPermissionsState(
     val info: Load<ChannelPermissionsInfo> = Load.Loading,
     /** The user's choice; null follows the stored set. */
     val draft: PresetChoice? = null,
+    /**
+     * The stored set's revision when [draft] first differed from it: what a save expects to
+     * replace. Null (and after a refusal because the set changed): the one shown when saving.
+     */
+    val basis: String? = null,
     /** Core's preview for [draft]; null until it answers. */
     val autoAllowed: List<String>? = null,
     val saving: Boolean = false,
@@ -158,7 +164,8 @@ data class ChannelPermissionsState(
         saveError = saveError,
         flagged = flagged,
         notice = notice,
-        changedElsewhere = changedElsewhere,
+        // A save refused for that reason says it already.
+        changedElsewhere = changedElsewhere && saveError == null,
     )
 }
 
@@ -169,8 +176,9 @@ data class ChannelPermissionsState(
  *
  * Core changes nothing before the server answers and reads the set again after, so Save stays
  * busy until the answer, and a save the server took keeps the choice until core's read shows it.
- * The set has no version the server checks (#1292): another admin's change is last-save-wins, so
- * one landing under an unsaved choice is said, and the choice stays to check and save again.
+ * A save says which revision of the set it was made on, and the server refuses it if another admin
+ * has changed the set since: the choice stays, to check and save again. (A server too old for
+ * revisions lets the last save win.) A change landing under an unsaved choice is said at once.
  */
 class ChannelPermissionsStore(
     val channelId: String,
@@ -251,7 +259,12 @@ class ChannelPermissionsStore(
             val next = change(info, choice) ?: return@update current
             if (next == choice) return@update current
             chosen = next
-            current.copy(draft = next, autoAllowed = null, saveError = null, flagged = false, notice = null)
+            val fresh = current.draft == null || !presetDirty(current.draft, info.stored, info.pickable)
+            current.copy(
+                draft = next, autoAllowed = null, saveError = null, flagged = false, notice = null,
+                basis = if (fresh) info.revision else current.basis,
+                changedElsewhere = current.changedElsewhere && current.saveError == null,
+            )
         }
         val choice = chosen ?: return
         scope.launch {
@@ -288,23 +301,31 @@ class ChannelPermissionsStore(
 
     fun save() {
         var send: PresetChoice? = null
+        var expected: String? = null
         state.update { current ->
             val info = (current.info as? Load.Ready)?.value ?: return@update current
             val draft = current.draft ?: return@update current
             if (!info.editable || current.saving || current.landing || !presetDirty(draft, info.stored, info.pickable)) return@update current
             send = draft
+            expected = current.basis ?: info.revision
             current.copy(saving = true, saveError = null, flagged = false, changedElsewhere = false, before = info.stored)
         }
         val choice = send ?: return
         scope.launch {
+            var changed = false
             val error = try {
-                backend.save(channelId, choice)
+                backend.save(channelId, choice, expected)
                 null
             } catch (failure: CoreException) {
+                changed = failure is CoreException.Refused && failure.code == "CONFLICT"
                 failureText(failure, ChannelPermissionsText.SAVE_FAILED)
             }
             state.update {
-                if (error != null) it.copy(saving = false, before = null, saveError = error) else it.copy(saving = false, landing = true, sent = choice)
+                if (error != null) {
+                    it.copy(saving = false, before = null, saveError = error, basis = if (changed) null else it.basis)
+                } else {
+                    it.copy(saving = false, landing = true, sent = choice)
+                }
             }
             read()
         }

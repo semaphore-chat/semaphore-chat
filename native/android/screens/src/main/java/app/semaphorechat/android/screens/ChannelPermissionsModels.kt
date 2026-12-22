@@ -62,6 +62,8 @@ data class ChannelPermissionsInfo(
     val missing: Map<PresetCard, List<String>> = emptyMap(),
     /** Who posts when a read-only kind is first picked (core's `default_post_role_ids`). */
     val defaultPosters: List<String> = emptyList(),
+    /** Changes whenever the stored set does; null from a server that doesn't say. */
+    val revision: String? = null,
 ) {
     /** The roles the user may pick as posters. */
     val pickable: Set<String> get() = roles.filter { it.belowMe }.mapTo(HashSet()) { it.id }

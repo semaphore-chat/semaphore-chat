@@ -105,17 +105,21 @@ data class RoleDraft(val name: String = "", val actions: Set<String> = emptySet(
     }
 }
 
-/** What a save of an edit sends: the name only when it changed (trimmed), the actions only when the set did. */
+/**
+ * What a save of an edit sends: the name only when it changed (trimmed), the actions only when the
+ * set did. Changed means from [base], what the editor opened with: not from [saved], the role as it
+ * is now, which another admin may have changed meanwhile.
+ */
 data class RoleChanges(val name: String?, val actions: List<String>?) {
     val count: Int get() = listOfNotNull(name, actions).size
 }
 
-fun roleChanges(saved: RoleItem, draft: RoleDraft): RoleChanges {
+fun roleChanges(saved: RoleItem, draft: RoleDraft, base: RoleDraft = RoleDraft.of(saved)): RoleChanges {
     val name = draft.name.trim()
     return RoleChanges(
         // A default role's name never goes: the server refuses renaming one.
-        name = name.takeIf { !saved.isDefault && it != saved.name },
-        actions = draft.actions.takeIf { it != saved.actions.toSet() }?.sorted(),
+        name = name.takeIf { !saved.isDefault && it != base.name },
+        actions = draft.actions.takeIf { it != base.actions }?.sorted(),
     )
 }
 
@@ -256,6 +260,7 @@ object RoleText {
     const val SAVE_FAILED = "Couldn't save the role. Try again."
     const val CREATE_FAILED = "Couldn't create the role. Try again."
     const val SAVED = "Role updated."
+    const val MERGED = "Saved. Another admin's changes were kept."
     const val CHANGED_WHILE_SAVING = "This role changed while saving. Check it and save again."
     const val CREATE_HINT = "Name the role and turn on its permissions."
     const val PERMISSIONS = "Permissions"

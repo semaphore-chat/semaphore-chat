@@ -102,9 +102,16 @@ class CommunityRolesStoreTest {
             server = server.dropLast(1) + role("new", name, *actions.toTypedArray()) + server.last()
             return "new"
         }
-        override suspend fun updateRole(communityId: String, roleId: String, name: String?, actions: List<String>?) {
+        /** The last update's `baseActions`. */
+        var base: List<String>? = null
+        /** The server's answer: it kept another admin's changes. */
+        var merged = false
+
+        override suspend fun updateRole(communityId: String, roleId: String, name: String?, actions: List<String>?, baseActions: List<String>?): Boolean {
             call("update $roleId $name $actions")
+            base = baseActions
             server = server.map { if (it.id == roleId) it.copy(name = name ?: it.name, actions = actions ?: it.actions) else it }
+            return merged
         }
         override suspend fun deleteRole(communityId: String, roleId: String) {
             call("delete $roleId")
@@ -236,6 +243,39 @@ class CommunityRolesStoreTest {
         assertFalse(form.dirty)
         assertEquals("Pit crew", form.draft.name)
         assertEquals(RoleText.SAVED, form.notice)
+    }
+
+    @Test
+    fun aSaveCountsItsChangesFromWhatTheEditorOpenedWith() = runTest {
+        val core = FakeBackend().apply { merged = true }
+        val store = store(core)
+        store.openEditor("crew")
+        store.setAction("crew", "VIDEO", true)
+        // Another admin renames the role and adds an action while it is being edited.
+        core.shown = core.shown.map { if (it.id == "crew") it.copy(name = "Road crew", actions = listOf("SPEAK", "KICK_USER")) else it }
+        core.server = core.shown
+        store.refresh(setOf(ViewKey.Roles("c1")), requested = false)
+        assertEquals(1, store.form("crew").changes)
+        store.save("crew")
+        advanceUntilIdle()
+        // Neither the old name nor a removal of their action is sent.
+        assertEquals("update crew null [SPEAK, VIDEO]", core.calls.single())
+        assertEquals(listOf("SPEAK"), core.base)
+        val form = store.form("crew")
+        assertFalse(form.saving)
+        assertFalse(form.dirty)
+        assertEquals(RoleText.MERGED, form.notice)
+    }
+
+    @Test
+    fun aRenameSendsNoBaseActions() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setName("crew", "Pit crew")
+        store.save("crew")
+        advanceUntilIdle()
+        assertNull(core.base)
     }
 
     @Test
