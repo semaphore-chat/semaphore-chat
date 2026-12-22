@@ -17,8 +17,9 @@ import { Prisma } from '@prisma/client';
  * they first lock the membership of the person losing the role, exclusively:
  * nobody can then be holding that person's rows while they are deleted.
  * Turning a channel private deletes other people's ChannelMembership rows
- * after the actor's role lock; removals of those people don't wait for the
- * actor's membership or channel list.
+ * after the actor's role lock (and, in a save of permissions and privacy
+ * together, after its share locks on the roles written for); removals of those
+ * people don't wait for the actor's membership or channel list.
  *
  * Deleting a community locks its row FOR UPDATE first. Joining, sign-up,
  * assigning a role, leaving, kicking and banning take it FOR KEY SHARE before

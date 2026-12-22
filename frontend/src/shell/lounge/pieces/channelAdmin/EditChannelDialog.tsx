@@ -6,30 +6,42 @@
  *
  * The draft starts from the channel as it was when the editor opened (and the preset as it loads, following reloads
  * until the user edits it), and only what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this
- * user did not touch. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
+ * user did not touch. The privacy it started from is the one stored with the permissions, and an untouched switch
+ * follows it. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
 import { useCallback, useId, useState, type JSX } from 'react';
 import { Alert, Button, Stack, Tabs, Text, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
 import {
   CHANNEL_NAME_MAX,
   ChannelSaveError,
-  buildDraft,
   channelNameError,
   channelNameTaken,
   channelSaveMessage,
   channelUpdateBody,
-  presetChanged,
-  presetDraftFrom,
+  asRows,
   storedSetLines,
   useChannelPresetData,
+  usePrivateChannelMembers,
   useSaveChannel,
   type ChannelBase,
   type PresetBase,
-  type PresetDraft,
 } from '../../../../data/channelAdmin';
+import {
+  VIEW,
+  accessChanged,
+  accessDraftFrom,
+  draftSet,
+  hidesFromActor,
+  rebaseDraft,
+  sameRows,
+  type AccessDraft,
+} from '../../../../data/channelAccessDraft';
+import { splitView } from '@semaphore-chat/shared';
+import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
 import { OVERWRITES_CHANGED_MESSAGE } from '../../../../utils/concurrentEdits';
+import { getErrorMessage } from '../../../../utils/format';
 import { getHttpStatus } from '../../../../utils/httpError';
 import { logger } from '../../../../utils/logger';
 import { AdaptiveDialog } from './AdaptiveDialog';
@@ -37,6 +49,8 @@ import { ChannelPermissionsPanel } from './ChannelPermissionsPanel';
 import { ChannelWebhooksPanel } from './ChannelWebhooksPanel';
 
 type EditTab = 'general' | 'permissions' | 'webhooks';
+
+const NO_ROWS: NonNullable<PresetBase['rows']> = [];
 
 export interface EditChannelDialogProps {
   channel: Channel;
@@ -49,15 +63,17 @@ export interface EditChannelDialogProps {
 export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChannelDialogProps): JSX.Element {
   const uid = useId();
   const tabsId = `${uid}-tabs`;
-  const { caps } = useChannelPermissions(channel.communityId, channel.id);
+  const { caps, can } = useChannelPermissions(channel.communityId, channel.id);
   const managePermissions = caps?.managePermissions === true;
+  const canView = () => can('view');
   const showWebhooks = webhooks && channel.type === 'TEXT';
   const [tab, setTab] = useState<EditTab>('general');
   const [base, setBase] = useState<ChannelBase>(() => ({ name: channel.name, isPrivate: channel.isPrivate }));
   const [name, setName] = useState(channel.name);
-  const [isPrivate, setIsPrivate] = useState(channel.isPrivate);
+  // Null while the switch is untouched: it shows the stored privacy
+  const [privacy, setPrivacy] = useState<boolean | null>(null);
   const [presetBase, setPresetBase] = useState<PresetBase | null>(null);
-  const [preset, setPreset] = useState<PresetDraft | null>(null);
+  const [preset, setPreset] = useState<AccessDraft | null>(null);
   const [presetTouched, setPresetTouched] = useState(false);
   // The last save was refused because the stored set had moved.
   const [conflict, setConflict] = useState(false);
@@ -74,16 +90,53 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   if (
     !presetTouched &&
     presetData.status === 'success' &&
-    (presetBase === null || presetBase.stored !== presetData.stored || presetBase.revision !== presetData.revision)
+    (presetBase === null ||
+      presetBase.stored !== presetData.stored ||
+      presetBase.revision !== presetData.revision ||
+      presetBase.isPrivate !== presetData.isPrivate)
   ) {
-    setPresetBase({ stored: presetData.stored, revision: presetData.revision });
-    setPreset(presetDraftFrom(presetData.stored));
+    setPresetBase({ stored: presetData.stored, revision: presetData.revision, isPrivate: presetData.isPrivate, rows: asRows(presetData.overwrites) });
+    setPreset(accessDraftFrom(presetData.stored, asRows(presetData.overwrites)));
   }
 
   const nameError = channelNameError(name);
-  const body = channelUpdateBody({ name, isPrivate: managePermissions ? isPrivate : base.isPrivate }, base);
-  const presetDirty = managePermissions && preset !== null && presetBase !== null && presetChanged(preset, presetBase.stored);
-  const dirty = body !== null || presetDirty;
+  const { roles, actor } = presetData;
+  const viewSupported = presetData.overridableActions?.includes(VIEW) === true;
+  // From the permissions once loaded; an older server does not say, so then as the editor opened
+  const basePrivate = presetBase?.isPrivate ?? base.isPrivate;
+  const isPrivate = privacy ?? basePrivate;
+  const privacyChanged = managePermissions && isPrivate !== basePrivate;
+  // A server with View entries saves the privacy with the permissions; an older one with the channel
+  const body = channelUpdateBody(
+    { name, isPrivate: privacyChanged && !viewSupported ? isPrivate : basePrivate },
+    { name: base.name, isPrivate: basePrivate },
+  );
+  const storedRows = presetBase?.rows ?? NO_ROWS;
+  const presetDirty =
+    managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
+  const permissionsDirty = presetDirty || (viewSupported && privacyChanged);
+  const dirty = body !== null || permissionsDirty;
+
+  // The server refuses a save that would hide the channel from the person saving: say so instead.
+  const { user } = useCurrentUser();
+  const people = usePrivateChannelMembers(managePermissions && viewSupported && basePrivate ? channel.id : null);
+  const drafted = preset !== null && presetBase !== null ? draftSet(preset, presetBase.stored, storedRows, roles, actor) : null;
+  const privatizing = !basePrivate && isPrivate;
+  const locksOut =
+    viewSupported &&
+    drafted !== null &&
+    canView() &&
+    // Making it private cannot lock you out: the server adds you to its list
+    !privatizing &&
+    (isPrivate !== basePrivate || !sameRows(splitView(drafted.rows).view, splitView(storedRows).view)) &&
+    hidesFromActor({
+      rows: drafted.rows,
+      isPrivate,
+      actorRoleIds: actor.roleIds ?? [],
+      // Until the list loads, leave it to the server
+      onList: !people.query.data || people.members.some((person) => person.userId === user?.id),
+      owner: actor.bestPosition === null,
+    });
 
   // A long tab on a phone would leave the failure below the fold.
   const showFailure = useCallback((node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: 'nearest' }), []);
@@ -111,9 +164,21 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       setTab('general');
       return;
     }
-    const built = presetDirty && preset !== null ? buildDraft(preset, presetData.roles, presetData.actor) : null;
+    const change =
+      permissionsDirty && drafted !== null
+        ? {
+            preset: drafted.preset,
+            overwrites: drafted.rows,
+            includesView: viewSupported,
+            ...(viewSupported && privacyChanged ? { isPrivate } : {}),
+            ...(presetBase?.isPrivate === undefined ? {} : { expectedIsPrivate: presetBase.isPrivate }),
+          }
+        : null;
     try {
-      await save(channel.id, { body, preset: built, expectedRevision: presetBase?.revision }, () => setBase({ name: name.trim(), isPrivate: managePermissions ? isPrivate : base.isPrivate }));
+      await save(channel.id, { body, preset: change, expectedRevision: presetBase?.revision }, () =>
+        // A retry of the other half starts from what is stored now
+        setBase({ name: name.trim(), isPrivate: body?.isPrivate ?? basePrivate }),
+      );
       onClose();
     } catch (cause) {
       logger.error('Failed to save the channel:', cause);
@@ -125,6 +190,8 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         const latest = await presetData.reload();
         setTab('permissions');
         if (latest !== null) {
+          // What this user did not touch follows theirs
+          if (preset !== null && presetBase !== null) setPreset(rebaseDraft(preset, presetBase, latest));
           // The draft stays, so it no longer follows reloads.
           setPresetTouched(true);
           setPresetBase(latest);
@@ -133,7 +200,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
           setFailure("Couldn't save the permissions. Try again.");
         }
       } else if (cause instanceof ChannelSaveError && cause.step === 'permissions') {
-        setFailure(body !== null ? "The channel was saved, but its permissions weren't. Try again." : "Couldn't save the permissions. Try again.");
+        // A role deleted meanwhile: once the roles reload, the next save leaves it out
+        if (getHttpStatus(cause.cause) === 400) presetData.refetch();
+        const failed = body !== null ? "The channel was saved, but its permissions weren't. Try again." : "Couldn't save the permissions. Try again.";
+        // A refusal says what the server would not do
+        setFailure(getHttpStatus(cause.cause) === 403 ? `${failed} ${getErrorMessage(cause.cause, '')}`.trim() : failed);
       } else {
         setFailure(channelSaveMessage(cause instanceof ChannelSaveError ? cause.cause : cause, 'save'));
       }
@@ -142,7 +213,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
 
   const useTheirs = () => {
     if (presetBase === null) return;
-    setPreset(presetDraftFrom(presetBase.stored));
+    setPreset(accessDraftFrom(presetBase.stored, storedRows));
     setPresetTouched(false);
     setConflict(false);
   };
@@ -161,7 +232,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       <ChannelPermissionsPanel
         data={presetData}
         isPrivate={isPrivate}
-        onPrivateChange={setIsPrivate}
+        wasPrivate={basePrivate}
+        storedRows={storedRows}
+        canView={canView()}
+        voice={channel.type === 'VOICE'}
+        onPrivateChange={(value) => setPrivacy(value === basePrivate ? null : value)}
         draft={preset}
         onDraftChange={(next) => {
           setPresetTouched(true);
@@ -202,12 +277,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         onClose={close}
         title={channel.type === 'TEXT' ? `Edit #${base.name}` : `Edit ${base.name}`}
         size="md"
+        scroll="body"
         actions={
           <>
             <Button variant="ghost" onClick={close} disabled={saving}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty}>
+            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut}>
               Save changes
             </Button>
           </>
@@ -218,6 +294,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
           <div id={`${uid}-panel`} role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? tabElementId(tabsId, shown) : undefined}>
             {panel}
           </div>
+          {locksOut && (
+            <Alert severity="danger">
+              You wouldn&apos;t be able to see this channel any more. Keep a role of yours allowed to view it.
+            </Alert>
+          )}
           {failure !== null && (
             <div ref={showFailure}>
               <Alert severity="danger">{failure}</Alert>

@@ -21,8 +21,16 @@ import { lockHarness } from './helpers/lock-harness';
  * manager   Member plus `managerRole` (manages permissions and roles)
  * member    Member plus `subject`, the role the tests deny or allow
  * newcomer  joins during a test
+ * clerk     Member plus a role that manages permissions but not channels
  */
-const WHO = ['owner', 'boss', 'manager', 'member', 'newcomer'] as const;
+const WHO = [
+  'owner',
+  'boss',
+  'manager',
+  'member',
+  'newcomer',
+  'clerk',
+] as const;
 type Who = (typeof WHO)[number];
 
 const VIEW = RbacActions.READ_CHANNEL;
@@ -772,6 +780,403 @@ describe('Channel role visibility (e2e)', () => {
     expect(await Promise.all(both)).toEqual([204, 204]);
     await f.db.userRoles.deleteMany({
       where: { userId: f.id.manager, roleId: adminRole },
+    });
+  });
+
+  describe('privacy and permissions saved together', () => {
+    let adminRole: string;
+
+    beforeAll(async () => {
+      adminRole = (
+        await f.db.role.findFirstOrThrow({
+          where: { communityId, name: 'Community Admin' },
+        })
+      ).id;
+      await f.join(communityId, 'clerk');
+      const clerks = await f.customRole(
+        communityId,
+        51,
+        [VIEW, RbacActions.MANAGE_CHANNEL_PERMISSIONS],
+        unique('clerks'),
+      );
+      await f.give(communityId, 'clerk', clerks);
+    });
+
+    const list = (channelId: string, ...who: Who[]) =>
+      f.db.channelMembership.createMany({
+        data: who.map((w) => ({ channelId, userId: f.id[w] })),
+        skipDuplicates: true,
+      });
+
+    /** Everything a save could have changed. */
+    const stored = async (id: string) => {
+      const channel = await f.db.channel.findUniqueOrThrow({
+        where: { id },
+        select: { isPrivate: true, preset: true, name: true },
+      });
+      const rows = await f.db.channelPermissionOverwrite.findMany({
+        where: { channelId: id },
+        select: { roleId: true, allow: true, deny: true },
+        orderBy: { roleId: 'asc' },
+      });
+      const listed = await f.db.channelMembership.findMany({
+        where: { channelId: id },
+        select: { userId: true },
+        orderBy: { userId: 'asc' },
+      });
+      return { ...channel, rows, listed: listed.map((l) => l.userId) };
+    };
+
+    const isListed = async (id: string, who: Who) =>
+      (await stored(id)).listed.includes(f.id[who]);
+
+    const reads = async (who: Who, id: string) =>
+      (await as(who).get(`/messages/channel/${id}`)).status;
+
+    /** Events about the channel `who` got since `from`, by name. */
+    const since = (from: number, who: Who, id: string) =>
+      events
+        .slice(from)
+        .filter((e) => {
+          const p = e.payload as {
+            channelId?: string;
+            channel?: { id?: string };
+          };
+          return e.who === who && (p.channelId ?? p.channel?.id) === id;
+        })
+        .map((e) => e.event);
+
+    const both = (
+      who: Who,
+      id: string,
+      isPrivate: boolean,
+      overwrites: Row[],
+      extra: object = {},
+    ) => save(who, id, overwrites, { includesView: true, isPrivate, ...extra });
+
+    it('made public with a View deny in one save, the denied member never gets in', async () => {
+      const id = await createChannel(true);
+      expect(await reads('member', id)).toBe(403);
+      expect(await receives('member', id)).toBe(false);
+      const from = events.length;
+
+      await both('owner', id, false, [denyView(subject)]).expect(200);
+
+      expect(await reads('member', id)).toBe(403);
+      expect(await receives('member', id)).toBe(false);
+      expect(await reads('boss', id)).toBe(200);
+      expect((await stored(id)).isPrivate).toBe(false);
+      // One announcement of the change, and nothing about the content
+      expect(since(from, 'member', id).sort()).toEqual([
+        ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+      ]);
+      expect(since(from, 'owner', id)).toEqual(
+        expect.arrayContaining([
+          ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+          ServerEvents.CHANNEL_UPDATED,
+        ]),
+      );
+    });
+
+    it('made private while its View deny is lifted, old list rows of denied people go', async () => {
+      const id = await createChannel();
+      await save('owner', id, [denyView(subject)]).expect(200);
+      await list(id, 'member', 'boss');
+      expect(await reads('member', id)).toBe(403);
+      expect(await receives('member', id)).toBe(false);
+
+      await both('owner', id, true, []).expect(200);
+
+      expect(await reads('member', id)).toBe(403);
+      expect(await receives('member', id)).toBe(false);
+      expect((await listedIn('member', id))[0]).toBe(false);
+      expect(await isListed(id, 'member')).toBe(false);
+      // Those who saw it keep their place
+      expect(await isListed(id, 'boss')).toBe(true);
+      expect(await reads('boss', id)).toBe(200);
+    });
+
+    it('made public while the deny is lifted, the member gets in at once', async () => {
+      const id = await createChannel(true);
+      expect(await reads('member', id)).toBe(403);
+
+      await both('owner', id, false, []).expect(200);
+
+      expect(await reads('member', id)).toBe(200);
+      expect(await receives('member', id)).toBe(true);
+    });
+
+    it('made private with a View allow, the allowed member stays and others go', async () => {
+      const id = await createChannel();
+      expect(await receives('member', id)).toBe(true);
+
+      await both('owner', id, true, [allowView(subject)]).expect(200);
+      expect(await reads('member', id)).toBe(200);
+      expect(await receives('member', id)).toBe(true);
+
+      await both('owner', id, true, []).expect(200);
+      expect(await reads('member', id)).toBe(403);
+      expect(await receives('member', id)).toBe(false);
+    });
+
+    it('judges the final state, and keeps the saver on the list', async () => {
+      const id = await createChannel();
+      // Alone, making it private would hide it from the admin
+      await both('manager', id, true, []).expect(403);
+      await both('manager', id, true, [allowView(adminRole)]).expect(200);
+      expect(await reads('boss', id)).toBe(200);
+      expect(await isListed(id, 'manager')).toBe(true);
+      expect(await reads('manager', id)).toBe(200);
+    });
+
+    /** A refused save leaves the channel, its rows and its list alone. */
+    const refused = async (
+      status: number,
+      id: string,
+      request: () => PromiseLike<{ status: number; body: unknown }>,
+    ) => {
+      const before = await stored(id);
+      const from = events.length;
+      const res = await request();
+      expect([res.status, res.body]).toEqual([status, expect.anything()]);
+      expect(await stored(id)).toEqual(before);
+      await receives('member', id);
+      expect(
+        since(from, 'member', id).filter(
+          (e) => e !== String(ServerEvents.NEW_MESSAGE),
+        ),
+      ).toEqual([]);
+      return res.body as { message: string };
+    };
+    /** A change that would be saved if the privacy were not in the way. */
+    const quiet = (): Row => ({
+      targetType: 'ROLE',
+      roleId: subject,
+      allow: [],
+      deny: [RbacActions.CREATE_MESSAGE],
+    });
+
+    it('refuses someone who may not change privacy, and saves nothing', async () => {
+      const id = await createChannel();
+      await list(id, 'member');
+      await refused(403, id, () => both('clerk', id, true, [quiet()]));
+      // Without the manage permission the save is refused as before
+      await refused(403, id, () => both('member', id, true, []));
+      // The same value changes nothing about privacy
+      await both('clerk', id, false, [quiet()]).expect(200);
+    });
+
+    it('refuses to hide it from people ranked at or above, and saves nothing', async () => {
+      const id = await createChannel();
+      await list(id, 'member');
+      const body = await refused(403, id, () =>
+        both('manager', id, true, [quiet()]),
+      );
+      expect(body.message).toContain('ranked at or above you');
+    });
+
+    it('refuses to publish over someone ranked above, and saves nothing', async () => {
+      const id = await createChannel(true);
+      await list(id, 'boss', 'manager');
+      await refused(403, id, () => both('manager', id, false, [quiet()]));
+    });
+
+    it('refuses a View deny on a higher role, and saves nothing', async () => {
+      const id = await createChannel(true);
+      await list(id, 'manager');
+      await f.db.channelMembership.deleteMany({
+        where: { channelId: id, userId: f.id.owner },
+      });
+      await refused(403, id, () =>
+        both('manager', id, false, [denyView(adminRole)]),
+      );
+    });
+
+    it('refuses a save that would hide it from the saver, and saves nothing', async () => {
+      const id = await createChannel(true);
+      await list(id, 'manager');
+      // Nobody ranked above the manager is on the list to refuse it instead
+      await f.db.channelMembership.deleteMany({
+        where: { channelId: id, userId: f.id.owner },
+      });
+      const first = await refused(403, id, () =>
+        both('manager', id, false, [denyView(managerRole)]),
+      );
+      expect(first.message).toContain('hide the channel from you');
+      // A deny already stored counts too, once the list no longer does
+      await save('owner', id, [denyView(managerRole)]).expect(200);
+      const body = await refused(403, id, () =>
+        both('manager', id, false, [denyView(managerRole)]),
+      );
+      expect(body.message).toContain('hide the channel from you');
+    });
+
+    it('refuses someone who cannot see the channel, and saves nothing', async () => {
+      const id = await createChannel(true);
+      await refused(403, id, () => both('manager', id, false, []));
+    });
+
+    it('refuses a stale revision or a bad row, and saves nothing', async () => {
+      const id = await createChannel(true);
+      await refused(409, id, () =>
+        both('owner', id, false, [quiet()], { expectedRevision: 'old' }),
+      );
+      await refused(400, id, () =>
+        both('owner', id, false, [
+          { targetType: 'EVERYONE', allow: [], deny: [VIEW] },
+        ]),
+      );
+    });
+
+    it('of two saves made at once, one is saved whole and the other refused', async () => {
+      const id = await createChannel();
+      const { revision } = (
+        await as('owner').get(`/channels/${id}/overwrites`).expect(200)
+      ).body as { revision: string };
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      await gate.locked;
+      const saves = [
+        both('owner', id, true, [allowView(subject)], {
+          expectedRevision: revision,
+        }),
+        both('owner', id, false, [denyView(subject)], {
+          expectedRevision: revision,
+        }),
+      ].map((req) => Promise.resolve(req).then((r) => r.status));
+      await waitBlocked(2);
+      await gate.release();
+
+      const [first, second] = await Promise.all(saves);
+      expect([first, second].sort()).toEqual([200, 409]);
+      const after = await stored(id);
+      expect(after.isPrivate).toBe(first === 200);
+      expect(after.rows).toEqual([
+        first === 200
+          ? { roleId: subject, allow: [VIEW], deny: [] }
+          : { roleId: subject, allow: [], deny: [VIEW] },
+      ]);
+    });
+
+    /** What an editor loaded: the revision and the privacy. */
+    const loaded = async (id: string) => {
+      const body = (
+        await as('owner').get(`/channels/${id}/overwrites`).expect(200)
+      ).body as { revision: string; isPrivate: boolean };
+      return {
+        expectedRevision: body.revision,
+        expectedIsPrivate: body.isPrivate,
+      };
+    };
+
+    it.each([
+      // An allow meant for a public channel would open the private one
+      ['private', false, [] as string[], 'allow'],
+      // Clearing a deny that looked redundant would open the public one
+      ['public', true, ['deny'], 'none'],
+    ])(
+      'refuses a save when the channel was made %s since it was loaded',
+      async (_to, wasPrivate, before, sends) => {
+        const id = await createChannel(wasPrivate);
+        if (before.length > 0) {
+          await save('owner', id, [denyView(subject)]).expect(200);
+        }
+        const editor = await loaded(id);
+        expect(editor.expectedIsPrivate).toBe(wasPrivate);
+        await as('owner')
+          .patch(`/channels/${id}`, { isPrivate: !wasPrivate })
+          .expect(200);
+        expect(await reads('member', id)).toBe(403);
+        // The change of privacy alone leaves the revision as it was
+        expect((await loaded(id)).expectedRevision).toBe(
+          editor.expectedRevision,
+        );
+        const rows = sends === 'allow' ? [allowView(subject)] : [];
+
+        await refused(409, id, () =>
+          save('owner', id, rows, { includesView: true, ...editor }),
+        );
+        expect(await reads('member', id)).toBe(403);
+        // Loaded again, the same save is a decision about the new state
+        await save('owner', id, rows, {
+          includesView: true,
+          ...(await loaded(id)),
+        }).expect(200);
+      },
+    );
+
+    it.each([
+      ['private', false],
+      ['public', true],
+    ])(
+      'refuses a save when the channel is made %s while it waits',
+      async (_to, wasPrivate) => {
+        const id = await createChannel(wasPrivate);
+        const editor = await loaded(id);
+        const gate = hold(
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${id} FOR UPDATE`,
+        );
+        await gate.locked;
+        const saving = Promise.resolve(
+          save('owner', id, [allowView(subject)], {
+            includesView: true,
+            ...editor,
+          }),
+        ).then((r) => r.status);
+        await waitBlocked(1);
+        await gate.release((tx) =>
+          tx.channel.update({
+            where: { id },
+            data: { isPrivate: !wasPrivate },
+          }),
+        );
+        expect(await saving).toBe(409);
+        expect((await stored(id)).rows).toEqual([]);
+      },
+    );
+
+    it('is refused when the saver loses the channel while it waits', async () => {
+      const id = await createChannel(true);
+      await list(id, 'manager');
+      await f.db.channelMembership.deleteMany({
+        where: { channelId: id, userId: f.id.owner },
+      });
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      await gate.locked;
+      const saving = Promise.resolve(both('manager', id, false, [])).then(
+        (r) => r.status,
+      );
+      await waitBlocked(1);
+      await gate.release((tx) =>
+        tx.channelMembership.delete({
+          where: {
+            userId_channelId: { userId: f.id.manager, channelId: id },
+          },
+        }),
+      );
+      expect(await saving).toBe(403);
+      expect((await stored(id)).isPrivate).toBe(true);
+    });
+
+    it("counts who on a public channel's list would keep it", async () => {
+      const id = await createChannel();
+      await list(id, 'member', 'boss');
+      await save('owner', id, [denyView(subject)]).expect(200);
+      const count = async () =>
+        (
+          (await as('owner').get(`/channels/${id}/overwrites`).expect(200))
+            .body as { keptOnListCount?: number }
+        ).keptOnListCount;
+      // owner and boss; not the denied member
+      expect(await count()).toBe(2);
+      await both('owner', id, true, []).expect(200);
+      expect(await count()).toBeUndefined();
     });
   });
 });

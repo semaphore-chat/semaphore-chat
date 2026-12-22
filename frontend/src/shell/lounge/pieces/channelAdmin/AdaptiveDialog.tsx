@@ -13,9 +13,11 @@ export interface AdaptiveDialogProps {
   children: ReactNode;
   actions: ReactNode;
   size?: 'sm' | 'md';
+  /** The Dialog's `scroll`; a Sheet always keeps its actions in view. */
+  scroll?: 'dialog' | 'body';
 }
 
-export function AdaptiveDialog({ open, onClose, title, description, children, actions, size = 'sm' }: AdaptiveDialogProps): JSX.Element {
+export function AdaptiveDialog({ open, onClose, title, description, children, actions, size = 'sm', scroll }: AdaptiveDialogProps): JSX.Element {
   const phone = useWidthRange() === 'phone';
   if (phone) {
     return (
@@ -32,7 +34,7 @@ export function AdaptiveDialog({ open, onClose, title, description, children, ac
     );
   }
   return (
-    <Dialog open={open} onClose={onClose} title={title} description={description} actions={actions} size={size}>
+    <Dialog open={open} onClose={onClose} title={title} description={description} actions={actions} size={size} scroll={scroll}>
       {children}
     </Dialog>
   );

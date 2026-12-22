@@ -2,7 +2,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
-import { invalidateModerationQueries } from '../../utils/queryInvalidation';
+import { invalidateModerationQueries, invalidateViewerQueries } from '../../utils/queryInvalidation';
 
 export const handleUserBanned: SocketEventHandler<typeof ServerEvents.USER_BANNED> = (
   _payload,
@@ -10,6 +10,7 @@ export const handleUserBanned: SocketEventHandler<typeof ServerEvents.USER_BANNE
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // An open profile's "Member since" and roles: they're no longer a member.
+  invalidateViewerQueries(queryClient);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
   // Moderators watching the lists and the log: this action added an entry.
@@ -33,6 +34,7 @@ export const handleUserKicked: SocketEventHandler<typeof ServerEvents.USER_KICKE
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // An open profile's "Member since" and roles: they're no longer a member.
+  invalidateViewerQueries(queryClient);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
   // Moderators watching the lists and the log: this action added an entry.

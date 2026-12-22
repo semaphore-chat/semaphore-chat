@@ -128,6 +128,86 @@ describe('ChannelPermissionsService', () => {
       });
     });
 
+    describe('with isPrivate', () => {
+      const privatize = () => ({ ...announcement(), isPrivate: true });
+      const sent = () => websocket.sendToRoom.mock.calls.map((c) => c[1]);
+
+      beforeEach(() => {
+        db.channel.findUnique.mockImplementation((args: { select: object }) =>
+          Promise.resolve(
+            'preset' in args.select
+              ? {
+                  id: CHANNEL,
+                  preset: ChannelPreset.ANNOUNCEMENT,
+                  isPrivate: false,
+                  overwrites: [],
+                }
+              : { id: CHANNEL, communityId: COMMUNITY },
+          ),
+        );
+        db.channel.update.mockResolvedValue({
+          id: CHANNEL,
+          communityId: COMMUNITY,
+          createdAt: new Date(),
+        });
+        channelAccess.viewersAmong.mockResolvedValue(new Set([admin.id]));
+        channelAccess.stillAllows.mockResolvedValue(true);
+        db.$queryRaw.mockResolvedValue([{ id: MOD_ROLE }]);
+      });
+
+      it('writes privacy and overwrites in one transaction and announces each once', async () => {
+        await service.replaceOverwrites(CHANNEL, privatize(), admin);
+
+        expect(db.$transaction).toHaveBeenCalledTimes(1);
+        expect(db.channel.update).toHaveBeenCalledWith({
+          where: { id: CHANNEL },
+          data: { preset: ChannelPreset.ANNOUNCEMENT, isPrivate: true },
+        });
+        expect(channelAccess.dropHiddenListRows).toHaveBeenCalledTimes(1);
+        // Read before the overwrites are written
+        expect(
+          channelAccess.dropHiddenListRows.mock.invocationCallOrder[0],
+        ).toBeLessThan(
+          db.channelPermissionOverwrite.deleteMany.mock.invocationCallOrder[0],
+        );
+        expect(events.emitAsync).toHaveBeenCalledTimes(1);
+        expect(sent()).toEqual([
+          ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+          ServerEvents.CHANNEL_UPDATED,
+        ]);
+        expect(websocket.sendToRoom.mock.calls[0][0]).toBe(
+          `community:${COMMUNITY}`,
+        );
+      });
+
+      it('writes nothing for someone who may not update the channel', async () => {
+        channelAccess.stillAllows.mockResolvedValue(false);
+
+        await expect(
+          service.replaceOverwrites(CHANNEL, privatize(), admin),
+        ).rejects.toBeInstanceOf(ForbiddenException);
+        expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+        expect(db.channel.update).not.toHaveBeenCalled();
+        expect(sent()).toEqual([]);
+      });
+
+      it('asks nothing more when the value is the stored one', async () => {
+        channelAccess.stillAllows.mockResolvedValue(false);
+
+        await service.replaceOverwrites(
+          CHANNEL,
+          { ...announcement(), isPrivate: false },
+          admin,
+        );
+
+        expect(db.channel.update).toHaveBeenCalledWith({
+          where: { id: CHANNEL },
+          data: { preset: ChannelPreset.ANNOUNCEMENT },
+        });
+        expect(sent()).toEqual([ServerEvents.CHANNEL_PERMISSIONS_UPDATED]);
+      });
+    });
+
     const concurrentDeny = {
       targetType: OverwriteTarget.ROLE,
       roleId: MOD_ROLE,

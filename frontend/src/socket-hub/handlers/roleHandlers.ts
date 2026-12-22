@@ -2,6 +2,16 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
+import { invalidateViewerQueries } from '../../utils/queryInvalidation';
+import { userControllerGetProfileQueryKey } from '../../api-client/@tanstack/react-query.gen';
+
+/** Which channels `userId` sees may have changed: only their own client refetches the list. */
+function invalidateOwnChannels(queryClient: QueryClient, userId: string) {
+  const me = queryClient.getQueryData<{ id: string }>(userControllerGetProfileQueryKey());
+  // Not known yet who this is: refetch rather than miss a channel
+  if (me && me.id !== userId) return;
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'channelsControllerFindAllForCommunity' }] });
+}
 
 /**
  * Invalidate membership queries so the member list re-fetches roles.
@@ -9,6 +19,8 @@ import { invalidateChannelPermissionQueries } from './communityHandlers';
  * (create/update/delete/assign/unassign) should refresh membership data.
  */
 function invalidateMembershipQueries(queryClient: QueryClient) {
+  // A role can decide who sees a channel
+  invalidateViewerQueries(queryClient);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // One member's entry carries their roles too (the profile's "Roles").
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
@@ -45,23 +57,25 @@ export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELE
 };
 
 export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASSIGNED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
+  invalidateOwnChannels(queryClient, payload.userId);
   invalidateChannelPermissionQueries(queryClient);
   invalidateMembershipQueries(queryClient);
 };
 
 export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_UNASSIGNED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
+  invalidateOwnChannels(queryClient, payload.userId);
   invalidateChannelPermissionQueries(queryClient);
   invalidateMembershipQueries(queryClient);
 };

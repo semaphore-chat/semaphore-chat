@@ -7,6 +7,7 @@ import {
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import {
+  Channel,
   ChannelPreset,
   InstanceRole,
   OverwriteTarget,
@@ -16,15 +17,20 @@ import {
 import {
   mergeView,
   type PresetOverwrite,
-  ServerEvents,
   splitView,
 } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { WebsocketService } from '@/websocket/websocket.service';
-import { RoomEvents } from '@/rooms/room-subscription.events';
-import { RoomName } from '@/common/utils/room-name.util';
 import { PermissionsService } from '@/roles/permissions.service';
 import { lockMembershipShared } from '@/channels/channel-lock.util';
+import {
+  announceChannelChange,
+  assertHoldsManagePermissions,
+  assertMayStillChangePrivacy,
+  assertPrivacyChangeRespectsRanks,
+  keepActorListed,
+  prepareHiding,
+} from '@/channels/channel-privacy.util';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import {
   effectiveForRoleSet,
@@ -93,6 +99,8 @@ export class ChannelPermissionsService {
       select: {
         id: true,
         preset: true,
+        // channel-visibility: shown to editors, not used for visibility
+        isPrivate: true,
         overwrites: {
           where: { targetType: { in: API_TARGETS } },
           select: OVERWRITE_SELECT,
@@ -104,9 +112,13 @@ export class ChannelPermissionsService {
     return {
       channelId: channel.id,
       preset: channel.preset,
+      // channel-visibility: shown to editors, not used for visibility
+      isPrivate: channel.isPrivate,
       overwrites: channel.overwrites,
       revision: overwritesRevision(channel.preset, channel.overwrites),
       overridableActions: [...OVERWRITABLE_ACTIONS],
+      keptOnListCount:
+        await this.channelAccessService.listedViewerCount(channelId),
     };
   }
 
@@ -146,7 +158,10 @@ export class ChannelPermissionsService {
     }));
   }
 
-  /** Replaces the channel's EVERYONE/ROLE overwrites atomically. */
+  /**
+   * Replaces the channel's EVERYONE/ROLE overwrites atomically, and with them,
+   * when `isPrivate` is sent, its privacy.
+   */
   async replaceOverwrites(
     channelId: string,
     dto: ReplaceChannelOverwritesDto,
@@ -180,16 +195,27 @@ export class ChannelPermissionsService {
         'EVERYONE can’t be allowed or denied View: make the channel private instead',
       );
     }
+    const privacyServices = {
+      permissionsService: this.permissionsService,
+      channelAccessService: this.channelAccessService,
+    };
     let viewChanged = false;
+    let privacyChanged = false;
+    let updated: Channel | null = null;
 
     // Validation compares against what is stored, so the write only happens
     // if that is still stored: otherwise start over against the new state.
     let written = false;
     for (let attempt = 0; !written && attempt <= MAX_RETRIES; attempt++) {
       const stored = await this.readStored(this.databaseService, channelId);
+      // The privacy is not in the revision: an editor that changes it with a
+      // PATCH first would refuse its own save. A change under this save is
+      // caught under the lock and ends here on the next attempt.
       if (
-        dto.expectedRevision != null &&
-        dto.expectedRevision !== stored.revision
+        (dto.expectedRevision != null &&
+          dto.expectedRevision !== stored.revision) ||
+        (dto.expectedIsPrivate != null &&
+          dto.expectedIsPrivate !== stored.private)
       ) {
         break;
       }
@@ -209,21 +235,48 @@ export class ChannelPermissionsService {
           ChannelPreset.CUSTOM,
           splitView(stored.overwrites).view,
         ) !== overwritesRevision(ChannelPreset.CUSTOM, splitView(rows).view);
+      // channel-visibility: the change asked for; judged by ChannelAccessService
+      const toPrivate = dto.isPrivate ?? stored.private;
+      privacyChanged = toPrivate !== stored.private;
+      const hiding = privacyChanged && toPrivate;
+      const notOwner = actor.role !== InstanceRole.OWNER;
+      // What PATCH requires to change privacy, on top of the guard's
+      if (privacyChanged && notOwner) {
+        await assertHoldsManagePermissions(
+          privacyServices,
+          actor.id,
+          channel.communityId,
+        );
+      }
       const positions = await this.validate(
         channel.communityId,
         channelId,
         rows,
         actor,
         stored.overwrites,
+        toPrivate,
+        hiding,
       );
 
       written = await this.databaseService.$transaction(async (tx) => {
         // Serializes saves of this channel until commit
         await tx.$queryRaw`SELECT "id" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`;
-        const judgesView = viewChanged && actor.role !== InstanceRole.OWNER;
-        // A kick of the saver waits (users and memberships before roles)
-        if (judgesView) {
+        const judgesView = (viewChanged || privacyChanged) && notOwner;
+        // A kick of the saver waits (users and memberships before roles).
+        // Hiding it writes their list row, so their membership comes first.
+        if (judgesView || hiding) {
           await lockMembershipShared(tx, actor.id, channel.communityId);
+        }
+        // Their right to change privacy, before anything is written
+        if (privacyChanged && notOwner) {
+          await assertMayStillChangePrivacy(
+            privacyServices,
+            tx,
+            actor.id,
+            channelId,
+          );
+        }
+        if (judgesView) {
           await this.channelAccessService.lockUserRoles(
             tx,
             actor.id,
@@ -257,10 +310,33 @@ export class ChannelPermissionsService {
           return false;
         }
 
+        if (privacyChanged && notOwner) {
+          await assertPrivacyChangeRespectsRanks(
+            privacyServices,
+            {
+              toPrivate,
+              channelId,
+              communityId: channel.communityId,
+              actorId: actor.id,
+              overwrites: rows,
+            },
+            tx,
+          );
+        }
         // Again under the lock: the saver may have lost the channel meanwhile
         if (judgesView) {
-          await this.assertKeepsView(channelId, actor.id, rows, tx);
+          await this.assertKeepsView(
+            channelId,
+            actor.id,
+            { overwrites: rows, private: toPrivate },
+            hiding,
+            tx,
+          );
         }
+        // Who had what is read before anything below writes
+        const actorSees =
+          hiding &&
+          (await prepareHiding(privacyServices, tx, channelId, actor.id));
 
         await tx.channelPermissionOverwrite.deleteMany({
           where: { channelId, targetType: { in: API_TARGETS } },
@@ -270,10 +346,18 @@ export class ChannelPermissionsService {
             data: rows.map((r) => ({ ...r, channelId })),
           });
         }
-        await tx.channel.update({
+        const row = await tx.channel.update({
           where: { id: channelId },
-          data: { preset: dto.preset },
+          data: {
+            preset: dto.preset,
+            // channel-visibility: written with the overwrites, decides nothing
+            ...(privacyChanged ? { isPrivate: toPrivate } : {}),
+          },
         });
+        if (actorSees) {
+          await keepActorListed(tx, channelId, channel.communityId, actor.id);
+        }
+        updated = privacyChanged ? row : null;
         return true;
       });
     }
@@ -283,21 +367,22 @@ export class ChannelPermissionsService {
       );
     }
 
-    // Visibility may have changed: resync the channel's socket room before
-    // telling clients.
-    await this.eventEmitter.emitAsync(RoomEvents.CHANNEL_VISIBILITY_CHANGED, {
-      channelId,
-      communityId: channel.communityId,
-    });
     // Only the channel's audience hears about it (the community room for a
-    // channel everyone sees, otherwise just its viewers). When View changed,
-    // the whole community (ids only): whoever lost or gained it must refetch.
-    this.websocketService.sendToRoom(
-      viewChanged
-        ? RoomName.community(channel.communityId)
-        : await this.channelAccessService.audienceRoomFor(channelId),
-      ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
-      { communityId: channel.communityId, channelId },
+    // channel everyone sees, otherwise just its viewers). When View or privacy
+    // changed, the whole community: whoever lost or gained it must refetch.
+    await announceChannelChange(
+      {
+        channelAccessService: this.channelAccessService,
+        websocketService: this.websocketService,
+        eventEmitter: this.eventEmitter,
+      },
+      {
+        channelId,
+        communityId: channel.communityId,
+        resync: true,
+        permissionsTo: viewChanged || privacyChanged ? 'community' : 'audience',
+        updated,
+      },
     );
 
     return this.getOverwrites(channelId);
@@ -328,18 +413,22 @@ export class ChannelPermissionsService {
     return caps;
   }
 
-  /** The saver sees the channel now, and still would with `rows`. */
+  /**
+   * The saver sees the channel now, and still would after the save. Hiding it
+   * puts them on its member list, so then only the first is asked.
+   */
   private async assertKeepsView(
     channelId: string,
     actorId: string,
-    rows: OverwriteRow[],
+    change: { overwrites: OverwriteRow[]; private: boolean },
+    hiding: boolean,
     database?: Prisma.TransactionClient,
   ): Promise<void> {
-    const sees = (change: { overwrites?: typeof rows }) =>
+    const sees = (proposed: Partial<typeof change>) =>
       this.channelAccessService.viewersAmong(
         channelId,
         [actorId],
-        change,
+        proposed,
         database,
       );
     // One after the other: a transaction has one connection
@@ -348,7 +437,7 @@ export class ChannelPermissionsService {
         'Only people who can see this channel can change who sees it',
       );
     }
-    if (!(await sees({ overwrites: rows })).has(actorId)) {
+    if (!hiding && !(await sees(change)).has(actorId)) {
       throw new ForbiddenException(
         'This would hide the channel from you; keep a role of yours allowed',
       );
@@ -410,6 +499,8 @@ export class ChannelPermissionsService {
     }[],
     actor: UserEntity,
     existing: OverwriteRow[],
+    toPrivate: boolean,
+    hiding: boolean,
   ): Promise<Map<string, number> | undefined> {
     let everyoneCount = 0;
     const roleIds = new Set<string>();
@@ -505,9 +596,10 @@ export class ChannelPermissionsService {
     const viewChanged = changed.some((c) =>
       c.actions.includes(RbacActions.READ_CHANNEL),
     );
-    const proposed = { overwrites: rows };
+    // Judged on the state the whole save makes
+    const proposed = { overwrites: rows, private: toPrivate };
     if (viewChanged) {
-      await this.assertKeepsView(channelId, actor.id, rows);
+      await this.assertKeepsView(channelId, actor.id, proposed, hiding);
     }
 
     // 2. Role hierarchy (as moderation; lower position = higher rank).
