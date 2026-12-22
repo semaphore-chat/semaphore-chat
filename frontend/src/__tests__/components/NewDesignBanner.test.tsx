@@ -103,8 +103,8 @@ describe('NewDesignBanner', () => {
     expect(screen.queryByText(TEXT)).toBeNull();
   });
 
-  it('"Try it" on a page the new shell does not show yet (Home) lands on the inbox', async () => {
-    const { user } = renderWithProviders(tree(), { routerProps: { initialEntries: ['/'] } });
+  it('"Try it" on a page the new shell does not show (a debug page) lands on the inbox', async () => {
+    const { user } = renderWithProviders(tree(), { routerProps: { initialEntries: ['/debug/notifications'] } });
     await user.click(await screen.findByRole('button', { name: 'Try it' }));
     expect(screen.getByTestId('where')).toHaveTextContent('/direct-messages');
   });
