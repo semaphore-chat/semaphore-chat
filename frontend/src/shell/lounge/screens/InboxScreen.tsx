@@ -14,7 +14,8 @@ import { Button, ChatPane, Icon, Stack, Text, useWidthRange } from '../../../kit
 import { legacyGroupRedirect } from '../../../data/inbox';
 import { noteReplacing } from '../../routeMemory';
 import { NewDmSheetConnected } from '../pieces/inbox/NewDmSheet';
-import { FirstStep, useFirstStep } from '../pieces/inbox/firstStep';
+import { FirstStep } from '../pieces/inbox/firstStep';
+import { useFirstStep } from '../pieces/inbox/useFirstStep';
 import type { ThreeIslandsScreen } from '../screen';
 
 export function InboxHome(): JSX.Element | null {

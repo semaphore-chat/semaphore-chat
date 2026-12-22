@@ -49,7 +49,8 @@ import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { LOUNGE_ROW_ATTRIBUTE, rememberActivatedRow } from '../../routeMemory';
 import { DmRow, MentionRow } from './inbox/InboxRows';
 import { NewDmSheetConnected } from './inbox/NewDmSheet';
-import { FirstStep, useFirstStep } from './inbox/firstStep';
+import { FirstStep } from './inbox/firstStep';
+import { useFirstStep } from './inbox/useFirstStep';
 import { combineLoads, EMPTY, INBOX_TABS, inboxRowHref, TAB_LABEL } from './inbox/inboxModel';
 
 function InboxSkeleton(): JSX.Element {
