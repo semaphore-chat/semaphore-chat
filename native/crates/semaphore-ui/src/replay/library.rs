@@ -164,16 +164,19 @@ impl ClipLibrary {
             cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone()))
         };
         let download = if downloading {
-            with_tip(div().id("clip-downloading"), "Downloading...")
-                .size(px(34.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Spinner::new(SharedString::from(format!("clip-dl-{id}")))
-                        .size(crate::kit::IconSize::Md),
-                )
-                .into_any_element()
+            with_tip(
+                div().id(SharedString::from(format!("clip-downloading-{id}"))),
+                "Downloading...",
+            )
+            .size(px(34.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Spinner::new(SharedString::from(format!("clip-dl-{id}")))
+                    .size(crate::kit::IconSize::Md),
+            )
+            .into_any_element()
         } else {
             IconButton::new(
                 SharedString::from(format!("clip-download-{id}")),
