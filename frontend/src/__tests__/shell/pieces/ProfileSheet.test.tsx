@@ -28,6 +28,18 @@ const API = 'http://localhost:3000/api';
 let friendRequests: string[];
 let membershipReads: string[];
 let clipReads: string[];
+let clips: unknown[];
+const chunk = vi.hoisted(() => ({ broken: false }));
+// A chunk that could not be loaded reads, to the boundary around it, as a component that throws.
+vi.mock('../../../shell/lounge/pieces/replay/PublicClips', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../shell/lounge/pieces/replay/PublicClips')>();
+  return {
+    default: (props: Parameters<typeof actual.default>[0]) => {
+      if (chunk.broken) throw new Error('Failed to fetch dynamically imported module');
+      return <actual.default {...props} />;
+    },
+  };
+});
 /** While set, the member entry waits for it. */
 let slowMembership: Promise<void> | null;
 
@@ -44,6 +56,8 @@ beforeEach(() => {
   friendRequests = [];
   membershipReads = [];
   clipReads = [];
+  clips = [];
+  chunk.broken = false;
   slowMembership = null;
   let friendship: Record<string, unknown> = { status: null, direction: null, friendshipId: null };
   server.use(
@@ -81,7 +95,7 @@ beforeEach(() => {
     http.get(`${API}/presence/user/:id`, ({ params }) => HttpResponse.json({ userId: params.id, isOnline: true })),
     http.get(`${API}/livekit/clips/user/:userId`, ({ params }) => {
       clipReads.push(String(params.userId));
-      return HttpResponse.json([]);
+      return HttpResponse.json(clips);
     }),
     http.get(`${API}/friends/status/:id`, () => HttpResponse.json(friendship)),
     http.post(`${API}/friends/request/:id`, ({ params }) => {
@@ -137,9 +151,13 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
   });
 
   it('shows their public clips under the profile, and none under your own', async () => {
+    clips = [
+      { id: 'c-1', fileId: 'f-1', durationSeconds: 30, isPublic: true, capturedAt: '2026-03-01T00:00:00Z', sizeBytes: 1, filename: 'boss.mp4' },
+    ];
     const { user, unmount } = show('u-aiko');
     await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
-    expect(await within(sheet()).findByText('This user has no public clips to show.')).toBeInTheDocument();
+    expect(await within(sheet()).findByRole('heading', { name: 'boss.mp4' })).toBeInTheDocument();
+    expect(within(sheet()).getByRole('heading', { name: 'Public clips' })).toBeInTheDocument();
     expect(clipReads).toEqual(['u-aiko']);
     unmount();
 
@@ -148,6 +166,27 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
     await within(sheet()).findByRole('button', { name: 'Edit profile' });
     expect(within(sheet()).queryByText('Public clips')).toBeNull();
     expect(clipReads).toEqual(['u-aiko']);
+  });
+
+  it('says nothing about clips for someone with no public ones', async () => {
+    const { user } = show('u-aiko');
+    await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    await within(sheet()).findByRole('heading', { name: 'Aiko' });
+    await waitFor(() => expect(clipReads).toEqual(['u-aiko']));
+    await delay(50);
+    expect(within(sheet()).queryByText('Public clips')).toBeNull();
+    expect(within(sheet()).queryByText(/No clips yet/)).toBeNull();
+  });
+
+  it('keeps the profile when the clips could not load, and offers a retry', async () => {
+    chunk.broken = true;
+    const { user } = show('u-aiko');
+    await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    expect(await within(sheet()).findByText("Couldn't load clips.")).toBeInTheDocument();
+    expect(within(sheet()).getByRole('heading', { name: 'Aiko' })).toBeInTheDocument();
+    chunk.broken = false;
+    await user.click(within(sheet()).getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(within(sheet()).queryByText("Couldn't load clips.")).toBeNull());
   });
 
   it('Message opens the conversation and closes the Sheet', async () => {

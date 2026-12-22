@@ -13,7 +13,7 @@
  * that do not fit (Share, Capture replay, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
  * `RoomOverlay`: a Popover beside the cog (after the soundboard), a Sheet on a phone or a touch-first device.
  */
-import { lazy, Suspense, useEffect, useRef, useState, type JSX, type Ref } from 'react';
+import { useEffect, useRef, useState, type JSX, type Ref } from 'react';
 import { Icon, IconButton, ListRow, Sheet, Spinner, Stack, Text, useWidthRange, type IconName } from '../../../../kit';
 import { useStageCallControls } from '../../screen';
 import { useCallBarModel, type CallBarModel } from '../../../../data/callBar';
@@ -29,9 +29,11 @@ import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
 import { RoomVoiceSettings } from './RoomVoiceSettings';
+import { retryableLazy } from '../../pieces/retryableLazy';
+import { CaptureUnavailable } from '../../pieces/replay/unavailable';
 
 // The capture dialog (and its trim) is fetched when first opened.
-const CaptureDialog = lazy(() => import('../../pieces/replay/CaptureDialog'));
+const CaptureDialog = retryableLazy(() => import('../../pieces/replay/CaptureDialog'));
 
 export interface RoomToggle {
   on: boolean;
@@ -360,13 +362,18 @@ export function RoomControls({
         more={more}
       />
       {captureMounted && (
-        <Suspense fallback={null}>
-          <CaptureDialog
-            open={captureOpen}
-            communityId={model?.place.kind === 'channel' ? (model.place.communityId ?? undefined) : undefined}
-            onClose={() => setCaptureOpen(false)}
-          />
-        </Suspense>
+        <CaptureDialog
+          resetKey=""
+          pending={null}
+          failed={(retry) => (
+            <CaptureUnavailable open={captureOpen} onClose={() => setCaptureOpen(false)} onRetry={retry} />
+          )}
+          props={{
+            open: captureOpen,
+            communityId: model?.place.kind === 'channel' ? (model.place.communityId ?? undefined) : undefined,
+            onClose: () => setCaptureOpen(false),
+          }}
+        />
       )}
       {communityId !== null && (
         <RoomOverlay

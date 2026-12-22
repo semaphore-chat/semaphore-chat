@@ -140,9 +140,19 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
       .then(({ data }) => {
         if (cancelled) return;
         snapshotSettledRef.current = true;
-        const newMax = data.durationSeconds;
+        // The buffer's length is a sum of chunk lengths, with a fraction. A capture takes whole seconds and none
+        // past the end, and the range and its sliders start from this.
+        const newMax = Math.floor(data.durationSeconds);
         // A new snapshot replaces whatever the old one's player reported
         setError(null);
+        if (newMax === 0) {
+          // Under a second: still warming up, nothing to trim; the next snapshot initializes
+          onSnapshotChange?.(null);
+          setSnapshot(null);
+          setMaxDuration(0);
+          isInitializedRef.current = false;
+          return;
+        }
         setSnapshot(data);
         onSnapshotChange?.(data.snapshotId);
         setMaxDuration(newMax);
@@ -152,8 +162,7 @@ export function useReplayTrim({ onRangeChange, onSnapshotChange }: UseReplayTrim
           setStartTime(defaultStart);
           setEndTime(newMax);
           onRangeChange(defaultStart, newMax);
-          // An empty buffer is still warming up: the next snapshot initializes
-          isInitializedRef.current = newMax > 0;
+          isInitializedRef.current = true;
         } else {
           // A new snapshot covers a later stretch: keep the selection's length,
           // ending at the new end

@@ -7,6 +7,7 @@ import { delay, http, HttpResponse, type HttpHandler } from 'msw';
 import { Button, Icon, Stack } from '../../kit';
 import CaptureDialog from '../../shell/lounge/pieces/replay/CaptureDialog';
 import { ClipLibrary } from '../../shell/lounge/pieces/replay/ClipLibrary';
+import { CaptureUnavailable, ClipsUnavailable } from '../../shell/lounge/pieces/replay/unavailable';
 import { ReplayTrimView } from '../../shell/lounge/pieces/replay/ReplayTrim';
 import { AdaptiveDialog } from '../../shell/lounge/pieces/channelAdmin/AdaptiveDialog';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -213,6 +214,20 @@ export const TrimReady = () => <TrimDialog />;
 export const TrimReadyLight = () => <TrimDialog mode="light" />;
 export const TrimPreviewFailed = () => <TrimDialog error="Could not load the video preview. Please try again." />;
 
+/** A piece whose chunk could not be loaded: in the dialog's place, and under a profile. */
+export const CaptureCouldNotLoad = () => (
+  <KitStage mode="dark">
+    <CaptureUnavailable open onClose={noop} onRetry={noop} />
+  </KitStage>
+);
+export const ClipsCouldNotLoad = () => (
+  <KitStage mode="dark">
+    <div style={{ width: '100%', maxWidth: 480 }}>
+      <ClipsUnavailable onRetry={noop} />
+    </div>
+  </KitStage>
+);
+
 export const Library = libraryStory(clips(TWO));
 export const LibraryLight = libraryStory(clips(TWO), { mode: 'light' });
 export const LibraryMany = libraryStory(clips(MANY));
@@ -223,6 +238,5 @@ export const LibraryLoadFailed = libraryStory(failedClips);
 export const LibraryDeleteConfirm = libraryStory(clips(TWO), { press: ['Delete boss-fight.mp4'] });
 export const LibraryShare = libraryStory(clips(TWO), { press: ['Share boss-fight.mp4'] });
 export const LibraryShareDm = libraryStory(clips(TWO), { press: ['Share boss-fight.mp4', 'Share to DM'] });
-/** Another person's public clips: play and download only. */
+/** Another person's public clips: play and download only. With none there is nothing to show. */
 export const LibraryReadOnly = libraryStory(clips(TWO), { own: false });
-export const LibraryReadOnlyEmpty = libraryStory(clips([]), { own: false });

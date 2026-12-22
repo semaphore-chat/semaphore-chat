@@ -3,13 +3,18 @@
  * failed capture read, what a DM call leaves out, and that a trim waits for its preview.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { server } from '../../../msw/server';
 import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog';
 import { resetClipJobs } from '../../../../data/replayClipJobs';
 import { API, renderInKit } from './replaySetup';
 
+const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
+vi.mock('../../../../kit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../kit')>()),
+  useWidthRange: () => layout.range,
+}));
 vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../../api-client/client');
   return {
@@ -26,6 +31,7 @@ let sent: unknown[];
 
 beforeEach(() => {
   resetClipJobs();
+  layout.range = 'wide';
   sent = [];
   server.use(
     http.post(`${API}/livekit/replay/capture-async`, async ({ request }) => {
@@ -146,5 +152,80 @@ describe('CaptureDialog', () => {
     // A preset turns the trim off again.
     await user.click(screen.getByRole('radio', { name: '2 min' }));
     expect(capture()).toBeEnabled();
+  });
+
+  describe('a custom trim of a recording with a fraction of a second', () => {
+    function serveBuffer(durationSeconds: number) {
+      const snapshots = { taken: 0 };
+      server.use(
+        http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+        http.post(`${API}/livekit/replay/preview/snapshot`, () => {
+          snapshots.taken += 1;
+          return HttpResponse.json({ snapshotId: 'snap-1', durationSeconds, bufferStartTime: new Date(0).toISOString() });
+        }),
+      );
+      return snapshots;
+    }
+
+    // The server takes whole seconds only, and none past the end of the recording.
+    it.each([183.42, 183.6])('sends whole seconds for a buffer of %s s', async (length) => {
+      serveBuffer(length);
+      const { user, onClose } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      await screen.findByRole('slider', { name: 'End' });
+      await user.click(capture());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(sent).toEqual([{ startSeconds: 123, endSeconds: 183, destination: 'library', snapshotId: 'snap-1' }]);
+    });
+
+    it('sends the moved range, End dragged all the way right', async () => {
+      serveBuffer(183.6);
+      const { user, onClose } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
+      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '100' } });
+      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '184' } });
+      await user.click(capture());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(sent).toEqual([{ startSeconds: 10, endSeconds: 183, destination: 'library', snapshotId: 'snap-1' }]);
+    });
+
+    it('downloads with whole seconds', async () => {
+      serveBuffer(183.42);
+      const asked: string[] = [];
+      server.use(
+        http.get(`${API}/livekit/replay/stream`, ({ request }) => {
+          asked.push(new URL(request.url).search);
+          return HttpResponse.json({ message: 'stop here' }, { status: 400 });
+        }),
+      );
+      const { user } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      await screen.findByRole('slider', { name: 'End' });
+      await user.click(screen.getByRole('radio', { name: 'Download only' }));
+      await user.click(capture());
+      await waitFor(() => expect(asked).toEqual(['?startSeconds=123&endSeconds=183']));
+    });
+
+    it('under a second of recording is still warming up: nothing to capture yet', async () => {
+      const snapshots = serveBuffer(0.6);
+      const { user } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
+      expect(snapshots.taken).toBeGreaterThan(0);
+      expect(capture()).toBeDisabled();
+    });
+
+    it('keeps the trim when the window crosses the phone width', async () => {
+      const snapshots = serveBuffer(120);
+      const { user } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
+      layout.range = 'phone';
+      // Any state change renders the dialog again.
+      await user.click(screen.getByRole('radio', { name: 'Download only' }));
+      expect(screen.getByRole('slider', { name: 'Start' })).toHaveValue('10');
+      expect(snapshots.taken).toBe(1);
+    });
   });
 });

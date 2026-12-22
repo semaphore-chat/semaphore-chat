@@ -17,11 +17,12 @@ vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
     client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
   };
 });
-const videoUrls = vi.hoisted(() => ({ asked: [] as string[] }));
+const videoUrls = vi.hoisted(() => ({ asked: [] as string[], fails: false, refresh: vi.fn() }));
 vi.mock('../../../../hooks/useVideoUrl', () => ({
   useVideoUrl: (fileId: string | null) => {
     if (fileId) videoUrls.asked.push(fileId);
-    return { url: fileId ? `blob:http://localhost/${fileId}` : null, isLoading: false, refresh: vi.fn() };
+    const url = fileId && !videoUrls.fails ? `blob:http://localhost/${fileId}` : null;
+    return { url, isLoading: false, refresh: videoUrls.refresh };
   },
 }));
 
@@ -42,6 +43,8 @@ const serveOwn = (clips: ClipResponseDto[]) => server.use(http.get(`${API}/livek
 
 beforeEach(() => {
   videoUrls.asked = [];
+  videoUrls.fails = false;
+  videoUrls.refresh.mockClear();
 });
 
 describe('ClipLibrary (new design)', () => {
@@ -77,6 +80,19 @@ describe('ClipLibrary (new design)', () => {
     expect(container.querySelector('video')?.getAttribute('src')).toBe('blob:http://localhost/file-1');
   });
 
+  // The desktop app: asking for the signed address failed.
+  it('a video whose address could not be had is pressable again, and a press asks again', async () => {
+    videoUrls.fails = true;
+    serveOwn([clip()]);
+    const { user } = renderInKit(<ClipLibrary userId="me" own />);
+    const play = await screen.findByRole('button', { name: 'Play video raid-boss.mp4' });
+    await user.click(play);
+    expect(play).not.toHaveAttribute('aria-busy');
+    expect(videoUrls.refresh).not.toHaveBeenCalled();
+    await user.click(play);
+    expect(videoUrls.refresh).toHaveBeenCalledTimes(1);
+  });
+
   it("another person's clips are play and download only", async () => {
     server.use(http.get(`${API}/livekit/clips/user/:userId`, () => HttpResponse.json([clip({ isPublic: true })])));
     renderInKit(<ClipLibrary userId="them" own={false} />);
@@ -87,10 +103,22 @@ describe('ClipLibrary (new design)', () => {
     expect(screen.queryByRole('switch')).not.toBeInTheDocument();
   });
 
-  it('says a person has no public clips', async () => {
-    server.use(http.get(`${API}/livekit/clips/user/:userId`, () => HttpResponse.json([])));
-    renderInKit(<ClipLibrary userId="them" own={false} />);
-    expect(await screen.findByText('This user has no public clips to show.')).toBeInTheDocument();
+  it('shows nothing at all, heading included, while loading or for a person with no public clips', async () => {
+    let asked = false;
+    server.use(
+      http.get(`${API}/livekit/clips/user/:userId`, async () => {
+        await delay(20);
+        asked = true;
+        return HttpResponse.json([]);
+      }),
+    );
+    renderInKit(<ClipLibrary userId="them" own={false} heading={<h3>Public clips</h3>} />);
+    expect(screen.queryByText('Public clips')).not.toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Loading clips' })).not.toBeInTheDocument();
+    await waitFor(() => expect(asked).toBe(true));
+    await delay(20);
+    expect(screen.queryByText('Public clips')).not.toBeInTheDocument();
+    expect(screen.queryByText(/No clips yet|no public clips/)).not.toBeInTheDocument();
   });
 
   it('makes a clip public', async () => {

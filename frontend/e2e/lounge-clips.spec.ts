@@ -80,6 +80,11 @@ test.describe('The Lounge clip library', () => {
       await expect(page.getByRole('heading', { name: 'e2e-replay.mp4' })).toBeVisible(EVENTUAL);
       // Nothing of the video is asked for before Play.
       await expect(page.locator('video')).toHaveCount(0);
+      // The preview is as wide as its card's other rows, at 16:9.
+      const tile = await page.getByRole('button', { name: 'Play video e2e-replay.mp4' }).boundingBox();
+      const row = await page.getByRole('heading', { name: 'e2e-replay.mp4' }).locator('..').boundingBox();
+      expect(Math.abs(tile!.width - row!.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(tile!.width / tile!.height - 16 / 9)).toBeLessThan(0.05);
 
       await page.getByRole('switch', { name: 'Visible on profile' }).click();
       await expect(page.getByText('Clip is now visible on your profile').first()).toBeVisible(EVENTUAL);
@@ -104,8 +109,12 @@ test.describe('The Lounge clip library', () => {
     const { page, context } = await openSession(browser, user, WIDE);
     try {
       // From the server first: they have none.
+      const answered = page.waitForResponse((res) => res.url().includes(`/livekit/clips/user/${other.id}`), EVENTUAL);
       await page.goto(`/#/profile/${other.id}`);
-      await expect(page.getByText('This user has no public clips to show.')).toBeVisible(EVENTUAL);
+      await answered;
+      await expect(page.getByRole('button', { name: 'Message' })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('heading', { name: 'Public clips' })).toHaveCount(0);
+      await expect(page.getByText('No clips yet')).toHaveCount(0);
 
       await serveOneClip(page);
       await page.reload();

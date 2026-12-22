@@ -41,6 +41,7 @@ export default function CaptureDialog({ open, communityId, onClose }: CaptureDia
       onClose={onClose}
       title="Capture Replay"
       size="md"
+      keepShape={customTrim}
       actions={
         <>
           <Button variant="ghost" disabled={busy} onClick={onClose}>

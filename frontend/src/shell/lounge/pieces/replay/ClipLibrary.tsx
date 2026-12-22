@@ -1,9 +1,9 @@
 /**
  * A clip library in the new shell (the old `ClipLibrary`, on `useClips`): your own clips (play, download, share, show
- * on your profile, delete after a question) or another person's public ones (play and download). Nothing of a video
+ * on your profile, delete after a question) or another person's public ones (play and download; nothing when none). Nothing of a video
  * is fetched until Play; leaving the library takes its players with it. Its own chunk.
  */
-import { useRef, useState, type JSX } from 'react';
+import { useRef, useState, type JSX, type ReactNode } from 'react';
 import { format } from 'date-fns';
 import {
   Alert,
@@ -26,14 +26,19 @@ const WRAP = { overflowWrap: 'anywhere' } as const;
 
 function ClipVideo({ clip }: { clip: Clip }): JSX.Element {
   const [play, setPlay] = useState(false);
-  const { url } = useVideoUrl(play ? clip.fileId : null);
+  const { url, isLoading, refresh } = useVideoUrl(play ? clip.fileId : null);
   return (
     <AttachmentTile
       kind="video"
       name={clip.filename}
       src={play ? (url ?? undefined) : undefined}
-      busy={play && url === null}
-      onOpen={() => setPlay(true)}
+      fill
+      // The desktop app asks for a signed address: busy while it does, and a press after a failure asks again.
+      busy={isLoading}
+      onOpen={() => {
+        if (play) refresh();
+        else setPlay(true);
+      }}
     />
   );
 }
@@ -92,7 +97,7 @@ function ClipCard({ clip, own, downloading, onDownload, onTogglePublic, onShare,
               icon="Trash2"
               label={`Delete ${clip.filename}`}
               tip="Delete"
-              variant="danger"
+              variant="ghost"
               onClick={() => onDelete(clip.id)}
             />
           </>
@@ -105,13 +110,15 @@ function ClipCard({ clip, own, downloading, onDownload, onTogglePublic, onShare,
 export interface ClipLibraryProps {
   userId: string;
   own: boolean;
+  /** Over another person's clips, and left out with them when they have none. */
+  heading?: ReactNode;
 }
 
 function ClipGrid({ children }: { children: JSX.Element[] }): JSX.Element {
   return <CardGrid columns="wide">{children}</CardGrid>;
 }
 
-export function ClipLibrary({ userId, own }: ClipLibraryProps): JSX.Element {
+export function ClipLibrary({ userId, own, heading }: ClipLibraryProps): JSX.Element | null {
   const { clips, isLoading, error, refetch } = useClips(userId, own);
   const { togglePublic, remove, download, downloadingClipId } = useClipActions();
   const [sharing, setSharing] = useState<{ id: string; open: boolean } | null>(null);
@@ -130,6 +137,8 @@ export function ClipLibrary({ userId, own }: ClipLibraryProps): JSX.Element {
     confirm.request();
   };
 
+  // Another person with no public clips shows nothing at all, not even while asking.
+  if (!own && !error && !clips?.length) return null;
   if (isLoading) {
     return (
       <div role="status" aria-label="Loading clips">
@@ -146,9 +155,12 @@ export function ClipLibrary({ userId, own }: ClipLibraryProps): JSX.Element {
   }
   if (error) {
     return (
-      <Alert severity="danger" action={{ label: 'Try again', onClick: () => void refetch() }}>
-        Failed to load clips
-      </Alert>
+      <Stack gap="sm">
+        {heading}
+        <Alert severity="danger" action={{ label: 'Try again', onClick: () => void refetch() }}>
+          Failed to load clips
+        </Alert>
+      </Stack>
     );
   }
   if (!clips || clips.length === 0) {
@@ -158,13 +170,14 @@ export function ClipLibrary({ userId, own }: ClipLibraryProps): JSX.Element {
           No clips yet
         </Text>
         <Text tone="secondary" as="p">
-          {own ? 'Capture a replay while screen sharing to save your best moments.' : 'This user has no public clips to show.'}
+          Capture a replay while screen sharing to save your best moments.
         </Text>
       </Stack>
     );
   }
   return (
     <Stack gap="md">
+      {heading}
       <Text tone="secondary" as="p">
         {own
           ? 'Manage your saved replay clips. Turn on "Visible on profile" to show a clip to others.'

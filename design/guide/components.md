@@ -2047,6 +2047,7 @@ notes.txt").
 |`onLoadError`|function|none|The picture could not be drawn: the screen may draw something else (a GIF falls back to its link).|
 |`width`, `height`|pixels|none|The image's own size: the box is sized from them.|
 |`onOpen`|function|none|Opens the image or downloads the file. Without it the tile is not pressable (a queued file).|
+|`fill`|true, false|false|A `video` takes the whole width of its container at 16:9 instead of the 320 by 240 box. Use it in a card that is the video's own (a clip library). Do not use it in a message row. Web kit only so far.|
 |`busy`|true, false|false|The open or download is on its way.|
 |`onRemove`|function|none|A Remove button beside the tile.|
 |`progress`|0 to 100|none|An upload bar under the tile.|
@@ -2056,7 +2057,8 @@ notes.txt").
 Stories: `kit-attachment-tile--states`, `kit-attachment-tile--states-light`,
 `kit-attachment-tile--states-tinted`, `kit-attachment-tile--queued`,
 `kit-attachment-tile--queued-light`, `kit-attachment-tile--media-states`,
-`kit-attachment-tile--media-states-light`. Native, for the queued file:
+`kit-attachment-tile--media-states-light`,
+`kit-attachment-tile--video-fill`. Native, for the queued file:
 `kit-attachment-tile-queued-thumbnail`, `kit-attachment-tile-queued-thumbnail-light`.
 
 **Native.** A queued file's thumbnail that cannot be drawn gives way to the
