@@ -20,7 +20,10 @@ import { isPrismaError } from '@/common/utils/prisma.utils';
 import { isBlockedWithAny } from '@/common/utils/user-block.utils';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { RoomEvents } from '@/rooms/room-subscription.events';
-import { PermissionsCacheService } from '@/roles/permissions-cache.service';
+import {
+  EpochBump,
+  PermissionsCacheService,
+} from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { RoleDto } from '@/roles/dto/user-roles-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -33,6 +36,10 @@ import {
 import { RoomName } from '@/common/utils/room-name.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 import { removeCommunityMemberData } from './member-removal.util';
+import {
+  lockCommunityShared,
+  lockUserForMembership,
+} from '@/channels/channel-lock.util';
 
 @Injectable()
 export class MembershipService {
@@ -111,18 +118,80 @@ export class MembershipService {
           throw new ForbiddenException('You are banned from this community');
         }
         // Auto-expire the ban if it has expired
-        await this.databaseService.communityBan.update({
-          where: { id: ban.id },
+        // Only if still expired: the ban may have been renewed meanwhile
+        await this.databaseService.communityBan.updateMany({
+          where: { id: ban.id, expiresAt: { lt: new Date() } },
           data: { active: false },
         });
       }
 
-      const membership = await this.databaseService.membership.create({
-        data: {
-          userId,
+      // A failed lookup or creation fails the join, as at sign-up
+      let memberRole =
+        await this.communityRolesService.getCommunityMemberRole(communityId);
+
+      // If Member role doesn't exist for this community, create it
+      if (!memberRole) {
+        this.logger.log(
+          `Member role not found for community ${communityId}, creating it...`,
+        );
+        await this.communityRolesService.createMemberRoleForCommunity(
           communityId,
-        },
+        );
+        memberRole =
+          await this.communityRolesService.getCommunityMemberRole(communityId);
+      }
+      if (!memberRole) {
+        this.logger.error(
+          `Failed to create or find member role for community ${communityId}`,
+        );
+      }
+
+      // The membership and its role commit together. A failed assignment fails
+      // the join: Postgres has aborted the transaction by then.
+      const pendingBumps: EpochBump[] = [];
+      const membership = await this.databaseService.$transaction(async (tx) => {
+        if (!(await lockCommunityShared(tx, communityId))) {
+          throw new NotFoundException('User or community not found');
+        }
+        // Check the ban again, under the lock a ban takes: one committed since
+        // the check above must still keep the user out
+        await lockUserForMembership(tx, userId);
+        const current = await tx.communityBan.findUnique({
+          where: { communityId_userId: { communityId, userId } },
+          select: { active: true, expiresAt: true },
+        });
+        if (
+          current?.active &&
+          (!current.expiresAt || current.expiresAt > new Date())
+        ) {
+          throw new ForbiddenException('You are banned from this community');
+        }
+
+        const created = await tx.membership.create({
+          data: { userId, communityId },
+        });
+        if (memberRole) {
+          await this.communityRolesService.assignUserToCommunityRole(
+            userId,
+            communityId,
+            memberRole.id,
+            tx,
+            pendingBumps,
+            // A role row left over from an earlier membership is kept
+            { skipExisting: true },
+          );
+        }
+        return created;
       });
+      await this.permissionsCacheService.executeBumps(pendingBumps);
+      if (memberRole) {
+        this.eventEmitter.emit(RoomEvents.ROLE_ASSIGNED, {
+          communityId,
+          userId,
+          roleId: memberRole.id,
+          roleName: memberRole.name,
+        });
+      }
 
       // Add user to the general channel of the community
       try {
@@ -133,45 +202,6 @@ export class MembershipService {
       } catch (error) {
         this.logger.warn(
           `Failed to add user ${userId} to general channel in community ${communityId}`,
-          error,
-        );
-        // Don't fail the membership creation for this
-      }
-
-      // Assign default member role to the user
-      try {
-        let memberRole =
-          await this.communityRolesService.getCommunityMemberRole(communityId);
-
-        // If Member role doesn't exist for this community, create it
-        if (!memberRole) {
-          this.logger.log(
-            `Member role not found for community ${communityId}, creating it...`,
-          );
-          // Create just the Member role for this community
-          await this.communityRolesService.createMemberRoleForCommunity(
-            communityId,
-          );
-          memberRole =
-            await this.communityRolesService.getCommunityMemberRole(
-              communityId,
-            );
-        }
-
-        if (memberRole) {
-          await this.communityRolesService.assignUserToCommunityRole(
-            userId,
-            communityId,
-            memberRole.id,
-          );
-        } else {
-          this.logger.error(
-            `Failed to create or find member role for community ${communityId}`,
-          );
-        }
-      } catch (error) {
-        this.logger.warn(
-          `Failed to assign default member role to user ${userId} in community ${communityId}`,
           error,
         );
         // Don't fail the membership creation for this
@@ -424,6 +454,7 @@ export class MembershipService {
       });
 
       await this.databaseService.$transaction(async (tx) => {
+        await lockCommunityShared(tx, communityId);
         if (!allowLastTopHolder) {
           await this.communityRolesService.assertKeepsTopHolder(
             tx,

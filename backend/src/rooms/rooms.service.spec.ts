@@ -189,6 +189,23 @@ describe('RoomsService', () => {
       expect(client.join).toHaveBeenCalledWith('alias-1');
     });
 
+    it('leaves DM and alias group rooms that were left while joining', async () => {
+      const client = createMockClient('user-123');
+      client.leave = jest.fn();
+      mockDatabase.directMessageGroupMember.findMany
+        .mockResolvedValueOnce([{ groupId: 'dm-1' }, { groupId: 'dm-2' }])
+        .mockResolvedValueOnce([{ groupId: 'dm-2' }]);
+      mockDatabase.aliasGroupMember.findMany
+        .mockResolvedValueOnce([{ aliasGroupId: 'alias-1' }])
+        .mockResolvedValueOnce([]);
+
+      await service.joinAllUserRooms(client);
+
+      expect(client.leave).toHaveBeenCalledWith('dm:dm-1');
+      expect(client.leave).toHaveBeenCalledWith('alias-1');
+      expect(client.leave).not.toHaveBeenCalledWith('dm:dm-2');
+    });
+
     it('joins only the personal room when the user has no communities', async () => {
       const userId = 'user-no-communities';
       const client = createMockClient(userId);

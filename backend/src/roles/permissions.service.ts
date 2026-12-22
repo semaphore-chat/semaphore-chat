@@ -303,10 +303,10 @@ export class PermissionsService {
 
   /**
    * Gathers what computeChannelActions needs. Lookups beyond today's are
-   * skipped when they can't change the answer: community membership and the
-   * user's overwritten role ids only matter when the channel has overwrites
-   * (without them a non-member has no roles, so no actions, as before), and
-   * the timeout only when `withTimeout`.
+   * skipped when they can't change the answer: the user's overwritten role ids
+   * only matter when the channel has overwrites, and the timeout only when
+   * `withTimeout`. Community membership is always read: roles alone don't
+   * make a member.
    */
   async buildChannelInput(
     userId: string,
@@ -332,12 +332,10 @@ export class PermissionsService {
             select: { id: true },
           })
         : null,
-      overwrites.length > 0
-        ? this.databaseService.membership.findUnique({
-            where: { userId_communityId: { userId, communityId } },
-            select: { id: true },
-          })
-        : null,
+      this.databaseService.membership.findUnique({
+        where: { userId_communityId: { userId, communityId } },
+        select: { id: true },
+      }),
       roleOverwriteIds.length > 0
         ? this.databaseService.userRoles.findMany({
             where: {
@@ -356,7 +354,7 @@ export class PermissionsService {
       userId,
       baseActions,
       roleIds: overwrittenRoles.map((r) => r.roleId),
-      isCommunityMember: overwrites.length > 0 ? !!membership : true,
+      isCommunityMember: !!membership,
       isPrivate: channel.isPrivate,
       hasChannelMembership: !!channelMembership,
       overwrites,

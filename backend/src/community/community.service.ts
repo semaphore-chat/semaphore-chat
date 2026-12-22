@@ -404,6 +404,9 @@ export class CommunityService {
    */
   private async cascadeDeleteCommunity(id: string): Promise<void> {
     const channels = await this.databaseService.$transaction(async (tx) => {
+      // First lock (order in channel-lock.util): joins and removals wait
+      await tx.$queryRaw`SELECT "id" FROM "Community" WHERE "id" = ${id} FOR UPDATE`;
+
       // Get all channel IDs and types for this community (needed for dependent
       // record cleanup and closing the voice channels' rooms afterwards)
       const channels = await tx.channel.findMany({

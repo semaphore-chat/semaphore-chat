@@ -31,6 +31,8 @@ describe('CommunityRolesService', () => {
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    // Row locks find their rows: the users assigned to are members
+    mockDatabase.$queryRaw.mockResolvedValue([{ id: 'row-1' }]);
 
     const { unit, unitRef } = await TestBed.solitary(CommunityRolesService)
       .mock(DatabaseService)
@@ -172,6 +174,21 @@ describe('CommunityRolesService', () => {
   });
 
   describe('assignUserToCommunityRole', () => {
+    it('should refuse someone who is not a member', async () => {
+      mockDatabase.$queryRaw
+        .mockResolvedValueOnce([{ id: 'user-123' }])
+        .mockResolvedValueOnce([]);
+
+      await expect(
+        service.assignUserToCommunityRole(
+          'user-123',
+          'community-123',
+          'role-123',
+        ),
+      ).rejects.toThrow('User is not a member of this community');
+      expect(mockDatabase.userRoles.create).not.toHaveBeenCalled();
+    });
+
     it('should assign user to community role', async () => {
       const userId = 'user-123';
       const communityId = 'community-123';

@@ -5,9 +5,14 @@ import { Prisma } from '@prisma/client';
  * list with the changes those writes depend on (the channel's visibility, the
  * user's community membership).
  *
- * Lock order everywhere: the channel row, then the User row, then the
- * community Membership row. A path that takes only some of them keeps to that
- * order, so these paths can't deadlock each other.
+ * Lock order everywhere: the Community row, then the channel row, then the
+ * User row, then the community Membership row. A path that takes only some of
+ * them keeps to that order, so these paths can't deadlock each other.
+ *
+ * Deleting a community locks its row FOR UPDATE first. Joining, sign-up,
+ * assigning a role, leaving, kicking and banning take it FOR KEY SHARE before
+ * anything else: they lock rows the deletion removes and then insert rows that
+ * reference the community.
  *
  * The User row comes before the Membership because deleting an account locks
  * the User row (exclusive) and then, through the cascade, its Membership rows,
@@ -18,10 +23,10 @@ import { Prisma } from '@prisma/client';
  * (removeCommunityMemberData) takes the same User key share before the
  * Membership FOR UPDATE: it inserts rows that reference the user later on (the
  * moderation log), which would otherwise wait for an account deletion that
- * waits for the Membership. It takes no channel lock, which is the order's
- * first step, so it can't close a cycle with the insert path. Paths that
- * insert a Membership row (joining, sign-up, creating a community) hold
- * nothing else first.
+ * waits for the Membership. It takes no channel lock, so it can't close a
+ * cycle with the insert path. Paths that insert a Membership row (joining,
+ * sign-up, creating a community) hold nothing else first, except the
+ * community lock and joining's User row lock (below).
  *
  * - Changing a channel's visibility locks the channel FOR UPDATE.
  * - Inserting a member-list row locks the channel and the membership FOR
@@ -29,6 +34,9 @@ import { Prisma } from '@prisma/client';
  * - Removing a community member locks the membership FOR UPDATE, so an insert
  *   that checked it either commits first (and the removal deletes its row) or
  *   waits and then finds the membership gone.
+ * - Joining and banning lock the User row FOR NO KEY UPDATE (they wait for
+ *   each other, not for key shares), so a ban of someone who is not a member
+ *   and their join can't miss each other.
  */
 
 /**
@@ -75,15 +83,40 @@ export async function lockMembershipShared(
  * Lock a user's User row (key share) and then their community Membership row
  * (exclusive), for removing it. A user row that is gone is skipped: the
  * membership went with it.
+ * @returns Whether the membership exists
  */
 export async function lockMembershipForRemoval(
   tx: Prisma.TransactionClient,
   userId: string,
   communityId: string,
-): Promise<void> {
+): Promise<boolean> {
   await tx.$queryRaw`
     SELECT "id" FROM "User" WHERE "id" = ${userId} FOR KEY SHARE`;
-  await tx.$queryRaw`
+  const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM "Membership"
     WHERE "userId" = ${userId} AND "communityId" = ${communityId} FOR UPDATE`;
+  return rows.length > 0;
+}
+
+/**
+ * Lock a community row (key share) against its deletion. Take it before any
+ * other lock.
+ * @returns Whether the community exists
+ */
+export async function lockCommunityShared(
+  tx: Prisma.TransactionClient,
+  communityId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "Community" WHERE "id" = ${communityId} FOR KEY SHARE`;
+  return rows.length > 0;
+}
+
+/** Serialize joining a community with banning from it. */
+export async function lockUserForMembership(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
 }

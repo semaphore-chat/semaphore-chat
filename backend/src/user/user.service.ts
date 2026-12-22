@@ -45,6 +45,7 @@ import { InstanceService } from '../instance/instance.service';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 
 import { lockUserForSessionRevocation } from '@/auth/session-lock.util';
+import { lockCommunityShared } from '@/channels/channel-lock.util';
 
 /** Results of one user search, by default and at most. */
 const SEARCH_DEFAULT_LIMIT = 25;
@@ -155,6 +156,21 @@ export class UserService {
 
     const { createdUser: user, defaultCommunityIds: joinedCommunityIds } =
       await this.databaseService.$transaction(async (tx) => {
+        // Community rows first (order in channel-lock.util). One deleted
+        // meanwhile fails the sign-up.
+        if (invite) {
+          const targets = await tx.instanceInviteDefaultCommunity.findMany({
+            where: { inviteId: invite.id },
+            select: { communityId: true },
+            orderBy: { communityId: 'asc' },
+          });
+          for (const { communityId } of targets) {
+            if (!(await lockCommunityShared(tx, communityId))) {
+              throw new NotFoundException('Failed to redeem invite.');
+            }
+          }
+        }
+
         const lowerName = username.toLowerCase();
         const createdUser = await tx.user.create({
           data: {

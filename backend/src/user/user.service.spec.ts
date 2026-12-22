@@ -84,6 +84,7 @@ describe('UserService', () => {
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    mockDatabase.instanceInviteDefaultCommunity.findMany.mockResolvedValue([]);
     mockDatabase.file.count.mockImplementation(
       ({ where }: { where: { id: { in: string[] } } }) =>
         Promise.resolve(where.id.in.length),

@@ -726,7 +726,8 @@ export class RoomSubscriptionHandler {
     );
     this.logger.debug(`User ${userId} left private channel room ${channelId}`);
     // Off the list doesn't always mean out of sight (e.g. a role allow of
-    // READ_CHANNEL): only someone who really lost view leaves the call.
+    // READ_CHANNEL): only someone who really lost view leaves the call. If
+    // that can't be checked, they leave too (with access they can rejoin).
     try {
       if (await this.channelAccessService.canViewChannel(userId, channelId)) {
         return;
@@ -736,7 +737,6 @@ export class RoomSubscriptionHandler {
         `Failed to check access of ${userId} to channel ${channelId}`,
         error,
       );
-      return;
     }
     await this.removeFromVoiceChannel(channelId, [userId]);
   }
