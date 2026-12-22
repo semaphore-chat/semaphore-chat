@@ -3,7 +3,7 @@
  * (MessageRow has its own, which also answers Enter; a row here is a link or a button, whose Enter is its own.)
  */
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
-import { GHOST_CLICK_MS, KEY_ECHO_MS, LONG_PRESS_MS, LONG_PRESS_SLOP } from '../behaviour/press';
+import { GHOST_CLICK_MS, KEY_ECHO_MS, LONG_PRESS_MS, LONG_PRESS_SLOP, NESTED_CONTROL, within } from '../behaviour/press';
 import type { OpenActionsRequest } from '../chat/MessageRow';
 
 /**
@@ -14,18 +14,16 @@ export type RowActionsRequest = OpenActionsRequest & { anchor: HTMLElement };
 
 interface Options {
   onOpenActions: ((request: RowActionsRequest) => void) | undefined;
-  /** The row's link or button. */
+  /** The row's link or button. A long press on any other control in the row is that control's. */
   main: { current: HTMLElement | null };
-  /** The trailing slot: a long press on a control there is that control's. */
-  trailing: { current: HTMLElement | null };
 }
 
-export function useRowActions({ onOpenActions, main, trailing }: Options) {
+export function useRowActions({ onOpenActions, main }: Options) {
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
   // A long press fired: the context menu (Android) and the click (iOS) that follow it are its, not new presses.
   const fired = useRef(false);
   // The pointer that last went down on the row. A context menu with none came from the keyboard or a screen reader.
-  const pointer = useRef<{ touch: boolean } | null>(null);
+  const pointer = useRef<{ touch: boolean; nested: boolean } | null>(null);
   const keyAskedAt = useRef<number | null>(null);
   const ghost = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -73,10 +71,12 @@ export function useRowActions({ onOpenActions, main, trailing }: Options) {
       fired.current = false;
       keyAskedAt.current = null;
       const touch = event.pointerType === 'touch';
-      pointer.current = { touch };
-      cancelPress();
-      if (!touch || trailing.current?.contains(event.target as Node)) return;
       const row = event.currentTarget;
+      // The row's own link or button is not "nested": a press there is the row's.
+      const nested = within(event.target, row, NESTED_CONTROL) && !main.current?.contains(event.target as Node);
+      pointer.current = { touch, nested };
+      cancelPress();
+      if (!touch || nested) return;
       const x = event.clientX;
       const y = event.clientY;
       const timer = setTimeout(() => {
@@ -105,6 +105,8 @@ export function useRowActions({ onOpenActions, main, trailing }: Options) {
       const row = event.currentTarget;
       const down = pointer.current;
       pointer.current = null;
+      // A long press on a nested control (Android) is that control's, as in MessageRow.
+      if (down?.touch && down.nested) return;
       event.preventDefault();
       // A touch long press also raises a context menu (Android): the timer already handled it, or does now.
       if (press.current !== null) {

@@ -11,3 +11,13 @@ export const KEY_ECHO_MS = 1000;
  * press again: Android raises no ghost click, and a keyboard press or a screen reader's menu must not be eaten.
  */
 export const GHOST_CLICK_MS = 400;
+
+/** The controls inside a row whose presses are their own, not the row's. */
+export const NESTED_CONTROL = 'a, button, input, textarea, select, [role="button"], [contenteditable]:not([contenteditable="false"])';
+
+/** Whether `target` is inside an element matching `selector` that is inside `row` (not the row itself). */
+export function within(target: EventTarget | null, row: Element, selector: string): boolean {
+  if (!(target instanceof Element)) return false;
+  const hit = target.closest(selector);
+  return hit !== null && hit !== row && row.contains(hit);
+}

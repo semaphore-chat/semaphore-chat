@@ -62,7 +62,12 @@ const NONE_MUTED: ReadonlySet<string> = new Set();
  * request per channel: empty while loading, and on a server without the list of overrides.
  */
 export function useMutedChannels(channelIds: readonly string[]): ReadonlySet<string> {
-  const { data: overrides } = useQuery({ queryKey: notificationsControllerGetChannelOverridesQueryKey(), queryFn: ({ signal }) => fetchChannelOverrides(signal) });
+  // A level changed on another device reaches this one only by reading again.
+  const { data: overrides } = useQuery({
+    queryKey: notificationsControllerGetChannelOverridesQueryKey(),
+    queryFn: ({ signal }) => fetchChannelOverrides(signal),
+    refetchOnWindowFocus: true,
+  });
   const { data: settings } = useQuery({ ...notificationsControllerGetSettingsOptions(), enabled: Array.isArray(overrides) });
   return useMemo(() => {
     if (!overrides || settings === undefined) return NONE_MUTED;

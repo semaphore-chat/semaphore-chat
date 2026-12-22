@@ -6,9 +6,11 @@
  * The channel's level is read only here, once its actions were asked for.
  */
 import type { JSX } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Icon, ListRow, Menu, Sheet, Stack, useToasts, useWidthRange, type IconName, type MenuEntry, type RowActionsRequest } from '../../../../kit';
 import { CHANNEL_LEVEL_TEXT, useChannelNotifications, type ChannelLevelChoice, type ChannelNotifications } from '../../../../data/channelNotifications';
-import { useMarkChannelRead } from '../../../../hooks/useMarkChannelRead';
+import { readReceiptsControllerGetUnreadCountsQueryKey } from '../../../../api-client/@tanstack/react-query.gen';
+import { markConversationRead } from '../../../../utils/markConversationRead';
 import { useTouchFirst } from '../../../../data/touchFirst';
 import { useChannelUnread } from '../../../../data/unread';
 
@@ -108,7 +110,7 @@ export function ChannelActions({ target, open, onClose }: { target: ChannelActio
   const touch = useTouchFirst(useWidthRange());
   const notifications = useChannelNotifications(channelId);
   const { unread, mentions } = useChannelUnread(channelId);
-  const markRead = useMarkChannelRead(channelId);
+  const queryClient = useQueryClient();
   return (
     <ChannelActionsView
       open={open}
@@ -118,7 +120,11 @@ export function ChannelActions({ target, open, onClose }: { target: ChannelActio
       unread={unread > 0 || mentions > 0}
       notifications={notifications}
       onMarkRead={() => {
-        markRead().catch(() => toasts.show({ tone: 'danger', message: "Couldn't mark the channel as read" }));
+        markConversationRead(queryClient, 'channel', channelId).catch(() => {
+          // The counts were cleared ahead of the request: read the server's again.
+          void queryClient.invalidateQueries({ queryKey: readReceiptsControllerGetUnreadCountsQueryKey() });
+          toasts.show({ tone: 'danger', message: "Couldn't mark the channel as read" });
+        });
       }}
       onChoose={(choice) => {
         notifications.setChoice(choice).catch(() => toasts.show({ tone: 'danger', message: "Couldn't change the notification level" }));

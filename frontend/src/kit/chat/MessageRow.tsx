@@ -15,7 +15,7 @@ import {
 } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
-import { GHOST_CLICK_MS, KEY_ECHO_MS, LONG_PRESS_MS, LONG_PRESS_SLOP } from '../behaviour/press';
+import { GHOST_CLICK_MS, KEY_ECHO_MS, LONG_PRESS_MS, LONG_PRESS_SLOP, NESTED_CONTROL, within } from '../behaviour/press';
 import { kitTheme } from '../theme/KitProvider';
 import { mix } from '../theme/mix';
 import { focusRing } from '../theme/states';
@@ -111,17 +111,8 @@ export interface MessageRowProps {
 
 export { GHOST_CLICK_MS, LONG_PRESS_MS };
 
-/** A control inside the row that keeps its own press: a long press there is not the row's (as classic). */
-const NESTED_CONTROL = 'a, button, input, textarea, select, [role="button"], [contenteditable]:not([contenteditable="false"])';
 /** A field: its context menu (paste, select) is always the browser's. */
 const EDITABLE = 'input, textarea, [contenteditable]:not([contenteditable="false"])';
-
-/** Whether `target` is inside an element matching `selector` that is inside `row` (not the row itself). */
-function within(target: EventTarget | null, row: Element, selector: string): boolean {
-  if (!(target instanceof Element)) return false;
-  const hit = target.closest(selector);
-  return hit !== null && hit !== row && row.contains(hit);
-}
 
 interface RootProps {
   $continued: boolean;

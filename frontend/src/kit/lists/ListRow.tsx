@@ -20,6 +20,7 @@ import {
   TRAILING_ATTRIBUTE,
   type RowFocus,
 } from '../behaviour/hosts/listFocus';
+import { useCoarsePointer } from './useCoarsePointer';
 import { useRowActions, type RowActionsRequest } from './useRowActions';
 
 export interface ListRowProps {
@@ -321,6 +322,7 @@ export function ListRow({
   const rovingOn = roving !== undefined;
   const hasTrailing = trailing !== undefined || hoverTrailing !== undefined;
   const trailingRef = useRef<HTMLSpanElement>(null);
+  const coarse = useCoarsePointer();
   useLayoutEffect(() => {
     const slot = trailingRef.current;
     if (!rovingOn || slot === null) return undefined;
@@ -340,7 +342,6 @@ export function ListRow({
   const actions = useRowActions({
     onOpenActions: actionable ? onOpenActions : undefined,
     main: mainElement,
-    trailing: trailingRef,
   });
   // Stable, so neither the caller's ref nor the list's is detached and attached again on every render.
   const mainRef = useCallback(
@@ -418,8 +419,8 @@ export function ListRow({
         aria-describedby={describedBy}
         aria-current={current}
         aria-busy={working || undefined}
-        // A long press on a link would otherwise start dragging it.
-        draggable={actionable ? false : undefined}
+        // A finger's long press on a link would otherwise start dragging it; a mouse still drags it.
+        draggable={actionable && coarse ? false : undefined}
         $on={on}
         {...focusProps}
         onClick={roving === undefined ? undefined : roving.onClick}

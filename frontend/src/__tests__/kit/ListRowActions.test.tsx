@@ -101,9 +101,40 @@ describe('ListRow with its own actions', () => {
     renderWithKit(
       <ListRow primary="general" onClick={() => undefined} onOpenActions={ask} trailing={<IconButton icon="Settings" label="Edit" />} />,
     );
-    press(screen.getByRole('button', { name: 'Edit' }));
+    const edit = screen.getByRole('button', { name: 'Edit' });
+    press(edit);
+    // Android raises a context menu for the long press: it stays the control's (and the browser's).
+    expect(fireEvent.contextMenu(edit)).toBe(true);
     hold();
     expect(ask).not.toHaveBeenCalled();
+  });
+
+  it('a long press on something in the trailing slot that is no control opens the row', () => {
+    vi.useFakeTimers();
+    const ask = vi.fn();
+    renderWithKit(<ListRow primary="general" onClick={() => undefined} onOpenActions={ask} trailing={<span>3</span>} />);
+    press(screen.getByText('3'));
+    hold();
+    expect(ask).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['a finger', true, 'false'],
+    ['a mouse', false, null],
+  ])('with %s as the pointer the link has draggable=%s', (_, coarse, draggable) => {
+    const original = window.matchMedia;
+    window.matchMedia = ((query: string) => ({
+      matches: coarse && query === '(pointer: coarse)',
+      media: query,
+      addEventListener: () => undefined,
+      removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia;
+    try {
+      renderWithKit(<ListRow primary="general" href="#general" onOpenActions={() => undefined} />);
+      expect(screen.getByRole('link').getAttribute('draggable')).toBe(draggable);
+    } finally {
+      window.matchMedia = original;
+    }
   });
 
   it('a disabled row and a plain row ask nothing', () => {

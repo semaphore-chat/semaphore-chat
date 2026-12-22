@@ -10,7 +10,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Profiler, type ReactNode } from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { ClientEvents } from '@semaphore-chat/shared';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
@@ -1040,30 +1039,53 @@ describe("a channel row's actions", () => {
     expect(lfgRow).toHaveFocus();
   });
 
-  it('Mark as read sends the newest message as the read mark and clears the counts', async () => {
-    serve();
-    serveLevels();
-    let limit: string | null = null;
+  /** The newest message is `m-9`, and the read mark answers with `status`. */
+  function serveMarkRead(status = 200) {
+    const state = { limit: null as string | null, marks: [] as unknown[] };
     server.use(
       http.get(`${BASE}/api/messages/channel/ch-clips`, ({ request }) => {
-        limit = new URL(request.url).searchParams.get('limit');
+        state.limit = new URL(request.url).searchParams.get('limit');
         return HttpResponse.json({ messages: [{ id: 'm-9' }] });
       }),
+      http.post(`${BASE}/api/read-receipts/mark-read`, async ({ request }) => {
+        state.marks.push(await request.json());
+        return HttpResponse.json({}, { status });
+      }),
     );
-    const socket = createMockSocket();
-    const { user } = renderLeft('ch-general', undefined, '/community/c-1', socket);
+    return state;
+  }
+
+  it.each([
+    ['unread messages', 4, 2],
+    ['only mentions', 0, 2],
+  ])('Mark as read (%s) sends the newest message as the read mark and clears the counts', async (_, unreadCount, mentionCount) => {
+    serve({ counts: [{ channelId: 'ch-clips', communityId: 'c-1', unreadCount, mentionCount }] });
+    serveLevels();
+    const server_ = serveMarkRead();
+    const { user } = renderLeft();
     await rightClick(user, await row('clips'));
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
-    await waitFor(() => expect(socket.emit).toHaveBeenCalledWith(ClientEvents.MARK_AS_READ, { lastReadMessageId: 'm-9', channelId: 'ch-clips' }), { timeout: 3000 });
-    expect(limit).toBe('1');
+    await waitFor(() => expect(server_.marks).toEqual([{ lastReadMessageId: 'm-9', channelId: 'ch-clips' }]));
+    expect(server_.limit).toBe('1');
     expect(await screen.findByRole('link', { name: 'clips' })).toBeInTheDocument();
   });
 
-  it('Mark as read that fails says so and keeps the counts', async () => {
+  it('a read mark the server refuses says so and reads the counts again', async () => {
+    serve();
+    serveLevels();
+    serveMarkRead(500);
+    const { user } = renderLeft();
+    await rightClick(user, await row('clips'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
+    expect((await screen.findAllByText("Couldn't mark the channel as read")).length).toBeGreaterThan(0);
+    expect(await screen.findByRole('link', { name: /2 mentions/ })).toBeInTheDocument();
+  });
+
+  it('Mark as read that cannot read the newest message says so and keeps the counts', async () => {
     serve();
     serveLevels();
     server.use(http.get(`${BASE}/api/messages/channel/ch-clips`, () => HttpResponse.json({ message: 'no' }, { status: 500 })));
-    const { user } = renderLeft('ch-general', undefined, '/community/c-1', createMockSocket());
+    const { user } = renderLeft();
     await rightClick(user, await row('clips'));
     await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
     expect((await screen.findAllByText("Couldn't mark the channel as read")).length).toBeGreaterThan(0);

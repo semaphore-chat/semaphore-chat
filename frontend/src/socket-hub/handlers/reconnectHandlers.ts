@@ -3,6 +3,7 @@ import {
   readReceiptsControllerGetUnreadCountsQueryKey,
   notificationsControllerGetUnreadCountQueryKey,
   notificationsControllerGetNotificationsQueryKey,
+  notificationsControllerGetChannelOverridesQueryKey,
   presenceControllerGetBulkPresenceQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 import type { PaginatedMessagesResponseDto } from '../../api-client/types.gen';
@@ -46,6 +47,9 @@ export function handleReconnect(queryClient: QueryClient): void {
   });
   queryClient.invalidateQueries({
     queryKey: notificationsControllerGetNotificationsQueryKey(),
+  });
+  queryClient.invalidateQueries({
+    queryKey: notificationsControllerGetChannelOverridesQueryKey(),
   });
 
   // Online presence: USER_OFFLINE / USER_ONLINE missed during the gap would
