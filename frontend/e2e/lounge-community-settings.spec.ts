@@ -462,7 +462,8 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       await shot(owner.page, testInfo, 'advanced');
       await editor.getByRole('button', { name: 'Save changes' }).click();
       await expect(editor).toBeHidden(EVENTUAL);
-      await expect(member.page.getByTestId('composer-unavailable')).toBeVisible(EVENTUAL);
+      await expect(member.page.getByText("You can't send messages in #lobby")).toBeVisible(EVENTUAL);
+      await expect(member.page.getByRole('textbox', { name: 'Message #lobby' })).toHaveCount(0);
     } finally {
       await owner.context.close();
       await member.context.close();
