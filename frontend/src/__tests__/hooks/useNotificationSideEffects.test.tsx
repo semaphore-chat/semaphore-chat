@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import React from 'react';
 import { http, HttpResponse } from 'msw';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, useLocation } from 'react-router-dom';
 import { NotificationType, ServerEvents } from '@semaphore-chat/shared';
 import { createTestQueryClient, createFakeElectronAPI } from '../test-utils';
 import { createTestHubWrapper } from '../test-utils/wrappers';
@@ -45,6 +45,9 @@ interface Shown {
   close: () => void;
 }
 
+/** Whether the browser holds a push subscription for this app. */
+let subscribed = false;
+
 /** A registration that keeps what is on screen, replacing by tag as the browser does. */
 function fakeWorker() {
   const screen = new Map<string, Shown>();
@@ -54,11 +57,12 @@ function fakeWorker() {
   });
   const getNotifications = async (filter?: { tag?: string }) =>
     [...screen.values()].filter((n) => !filter?.tag || n.tag === filter.tag);
-  Object.defineProperty(navigator, 'serviceWorker', {
-    configurable: true,
-    value: { getRegistration: async () => ({ showNotification, getNotifications }) },
+  const pushManager = { getSubscription: async () => (subscribed ? {} : null) };
+  const container = Object.assign(new EventTarget(), {
+    getRegistration: async () => ({ showNotification, getNotifications, pushManager }),
   });
-  return { screen, showNotification };
+  Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container });
+  return { screen, showNotification, container };
 }
 
 const settingsRow = (overrides: Record<string, unknown> = {}) => ({
@@ -97,13 +101,20 @@ function setup({ settings = settingsRow() as Record<string, unknown> | null } = 
       <Hub>{children}</Hub>
     </MemoryRouter>
   );
-  renderHook(() => useNotificationSideEffects(), { wrapper });
+  const { result } = renderHook(
+    () => {
+      useNotificationSideEffects();
+      const { pathname, search } = useLocation();
+      return pathname + search;
+    },
+    { wrapper },
+  );
   const emit = (event: ServerEvents, payload: unknown) =>
     act(async () => {
       bus.emit(event as never, payload as never);
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-  return { emit };
+  return { emit, path: () => result.current };
 }
 
 /** The settings request, answered when the test says so. */
@@ -127,7 +138,8 @@ function slowSettings() {
 beforeEach(() => {
   focus.value = false;
   paged = [];
-  sound.mockClear();
+  subscribed = false;
+  sound.mockReset().mockResolvedValue(true);
   vi.stubGlobal('Notification', FakeNotification);
   Object.defineProperty(window, 'isSecureContext', { configurable: true, value: true });
 });
@@ -136,6 +148,8 @@ afterEach(() => {
   delete (navigator as { serviceWorker?: unknown }).serviceWorker;
   setElectronAPIOverride(null);
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe('message alerts with a service worker (#1479)', () => {
@@ -206,6 +220,137 @@ describe('message alerts with a service worker (#1479)', () => {
     await emit(ServerEvents.NOTIFICATIONS_READ, { scope: 'channel', channelId: 'ch-1' });
 
     expect(worker.screen.size).toBe(2);
+  });
+
+  // The backend keeps it unread when the DM is read
+  it('keeps a thread reply when its DM is read', async () => {
+    const worker = fakeWorker();
+    const { emit } = setup();
+    const reply = message({ type: NotificationType.THREAD_REPLY });
+    await emit(ServerEvents.NEW_NOTIFICATION, reply);
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    await emit(ServerEvents.NOTIFICATIONS_READ, { scope: 'directMessage', directMessageGroupId: 'g-1' });
+
+    await waitFor(() => expect([...worker.screen.keys()]).toEqual([reply.notificationId]));
+  });
+
+  it('uses the sound of the OS when the app may not play its own', async () => {
+    const worker = fakeWorker();
+    sound.mockResolvedValue(false);
+    const { emit } = setup();
+    const payload = message();
+
+    await emit(ServerEvents.NEW_NOTIFICATION, payload);
+
+    expect(worker.screen.get(payload.notificationId)?.silent).toBe(false);
+  });
+
+  it('uses the sound of the OS when the app sound is slow to start', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const worker = fakeWorker();
+    sound.mockReturnValue(new Promise(() => {}));
+    const { emit } = setup();
+    const payload = message();
+    await emit(ServerEvents.NEW_NOTIFICATION, payload);
+
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+
+    await waitFor(() => expect(worker.screen.get(payload.notificationId)?.silent).toBe(false));
+  });
+
+  it('takes the page to the conversation the worker asks for, and answers', async () => {
+    const { container } = fakeWorker();
+    const { path } = setup();
+    const channel = new MessageChannel();
+    const answered = new Promise((resolve) => (channel.port1.onmessage = resolve));
+
+    act(() => {
+      container.dispatchEvent(
+        new MessageEvent('message', {
+          data: { type: 'OPEN_NOTIFICATION', hash: '#/community/c-1/channel/ch-1' },
+          ports: [channel.port2],
+        }),
+      );
+    });
+
+    await answered;
+    expect(path()).toBe('/community/c-1/channel/ch-1');
+    channel.port1.close();
+  });
+
+  it.each(['rejects', 'never answers'])('raises the alert once when the lock %s', async (how) => {
+    const worker = fakeWorker();
+    const request = vi.fn((_name: string, options: LockOptions) =>
+      how === 'rejects'
+        ? Promise.reject(new DOMException('denied', 'SecurityError'))
+        : new Promise((_resolve, reject) => {
+            options.signal!.addEventListener('abort', () => reject(options.signal!.reason));
+          }),
+    );
+    Object.defineProperty(navigator, 'locks', { configurable: true, value: { request } });
+    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
+      const abort = new AbortController();
+      setTimeout(() => abort.abort(), 0);
+      return abort.signal;
+    });
+    const { emit } = setup();
+
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    expect(worker.showNotification).toHaveBeenCalledTimes(1);
+    expect(sound).toHaveBeenCalledTimes(1);
+    delete (navigator as { locks?: unknown }).locks;
+  });
+});
+
+describe('message alerts on Android (#1479)', () => {
+  beforeEach(() => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('Mozilla/5.0 (Linux; Android 15) Chrome/140 Mobile');
+  });
+
+  it('leaves the OS notification to the push when push is on', async () => {
+    const worker = fakeWorker();
+    subscribed = true;
+    const { emit } = setup();
+
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    expect(worker.showNotification).not.toHaveBeenCalled();
+    expect(paged).toHaveLength(0);
+    // The push is held back while the user is active: the app's own sound stays
+    expect(sound).toHaveBeenCalledTimes(1);
+  });
+
+  it('raises an alert that sounds and vibrates when push is off', async () => {
+    const worker = fakeWorker();
+    const { emit } = setup();
+    const payload = message();
+
+    await emit(ServerEvents.NEW_NOTIFICATION, payload);
+
+    expect(worker.screen.get(payload.notificationId)?.silent).toBe(false);
+    expect(sound).not.toHaveBeenCalled();
+  });
+
+  it('sounds in the app when no OS notification can be raised', async () => {
+    fakeWorker().showNotification.mockRejectedValue(new Error('no active worker'));
+    vi.stubGlobal(
+      'Notification',
+      Object.assign(
+        class {
+          constructor() {
+            throw new TypeError('Illegal constructor');
+          }
+        },
+        { permission: 'granted' },
+      ),
+    );
+    const { emit } = setup();
+
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+
+    expect(sound).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -287,14 +432,31 @@ describe('message alerts before the settings have loaded (#1479)', () => {
     expect(sound).not.toHaveBeenCalled();
   });
 
-  it('stays quiet when they cannot be had', async () => {
+  it('raises a silent notification, with no sound, when they cannot be had', async () => {
     const answer = slowSettings();
     const { emit } = setup({ settings: null });
     await emit(ServerEvents.NEW_NOTIFICATION, message());
 
     await answer(null);
 
-    expect(paged).toHaveLength(0);
+    await waitFor(() => expect(paged).toHaveLength(1));
+    expect(paged[0].options.silent).toBe(true);
     expect(sound).not.toHaveBeenCalled();
+  });
+
+  it('waits 5 seconds for them at most, then raises it silently', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const answer = slowSettings();
+    const { emit } = setup({ settings: null });
+    await emit(ServerEvents.NEW_NOTIFICATION, message());
+    await act(() => vi.advanceTimersByTimeAsync(4000));
+    expect(paged).toHaveLength(0);
+
+    await act(() => vi.advanceTimersByTimeAsync(1100));
+
+    await waitFor(() => expect(paged).toHaveLength(1));
+    expect(paged[0].options.silent).toBe(true);
+    expect(sound).not.toHaveBeenCalled();
+    await answer(null);
   });
 });

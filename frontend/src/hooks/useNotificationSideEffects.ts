@@ -34,11 +34,15 @@ import {
 import { isNotificationShown, markNotificationAsShown } from '../utils/notificationTracking';
 import { getActiveDmGroupId } from '../utils/activeDmTracking';
 import { useElectronAPI } from '../contexts/ElectronContext';
+import { listenForNotificationOpen } from '../utils/notificationOpen';
 import { useWindowFocus } from './useWindowFocus';
 import { FRIEND_REQUEST_TAG_PREFIX } from '../utils/friendRequestAlerts';
 import { friendsTabPath } from '../data/friends';
 import { logger } from '../utils/logger';
-import { playSound as playSoundEffect, Sounds, type SoundName } from './useSound';
+import { playSound as playSoundEffect, stopSound, Sounds, type SoundName } from './useSound';
+
+/** The longest an alert waits for the Do-Not-Disturb settings. */
+const SETTINGS_WAIT_MS = 5000;
 
 const NOTIFICATION_SOUND_MAP: Record<string, SoundName> = {
   [NotificationType.CHANNEL_MESSAGE]: Sounds.channelMessage,
@@ -150,10 +154,15 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
 
     // Do-Not-Disturb suppresses sounds + desktop notifications (cache/unread
     // updates in notificationHandlers.ts are unaffected). Settings not loaded yet
-    // are not "no DND": wait for them, and stay quiet if they can't be had.
-    const settings = await queryClient.ensureQueryData(notificationsControllerGetSettingsOptions()).catch(() => null);
-    if (!settings || isDndActive(settings)) {
-      logger.dev('[Notifications] DND active or unknown — suppressing side effects');
+    // are not "no DND": wait for them. If they can't be had, show the notification without any sound.
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const settings = await Promise.race([
+      queryClient.ensureQueryData(notificationsControllerGetSettingsOptions()).catch(() => null),
+      new Promise<null>((resolve) => (timer = setTimeout(resolve, SETTINGS_WAIT_MS, null))),
+    ]);
+    clearTimeout(timer);
+    if (settings && isDndActive(settings)) {
+      logger.dev('[Notifications] DND active — suppressing side effects');
       dropMessageAlert(payload.notificationId);
       return;
     }
@@ -182,6 +191,8 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
       data,
       desktop,
       playSound: playSound ? () => playSoundEffect(soundName) : undefined,
+      stopSound: () => stopSound(soundName),
+      quiet: !settings,
       onClick: () => {
         window.focus();
         handleNotificationClicked(payload.notificationId);
@@ -200,11 +211,15 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
     closeMessageAlerts(
       (d) =>
         read.scope === 'all' ||
-        // Reading a channel leaves its thread replies unread (backend CHANNEL_READ_TYPES)
-        (read.scope === 'channel' && d.channelId === read.channelId && d.type !== NotificationType.THREAD_REPLY) ||
-        (read.scope === 'directMessage' && d.directMessageGroupId === read.directMessageGroupId),
+        // Reading a channel or DM leaves its thread replies unread (backend markContextNotificationsAsRead)
+        (d.type !== NotificationType.THREAD_REPLY &&
+          ((read.scope === 'channel' && d.channelId === read.channelId) ||
+            (read.scope === 'directMessage' && d.directMessageGroupId === read.directMessageGroupId))),
     ),
   );
+
+  // A click on an alert the service worker shows
+  useEffect(() => listenForNotificationOpen((path) => navigate(path)), [navigate]);
 
   // Electron notification click handler
   useEffect(() => {

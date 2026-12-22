@@ -35,6 +35,15 @@ export async function isShownByWorker(tag: string): Promise<boolean> {
   }
 }
 
+/** Whether this browser is subscribed to web push. */
+export async function hasPushSubscription(): Promise<boolean> {
+  try {
+    return !!(await (await registration())?.pushManager?.getSubscription());
+  } catch {
+    return false;
+  }
+}
+
 /** Closes the notifications on the registration that `matches` picks. */
 export async function closeWorkerAlerts(matches: (notification: Notification) => boolean): Promise<void> {
   try {

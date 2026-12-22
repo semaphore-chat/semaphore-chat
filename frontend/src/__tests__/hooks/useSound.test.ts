@@ -108,6 +108,13 @@ describe('useSound', () => {
       expect(() => useSoundModule.playSound('error')).not.toThrow();
     });
 
+    it('says whether it played (#1479)', async () => {
+      await expect(useSoundModule.playSound('mention')).resolves.toBe(true);
+
+      mockPlay.mockRejectedValueOnce(new DOMException('no gesture', 'NotAllowedError'));
+      await expect(useSoundModule.playSound('mention')).resolves.toBe(false);
+    });
+
     it('sets preload to auto for instant playback', () => {
       useSoundModule.playSound('connected');
 

@@ -13,7 +13,16 @@ vi.mock('workbox-expiration', () => ({ ExpirationPlugin: class {} }));
 const listeners = new Map<string, (event: unknown) => void>();
 const clearAppBadge = vi.fn().mockResolvedValue(undefined);
 const openWindow = vi.fn();
-const client = { url: 'https://chat.test/#/', focus: vi.fn(), navigate: vi.fn() };
+/** Whether the page takes the click itself, as one with the listener does. */
+let answers = false;
+const client = {
+  url: 'https://chat.test/#/',
+  focus: vi.fn(),
+  navigate: vi.fn(),
+  postMessage: vi.fn((_message: unknown, ports: MessagePort[]) => {
+    if (answers) ports[0].postMessage(true);
+  }),
+};
 let windows: (typeof client)[] = [];
 
 beforeAll(async () => {
@@ -30,6 +39,7 @@ afterAll(() => vi.unstubAllGlobals());
 beforeEach(() => {
   vi.clearAllMocks();
   windows = [];
+  answers = false;
 });
 
 async function click(data: Record<string, unknown>) {
@@ -55,12 +65,37 @@ describe('service worker notificationclick', () => {
     expect(clearAppBadge).not.toHaveBeenCalled();
   });
 
-  it('takes an open window to the conversation', async () => {
+  it('asks the open page to go there, and loads nothing when it answers', async () => {
     windows = [client];
+    answers = true;
+
+    await click({ directMessageGroupId: 'g1' });
+
+    expect(client.focus).toHaveBeenCalled();
+    expect(client.postMessage).toHaveBeenCalledWith(
+      { type: 'OPEN_NOTIFICATION', hash: '#/direct-messages/g1' },
+      expect.any(Array),
+    );
+    expect(client.navigate).not.toHaveBeenCalled();
+    expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  // `url` is what the document loaded with: the app has moved on by hash since
+  it('navigates a page that does not answer, whatever URL it loaded with', async () => {
+    windows = [{ ...client, url: 'https://chat.test/#/direct-messages/g1' }];
 
     await click({ directMessageGroupId: 'g1' });
 
     expect(client.navigate).toHaveBeenCalledWith('https://chat.test/#/direct-messages/g1');
     expect(openWindow).not.toHaveBeenCalled();
+  });
+
+  it('opens a window when the page neither answers nor can be navigated', async () => {
+    windows = [client];
+    client.navigate.mockRejectedValueOnce(new TypeError('not controlled'));
+
+    await click({ directMessageGroupId: 'g1' });
+
+    expect(openWindow).toHaveBeenCalledWith('https://chat.test/#/direct-messages/g1');
   });
 });

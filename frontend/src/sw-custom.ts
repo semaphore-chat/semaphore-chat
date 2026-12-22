@@ -9,6 +9,7 @@ import { registerRoute, NavigationRoute } from 'workbox-routing';
 import { CacheFirst } from 'workbox-strategies';
 import { ExpirationPlugin } from 'workbox-expiration';
 import { swDbGet, swDbSet, SW_DB_KEYS } from './utils/swDb';
+import { askPageToOpen } from './utils/notificationOpen';
 import {
   buildCallRingOptions,
   buildMissedCallNotification,
@@ -252,7 +253,8 @@ self.addEventListener('notificationclick', (event: NotificationEvent) => {
       if (existing) {
         try {
           await existing.focus();
-          if (existing.url !== targetUrl) {
+          if (!(await askPageToOpen(existing, hash))) {
+            // Only the hash differs from a page of the app's, so this reloads nothing (nor drops a call)
             await (existing as WindowClient).navigate(targetUrl);
           }
           return;
