@@ -60,6 +60,21 @@ describe('MemberManagement add members', () => {
     await waitFor(() => expect(added).toEqual([{ userId: 'u-diego', communityId: 'c-1' }]));
   });
 
+  it('says why someone could not be added, until the next search', async () => {
+    server.use(
+      http.post(`${API}/membership`, () =>
+        HttpResponse.json({ statusCode: 403, message: 'User is banned from this community' }, { status: 403 }),
+      ),
+    );
+    const { user } = renderWithProviders(<MemberManagement communityId="c-1" />);
+    const search = await screen.findByRole('searchbox', { name: 'Search users' });
+    await user.type(search, 'die');
+    await user.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('User is banned from this community');
+    await user.type(search, 'g');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('says when a search finds no one', async () => {
     const { user } = renderWithProviders(<MemberManagement communityId="c-1" />);
     await user.type(await screen.findByRole('searchbox', { name: 'Search users' }), 'zz');

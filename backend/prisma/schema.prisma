@@ -21,6 +21,7 @@ model Message {
   searchText           String? // Flattened text from spans for searching
   // Generated from searchText by the database (see migration 20260307210420). Read it only through raw SQL.
   // The default is the generation expression as Prisma introspects it; without it `migrate dev` wants to drop it.
+  // Use migrations, not `db push`: Postgres takes this expression only in the migration's GENERATED column.
   searchVector         Unsupported("tsvector")? @default(dbgenerated("to_tsvector('english'::regconfig, COALESCE(\"searchText\", ''::text))"))
 
   // Pinning fields

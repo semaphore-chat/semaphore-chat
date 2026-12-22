@@ -27,6 +27,7 @@ import UserAvatar from "../Common/UserAvatar";
 import RoleAssignmentDialog from "./RoleAssignmentDialog";
 import ConfirmDialog from "../Common/ConfirmDialog";
 import { invalidateMemberQueries } from "../../utils/queryInvalidation";
+import { getErrorMessage } from "../../utils/format";
 import { logger } from "../../utils/logger";
 
 /** From this card width (the wide community settings column) each row shows when the member joined. */
@@ -44,6 +45,7 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
   const [userSearch, setUserSearch] = useState("");
   const searchText = userSearch.trim();
   const debouncedSearch = useDebounce(searchText, 300);
+  const [addFailure, setAddFailure] = useState<string | null>(null);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const [userToRemove, setUserToRemove] = useState<{id: string, name: string} | null>(null);
   const [roleAssignmentOpen, setRoleAssignmentOpen] = useState(false);
@@ -100,12 +102,14 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
   const memberUserIds = useMemo(() => new Set(members?.map(member => member.userId || null) || []), [members]);
 
   const handleAddMember = async (userId: string) => {
+    setAddFailure(null);
     try {
       await createMembership({
         body: { userId, communityId },
       });
     } catch (error) {
       logger.error("Failed to add member:", error);
+      setAddFailure(getErrorMessage(error, "Couldn't add them. Try again."));
     }
   };
 
@@ -278,11 +282,19 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
               label="Search users"
               placeholder="Name or username"
               value={userSearch}
-              onChange={(event) => setUserSearch(event.target.value)}
+              onChange={(event) => {
+                setUserSearch(event.target.value);
+                setAddFailure(null);
+              }}
               size="small"
               fullWidth
               sx={{ mb: 2 }}
             />
+            {addFailure !== null && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {addFailure}
+              </Alert>
+            )}
             {searching ? (
               <Box display="flex" justifyContent="center" p={2}>
                 <CircularProgress />

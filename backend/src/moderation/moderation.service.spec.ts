@@ -1172,7 +1172,7 @@ describe('ModerationService', () => {
       await service.pinMessage(message.id, moderatorId);
 
       expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
-        where: { id: message.id, pinned: false },
+        where: { id: message.id, pinned: false, deletedAt: null },
         data: expect.objectContaining({
           pinned: true,
           pinnedBy: moderatorId,
@@ -1202,6 +1202,24 @@ describe('ModerationService', () => {
       await expect(service.pinMessage(message.id, moderatorId)).rejects.toThrow(
         ForbiddenException,
       );
+    });
+
+    it('should not pin a message a moderator deleted', async () => {
+      const channel = ChannelFactory.build({ communityId });
+      const message = MessageFactory.build({
+        channelId: channel.id,
+        pinned: false,
+        deletedAt: new Date(),
+      });
+      mockDatabase.message.findUnique.mockResolvedValue({
+        ...message,
+        channel,
+      } as any);
+
+      await expect(service.pinMessage(message.id, moderatorId)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
     });
 
     it('should throw ConflictException when message is already pinned', async () => {

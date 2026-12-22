@@ -784,7 +784,8 @@ export class ModerationService {
       include: { channel: true },
     });
 
-    if (!message) {
+    // A message a moderator deleted keeps its row
+    if (!message || message.deletedAt) {
       throw new NotFoundException('Message not found');
     }
 
@@ -798,7 +799,7 @@ export class ModerationService {
 
     // Conditional, so two requests can't both pass the check above
     const { count } = await this.databaseService.message.updateMany({
-      where: { id: messageId, pinned: false },
+      where: { id: messageId, pinned: false, deletedAt: null },
       data: {
         pinned: true,
         pinnedAt: new Date(),
