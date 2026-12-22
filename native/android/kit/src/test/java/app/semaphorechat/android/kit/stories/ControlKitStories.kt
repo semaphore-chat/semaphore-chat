@@ -16,10 +16,14 @@ import app.semaphorechat.android.kit.SelectField
 import app.semaphorechat.android.kit.SelectOption
 import app.semaphorechat.android.kit.Slider
 import app.semaphorechat.android.kit.Switch
+import app.semaphorechat.android.kit.TriState
+import app.semaphorechat.android.kit.TriStateValue
 
 private val none: (Boolean) -> Unit = {}
 private val noneString: (String) -> Unit = {}
 private val noneFloat: (Float) -> Unit = {}
+private val noneTri: (TriStateValue) -> Unit = {}
+private const val TRI_LACK = "You need Send messages to change this."
 
 @Composable
 private fun Page(content: @Composable () -> Unit) {
@@ -37,6 +41,28 @@ private val MODES = listOf(RadioOption("light", "Light"), RadioOption("dark", "D
 private fun percent(value: Float) = "${value.toInt()}%"
 
 val CONTROL_KIT_STORIES: List<Story> = listOf(
+    Story("kit-tri-state-states") {
+        Page {
+            TriState("Send messages", TriStateValue.Deny, noneTri, description = "Send messages and thread replies", hint = "Inherit: allowed")
+            TriState("Attach files", TriStateValue.Inherit, noneTri, hint = "Inherit: allowed")
+            TriState("Add reactions", TriStateValue.Allow, noneTri)
+            TriState("Speak", TriStateValue.Inherit, noneTri, blocked = setOf(TriStateValue.Deny, TriStateValue.Allow), reason = TRI_LACK)
+            TriState("Video", TriStateValue.Allow, noneTri, enabled = false, reason = "Only someone above this role can change it.")
+            Card { TriState("Share screen", TriStateValue.Inherit, noneTri) }
+        }
+    },
+    Story("kit-tri-state-long-label") {
+        Page {
+            TriState(
+                "Delete anyone's message, and read the text of messages a moderator removed",
+                TriStateValue.Inherit,
+                noneTri,
+                description = "Applies to messages from people ranked below you, in this channel and in its threads",
+                hint = "Uses each person's roles.",
+            )
+            TriState("Averyveryverylongunbrokenpermissionnamewithoutanyspaces", TriStateValue.Allow, noneTri)
+        }
+    },
     Story("kit-password-field") {
         Page {
             PasswordField("hunter2 hunter2", noneString, "Password", helper = "At least 12 characters")

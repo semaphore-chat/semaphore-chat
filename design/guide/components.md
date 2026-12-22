@@ -399,6 +399,39 @@ Stories: `kit-radio-group--states`, `kit-radio-group--focused`,
 `kit-radio-group--long-label`, `kit-radio-group--radio-group-light`,
 `kit-radio-group--radio-group-tinted`.
 
+## TriState
+
+Deny, inherit or allow: one permission's setting, as three joined segments with a cross, a dash and a check.
+
+**Use it when** a setting can also be left to what is set elsewhere, as a channel's permission for a role.
+
+**Do not use it when** the choice is on or off (use Switch or Checkbox), or three options of any other kind
+(use RadioGroup, or Tabs for a view or a filter).
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the control. Shown beside the segments unless `labelHidden`.|
+|`labelHidden`|true, false|false|Hides the label, description and hint from the eye. They still name and describe it.|
+|`description`|text|none|What the setting does.|
+|`hint`|text|none|What Inherit comes to here, such as "Inherit: allowed".|
+|`value`|`deny`, `inherit`, `allow`|none (required)|The chosen segment.|
+|`blocked`|a list of `deny`, `allow`|empty|Segments that take focus but cannot be chosen.|
+|`reason`|text|none|Why segments are blocked, or why the control is disabled.|
+|`disabled`|true, false|false|The whole control is read-only.|
+
+It is a radio group: one Tab stop, and the arrows move and select. The arrows also reach a blocked segment, to
+hear why, and leave the value as it was. The segment names are "Deny", "Inherit" and "Allow". The chosen one is
+filled (danger, a neutral grey or positive), so it does not rest on colour.
+
+A blocked segment says why on hover and keyboard focus (a tooltip), and under the control once it is pressed or
+touched. A disabled control shows its reason all the time. On a touch screen each segment is at least
+`control.lg` on the web and `control.md` of the touch density on Android. In a narrow space the segments go
+under the text. The Android control has no tooltips and no arrow-key handling of its own.
+
+Stories: `kit-tri-state--states`, `kit-tri-state--dense`, `kit-tri-state--long-label`,
+`kit-tri-state--focused`, `kit-tri-state--asked`, `kit-tri-state--tri-state-light`,
+`kit-tri-state--tri-state-tinted`.
+
 ## Slider
 
 A control for choosing a number in a range by dragging.
