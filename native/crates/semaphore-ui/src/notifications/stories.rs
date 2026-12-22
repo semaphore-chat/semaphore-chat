@@ -298,6 +298,20 @@ fn settings_story(
     cx.new(|_| SettingsFrame { section }).into()
 }
 
+/// A server with the "Friend requests" setting (the other settings stories are one without).
+fn friend_requests_story(on: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    settings_story(
+        LoadState::Ready,
+        NotificationSettings {
+            friend_requests: Some(on),
+            ..NotificationSettings::default()
+        },
+        |_, _, _| {},
+        window,
+        cx,
+    )
+}
+
 fn schedule() -> NotificationSettings {
     NotificationSettings {
         dnd: true,
@@ -499,6 +513,14 @@ pub fn stories() -> Vec<Story> {
                 cx,
             )
         }),
+        Story::new(
+            "notifications-settings-friend-requests-on",
+            |_, window, cx| friend_requests_story(true, window, cx),
+        ),
+        Story::new(
+            "notifications-settings-friend-requests-off",
+            |_, window, cx| friend_requests_story(false, window, cx),
+        ),
         Story::new("notifications-settings-call-sounds", |_, window, cx| {
             settings_story(
                 LoadState::Ready,

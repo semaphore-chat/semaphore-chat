@@ -6,9 +6,9 @@
 use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    Conversation, Landing, ListOp, MediaDiagnostics, NotifySound, OsNotification, RemovalCause,
-    ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand, ViewKey,
-    WatchedStream,
+    Conversation, FriendRequestAlert, Landing, ListOp, MediaDiagnostics, NotifySound,
+    OsNotification, RemovalCause, ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue,
+    VideoDemand, ViewKey, WatchedStream,
 };
 use async_trait::async_trait;
 
@@ -67,6 +67,12 @@ pub enum CoreEvent {
     /// app hands it to `Notifier::show`. A newer one with the same `tag` replaces the older.
     Notify {
         notification: OsNotification,
+    },
+    /// Alert about an incoming friend request: core has applied the settings, Do Not Disturb and
+    /// focus. The app hands it to `Notifier::show_friend_request`; silent. It is taken down by
+    /// `WithdrawNotifications` with its tag.
+    FriendRequestNotify {
+        request: FriendRequestAlert,
     },
     /// Desktop notifications are off but sounds are on (`notify::decide`): play this sound. A
     /// notification that does show carries its own sound in [`Self::Notify`].
@@ -148,6 +154,11 @@ pub trait Notifier: Send + Sync {
         self.notify(notification.title, notification.body)
     }
 
+    /// Shows a friend request alert, silent, under its tag. The default shows the text alone.
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
+        self.notify(request.title, request.body)
+    }
+
     /// Takes down what is shown under this tag (`CoreEvent::WithdrawNotifications`). Nothing to do
     /// by default.
     fn withdraw(&self, _tag: &str) {}
@@ -218,6 +229,16 @@ pub struct ScreenShareStarted {
     pub vp8_reason: Option<ShareVp8Reason>,
 }
 
+/// What a call's mic starts as.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct MicStart {
+    /// The user's own mute, whether or not they are deafened.
+    pub muted: bool,
+    pub deafened: bool,
+    /// The room had muted the call this one retries, and the user hasn't unmuted since.
+    pub room_muted: bool,
+}
+
 /// A voice/video session. Frames and audio devices stay behind the implementation.
 ///
 /// An implementation reports what it sees by handing a `VoiceView` to `Core::ingest_media`, with the
@@ -240,6 +261,22 @@ pub trait MediaEngine: Send + Sync {
     fn set_muted(&self, muted: bool);
     /// Deafening mutes the mic too. Undeafening restores what the mic was.
     fn set_deafened(&self, deafened: bool);
+    /// Mutes for the room, not the user: a call retried after it ended muted by a moderator or by
+    /// lost permission. Push-to-talk lifts it once the mic is published.
+    fn set_room_muted(&self) {
+        self.set_muted(true);
+    }
+    /// What the call about to `connect` (numbered `call`) starts its mic as. Called just before it,
+    /// while the engine may still be in the call before: one that can hold this back until that
+    /// call has ended does, so nothing opens there. The setters called meanwhile still count.
+    fn start_with(&self, _call: u64, start: MicStart) {
+        // Deafen first: undeafening restores a mute the next line then overrides.
+        self.set_deafened(start.deafened);
+        self.set_muted(start.muted);
+        if start.room_muted && !start.muted {
+            self.set_room_muted();
+        }
+    }
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);

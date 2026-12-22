@@ -69,6 +69,8 @@ pub enum ServerEvent {
     FriendRequestCancelled(types::FriendshipPayloadDto),
     /// `friendRequestDeclined`
     FriendRequestDeclined(types::FriendshipPayloadDto),
+    /// `friendRequestNotify`
+    FriendRequestNotify(types::FriendRequestNotifyPayloadDto),
     /// `friendRequestSent`
     FriendRequestSent(types::FriendshipPayloadDto),
     /// `instanceRolesUpdated`
@@ -129,6 +131,10 @@ pub enum ServerEvent {
     SoundboardSoundCreated(types::CommunitySoundPayloadDto),
     /// `soundboardSoundDeleted`
     SoundboardSoundDeleted(types::CommunitySoundPayloadDto),
+    /// `soundboardSoundPlayed`
+    SoundboardSoundPlayed(types::SoundboardSoundPlayedPayloadDto),
+    /// `soundboardSoundStopped`
+    SoundboardSoundStopped(types::SoundboardSoundStoppedPayloadDto),
     /// `threadReplyCountUpdated`
     ThreadReplyCountUpdated(types::ThreadReplyCountUpdatedPayloadDto),
     /// `timeoutRemoved`
@@ -223,6 +229,9 @@ impl ServerEvent {
             "friendRequestDeclined" => {
                 decode_payload(name, payload, ServerEvent::FriendRequestDeclined)
             }
+            "friendRequestNotify" => {
+                decode_payload(name, payload, ServerEvent::FriendRequestNotify)
+            }
             "friendRequestSent" => decode_payload(name, payload, ServerEvent::FriendRequestSent),
             "instanceRolesUpdated" => {
                 decode_payload(name, payload, ServerEvent::InstanceRolesUpdated)
@@ -270,6 +279,12 @@ impl ServerEvent {
             }
             "soundboardSoundDeleted" => {
                 decode_payload(name, payload, ServerEvent::SoundboardSoundDeleted)
+            }
+            "soundboardSoundPlayed" => {
+                decode_payload(name, payload, ServerEvent::SoundboardSoundPlayed)
+            }
+            "soundboardSoundStopped" => {
+                decode_payload(name, payload, ServerEvent::SoundboardSoundStopped)
             }
             "threadReplyCountUpdated" => {
                 decode_payload(name, payload, ServerEvent::ThreadReplyCountUpdated)

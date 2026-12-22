@@ -160,6 +160,9 @@ impl SettingsForm {
             default_level: (saved.default_level != draft.default_level)
                 .then_some(draft.default_level),
             dm_notifications: changed(saved.dm_notifications, draft.dm_notifications),
+            friend_requests: draft
+                .friend_requests
+                .filter(|on| saved.friend_requests != Some(*on)),
             ..NotificationSettingsPatch::default()
         };
         let send_hours = saved.dnd_start != draft.dnd_start
@@ -562,7 +565,21 @@ impl NotificationSettingsSection {
                 "Direct messages",
                 "Get notified for every direct message.",
                 cx,
-            ));
+            ))
+            // A server older than the setting has none to show.
+            .when_some(draft.friend_requests, |column, on| {
+                column.child(switch_row(
+                    toggle(
+                        "notification-friend-requests",
+                        "Friend requests",
+                        on,
+                        |d, on| d.friend_requests = Some(on),
+                    ),
+                    "Friend requests",
+                    "When someone sends you a friend request.",
+                    cx,
+                ))
+            });
         let channels = div()
             .flex()
             .flex_col()

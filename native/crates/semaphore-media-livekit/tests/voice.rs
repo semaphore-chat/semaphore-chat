@@ -1450,6 +1450,12 @@ async fn an_unmute_retries_a_mic_publish_that_failed() {
     })
     .await;
 
+    // A withdrawal still under way when the right returns would take the failure meant for the
+    // publish, and the mic would be there after all.
+    eventually("a's mic is taken down", WAIT, || {
+        a.engine.mic_withdrawn_for_test()
+    })
+    .await;
     a.engine.fail_mic_publishes_for_test(1);
     server_api::update_publish_grant(&url, &room, "a", true, &[]);
     eventually("a may speak again", WAIT, || {

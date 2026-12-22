@@ -841,7 +841,8 @@ goes 1001 → 12000). Docker images and the Helm chart come from the same tag th
    failure fails the release.**
 3. `assemble` (read-only) runs `.github/scripts/combine-release.py`: exactly Electron's seven files
    and native's six, native's manifest renamed `native-latest.json` (+ `.sig`) so it can't be
-   mistaken for Electron's `latest.yml`, and one `SHA256SUMS` over every asset. It refuses a
+   mistaken for Electron's `latest.yml`, five copies of native packages under stable names (below), and one
+   `SHA256SUMS` over every asset. It refuses a
    missing, extra or wrongly versioned file, two files of one name, and any native file
    electron-updater could read (`latest*.yml`). The body is `.github/scripts/release-notes.sh`:
    the version's `CHANGELOG.md` section (or GitHub's generated notes), the Electron downloads, the
@@ -860,6 +861,19 @@ for an Electron re-release). A dispatch runs from a branch only.
 `docker-publish.yml` and `helm-publish.yml`, so it publishes images and the chart, but
 `release.yml` refuses it: no GitHub release, no Electron or native files. Don't push one; dry-run
 instead.
+
+### Stable download links
+
+Five native packages are on each release a second time, under a name without a version, so
+`https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/<name>` always serves
+the newest: `Semaphore-Chat-Windows.exe` (the installer), `Semaphore-Chat-Linux.AppImage`, `.deb`,
+`.rpm` and `Semaphore-Chat-Android.apk`. The web app's "Get the app" offers
+(`frontend/src/utils/nativeApps.ts`) and the docs link these names, so never rename one. No updater
+reads them (electron-updater reads `latest*.yml` and the files they name; native reads the feed,
+which names the versioned files), and they don't match the Obtainium APK filter. They are in
+`SHA256SUMS`. The links 404 while "Latest" is a release without them: one made before they existed,
+or an `electron-vX.Y.Z` re-release (re-mark the `vX.Y.Z` release as Latest once Electron copies
+have updated).
 
 ### The update feed
 

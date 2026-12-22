@@ -157,8 +157,8 @@ class MainActivity : ComponentActivity() {
         // Another app's share, from ShareActivity (#1178): checked again, then copied in at once
         // (this activity holds the read grant), signed in or not. The picker waits for the sign-in.
         readForwardedShare(intent, packageName, ::providerOwner)?.let { request ->
-            val limit = SemaphoreHost.current()?.let { attachmentReadLimit(it.host.core()) } ?: ANDROID_MAX_ATTACHMENT_BYTES
-            ShareStore.get(this).receive(request, limit)
+            // Before the server has said its limit, take what any server could: attaching checks again.
+            ShareStore.get(this).receive(request, shareReceiveLimit(SemaphoreHost.current()?.host?.core()))
         }
     }
 
@@ -934,8 +934,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     CommunityAddHost(model.store.communityAdd)
     // Another app's share waiting for its conversation (#1178), over whatever is shown.
     val shares = remember(context) { ShareStore.get(context) }
-    val shareCore = remember { SemaphoreHost.current()?.host?.core() }
-    ShareHost(model, shares, stack.last()) { shareCore?.let(::uploadLimitNow) }
+    ShareHost(model, shares, stack.last()) { knownUploadLimit(SemaphoreHost.current()?.host?.core()) }
     // The Sign out confirm, over the "All communities" sheet or the settings list it was asked from.
     SignOutHost(model)
 }

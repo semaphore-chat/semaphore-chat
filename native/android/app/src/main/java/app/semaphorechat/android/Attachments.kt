@@ -23,6 +23,7 @@ import app.semaphorechat.android.kit.chat.AttachmentImages
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.screens.ComposerCaps
 import app.semaphorechat.android.screens.fileSizeText
+import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import kotlin.math.roundToInt
@@ -39,20 +40,6 @@ import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.attachmentLimit
 
 /**
- * The largest attachment Android sends: sending reads each file whole into memory ([readCapped]),
- * so a server limit of hundreds of megabytes (the schema allows up to 1 GB) would run the app out
- * of memory. Streaming uploads would lift this (#1222).
- */
-const val ANDROID_MAX_ATTACHMENT_BYTES = 100L * 1024 * 1024
-
-/**
- * The largest attachment this phone takes from a server whose limit is [serverBytes]: the server's
- * own limit, no more than [ANDROID_MAX_ATTACHMENT_BYTES].
- */
-fun androidAttachmentLimit(serverBytes: Long?): Long =
-    minOf(ComposerCaps.maxFileBytes(serverBytes), ANDROID_MAX_ATTACHMENT_BYTES)
-
-/**
  * The instance's upload limit as it is now, or the web's 10 MB when it sent none. Read at pick
  * time, never remembered when a screen opens: on a cold start from a notification the
  * conversation opens before the probe answers (`serverInfo()` is still null), so a cap remembered
@@ -60,6 +47,13 @@ fun androidAttachmentLimit(serverBytes: Long?): Long =
  */
 fun uploadLimitNow(core: SemaphoreCoreInterface): Long =
     ComposerCaps.maxFileBytes(core.serverInfo()?.maxFileBytes?.toLong())
+
+/** The server's upload limit, or null while it hasn't said (no core yet, or the probe is still out). */
+fun knownUploadLimit(core: SemaphoreCoreInterface?): Long? =
+    core?.takeIf { it.serverInfo() != null }?.let(::uploadLimitNow)
+
+/** The most one shared file may be while it is copied in: before the server has said, what any server could take. */
+fun shareReceiveLimit(core: SemaphoreCoreInterface?): Long = knownUploadLimit(core) ?: SHARE_TOTAL_BYTES
 
 /**
  * The server's cap for a file of [mimeType] as it is now (the smaller of its limit and the type's
@@ -71,24 +65,23 @@ fun typeLimitNow(core: SemaphoreCoreInterface, mimeType: String, maxFileBytes: L
     return minOf(maxFileBytes, cap)
 }
 
-/** The most a pick may read now: [uploadLimitNow], capped for this phone's heap. */
-fun attachmentReadLimit(core: SemaphoreCoreInterface): Long =
-    androidAttachmentLimit(core.serverInfo()?.maxFileBytes?.toLong())
-
 /**
- * A file picked for the next message. Its bytes are read only when it is sent ([read]), so ten
- * picked files cost nothing until then. [sizeBytes] is what the picker said, or null when it
- * didn't say.
+ * A picked file. An attachment is the app's own copy at [file], which the send streams from; a
+ * picture's or a sound's is read whole when it is used ([read]). [sizeBytes] is the copy's
+ * length, or what the picker said, or null when it didn't say.
  */
 class PickedFile(
     val name: String,
     val sizeBytes: Long?,
     val mimeType: String,
     /**
-     * The file is no longer needed (sent, or taken off the tray): a shared file's or a camera
-     * capture's copy in the cache is deleted. Nothing for a picker's file, which isn't ours.
+     * The file is no longer needed (taken off the tray, or its session ended): the copy in the
+     * cache is deleted. Once a send is accepted core owns [file] and deletes it itself. Nothing
+     * for a picker's file, which isn't ours.
      */
     val discard: () -> Unit = {},
+    /** The app's own copy, for an attachment. */
+    val file: File? = null,
     val read: () -> ByteArray,
 )
 
@@ -101,9 +94,8 @@ class UnreadableFile(
 
 /**
  * Why picking [picked] on top of [queued] files is refused, as desktop's `attachment_problem` says
- * it, or null: attaching turned off here, a file over the size limit (the server's, or this
- * phone's own [ANDROID_MAX_ATTACHMENT_BYTES]), or too many files. The whole pick is refused, as on
- * desktop.
+ * it, or null: attaching turned off here, a file over the server's size limit, or too many files.
+ * The whole pick is refused, as on desktop.
  */
 fun attachProblem(
     queued: Int,
@@ -116,12 +108,8 @@ fun attachProblem(
     if (!canAttach) {
         return if (channelName.isEmpty()) "Attaching files is turned off in this channel" else "Attaching files is turned off in #$channelName"
     }
-    // The server's limit is the one named when it is the tighter: past it the upload would fail anyway.
     picked.firstOrNull { (it.sizeBytes ?: 0) > limitOf(it) }?.let {
         return "File \"${it.name}\" exceeds the ${fileSizeText(limitOf(it))} size limit"
-    }
-    picked.firstOrNull { (it.sizeBytes ?: 0) > androidAttachmentLimit(limitOf(it)) }?.let {
-        return "File \"${it.name}\" is too large to send from this phone (max ${fileSizeText(ANDROID_MAX_ATTACHMENT_BYTES)})"
     }
     if (queued + picked.size > ComposerCaps.MAX_FILES) return "Maximum ${ComposerCaps.MAX_FILES} files per message"
     return null

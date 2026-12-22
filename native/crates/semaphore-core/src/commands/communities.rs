@@ -239,6 +239,7 @@ impl Core {
         self.write(|state, _| {
             state.ensure_query(keys::op(keys::UNREAD));
             state.ensure_query(keys::op(keys::NOTIFICATION_COUNT));
+            state.ensure_query(keys::op(keys::FRIENDS));
             state.inbox_unread()
         })
     }
@@ -564,10 +565,20 @@ impl State {
         } else {
             notifications.saturating_sub(dm_mentions)
         };
+        // Requests are no notification rows, so a mark-all on its way leaves them counted.
+        let friend_requests = self
+            .cache
+            .friends(&keys::op(keys::FRIENDS))
+            .map_or(0, |data| {
+                u32::try_from(data.requests.received.len()).unwrap_or(u32::MAX)
+            });
         InboxUnread {
             direct_messages,
             mentions,
-            total: direct_messages.saturating_add(mentions),
+            friend_requests,
+            total: direct_messages
+                .saturating_add(mentions)
+                .saturating_add(friend_requests),
         }
     }
 }

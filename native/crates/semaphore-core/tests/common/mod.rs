@@ -227,6 +227,8 @@ pub struct FakeBackend {
     pub files: Mutex<HashMap<String, Vec<u8>>>,
     /// W4: the next channel presence join waits for this.
     pub join_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next channel voice token waits for this.
+    pub token_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// The next connection-info read fails with this (a join that fails before the engine
     /// connects), while set.
     pub connection_info_error: Mutex<Option<BackendError>>,
@@ -912,6 +914,10 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        let gate = self.token_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         if let Some(error) = self.token_error.lock().unwrap().clone() {
             return Err(error);
         }
@@ -1303,6 +1309,10 @@ pub struct FakeMedia {
     pub screen_audio_fails: Mutex<Option<String>>,
     /// The next screen start waits for this before it returns, as an open picker does.
     pub hold_screen: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Run once, inside the next `set_deafened`.
+    pub on_deafen: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// The next camera start waits for this, as a camera slow to give its first frame does.
+    pub hold_camera: Mutex<Option<oneshot::Receiver<()>>>,
     pub core: Mutex<Option<Core>>,
     /// W4: the next soundboard play fails with this.
     pub soundboard_fails: Mutex<Option<String>>,
@@ -1350,11 +1360,18 @@ impl MediaEngine for FakeMedia {
     fn set_muted(&self, muted: bool) {
         self.calls.lock().unwrap().push(format!("muted {muted}"));
     }
+    fn set_room_muted(&self) {
+        self.calls.lock().unwrap().push("room muted".into());
+    }
     fn set_deafened(&self, deafened: bool) {
         self.calls
             .lock()
             .unwrap()
             .push(format!("deafened {deafened}"));
+        let hook = self.on_deafen.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         *self.demands.lock().unwrap() = demands;
@@ -1364,6 +1381,12 @@ impl MediaEngine for FakeMedia {
     }
     async fn set_camera(&self, on: bool) -> Result<(), CoreError> {
         self.calls.lock().unwrap().push(format!("camera {on}"));
+        let hold = on
+            .then(|| self.hold_camera.lock().unwrap().take())
+            .flatten();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
         match self.camera_fails.lock().unwrap().take() {
             Some(message) if on => Err(CoreError::Failed { message }),
             _ => Ok(()),

@@ -646,6 +646,24 @@ async fn control(
                 .and_then(Value::as_bool)
                 .unwrap_or(true);
         }
+        // Uploads are hashed as they arrive and not kept, and read back: a large file's test.
+        "count_uploads" => inner.count_uploads.store(
+            request
+                .get("count")
+                .and_then(Value::as_bool)
+                .unwrap_or(true),
+            std::sync::atomic::Ordering::Relaxed,
+        ),
+        "upload_digests" => {
+            let digests: Vec<Value> = lock(&inner.upload_digests)
+                .iter()
+                .map(|digest| {
+                    let hex: String = digest.sha256.iter().map(|b| format!("{b:02x}")).collect();
+                    json!({ "filename": digest.filename, "size": digest.size, "sha256": hex })
+                })
+                .collect();
+            return json_response(StatusCode::OK, json!({ "uploads": digests }));
+        }
         "public_settings" => {
             let Some(fields) = request.as_object() else {
                 return invalid("an object of public settings is required");
@@ -829,6 +847,8 @@ async fn control(
         // D8: a real Web Push message for a stored subscription, for a client or device test.
         "push_message" => return push::message_control(&inner, &request),
         "push_dm_call" => return push::dm_call_control(&inner, &request),
+        "push_friend_request" => return push::friend_request_control(&inner, &request),
+        "friend_request" => return social::request_control(&inner, &request),
         // The newest push message kept (a control's, or `POST /api/push/test`'s), to deliver.
         "push_last" => return push::last_control(&inner, &request),
         // The DM call declines the server has seen, for a device test: by the member's own route

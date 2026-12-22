@@ -111,6 +111,7 @@ pub(super) fn join_options(muted: bool, view: &VoicePreJoinView) -> VoiceJoinOpt
     VoiceJoinOptions {
         muted: muted || view.deafened,
         deafened: view.deafened,
+        room_muted: false,
     }
 }
 

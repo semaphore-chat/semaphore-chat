@@ -10,6 +10,9 @@ import { useSocketConnected } from '../hooks/useSocket';
 
 export type ConnectionState = 'connected' | 'connecting' | 'reconnecting';
 
+/** How long a reconnect or a first connect may take before anything reacts to it (a blip pushes nothing). */
+export const CONNECTION_GRACE_MS = 1500;
+
 /** Set once the socket has connected in this session (AppShell records it, above both shells). */
 let everConnected = false;
 

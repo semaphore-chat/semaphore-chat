@@ -9,7 +9,7 @@ use crate::model::{
     VoiceEnded, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom,
     VoiceStatus, VoiceView, WatchedStream,
 };
-use crate::platform::{CoreError, CoreEvent};
+use crate::platform::{CoreError, CoreEvent, MicStart};
 use crate::resync::unavailable;
 use semaphore_wire::enums::RbacAction;
 use semaphore_wire::types as wire;
@@ -95,15 +95,21 @@ impl State {
         reason: Option<VoiceEndReason>,
         error: Option<String>,
     ) {
+        // Muted by the room: the engine's report says, which unlike its `muted` isn't set by push to
+        // talk's key being up. Read while the room is still here. Kept apart from my own mute, so a
+        // retry doesn't make the room's mine.
+        let room_muted =
+            self.me_server_muted() || self.media.as_ref().is_some_and(|media| media.server_muted);
         let channel_id = self.voice.channel_id.take();
         let room = self.voice.room.take();
         let was = self.voice.status;
         let status = status_name(was);
-        // Retry joins the room again as the call was left, never with a mic the user had turned off
-        // (see `VoiceJoinOptions`: deafened means muted).
+        // Retry joins the room again as the call was left, never with a mic the user had turned off.
+        // Their own mute only: deafened shuts the mic by itself, and undeafening restores this.
         let options = VoiceJoinOptions {
-            muted: self.voice.muted || self.voice.deafened,
+            muted: self.voice.muted,
             deafened: self.voice.deafened,
+            room_muted,
         };
         self.voice = VoiceView {
             error: error.clone(),
@@ -163,12 +169,19 @@ fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto 
         identity: me.id.clone(),
         name: Some(me.username.clone()),
         room_id: channel_id.to_owned(),
+        // Sounds still come as a track (#1309).
+        sound_events: None,
         ttl: None,
     }
 }
 
 /// A call a camera or share can start in: one that's up, or rejoining (the engine republishes).
 impl State {
+    /// A join that hasn't reached the engine, which may still be in the call before.
+    fn joining_over_another_call(&self) -> bool {
+        self.voice.status == VoiceStatus::Connecting && self.w4_platform.engine_call != self.call
+    }
+
     /// The room I'm connected to doesn't let me send the mic. Only once the engine says it is
     /// connected: while it joins or rejoins it has no permissions to report, which is no refusal.
     fn room_refuses_mic(&self) -> bool {
@@ -193,6 +206,11 @@ fn left_while_starting() -> CoreError {
     CoreError::Failed {
         message: "the call ended while it was starting".into(),
     }
+}
+
+/// The call now has it on, or is starting it.
+fn wanted(share: &LocalShare) -> bool {
+    matches!(share, LocalShare::On | LocalShare::Starting)
 }
 
 /// The engine was sending it, isn't now, and core still thinks it's on.
@@ -375,10 +393,10 @@ impl Core {
             state.call += 1;
             state.call_ended_early = None;
             if let Some(options) = options {
-                // Deafened means muted, as the web's voice controls keep it, whatever the screen sent.
-                state.voice.muted = options.muted || options.deafened;
+                state.voice.muted = options.muted;
                 state.voice.deafened = options.deafened;
             }
+            state.w4_platform.join_room_muted = options.is_some_and(|options| options.room_muted);
             state.view_changed(ViewKey::Voice);
             state.ensure_query(State::room_presence_key(&room));
             state.w4_log(now, format!("joining {}", room_kind(&room)));
@@ -397,10 +415,14 @@ impl Core {
             muted,
             deafened
         );
-        // The engine remembers these across calls, and what this call starts with is what's shown.
-        // Deafen first: undeafening restores a mute this then overrides.
-        media.set_deafened(deafened);
-        media.set_muted(muted);
+        // The engine may still be in the call this one replaces: only what shuts goes to it now,
+        // and the rest with the connect.
+        if deafened {
+            media.set_deafened(true);
+        }
+        if muted {
+            media.set_muted(true);
+        }
         let fail = |error: BackendError| (failure_class(&error), self.backend_failed(error));
         // Whether this join is still the one the user wants: checked after every wait, so a join
         // replaced while it waited neither connects, nor announces itself, nor rings a DM.
@@ -445,16 +467,27 @@ impl Core {
                     },
                 )
             })?;
-            let still = self.write(|state, _| {
-                let still = state.call == call && state.voice.room.as_ref() == Some(&room);
-                if still {
+            {
+                // A press waits until the engine has what this call starts with, or it would be
+                // overwritten by what was read before it.
+                let _order = self.mic_order();
+                let start = self.write(|state, _| {
+                    if state.call != call || state.voice.room.as_ref() != Some(&room) {
+                        return None;
+                    }
                     state.w4.diagnostics.server_host = url_host(&url);
                     state.w4_platform.engine_call = call;
-                }
-                still
-            });
-            if !still {
-                return stale(false, false);
+                    // What's shown now, as toggled while this waited.
+                    Some(MicStart {
+                        muted: state.voice.muted,
+                        deafened: state.voice.deafened,
+                        room_muted: state.w4_platform.join_room_muted,
+                    })
+                });
+                let Some(start) = start else {
+                    return stale(false, false);
+                };
+                media.start_with(call, start);
             }
             media
                 .connect(url, token.token, call)
@@ -683,10 +716,11 @@ impl Core {
                 message: "You can't speak in this call".into(),
             });
         }
+        let _order = self.mic_order();
         self.write(|state, _| {
             // My own toggle: its cue, as the web's `toggleOff`/`toggleOn`. Push to talk and a
             // moderator's mute don't come through here.
-            if state.voice.muted != muted && in_call(state.voice.status) {
+            if state.voice.muted != muted && !state.voice.deafened && in_call(state.voice.status) {
                 state.push_event(CoreEvent::Sound {
                     cue: if muted {
                         SoundCue::MicMuted
@@ -696,20 +730,27 @@ impl Core {
                 });
             }
             state.voice.muted = muted;
+            state.w4_platform.join_room_muted &= muted;
             // Shown now, not when the engine's report comes back.
             if let Some(media) = &mut state.media {
-                media.muted = muted;
+                media.muted = muted || state.voice.deafened;
+                // My unmute ends a mute the room had left on.
+                media.server_muted &= muted;
             }
             state.view_changed(ViewKey::Voice);
         });
         log::debug!("voice mute muted={muted}");
-        if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+        // An unmute waits for the join to take it to the new call (see `join_room`).
+        if (muted || !self.read(State::joining_over_another_call))
+            && let Some(media) = self.services().and_then(|services| services.media.as_ref())
+        {
             media.set_muted(muted);
         }
         Ok(())
     }
 
     pub async fn set_deafened(&self, deafened: bool) -> Result<(), CoreError> {
+        let order = self.mic_order();
         let room = self.write(|state, _| {
             // Only undeafening, as the web: deafening is silent.
             if state.voice.deafened && !deafened && in_call(state.voice.status) {
@@ -725,9 +766,12 @@ impl Core {
             state.voice.room.clone()
         });
         log::debug!("voice deafen deafened={deafened}");
-        if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+        if (deafened || !self.read(State::joining_over_another_call))
+            && let Some(media) = self.services().and_then(|services| services.media.as_ref())
+        {
             media.set_deafened(deafened);
         }
+        drop(order);
         if let (Some(room), Some(services)) = (room, self.services()) {
             let body = wire::UpdateDeafenStateDto {
                 is_deafened: deafened,
@@ -772,8 +816,12 @@ impl Core {
         let (call, ask) = ask.ok_or_else(|| unavailable("the camera outside a call"))?;
         log::debug!("voice camera on={on}");
         let result = media.set_camera(on).await;
-        self.write(|state, _| {
+        let mut stop = false;
+        let answer = self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
+                // It started for a call that's gone, and nothing shows it: it is stopped, unless
+                // the call since has a camera of its own.
+                stop = on && result.is_ok() && !wanted(&state.voice.local.camera);
                 return Err(left_while_starting());
             }
             if state.camera_ask == ask {
@@ -794,7 +842,11 @@ impl Core {
                 }
             }
             result.clone()
-        })
+        });
+        if stop && let Err(error) = media.set_camera(false).await {
+            log::warn!("stopping the camera of a call that ended failed: {error}");
+        }
+        answer
     }
 
     /// Starts sharing a screen or window, replacing any share. Only during a call. `local.screen`
@@ -826,8 +878,11 @@ impl Core {
         let (call, ask) = ask.ok_or_else(|| unavailable("a screen share outside a call"))?;
         log::debug!("voice screen share start");
         let result = media.start_screen_share(request).await;
-        self.write(|state, _| {
+        let mut stop = false;
+        let answer = self.write(|state, _| {
             if state.call != call || !in_call(state.voice.status) {
+                // As the camera above.
+                stop = result.is_ok() && !wanted(&state.voice.local.screen);
                 return Err(left_while_starting());
             }
             if state.screen_ask == ask {
@@ -873,7 +928,11 @@ impl Core {
                 state.view_changed(ViewKey::Voice);
             }
             result.clone().map(|_| ())
-        })
+        });
+        if stop {
+            media.stop_screen_share().await;
+        }
+        answer
     }
 
     /// Stops the screen share and its audio. Does nothing when there's none.
@@ -969,7 +1028,7 @@ impl Core {
                 VoiceEndReason::AccessLost
             };
             state.voice_lost_because(Some(reason), Some(error.message.clone()));
-            state.push_effect(Effect::EndCall);
+            state.push_effect(Effect::EndCall(state.call));
         });
     }
 
@@ -1356,6 +1415,8 @@ impl Core {
                     .unwrap_or(100);
             }
             voice.participants = participants;
+            // Deafened shuts the mic, whatever the user's own mute says.
+            voice.muted |= voice.deafened;
             if let Some(media) = &state.media {
                 voice.muted = media.muted;
                 voice.deafened = media.deafened;

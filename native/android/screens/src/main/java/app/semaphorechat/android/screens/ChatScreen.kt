@@ -296,6 +296,8 @@ class ChatActions(
     val onRecordVideo: (() -> Unit)? = null,
     /** Remove a picked file from the composer, by its place in the tray. */
     val onRemoveFile: (Int) -> Unit = {},
+    /** Stop copying the picked files in. */
+    val onCancelPreparing: () -> Unit = {},
     /** Open a sent file in another app. */
     val onOpenAttachment: (AttachmentModel) -> Unit = {},
     /**
@@ -773,6 +775,15 @@ internal fun ComposerArea(
                         }
                     }
                 }
+                composer.preparing?.let {
+                    ComposerBanner(
+                        Icons.Paperclip,
+                        PreparingText.title(it),
+                        PreparingText.detail(it),
+                        PreparingText.CANCEL,
+                        onCancel = actions.onCancelPreparing,
+                    )
+                }
                 when (mode) {
                     is ComposerMode.Replying -> ComposerBanner(
                         Icons.Reply,
@@ -808,7 +819,7 @@ internal fun ComposerArea(
                     counter = composer.counter,
                     canSend = ready && !composer.overLimit && when (mode) {
                         is ComposerMode.Editing -> draft.text.isNotBlank() || mode.allowBlank
-                        else -> draft.text.isNotBlank() || composer.files.isNotEmpty()
+                        else -> composer.preparing == null && (draft.text.isNotBlank() || composer.files.isNotEmpty())
                     },
                     onSend = onSend,
                     // An edit can't add files.

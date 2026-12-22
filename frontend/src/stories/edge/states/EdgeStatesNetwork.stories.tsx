@@ -6,6 +6,10 @@
  * worst cases. See `fixtures/edge/states.ts` for how each is driven.
  */
 import { edgeScreen } from '../../fixtures/edge/states';
+import { onDevice } from '../../fixtures/device';
+import { awaitingOffer } from '../../fixtures/awaitingOffer';
+import { defineComponent } from '../../fixtures/componentStory';
+import NativeAppSettings from '../../../components/Settings/NativeAppSettings';
 import { defaultSettings } from '../../../theme/constants';
 import { withLongNames, withOpenedContextRead, withUnread } from '../../fixtures/modifiers';
 import {
@@ -124,3 +128,19 @@ export const WorstCaseNoCall = edgeScreen(worst, chatPath, {
   installPrompt: true,
   theme: minimalDark,
 });
+
+// ── The native app's offer (classic shell, `NativeAppNudge`) ─────────────
+
+export const NativeAppWindows = awaitingOffer(onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'windows'));
+
+export const NativeAppLinux = awaitingOffer(onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'linux'));
+
+export const NativeAppAndroid = awaitingOffer(onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'android'));
+
+export const NativeAppLinuxLight = awaitingOffer(onDevice(edgeScreen(s, chatPath, { theme: minimalLight }), 'linux'));
+
+/** The classic settings page's permanent download card. */
+export const NativeAppSettingsCardLinux = onDevice(defineComponent(s, () => <NativeAppSettings />), 'linux');
+
+/** The same on Windows, with the unsigned installer's warning. */
+export const NativeAppSettingsCardWindows = onDevice(defineComponent(s, () => <NativeAppSettings />), 'windows');

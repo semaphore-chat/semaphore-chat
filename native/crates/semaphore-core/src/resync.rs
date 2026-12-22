@@ -93,6 +93,11 @@ impl State {
         {
             self.push_effect(Effect::ResetWindow(main, LoadTarget::Visit));
         }
+        // An alert on screen may be for a request that ended during the gap: read the list
+        // now, though nothing may be showing it.
+        if !self.w2.friend_alerts.is_empty() {
+            self.ensure_query(keys::op(keys::FRIENDS));
+        }
         self.note_invalidated(marked.clone());
         log::debug!("resync start queries={} windows={}", marked.len(), windows);
         marked
@@ -161,7 +166,7 @@ impl State {
             }
             keys::NOTIFICATION_COUNT => vec![ViewKey::Badge, ViewKey::Rail],
             keys::NOTIFICATIONS => vec![ViewKey::Notifications],
-            keys::FRIENDS => vec![ViewKey::Friends],
+            keys::FRIENDS => vec![ViewKey::Friends, ViewKey::Badge],
             keys::MEMBERS => key
                 .segments
                 .get(1)

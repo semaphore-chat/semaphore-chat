@@ -29,6 +29,8 @@ import {
 import axios from 'axios';
 import NotificationSettings from '../components/Settings/NotificationSettings';
 import InstallAppSettings from '../components/Settings/InstallAppSettings';
+import NativeAppSettings from '../components/Settings/NativeAppSettings';
+import { useNativeAppPlatform } from '../hooks/useNativeAppPlatform';
 import VoiceSettings from '../components/Settings/VoiceSettings';
 import SessionsSettings from '../components/Settings/SessionsSettings';
 import SettingsCardSkeleton from '../components/Settings/SettingsCardSkeleton';
@@ -281,6 +283,8 @@ const SettingsPage: React.FC = () => {
   // Same (shared) query as PrivacySettings, so the nav and the card agree.
   const { supported: showPrivacy } = usePrivacySettings();
 
+  const nativeApp = useNativeAppPlatform();
+
   // Section nav for the desktop form shell; the Electron-only section only when present.
   const sections: FormPageSection[] = [
     { id: 'settings-notifications', label: 'Notifications' },
@@ -288,6 +292,7 @@ const SettingsPage: React.FC = () => {
     { id: 'settings-appearance', label: 'Appearance' },
     ...(showPrivacy ? [{ id: 'settings-privacy', label: 'Privacy' }] : []),
     { id: 'settings-sessions', label: 'Sessions' },
+    ...(nativeApp ? [{ id: 'settings-app', label: 'Get the app' }] : []),
     ...(isElectronApp ? [{ id: 'settings-desktop-app', label: 'Desktop app' }] : []),
   ];
   const [activeSection, scrollToSection] = useScrollSpy(sections.map((section) => section.id));
@@ -518,6 +523,9 @@ const SettingsPage: React.FC = () => {
       <Box id="settings-sessions" sx={{ scrollMarginTop: 24 }}>
         <SessionsSettings />
       </Box>
+
+      {/* The native app for this device (web only) */}
+      <NativeAppSettings />
 
       {/* Backend Configuration Section (Electron only) */}
       {isElectronApp && (

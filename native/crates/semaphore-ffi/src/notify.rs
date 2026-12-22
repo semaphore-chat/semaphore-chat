@@ -3,10 +3,10 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    CallCancelReason, ChannelNotifyLevelView, LoadState, MessageLink, NotificationKind,
-    NotificationList, NotificationRow, NotificationSettings, NotificationSettingsPatch,
-    NotificationSettingsView, NotifyLevel, NotifySound, OsNotification, PushPayload,
-    PushTestResult, PushedCallCancel, PushedCallRing, UserView,
+    CallCancelReason, ChannelNotifyLevelView, FriendRequestAlert, LoadState, MessageLink,
+    NotificationKind, NotificationList, NotificationRow, NotificationSettings,
+    NotificationSettingsPatch, NotificationSettingsView, NotifyLevel, NotifySound, OsNotification,
+    PushPayload, PushTestResult, PushedCallCancel, PushedCallRing, UserView,
 };
 
 #[uniffi::remote(Enum)]
@@ -65,6 +65,8 @@ pub struct NotificationSettings {
     pub dnd_timezone: Option<String>,
     pub default_level: NotifyLevel,
     pub dm_notifications: bool,
+    #[uniffi(default = None)]
+    pub friend_requests: Option<bool>,
 }
 
 #[uniffi::remote(Record)]
@@ -78,6 +80,8 @@ pub struct NotificationSettingsPatch {
     pub dnd_timezone: Option<String>,
     pub default_level: Option<NotifyLevel>,
     pub dm_notifications: Option<bool>,
+    #[uniffi(default = None)]
+    pub friend_requests: Option<bool>,
 }
 
 #[uniffi::remote(Record)]
@@ -257,6 +261,23 @@ pub enum PushPayload {
         tag: Option<String>,
         read_up_to_ms: Option<i64>,
     },
+    FriendRequest {
+        request: FriendRequestAlert,
+    },
+    FriendRequestWithdrawn {
+        friendship_id: String,
+        tag: String,
+    },
+}
+
+#[uniffi::remote(Record)]
+pub struct FriendRequestAlert {
+    pub friendship_id: String,
+    pub tag: String,
+    pub title: String,
+    pub body: String,
+    pub sender: UserView,
+    pub sent_at_ms: i64,
 }
 
 #[uniffi::remote(Record)]
@@ -322,6 +343,30 @@ mod tests {
             Some(PushPayload::Read {
                 tag: None,
                 read_up_to_ms: None
+            })
+        );
+    }
+
+    #[test]
+    fn friend_request_pushes_cross_the_ffi() {
+        const ID: &str = "00000000-0000-4000-8000-0000000000f7";
+        let request = format!(
+            r#"{{"title":"x","body":"y","data":{{"type":"FRIEND_REQUEST","v":1,"friendshipId":"{ID}","senderId":"{ID}","senderName":"Ada","sentAt":5}}}}"#
+        );
+        let Some(PushPayload::FriendRequest { request }) = parse_push(request.into_bytes()) else {
+            panic!("a friend request push");
+        };
+        assert_eq!(request.title, "Ada");
+        assert_eq!(request.tag, format!("friend-request:{ID}"));
+        assert_eq!(request.sent_at_ms, 5);
+        let withdrawn = format!(
+            r#"{{"data":{{"type":"FRIEND_REQUEST_WITHDRAWN","v":1,"friendshipId":"{ID}"}}}}"#
+        );
+        assert_eq!(
+            parse_push(withdrawn.into_bytes()),
+            Some(PushPayload::FriendRequestWithdrawn {
+                friendship_id: ID.into(),
+                tag: format!("friend-request:{ID}"),
             })
         );
     }

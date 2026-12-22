@@ -346,6 +346,7 @@ impl State {
         self.uploads.clear();
         self.actions = Default::default();
         self.reading = Default::default();
+        self.w2_withdraw_friend_alerts();
         self.w2 = Default::default();
         self.w3 = Default::default();
         self.dictionary = Default::default();
@@ -373,7 +374,7 @@ impl State {
         self.view_changed(ViewKey::Badge);
         // After the queue was cleared above: a call mustn't outlive the session.
         if call_live {
-            self.push_effect(Effect::EndCall);
+            self.push_effect(Effect::EndCall(self.call));
         }
     }
 
@@ -501,7 +502,13 @@ impl State {
                 self.view_changed(ViewKey::DirectMessages);
                 self.w4_dms_arrived();
             }
-            keys::FRIENDS => self.view_changed(ViewKey::Friends),
+            keys::FRIENDS => {
+                self.view_changed(ViewKey::Friends);
+                self.view_changed(ViewKey::Badge);
+                if !self.w4.answer_dirty {
+                    self.w2_reconcile_friend_alerts();
+                }
+            }
             keys::NOTIFICATIONS => {
                 self.view_changed(ViewKey::Notifications);
                 // The list arrived for a conversation that's open: its rows are read now.
@@ -510,6 +517,7 @@ impl State {
                 }
             }
             keys::NOTIFY_SETTINGS => {
+                self.w2_raise_waiting_friend_requests();
                 self.view_changed(ViewKey::NotificationSettings);
                 for key in self.cache.keys_with_op(keys::CHANNEL_LEVEL) {
                     if let Some(channel_id) = key.segments.get(1).cloned() {

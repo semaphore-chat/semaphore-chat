@@ -665,6 +665,7 @@ impl Shell {
             | CoreEvent::MessagesChanged { .. }
             | CoreEvent::Landed { .. }
             | CoreEvent::Notify { .. }
+            | CoreEvent::FriendRequestNotify { .. }
             | CoreEvent::NotificationSound { .. }
             | CoreEvent::WithdrawNotifications { .. }
             | CoreEvent::DesktopSignedIn { .. }

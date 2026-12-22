@@ -907,6 +907,9 @@ pub enum CoreEvent {
     Notify {
         notification: semaphore_core::model::OsNotification,
     },
+    FriendRequestNotify {
+        request: semaphore_core::model::FriendRequestAlert,
+    },
     NotificationSound {
         sound: semaphore_core::model::NotifySound,
     },

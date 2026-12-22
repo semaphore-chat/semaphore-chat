@@ -21,14 +21,25 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
-/** All of one share's copies together may take no more than this on disk. */
-const val SHARE_TOTAL_BYTES = 250L * 1024 * 1024
+/** All of one share's copies together may take no more than this on disk: the largest limit a
+ * server can set. */
+const val SHARE_TOTAL_BYTES = 1024L * 1024 * 1024
 
 /** Free space kept on the phone beyond a copy's own size. */
 const val SHARE_FREE_MARGIN_BYTES = 50L * 1024 * 1024
 
 /** A stream that delivers nothing for this long is given up on. */
 const val SHARE_STALL_MS = 30_000L
+
+/**
+ * A picked file's open or stream may be silent this long: a cloud provider may download the whole
+ * file first. The reader sees the progress and can cancel.
+ */
+const val PICK_STALL_MS = 10L * 60 * 1000
+
+/** The copier for the composer's own picks. */
+fun pickCopier(limit: Long, dir: File, now: () -> Long = { System.nanoTime() / 1_000_000 }, pollMs: Long = 250L): ShareCopier =
+    ShareCopier(dir, limit, totalLimit = limit, stallMs = PICK_STALL_MS, now = now, pollMs = pollMs)
 
 /**
  * One shared file before it is copied: what its provider said ([name] and [mimeType] already made
@@ -38,15 +49,22 @@ class ShareSource(val name: String, val sizeBytes: Long?, val mimeType: String, 
 
 /** A shared file copied into the app's cache: sent from [file], which is deleted once it is no longer needed. */
 class SharedFile(val name: String, val mimeType: String, val file: File) {
-    /** The composer's file: read whole when sent (capped at [limit]); [PickedFile.discard] deletes the copy. */
-    fun picked(limit: Long): PickedFile = PickedFile(name, file.length(), mimeType, discard = { file.delete() }) {
-        try {
-            file.inputStream().use { readCapped(it, limit, name, file.length()) }
-        } catch (unreadable: UnreadableFile) {
-            throw unreadable
-        } catch (_: IOException) {
-            // The cache was cleared under it (low storage): said in the tray as any unreadable file.
-            throw UnreadableFile(name)
+    /**
+     * The composer's file, moved into [outgoing] first (when given), where the sweeps of the
+     * share's and the camera's folders don't reach it. [PickedFile.discard] deletes it.
+     */
+    fun picked(outgoing: File? = null): PickedFile {
+        val held = outgoing
+            ?.takeIf { it != file.parentFile && (it.mkdirs() || it.isDirectory) }
+            ?.let { File(it, file.name) }
+            ?.takeIf { file.renameTo(it) }
+            ?: file
+        return PickedFile(name, held.length(), mimeType, discard = { held.delete() }, file = held) {
+            try {
+                held.readBytes()
+            } catch (_: IOException) {
+                throw UnreadableFile(name)
+            }
         }
     }
 }
@@ -62,8 +80,9 @@ class ShareCopyResult(val files: List<SharedFile>, val failures: List<Pair<Strin
  * at most [perFileLimit] bytes, all of them at most [totalLimit], never leaving the phone with less
  * than [SHARE_FREE_MARGIN_BYTES] free ([freeBytes]), and a stream that delivers nothing for
  * [stallMs] is given up on, as is an open that takes that long. A blocked call can't be
- * interrupted: its stream is closed and the call left behind on [readers]. A stream that trickles
- * is stopped by the share's overall deadline ([ShareStore]).
+ * interrupted: its stream is closed and the call left behind on [readers]. Nothing here stops a
+ * stream that trickles: a share has an overall deadline ([ShareStore]); a pick has none, only the
+ * reader's Cancel.
  */
 class ShareCopier(
     private val dir: File,
@@ -77,8 +96,11 @@ class ShareCopier(
     /** Hears each failure's kind (logged; a name or an address never is). */
     private val logFailure: (ShareFailure) -> Unit = { AppLog.w(TAG, "share file not taken: $it") },
 ) {
-    /** Copies [sources]; [progress] hears how many are done. Cancelling deletes what was copied. */
-    suspend fun copy(sources: List<ShareSource>, progress: (Int) -> Unit = {}): ShareCopyResult {
+    /**
+     * Copies [sources]; [written] hears the bytes of the file being copied so far, [progress] how
+     * many files are done. Cancelling deletes what was copied.
+     */
+    suspend fun copy(sources: List<ShareSource>, written: (Long) -> Unit = {}, progress: (Int) -> Unit = {}): ShareCopyResult {
         val files = mutableListOf<SharedFile>()
         val failures = mutableListOf<Pair<String, ShareFailure>>()
         var total = 0L
@@ -86,7 +108,7 @@ class ShareCopier(
             dir.mkdirs()
             sources.forEachIndexed { index, source ->
                 val target = File(dir, UUID.randomUUID().toString())
-                when (val outcome = copyOne(source, target, totalLimit - total)) {
+                when (val outcome = copyOne(source, target, totalLimit - total, written)) {
                     is Outcome.Copied -> {
                         total += outcome.bytes
                         files += SharedFile(source.name, source.mimeType, target)
@@ -111,7 +133,7 @@ class ShareCopier(
         class Failed(val why: ShareFailure) : Outcome
     }
 
-    private suspend fun copyOne(source: ShareSource, target: File, room: Long): Outcome {
+    private suspend fun copyOne(source: ShareSource, target: File, room: Long, onBytes: (Long) -> Unit): Outcome {
         val expected = source.sizeBytes ?: 0L
         if (expected > perFileLimit) return Outcome.Failed(ShareFailure.TooLarge)
         if (expected > room) return Outcome.Failed(ShareFailure.TotalTooLarge)
@@ -140,7 +162,7 @@ class ShareCopier(
             }
         }
         val limit = minOf(perFileLimit, room)
-        val read: Deferred<Outcome> = readers.async { copyStream(input, target, limit, lastProgress) }
+        val read: Deferred<Outcome> = readers.async { copyStream(input, target, limit, lastProgress, onBytes) }
         try {
             while (true) {
                 if (read.isCompleted) return read.await()
@@ -184,7 +206,13 @@ class ShareCopier(
         target.delete()
     }
 
-    private fun CoroutineScope.copyStream(input: InputStream, target: File, limit: Long, lastProgress: AtomicLong): Outcome {
+    private fun CoroutineScope.copyStream(
+        input: InputStream,
+        target: File,
+        limit: Long,
+        lastProgress: AtomicLong,
+        onBytes: (Long) -> Unit,
+    ): Outcome {
         var written = 0L
         try {
             input.use { stream ->
@@ -205,12 +233,15 @@ class ShareCopier(
                             return Outcome.Failed(ShareFailure.NoSpace)
                         }
                         out.write(buffer, 0, count)
+                        onBytes(written)
                     }
                 }
             }
         } catch (_: Exception) {
             target.delete()
-            return Outcome.Failed(ShareFailure.Unreadable)
+            // A write that failed for want of space says so.
+            val full = freeBytes(dir) < SHARE_FREE_MARGIN_BYTES
+            return Outcome.Failed(if (full) ShareFailure.NoSpace else ShareFailure.Unreadable)
         }
         if (!isActive) {
             target.delete()
