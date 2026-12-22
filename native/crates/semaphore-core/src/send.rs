@@ -418,6 +418,16 @@ impl Core {
         let file_count = files.len();
         let nonce = uuid::Uuid::new_v4().to_string();
         let client_id = format!("{OPTIMISTIC_ID_PREFIX}{nonce}");
+        // Measured out here: a drive that has stopped answering would hang this, and the UI thread
+        // takes the state's lock too. Not yet an `UploadSource`, whose drop deletes a copy that a
+        // refused send must leave.
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|file| {
+                let size = file.body.size();
+                (file, size)
+            })
+            .collect();
         let spans = wire_spans(&draft, &emojis, file_count > 0);
         let (event, mut payload) = wire_send(&conversation, &draft, &spans, &nonce);
         if file_count > 0 {

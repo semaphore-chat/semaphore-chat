@@ -75,13 +75,19 @@ pub struct Timeouts {
     pub connect: Duration,
     /// For each read of a response, restarted by every byte, so a long download is fine while it
     /// moves. Before the response starts this is one deadline from the start of the request,
-    /// sending included (reqwest 0.13's `PendingRequest`): an upload that takes longer than this
-    /// fails, so uploads, when they arrive, need a client of their own.
+    /// sending included (reqwest 0.13's `PendingRequest`), so uploads go on a client with no read
+    /// deadline and are watched by `upload_stall` and `upload_reply` instead.
     pub read: Duration,
     /// For a whole refresh, and for a whole logout. The refresh gate is held that long at most.
     pub refresh_total: Duration,
     /// For a caller waiting on its own write to the secret store, which stays queued after that.
     pub store_wait: Duration,
+    /// An upload fails when the connection takes none of the file for this long, or the file takes
+    /// this long to open. This client sets no limit on the whole upload, so a large file on a slow
+    /// link isn't cut off here; the server, or a proxy in front of it, may have one.
+    pub upload_stall: Duration,
+    /// For the answer, once the last of the file has been taken.
+    pub upload_reply: Duration,
 }
 
 impl Default for Timeouts {
@@ -91,6 +97,8 @@ impl Default for Timeouts {
             read: Duration::from_secs(30),
             refresh_total: Duration::from_secs(45),
             store_wait: Duration::from_secs(5),
+            upload_stall: Duration::from_secs(120),
+            upload_reply: LONG_READ,
         }
     }
 }
@@ -140,17 +148,29 @@ pub fn http_client_with_timeouts(
     headers: reqwest::header::HeaderMap,
     timeouts: Timeouts,
 ) -> Result<reqwest::Client, CoreError> {
+    build_http_client(headers, timeouts.connect, Some(timeouts.read))
+}
+
+/// `read` is `None` for an upload, which watches its own progress: reqwest's read deadline covers
+/// sending the whole request.
+fn build_http_client(
+    headers: reqwest::header::HeaderMap,
+    connect: Duration,
+    read: Option<Duration>,
+) -> Result<reqwest::Client, CoreError> {
     let tls = rustls::ClientConfig::clone(&*tls_client_config()?);
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .default_headers(headers)
         .tls_backend_preconfigured(tls)
-        .connect_timeout(timeouts.connect)
-        .read_timeout(timeouts.read)
-        .redirect(redirect_policy())
-        .build()
-        .map_err(|error| CoreError::Failed {
-            message: error.to_string(),
-        })
+        .connect_timeout(connect)
+        .redirect(redirect_policy());
+    let builder = match read {
+        Some(read) => builder.read_timeout(read),
+        None => builder,
+    };
+    builder.build().map_err(|error| CoreError::Failed {
+        message: error.to_string(),
+    })
 }
 
 /// reqwest's default limit of 10 redirects, except that a redirect from `https` to `http` is

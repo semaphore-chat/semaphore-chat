@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use semaphore_core::backend::BackendError;
-use semaphore_core::model::{DraftFile, MessageDraft, SendState};
+use semaphore_core::model::{FileBody, MessageDraft, OutgoingFile, SendState};
 use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::types as wire;
 use serde_json::json;
@@ -15,10 +15,10 @@ fn draft_with_text(text: &str, files: &[(&str, usize)]) -> MessageDraft {
         text: text.into(),
         files: files
             .iter()
-            .map(|(name, size)| DraftFile {
+            .map(|(name, size)| OutgoingFile {
                 name: (*name).into(),
                 mime_type: "application/octet-stream".into(),
-                bytes: vec![7; *size],
+                body: FileBody::Bytes(vec![7; *size]),
             })
             .collect(),
         ..MessageDraft::default()
@@ -687,6 +687,35 @@ async fn late_progress_after_removal_changes_nothing() {
 }
 
 #[tokio::test]
+async fn a_file_that_starts_over_shows_it_at_once() {
+    let (mut rig, nonce) = sent_with(&[("a.txt", 100)]).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let driver = start(&rig);
+    wait_until(|| rig.backend.uploads.lock().unwrap().len() == 1).await;
+    let progress = rig
+        .backend
+        .upload_progress
+        .lock()
+        .unwrap()
+        .clone()
+        .expect("progress callback");
+
+    progress(60);
+    rig.sync();
+    assert_eq!(rig.row("real").uploads[0].sent_bytes, 60);
+    // The clock hasn't moved: only going backwards gets this past the throttle.
+    progress(0);
+    rig.sync();
+    assert_eq!(rig.row("real").uploads[0].sent_bytes, 0);
+
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    driver.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_refused_delete_releases_the_slot() {
     let mut rig = Rig::new()
         .signed_in()
@@ -908,4 +937,130 @@ async fn an_empty_draft_is_not_sent() {
     assert!(rig.realtime.sent.lock().unwrap().is_empty());
     assert_eq!(rig.rows.len(), before);
     assert!(rig.backend.uploads.lock().unwrap().is_empty());
+}
+
+// ---- Files read from disk. ----
+
+/// A file of `size` bytes in the temp directory, removed when the test is done with it.
+struct OnDisk(std::path::PathBuf);
+
+impl OnDisk {
+    fn new(size: usize) -> Self {
+        let path = std::env::temp_dir().join(format!("semaphore-upload-{}", uuid::Uuid::new_v4()));
+        std::fs::write(&path, vec![7; size]).unwrap();
+        Self(path)
+    }
+
+    fn draft(&self, delete_when_done: bool) -> MessageDraft {
+        MessageDraft {
+            text: "with a file".into(),
+            files: vec![OutgoingFile {
+                name: "clip.mp4".into(),
+                mime_type: "video/mp4".into(),
+                body: FileBody::Path {
+                    path: self.0.clone(),
+                    delete_when_done,
+                },
+            }],
+            ..MessageDraft::default()
+        }
+    }
+
+    fn exists(&self) -> bool {
+        self.0.exists()
+    }
+}
+
+impl Drop for OnDisk {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn sent_from_disk(file: &OnDisk, delete_when_done: bool) -> (Rig, String) {
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 1))
+        .await;
+    let nonce = rig
+        .core
+        .send_message(channel(), file.draft(delete_when_done))
+        .await
+        .unwrap();
+    rig.sync();
+    (rig, nonce)
+}
+
+#[tokio::test]
+async fn a_copy_is_kept_until_it_is_attached_then_deleted() {
+    let file = OnDisk::new(40);
+    let (mut rig, nonce) = sent_from_disk(&file, true).await;
+    assert_eq!(rig.rows.last().unwrap().uploads[0].size_bytes, 40);
+    *rig.backend.upload_error.lock().unwrap() = Some(too_large());
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+    // A failed upload can be retried, so the copy stays.
+    assert!(file.exists());
+    let upload_id = rig.row("real").uploads[0].id;
+    rig.core.retry_upload(nonce, upload_id).await.unwrap();
+    rig.settle().await;
+    assert_eq!(rig.backend.attaches.lock().unwrap().len(), 1);
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn a_file_that_is_not_ours_is_left_alone() {
+    let file = OnDisk::new(40);
+    let (mut rig, _) = sent_from_disk(&file, false).await;
+    rig.realtime.ack_ok("real");
+    rig.settle().await;
+    assert_eq!(rig.backend.attaches.lock().unwrap().len(), 1);
+    assert!(file.exists());
+}
+
+#[tokio::test]
+async fn cancelling_an_upload_under_way_deletes_the_copy() {
+    let file = OnDisk::new(40);
+    let (rig, nonce) = sent_from_disk(&file, true).await;
+    let upload_id = rig.rows.last().unwrap().uploads[0].id;
+    let (_release, gate) = oneshot::channel::<()>();
+    *rig.backend.upload_gate.lock().unwrap() = Some(gate);
+    rig.realtime.ack_ok("real");
+    let running = start(&rig);
+    wait_until(|| !rig.backend.uploads.lock().unwrap().is_empty()).await;
+    assert!(file.exists());
+    rig.core.remove_upload(nonce, upload_id).await.unwrap();
+    running.await.unwrap();
+    assert!(
+        rig.backend
+            .attaches
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|(_, file)| file.is_none())
+    );
+    assert!(!file.exists());
+}
+
+#[tokio::test]
+async fn a_refused_send_leaves_the_copy_for_the_composer() {
+    let file = OnDisk::new(40);
+    // Nothing is open, so there is no row to send with.
+    let rig = Rig::new().signed_in().await;
+    let refused = rig
+        .core
+        .send_message_with_row(channel(), file.draft(true))
+        .await;
+    assert!(refused.is_err());
+    assert!(file.exists());
+}
+
+#[tokio::test]
+async fn signing_out_deletes_the_copy() {
+    let file = OnDisk::new(40);
+    let (rig, _) = sent_from_disk(&file, true).await;
+    assert!(file.exists());
+    rig.core.sign_out().await.unwrap();
+    assert!(!file.exists());
 }

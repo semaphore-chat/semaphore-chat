@@ -120,12 +120,17 @@ class DmSeenByJvmTest {
             chat.open()
             until("the conversation's first page") { chat.state.value.face == ChatFace.Ready }
 
+            // A sent message keeps this machine's time until the server's echo brings its own, which
+            // the fake server's clock puts before this test. The read marks below need the latter.
+            val started = System.currentTimeMillis()
+
             // A message of mine nobody has read yet: no line.
             val composer = model.dmComposer(grace.id)
             composer.onDraftChange(TextFieldValue("Seen-by check one", TextRange(17)))
             composer.send()
             until("my message sent") {
-                chat.state.value.messages.lastOrNull()?.let { words(it) == "Seen-by check one" && it.state == MessageState.Sent } == true
+                chat.state.value.messages.lastOrNull()
+                    ?.let { words(it) == "Seen-by check one" && it.state == MessageState.Sent && it.sentAtMs < started } == true
             }
             val first = chat.state.value.messages.last()
             val detail = {
@@ -154,7 +159,8 @@ class DmSeenByJvmTest {
             composer.send()
             until("the second message sent and no line", detail) {
                 val state = chat.state.value
-                state.messages.lastOrNull()?.let { words(it) == "Seen-by check two" && it.state == MessageState.Sent } == true && state.seen == null
+                state.messages.lastOrNull()
+                    ?.let { words(it) == "Seen-by check two" && it.state == MessageState.Sent && it.sentAtMs < started } == true && state.seen == null
             }
             val second = chat.state.value.messages.last()
             control("advance_clock", """{"ms":1000}""")

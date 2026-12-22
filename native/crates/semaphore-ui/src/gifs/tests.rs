@@ -278,6 +278,7 @@ fn composer_rig(cx: &mut TestAppContext, enabled: bool) -> Rig<Composer, Compose
                 drafts,
                 placeholder: "Message #general".into(),
                 max_file_bytes: None,
+                attachment_type_caps: None,
                 mode: ComposerMode::Send,
             },
             window,

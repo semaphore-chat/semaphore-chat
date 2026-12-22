@@ -582,10 +582,10 @@ async fn only_the_author_edits_and_an_edit_adds_no_files() {
             .is_err()
     );
     let with_file = MessageDraft {
-        files: vec![semaphore_core::model::DraftFile {
+        files: vec![semaphore_core::model::OutgoingFile {
             name: "a.txt".into(),
             mime_type: "text/plain".into(),
-            bytes: vec![1],
+            body: semaphore_core::model::FileBody::Bytes(vec![1]),
         }],
         ..draft("files")
     };

@@ -6552,6 +6552,49 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Mark every channel of a community the user can see as read, up to each
+    channel's newest message. Returns the read positions that moved.
+    POST /read-receipts/communities/:communityId/mark-read
+
+    Sends a `POST` request to `/api/read-receipts/communities/{communityId}/mark-read`
+
+    */
+    pub async fn read_receipts_controller_mark_community_as_read<'a>(
+        &'a self,
+        community_id: &'a str,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::ChannelReadPositionDto>>, Error<()>> {
+        let url = format!(
+            "{}/api/read-receipts/communities/{}/mark-read",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "read_receipts_controller_mark_community_as_read",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Get all unread counts for the current user
     GET /read-receipts/unread-counts
 
@@ -7091,6 +7134,45 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "notifications_controller_update_settings",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**All of the current user's channel notification overrides, for channels they
+    can still see
+    GET /notifications/channel-overrides
+
+    Sends a `GET` request to `/api/notifications/channel-overrides`
+
+    */
+    pub async fn notifications_controller_get_channel_overrides<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<::std::vec::Vec<types::ChannelNotificationOverrideDto>>, Error<()>>
+    {
+        let url = format!("{}/api/notifications/channel-overrides", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "notifications_controller_get_channel_overrides",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;

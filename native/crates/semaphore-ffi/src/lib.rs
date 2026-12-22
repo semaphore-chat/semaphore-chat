@@ -34,19 +34,20 @@ use semaphore_core::cache::QueryKey;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ChannelKind, ChannelModeration, ChannelModerationView,
     ChannelPermissions, ChannelRow, CommunityRow, ConnectionQuality, Conversation, DisplayRole,
-    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileRange, LinkPreviewView, ListOp,
-    LoadState, LocalMediaView, LocalShare, MemberList, MemberView, MentionCandidate, MentionKind,
-    MessageDraft, MessageLink, MessageRow, ParticipantView, PinnedList, PinnedRow, RailCounts,
-    ReactionUsers, ReactionView, ReplyToView, ScreenShareRequest, SearchHit, SearchScope, SegKind,
-    SendState, SessionState, ShareResolution, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason,
-    TextSeg, TextStyle, ThreadInfo, UnreadMarker, UploadView, UserView, VideoDemand,
-    VideoTrackView, ViewKey, VoiceEndReason, VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView,
-    WebhookView,
+    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange,
+    LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList, MemberView,
+    MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
+    ParticipantView, PinnedList, PinnedRow, RailCounts, ReactionUsers, ReactionView, ReplyToView,
+    ScreenShareRequest, SearchHit, SearchScope, SegKind, SendState, SessionState, ShareResolution,
+    ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, TextSeg, TextStyle, ThreadInfo,
+    UnreadMarker, UploadView, UserView, VideoDemand, VideoTrackView, ViewKey, VoiceEndReason,
+    VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
 use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 uniffi::setup_scaffolding!("semaphore");
@@ -318,6 +319,29 @@ pub struct DraftFile {
     pub bytes: Vec<u8>,
 }
 
+// Kotlin hands paths over as strings.
+uniffi::custom_type!(PathBuf, String, {
+    remote,
+    lower: |path| path.to_string_lossy().into_owned(),
+    try_lift: |path| Ok(PathBuf::from(path)),
+});
+
+#[uniffi::remote(Record)]
+pub struct OutgoingFile {
+    pub name: String,
+    pub mime_type: String,
+    pub body: FileBody,
+}
+
+#[uniffi::remote(Enum)]
+pub enum FileBody {
+    Bytes(Vec<u8>),
+    Path {
+        path: PathBuf,
+        delete_when_done: bool,
+    },
+}
+
 #[uniffi::remote(Enum)]
 pub enum ListOp {
     Reset { rows: Vec<MessageRow> },
@@ -367,7 +391,7 @@ pub struct MessageDraft {
     pub text: String,
     pub mentions: Vec<DraftMention>,
     pub reply_to_message_id: Option<String>,
-    pub files: Vec<DraftFile>,
+    pub files: Vec<OutgoingFile>,
 }
 
 #[uniffi::remote(Record)]

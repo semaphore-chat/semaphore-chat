@@ -60,16 +60,57 @@ pub use voice::VoiceBackend;
 
 use semaphore_wire::enums::ErrorCode;
 
-use crate::model::ErrorView;
+use crate::model::{ErrorView, FileBody};
+use std::path::PathBuf;
 use std::sync::Arc;
 
-/// One file for [`FilesBackend::file_upload_controller_upload_file`]. The bytes are shared, so a failed
-/// upload can be tried again without a copy, and freed when the last holder lets go.
+/// Where an upload reads its bytes. Shared, so a failed upload can be tried again without a copy,
+/// and freed (the file deleted, if it is ours) when the last holder lets go.
+#[derive(Clone)]
+pub enum UploadSource {
+    Bytes(Arc<Vec<u8>>),
+    File(Arc<LocalFile>),
+}
+
+impl UploadSource {
+    pub fn new(body: FileBody) -> Self {
+        match body {
+            FileBody::Bytes(bytes) => Self::Bytes(Arc::new(bytes)),
+            FileBody::Path {
+                path,
+                delete_when_done,
+            } => Self::File(Arc::new(LocalFile {
+                path,
+                delete_when_done,
+            })),
+        }
+    }
+}
+
+/// A file on disk to upload.
+pub struct LocalFile {
+    pub path: PathBuf,
+    delete_when_done: bool,
+}
+
+impl Drop for LocalFile {
+    fn drop(&mut self) {
+        if self.delete_when_done
+            && let Err(error) = std::fs::remove_file(&self.path)
+            && error.kind() != std::io::ErrorKind::NotFound
+        {
+            // The path is the user's own business: the kind of failure is enough.
+            log::warn!("deleting a sent file's copy failed: {}", error.kind());
+        }
+    }
+}
+
+/// One file for [`FilesBackend::file_upload_controller_upload_file`].
 #[derive(Clone)]
 pub struct FileUpload {
     pub filename: String,
     pub mime_type: String,
-    pub bytes: Arc<Vec<u8>>,
+    pub source: UploadSource,
     pub resource_type: semaphore_wire::enums::ResourceType,
     pub resource_id: Option<String>,
 }

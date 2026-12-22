@@ -435,6 +435,7 @@ impl Core {
         };
         let body = wire::UpdateRoleDto {
             actions,
+            base_actions: Vec::new(),
             name: Some(name),
             position: None,
         };

@@ -20,6 +20,7 @@ fn limits(read: Duration, refresh_total: Duration) -> Timeouts {
         read,
         refresh_total,
         store_wait: Duration::from_secs(5),
+        ..Timeouts::default()
     }
 }
 

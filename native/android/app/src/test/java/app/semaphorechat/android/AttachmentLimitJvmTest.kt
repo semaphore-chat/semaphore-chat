@@ -20,7 +20,9 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.AttachmentTypeCaps
 import uniffi.semaphore.CoreListener
+import uniffi.semaphore.FileBody
 import uniffi.semaphore.MessageDraft
 import uniffi.semaphore.RegistrationMode
 import uniffi.semaphore.SemaphoreCore
@@ -85,6 +87,7 @@ class AttachmentLimitJvmTest {
                 url = "https://chat.example",
                 name = "Example",
                 maxFileBytes = 25u * 1024u * 1024u,
+                attachmentTypeCaps = null,
                 maxMessageLength = 4000u,
                 passwordReset = false,
                 registration = RegistrationMode.INVITE_ONLY,
@@ -108,7 +111,44 @@ class AttachmentLimitJvmTest {
             until("the 20 MB video sent") { sent.isNotEmpty() }
             val draft = sent.single()
             assertEquals(listOf("video.mov"), draft.files.map { it.name })
-            assertEquals(20 * mb, draft.files.single().bytes.size.toLong())
+            assertEquals(20 * mb, (draft.files.single().body as FileBody.Bytes).v1.size.toLong())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    /** The server's per-type cap is checked against the file's own type: 40 MB of video passes, of picture doesn't. */
+    @Test
+    fun aPickIsCheckedAgainstItsTypesCap() {
+        val mb = 1024L * 1024
+        val info = ServerInfo(
+            url = "https://chat.example",
+            name = "Example",
+            maxFileBytes = 500u * 1024u * 1024u,
+            attachmentTypeCaps = AttachmentTypeCaps(
+                imageBytes = 25u * 1024u * 1024u,
+                videoBytes = 500u * 1024u * 1024u,
+                audioBytes = 50u * 1024u * 1024u,
+                documentBytes = 100u * 1024u * 1024u,
+            ),
+            maxMessageLength = 4000u,
+            passwordReset = false,
+            registration = RegistrationMode.INVITE_ONLY,
+            browserSignIn = false,
+            appBrowserSignIn = false,
+            gifSearch = false,
+            needsSetup = false,
+        )
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun serverInfo(): ServerInfo = info
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val composer = ComposerStore(Conversation.Channel("c1"), null, null, core, scope)
+            composer.attach(listOf(PickedFile("clip.mp4", 40 * mb, "video/mp4") { ByteArray(0) }))
+            assertNull(composer.state.value.fileProblem)
+            composer.attach(listOf(PickedFile("photo.png", 40 * mb, "IMAGE/PNG") { ByteArray(0) }))
+            assertEquals("File \"photo.png\" exceeds the 25 MB size limit", composer.state.value.fileProblem)
         } finally {
             scope.cancel()
         }

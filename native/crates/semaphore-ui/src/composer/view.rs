@@ -32,7 +32,8 @@ use gpui_kit::component::input::{InputEvent as FieldEvent, TextareaState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind, MessageDraft,
+    AttachmentTypeCaps, AttachmentView, Conversation, DraftLength, MentionCandidate, MentionKind,
+    MessageDraft, attachment_limit, mime_for,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{AVATAR_XL, SPACE_MD, SPACE_SM, TEXT_SMALL};
@@ -74,6 +75,8 @@ pub struct ComposerConfig {
     pub placeholder: SharedString,
     /// The instance's `maxFileSizeBytes`, when known.
     pub max_file_bytes: Option<u64>,
+    /// The instance's per-type caps under that limit, when it says them.
+    pub attachment_type_caps: Option<AttachmentTypeCaps>,
     pub mode: ComposerMode,
 }
 
@@ -103,6 +106,7 @@ pub struct Composer {
     /// The user id whose Unblock is on its way.
     unblocking: Option<String>,
     max_file_bytes: u64,
+    pub(super) attachment_type_caps: Option<AttachmentTypeCaps>,
 
     attachments: Vec<PendingAttachment>,
     /// The one decode under way, by `PendingAttachment::key`. Dropping it cancels it.
@@ -185,6 +189,7 @@ impl Composer {
             availability: Availability::default(),
             unblocking: None,
             max_file_bytes: config.max_file_bytes.unwrap_or(MAX_FILE_BYTES),
+            attachment_type_caps: config.attachment_type_caps,
             attachments: Vec::new(),
             preview: None,
             load_preview: Rc::new(|source, side, scale, cx| {
@@ -1088,14 +1093,23 @@ impl Composer {
         if !self.can_attach() {
             return Some(self.attach_disabled_hint());
         }
-        if let Some(big) = files.iter().find(|file| {
+        // The instance's limit and the file's own type cap, whichever is smaller, as the server
+        // checks them.
+        if let Some((big, limit)) = files.iter().find_map(|file| {
+            let limit = attachment_limit(
+                Some(self.max_file_bytes),
+                self.attachment_type_caps.as_ref(),
+                &mime_for(&file.name),
+            )
+            .unwrap_or(self.max_file_bytes);
             file.size_bytes
-                .is_some_and(|size| size > self.max_file_bytes)
+                .is_some_and(|size| size > limit)
+                .then_some((file, limit))
         }) {
             return Some(format!(
                 "File \"{}\" exceeds the {} size limit",
                 big.name,
-                crate::format::file_size(self.max_file_bytes)
+                crate::format::file_size(limit)
             ));
         }
         (self.attachments.len() + files.len() > MAX_FILES)
