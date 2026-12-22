@@ -294,6 +294,27 @@ class ChatScreenUnreadTest {
         assertEquals("placing asked for no newer page", 170, until)
     }
 
+    /** Core's window around the unread: few rows above the divider, more than a screen below it. */
+    @Test
+    fun aDividerWithLessThanAScreenOfOlderRowsIsStillPlacedOnScreen() {
+        val list = LazyListState()
+        val unread = UnreadModel(afterKey = 99, count = 100)
+        var landing by mutableStateOf(0L)
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    val model = ChatModel(ChatFace.Ready, messages(200).subList(95, 140), atLiveEdge = false, unread = unread, landing = landing)
+                    ChatScreen(ChatHeaderModel("general"), model, format, ChatActions(), list)
+                }
+            }
+        }
+        rule.waitForIdle()
+        landing = 1
+        rule.waitForIdle()
+        rule.onNodeWithText(ChatText.UNREAD).assertIsDisplayed()
+        rule.onNodeWithText("message 100").assertIsDisplayed()
+    }
+
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) =
         onAllNodes(androidx.compose.ui.test.hasText(text)).fetchSemanticsNodes().size
 }

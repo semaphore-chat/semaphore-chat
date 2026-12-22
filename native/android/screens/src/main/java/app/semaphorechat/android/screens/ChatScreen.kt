@@ -1175,13 +1175,14 @@ private fun ChatList(
 /**
  * Brings the list's [index] to the top of the screen, the newer rows below it. The list is
  * reversed, so the item is first brought to the bottom, then the list scrolls toward the newest
- * by the rest of the screen.
+ * by what is left above it. With less than a screen of older rows the first step stops short of
+ * the bottom, so the distance is measured from where the item is.
  */
 private suspend fun placeAtTop(listState: LazyListState, index: Int) {
     listState.scrollToItem(index)
     val info = listState.layoutInfo
-    val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
-    val rest = info.viewportEndOffset - info.viewportStartOffset - size
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val rest = info.viewportEndOffset - item.offset - item.size
     if (rest > 0) listState.scrollBy(-rest.toFloat())
 }
 

@@ -704,11 +704,11 @@ class DeviceChatTest {
             val rows = chat.state.value.messages.size
             Log.i(TIMING_TAG, "paged back to $rows rows in %.1f s".format((System.nanoTime() - posted) / 1e9))
             // Left for another channel, then chosen again: core sends the window it kept as one reset.
-            chat.leave()
             runBlocking { core.openConversation(Conversation.Channel(argument("channel"))) }
             val began = System.nanoTime()
             val seen = timed.resets.size
-            chat.open()
+            // A plain open: a screen's open is a new visit, which reads around the unread instead.
+            runBlocking { core.openConversation(conversation) }
             until("the reset") { timed.resets.drop(seen).any { it.second.rows.size >= rows } }
             val (crossed, reset) = timed.resets.drop(seen).first { it.second.rows.size >= rows }
             // The store maps it (message_pieces per changed row; unchanged rows come from its cache).
