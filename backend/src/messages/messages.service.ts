@@ -11,12 +11,20 @@ import { UpdateMessageDto } from './dto/update-message.dto';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
-import { FileService } from '@/file/file.service';
+import {
+  releaseMessageFiles,
+  releaseRemovedAttachments,
+} from '@/common/utils/file-release.utils';
 import { flattenSpansToText } from '@/common/utils/text.utils';
 import { sanitizeEmojiSpans } from '@/common/utils/emoji-span.utils';
 import { sanitizeChannelMentionSpans } from '@/common/utils/channel-mention-span.utils';
 import { assertFilesAttachable } from '@/common/utils/attachable-files.utils';
 import { assertMessageLength } from '@/common/utils/message-length.utils';
+import {
+  afterPageKey,
+  encodePageToken,
+  readPageToken,
+} from '@/common/utils/page-token.utils';
 import { Prisma, SpanType } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { ErrorCode } from '@semaphore-chat/shared';
@@ -27,7 +35,6 @@ export class MessagesService {
 
   constructor(
     private readonly databaseService: DatabaseService,
-    private readonly fileService: FileService,
     private readonly channelAccessService: ChannelAccessService,
     private readonly permissionsService: PermissionsService,
   ) {}
@@ -174,21 +181,51 @@ export class MessagesService {
   }
 
   /**
-   * Files leave with a message only when its author uploaded them. Older rows
-   * can carry someone else's file, which stays for its own message.
+   * Read receipts cascade with the message they point at, which would leave
+   * the whole conversation unread for those readers. Point them at the newest
+   * older message instead; `lastReadAt` stays. With nothing older left, the
+   * receipt goes with the message, as there is nothing left to count.
    */
-  private async markAuthorFilesForDeletion(
+  private async moveReadReceipts(
     tx: Prisma.TransactionClient,
-    authorId: string | null,
-    fileIds: string[],
+    messageId: string,
   ) {
-    if (fileIds.length === 0) return;
-    const files = await tx.file.findMany({
-      where: { id: { in: fileIds }, uploadedById: authorId },
-      select: { id: true },
+    const doomed = await tx.message.findMany({
+      where: { OR: [{ id: messageId }, { parentMessageId: messageId }] },
+      select: {
+        id: true,
+        channelId: true,
+        directMessageGroupId: true,
+        sentAt: true,
+      },
     });
-    for (const { id } of files) {
-      await this.fileService.markForDeletion(id, tx);
+    const doomedIds = doomed.map((m) => m.id);
+    const receipts = await tx.readReceipt.findMany({
+      where: { lastReadMessageId: { in: doomedIds } },
+      select: { lastReadMessageId: true },
+      distinct: ['lastReadMessageId'],
+    });
+
+    for (const { lastReadMessageId } of receipts) {
+      const read = doomed.find((m) => m.id === lastReadMessageId)!;
+      const older = await tx.message.findFirst({
+        where: {
+          ...(read.channelId
+            ? { channelId: read.channelId }
+            : { directMessageGroupId: read.directMessageGroupId }),
+          parentMessageId: null,
+          sentAt: { lte: read.sentAt },
+          id: { notIn: doomedIds },
+        },
+        orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
+        select: { id: true },
+      });
+      if (older) {
+        await tx.readReceipt.updateMany({
+          where: { lastReadMessageId },
+          data: { lastReadMessageId: older.id },
+        });
+      }
     }
   }
 
@@ -445,7 +482,7 @@ export class MessagesService {
             });
           }
 
-          // Mark removed files for deletion
+          // Release removed files
           if (originalAttachments && Array.isArray(originalAttachments)) {
             const removedAttachments = originalAttachments.filter(
               (oldId) => !newAttachmentIds.includes(oldId),
@@ -455,14 +492,7 @@ export class MessagesService {
                 where: { id },
                 select: { authorId: true },
               });
-              await this.markAuthorFilesForDeletion(
-                tx,
-                authorId,
-                removedAttachments,
-              );
-              this.logger.debug(
-                `Marked ${removedAttachments.length} removed attachments for deletion`,
-              );
+              await releaseRemovedAttachments(tx, authorId, removedAttachments);
             }
           }
         }
@@ -485,19 +515,18 @@ export class MessagesService {
   async remove(id: string) {
     return this.databaseService.$transaction(
       async (tx: Prisma.TransactionClient) => {
-        // 1. Cascade-delete thread replies and their attachments
+        // Before the deletes below cascade: release the files of the message
+        // and its thread, and move the read receipts that point at them.
+        await releaseMessageFiles(
+          tx,
+          Prisma.sql`(m."id" = ${id} OR m."parentMessageId" = ${id})`,
+        );
+        await this.moveReadReceipts(tx, id);
+
+        // 1. Cascade-delete thread replies
         const threadReplies = await tx.message.findMany({
           where: { parentMessageId: id },
-          include: { attachments: { include: { file: true } } },
         });
-
-        for (const reply of threadReplies) {
-          await this.markAuthorFilesForDeletion(
-            tx,
-            reply.authorId,
-            reply.attachments.map((attachment) => attachment.file.id),
-          );
-        }
 
         await this.rememberDeletedNonces(tx, threadReplies);
 
@@ -514,18 +543,6 @@ export class MessagesService {
 
         if (deletedMessage.parentMessageId) {
           await this.recountReplies(tx, deletedMessage.parentMessageId);
-        }
-
-        // Mark parent's attachments for deletion
-        if (
-          deletedMessage.attachments &&
-          deletedMessage.attachments.length > 0
-        ) {
-          await this.markAuthorFilesForDeletion(
-            tx,
-            deletedMessage.authorId,
-            deletedMessage.attachments.map((attachment) => attachment.file.id),
-          );
         }
 
         return toMessageDto(deletedMessage);
@@ -664,22 +681,26 @@ export class MessagesService {
 
     const isNewer = direction === 'newer';
     const sortOrder = isNewer ? ('asc' as const) : ('desc' as const);
-    const query = {
-      where,
-      orderBy: { sentAt: sortOrder },
+    const key = continuationToken
+      ? await readPageToken(this.databaseService, continuationToken)
+      : undefined;
+    if (key === null) {
+      return { messages: [], continuationToken: undefined };
+    }
+    const messages = await this.databaseService.message.findMany({
+      where: { ...where, ...(key ? afterPageKey(key, sortOrder) : {}) },
+      orderBy: [{ sentAt: sortOrder }, { id: sortOrder }],
       take: limit,
       include: MESSAGE_INCLUDE_WITH_REPLY,
-      ...(continuationToken
-        ? { cursor: { id: continuationToken }, skip: 1 }
-        : {}),
-    };
-    const messages = await this.databaseService.message.findMany(query);
+    });
 
     // Compute continuation token before reversing.
     // For both directions, the token is the last element in Prisma's sort order
     // (oldest for 'older', newest for 'newer') so the next page continues from there.
     const nextToken =
-      messages.length === limit ? messages[messages.length - 1].id : undefined;
+      messages.length === limit
+        ? encodePageToken(messages[messages.length - 1])
+        : undefined;
 
     // For newer direction, reverse so results are still newest-first
     if (isNewer) {
@@ -725,7 +746,7 @@ export class MessagesService {
         sentAt: { lte: anchor.sentAt },
         id: { not: messageId },
       },
-      orderBy: { sentAt: 'desc' as const },
+      orderBy: [{ sentAt: 'desc' as const }, { id: 'desc' as const }],
       take: halfLimit,
       include: MESSAGE_INCLUDE_WITH_REPLY,
     });
@@ -737,16 +758,20 @@ export class MessagesService {
         sentAt: { gte: anchor.sentAt },
         id: { not: messageId },
       },
-      orderBy: { sentAt: 'asc' as const },
+      orderBy: [{ sentAt: 'asc' as const }, { id: 'asc' as const }],
       take: halfLimit,
       include: MESSAGE_INCLUDE_WITH_REPLY,
     });
 
     const olderContinuationToken =
-      older.length === halfLimit ? older[older.length - 1].id : undefined;
+      older.length === halfLimit
+        ? encodePageToken(older[older.length - 1])
+        : undefined;
     // newer is asc (oldest→newest), so last element is the newest (farthest from anchor)
     const newerContinuationToken =
-      newer.length === halfLimit ? newer[newer.length - 1].id : undefined;
+      newer.length === halfLimit
+        ? encodePageToken(newer[newer.length - 1])
+        : undefined;
 
     // Combine in newest-first order: [...newerReversed, anchor, ...older]
     const combined = [...[...newer].reverse(), anchor, ...older];
@@ -755,11 +780,21 @@ export class MessagesService {
     return { messages, olderContinuationToken, newerContinuationToken };
   }
 
+  /** SQL for the search rows after `token`; null when nothing can follow it. */
+  private async searchPageFilter(token?: string): Promise<Prisma.Sql | null> {
+    if (!token) return Prisma.empty;
+    const key = await readPageToken(this.databaseService, token);
+    if (!key) return null;
+    // "sentAt" is a UTC timestamp without time zone
+    const sentAt = key.sentAt.toISOString().replace('Z', '');
+    return Prisma.sql`AND ("sentAt", "id") < (${sentAt}::timestamp(3), ${key.id})`;
+  }
+
   /**
    * Search messages in a specific channel using PostgreSQL full-text search
    * via the GIN-indexed searchVector tsvector column. Newest first; the
-   * `continuationToken` (a message id from the previous page) pages it with a
-   * keyset on (sentAt, id), so pages never overlap or skip rows.
+   * `continuationToken` (from the previous page) pages it with a keyset on
+   * (sentAt, id), so pages never overlap or skip rows.
    */
   async searchChannelMessages(
     channelId: string,
@@ -771,20 +806,17 @@ export class MessagesService {
       return [];
     }
 
-    this.logger.log(
-      `Searching messages in channel ${channelId} for query: "${query}"`,
-    );
+    this.logger.log(`Searching messages in channel ${channelId}`);
+
+    const after = await this.searchPageFilter(continuationToken);
+    if (!after) return [];
 
     const rawMessages = await this.databaseService.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "Message"
       WHERE "channelId" = ${channelId}
         AND "deletedAt" IS NULL
         AND "searchVector" @@ plainto_tsquery('english', ${query})
-        ${
-          continuationToken
-            ? Prisma.sql`AND ("sentAt", "id") < (SELECT "sentAt", "id" FROM "Message" WHERE "id" = ${continuationToken})`
-            : Prisma.empty
-        }
+        ${after}
       ORDER BY "sentAt" DESC, "id" DESC
       LIMIT ${limit}
     `;
@@ -805,9 +837,7 @@ export class MessagesService {
       .map((id) => messageMap.get(id))
       .filter(Boolean) as typeof messages;
 
-    this.logger.log(
-      `Found ${ordered.length} messages matching query "${query}"`,
-    );
+    this.logger.log(`Found ${ordered.length} matching messages`);
 
     return ordered.map((m) => toMessageDto(m));
   }
@@ -827,16 +857,15 @@ export class MessagesService {
       return [];
     }
 
+    const after = await this.searchPageFilter(continuationToken);
+    if (!after) return [];
+
     const rawMessages = await this.databaseService.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "Message"
       WHERE "directMessageGroupId" = ${directMessageGroupId}
         AND "deletedAt" IS NULL
         AND "searchVector" @@ plainto_tsquery('english', ${query})
-        ${
-          continuationToken
-            ? Prisma.sql`AND ("sentAt", "id") < (SELECT "sentAt", "id" FROM "Message" WHERE "id" = ${continuationToken})`
-            : Prisma.empty
-        }
+        ${after}
       ORDER BY "sentAt" DESC, "id" DESC
       LIMIT ${limit}
     `;
@@ -893,6 +922,9 @@ export class MessagesService {
       return [];
     }
 
+    const after = await this.searchPageFilter(continuationToken);
+    if (!after) return [];
+
     const rawMessages = await this.databaseService.$queryRaw<
       { id: string; channelId: string }[]
     >`
@@ -900,11 +932,7 @@ export class MessagesService {
       WHERE "channelId" = ANY(${channelIds})
         AND "deletedAt" IS NULL
         AND "searchVector" @@ plainto_tsquery('english', ${query})
-        ${
-          continuationToken
-            ? Prisma.sql`AND ("sentAt", "id") < (SELECT "sentAt", "id" FROM "Message" WHERE "id" = ${continuationToken})`
-            : Prisma.empty
-        }
+        ${after}
       ORDER BY "sentAt" DESC, "id" DESC
       LIMIT ${limit}
     `;

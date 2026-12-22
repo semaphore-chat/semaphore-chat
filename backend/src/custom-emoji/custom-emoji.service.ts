@@ -5,7 +5,8 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
-import { ResourceType } from '@prisma/client';
+import { Prisma, ResourceType } from '@prisma/client';
+import { softDeleteFiles } from '@/common/utils/file-release.utils';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DatabaseService } from '@/database/database.service';
 import { RoomEvents } from '@/rooms/room-subscription.events';
@@ -124,7 +125,18 @@ export class CustomEmojiService {
       throw new NotFoundException('Custom emoji not found');
     }
 
-    await this.databaseService.customEmoji.delete({ where: { id: emojiId } });
+    await this.databaseService.$transaction(async (tx) => {
+      await tx.customEmoji.delete({ where: { id: emojiId } });
+      // The image goes too, unless another emoji uses it
+      await softDeleteFiles(
+        tx,
+        Prisma.sql`f."id" = ${emoji.fileId}
+          AND f."resourceType" = ${ResourceType.CUSTOM_EMOJI}::"ResourceType"
+          AND NOT EXISTS (
+            SELECT 1 FROM "CustomEmoji" e WHERE e."fileId" = f."id"
+          )`,
+      );
+    });
 
     this.logger.log(
       `Deleted custom emoji ":${emoji.name}:" (${emojiId}) from community ${communityId}`,

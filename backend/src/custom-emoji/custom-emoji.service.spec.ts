@@ -32,7 +32,12 @@ describe('CustomEmojiService', () => {
     file: {
       findUnique: jest.fn(),
     },
+    $executeRaw: jest.fn(),
+    $transaction: jest.fn(),
   };
+  mockDatabaseService.$transaction.mockImplementation(
+    (cb: (tx: unknown) => unknown) => cb(mockDatabaseService),
+  );
 
   beforeEach(async () => {
     const { unit, unitRef } = await TestBed.solitary(CustomEmojiService)

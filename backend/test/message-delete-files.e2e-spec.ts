@@ -1,0 +1,545 @@
+import { randomUUID } from 'crypto';
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'fs';
+import * as path from 'path';
+import * as request from 'supertest';
+import { DatabaseService } from '@/database/database.service';
+import { FileService } from '@/file/file.service';
+import {
+  createE2eApp,
+  E2eApp,
+  loginUser,
+  registerUser,
+  resetDatabase,
+  seedInstanceInvite,
+} from './helpers/e2e-app';
+
+/**
+ * What deleting a message, channel, community, user or emoji does to the
+ * stored files, the storage quota, read receipts and page cursors. Uploads go
+ * through the API the way the clients do it: the message first, then the file
+ * with `resourceId` = the message id, then the attach call.
+ */
+describe('Deleting messages and their files (e2e)', () => {
+  let app: E2eApp;
+  let db: DatabaseService;
+  let files: FileService;
+  const token = {} as Record<'author' | 'reader', string>;
+  const id = {} as Record<'author' | 'reader', string>;
+  let communityId: string;
+  let channelId: string;
+
+  const http = () => request(app.getHttpServer());
+  const auth = (who: 'author' | 'reader' = 'author') => `Bearer ${token[who]}`;
+  const spans = (text: string) => [
+    {
+      type: 'PLAINTEXT',
+      text,
+      userId: null,
+      specialKind: null,
+      communityId: null,
+      aliasId: null,
+    },
+  ];
+  const TINY_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+    'base64',
+  );
+
+  type Place = { channelId: string } | { directMessageGroupId: string };
+
+  async function send(
+    text = 'message',
+    place: Place = { channelId },
+    attachments: string[] = [],
+  ): Promise<string> {
+    const res = await http()
+      .post('channelId' in place ? '/api/messages' : '/api/messages/dm')
+      .set('Authorization', auth())
+      .send({ ...place, spans: spans(text), attachments })
+      .expect(201);
+    return (res.body as { id: string }).id;
+  }
+
+  async function reply(
+    parentId: string,
+    attachments: string[] = [],
+  ): Promise<string> {
+    const res = await http()
+      .post(`/api/threads/${parentId}/replies`)
+      .set('Authorization', auth())
+      .send({ spans: spans('reply'), attachments })
+      .expect(201);
+    return (res.body as { id: string }).id;
+  }
+
+  async function upload(resourceType: string, resourceId: string) {
+    const res = await http()
+      .post('/api/file-upload')
+      .set('Authorization', auth())
+      .field('resourceType', resourceType)
+      .field('resourceId', resourceId)
+      .attach('file', TINY_PNG, {
+        filename: 'photo.png',
+        contentType: 'image/png',
+      })
+      .expect(201);
+    return (res.body as { id: string }).id;
+  }
+
+  const attach = (messageId: string, fileId: string) =>
+    http()
+      .post(`/api/messages/${messageId}/attachments`)
+      .set('Authorization', auth())
+      .send({ fileId })
+      .expect(201);
+
+  async function attachedUpload(messageId: string) {
+    const fileId = await upload('MESSAGE_ATTACHMENT', messageId);
+    await attach(messageId, fileId);
+    return fileId;
+  }
+
+  const row = (fileId: string) => db.file.findUnique({ where: { id: fileId } });
+  const used = async () =>
+    Number(
+      (await db.user.findUniqueOrThrow({ where: { id: id.author } }))
+        .storageUsedBytes,
+    );
+  const remove = (messageId: string) =>
+    http()
+      .delete(`/api/messages/${messageId}`)
+      .set('Authorization', auth())
+      .expect(204);
+
+  /** The row outlived the delete, marked; the clean-up removes the blob. */
+  async function expectReleased(...fileIds: string[]) {
+    const rows = await Promise.all(fileIds.map(row));
+    for (const file of rows) {
+      expect(file?.deletedAt).toBeInstanceOf(Date);
+      expect(existsSync(file!.storagePath)).toBe(true);
+    }
+    await files.cleanupOldFiles();
+    for (const file of rows) {
+      expect(await row(file!.id)).toBeNull();
+      expect(existsSync(file!.storagePath)).toBe(false);
+    }
+  }
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+    db = app.get(DatabaseService);
+    files = app.get(FileService);
+    await resetDatabase(app);
+    await seedInstanceInvite(app);
+    for (const who of ['author', 'reader'] as const) {
+      const creds = { username: `it-del-${who}`, password: 'Password123!' };
+      await registerUser(app, creds);
+      const login = await loginUser(app, creds.username, creds.password);
+      token[who] = login.accessToken;
+      id[who] = (
+        await db.user.findUniqueOrThrow({
+          where: { username: creds.username },
+        })
+      ).id;
+    }
+    await db.user.update({
+      where: { id: id.author },
+      data: { role: 'OWNER' },
+    });
+  });
+
+  beforeEach(async () => {
+    const community = await http()
+      .post('/api/community')
+      .set('Authorization', auth())
+      .send({ name: `c-${randomUUID().slice(0, 8)}`, description: 'e2e' })
+      .expect(201);
+    communityId = (community.body as { id: string }).id;
+    await http()
+      .post('/api/membership')
+      .set('Authorization', auth())
+      .send({ userId: id.reader, communityId })
+      .expect(201);
+    channelId = await createChannel();
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  async function createChannel() {
+    const res = await http()
+      .post('/api/channels')
+      .set('Authorization', auth())
+      .send({
+        name: `ch-${randomUUID().slice(0, 8)}`,
+        communityId,
+        type: 'TEXT',
+        isPrivate: false,
+      })
+      .expect(201);
+    return (res.body as { id: string }).id;
+  }
+
+  describe('stored files', () => {
+    it('deleting a message releases its files and their quota', async () => {
+      const before = await used();
+      const message = await send();
+      const attached = await attachedUpload(message);
+      // Uploaded, but the attach call never came
+      const loose = await upload('MESSAGE_ATTACHMENT', message);
+      expect(await used()).toBe(before + 2 * TINY_PNG.length);
+
+      await remove(message);
+
+      expect(await used()).toBe(before);
+      await expectReleased(attached, loose);
+    });
+
+    it('deleting a thread parent releases the files of its replies', async () => {
+      const parent = await send();
+      const fileId = await attachedUpload(await reply(parent));
+
+      await remove(parent);
+
+      await expectReleased(fileId);
+    });
+
+    it('deleting a channel releases its files', async () => {
+      const before = await used();
+      const fileId = await attachedUpload(await send());
+
+      await http()
+        .delete(`/api/channels/${channelId}`)
+        .set('Authorization', auth())
+        .expect(204);
+
+      expect(await used()).toBe(before);
+      await expectReleased(fileId);
+    });
+
+    it('deleting a community releases message files and its own', async () => {
+      const before = await used();
+      const fileId = await attachedUpload(await send());
+      const emoji = await upload('CUSTOM_EMOJI', communityId);
+
+      await http()
+        .delete(`/api/community/${communityId}`)
+        .set('Authorization', auth())
+        .expect(204);
+
+      expect(await used()).toBe(before);
+      await expectReleased(fileId, emoji);
+    });
+
+    it('deleting a user releases the files they own', async () => {
+      const creds = { username: 'it-del-gone', password: 'Password123!' };
+      await registerUser(app, creds);
+      const gone = await loginUser(app, creds.username, creds.password);
+      const user = await db.user.findUniqueOrThrow({
+        where: { username: creds.username },
+      });
+      const uploaded = await http()
+        .post('/api/file-upload')
+        .set('Authorization', `Bearer ${gone.accessToken}`)
+        .field('resourceType', 'USER_AVATAR')
+        .field('resourceId', user.id)
+        .attach('file', TINY_PNG, {
+          filename: 'me.png',
+          contentType: 'image/png',
+        })
+        .expect(201);
+
+      await http()
+        .delete(`/api/users/admin/${user.id}`)
+        .set('Authorization', auth())
+        .expect(200);
+
+      await expectReleased((uploaded.body as { id: string }).id);
+    });
+
+    it('keeps a file another message still carries, readable there', async () => {
+      const first = await send();
+      const fileId = await attachedUpload(first);
+      const second = await send('again', { channelId }, [fileId]);
+
+      await remove(first);
+
+      expect((await row(fileId))?.deletedAt).toBeNull();
+      expect((await row(fileId))?.fileMessageId).toBe(second);
+      await http()
+        .get(`/api/file/${fileId}`)
+        .set('Authorization', auth('reader'))
+        .expect(200);
+
+      await remove(second);
+      await expectReleased(fileId);
+    });
+
+    it('releases an upload taken off a message by an edit', async () => {
+      const before = await used();
+      const message = await send();
+      const fileId = await attachedUpload(message);
+
+      await http()
+        .patch(`/api/messages/${message}`)
+        .set('Authorization', auth())
+        .send({ attachments: [] })
+        .expect(200);
+
+      expect(await used()).toBe(before);
+      await expectReleased(fileId);
+    });
+
+    it('deleting a custom emoji releases its image', async () => {
+      const fileId = await upload('CUSTOM_EMOJI', communityId);
+      const emoji = await http()
+        .post(`/api/custom-emoji/community/${communityId}`)
+        .set('Authorization', auth())
+        .send({ name: 'party', fileId })
+        .expect(201);
+
+      await http()
+        .delete(
+          `/api/custom-emoji/community/${communityId}/${(emoji.body as { id: string }).id}`,
+        )
+        .set('Authorization', auth())
+        .expect(204);
+
+      await expectReleased(fileId);
+    });
+
+    it('drops the row of a file that is already missing', async () => {
+      const message = await send();
+      const fileId = await attachedUpload(message);
+      rmSync((await row(fileId))!.storagePath);
+      await http()
+        .delete(`/api/file-upload/${fileId}`)
+        .set('Authorization', auth())
+        .expect(200);
+
+      await files.cleanupOldFiles();
+
+      expect(await row(fileId)).toBeNull();
+    });
+  });
+
+  describe('library clips', () => {
+    /** As finalizing a capture leaves it: a stored file and a library row. */
+    async function libraryClip() {
+      const dir = path.resolve('uploads/replays', id.author);
+      mkdirSync(dir, { recursive: true });
+      const storagePath = path.join(dir, `replay-${randomUUID()}.mp4`);
+      writeFileSync(storagePath, 'clip');
+      const file = await db.file.create({
+        data: {
+          filename: path.basename(storagePath),
+          mimeType: 'video/mp4',
+          fileType: 'VIDEO',
+          size: 4,
+          checksum: 'e2e',
+          uploadedById: id.author,
+          resourceType: 'REPLAY_CLIP',
+          fileUserId: id.author,
+          storagePath,
+        },
+      });
+      const clip = await db.replayClip.create({
+        data: { userId: id.author, fileId: file.id, durationSeconds: 5 },
+      });
+      return { clipId: clip.id, fileId: file.id };
+    }
+
+    const share = async (clipId: string, target: string) =>
+      (
+        (
+          await http()
+            .post(`/api/livekit/clips/${clipId}/share`)
+            .set('Authorization', auth())
+            .send({ destination: 'channel', targetChannelId: target })
+            .expect(201)
+        ).body as { messageId: string }
+      ).messageId;
+
+    async function expectClipKept(clipId: string, fileId: string) {
+      await files.cleanupOldFiles();
+      expect((await row(fileId))?.deletedAt).toBeNull();
+      expect(
+        await db.replayClip.findUnique({ where: { id: clipId } }),
+      ).not.toBeNull();
+      await http()
+        .get(`/api/file/${fileId}`)
+        .set('Authorization', auth())
+        .expect(200);
+    }
+
+    it('survives deleting one of the messages that share it', async () => {
+      const { clipId, fileId } = await libraryClip();
+      const first = await share(clipId, channelId);
+      const second = await share(clipId, await createChannel());
+
+      await remove(first);
+
+      await expectClipKept(clipId, fileId);
+      expect(
+        await db.messageAttachment.count({ where: { messageId: second } }),
+      ).toBe(1);
+    });
+
+    it('survives deleting the thread parent of a reply carrying it', async () => {
+      const { clipId, fileId } = await libraryClip();
+      const parent = await send();
+      await reply(parent, [fileId]);
+
+      await remove(parent);
+
+      await expectClipKept(clipId, fileId);
+    });
+
+    it('survives being taken off a message by an edit', async () => {
+      const { clipId, fileId } = await libraryClip();
+      const message = await share(clipId, channelId);
+
+      await http()
+        .patch(`/api/messages/${message}`)
+        .set('Authorization', auth())
+        .send({ attachments: [] })
+        .expect(200);
+
+      await expectClipKept(clipId, fileId);
+    });
+  });
+
+  describe('read receipts', () => {
+    async function markRead(messageId: string, place: Place) {
+      await http()
+        .post('/api/read-receipts/mark-read')
+        .set('Authorization', auth('reader'))
+        .send({ ...place, lastReadMessageId: messageId })
+        .expect(200);
+    }
+
+    async function unread(key: string): Promise<number> {
+      const res = await http()
+        .get('/api/read-receipts/unread-counts')
+        .set('Authorization', auth('reader'))
+        .expect(200);
+      const counts = res.body as {
+        channelId?: string;
+        directMessageGroupId?: string;
+        unreadCount: number;
+      }[];
+      return (
+        counts.find(
+          (c) => c.channelId === key || c.directMessageGroupId === key,
+        )?.unreadCount ?? 0
+      );
+    }
+
+    async function check(place: Place, key: string, withReply: boolean) {
+      await send('one', place);
+      await send('two', place);
+      const last = await send('three', place);
+      if (withReply) await reply(last);
+      await markRead(last, place);
+
+      await remove(last);
+
+      expect(await unread(key)).toBe(0);
+      await send('four', place);
+      expect(await unread(key)).toBe(1);
+    }
+
+    it('stay on the previous message when the newest is deleted', async () => {
+      await check({ channelId }, channelId, false);
+    });
+
+    it('do the same when the deleted message has a thread', async () => {
+      await check({ channelId }, channelId, true);
+    });
+
+    it('do the same in a direct message', async () => {
+      const group = await http()
+        .post('/api/direct-messages')
+        .set('Authorization', auth())
+        .send({ userIds: [id.reader] })
+        .expect(201);
+      const directMessageGroupId = (group.body as { id: string }).id;
+      await check({ directMessageGroupId }, directMessageGroupId, false);
+    });
+  });
+
+  describe('page cursors', () => {
+    type Page = { messages: { id: string }[]; continuationToken?: string };
+
+    async function page(url: string, token?: string) {
+      const res = await http()
+        .get(url)
+        .query({ limit: 2, ...(token ? { continuationToken: token } : {}) })
+        .set('Authorization', auth())
+        .expect(200);
+      return res.body as Page & { replies?: { id: string }[] };
+    }
+
+    it('carry on after the last loaded message is deleted', async () => {
+      const oldest = await send('one');
+      const middle = await send('two');
+      await send('three');
+      const url = `/api/messages/channel/${channelId}`;
+      const first = await page(url);
+      expect(first.messages.map((m) => m.id)).toContain(middle);
+
+      await remove(middle);
+
+      const next = await page(url, first.continuationToken);
+      expect(next.messages.map((m) => m.id)).toEqual([oldest]);
+    });
+
+    it('still accept a bare message id', async () => {
+      const oldest = await send('one');
+      const newest = await send('two');
+
+      const next = await page(`/api/messages/channel/${channelId}`, newest);
+
+      expect(next.messages.map((m) => m.id)).toEqual([oldest]);
+    });
+
+    it('carry on in a thread', async () => {
+      const parent = await send();
+      await reply(parent);
+      const second = await reply(parent);
+      const third = await reply(parent);
+      const url = `/api/threads/${parent}/replies`;
+      const first = await page(url);
+
+      await remove(second);
+
+      const next = await page(url, first.continuationToken);
+      expect(next.replies?.map((m) => m.id)).toEqual([third]);
+    });
+
+    it('carry on in search', async () => {
+      const oldest = await send('needle one');
+      const middle = await send('needle two');
+      await send('needle three');
+      const search = (token?: string) =>
+        http()
+          .get(`/api/messages/search/channel/${channelId}`)
+          .query({
+            q: 'needle',
+            limit: 2,
+            ...(token ? { continuationToken: token } : {}),
+          })
+          .set('Authorization', auth())
+          .expect(200);
+      const first = await search();
+
+      await remove(middle);
+
+      const next = await search(first.headers['x-continuation-token']);
+      expect((next.body as { id: string }[]).map((m) => m.id)).toEqual([
+        oldest,
+      ]);
+    });
+  });
+});

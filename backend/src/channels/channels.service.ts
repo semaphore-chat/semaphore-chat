@@ -20,6 +20,7 @@ import {
 import { WebsocketService } from '@/websocket/websocket.service';
 import { Channel as SharedChannel, ServerEvents } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
+import { releaseMessageFiles } from '@/common/utils/file-release.utils';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { RoomName } from '@/common/utils/room-name.util';
 import { lockChannel, lockMembershipShared } from './channel-lock.util';
@@ -424,6 +425,9 @@ export class ChannelsService {
       await tx.channelMembership.deleteMany({
         where: { channelId: id },
       });
+
+      // The messages' files would cascade with them; release them first
+      await releaseMessageFiles(tx, Prisma.sql`m."channelId" = ${id}`);
 
       await tx.message.deleteMany({
         where: { channelId: id },

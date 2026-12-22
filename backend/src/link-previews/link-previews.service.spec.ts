@@ -1,3 +1,4 @@
+import { Prisma } from '@prisma/client';
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { LinkPreviewsService } from './link-previews.service';
@@ -19,6 +20,14 @@ const mockFetchLinkMetadata =
   linkPreviewUtils.fetchLinkMetadata as jest.MockedFunction<
     typeof linkPreviewUtils.fetchLinkMetadata
   >;
+
+/** A stored message as the service reads it before writing previews. */
+const current = (text: string, linkPreviews: unknown = null) => ({
+  deletedAt: null,
+  editedAt: null,
+  linkPreviews,
+  spans: [{ type: 'PLAINTEXT', text }],
+});
 
 describe('LinkPreviewsService', () => {
   let service: LinkPreviewsService;
@@ -57,7 +66,7 @@ describe('LinkPreviewsService', () => {
       );
 
       expect(mockDatabase.message.findUnique).not.toHaveBeenCalled();
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -86,7 +95,7 @@ describe('LinkPreviewsService', () => {
       );
 
       expect(mockFetchLinkMetadata).not.toHaveBeenCalled();
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -103,7 +112,7 @@ describe('LinkPreviewsService', () => {
         serverEvent,
       );
 
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -112,8 +121,9 @@ describe('LinkPreviewsService', () => {
         url: 'https://example.com',
         title: 'Example',
       });
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
       mockDatabase.message.findUnique
-        .mockResolvedValueOnce({ id: messageId, deletedAt: null })
+        .mockResolvedValueOnce(current('see https://example.com'))
         .mockResolvedValueOnce({
           id: messageId,
           deletedAt: new Date(),
@@ -132,20 +142,59 @@ describe('LinkPreviewsService', () => {
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
-    it('should return early when all URL fetches fail', async () => {
+    it('should clear the card of a link that was edited away', async () => {
       mockFetchLinkMetadata.mockResolvedValue(null);
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('now https://new.example', [{ url: 'https://old.example' }]),
+      );
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
 
-      const spans = [{ text: 'Check https://fail1.com and https://fail2.com' }];
       await service.processMessageLinkPreviews(
         messageId,
-        spans,
+        [{ text: 'now https://new.example' }],
         roomId,
         serverEvent,
       );
 
-      expect(mockFetchLinkMetadata).toHaveBeenCalledTimes(2);
-      expect(mockDatabase.message.findUnique).not.toHaveBeenCalled();
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: messageId, editedAt: null, deletedAt: null },
+        data: { linkPreviews: Prisma.DbNull },
+      });
+    });
+
+    it('should keep the card of a link that is still there when the fetch fails', async () => {
+      mockFetchLinkMetadata.mockResolvedValue(null);
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('https://same.example', [{ url: 'https://same.example' }]),
+      );
+
+      await service.processMessageLinkPreviews(
+        messageId,
+        [{ text: 'https://same.example' }],
+        roomId,
+        serverEvent,
+      );
+
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
+    });
+
+    it('should not write the card of a link edited away during the fetch', async () => {
+      mockFetchLinkMetadata.mockResolvedValue({
+        url: 'https://old.example',
+        title: 'Old',
+      });
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('no link any more'),
+      );
+
+      await service.processMessageLinkPreviews(
+        messageId,
+        [{ text: 'https://old.example' }],
+        roomId,
+        serverEvent,
+      );
+
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -161,7 +210,7 @@ describe('LinkPreviewsService', () => {
       );
 
       expect(mockFetchLinkMetadata).toHaveBeenCalledTimes(1);
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -187,9 +236,9 @@ describe('LinkPreviewsService', () => {
 
       expect(mockDatabase.message.findUnique).toHaveBeenCalledWith({
         where: { id: messageId },
-        select: { id: true, deletedAt: true },
+        select: expect.objectContaining({ deletedAt: true }),
       });
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -210,7 +259,7 @@ describe('LinkPreviewsService', () => {
         serverEvent,
       );
 
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -223,13 +272,12 @@ describe('LinkPreviewsService', () => {
       mockFetchLinkMetadata.mockResolvedValue(preview);
 
       // First findUnique: existence check (message is not deleted)
-      mockDatabase.message.findUnique.mockResolvedValueOnce({
-        id: messageId,
-        deletedAt: null,
-      });
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('Visit https://example.com'),
+      );
 
       // update succeeds
-      mockDatabase.message.update.mockResolvedValue({});
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
 
       // Second findUnique: re-read with includes for broadcast
       const updatedMessage = {
@@ -264,8 +312,8 @@ describe('LinkPreviewsService', () => {
       );
 
       // Verify DB update with previews
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: messageId },
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: messageId, editedAt: null, deletedAt: null },
         data: { linkPreviews: [preview] },
       });
 
@@ -292,11 +340,10 @@ describe('LinkPreviewsService', () => {
         .mockResolvedValueOnce(successPreview)
         .mockResolvedValueOnce(null);
 
-      mockDatabase.message.findUnique.mockResolvedValueOnce({
-        id: messageId,
-        deletedAt: null,
-      });
-      mockDatabase.message.update.mockResolvedValue({});
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('Check https://good.com and https://bad.com'),
+      );
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
       mockDatabase.message.findUnique.mockResolvedValueOnce({
         ...MessageFactory.build(),
         id: messageId,
@@ -315,8 +362,8 @@ describe('LinkPreviewsService', () => {
       );
 
       expect(mockFetchLinkMetadata).toHaveBeenCalledTimes(2);
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: messageId },
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: messageId, editedAt: null, deletedAt: null },
         data: { linkPreviews: [successPreview] },
       });
       expect(websocketService.sendToRoom).toHaveBeenCalled();
@@ -329,11 +376,10 @@ describe('LinkPreviewsService', () => {
       };
       mockFetchLinkMetadata.mockResolvedValue(preview);
 
-      mockDatabase.message.findUnique.mockResolvedValueOnce({
-        id: messageId,
-        deletedAt: null,
-      });
-      mockDatabase.message.update.mockResolvedValue({});
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('See https://example.com'),
+      );
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
 
       const updatedMessage = {
         ...MessageFactory.build(),
@@ -403,11 +449,10 @@ describe('LinkPreviewsService', () => {
       mockFetchLinkMetadata.mockResolvedValue(preview);
 
       // Existence check passes
-      mockDatabase.message.findUnique.mockResolvedValueOnce({
-        id: messageId,
-        deletedAt: null,
-      });
-      mockDatabase.message.update.mockResolvedValue({});
+      mockDatabase.message.findUnique.mockResolvedValueOnce(
+        current('Visit https://example.com'),
+      );
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
       // Re-read returns null (message deleted between update and re-read)
       mockDatabase.message.findUnique.mockResolvedValueOnce(null);
 
@@ -419,7 +464,7 @@ describe('LinkPreviewsService', () => {
         serverEvent,
       );
 
-      expect(mockDatabase.message.update).toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
   });

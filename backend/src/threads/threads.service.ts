@@ -1,5 +1,10 @@
 import { findSentMessage, isNonceCollision } from '@/messages/message-nonce';
 import {
+  afterPageKey,
+  encodePageToken,
+  readPageToken,
+} from '@/common/utils/page-token.utils';
+import {
   Injectable,
   Logger,
   NotFoundException,
@@ -395,18 +400,24 @@ export class ThreadsService {
       return { replies: [], continuationToken: undefined };
     }
 
+    const key = continuationToken
+      ? await readPageToken(this.databaseService, continuationToken)
+      : undefined;
+    if (key === null) {
+      return { replies: [], continuationToken: undefined };
+    }
     const replies = await this.databaseService.message.findMany({
-      where: { parentMessageId },
-      orderBy: { sentAt: 'asc' }, // Oldest first for thread context
+      where: { parentMessageId, ...(key ? afterPageKey(key, 'asc') : {}) },
+      // Oldest first for thread context
+      orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
       take: limit,
       include: MESSAGE_INCLUDE,
-      ...(continuationToken
-        ? { cursor: { id: continuationToken }, skip: 1 }
-        : {}),
     });
 
     const nextToken =
-      replies.length === limit ? replies[replies.length - 1].id : undefined;
+      replies.length === limit
+        ? encodePageToken(replies[replies.length - 1])
+        : undefined;
 
     return { replies, continuationToken: nextToken };
   }

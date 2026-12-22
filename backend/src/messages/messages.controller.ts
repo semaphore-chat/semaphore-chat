@@ -58,6 +58,7 @@ import { toMessageReactionsDto } from './message.mapper';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
+import { encodePageToken } from '@/common/utils/page-token.utils';
 import { LINK_PREVIEWS_QUEUE } from '@/jobs/jobs.constants';
 import { LinkPreviewJobData } from '@/jobs/jobs.types';
 
@@ -79,12 +80,12 @@ const SEARCH_PAGE_RESPONSE = {
 /** The next page continues after this page's last row, when the page is full. */
 function setSearchPageHeader(
   res: Response,
-  results: { id: string }[],
+  results: Parameters<typeof encodePageToken>[0][],
   limit: number,
 ): void {
   const last = results[results.length - 1];
   if (last && results.length === limit) {
-    res.setHeader(SEARCH_CONTINUATION_HEADER, last.id);
+    res.setHeader(SEARCH_CONTINUATION_HEADER, encodePageToken(last));
   }
 }
 

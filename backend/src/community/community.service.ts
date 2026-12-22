@@ -12,6 +12,10 @@ import { CommunityRolesService } from '@/roles/community-roles.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { isPrismaError } from '@/common/utils/prisma.utils';
+import {
+  releaseMessageFiles,
+  releaseOwnedFiles,
+} from '@/common/utils/file-release.utils';
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { ChannelType, Prisma, ResourceType } from '@prisma/client';
 import {
@@ -441,6 +445,14 @@ export class CommunityService {
       await tx.channelMembership.deleteMany({
         where: { channel: { communityId: id } },
       });
+
+      // Files of the messages, and the community's own (images, emoji,
+      // sounds), would cascade with these rows; release them first
+      await releaseMessageFiles(
+        tx,
+        Prisma.sql`m."channelId" IN (SELECT "id" FROM "Channel" WHERE "communityId" = ${id})`,
+      );
+      await releaseOwnedFiles(tx, { communityId: id });
 
       await tx.message.deleteMany({
         where: { channel: { communityId: id } },

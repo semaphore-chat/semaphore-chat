@@ -1464,6 +1464,9 @@ describe('UserService', () => {
       mockDatabase.user.findUnique.mockResolvedValue(target);
       mockDatabase.user.delete.mockResolvedValue(target);
       mockDatabase.friendship.findMany.mockResolvedValue([]);
+      mockDatabase.$transaction.mockImplementation((cb: any) =>
+        cb(mockDatabase),
+      );
 
       await service.deleteUser(target.id, 'admin-id');
 
