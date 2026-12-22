@@ -161,6 +161,26 @@ class NotifierRobolectricTest {
     }
 
     @Test
+    fun aSessionsEndKeepsTheOngoingCallAndServiceNotifications() {
+        AndroidNotifier.createChannels(app)
+        manager.notify(CallService.NOTIFICATION_ID, CallNotification.buildShare(app))
+        manager.notify(ConnectionService.NOTIFICATION_ID, CallNotification.buildShare(app))
+        AndroidNotifier(app).clearAll()
+        assertEquals(
+            setOf(CallService.NOTIFICATION_ID, ConnectionService.NOTIFICATION_ID),
+            manager.activeNotifications.map { it.id }.toSet(),
+        )
+    }
+
+    @Test
+    fun aSessionsEndCancelsItsMissedCalls() {
+        IncomingCallNotification.showMissed(app, id(1), "Carol")
+        assertNotNull(posted(IncomingCallNotification.missedTag(id(1))))
+        AndroidNotifier(app).clearAll()
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
     fun withdrawLogsOnlyWhenSomethingWasShowing() {
         val logs = mutableListOf<String>()
         AppLog.installSink { _, _, message -> logs += message }

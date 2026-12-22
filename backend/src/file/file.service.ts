@@ -98,6 +98,12 @@ export class FileService {
       await provider.deleteFile(key);
       this.logger.debug(`Cleaned up file: ${key}`);
     } catch (error) {
+      // Already gone (local storage; S3 deletes of a missing key succeed):
+      // drop the row instead of retrying it forever.
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        this.logger.warn(`File ${key} was already missing`);
+        return;
+      }
       this.logger.warn(`Failed to clean up file ${key}: ${error}`);
       throw error;
     }

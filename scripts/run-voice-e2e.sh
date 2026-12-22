@@ -137,7 +137,9 @@ fi
 # anonymous node_modules volume inside the bind-mounted frontend/, backend/ and
 # shared/; just the directory itself, not its contents), then drops to the
 # caller's uid/gid with setpriv. `corepack enable` (pnpm on PATH, for the
-# scripts that call it) only changes the throwaway container's filesystem.
+# scripts that call it) only changes the throwaway container's filesystem, as
+# does installing corepack itself when the image has none (the Playwright images
+# don't ship it; --force replaces the image's own yarn shims).
 pw_docker() {
   local uid gid
   uid="$(id -u)"; gid="$(id -g)"
@@ -158,7 +160,8 @@ pw_docker() {
 PW_AS_CALLER='for d in "$PW_ROOT"/frontend/node_modules "$PW_ROOT"/backend/node_modules "$PW_ROOT"/shared/node_modules; do
     if [ -d "$d" ] && [ "$(stat -c %u "$d")" = 0 ]; then chown "$PW_UID:$PW_GID" "$d"; fi
   done
-  corepack enable
+  if ! command -v corepack >/dev/null; then npm install -g --force --loglevel=error corepack@0 >&2 || exit 1; fi
+  corepack enable || exit 1
   exec setpriv --reuid="$PW_UID" --regid="$PW_GID" --clear-groups -- "$@"'
 
 echo -e "${GREEN}== Voice E2E ==${NC}"
@@ -167,9 +170,12 @@ if [ "$PLAYWRIGHT_MODE" = docker ]; then
   # Electron download, no native builds): Playwright and tsc need none.
   echo -e "${YELLOW}Installing frontend node_modules and building shared/dist in $PW_IMAGE...${NC}"
   # shellcheck disable=SC2016 # expanded by the container's bash
-  pw_docker "$PW_IMAGE" bash -c "$PW_AS_CALLER" pw-prepare bash -c 'set -e
-    pnpm install --frozen-lockfile --ignore-scripts --filter "./frontend..." --reporter=append-only >/dev/null
-    if '"$SHARED_STALE"'; then pnpm run build:shared >/dev/null; fi' || exit 1
+  # CI=1: without a terminal, pnpm otherwise refuses to replace a node_modules.
+  # The output is shown only if a step fails.
+  pw_docker "$PW_IMAGE" bash -c "$PW_AS_CALLER" pw-prepare bash -c 'export CI=1
+    quiet() { local out; out="$("$@" 2>&1)" || { printf "%s\n" "$out" >&2; echo "failed: $*" >&2; exit 1; }; }
+    quiet pnpm install --frozen-lockfile --ignore-scripts --filter "./frontend..." --reporter=append-only
+    if '"$SHARED_STALE"'; then quiet pnpm run build:shared; fi' || exit 1
 else
   # The dev/e2e stacks keep frontend/node_modules in a Docker named volume, so a
   # host checkout often has an incomplete node_modules (no @playwright/test). The

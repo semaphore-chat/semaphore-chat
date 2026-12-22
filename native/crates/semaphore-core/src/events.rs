@@ -9,7 +9,7 @@
 //! to queries it doesn't hold (notifications, peer reads, presence) have nothing to change.
 
 use crate::cache::keys;
-use crate::client::{Core, Effect, State};
+use crate::client::{Core, State};
 use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey};
 use crate::platform::ReadMark;
@@ -886,9 +886,9 @@ impl State {
                 self.invalidate(&keys::scoped(keys::USER, &event.user_id));
             }
             ServerEvent::UserTyping(event) => self.on_typing(event, now),
+            // The transport refreshes and reauthenticates; only the expiry is kept, for `resume`.
             ServerEvent::TokenExpiring(event) => {
                 self.token_expires_at_ms = Some(event.expires_at.as_millisecond().max(0) as u64);
-                self.push_effect(Effect::RefreshToken);
             }
             ServerEvent::UserOnline(event) => self.on_presence(&event.user_id, event.status),
             ServerEvent::UserOffline(event) => {
@@ -1138,10 +1138,25 @@ impl Core {
     /// A burst from the transport, as one change: a host draining its channel on wakeup gets one
     /// `MessagesChanged` per conversation, however many events there were.
     pub fn ingest_batch(&self, events: Vec<RealtimeEvent>) {
-        let lost = events
+        self.ingest_batch_while(events, || true);
+    }
+
+    /// [`Self::ingest`] for a transport that may be ending: `current` is asked under core's lock,
+    /// so once it says no, nothing more of that transport's is applied. Nobody waits for anybody,
+    /// so a listener may end the transport from inside a delivery.
+    pub fn ingest_while(&self, event: RealtimeEvent, current: impl FnOnce() -> bool) {
+        self.ingest_batch_while(vec![event], current);
+    }
+
+    fn ingest_batch_while(&self, events: Vec<RealtimeEvent>, current: impl FnOnce() -> bool) {
+        let mut lost = events
             .iter()
             .any(|event| matches!(event, RealtimeEvent::AuthLost { .. }));
         self.write(|state, now| {
+            if !current() {
+                lost = false;
+                return;
+            }
             for event in events {
                 state.apply_realtime(event, now);
             }

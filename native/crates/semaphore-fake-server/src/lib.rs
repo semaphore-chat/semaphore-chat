@@ -147,6 +147,14 @@ pub(crate) struct Data {
     pub social: social::Social,
 }
 
+/// What arrived of an upload made while `set_count_uploads` was on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadDigest {
+    pub filename: String,
+    pub size: u64,
+    pub sha256: [u8; 32],
+}
+
 /// An uploaded file, kept in memory for the server's life.
 #[derive(Clone, Debug)]
 pub(crate) struct StoredFile {
@@ -228,6 +236,13 @@ pub(crate) struct Inner {
     next_sid: std::sync::atomic::AtomicU64,
     next_message: std::sync::atomic::AtomicU64,
     next_receipt: std::sync::atomic::AtomicU64,
+    /// `set_count_uploads`: uploads are hashed as they arrive and not kept.
+    pub count_uploads: std::sync::atomic::AtomicBool,
+    pub upload_digests: Mutex<Vec<UploadDigest>>,
+    /// `set_refuse_before_reading`, and what then came of the refused body.
+    pub refuse_before_reading: std::sync::atomic::AtomicBool,
+    pub refused_bytes: std::sync::atomic::AtomicU64,
+    pub refused_ended: std::sync::atomic::AtomicBool,
     inflight: AtomicUsize,
     /// Responses whose handler has run and that `hold_responses` is holding now.
     held: AtomicUsize,
@@ -656,6 +671,11 @@ impl FakeServer {
             next_sid: std::sync::atomic::AtomicU64::new(0),
             next_message: std::sync::atomic::AtomicU64::new(0),
             next_receipt: std::sync::atomic::AtomicU64::new(0),
+            count_uploads: Default::default(),
+            upload_digests: Mutex::new(Vec::new()),
+            refuse_before_reading: Default::default(),
+            refused_bytes: Default::default(),
+            refused_ended: Default::default(),
             inflight: AtomicUsize::new(0),
             held: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
@@ -847,6 +867,35 @@ impl FakeServer {
     /// returns too. Until this is called, any non-empty bearer is accepted.
     pub fn expire_access_token(&self) {
         self.inner.expire_access_token();
+    }
+
+    /// From now on an upload's bytes are only counted and hashed ([`Self::upload_digests`]), so a
+    /// test can send a large file without this server holding it.
+    pub fn set_count_uploads(&self, count: bool) {
+        self.inner
+            .count_uploads
+            .store(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// An expired token is then refused before the request's body is read, rather than after.
+    pub fn set_refuse_before_reading(&self, early: bool) {
+        self.inner
+            .refuse_before_reading
+            .store(early, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The bytes of a body refused early that arrived, and whether the sending of it is over.
+    pub fn refused_body(&self) -> (u64, bool) {
+        let order = std::sync::atomic::Ordering::Relaxed;
+        (
+            self.inner.refused_bytes.load(order),
+            self.inner.refused_ended.load(order),
+        )
+    }
+
+    /// The uploads received while counting, in order.
+    pub fn upload_digests(&self) -> Vec<UploadDigest> {
+        lock(&self.inner.upload_digests).clone()
     }
 
     /// Plays the browser's `POST /auth/desktop/authorize` for the signed-in fake user: mints the

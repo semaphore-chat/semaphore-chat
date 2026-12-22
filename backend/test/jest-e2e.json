@@ -5,6 +5,7 @@
   "testRegex": ".e2e-spec.ts$",
   "setupFiles": ["<rootDir>/helpers/setup-env.ts"],
   "maxWorkers": 1,
+  "workerIdleMemoryLimit": "2GB",
   "testTimeout": 30000,
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"

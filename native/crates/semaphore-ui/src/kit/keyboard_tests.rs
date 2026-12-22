@@ -1,7 +1,7 @@
 //! The roving controls in a real window: Tab reaches one stop per group, and the arrows (and
 //! Home and End for tabs) move focus and selection together.
 
-use super::{Button, RadioGroup, RadioOption, Tabs};
+use super::{Button, RadioGroup, RadioOption, Tabs, TriState, TriStateValue};
 use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
 use gpui_kit::*;
@@ -12,6 +12,9 @@ enum Under {
     Radios,
     RadiosTracked,
     Tabs,
+    TriState,
+    TriStateBlocked,
+    TriStateDisabled,
 }
 
 /// A button, the group, a button: so a Tab from the first shows how many stops the group has.
@@ -36,7 +39,30 @@ impl Render for Harness {
             })
             .ok();
         };
+        let tri_pick = {
+            let pick = pick.clone();
+            move |value: TriStateValue, window: &mut Window, cx: &mut App| {
+                let index = TriStateValue::ALL
+                    .iter()
+                    .position(|v| *v == value)
+                    .unwrap_or(0);
+                pick(index, window, cx);
+            }
+        };
         let group = match self.under {
+            Under::TriState | Under::TriStateBlocked | Under::TriStateDisabled => {
+                let control = TriState::new("tri", "Speak", TriStateValue::ALL[self.selected])
+                    .disabled(self.under == Under::TriStateDisabled)
+                    .on_change(tri_pick);
+                if self.under == Under::TriStateBlocked {
+                    control
+                        .blocked(&[TriStateValue::Allow])
+                        .reason("No.")
+                        .into_any_element()
+                } else {
+                    control.into_any_element()
+                }
+            }
             Under::Radios | Under::RadiosTracked => {
                 let radios = RadioGroup::new(
                     "group",
@@ -159,4 +185,42 @@ fn tabs_are_one_stop_with_arrows_home_and_end(cx: &mut TestAppContext) {
     assert_eq!(rig.events(), [2, 3, 0, 3, 0]);
     tab(&rig, cx);
     assert!(is_focused(&rig, cx, |h| h.after.clone()));
+}
+
+#[gpui_kit::test]
+fn a_tri_state_is_one_stop_and_the_arrows_move_and_select(cx: &mut TestAppContext) {
+    let rig = harness(cx, Under::TriState, 1);
+    focus(&rig, cx, |h| h.before.clone());
+    tab(&rig, cx);
+    press(&rig, cx, "right");
+    press(&rig, cx, "down");
+    press(&rig, cx, "left");
+    press(&rig, cx, "up");
+    assert_eq!(rig.events(), [2, 0, 2, 1]);
+    tab(&rig, cx);
+    assert!(is_focused(&rig, cx, |h| h.after.clone()));
+}
+
+#[gpui_kit::test]
+fn a_blocked_segment_takes_focus_and_cannot_be_chosen(cx: &mut TestAppContext) {
+    let rig = harness(cx, Under::TriStateBlocked, 1);
+    focus(&rig, cx, |h| h.before.clone());
+    tab(&rig, cx);
+    // Onto the blocked Allow: nothing is chosen, and pressing it does nothing either.
+    press(&rig, cx, "right");
+    press(&rig, cx, "space");
+    rig.click(cx, "tri-allow");
+    assert_eq!(rig.events(), [0usize; 0]);
+    rig.click(cx, "tri-deny");
+    assert_eq!(rig.events(), [0]);
+}
+
+#[gpui_kit::test]
+fn a_disabled_tri_state_has_no_stop_and_takes_no_press(cx: &mut TestAppContext) {
+    let rig = harness(cx, Under::TriStateDisabled, 1);
+    focus(&rig, cx, |h| h.before.clone());
+    tab(&rig, cx);
+    assert!(is_focused(&rig, cx, |h| h.after.clone()));
+    rig.click(cx, "tri-deny");
+    assert_eq!(rig.events(), [0usize; 0]);
 }

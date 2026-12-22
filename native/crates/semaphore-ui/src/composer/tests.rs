@@ -171,6 +171,7 @@ fn open_mode(
                             drafts: store,
                             placeholder: "Type a message...".into(),
                             max_file_bytes,
+                            attachment_type_caps: None,
                             mode,
                         },
                         window,
@@ -910,6 +911,30 @@ fn no_server_limit_keeps_the_webs_10_megabytes(cx: &mut TestAppContext) {
     assert_eq!(
         toast(&rig, cx).as_deref(),
         Some("File \"big.bin\" exceeds the 10 MB size limit")
+    );
+}
+
+/// The server's per-type caps sit under its limit: 40 MB of video goes, of picture doesn't.
+#[gpui_kit::test]
+fn a_file_is_checked_against_its_types_cap(cx: &mut TestAppContext) {
+    const MB: u64 = 1024 * 1024;
+    let rig = rig_with_limit(cx, Some(500 * MB));
+    rig.with(cx, |composer, _, cx| {
+        composer.update(cx, |c, _| {
+            c.attachment_type_caps = Some(semaphore_core::model::AttachmentTypeCaps {
+                image_bytes: 25 * MB,
+                video_bytes: 500 * MB,
+                audio_bytes: 50 * MB,
+                document_bytes: 100 * MB,
+            })
+        })
+    });
+    add_files(&rig, cx, vec![sized("clip.mp4", 40 * MB)]);
+    assert_eq!(toast(&rig, cx), None);
+    add_files(&rig, cx, vec![sized("photo.PNG", 40 * MB)]);
+    assert_eq!(
+        toast(&rig, cx).as_deref(),
+        Some("File \"photo.PNG\" exceeds the 25 MB size limit")
     );
 }
 

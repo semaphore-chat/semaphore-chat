@@ -23,7 +23,8 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::commands::messages::{OpenFailure, open_failure};
-use semaphore_core::model::{AttachmentView, DraftFile};
+pub use semaphore_core::model::mime_for;
+use semaphore_core::model::{AttachmentView, FileBody, OutgoingFile};
 use semaphore_core::model::{
     ChannelModeration, ChannelPermissions, ChannelRow, Conversation, ListOp, MentionCandidate,
     MessageRow, SessionState, ViewKey,
@@ -212,6 +213,8 @@ pub struct ConversationPane {
     pub(crate) seen: seen::SeenAsk,
     /// WM: the open GIF picker, and whether the server offers GIFs (the root says).
     pub(crate) gif: Option<media::GifHost>,
+    /// The zoom the pickers' anchors were taken at (`zoom::changed`).
+    zoom: Option<f32>,
     pub(crate) gifs_enabled: bool,
     /// The reaction whose tooltip shows: its list, message and emoji.
     hovered_reaction: Option<(Which, String, String)>,
@@ -297,6 +300,7 @@ impl ConversationPane {
             picker: None,
             seen: seen::SeenAsk::default(),
             gif: None,
+            zoom: None,
             gifs_enabled: false,
             hovered_reaction: None,
             notice: None,
@@ -328,6 +332,12 @@ impl ConversationPane {
     /// `None` when the server sent none, so they keep the web's 10 MB (`MAX_FILE_BYTES`).
     fn max_file_bytes(&self) -> Option<u64> {
         self.core.server_info().and_then(|info| info.max_file_bytes)
+    }
+
+    fn attachment_type_caps(&self) -> Option<semaphore_core::model::AttachmentTypeCaps> {
+        self.core
+            .server_info()
+            .and_then(|info| info.attachment_type_caps)
     }
 
     /// Keyboard focus to the composer, for a conversation the shell just landed on or re-selected.
@@ -632,6 +642,7 @@ impl ConversationPane {
                     drafts: self.drafts.clone(),
                     placeholder: self.placeholder(),
                     max_file_bytes: self.max_file_bytes(),
+                    attachment_type_caps: self.attachment_type_caps(),
                     mode: semaphore_ui::composer::ComposerMode::Send,
                 };
                 let composer = cx.new(|cx| {
@@ -1240,67 +1251,53 @@ enum FileSource {
     Bytes(String, Vec<u8>),
 }
 
-/// The composer's files as core takes them: bytes, a name and a MIME type. Fails the send, with
-/// the composer's draft put back, if one can't be read.
-fn read_files(files: &[FileSource]) -> Result<Vec<DraftFile>, semaphore_core::CoreError> {
+/// The composer's files as core takes them. A file on disk is only opened and measured here, and
+/// read as it uploads. Fails the send, with the composer's draft put back, if one can't be opened.
+fn read_files(files: Vec<FileSource>) -> Result<Vec<OutgoingFile>, semaphore_core::CoreError> {
     files
-        .iter()
+        .into_iter()
         .map(|file| {
-            let (name, bytes) = match file {
-                FileSource::Path(name, path) => (
-                    name,
-                    std::fs::read(path).map_err(|error| semaphore_core::CoreError::Failed {
-                        message: format!("couldn't read {name}: {error}"),
-                    })?,
-                ),
-                FileSource::Bytes(name, bytes) => (name, bytes.clone()),
+            let (name, body) = match file {
+                FileSource::Path(name, path) => {
+                    // Looked at before it is opened: opening a FIFO waits for a writer.
+                    let regular = std::fs::metadata(&path)
+                        .and_then(|meta| {
+                            meta.is_file()
+                                .then_some(())
+                                .ok_or_else(|| std::io::Error::other("not a file"))
+                        })
+                        .and_then(|()| std::fs::File::open(&path).map(drop));
+                    if let Err(error) = regular {
+                        return Err(semaphore_core::CoreError::Failed {
+                            message: format!("couldn't read {name}: {error}"),
+                        });
+                    }
+                    (
+                        name,
+                        FileBody::Path {
+                            path,
+                            delete_when_done: false,
+                        },
+                    )
+                }
+                FileSource::Bytes(name, bytes) => (name, FileBody::Bytes(bytes)),
             };
-            Ok(DraftFile {
-                name: name.clone(),
-                mime_type: mime_for(name),
-                bytes,
+            Ok(OutgoingFile {
+                mime_type: mime_for(&name),
+                name,
+                body,
             })
         })
         .collect()
 }
 
-/// A MIME type from a file name's extension: the common ones, and octet-stream for the rest.
-pub fn mime_for(name: &str) -> String {
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "svg" => "image/svg+xml",
-        "pdf" => "application/pdf",
-        "txt" | "log" | "md" => "text/plain",
-        "json" => "application/json",
-        "zip" => "application/zip",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mkv" => "video/x-matroska",
-        "ogv" => "video/ogg",
-        "avi" => "video/x-msvideo",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "ogg" | "oga" => "audio/ogg",
-        "opus" => "audio/opus",
-        "flac" => "audio/flac",
-        "wav" => "audio/wav",
-        _ => "application/octet-stream",
-    }
-    .to_owned()
-}
-
 impl Render for ConversationPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The pickers opened at a point, which a zoom moves.
+        if semaphore_ui::zoom::changed(&mut self.zoom, window) {
+            self.close_picker(cx);
+            self.gif = None;
+        }
         let notice = self.notice_element(cx);
         let picker = self.picker_element(cx);
         // A failed load has no conversation to write in: the old app hides the composer.
@@ -1392,6 +1389,26 @@ mod tests {
     use semaphore_core::model::{AttachmentKind, MessageDraft};
     use semaphore_ui::messages::MessageListEvent;
     use std::prelude::rust_2024::test;
+
+    /// Opening a FIFO waits for a writer, so it must be turned away before that.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_without_being_opened() {
+        let path = std::env::temp_dir().join(format!("semaphore-app-fifo-{}", std::process::id()));
+        let made = std::process::Command::new("mkfifo").arg(&path).status();
+        assert!(made.unwrap().success());
+        let (answer, answered) = std::sync::mpsc::channel();
+        let source = FileSource::Path("pipe".into(), path.clone());
+        std::thread::spawn(move || answer.send(read_files(vec![source]).map(drop)));
+        let result = answered.recv_timeout(std::time::Duration::from_secs(10));
+        // Lets a blocked open go.
+        let _writer = result
+            .is_err()
+            .then(|| std::fs::File::options().write(true).open(&path));
+        let _ = std::fs::remove_file(&path);
+        let error = result.expect("read_files returns").expect_err("not a file");
+        assert!(error.to_string().contains("not a file"), "{error}");
+    }
 
     fn message_row(seq: i64, id: &str) -> MessageRow {
         MessageRow {

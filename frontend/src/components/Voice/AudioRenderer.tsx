@@ -4,7 +4,7 @@ import { useRoom } from '../../hooks/useRoom';
 import { useVoice } from '../../contexts/VoiceContext';
 import { audioBoostManager, boostKey } from '../../features/voice/audioBoostManager';
 import { isBoostableAudioTrack } from '../../features/voice/isBoostableAudioTrack';
-import { getStoredVolumePercent } from '../../features/voice/volumeStorage';
+import { remoteAudioPercent } from '../../features/voice/remoteVolume';
 import { SOUNDBOARD_TRACK_NAME } from '../../features/voice/soundboardPlayer';
 import { ROOM_EVENT, TRACK_SOURCE } from '../../features/voice/livekitEvents';
 import { logger } from '../../utils/logger';
@@ -45,8 +45,7 @@ const ParticipantAudio: React.FC<ParticipantAudioProps> = ({ participant, audioP
     // (muted stream) never reaches the element and it plays at full volume.
     // applyVolume is idempotent and internally respects the deafened state.
     if (isBoostableAudioTrack(track)) {
-      const volumePercent =
-        getStoredVolumePercent(participant.identity, audioPublication.source) ?? 100;
+      const volumePercent = remoteAudioPercent(participant.identity, audioPublication);
       audioBoostManager.applyVolume(
         track,
         boostKey(participant.identity, audioPublication.source),

@@ -685,6 +685,113 @@ class DeviceVoiceTest {
         shell("logcat -d -s MediaProjection:* MediaProjectionManagerService:* ScreenCapturerAndroid:* AndroidRuntime:E")
             .lines().takeLast(30).joinToString(" | ").ifEmpty { "none logged" }
 
+    /**
+     * A full reconnect, as when the server's node dies and it no longer knows us, on the real server
+     * (#1426): an unmute pressed while it runs must end with our mic published, unmuted and heard.
+     * A mock server cannot show how it queues a second AddTrack for the same track.
+     */
+    @Test
+    fun anUnmuteDuringAFullReconnectIsHeard() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        var failure: Throwable? = null
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            awaitPublishedMic()
+            compose.onNode(hasContentDescription("Mute")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().muted }
+
+            session.forceFullReconnectForTest()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status != VoiceStatus.CONNECTED }
+            compose.onNode(hasContentDescription("Unmute")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                core.voice().status == VoiceStatus.CONNECTED && !core.voice().muted
+            }
+
+            val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var live = false
+            while (System.currentTimeMillis() < deadline && !live) {
+                val mic = LiveKitAdmin.micTrack(waitForServerParticipant(identity))
+                live = mic != null && !mic.optBoolean("muted", false)
+                if (!live) Thread.sleep(250)
+            }
+            assertTrue("LiveKit lists our mic unmuted. Room: ${liveKit.describe(room)}; ${engineErrors()}", live)
+            // Heard, not only listed: the emulator's mic is silent, so a soundboard sound goes
+            // into the published track and LiveKit must report us speaking.
+            compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, SOUND_WAIT_MS) {
+                core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
+            }
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
+        } finally {
+            closeSoundboardAndLeave(scenario, failure)
+        }
+    }
+
+    /**
+     * A full reconnect with the camera on, on the real server (#1426): the camera comes back
+     * published, the button never says it is off, and one press turns it off.
+     */
+    @Test
+    fun aCameraOnThroughAFullReconnectStaysOnAndTurnsOffWithOnePress() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+        val cameras = context.getSystemService(CameraManager::class.java)?.cameraIdList.orEmpty()
+        assumeTrue("this device has no camera (CameraManager lists none)", cameras.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn on camera")).whenStill(compose).performClick()
+            val before = checkNotNull(awaitPublishedCamera()) { "no camera reached LiveKit: ${engineErrors()}" }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.camera == LocalShare.On }
+
+            session.forceFullReconnectForTest()
+            // The camera's new publication, on the new connection.
+            var after: JSONObject? = null
+            val shown = mutableSetOf<LocalShare>()
+            val deadline = System.currentTimeMillis() + CAMERA_WAIT_MS
+            while (System.currentTimeMillis() < deadline && after == null) {
+                shown += core.voice().local.camera
+                after = LiveKitAdmin.cameraTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
+                    ?.takeIf { it.optString("sid") != before.optString("sid") }
+                if (after == null) Thread.sleep(100)
+            }
+            assertNotNull("the camera came back. LiveKit lists: ${liveKit.describe(room)}. ${engineErrors()}", after)
+            assertFalse("and it is live", after!!.optBoolean("muted", false))
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                shown += core.voice().local.camera
+                core.voice().status == VoiceStatus.CONNECTED && core.voice().participants.any { it.isSelf && it.camera != null }
+            }
+            assertEquals("the camera never showed as off", setOf<LocalShare>(LocalShare.On), shown)
+            compose.onNode(hasContentDescription("Turn off camera")).whenStill(compose).performClick()
+
+            val offDeadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var off = false
+            while (System.currentTimeMillis() < offDeadline && !off) {
+                val track = LiveKitAdmin.cameraTrack(waitForServerParticipant(identity))
+                off = track == null || track.optBoolean("muted", false)
+                if (!off) Thread.sleep(250)
+            }
+            assertTrue("one press turns it off. LiveKit lists: ${liveKit.describe(room)}", off)
+            assertEquals(LocalShare.Off, core.voice().local.camera)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+        } finally {
+            leaveAndClose(scenario)
+        }
+    }
+
     @Test
     fun muteVisibleToServer() {
         val server = requireArgument("server")
@@ -784,19 +891,25 @@ class DeviceVoiceTest {
             failure = thrown
             throw thrown
         } finally {
-            // The sheet covers the call controls: close it, then leave. A failure while leaving
-            // must not hide the one that ended the test.
-            try {
-                if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
-                    compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
-                    DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
-                        compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
-                    }
+            closeSoundboardAndLeave(scenario, failure)
+        }
+    }
+
+    /**
+     * The soundboard's sheet covers the call controls: closes it if it is open, then leaves. A
+     * failure while leaving must not hide [failure], the one that ended the test.
+     */
+    private fun closeSoundboardAndLeave(scenario: ActivityScenario<MainActivity>, failure: Throwable?) {
+        try {
+            if (compose.onAllNodes(hasContentDescription("Close")).fetchSemanticsNodes().isNotEmpty()) {
+                compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                    compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
                 }
-                leaveAndClose(scenario)
-            } catch (cleanup: Throwable) {
-                failure?.addSuppressed(cleanup) ?: throw cleanup
             }
+            leaveAndClose(scenario)
+        } catch (cleanup: Throwable) {
+            failure?.addSuppressed(cleanup) ?: throw cleanup
         }
     }
 

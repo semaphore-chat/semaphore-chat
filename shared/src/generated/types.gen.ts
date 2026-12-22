@@ -246,6 +246,18 @@ export type NotificationMessageDto = {
     directMessageGroupId: string | null;
 };
 
+export type SoundboardSoundPlayedPayloadDto = {
+    emoji: string | null;
+    carrier: 'event' | 'track';
+    playId: string;
+    channelId: string;
+    communityId: string;
+    userId: string;
+    soundId: string;
+    fileId: string;
+    name: string;
+};
+
 export type NewMessagePayloadDto = {
     message: MessageDto;
 };
@@ -456,6 +468,12 @@ export type VoiceChannelUserUpdatedPayloadDto = {
     channelId: string;
     userId: string;
     user: VoicePresenceUserDto;
+};
+
+export type SoundboardSoundStoppedPayloadDto = {
+    playId: string;
+    channelId: string;
+    userId: string;
 };
 
 export type DmVoiceCallStarterDto = {

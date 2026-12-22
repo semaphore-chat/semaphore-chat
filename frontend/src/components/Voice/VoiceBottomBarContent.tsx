@@ -4,6 +4,7 @@ import {
   Box,
   Paper,
   Typography,
+  Alert,
   IconButton,
   Tooltip,
   Divider,
@@ -132,8 +133,6 @@ const VoiceBottomBarContent: React.FC = () => {
   // it runs in VoiceSessionEffects, above every layout, so it keeps going
   // whether or not this bar is on screen. This component only shows the call.
 
-  // The soundboard's silent track is published by useSoundboardWarmup
-  // (VoiceSessionEffects), not by this bar: see that hook.
   const hasSoundboard = Boolean(state.isConnected && state.communityId && actions.playSoundboard);
 
   // Automatically manage replay buffer when screen sharing
@@ -296,6 +295,11 @@ const VoiceBottomBarContent: React.FC = () => {
       >
         {shouldUseTouchUI && reconnectStatus && (
           <Box sx={{ px: 1.5, borderBottom: 1, borderColor: "divider" }}>{reconnectStatus}</Box>
+        )}
+        {model.micNotice && (
+          <Alert severity="warning" onClose={model.actions.dismissMicNotice} sx={{ borderRadius: 0 }}>
+            {model.micNotice}
+          </Alert>
         )}
         <Box
           sx={{

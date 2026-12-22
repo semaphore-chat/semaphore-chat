@@ -1,8 +1,10 @@
 /**
- * Merging the answer of a resync (socket-hub/messageSync.ts) into a loaded message list. Pure; rows are newest first.
+ * Merging the answer of a resync (socket-hub/messageSync.ts) into a loaded list. Pure. Message lists have their rows
+ * newest first; a thread's replies are oldest first.
  */
 import { isOptimisticMessageId, type MessagesInfiniteData, type MessagesPage } from './messageCacheUpdaters';
 import { MESSAGE_MAX_PAGES } from './messageQueryKeys';
+import type { ThreadRepliesResponseDto } from '../api-client/types.gen';
 import type { Message } from '../types/message.type';
 
 /**
@@ -15,7 +17,7 @@ export interface Anchors {
   oldestSentAt: number;
 }
 
-const time = (message: Message) => Date.parse(message.sentAt);
+const time = (message: { sentAt: string }) => Date.parse(message.sentAt);
 const serverRows = (data: MessagesInfiniteData) =>
   data.pages.flatMap((page) => page.messages).filter((m) => !isOptimisticMessageId(m.id));
 
@@ -105,4 +107,22 @@ export function mergeResync(
   const pages = (filled.length ? filled : [body[0]]).slice(0, MESSAGE_MAX_PAGES);
 
   return { pages, pageParams: ['', ...pages.slice(0, -1).map((page) => page.continuationToken)] };
+}
+
+/**
+ * A thread read from its start. While the answer has more to load, cached replies newer than it stay: they came live,
+ * or from a page further on. Any other cached reply that the answer lacks was deleted.
+ */
+export function mergeThreadResync(
+  cached: ThreadRepliesResponseDto,
+  answer: ThreadRepliesResponseDto[],
+): ThreadRepliesResponseDto {
+  const replies = answer.flatMap((page) => page.replies);
+  const continuationToken = answer[answer.length - 1]?.continuationToken;
+  if (continuationToken) {
+    const ids = new Set(replies.map((reply) => reply.id));
+    const newest = time(replies[replies.length - 1]);
+    replies.push(...cached.replies.filter((reply) => !ids.has(reply.id) && time(reply) > newest));
+  }
+  return { replies, continuationToken };
 }

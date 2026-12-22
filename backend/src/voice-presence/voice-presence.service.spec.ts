@@ -111,6 +111,20 @@ describe('VoicePresenceService', () => {
     expect(service).toBeDefined();
   });
 
+  describe('getUserPresence', () => {
+    it("reads that user's key in that channel", async () => {
+      const user = { id: 'u1', isDeafened: true };
+      mockRedis.get.mockResolvedValue(JSON.stringify(user));
+      await expect(service.getUserPresence('ch1', 'u1')).resolves.toEqual(user);
+      expect(mockRedis.get).toHaveBeenCalledWith('voice_presence:user:ch1:u1');
+    });
+
+    it('is null when they are not in the call', async () => {
+      mockRedis.get.mockResolvedValue(null);
+      await expect(service.getUserPresence('ch1', 'u1')).resolves.toBeNull();
+    });
+  });
+
   describe('joinVoiceChannelDirect', () => {
     it('should register new user presence in voice channel', async () => {
       const channelId = 'channel-123';

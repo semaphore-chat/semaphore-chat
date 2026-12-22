@@ -13,6 +13,7 @@ import {
 } from './voiceDiagnostics';
 import { publishScreenShare } from './screenSharePublish';
 import { TRACK_SOURCE } from './livekitEvents';
+import { soundEventPlayer } from './soundEventPlayer';
 import { DEFAULT_SCREEN_SHARE_SETTINGS } from '../../utils/screenShareState';
 import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from './voiceTestHooks.types';
 import { getScreenShareAudioConfig } from '../../utils/screenShareResolution';
@@ -116,6 +117,7 @@ export const VoiceTestHooks: FC = () => {
       }
       return null;
     };
+    w.__lkGetSoundLevel = () => soundEventPlayer.level();
     // A simple readiness flag tests can poll before driving the room.
     w.__lkTestHooksReady = true;
 

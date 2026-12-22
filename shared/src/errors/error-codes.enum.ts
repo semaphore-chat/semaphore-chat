@@ -69,6 +69,14 @@ export enum ErrorCode {
   ACCOUNT_BANNED = 'ACCOUNT_BANNED',
   /** The account was deleted. Sent only by refresh. */
   ACCOUNT_DELETED = 'ACCOUNT_DELETED',
+
+  // Soundboard
+  /** Playing a sound needs you to be in that channel's call. */
+  SOUNDBOARD_NOT_IN_CALL = 'SOUNDBOARD_NOT_IN_CALL',
+  /** A moderator server-muted you in this channel. */
+  SOUNDBOARD_SERVER_MUTED = 'SOUNDBOARD_SERVER_MUTED',
+  /** You are deafened. */
+  SOUNDBOARD_DEAFENED = 'SOUNDBOARD_DEAFENED',
 }
 
 /**

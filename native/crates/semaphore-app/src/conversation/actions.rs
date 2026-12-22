@@ -470,6 +470,7 @@ impl ConversationPane {
             drafts: self.drafts.clone(),
             placeholder: "Edit message".into(),
             max_file_bytes: self.max_file_bytes(),
+            attachment_type_caps: self.attachment_type_caps(),
             mode: ComposerMode::Edit {
                 message_id: message_id.clone(),
             },
@@ -657,7 +658,7 @@ impl ConversationPane {
                     async move {
                         // Reading the files is blocking work, off the async workers too.
                         let files = handle
-                            .spawn_blocking(move || read_files(&attachments))
+                            .spawn_blocking(move || read_files(attachments))
                             .await
                             .map_err(|error| CoreError::Failed {
                                 message: error.to_string(),

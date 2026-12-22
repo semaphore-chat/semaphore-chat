@@ -4,7 +4,7 @@
 // — the runtime module is dynamically imported inside connectToLiveKitRoom(),
 // the single place a Room is constructed, so the bytes only download when a
 // user actually joins a voice/DM call (see PR-11 bundle splitting).
-import type { Room, DisconnectReason, VideoCaptureOptions, AudioCaptureOptions } from "livekit-client";
+import type { Room, DisconnectReason, Track, VideoCaptureOptions, AudioCaptureOptions } from "livekit-client";
 import {
   VoiceSessionType,
   VoiceActionType,
@@ -14,7 +14,7 @@ import {
   type VoiceJoinTarget,
   type VoiceState,
 } from "../../contexts/VoiceContext";
-import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState } from "../../api-client/sdk.gen";
+import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerRefreshPresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState, soundboardControllerPlaySound, soundboardControllerStopSound } from "../../api-client/sdk.gen";
 import { queryClient } from "../../queryClient";
 
 import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
@@ -30,11 +30,17 @@ import { getApiUrl } from "../../config/env";
 import { playSound, Sounds } from "../../hooks/useSound";
 import { setUpdateDeferred } from "../../utils/swUpdate";
 import { cancelVoiceReconnect } from "./reconnectControl";
-import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted } from "./callMic";
+import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted, setMicTurnedOff } from "./callMic";
 import { classifyJoinFailure, joinErrorMessage } from "./joinFailure";
-import { recordJoinAttempt, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
+import { recordJoinAttempt, recentlyMediaUnreachable, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
 import { reportJoinFailure } from "./joinFailureReport";
 import { getIceSummary } from "./iceSummary";
+import { TRACK_SOURCE } from "./livekitEvents";
+import { soundEvents, soundEventPlayer } from "./soundEventPlayer";
+import { soundboardGrantAllows } from "./soundboardGrant";
+import { ErrorCode } from "@semaphore-chat/shared";
+import { getSoundboardVolume } from "./soundboardVolume";
+import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
 import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
 
 // Storage key must match useDeviceSettings.ts
@@ -51,6 +57,12 @@ export const LEAVE_REST_TIMEOUT_MS = 3000;
 export const JOIN_PRESENCE_TIMEOUT_MS = 5000;
 /** How long a join waits for the microphone before joining muted. */
 export const MIC_ENABLE_TIMEOUT_MS = 5000;
+/** How long a join waits for the LiveKit token before failing. */
+export const TOKEN_REQUEST_TIMEOUT_MS = 15_000;
+/** When to read the ICE path during a connect: LiveKit closes the peer connections at 15 s. */
+export const ICE_DURING_CONNECT_MS = [5_000, 12_000];
+/** How long after a reconnect the microphone may take to come back (LiveKit's publish timeout is 10 s). */
+export const MIC_RESTORE_WAIT_MS = 12_000;
 
 // =============================================================================
 // PENDING JOIN (one join at a time; a hang-up cancels it)
@@ -69,6 +81,8 @@ export interface PendingJoin {
   cancelled: boolean;
   /** The Room being connected, once constructed. */
   room: Room | null;
+  /** Aborted with the join, to stop a request it is waiting on. */
+  abort: AbortController;
 }
 
 let pendingJoin: PendingJoin | null = null;
@@ -90,7 +104,7 @@ export function getPendingJoin(): PendingJoin | null {
  * (the caller should do nothing), except that a user join takes over from an
  * automatic rejoin (cancelling it): the user picked where they want to be.
  */
-export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room'>): PendingJoin | null {
+export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room' | 'abort'>): PendingJoin | null {
   if (pendingJoin) {
     if (target.kind === 'user' && pendingJoin.kind === 'rejoin') {
       cancelPendingJoin();
@@ -99,7 +113,7 @@ export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room'>): Pend
       return null;
     }
   }
-  pendingJoin = { ...target, cancelled: false, room: null };
+  pendingJoin = { ...target, cancelled: false, room: null, abort: new AbortController() };
   return pendingJoin;
 }
 
@@ -115,6 +129,7 @@ export function cancelPendingJoin(): PendingJoin | null {
   if (!join) return null;
   pendingJoin = null;
   join.cancelled = true;
+  join.abort.abort();
   if (join.room) {
     logger.info('[Voice] Cancelling the pending join');
     void join.room.disconnect().catch(() => {});
@@ -125,6 +140,28 @@ export function cancelPendingJoin(): PendingJoin | null {
 function throwIfCancelled(join: PendingJoin | undefined): void {
   if (join?.cancelled) {
     throw new JoinCancelledError();
+  }
+}
+
+/**
+ * A LiveKit token request with a time limit (and stopped with its join): on a dead network it would otherwise
+ * hold the only join slot until a hang-up. The timeout is a TypeError like any other unreachable API, so it
+ * classifies as ServerUnreachable and an automatic rejoin goes on. Rejects even if `request` ignores the signal.
+ */
+async function requestVoiceToken<T>(join: PendingJoin, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, TOKEN_REQUEST_TIMEOUT_MS);
+  join.abort.signal.addEventListener('abort', abort);
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(new TypeError('The voice token request timed out')));
+  });
+  try {
+    // `aborted` listens first, so it wins over the request's own abort error.
+    return await Promise.race([request(controller.signal), aborted]);
+  } finally {
+    clearTimeout(timer);
+    join.abort.signal.removeEventListener('abort', abort);
   }
 }
 
@@ -371,6 +408,78 @@ async function handleMediaDevicesChanged(
   }
 }
 
+/** Rooms whose mic was on when the connection dropped, until the wait after the reconnect (or a press) settles it. */
+const micAwaited = new WeakMap<Room, AbortController>();
+
+function isMicPublished(room: Room): boolean {
+  return !!room.localParticipant.getTrackPublication(TRACK_SOURCE.Microphone as Track.Source);
+}
+
+/**
+ * The user (mute, unmute, deafen) or a moderator has spoken about the mic: what a reconnect left no longer matters.
+ * A mic that is still unpublished is remembered as off; a press that then opens it says so itself.
+ */
+export function cancelMicWait(room: Room | null): void {
+  const wait = room && micAwaited.get(room);
+  if (!room || !wait) return;
+  wait.abort();
+  micAwaited.delete(room);
+  if (room.state !== 'disconnected' && !isMicPublished(room)) rememberMicMuted(true);
+}
+
+/**
+ * The mic was on before a reconnect. LiveKit's full reconnect unpublishes it before restarting it, and when the
+ * restart fails (after sleep, say) nothing retries. The app never opens a mic by itself: give LiveKit's republish
+ * its time, then remember the mic as off and tell the user.
+ */
+function awaitMicAfterReconnect(room: Room, deps: VoiceActionDeps, wait: AbortController): void {
+  const timer = setTimeout(() => {
+    micAwaited.delete(room);
+    if (isMicPublished(room)) return;
+    const state = deps.getVoiceState();
+    const stillWanted =
+      deps.getRoom() === room &&
+      room.state === 'connected' &&
+      !state.isDeafened &&
+      !state.isServerMuted &&
+      // In push-to-talk the mic rests off anyway.
+      getCachedItem<VoiceSettings>(VOICE_SETTINGS_KEY)?.inputMode !== 'push_to_talk' &&
+      canPublishMicrophone(
+        room.localParticipant.permissions as { canPublish?: boolean; canPublishSources?: number[] } | undefined,
+      );
+    if (!stillWanted) return;
+    logger.warn('[Voice] The microphone did not come back after the reconnect');
+    noteMicIntent(room, false);
+    rememberMicMuted(true);
+    setMicTurnedOff(true);
+  }, MIC_RESTORE_WAIT_MS);
+  wait.signal.addEventListener('abort', () => clearTimeout(timer));
+}
+
+/**
+ * LiveKit can end up with two mic publications (its republish is slow and the user unmutes meanwhile), and its
+ * mute then silences only the first. Keep that one, unpublish the rest, and give it the current mute state. Never
+ * unmutes.
+ */
+export function dropExtraMics(room: Room, deps: Pick<VoiceActionDeps, 'getVoiceState'> | undefined): void {
+  const [kept, ...extra] = [...room.localParticipant.trackPublications.values()].filter(
+    (publication) => publication.source === TRACK_SOURCE.Microphone,
+  );
+  if (extra.length === 0) return;
+  logger.warn('[Voice] Unpublishing an extra microphone publication');
+  for (const publication of extra) {
+    if (!publication.track) continue;
+    room.localParticipant.unpublishTrack(publication.track, true).catch((error: unknown) => {
+      logger.error('[Voice] Failed to unpublish the extra microphone:', error);
+    });
+  }
+  const state = deps?.getVoiceState();
+  const intent = micIntent.get(room);
+  if (state?.isServerMuted || intent === false || (state?.isDeafened && intent !== true)) {
+    kept.mute().catch((error: unknown) => logger.error('[Voice] Failed to mute the microphone:', error));
+  }
+}
+
 /**
  * Shared helper to connect to LiveKit room and enable microphone
  */
@@ -379,7 +488,14 @@ async function connectToLiveKitRoom(
   token: string,
   setRoom: (room: Room | null) => void,
   dispatch: React.Dispatch<VoiceAction>,
-  options: { startMuted?: boolean; pending?: PendingJoin } = {},
+  options: {
+    startMuted?: boolean;
+    pending?: PendingJoin;
+    attempt?: AttemptStart;
+    deps?: VoiceActionDeps;
+    /** The server takes soundboard presses for this room (#1309). */
+    soundEvents?: boolean;
+  } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
   // Dynamically import livekit-client (and its Web Worker timer shim) here —
@@ -397,6 +513,8 @@ async function connectToLiveKitRoom(
   installLivekitWorkerTimers();
   throwIfCancelled(options.pending);
   const room = new Room(getRoomOptions());
+  // Marked before anyone can reach the room: it is published (setRoom) while the mic is still opening.
+  if (options.soundEvents) roomsWithSoundEvents.add(room);
   if (options.pending) {
     // A hang-up from here on disconnects this room, which aborts connect().
     options.pending.room = room;
@@ -406,9 +524,15 @@ async function connectToLiveKitRoom(
   // any events that fire during the connection handshake.
   room.on(RoomEvent.Reconnecting, () => {
     logger.warn('[Voice] LiveKit reconnecting...');
+    // A second drop during the wait starts it over: the mic was still on as far as the user knows.
+    const waiting = micAwaited.get(room);
+    waiting?.abort();
+    if (waiting || room.localParticipant.isMicrophoneEnabled) micAwaited.set(room, new AbortController());
   });
   room.on(RoomEvent.Reconnected, () => {
     logger.info('[Voice] LiveKit reconnected');
+    const wait = micAwaited.get(room);
+    if (wait && options.deps) awaitMicAfterReconnect(room, options.deps, wait);
   });
   room.on(RoomEvent.SignalConnected, () => {
     logger.info('[Voice] LiveKit signal connected');
@@ -432,11 +556,16 @@ async function connectToLiveKitRoom(
   // mic. Recording an unpublish would make every reload's recovery rejoin muted (the teardown happens before the
   // saved connection is cleared), so only the mute/unmute and publish events decide what a recovery rejoin gets.
   const syncSavedMic = () => {
-    if (room.state !== 'disconnected') rememberMicMuted(!room.localParticipant.isMicrophoneEnabled);
+    if (room.state === 'disconnected') return;
+    rememberMicMuted(!room.localParticipant.isMicrophoneEnabled);
+    if (room.localParticipant.isMicrophoneEnabled) setMicTurnedOff(false);
   };
   room.on(RoomEvent.TrackMuted, syncSavedMic);
   room.on(RoomEvent.TrackUnmuted, syncSavedMic);
-  room.on(RoomEvent.LocalTrackPublished, syncSavedMic);
+  room.on(RoomEvent.LocalTrackPublished, () => {
+    dropExtraMics(room, options.deps);
+    syncSavedMic();
+  });
 
   try {
     logger.info('[Voice] Connecting to LiveKit server:', url);
@@ -447,7 +576,26 @@ async function connectToLiveKitRoom(
     // manual subscription layer (useTrackSubscription) owns every subscription
     // decision — mic subscribed immediately, camera/screen-share opt-in per the
     // watch/placeholder UX.
-    await room.connect(url, token, { autoSubscribe: false });
+    //
+    // LiveKit remembers for 5 minutes that it forced a user onto the relay, per room. If the relay is what
+    // is broken every join fails, so after a failed one ignore the forced relay and try every route.
+    const tryEveryRoute = !!options.attempt && recentlyMediaUnreachable(options.attempt.target);
+    // A failed connect closes its peer connections, so read the ICE path while it is still running.
+    const iceTimers = ICE_DURING_CONNECT_MS.map((ms) =>
+      setTimeout(() => {
+        void getIceSummary(room).then((ice) => {
+          if (ice && options.attempt) options.attempt.ice = ice;
+        });
+      }, ms),
+    );
+    try {
+      await room.connect(url, token, {
+        autoSubscribe: false,
+        ...(tryEveryRoute && { rtcConfig: { iceTransportPolicy: 'all' as const } }),
+      });
+    } finally {
+      iceTimers.forEach(clearTimeout);
+    }
     logger.info('[Voice] Connected to LiveKit room, state:', room.state);
     throwIfCancelled(options.pending);
     setRoom(room);
@@ -564,6 +712,14 @@ async function connectToLiveKitRoom(
   return room;
 }
 
+/** Rooms whose token answer had `soundEvents`: a server that takes presses (#1309). Others play the old way. */
+const roomsWithSoundEvents = new WeakSet<Room>();
+
+/** True except when an E2E test plays an old client (`window.__lkWithoutSoundEvents`). */
+function canPlaySoundEvents(): boolean {
+  return !(isVoiceTestHookEnabled() && (window as unknown as VoiceTestHookWindow).__lkWithoutSoundEvents);
+}
+
 // =============================================================================
 // CHANNEL VOICE ACTIONS
 // =============================================================================
@@ -591,10 +747,12 @@ interface JoinVoiceChannelParams {
 /** When to read the ICE path after a successful connect (the publisher connects with the first track). */
 export const ICE_SUMMARY_DELAY_MS = 2000;
 
-type AttemptStart = Pick<JoinAttempt, 'startedAt' | 'target' | 'quiet'>;
+type AttemptStart = Pick<JoinAttempt, 'startedAt' | 'target' | 'quiet' | 'ice'>;
 
 function startAttempt(target: JoinAttempt['target'], quiet: boolean | undefined): AttemptStart {
   resetCallMicChoice();
+  // An automatic rejoin keeps the mic off, so what the notice says still holds.
+  if (!quiet) setMicTurnedOff(false);
   return { startedAt: Date.now(), target, quiet: quiet === true };
 }
 
@@ -665,16 +823,25 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Requesting LiveKit token...');
     // A 401 is handled by the API client's response interceptor, which
     // refreshes the session and retries the request (api-client-config.ts).
-    const { data: tokenResponse } = await livekitControllerGenerateToken({
-      body: { roomId: channelId, identity: user.id, name: user.displayName || user.username },
-      throwOnError: true,
-    });
+    const { data: tokenResponse } = await requestVoiceToken(join, (signal) =>
+      livekitControllerGenerateToken({
+        body: {
+          roomId: channelId,
+          identity: user.id,
+          name: user.displayName || user.username,
+          ...(canPlaySoundEvents() && { soundEvents: true }),
+        },
+        throwOnError: true,
+        signal,
+      }),
+    );
     logger.info('[Voice] Got LiveKit token');
 
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join });
+    const soundEvents = !!tokenResponse.soundEvents && canPlaySoundEvents();
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps, soundEvents });
     throwIfCancelled(join);
 
     dispatch({
@@ -799,6 +966,9 @@ function sendLeavePresence(channelId: string): void {
 
 /** Tear down a room: soundboard graph and LiveKit connection, in parallel. */
 async function disposeRoom(room: Room): Promise<void> {
+  // Nothing keeps sounding once the call is left, switched or lost.
+  soundEvents.stopAll();
+  soundEventPlayer.dispose();
   const { soundboardPlayer } = await import("./soundboardPlayer");
   const results = await Promise.allSettled([
     soundboardPlayer.dispose(room),
@@ -834,6 +1004,7 @@ async function leaveVoice(deps: VoiceActionDeps, options: LeaveOptions = {}) {
   logger.info('[Voice] === Leaving voice ===', { channelId: currentChannelId, dmGroupId: state.currentDmGroupId });
 
   // Optimistic: the UI shows the call as over right away.
+  setMicTurnedOff(false);
   setRoom(null);
   dispatch({ type: VoiceActionType.SetDisconnected });
   clearConnectionState();
@@ -873,6 +1044,7 @@ export async function endVoiceSession(
   const room = getRoom();
   cancelVoiceReconnect();
   cancelPendingJoin();
+  setMicTurnedOff(false);
   logger.warn('[Voice] Voice session ended:', reason, error ?? '');
 
   setRoom(null);
@@ -933,15 +1105,20 @@ export async function joinDmVoice(
 
     // A 401 is handled by the API client's response interceptor, which
     // refreshes the session and retries the request (api-client-config.ts).
-    const { data: tokenResponse } = await livekitControllerGenerateDmToken({
-      body: { roomId: dmGroupId, identity: user.id, name: user.displayName || user.username },
-      throwOnError: true,
-    });
+    const { data: tokenResponse } = await requestVoiceToken(join, (signal) =>
+      livekitControllerGenerateDmToken({
+        body: { roomId: dmGroupId, identity: user.id, name: user.displayName || user.username },
+        throwOnError: true,
+        signal,
+      }),
+    );
 
     throwIfCancelled(join);
     const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, {
       startMuted,
       pending: join,
+      attempt,
+      deps,
     });
     throwIfCancelled(join);
 
@@ -1022,6 +1199,7 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   }
 
   logger.info('[Voice] Toggling microphone:', isCurrentlyEnabled, '->', newState);
+  cancelMicWait(room);
 
   if (rejoining) {
     chooseMicMuted(!newState);
@@ -1043,20 +1221,14 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   }
 }
 
-/**
- * Play a soundboard sound to everyone in the voice channel.
- *
- * Fetches the authenticated audio blob for `fileId`, then hands it to the
- * WebAudio-backed soundboard player which publishes a mixed track into the
- * LiveKit room (audible to remote participants) and monitors locally.
- */
-export async function playSoundboard(fileId: string, deps: VoiceActionDeps) {
-  const room = deps.getRoom();
-  if (!room) {
-    logger.warn('[Voice] playSoundboard: not connected to a room');
-    return;
-  }
-
+/** The old way: fetch the file and publish it as the `soundboard` track (an old server, or `carrier: 'track'`). */
+async function playSoundboardTrack(
+  room: Room,
+  fileId: string,
+  deps: VoiceActionDeps,
+  cancelled: () => boolean = () => false,
+): Promise<{ ended: Promise<void> }> {
+  const dropped = { ended: Promise.resolve() };
   if (!getAccessToken()) {
     throw new Error('Not authenticated');
   }
@@ -1068,7 +1240,133 @@ export async function playSoundboard(fileId: string, deps: VoiceActionDeps) {
   const arrayBuffer = await response.arrayBuffer();
 
   const { soundboardPlayer } = await import("./soundboardPlayer");
-  await soundboardPlayer.play(room, fileId, arrayBuffer);
+  // Left or stopped during the fetch: nothing to play.
+  if (deps.getRoom() !== room || cancelled()) return dropped;
+  const monitorGain = deps.getVoiceState().isDeafened ? 0 : getSoundboardVolume() / 100;
+  return soundboardPlayer.play(room, fileId, arrayBuffer, { monitorGain });
+}
+
+/** The body of a refused press, as far as it is read. */
+interface PlayRefusal {
+  statusCode?: number;
+  errorCode?: unknown;
+  message?: unknown;
+  retryAfterMs?: number;
+}
+
+/**
+ * Play a soundboard sound to everyone in the voice channel (#1309).
+ *
+ * With a server that takes presses: POST, then play what the answer says (never
+ * from the event). `carrier: 'event'`: every client plays the file itself.
+ * `carrier: 'track'` (someone in the call has an old client): publish it as a
+ * track, the old way. With an old server: the old way, without the POST. A 429
+ * disables the board for `retryAfterMs`; nothing is retried.
+ */
+export async function playSoundboard(sound: { id: string; fileId: string }, deps: VoiceActionDeps) {
+  const room = deps.getRoom();
+  const state = deps.getVoiceState();
+  const channelId = state.currentChannelId;
+  if (!room || !channelId) {
+    logger.warn('[Voice] playSoundboard: not connected to a room');
+    return;
+  }
+  if (state.isDeafened) return;
+
+  if (!roomsWithSoundEvents.has(room)) {
+    await playSoundboardTrack(room, sound.fileId, deps);
+    return;
+  }
+
+  const canSendTrack =
+    room.state === 'connected' &&
+    !state.isServerMuted &&
+    soundboardGrantAllows(room.localParticipant.permissions);
+  const press = () =>
+    soundboardControllerPlaySound({
+      path: { channelId },
+      body: { soundId: sound.id, canSendTrack },
+      throwOnError: true,
+    });
+  let played;
+  try {
+    try {
+      ({ data: played } = await press());
+    } catch (error) {
+      const notInCall = (error as PlayRefusal | undefined)?.errorCode === ErrorCode.SOUNDBOARD_NOT_IN_CALL;
+      if (!notInCall || deps.getRoom() !== room) throw error;
+      // Presence can lapse while still in the call: refresh it and press once more.
+      await voicePresenceControllerRefreshPresence({ path: { channelId }, throwOnError: true });
+      if (deps.getRoom() !== room) return;
+      ({ data: played } = await press());
+    }
+  } catch (error) {
+    // Left or switched meanwhile: the refusal is about a call you are no longer in.
+    if (deps.getRoom() !== room) return;
+    const refusal = (error ?? {}) as PlayRefusal;
+    if (refusal.statusCode === 429) {
+      soundEvents.setCooldown(refusal.retryAfterMs ?? 1_000);
+      return;
+    }
+    logger.warn('[Voice] The soundboard press was refused:', error);
+    deps.showNotification?.(
+      typeof refusal.message === 'string' ? refusal.message : "Couldn't play the sound",
+      'error',
+    );
+    return;
+  }
+  // Left or switched while the server answered.
+  if (deps.getRoom() !== room) return;
+
+  if (played.carrier === 'track') {
+    let cancelled = false;
+    let finish: () => void = () => undefined;
+    const ended = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    // Recorded first: this replaces (and stops) your last sound before the new clip starts.
+    void soundEvents.played(played, {
+      own: true,
+      track: {
+        ended,
+        stop: () => {
+          cancelled = true;
+          void import("./soundboardPlayer").then(({ soundboardPlayer }) => soundboardPlayer.stop());
+        },
+      },
+    });
+    try {
+      const clip = await playSoundboardTrack(room, sound.fileId, deps, () => cancelled);
+      void clip.ended.then(finish);
+    } catch (error) {
+      finish();
+      deps.showNotification?.("Couldn't play the sound", 'error');
+      throw error;
+    }
+    return;
+  }
+
+  if ((await soundEvents.played(played, { own: true })) === 'failed') {
+    deps.showNotification?.("Couldn't play the sound", 'error');
+  }
+}
+
+/** Stop your own sound, here and for everyone. */
+export async function stopSoundboard(deps: VoiceActionDeps) {
+  const playing = soundEvents.getSnapshot().own;
+  const userId = getAccessTokenUserId();
+  if (!playing || !userId) return;
+  soundEvents.stopped({ playId: playing.playId, userId });
+  try {
+    await soundboardControllerStopSound({
+      path: { channelId: playing.channelId },
+      body: { playId: playing.playId },
+      throwOnError: true,
+    });
+  } catch (error) {
+    logger.warn('[Voice] Could not stop the sound for the others:', error);
+    deps.showNotification?.("Couldn't stop the sound for everyone", 'error');
+  }
 }
 
 export async function toggleCameraUnified(deps: VoiceActionDeps) {
@@ -1245,6 +1543,7 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
 
   const newDeafenedState = !isDeafened;
   const room = getRoom();
+  cancelMicWait(room);
 
   try {
     dispatch({ type: VoiceActionType.SetDeafened, payload: newDeafenedState });
@@ -1283,6 +1582,7 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
       const isMicEnabled = rejoining ? !isCallMicMuted() : room.localParticipant.isMicrophoneEnabled;
       if (rejoining) chooseMicMuted(true);
       dispatch({ type: VoiceActionType.SetWasMutedBeforeDeafen, payload: !isMicEnabled });
+      noteMicIntent(room, false);
       if (isMicEnabled) {
         await room.localParticipant.setMicrophoneEnabled(false);
       }

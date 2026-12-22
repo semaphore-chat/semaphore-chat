@@ -1,6 +1,7 @@
 //! U13's end-to-end rig: the real app, headless on lavapipe, against `semaphore-fake-server`.
 //!
 //!   rig-slice --server <url> [--scenario <file.json>] --script <file.steps> --out <dir>
+//!   rig-slice --same-shot <a.png> <b.png>    # exit 0 if they are the same shot (`rig_shot::compare::same_shot`)
 //!
 //! Without `--scenario` (a real backend: `scripts/slice-real.sh`), the clock is the machine's.
 //!
@@ -3312,6 +3313,13 @@ fn main() -> Result<()> {
         log::set_max_level(level);
     }
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // slice-e2e.sh's comparison of a shot the two runs did not render byte for byte alike.
+    if let [flag, first, second] = args.as_slice()
+        && flag == "--same-shot"
+    {
+        let same = rig_shot::compare::same_shot(first.as_ref(), second.as_ref())?;
+        std::process::exit(i32::from(!same));
+    }
     let server = take_flag(&mut args, "--server")?;
     // Without a scenario (a real server), the clock is the machine's.
     let scenario = optional_flag(&mut args, "--scenario")?.map(PathBuf::from);

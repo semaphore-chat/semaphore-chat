@@ -36,6 +36,7 @@ export class VoiceDiagnosticsController {
         message: dto.message,
         durationMs: dto.durationMs,
         candidateTypes: dto.candidateTypes,
+        forcedRelay: dto.forcedRelay,
         platform: dto.platform,
         os: dto.os,
         appVersion: dto.appVersion,

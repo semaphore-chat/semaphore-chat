@@ -9,7 +9,8 @@ import { useRoom } from './useRoom';
 import { useVoice } from '../contexts/VoiceContext';
 import { audioBoostManager, boostKey } from '../features/voice/audioBoostManager';
 import { isBoostableAudioTrack } from '../features/voice/isBoostableAudioTrack';
-import { getStoredVolumePercent } from '../features/voice/volumeStorage';
+import { remoteAudioPercent } from '../features/voice/remoteVolume';
+import { SOUNDBOARD_TRACK_NAME } from '../features/voice/soundboardPlayer';
 import { logger } from '../utils/logger';
 
 function isBoostableAudioSource(source: Track.Source | string): boolean {
@@ -46,7 +47,7 @@ export const useRemoteVolumeEffect = () => {
       publication: RemoteTrackPublication,
       participant: RemoteParticipant,
     ) => {
-      if (!isBoostableAudioSource(publication.source)) return;
+      if (!isBoostableAudioSource(publication.source) && publication.trackName !== SOUNDBOARD_TRACK_NAME) return;
 
       // Skip when deafened — useDeafenEffect manages volume in that case
       if (isDeafenedRef.current) return;
@@ -56,8 +57,7 @@ export const useRemoteVolumeEffect = () => {
 
       // Default to 100% so a resubscribed track also clears any stale boost
       // wiring left from its previous incarnation.
-      const volumePercent =
-        getStoredVolumePercent(participant.identity, publication.source) ?? 100;
+      const volumePercent = remoteAudioPercent(participant.identity, publication);
 
       audioBoostManager.applyVolume(
         track,
@@ -74,7 +74,7 @@ export const useRemoteVolumeEffect = () => {
       publication: RemoteTrackPublication,
       participant: RemoteParticipant,
     ) => {
-      if (!isBoostableAudioSource(publication.source)) return;
+      if (!isBoostableAudioSource(publication.source) && publication.trackName !== SOUNDBOARD_TRACK_NAME) return;
       audioBoostManager.removeEntry(boostKey(participant.identity, publication.source));
     };
 

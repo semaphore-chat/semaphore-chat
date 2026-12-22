@@ -35,5 +35,6 @@ pub mod theme;
 pub mod thread;
 pub mod update;
 pub mod voice;
+pub mod zoom;
 
 pub use shell::Shell;

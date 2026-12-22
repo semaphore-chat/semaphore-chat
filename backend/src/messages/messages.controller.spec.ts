@@ -405,7 +405,7 @@ describe('MessagesController', () => {
       );
       expect(res.setHeader).toHaveBeenCalledWith(
         'X-Continuation-Token',
-        'msg-1',
+        expect.stringMatching(/^\d+_msg-1$/),
       );
     });
 
@@ -469,11 +469,11 @@ describe('MessagesController', () => {
       );
       expect(groupRes.setHeader).toHaveBeenCalledWith(
         'X-Continuation-Token',
-        'dm-1',
+        expect.stringMatching(/^\d+_dm-1$/),
       );
       expect(communityRes.setHeader).toHaveBeenCalledWith(
         'X-Continuation-Token',
-        'cm-1',
+        expect.stringMatching(/^\d+_cm-1$/),
       );
     });
   });

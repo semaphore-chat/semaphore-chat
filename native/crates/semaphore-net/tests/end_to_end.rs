@@ -8,8 +8,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use semaphore_core::backend::{SearchBackend, SessionBackend, ThreadsBackend};
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
-    Conversation, DraftFile, ListOp, LoadState, MessageDraft, MessageRow, SearchScope, SendState,
-    SessionState,
+    Conversation, ListOp, LoadState, MessageDraft, MessageRow, SearchScope, SendState, SessionState,
 };
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_core::{Core, Services};
@@ -1052,10 +1051,10 @@ async fn an_uploaded_large_image_comes_back_measured_on_its_message() {
             conversation.clone(),
             MessageDraft {
                 text: "a portrait".into(),
-                files: vec![DraftFile {
+                files: vec![semaphore_core::model::OutgoingFile {
                     name: "portrait.png".into(),
                     mime_type: "image/png".into(),
-                    bytes: PORTRAIT.to_vec(),
+                    body: semaphore_core::model::FileBody::Bytes(PORTRAIT.to_vec()),
                 }],
                 ..MessageDraft::default()
             },

@@ -822,12 +822,11 @@ fn a_probe_says_what_answered_at_the_address() {
         other => panic!("a fresh instance still answers: {other:?}"),
     }
 
-    // A port nothing listens on.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0")
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port();
+    // A port nothing listens on: bound but not listening, so no test running in parallel can be
+    // given it while `socket` lives.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+    let closed = socket.local_addr().unwrap().port();
     let outcome = block_on(app.core.probe_server(format!("http://127.0.0.1:{closed}")));
     assert!(
         matches!(outcome, Ok(ProbeOutcome::Unreachable { .. })),

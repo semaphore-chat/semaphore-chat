@@ -11,10 +11,10 @@ use semaphore_core::CoreError;
 use semaphore_core::auth_forms::{RegisterField, ResetErrors, SignInProblem};
 use semaphore_core::links::{ServerInput, ServerScheme};
 use semaphore_core::model::{
-    BrowserSignInFailure, BrowserSignInView, CreatedCommunity, ErrorView, InviteJoin,
-    InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity, LoadState, NewCommunity,
-    ProbeOutcome, RegisterForm, RegisterRequirements, RegistrationMode, ServerInfo, SignOutReason,
-    SkippedInviteCommunity,
+    AttachmentTypeCaps, BrowserSignInFailure, BrowserSignInView, CreatedCommunity, ErrorView,
+    InviteJoin, InvitePreview, InvitePreviewView, InviteSkipReason, JoinedCommunity, LoadState,
+    NewCommunity, ProbeOutcome, RegisterForm, RegisterRequirements, RegistrationMode, ServerInfo,
+    SignOutReason, SkippedInviteCommunity,
 };
 
 /// Why a sign-in failed: `semaphore_core::auth_forms::SignInProblem`.
@@ -131,12 +131,32 @@ pub enum RegistrationMode {
     Closed,
 }
 
+#[uniffi::remote(Record)]
+pub struct AttachmentTypeCaps {
+    pub image_bytes: u64,
+    pub video_bytes: u64,
+    pub audio_bytes: u64,
+    pub document_bytes: u64,
+}
+
+/// The largest attachment of `mime_type` this server takes (`semaphore_core`'s `attachment_limit`),
+/// or `None` when it said neither a limit nor caps.
+#[uniffi::export]
+pub fn attachment_limit(info: ServerInfo, mime_type: String) -> Option<u64> {
+    semaphore_core::model::attachment_limit(
+        info.max_file_bytes,
+        info.attachment_type_caps.as_ref(),
+        &mime_type,
+    )
+}
+
 /// What the last probe said: `Core::server_info`.
 #[uniffi::remote(Record)]
 pub struct ServerInfo {
     pub url: String,
     pub name: Option<String>,
     pub max_file_bytes: Option<u64>,
+    pub attachment_type_caps: Option<AttachmentTypeCaps>,
     pub max_message_length: u32,
     pub password_reset: bool,
     pub registration: RegistrationMode,

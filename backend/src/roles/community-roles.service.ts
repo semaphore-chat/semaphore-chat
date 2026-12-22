@@ -2,6 +2,7 @@ import { DatabaseService } from '@/database/database.service';
 import {
   lockCommunityShared,
   lockMembershipShared,
+  lockMembershipForRemoval,
 } from '@/channels/channel-lock.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
@@ -24,6 +25,7 @@ import {
 } from '@nestjs/common';
 import { InstanceRole, RbacActions, Prisma } from '@prisma/client';
 import { PermissionsService } from './permissions.service';
+import { ChannelAccessService } from './channel-access.service';
 import { UserRolesResponseDto, RoleDto } from './dto/user-roles-response.dto';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
@@ -68,6 +70,7 @@ export class CommunityRolesService {
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionsCacheService: PermissionsCacheService,
     private readonly permissionsService: PermissionsService,
+    private readonly channelAccessService: ChannelAccessService,
   ) {}
 
   private async standing(
@@ -188,8 +191,28 @@ export class CommunityRolesService {
       ...new Set([...role.actions, ...overwrites.flatMap((o) => o.allow)]),
     ]);
     await this.assertCanChangeRolesOf(actor, st, userId, communityId);
+    // Nobody lets someone (themselves included) into a channel they can't see
+    const hidden = 'This role gives access to channels you can’t see';
+    if (
+      !st.isOwner &&
+      !(await this.channelAccessService.seesRoleViewChannels(
+        actor.id,
+        communityId,
+        roleId,
+        'allow',
+      ))
+    ) {
+      throw new ForbiddenException(hidden);
+    }
 
-    await this.assignUserToCommunityRole(userId, communityId, roleId);
+    await this.assignUserToCommunityRole(
+      userId,
+      communityId,
+      roleId,
+      undefined,
+      undefined,
+      st.isOwner ? {} : { seenBy: { actorId: actor.id, message: hidden } },
+    );
   }
 
   /**
@@ -237,10 +260,25 @@ export class CommunityRolesService {
       where: { id: roleId },
       select: { communityId: true, position: true },
     });
+    const hides =
+      'This role hides channels you can’t see; only someone who sees them can remove it';
+    let checkView = false;
     if (role?.communityId === communityId) {
       const st = await this.standing(actor, communityId);
+      checkView = !st.isOwner;
       this.assertRoleBelowActor(st, role.position);
       await this.assertCanChangeRolesOf(actor, st, userId, communityId);
+      if (
+        !st.isOwner &&
+        !(await this.channelAccessService.seesRoleViewChannels(
+          actor.id,
+          communityId,
+          roleId,
+          'deny',
+        ))
+      ) {
+        throw new ForbiddenException(hides);
+      }
       if (userId === actor.id && !st.isTop) {
         // A role that denies something in a channel is a restriction: the
         // restricted member can't lift it themselves.
@@ -262,8 +300,38 @@ export class CommunityRolesService {
       actor.role === InstanceRole.OWNER && userId !== actor.id;
     const pendingBumps: EpochBump[] = [];
     await this.databaseService.$transaction(async (tx) => {
+      await lockCommunityShared(tx, communityId);
+      const closed = checkView
+        ? await this.channelAccessService.lockRoleViewChannels(
+            tx,
+            roleId,
+            'deny',
+          )
+        : [];
+      // Memberships before role rows, users in id order. Whoever share-locks
+      // the target's roles holds their membership first, so locking it keeps
+      // them out while those rows change.
+      const users = closed.length ? [userId, actor.id] : [userId];
+      for (const id of [...new Set(users)].sort()) {
+        if (id === userId && !ownerOnOther) {
+          await lockMembershipForRemoval(tx, id, communityId);
+        } else if (closed.length) {
+          await lockMembershipShared(tx, id, communityId);
+        }
+      }
+      // Before the actor's roles are share-locked: it takes them exclusively
       if (!ownerOnOther) {
         await this.assertKeepsTopHolder(tx, userId, communityId, [roleId]);
+      }
+      if (
+        !(await this.channelAccessService.stillSeesChannels(
+          tx,
+          actor.id,
+          communityId,
+          closed,
+        ))
+      ) {
+        throw new ForbiddenException(hides);
       }
       await this.removeUserFromCommunityRole(
         userId,
@@ -504,13 +572,46 @@ export class CommunityRolesService {
     roleId: string,
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
-    options: { skipExisting?: boolean } = {},
+    options: {
+      skipExisting?: boolean;
+      /** Refuse unless the actor still sees every channel the role opens. */
+      seenBy?: { actorId: string; message: string };
+    } = {},
   ): Promise<void> {
     const insert = async (database: Prisma.TransactionClient) => {
       await lockCommunityShared(database, communityId);
-      if (!(await lockMembershipShared(database, userId, communityId))) {
+      const { seenBy } = options;
+      const opened = seenBy
+        ? await this.channelAccessService.lockRoleViewChannels(
+            database,
+            roleId,
+            'allow',
+          )
+        : [];
+      // Users in id order; a gone actor membership fails the check below
+      const lock = new Map<string, boolean>();
+      const users = opened.length ? [userId, seenBy!.actorId] : [userId];
+      for (const id of [...new Set(users)].sort()) {
+        lock.set(id, await lockMembershipShared(database, id, communityId));
+      }
+      if (!lock.get(userId)) {
         throw new BadRequestException('User is not a member of this community');
       }
+      if (
+        seenBy &&
+        !(await this.channelAccessService.stillSeesChannels(
+          database,
+          seenBy.actorId,
+          communityId,
+          opened,
+        ))
+      ) {
+        throw new ForbiddenException(seenBy.message);
+      }
+
+      // A delete of the role waits for the insert, or the read below sees it
+      await database.$queryRaw`
+        SELECT "id" FROM "Role" WHERE "id" = ${roleId} FOR KEY SHARE`;
 
       // Verify the role belongs to this community
       const role = await database.role.findUnique({ where: { id: roleId } });
@@ -1155,42 +1256,49 @@ export class CommunityRolesService {
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
   ): Promise<void> {
-    const database = tx || this.databaseService;
+    const remove = async (database: Prisma.TransactionClient) => {
+      // No assignment can land between the holder check and the delete: its
+      // foreign key waits for this lock, or this waits for it
+      await database.$queryRaw`
+        SELECT "id" FROM "Role" WHERE "id" = ${roleId} FOR UPDATE`;
 
-    // Check if role exists
-    const existingRole = await database.role.findUnique({
-      where: { id: roleId },
-      include: {
-        UserRoles: true,
-      },
-    });
+      // Check if role exists
+      const existingRole = await database.role.findUnique({
+        where: { id: roleId },
+        include: {
+          UserRoles: true,
+        },
+      });
 
-    if (!existingRole) {
-      throw new NotFoundException(`Role with ID ${roleId} not found`);
-    }
+      if (!existingRole) {
+        throw new NotFoundException(`Role with ID ${roleId} not found`);
+      }
 
-    // Verify the role belongs to this community
-    if (existingRole.communityId !== communityId) {
-      throw new NotFoundException(
-        `Role with ID ${roleId} not found in this community`,
-      );
-    }
+      // Verify the role belongs to this community
+      if (existingRole.communityId !== communityId) {
+        throw new NotFoundException(
+          `Role with ID ${roleId} not found in this community`,
+        );
+      }
 
-    // Prevent deleting default roles
-    if (existingRole.isDefault) {
-      throw new BadRequestException('Cannot delete default roles.');
-    }
+      // Prevent deleting default roles
+      if (existingRole.isDefault) {
+        throw new BadRequestException('Cannot delete default roles.');
+      }
 
-    // Check if role is assigned to any users
-    if (existingRole.UserRoles.length > 0) {
-      throw new BadRequestException(
-        `Cannot delete role "${existingRole.name}" because it is assigned to ${existingRole.UserRoles.length} user(s). Remove all role assignments first.`,
-      );
-    }
+      // Check if role is assigned to any users
+      if (existingRole.UserRoles.length > 0) {
+        throw new BadRequestException(
+          `Cannot delete role "${existingRole.name}" because it is assigned to ${existingRole.UserRoles.length} user(s). Remove all role assignments first.`,
+        );
+      }
 
-    await database.role.delete({
-      where: { id: roleId },
-    });
+      await database.role.delete({
+        where: { id: roleId },
+      });
+    };
+    if (tx) await remove(tx);
+    else await this.databaseService.$transaction(remove);
 
     this.logger.log(`Deleted role ${roleId}`);
 

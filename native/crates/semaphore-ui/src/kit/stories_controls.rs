@@ -7,7 +7,7 @@ use super::{
     Button, ButtonVariant, CheckState, Checkbox, ControlSize, FieldShape, IconButton,
     IconButtonVariant, KeyCap, Orientation, PasswordField, Pill, PillButton, PillSize, PillTone,
     RadioGroup, RadioOption, SelectField, Slider, Surface, Switch, TabItem, Tabs, TextField,
-    select_state, text_state,
+    TriState, TriStateValue, select_state, text_state,
 };
 use crate::stories::Story;
 use crate::theme::{DEFAULT_BASE, SemTheme, ThemeInput};
@@ -57,6 +57,11 @@ enum Which {
     SelectStates,
     SelectFocused,
     SelectLongOptions,
+    TriStates,
+    TriStateDense,
+    TriStateLongLabel,
+    TriStateFocused,
+    TriStateAsked,
 }
 
 struct Controls {
@@ -87,6 +92,9 @@ fn options(labels: &[&str]) -> Vec<SharedString> {
         .map(|label| SharedString::from(label.to_string()))
         .collect()
 }
+
+const TRI_LACK: &str = "You need Send messages to change this.";
+const TRI_ABOVE: &str = "You can't deny this to a role at or above yours.";
 
 const ACCENTS: [&str; 3] = ["Ocean Teal", "Sky Blue", "Deep Indigo"];
 
@@ -179,6 +187,21 @@ impl Controls {
                     state.update(cx, |state, cx| state.focus(window, cx));
                 });
             }
+            Which::TriStateFocused | Which::TriStateAsked => {
+                let asked = which == Which::TriStateAsked;
+                window.defer(cx, move |window, cx| {
+                    window.focus_next(cx);
+                    keyboard(window, cx);
+                    if asked {
+                        // Right from Inherit lands on the blocked Allow, which says why.
+                        window.defer(cx, |window, cx| {
+                            if let Ok(key) = Keystroke::parse("right") {
+                                window.dispatch_keystroke(key, cx);
+                            }
+                        });
+                    }
+                });
+            }
             Which::SelectFocused => {
                 let state = this.selects[0].clone();
                 window.defer(cx, move |window, cx| {
@@ -229,6 +252,84 @@ impl Render for Controls {
         let p = cx.sem().roles;
         let cx: &App = cx;
         let body: AnyElement = match self.which {
+            Which::TriStates => {
+                use TriStateValue::{Allow, Deny, Inherit};
+                column()
+                    .w_full()
+                    .max_w(px(480.))
+                    .child(TriState::new("send", "Send messages", Deny))
+                    .child(TriState::new("attach", "Attach files", Inherit).hint("Inherit: allowed"))
+                    .child(TriState::new("react", "Add reactions", Allow))
+                    .child(
+                        TriState::new("pin", "Pin messages", Inherit)
+                            .blocked(&[Deny])
+                            .reason(TRI_ABOVE),
+                    )
+                    .child(
+                        TriState::new("speak", "Speak", Inherit)
+                            .blocked(&[Deny, Allow])
+                            .reason(TRI_LACK),
+                    )
+                    .child(
+                        TriState::new("video", "Video", Allow)
+                            .disabled(true)
+                            .reason("Only someone above this role can change it."),
+                    )
+                    .child(TriState::new("screen", "Share screen", Inherit).disabled(true))
+                    .into_any_element()
+            }
+            Which::TriStateDense => {
+                use TriStateValue::{Allow, Deny, Inherit};
+                column()
+                    .w_full()
+                    .max_w(px(480.))
+                    .children(
+                        [
+                            ("see", "See channel", "See the channel and everything in it", Allow, "Inherit: allowed"),
+                            ("send", "Send messages", "Send messages and thread replies", Deny, "Inherit: allowed"),
+                            ("attach", "Attach files", "Attach files and share clips here", Inherit, "Inherit: allowed"),
+                            ("delete", "Delete messages", "Delete anyone's message", Inherit, "Inherit: not allowed"),
+                        ]
+                        .map(|(id, label, description, value, hint)| {
+                            TriState::new(id, label, value).description(description).hint(hint)
+                        }),
+                    )
+                    .into_any_element()
+            }
+            Which::TriStateLongLabel => column()
+                .w_full()
+                .max_w(px(320.))
+                .child(
+                    TriState::new(
+                        "long",
+                        "Delete anyone's message, and read the text of messages a moderator removed",
+                        TriStateValue::Inherit,
+                    )
+                    .description("Applies to messages from people ranked below you, in this channel and in its threads")
+                    .hint("Uses each person's roles."),
+                )
+                .child(TriState::new(
+                    "unbroken",
+                    "Averyveryverylongunbrokenpermissionnamewithoutanyspaces",
+                    TriStateValue::Allow,
+                ))
+                .child(
+                    TriState::new("off", "Speak", TriStateValue::Inherit)
+                        .disabled(true)
+                        .reason(TRI_LACK),
+                )
+                .into_any_element(),
+            Which::TriStateFocused | Which::TriStateAsked => column()
+                .w_full()
+                    .max_w(px(480.))
+                .child(if self.which == Which::TriStateAsked {
+                    TriState::new("asked", "Speak", TriStateValue::Inherit)
+                        .blocked(&[TriStateValue::Allow])
+                        .reason(TRI_LACK)
+                } else {
+                    TriState::new("focus", "Send messages", TriStateValue::Allow)
+                })
+                .into_any_element(),
             Which::ButtonVariants => column()
                 .children(ControlSize::ALL.into_iter().map(|size| {
                     variant_buttons("variant", size, Surface::Surface)
@@ -655,6 +756,13 @@ const STORIES: &[(&str, Which)] = &[
     ("kit-select-field-long-options", Which::SelectLongOptions),
     ("kit-text-field-states-tinted", Which::TextFieldStates),
     ("kit-radio-group-states-tinted", Which::RadioStates),
+    ("kit-tri-state-states", Which::TriStates),
+    ("kit-tri-state-states-light", Which::TriStates),
+    ("kit-tri-state-states-tinted", Which::TriStates),
+    ("kit-tri-state-dense", Which::TriStateDense),
+    ("kit-tri-state-long-label", Which::TriStateLongLabel),
+    ("kit-tri-state-focused", Which::TriStateFocused),
+    ("kit-tri-state-asked", Which::TriStateAsked),
 ];
 
 fn build(name: &'static str, window: &mut Window, cx: &mut App) -> AnyView {
@@ -735,6 +843,13 @@ pub fn stories() -> Vec<Story> {
         story!("kit-select-field-focused"),
         story!("kit-select-field-focused-light"),
         story!("kit-select-field-long-options"),
+        story!("kit-tri-state-states"),
+        story!("kit-tri-state-states-light"),
+        story!("kit-tri-state-states-tinted"),
+        story!("kit-tri-state-dense"),
+        story!("kit-tri-state-long-label"),
+        story!("kit-tri-state-focused"),
+        story!("kit-tri-state-asked"),
     ];
     debug_assert_eq!(all.len(), STORIES.len());
     all

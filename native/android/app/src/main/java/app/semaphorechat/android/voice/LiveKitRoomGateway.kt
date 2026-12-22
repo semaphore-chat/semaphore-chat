@@ -166,6 +166,15 @@ class LiveKitRoomGateway(
      */
     fun release() = lifetime.release()
 
+    /**
+     * Has the server forget us as if its node had died, which ends in a full reconnect (for the
+     * device tests). The SDK's `SERVER_LEAVE_FULL_RECONNECT` would ask for one directly, but the
+     * open-source server (v1.13.7, `Room.onSimulateScenario`) has no case for it and ignores it.
+     */
+    internal fun forceFullReconnectForTest() {
+        liveRoom().sendSimulateScenario(Room.SimulateScenario.NODE_FAILURE)
+    }
+
     /** Whether [release] has run (for the device tests). */
     internal val released: Boolean get() = lifetime.isReleased
 
@@ -211,6 +220,14 @@ class LiveKitRoomGateway(
             if (!connected) audioFollower.connectFailed()
         }
         // The permission event may have arrived during the connect handshake; read it again.
+        readPermissions(live)
+    }
+
+    /**
+     * Our permissions as [live] holds them. The SDK sends no permission event while the room is
+     * not connected, so a change during a reconnect is only seen by reading it.
+     */
+    private fun readPermissions(live: Room) {
         val granted = live.localParticipant.permissions
         permissions.set(RoomGateway.Permissions.of(granted?.canPublish == true, granted?.canPublishSources?.map { it.name }))
     }
@@ -220,7 +237,7 @@ class LiveKitRoomGateway(
     }
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
-        liveRoom().localParticipant.setMicrophoneEnabled(on)
+        if (!liveRoom().localParticipant.setMicrophoneEnabled(on)) AppLog.w(TAG, "the mic was not published")
     }
 
     override fun setPushToTalk(held: Boolean) {
@@ -243,26 +260,22 @@ class LiveKitRoomGateway(
 
     /**
      * With data saver on and the phone on mobile data, the camera goes out at 360p and 15 fps in
-     * one layer; otherwise at the SDK's default. Turning the camera off keeps its track (muted),
-     * so a track captured at the other size is unpublished first and the SDK makes a new one.
+     * one layer; otherwise at the SDK's default (see [enableCamera]).
      */
     override suspend fun setCameraEnabled(on: Boolean) {
         val local = liveRoom().localParticipant
         if (on) {
             val profile = CameraProfile.of(settings, metered())
-            val defaults = LocalVideoTrackOptions()
-            val capture = profile?.let { VideoCaptureParameter(it.width, it.height, it.fps) } ?: defaults.captureParams
-            local.videoTrackCaptureDefaults = defaults.copy(captureParams = capture)
-            local.videoTrackPublishDefaults = profile
-                ?.let { VideoTrackPublishDefaults(videoEncoding = VideoEncoding(it.bitrate, it.fps), simulcast = false) }
-                ?: VideoTrackPublishDefaults()
-            val existing = local.getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
-            if (existing != null && existing.options.captureParams != capture) {
-                local.unpublishTrack(existing)
-                runCatching { existing.dispose() }
-            }
+            local.enableCamera(
+                capture = profile?.let { VideoCaptureParameter(it.width, it.height, it.fps) }
+                    ?: LocalVideoTrackOptions().captureParams,
+                publish = profile
+                    ?.let { VideoTrackPublishDefaults(videoEncoding = VideoEncoding(it.bitrate, it.fps), simulcast = false) }
+                    ?: VideoTrackPublishDefaults(),
+            )
+        } else {
+            local.setCameraEnabled(false)
         }
-        local.setCameraEnabled(on)
         AppLog.d(TAG, if (on) "camera opened" else "camera closed")
     }
 
@@ -406,6 +419,7 @@ class LiveKitRoomGateway(
         localQuality = ConnectionQuality.UNKNOWN,
         permissions = RoomGateway.Permissions(false),
         participants = emptyList(),
+        connected = false,
     )
 
     override suspend fun stats(): RoomGateway.Stats? {
@@ -425,6 +439,10 @@ class LiveKitRoomGateway(
     private fun snapshotOf(room: Room): RoomGateway.Snapshot {
         val local = room.localParticipant
         val self = local.identity?.value ?: ""
+        // A camera turned off is still published, but muted: it is not our camera any more.
+        val camera = local.getTrackPublication(Track.Source.CAMERA)?.takeIf { !it.muted }?.let(::videoPublication)
+        // A share is unpublished when it stops, never muted.
+        val screen = local.getTrackPublication(Track.Source.SCREEN_SHARE)?.let(::videoPublication)
         return RoomGateway.Snapshot(
             localIdentity = self,
             localName = local.name ?: "",
@@ -448,12 +466,10 @@ class LiveKitRoomGateway(
                         .map(::remotePublication),
                 )
             },
-            // A camera turned off is still published, but muted: it is not our camera any more.
-            localCamera = local.getTrackPublication(Track.Source.CAMERA)
-                ?.takeIf { !it.muted }
-                ?.let(::videoPublication),
-            // A share is unpublished when it stops, never muted.
-            localScreen = local.getTrackPublication(Track.Source.SCREEN_SHARE)?.let(::videoPublication),
+            // Read after them: the SDK leaves CONNECTED before it takes them down.
+            connected = room.state == Room.State.CONNECTED,
+            localCamera = camera,
+            localScreen = screen,
         )
     }
 
@@ -507,9 +523,16 @@ class LiveKitRoomGateway(
 
     private fun onEvent(event: RoomEvent) {
         when (event) {
-            is RoomEvent.Connected -> send(RoomGateway.Event.Connected)
+            // An ICE flicker can end a reconnect with Connected rather than Reconnected.
+            is RoomEvent.Connected -> {
+                lifetime.whileLive { readPermissions(room) }
+                send(RoomGateway.Event.Connected)
+            }
             is RoomEvent.Reconnecting -> send(RoomGateway.Event.Reconnecting)
-            is RoomEvent.Reconnected -> send(RoomGateway.Event.Reconnected)
+            is RoomEvent.Reconnected -> {
+                lifetime.whileLive { readPermissions(room) }
+                send(RoomGateway.Event.Reconnected)
+            }
             is RoomEvent.Disconnected -> {
                 // Nothing the room said about who is in it or who is talking outlives the room.
                 speakers.clear()
@@ -802,6 +825,26 @@ internal class GatewayLifetime(
         runCatching(unregisterNetwork)
         lock.write { runCatching(releaseRoom) }
     }
+}
+
+/**
+ * Turns the camera on, captured at [capture] and sent as [publish] says. Turning it off keeps its
+ * track (muted), so a track of another size is unpublished and restarted first. It is never
+ * disposed: the SDK keeps it as the track of every later enable. Throws when the camera was not
+ * published.
+ */
+internal suspend fun LocalParticipant.enableCamera(capture: VideoCaptureParameter, publish: VideoTrackPublishDefaults) {
+    videoTrackCaptureDefaults = LocalVideoTrackOptions().copy(captureParams = capture)
+    videoTrackPublishDefaults = publish
+    val existing = getTrackPublication(Track.Source.CAMERA)?.track as? LocalVideoTrack
+    if (existing != null && existing.options.captureParams != capture) {
+        unpublishTrack(existing)
+        // With its own options but the size: the same camera, front or back.
+        existing.restartTrack(existing.options.copy(captureParams = capture))
+        // The restart opens the camera; the enable does so again, if it goes ahead.
+        existing.stopCapture()
+    }
+    check(setCameraEnabled(true)) { "the camera was not published" }
 }
 
 /**

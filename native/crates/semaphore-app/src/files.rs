@@ -44,6 +44,7 @@ use std::borrow::Cow;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 // The fetcher's tests below count requests.
 #[cfg(test)]
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -96,13 +97,71 @@ pub fn decodable(bytes: &[u8]) -> Result<(), Refusal> {
 }
 
 enum Slot {
-    Fetching,
+    /// On its way, after this many failures (`strikes` of them of a `limited` kind).
+    Fetching {
+        failures: u32,
+        strikes: u32,
+    },
     Ready {
         bytes: Arc<Vec<u8>>,
         used: u64,
     },
-    /// Refused or failed: not asked for again until the store is cleared.
+    /// Refused: not asked for again until the store is cleared.
     Unavailable,
+    /// Failed for now: may be asked for again from `retry_at`, or once the connection is back.
+    Failed {
+        failures: u32,
+        strikes: u32,
+        retry_at: Instant,
+    },
+}
+
+/// How long after a first failure a file may be asked for again; doubled for each one after.
+const RETRY_FIRST: Duration = Duration::from_secs(5);
+/// The longest of those waits.
+const RETRY_LONGEST: Duration = Duration::from_secs(300);
+/// The longest a server's `Retry-After` is taken at its word.
+const RETRY_AFTER_LONGEST: Duration = Duration::from_secs(3600);
+/// How many times a [`FetchFailure::limited`] file is asked for before that is remembered.
+const ATTEMPTS_LIMITED: u32 = 3;
+/// Files that failed before, being asked for again at one time.
+const RETRIES_AT_ONCE: usize = 4;
+
+/// Why a fetch brought nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchFailure {
+    reason: String,
+    /// The answer won't change.
+    refused: bool,
+    /// May pass, but only [`ATTEMPTS_LIMITED`] attempts are made.
+    limited: bool,
+    retry_after: Option<Duration>,
+}
+
+impl FetchFailure {
+    pub fn refused(reason: impl Into<String>) -> Self {
+        Self {
+            reason: reason.into(),
+            refused: true,
+            limited: false,
+            retry_after: None,
+        }
+    }
+
+    /// The network, a busy or a failing server: worth asking again, no sooner than `retry_after`.
+    pub fn passing(reason: impl Into<String>, retry_after: Option<Duration>) -> Self {
+        Self {
+            reason: reason.into(),
+            refused: false,
+            limited: false,
+            retry_after,
+        }
+    }
+
+    pub fn limited(mut self) -> Self {
+        self.limited = true;
+        self
+    }
 }
 
 /// The encoded bytes of everything drawn, by asset path, least recently used first out.
@@ -155,21 +214,62 @@ impl FileStore {
     }
 
     pub fn have(&self, path: &str) -> Have {
+        self.have_at(path, Instant::now())
+    }
+
+    fn have_at(&self, path: &str, now: Instant) -> Have {
         match self.lock().slots.get(path) {
             Some(Slot::Ready { .. }) => Have::Ready,
-            Some(Slot::Fetching) => Have::Fetching,
-            Some(Slot::Unavailable) => Have::Unavailable,
+            Some(Slot::Fetching { failures: 0, .. }) => Have::Fetching,
+            Some(Slot::Failed { retry_at, .. }) if now >= *retry_at => Have::Nothing,
+            // A retry reads as the failure it follows, so what is drawn doesn't change until
+            // it has an answer.
+            Some(Slot::Unavailable | Slot::Failed { .. } | Slot::Fetching { .. }) => {
+                Have::Unavailable
+            }
             None => Have::Nothing,
         }
     }
 
-    /// Marks a path as being fetched. False if it's already here or on its way.
+    /// What to draw for a path that was just asked for: a placeholder the first time, else what
+    /// stood after the last failure.
+    fn waiting(&self, path: &str) -> MediaRef {
+        match self.lock().slots.get(path) {
+            Some(Slot::Failed { .. }) => MediaRef::Missing,
+            Some(Slot::Fetching { failures, .. }) if *failures > 0 => MediaRef::Missing,
+            _ => MediaRef::Pending,
+        }
+    }
+
+    /// Marks a path as being fetched. False if it's already here or on its way, or if it failed
+    /// before and [`RETRIES_AT_ONCE`] such are on their way (a landed one redraws, which asks
+    /// again).
     pub fn begin(&self, path: &str) -> bool {
+        self.begin_at(path, Instant::now())
+    }
+
+    fn begin_at(&self, path: &str, now: Instant) -> bool {
         let mut inner = self.lock();
-        if inner.slots.contains_key(path) {
+        let (failures, strikes) = match inner.slots.get(path) {
+            None => (0, 0),
+            Some(Slot::Failed {
+                failures,
+                strikes,
+                retry_at,
+            }) if now >= *retry_at => (*failures, *strikes),
+            Some(_) => return false,
+        };
+        let retrying = inner
+            .slots
+            .values()
+            .filter(|slot| matches!(slot, Slot::Fetching { failures, .. } if *failures > 0))
+            .count();
+        if failures > 0 && retrying >= RETRIES_AT_ONCE {
             return false;
         }
-        inner.slots.insert(path.to_owned(), Slot::Fetching);
+        inner
+            .slots
+            .insert(path.to_owned(), Slot::Fetching { failures, strikes });
         true
     }
 
@@ -178,13 +278,24 @@ impl FileStore {
     /// ([`budget::within_budget`]): kept, frame 0 alone, or refused. Reads headers only, unless
     /// frame 0 must be re-encoded: call it off the async workers. Says what it did, for the
     /// caller's one log line; it logs nothing itself.
-    pub fn finish(&self, path: &str, fetched: Result<Vec<u8>, String>) -> Stored {
+    pub fn finish(&self, path: &str, fetched: Result<Vec<u8>, FetchFailure>) -> Stored {
+        self.finish_at(path, fetched, Instant::now())
+    }
+
+    fn finish_at(
+        &self,
+        path: &str,
+        fetched: Result<Vec<u8>, FetchFailure>,
+        now: Instant,
+    ) -> Stored {
+        // Bytes that arrived and can't be drawn are a refusal: they'd be the same next time.
         let accepted = fetched
-            .and_then(|bytes| match decodable(&bytes) {
-                Ok(()) => Ok(bytes),
-                Err(refusal) => Err(format!("{refusal:?}")),
+            .and_then(|bytes| {
+                decodable(&bytes)
+                    .map_err(|refusal| format!("{refusal:?}"))
+                    .and_then(|()| budget::within_budget(bytes))
+                    .map_err(FetchFailure::refused)
             })
-            .and_then(budget::within_budget)
             .map(|(mut bytes, plan)| {
                 // A download's buffer grew by doubling: up to as much again, held as long as the
                 // file and not counted by the budget.
@@ -213,9 +324,28 @@ impl FileStore {
                     _ => Stored::Kept,
                 }
             }
-            Err(reason) => {
-                inner.slots.insert(path.to_owned(), Slot::Unavailable);
-                Stored::Unavailable(reason)
+            Err(failure) => {
+                let (failures, strikes) = match inner.slots.get(path) {
+                    Some(Slot::Fetching { failures, strikes }) => (*failures, *strikes),
+                    _ => (0, 0),
+                };
+                let strikes = strikes + u32::from(failure.limited);
+                let slot = if failure.refused || (failure.limited && strikes >= ATTEMPTS_LIMITED) {
+                    Slot::Unavailable
+                } else {
+                    let asked = failure.retry_after.unwrap_or_default();
+                    let wait = RETRY_FIRST
+                        .saturating_mul(1 << failures.min(16))
+                        .min(RETRY_LONGEST)
+                        .max(asked.min(RETRY_AFTER_LONGEST));
+                    Slot::Failed {
+                        failures: failures.saturating_add(1),
+                        strikes,
+                        retry_at: now + wait,
+                    }
+                };
+                inner.slots.insert(path.to_owned(), slot);
+                Stored::Unavailable(failure.reason)
             }
         }
     }
@@ -263,8 +393,44 @@ impl FileStore {
         self.lock()
             .slots
             .values()
-            .filter(|slot| matches!(slot, Slot::Fetching))
+            .filter(|slot| matches!(slot, Slot::Fetching { .. }))
             .count()
+    }
+
+    /// How long until a failed path may be asked for again.
+    fn retry_in(&self, path: &str) -> Option<Duration> {
+        match self.lock().slots.get(path) {
+            Some(Slot::Failed { retry_at, .. }) => {
+                Some(retry_at.saturating_duration_since(Instant::now()))
+            }
+            _ => None,
+        }
+    }
+
+    /// The connection is back: what failed for want of it may be asked for now.
+    /// The attempts already made at a limited one still count.
+    pub fn retry_failed(&self) {
+        let now = Instant::now();
+        for slot in self.lock().slots.values_mut() {
+            if let Slot::Failed {
+                failures, retry_at, ..
+            } = slot
+            {
+                // The waits start over; more than none, so it still reads as failed.
+                *failures = (*failures).min(1);
+                *retry_at = now;
+            }
+        }
+    }
+
+    /// Redraws once a fetch has landed, and again when a failed one may be tried: only what is
+    /// still on screen then asks for it.
+    async fn landed(&self, path: &str, arrived: &async_channel::Sender<()>) {
+        let _ = arrived.try_send(());
+        if let Some(wait) = self.retry_in(path) {
+            tokio::time::sleep(wait).await;
+            let _ = arrived.try_send(());
+        }
     }
 
     /// Forgets one path, whatever state it's in: a fetch whose answer is no longer wanted.
@@ -282,7 +448,9 @@ impl FileStore {
         let gone: Vec<String> = inner
             .slots
             .iter()
-            .filter(|(path, slot)| is_third_party_path(path) && !matches!(slot, Slot::Fetching))
+            .filter(|(path, slot)| {
+                is_third_party_path(path) && !matches!(slot, Slot::Fetching { .. })
+            })
             .map(|(path, _)| path.clone())
             .collect();
         for path in gone {
@@ -373,16 +541,20 @@ pub fn third_party(
         Have::Fetching => return MediaRef::Pending,
         Have::Nothing => {}
     }
-    if store.begin(&path) {
+    let started = store.begin(&path);
+    // Read before the fetch runs, which may settle the slot at once.
+    let look = store.waiting(&path);
+    if started {
         let (previews, store, arrived) = (previews.clone(), store.clone(), arrived.clone());
         let handle = exec.handle().clone();
         let url = url.to_owned();
         exec.fire(async move {
             let report = previews.fetch_report(&url, kind.max_bytes()).await;
+            let (kept, fetched_path) = (store.clone(), path.clone());
             let _ = handle
                 .spawn_blocking(move || {
                     let mut report = report;
-                    let result = std::mem::replace(&mut report.result, Ok(Vec::new()));
+                    let result = third_party_answer(&mut report);
                     let outcome = if previews.allowed() {
                         // The budget reads the header, and may decode one frame: off the workers.
                         // A failed fetch comes back as "not drawn: <why>".
@@ -394,10 +566,23 @@ pub fn third_party(
                     log::info!("{}", report.log_line(kind, &outcome));
                 })
                 .await;
-            let _ = arrived.try_send(());
+            kept.landed(&fetched_path, &arrived).await;
         });
     }
-    MediaRef::Pending
+    look
+}
+
+/// A third-party fetch's answer, as the store takes it.
+fn third_party_answer(
+    report: &mut semaphore_net::third_party::FetchReport,
+) -> Result<Vec<u8>, FetchFailure> {
+    // Every attempt tells the other site who is reading and when: only a few are made.
+    std::mem::replace(&mut report.result, Ok(Vec::new())).map_err(|reason| FetchFailure {
+        reason,
+        refused: report.refused,
+        limited: true,
+        retry_after: report.retry_after,
+    })
 }
 
 /// The switch changed: the fetcher follows it, and turning it off drops every picture from another
@@ -465,15 +650,23 @@ impl AppMedia {
             Have::Fetching => return MediaRef::Pending,
             Have::Nothing => {}
         }
-        if self.store.begin(&path) {
+        let started = self.store.begin(&path);
+        let look = self.store.waiting(&path);
+        if started {
             let (core, store, arrived) =
                 (self.core.clone(), self.store.clone(), self.arrived.clone());
             let handle = self.exec.handle().clone();
             self.exec.fire(async move {
                 let fetched = core
-                    .file(file_id, thumbnail)
+                    .file_or_failure(file_id, thumbnail)
                     .await
-                    .map_err(|error| error.to_string());
+                    .map_err(|failure| FetchFailure {
+                        reason: failure.error.to_string(),
+                        refused: failure.refused,
+                        limited: failure.missing,
+                        retry_after: failure.retry_after_ms.map(Duration::from_millis),
+                    });
+                let (kept, fetched_path) = (store.clone(), path.clone());
                 // The header check reads a little of the image: off the async workers.
                 let _ = handle
                     .spawn_blocking(move || {
@@ -483,10 +676,10 @@ impl AppMedia {
                         }
                     })
                     .await;
-                let _ = arrived.try_send(());
+                kept.landed(&fetched_path, &arrived).await;
             });
         }
-        MediaRef::Pending
+        look
     }
 
     /// An image attachment at full size, for the viewer.
@@ -958,6 +1151,219 @@ mod tests {
             decodable(&huge),
             Err(Refusal::TooManyBytes(MAX_IMAGE_BYTES + 1))
         );
+    }
+
+    fn passing() -> Result<Vec<u8>, FetchFailure> {
+        Err(FetchFailure::passing("the network is down", None))
+    }
+
+    #[test]
+    fn a_failed_fetch_may_be_tried_again_after_a_wait_that_doubles() {
+        let store = FileStore::default();
+        let mut now = Instant::now();
+        let mut waits = Vec::new();
+        assert!(store.begin_at("a", now));
+        for _ in 0..9 {
+            store.finish_at("a", passing(), now);
+            assert_eq!(store.have_at("a", now), Have::Unavailable);
+            let mut wait = Duration::ZERO;
+            while !store.begin_at("a", now + wait) {
+                wait += Duration::from_secs(1);
+                assert!(wait <= Duration::from_secs(600), "never asked again");
+            }
+            waits.push(wait.as_secs());
+            now += wait;
+        }
+        assert_eq!(waits, [5, 10, 20, 40, 80, 160, 300, 300, 300]);
+    }
+
+    #[test]
+    fn a_server_that_asks_for_longer_gets_it() {
+        let store = FileStore::default();
+        let now = Instant::now();
+        assert!(store.begin_at("a", now));
+        let busy = FetchFailure::passing("busy", Some(Duration::from_secs(60)));
+        store.finish_at("a", Err(busy), now);
+        assert!(!store.begin_at("a", now + Duration::from_secs(59)));
+        assert_eq!(
+            store.have_at("a", now + Duration::from_secs(60)),
+            Have::Nothing
+        );
+        assert!(store.begin_at("a", now + Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn a_refusal_is_remembered() {
+        use budget::tests::gif_shape;
+        let store = FileStore::default();
+        let later = Instant::now() + Duration::from_secs(86_400);
+        let cases = [
+            ("junk", Ok(b"<html>not a picture</html>".to_vec())),
+            ("huge", Ok(png_header(10_000, 10_000))),
+            ("frames", Ok(gif_shape(2000, 2000, 10_000, false))),
+            ("gone", Err(FetchFailure::refused("404"))),
+        ];
+        for (path, fetched) in cases {
+            assert!(store.begin(path));
+            store.finish(path, fetched);
+            store.retry_failed();
+            assert!(!store.begin_at(path, later), "{path}");
+            assert_eq!(store.have_at(path, later), Have::Unavailable, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_reconnect_lets_failed_fetches_be_tried_at_once() {
+        let store = FileStore::default();
+        for path in ["failed", "ready", "coming"] {
+            assert!(store.begin(path));
+        }
+        store.finish("failed", passing());
+        store.finish("ready", Ok(png_header(2, 2)));
+
+        store.retry_failed();
+
+        assert!(store.begin("failed"));
+        assert_eq!(store.have("ready"), Have::Ready);
+        assert_eq!(store.have("coming"), Have::Fetching);
+    }
+
+    fn missing_from_the_server() -> Result<Vec<u8>, FetchFailure> {
+        Err(FetchFailure::passing("404", None).limited())
+    }
+
+    #[test]
+    fn a_limited_failure_is_remembered_after_three_attempts() {
+        let store = FileStore::default();
+        let later = Instant::now() + Duration::from_secs(86_400);
+        assert!(store.begin_at("a", later));
+        for attempt in 1..=3 {
+            store.finish("a", missing_from_the_server());
+            // A reconnect doesn't give the attempts back.
+            store.retry_failed();
+            assert_eq!(store.begin_at("a", later), attempt < 3, "{attempt}");
+        }
+        assert_eq!(store.have_at("a", later), Have::Unavailable);
+    }
+
+    #[test]
+    fn a_retry_keeps_the_failed_look_while_it_runs() {
+        let store = FileStore::default();
+        assert!(store.begin("a"));
+        assert!(matches!(store.waiting("a"), MediaRef::Pending));
+        store.finish("a", passing());
+        store.retry_failed();
+        assert_eq!(store.have("a"), Have::Nothing);
+        assert!(store.begin("a"));
+        assert_eq!(store.have("a"), Have::Unavailable);
+        assert!(matches!(store.waiting("a"), MediaRef::Missing));
+    }
+
+    #[test]
+    fn only_a_few_failed_files_are_asked_for_at_once() {
+        let store = FileStore::default();
+        let paths = ["a", "b", "c", "d", "e"];
+        for path in paths {
+            assert!(store.begin(path), "a first fetch is never held back");
+            store.finish(path, passing());
+        }
+        store.retry_failed();
+
+        let begun: Vec<bool> = paths.iter().map(|path| store.begin(path)).collect();
+        assert_eq!(begun, [true, true, true, true, false]);
+        assert!(matches!(store.waiting("e"), MediaRef::Missing));
+        assert!(store.begin("new"), "nor is one while retries run");
+
+        store.finish("a", Ok(png_header(2, 2)));
+        assert!(store.begin("e"));
+    }
+
+    #[test]
+    fn a_retry_after_beyond_an_hour_is_cut_to_it() {
+        let store = FileStore::default();
+        let now = Instant::now();
+        assert!(store.begin_at("a", now));
+        let busy = FetchFailure::passing("busy", Some(Duration::from_secs(u64::MAX)));
+        store.finish_at("a", Err(busy), now);
+        assert!(!store.begin_at("a", now + Duration::from_secs(3599)));
+        assert!(store.begin_at("a", now + Duration::from_secs(3600)));
+    }
+
+    #[tokio::test]
+    async fn a_failed_fetch_redraws_again_when_it_may_be_retried() {
+        let store = FileStore::default();
+        let (arrived, redraws) = async_channel::unbounded();
+        assert!(store.begin("a"));
+        // Failed long enough ago that the retry is due shortly.
+        let then = Instant::now() - (RETRY_FIRST - Duration::from_millis(200));
+        store.finish_at("a", passing(), then);
+
+        let started = Instant::now();
+        tokio::time::timeout(Duration::from_secs(10), store.landed("a", &arrived))
+            .await
+            .expect("landed returns");
+        assert!(started.elapsed() >= Duration::from_millis(100), "it waited");
+        assert_eq!(redraws.len(), 2, "once landed, once due");
+        assert_eq!(store.have("a"), Have::Nothing);
+    }
+
+    #[tokio::test]
+    async fn another_site_s_picture_is_given_up_on_and_its_refusals_are_final() {
+        semaphore_net::install_crypto_provider();
+        let fetcher = local_fetcher(true);
+        for (status, refused) in [
+            ("400 Bad Request", true),
+            ("401 Unauthorized", true),
+            ("410 Gone", true),
+            ("408 Request Timeout", false),
+            ("429 Too Many Requests", false),
+            ("503 Service Unavailable", false),
+        ] {
+            let (base, _) = serve_bytes(vec![
+                format!(
+                    "HTTP/1.1 {status}\r\nRetry-After: 120\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                )
+                .into_bytes(),
+            ])
+            .await;
+            let mut report = fetcher
+                .fetch_report(&format!("{base}/a.gif"), GIF_MAX_BYTES)
+                .await;
+            let failure = third_party_answer(&mut report).expect_err("failed");
+            assert_eq!(failure.refused, refused, "{status}");
+            assert!(failure.limited, "{status}");
+            assert_eq!(failure.retry_after, Some(Duration::from_secs(120)));
+        }
+    }
+
+    #[tokio::test]
+    async fn broken_pictures_are_not_asked_for_on_every_draw() {
+        semaphore_net::install_crypto_provider();
+        let (base, _) = serve_bytes(vec![
+            answer("503 Service Unavailable", "text/html", "busy").into_bytes(),
+            answer("404 Not Found", "text/html", "gone").into_bytes(),
+        ])
+        .await;
+        let parts = Parts::new(true);
+        let (busy, gone) = (format!("{base}/busy.gif"), format!("{base}/gone.gif"));
+        for url in [&busy, &gone] {
+            assert!(is_missing(&parts.fetched(ThirdPartyKind::Gif, url).await));
+        }
+        for _ in 0..20 {
+            for url in [&busy, &gone] {
+                assert!(is_missing(&parts.get(ThirdPartyKind::Gif, url)));
+            }
+        }
+        assert_eq!(parts.requests(), 2);
+
+        // The connection is back: only the one that might work now is asked for again, and it
+        // looks as it did while that runs.
+        parts.store.retry_failed();
+        let path = third_party_path(ThirdPartyKind::Gif, &busy);
+        assert_eq!(parts.store.have(&path), Have::Nothing);
+        assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &busy)));
+        assert!(!parts.store.begin(&path), "asked for again");
+        assert!(is_missing(&parts.get(ThirdPartyKind::Gif, &gone)));
     }
 
     #[test]
@@ -1797,7 +2203,7 @@ mod tests {
             store.finish(path, Ok(png_header(2, 2)));
         }
         assert!(store.begin(&refused));
-        store.finish(&refused, Err("no".into()));
+        store.finish(&refused, Err(FetchFailure::refused("no")));
         assert!(store.begin(&fetching));
 
         set_third_party(&previews, &store, false);
@@ -1983,8 +2389,8 @@ mod tests {
         );
         assert_clean(&line);
 
-        let report = fetcher.fetch_report(&url, GIF_MAX_BYTES).await;
-        let stored = store.finish("semaphore-file/gif/b", report.result.clone());
+        let mut report = fetcher.fetch_report(&url, GIF_MAX_BYTES).await;
+        let stored = store.finish("semaphore-file/gif/b", third_party_answer(&mut report));
         let line = report.log_line(ThirdPartyKind::Gif, &stored.label());
         assert_eq!(
             line,
@@ -1994,8 +2400,8 @@ mod tests {
 
         // Nothing listens there: reqwest's error would name the whole URL, query and all.
         let closed = "http://127.0.0.1:9/media/x.gif?access_token=t0k3n&cid=s3cr3t";
-        let report = fetcher.fetch_report(closed, GIF_MAX_BYTES).await;
-        let stored = store.finish("semaphore-file/gif/c", report.result.clone());
+        let mut report = fetcher.fetch_report(closed, GIF_MAX_BYTES).await;
+        let stored = store.finish("semaphore-file/gif/c", third_party_answer(&mut report));
         let line = report.log_line(ThirdPartyKind::Gif, &stored.label());
         assert!(
             line.starts_with(

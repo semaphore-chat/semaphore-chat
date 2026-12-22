@@ -5,6 +5,9 @@
 //! backoff, take the latest token on each attempt, `subscribeAll` and `presenceOnline` on every
 //! connect, presence every 30 s, refresh then `reauthenticate` after `tokenExpiring`.
 //!
+//! A socket belongs to one session, the one its [`TokenSource`] is bound to. Commands are read
+//! ahead of frames and while connecting or recovering, so a disconnect never waits for a server.
+//!
 //! One deliberate difference: socket.io-client buffers `emit` while disconnected and flushes the
 //! buffer on connect. This returns [`EmitError::NotConnected`] instead, so that the caller, who
 //! knows whether a send is safe to repeat, decides.
@@ -49,6 +52,9 @@ pub enum Refresh {
     Rejected(String),
     /// Network or server error: worth retrying.
     Unavailable,
+    /// The session this socket was started for is over (signed out, another sign-in or server):
+    /// the socket stops, saying nothing about whatever replaced it.
+    Ended,
 }
 
 /// The `sessionTerminated` reasons this client knows; any other is not one of ours.
@@ -68,6 +74,7 @@ fn is_known_end_reason(reason: &str) -> bool {
 /// a platform and auth decision, out of the transport.
 #[async_trait]
 pub trait TokenSource: Send + Sync {
+    /// `None` once the session is over, as [`Refresh::Ended`].
     async fn access_token(&self) -> Option<String>;
     async fn refresh(&self) -> Refresh;
 }
@@ -196,6 +203,7 @@ impl SocketClient {
             last_ping: Instant::now(),
             resume_probe: None,
             refreshing: Arc::new(AtomicBool::new(false)),
+            refresh_first: false,
         };
         tokio::spawn(actor.run());
         (Self { commands, idle }, event_rx)
@@ -290,6 +298,8 @@ enum Want {
 
 enum ConnectFailure {
     Auth,
+    /// No token: the session is over.
+    Ended,
     Other(String),
 }
 
@@ -300,6 +310,9 @@ enum Ended {
     ClientLeft,
     Restart,
 }
+
+/// A connected socket, the server's ping interval and timeout, and its `sid`.
+type Opened = (Ws, u64, u64, String);
 
 struct Actor {
     config: SocketConfig,
@@ -320,6 +333,8 @@ struct Actor {
     /// A refresh started by `tokenExpiring` or `resume` is running. Another is not started meanwhile:
     /// each would rotate the refresh token and send its own `reauthenticate`.
     refreshing: Arc<AtomicBool>,
+    /// A `resume` with no socket asked for a fresh token before connecting.
+    refresh_first: bool,
 }
 
 /// An ack-requested `presenceOnline` sent to a socket that survived a suspend. TCP keeps order, so
@@ -337,27 +352,74 @@ impl Actor {
                     let Some(command) = self.command_rx.recv().await else {
                         return;
                     };
-                    self.handle_idle_command(command).await;
+                    self.handle_idle_command(command);
                 }
-                Want::Connected => {
-                    log::debug!("socket connecting");
-                    match self.open().await {
-                        Ok(ws) => self.after_connection(ws).await,
-                        Err(ConnectFailure::Auth) => {
-                            log::debug!("socket connect failed reason=auth");
-                            self.emit_event(SocketEvent::ConnectError {
-                                message: "AUTH_FAILED".into(),
-                            });
-                            self.recover_session().await;
-                        }
-                        Err(ConnectFailure::Other(message)) => {
-                            log::debug!("socket connect failed");
-                            self.emit_event(SocketEvent::ConnectError { message });
-                            let delay = self.next_backoff();
-                            self.wait(delay).await;
-                        }
+                Want::Connected => self.attempt().await,
+            }
+        }
+    }
+
+    /// Connects once, and stays with the connection until it ends.
+    async fn attempt(&mut self) {
+        if std::mem::take(&mut self.refresh_first) {
+            let tokens = self.tokens.clone();
+            // A refused refresh surfaces as AUTH_FAILED on the connect that follows.
+            match self
+                .unless_told(async move { tokens.refresh().await })
+                .await
+            {
+                None => return,
+                Some(Refresh::Ended) => {
+                    self.want = Want::Stopped;
+                    return;
+                }
+                Some(_) => {}
+            }
+        }
+        log::debug!("socket connecting");
+        let opening = open(self.config.clone(), self.tokens.clone());
+        match self.unless_told(opening).await {
+            None => {}
+            Some(Ok(ws)) => self.after_connection(ws).await,
+            Some(Err(ConnectFailure::Ended)) => {
+                log::debug!("socket stopped: its session is over");
+                self.want = Want::Stopped;
+            }
+            Some(Err(ConnectFailure::Auth)) => {
+                log::debug!("socket connect failed reason=auth");
+                self.emit_event(SocketEvent::ConnectError {
+                    message: "AUTH_FAILED".into(),
+                });
+                self.recover_session().await;
+            }
+            Some(Err(ConnectFailure::Other(message))) => {
+                log::debug!("socket connect failed");
+                self.emit_event(SocketEvent::ConnectError { message });
+                let delay = self.next_backoff();
+                self.wait(delay).await;
+            }
+        }
+    }
+
+    /// Awaits `work` while still taking commands. `None` if one changed the plan first: a
+    /// disconnect or a suspend, or a restart or a resume, which call for a fresh attempt.
+    async fn unless_told<T>(&mut self, work: impl Future<Output = T>) -> Option<T> {
+        tokio::pin!(work);
+        loop {
+            tokio::select! {
+                biased;
+                command = self.command_rx.recv() => {
+                    let Some(command) = command else {
+                        self.want = Want::Stopped;
+                        return None;
+                    };
+                    let again = matches!(command, Command::RestartTransport | Command::Resume { .. });
+                    self.handle_idle_command(command);
+                    if again || self.want != Want::Connected {
+                        return None;
                     }
                 }
+                done = &mut work => return Some(done),
             }
         }
     }
@@ -367,7 +429,7 @@ impl Actor {
     }
 
     /// While there is no socket: emits fail at once and lifecycle commands take effect.
-    async fn handle_idle_command(&mut self, command: Command) {
+    fn handle_idle_command(&mut self, command: Command) {
         match command {
             Command::Emit { ack, sent, .. } => {
                 if let Some(ack) = ack {
@@ -390,23 +452,18 @@ impl Actor {
                 log::debug!("socket suspended");
                 self.want = Want::Suspended;
             }
-            Command::Resume { refresh } => self.resume(refresh).await,
+            Command::Resume { refresh } => {
+                log::debug!("socket resume refresh={refresh}");
+                self.refresh_first |= refresh;
+                self.want = Want::Connected;
+                self.attempts = 0;
+            }
             Command::RestartTransport | Command::TokenRefreshed(_) => {}
             #[cfg(test)]
             Command::PendingAcks(answer) => {
                 let _ = answer.send(self.pending.len());
             }
         }
-    }
-
-    async fn resume(&mut self, refresh: bool) {
-        log::debug!("socket resume refresh={refresh}");
-        if refresh {
-            // A refused refresh surfaces as AUTH_FAILED on the connect that follows.
-            let _ = self.tokens.refresh().await;
-        }
-        self.want = Want::Connected;
-        self.attempts = 0;
     }
 
     /// Waits out a delay while still answering commands. Ends early if the plan changes.
@@ -422,7 +479,7 @@ impl Actor {
                     };
                     let was_connecting = self.want == Want::Connected;
                     let resumed = matches!(command, Command::Resume { .. });
-                    self.handle_idle_command(command).await;
+                    self.handle_idle_command(command);
                     if self.want != Want::Connected || (was_connecting && resumed) {
                         return;
                     }
@@ -443,65 +500,7 @@ impl Actor {
         delay
     }
 
-    /// One attempt: WebSocket, Engine.IO open, namespace connect with the latest token.
-    async fn open(&mut self) -> Result<(Ws, u64, u64, String), ConnectFailure> {
-        let connect_timeout = self.config.connect_timeout;
-        match timeout(connect_timeout, self.open_inner()).await {
-            Ok(result) => result,
-            Err(_) => Err(ConnectFailure::Other("timeout".into())),
-        }
-    }
-
-    async fn open_inner(&mut self) -> Result<(Ws, u64, u64, String), ConnectFailure> {
-        let other = |error: String| ConnectFailure::Other(error);
-        let url = socketio::websocket_url(&self.config.base_url);
-        // Nagle off, as `ws` does for socket.io-client. subscribeAll and presenceOnline are two
-        // small writes in a row, so with it on, presenceOnline waits for the ack of the first,
-        // which the server delays by up to 40 ms because subscribeAll gets no reply.
-        let connector = crate::websocket_connector()
-            .map_err(|error| other(format!("websocket error: {error}")))?;
-        let (mut ws, _) = connect_async_tls_with_config(url.as_str(), None, true, Some(connector))
-            .await
-            .map_err(|error| other(format!("websocket error: {error}")))?;
-        let open = match next_frame(&mut ws).await {
-            Some(Ok(Frame::EngineOpen(open))) => open,
-            other_frame => return Err(other(format!("expected engine open, got {other_frame:?}"))),
-        };
-        let token = self.tokens.access_token().await.unwrap_or_default();
-        // `protocol` asks for typed send acks (`SendAckDto`), as the web's `socketSingleton.ts` does.
-        // Without it the server acks a send with a bare id, and a refused one gets no ack at all,
-        // only an `exception` event: core then waits out its 10 s ack timeout.
-        let hello = socketio::encode_connect(&json!({
-            "token": format!("Bearer {token}"),
-            "protocol": SOCKET_PROTOCOL_SEND_ACK,
-        }));
-        ws.send(Message::text(hello))
-            .await
-            .map_err(|error| other(format!("websocket error: {error}")))?;
-        loop {
-            match next_frame(&mut ws).await {
-                Some(Ok(Frame::Connected { sid })) => {
-                    return Ok((ws, open.ping_interval_ms, open.ping_timeout_ms, sid));
-                }
-                Some(Ok(Frame::ConnectRefused { message })) if message == "AUTH_FAILED" => {
-                    return Err(ConnectFailure::Auth);
-                }
-                Some(Ok(Frame::ConnectRefused { message })) => return Err(other(message)),
-                Some(Ok(Frame::Ping)) => {
-                    ws.send(Message::text(PONG))
-                        .await
-                        .map_err(|error| other(format!("websocket error: {error}")))?;
-                }
-                Some(Ok(Frame::Noop)) => {}
-                frame => return Err(other(format!("expected connect, got {frame:?}"))),
-            }
-        }
-    }
-
-    async fn after_connection(
-        &mut self,
-        (ws, interval, ping_timeout, sid): (Ws, u64, u64, String),
-    ) {
+    async fn after_connection(&mut self, (ws, interval, ping_timeout, sid): Opened) {
         self.attempts = 0;
         self.session_end_reason = None;
         log::debug!("socket connected");
@@ -573,7 +572,18 @@ impl Actor {
             .enumerate()
         {
             log::debug!("socket session refresh attempt={}", attempt + 1);
-            match self.tokens.refresh().await {
+            let tokens = self.tokens.clone();
+            let Some(refreshed) = self
+                .unless_told(async move { tokens.refresh().await })
+                .await
+            else {
+                return;
+            };
+            match refreshed {
+                Refresh::Ended => {
+                    self.want = Want::Stopped;
+                    return;
+                }
                 Refresh::Refreshed(_) => {
                     log::debug!("socket session refresh ok");
                     return;
@@ -637,9 +647,20 @@ impl Actor {
                 |probe| probe.deadline,
             );
             tokio::select! {
-                // Biased, frames first: after a freeze every timer is already due, and what is
-                // buffered on the socket has to be read before any of them can end the connection.
+                // Biased. Commands first: they are ours and few, and a server that never stops
+                // sending must not keep a disconnect waiting. Then frames: after a freeze every
+                // timer is already due, and what is buffered on the socket has to be read before
+                // any of them can end the connection.
                 biased;
+                command = self.command_rx.recv() => {
+                    let Some(command) = command else {
+                        self.want = Want::Stopped;
+                        return Ended::ClientLeft;
+                    };
+                    if let Some(ended) = self.handle_live_command(&mut ws, command).await {
+                        return ended;
+                    }
+                }
                 frame = ws.next() => {
                     let text = match frame {
                         None | Some(Err(_)) => return Ended::Transport("transport close"),
@@ -671,15 +692,6 @@ impl Actor {
                         Ok(_) => {}
                         // A frame we can't read must not end a live session.
                         Err(error) => self.emit_event(SocketEvent::ConnectError { message: format!("bad frame: {error}") }),
-                    }
-                }
-                command = self.command_rx.recv() => {
-                    let Some(command) = command else {
-                        self.want = Want::Stopped;
-                        return Ended::ClientLeft;
-                    };
-                    if let Some(ended) = self.handle_live_command(&mut ws, command).await {
-                        return ended;
                     }
                 }
                 _ = sleep_until(self.last_ping + liveness) => return Ended::Transport("ping timeout"),
@@ -744,13 +756,17 @@ impl Actor {
                 Refresh::Refreshed(_) => log::debug!("socket token refresh ok"),
                 Refresh::Rejected(_) => log::debug!("socket token refresh rejected"),
                 Refresh::Unavailable => log::debug!("socket token refresh unavailable"),
+                Refresh::Ended => log::debug!("socket token refresh: its session is over"),
             }
             // A failure is left to the expiry: the server ends the session and
             // `recover_session` refreshes again, as SocketProvider does.
-            if let Refresh::Refreshed(token) = refreshed
-                && let Some(commands) = commands.upgrade()
-            {
-                let _ = commands.send(Command::TokenRefreshed(token));
+            let next = match refreshed {
+                Refresh::Refreshed(token) => Command::TokenRefreshed(token),
+                Refresh::Ended => Command::Disconnect,
+                Refresh::Rejected(_) | Refresh::Unavailable => return,
+            };
+            if let Some(commands) = commands.upgrade() {
+                let _ = commands.send(next);
             }
         });
     }
@@ -860,6 +876,69 @@ async fn send_text(ws: &mut Ws, text: String) -> Result<(), ()> {
     match timeout(WRITE_TIMEOUT, ws.send(Message::text(text))).await {
         Ok(Ok(())) => Ok(()),
         _ => Err(()),
+    }
+}
+
+/// One attempt: WebSocket, Engine.IO open, namespace connect with the latest token.
+async fn open(
+    config: SocketConfig,
+    tokens: Arc<dyn TokenSource>,
+) -> Result<Opened, ConnectFailure> {
+    let connect_timeout = config.connect_timeout;
+    match timeout(connect_timeout, open_inner(&config, tokens.as_ref())).await {
+        Ok(result) => result,
+        Err(_) => Err(ConnectFailure::Other("timeout".into())),
+    }
+}
+
+async fn open_inner(
+    config: &SocketConfig,
+    tokens: &dyn TokenSource,
+) -> Result<Opened, ConnectFailure> {
+    let other = |error: String| ConnectFailure::Other(error);
+    let url = socketio::websocket_url(&config.base_url);
+    // Nagle off, as `ws` does for socket.io-client. subscribeAll and presenceOnline are two
+    // small writes in a row, so with it on, presenceOnline waits for the ack of the first,
+    // which the server delays by up to 40 ms because subscribeAll gets no reply.
+    let connector =
+        crate::websocket_connector().map_err(|error| other(format!("websocket error: {error}")))?;
+    let (mut ws, _) = connect_async_tls_with_config(url.as_str(), None, true, Some(connector))
+        .await
+        .map_err(|error| other(format!("websocket error: {error}")))?;
+    let open = match next_frame(&mut ws).await {
+        Some(Ok(Frame::EngineOpen(open))) => open,
+        other_frame => return Err(other(format!("expected engine open, got {other_frame:?}"))),
+    };
+    let Some(token) = tokens.access_token().await else {
+        return Err(ConnectFailure::Ended);
+    };
+    // `protocol` asks for typed send acks (`SendAckDto`), as the web's `socketSingleton.ts` does.
+    // Without it the server acks a send with a bare id, and a refused one gets no ack at all,
+    // only an `exception` event: core then waits out its 10 s ack timeout.
+    let hello = socketio::encode_connect(&json!({
+        "token": format!("Bearer {token}"),
+        "protocol": SOCKET_PROTOCOL_SEND_ACK,
+    }));
+    ws.send(Message::text(hello))
+        .await
+        .map_err(|error| other(format!("websocket error: {error}")))?;
+    loop {
+        match next_frame(&mut ws).await {
+            Some(Ok(Frame::Connected { sid })) => {
+                return Ok((ws, open.ping_interval_ms, open.ping_timeout_ms, sid));
+            }
+            Some(Ok(Frame::ConnectRefused { message })) if message == "AUTH_FAILED" => {
+                return Err(ConnectFailure::Auth);
+            }
+            Some(Ok(Frame::ConnectRefused { message })) => return Err(other(message)),
+            Some(Ok(Frame::Ping)) => {
+                ws.send(Message::text(PONG))
+                    .await
+                    .map_err(|error| other(format!("websocket error: {error}")))?;
+            }
+            Some(Ok(Frame::Noop)) => {}
+            frame => return Err(other(format!("expected connect, got {frame:?}"))),
+        }
     }
 }
 
@@ -1562,6 +1641,94 @@ mod tests {
         // And connect brings it back.
         client.connect();
         accept_live(&listener).await;
+    }
+
+    #[tokio::test]
+    async fn disconnect_ends_a_connection_attempt_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client, _events) = start_client(&listener, ScriptedTokens::new(&[]), |_| {});
+        // A server that takes the WebSocket and then says nothing.
+        let mut ws = accept_raw(&listener).await;
+
+        client.disconnect();
+
+        let ended = timeout(Duration::from_secs(2), ws.next())
+            .await
+            .expect("the attempt ended");
+        assert!(!matches!(ended, Some(Ok(Message::Text(_)))), "{ended:?}");
+        assert_no_connection(&listener).await;
+    }
+
+    #[tokio::test]
+    async fn disconnect_ends_a_session_recovery_at_once() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let tokens = ScriptedTokens::held();
+        let (client, _events) = start_client(&listener, tokens.clone(), |_| {});
+        accept_refusing(&listener, "AUTH_FAILED").await;
+        for _ in 0..500 {
+            if tokens.calls() == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(tokens.calls(), 1, "the recovery's refresh started");
+
+        client.disconnect();
+
+        // Answered by an actor that is no longer waiting on the refresh.
+        assert_eq!(
+            timeout(Duration::from_secs(2), client.emit("x", Value::Null))
+                .await
+                .expect("the recovery ended"),
+            Err(EmitError::NotConnected)
+        );
+        tokens.gate.as_ref().unwrap().add_permits(1);
+        assert_no_connection(&listener).await;
+    }
+
+    // Unix: the flood is written from a thread of its own, on a copy of the socket.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_flood_of_frames_does_not_hold_up_a_disconnect() {
+        use std::io::{Read, Write};
+        use std::os::fd::AsFd;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (client, mut events) = start_client(&listener, ScriptedTokens::new(&[]), |_| {});
+        let (ws, _) = accept_live(&listener).await;
+        let fd = ws.get_ref().as_fd().try_clone_to_owned().unwrap();
+        let mut write = std::net::TcpStream::from(fd);
+        write.set_nonblocking(false).unwrap();
+        let mut read = write.try_clone().unwrap();
+        // Under the WebSocket: thousands of frames a write, far faster than they are read, so
+        // there is always another one waiting.
+        let flood = std::thread::spawn(move || {
+            let text = br#"42["n",1]"#;
+            let mut frame = vec![0x81, text.len() as u8];
+            frame.extend_from_slice(text);
+            let batch = frame.repeat(6_000);
+            while write.write_all(&batch).is_ok() {}
+        });
+        // Well into it.
+        for _ in 0..20_000 {
+            next_event(&mut events).await;
+        }
+        // Keeps memory flat while the test waits.
+        let drain = tokio::spawn(async move { while events.recv().await.is_some() {} });
+
+        client.disconnect();
+
+        // The client sends nothing else here, so its first byte is the goodbye.
+        let goodbye = tokio::task::spawn_blocking(move || {
+            read.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+            let got = read.read(&mut [0u8; 1]).map(|_| ());
+            let _ = read.shutdown(std::net::Shutdown::Both);
+            got
+        })
+        .await
+        .unwrap();
+        drain.abort();
+        flood.join().unwrap();
+        assert!(goodbye.is_ok(), "the disconnect waited behind the frames");
     }
 
     #[tokio::test]

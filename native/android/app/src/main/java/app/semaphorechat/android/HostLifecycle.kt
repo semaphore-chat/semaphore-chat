@@ -148,8 +148,11 @@ class HostLifecycle {
     /** Whether going to the background leaves core connected now. */
     val keepsConnected: Boolean get() = connectedKept
 
+    /** Whether a notification action is running now. */
+    val actionRunning: Boolean get() = actionsKept > 0
+
     /** Whether the app is in the foreground: the window has started and not stopped. */
-    val foreground: Boolean get() = !backgrounded
+    val foreground: Boolean get() = windowStarted && !backgrounded
 
     /**
      * Whether core, if connected, should be marked idle: the app is in the background while a

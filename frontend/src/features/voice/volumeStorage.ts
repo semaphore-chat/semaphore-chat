@@ -3,6 +3,7 @@ import { VOLUME_STORAGE_PREFIX, SCREENSHARE_VOLUME_STORAGE_PREFIX } from '../../
 import { TRACK_SOURCE } from './livekitEvents';
 import { audioBoostManager, boostKey } from './audioBoostManager';
 import { isBoostableAudioTrack } from './isBoostableAudioTrack';
+import { getSoundboardVolume } from './soundboardVolume';
 
 /** The two per-person audio sources with their own stored volume: the mic and a share's audio. */
 export type ParticipantVolumeSource = 'voice' | 'share';
@@ -11,6 +12,7 @@ export type ParticipantVolumeSource = 'voice' | 'share';
 export interface VolumeAudioPublication {
   track?: unknown;
   source: string | Track.Source;
+  trackName?: string;
 }
 
 export interface VolumeParticipant {
@@ -47,6 +49,27 @@ export function subscribeVolumeStorage(listener: () => void): () => void {
   return () => {
     listeners.delete(listener);
   };
+}
+
+const SOUNDBOARD_MUTED_PREFIX = 'soundboard-muted:';
+
+/** "Mute soundboard" for one person, on this device. */
+export function isSoundboardMuted(identity: string): boolean {
+  try {
+    return localStorage.getItem(`${SOUNDBOARD_MUTED_PREFIX}${identity}`) !== null;
+  } catch {
+    return false;
+  }
+}
+
+export function setSoundboardMuted(identity: string, muted: boolean): void {
+  try {
+    if (muted) localStorage.setItem(`${SOUNDBOARD_MUTED_PREFIX}${identity}`, '1');
+    else localStorage.removeItem(`${SOUNDBOARD_MUTED_PREFIX}${identity}`);
+  } catch {
+    // ignore storage errors
+  }
+  for (const listener of listeners) listener();
 }
 
 /**
@@ -138,7 +161,15 @@ export function applyParticipantVolume(
   if (!participant) return;
   const wanted = source === 'share' ? TRACK_SOURCE.ScreenShareAudio : TRACK_SOURCE.Microphone;
   participant.audioTrackPublications.forEach((publication) => {
-    if (publication.track && publication.source === wanted && isBoostableAudioTrack(publication.track)) {
+    if (!publication.track || !isBoostableAudioTrack(publication.track)) return;
+    // Their soundboard track follows the voice volume too (scaled by the soundboard's own).
+    if (source === 'voice' && publication.trackName === 'soundboard') {
+      audioBoostManager.applyVolume(
+        publication.track,
+        boostKey(identity, publication.source),
+        isSoundboardMuted(identity) ? 0 : Math.round((percent * getSoundboardVolume()) / 100),
+      );
+    } else if (publication.source === wanted) {
       audioBoostManager.applyVolume(
         publication.track,
         boostKey(identity, publication.source),

@@ -10,6 +10,7 @@ vi.mock('../../utils/swDb', async (importOriginal) => ({
 vi.mock('../../utils/socketSingleton', () => ({ disconnectSocket: vi.fn() }));
 
 import { reloadForNewAccount } from '../../utils/reloadForNewAccount';
+import { raiseFriendRequestAlert } from '../../utils/friendRequestAlerts';
 
 const originalLocation = window.location;
 const reload = vi.fn();
@@ -65,5 +66,26 @@ describe('reloadForNewAccount', () => {
     if (owner) db.set('push:lastSyncedUserId', owner);
     await changeAccount();
     expect(close).toHaveBeenCalledTimes(times);
+  });
+
+  it('closes this tab\'s friend request alerts even when the subscription is the new account\'s', async () => {
+    at('#/');
+    db.set('push:lastSyncedUserId', 'bob');
+    const mine = { tag: 'friend-request:mine', close: vi.fn() };
+    const theirs = { tag: 'friend-request:theirs', close: vi.fn() };
+    const registration = {
+      showNotification: vi.fn(),
+      getNotifications: async () => [mine, theirs],
+    };
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: async () => registration },
+    });
+    await raiseFriendRequestAlert({ friendshipId: 'mine', senderId: 'u', name: 'Mira', onClick: () => {} });
+
+    await changeAccount();
+
+    expect(mine.close).toHaveBeenCalled();
+    expect(theirs.close).not.toHaveBeenCalled();
   });
 });

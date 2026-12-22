@@ -6,11 +6,15 @@
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js), and no livekit-client values: the
  * voice connection hands over `playSoundboard`.
  */
-import { useCallback, useMemo } from 'react';
+import { useCallback, useMemo, useSyncExternalStore } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { soundboardControllerListCommunitySoundsOptions } from '../api-client/@tanstack/react-query.gen';
 import type { CallBarModel } from './callBar';
-import type { VoiceState } from '../contexts/VoiceContext';
+import { useVoice, type VoiceState } from '../contexts/VoiceContext';
+import { useVoicePublishPermissions } from '../hooks/useVoicePublishPermissions';
+import { isSoundboardMuted, setSoundboardMuted, subscribeVolumeStorage } from '../features/voice/volumeStorage';
+import { soundEvents } from '../features/voice/soundEventPlayer';
+import type { SoundBadge } from '../features/voice/soundEvents';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { logger } from '../utils/logger';
 
@@ -27,7 +31,7 @@ export interface Soundboard {
   status: SoundboardStatus;
   sounds: SoundboardSound[];
   /** Plays a sound to everyone in the call. Failures are logged, never thrown. */
-  play(fileId: string): void;
+  play(sound: Pick<SoundboardSound, 'id' | 'fileId'>): void;
   retry(): void;
 }
 
@@ -44,6 +48,48 @@ export function soundboardAvailable(call: SoundboardCall | null | undefined): bo
     return call.phase !== 'connecting' && call.place.kind === 'channel' && call.place.communityId !== null;
   }
   return call.isConnected && call.communityId !== null;
+}
+
+/** The board's state beyond its list: why it is off, the cooldown, and your own playing sound. */
+export interface SoundboardBoard {
+  /** Why you can't play right now, or null. */
+  blockedReason: string | null;
+  /** The server said to wait. */
+  coolingDown: boolean;
+  /** Your sound that is playing, or null. */
+  playingSoundId: string | null;
+  stop(): void;
+}
+
+export function useSoundboardBoard(): SoundboardBoard {
+  const { isDeafened, isServerMuted } = useVoice();
+  const { canSpeak, speakBlockedReason } = useVoicePublishPermissions();
+  const { actions } = useVoiceConnection();
+  const { own, coolingDown } = useSyncExternalStore(soundEvents.subscribe, soundEvents.getSnapshot);
+  const stopSoundboard = actions.stopSoundboard;
+  const stop = useCallback(() => {
+    void stopSoundboard();
+  }, [stopSoundboard]);
+  const blockedReason = isServerMuted
+    ? "A moderator muted you, so you can't play sounds."
+    : !canSpeak
+      ? speakBlockedReason
+      : isDeafened
+        ? 'Undeafen to play sounds.'
+        : null;
+  return { blockedReason, coolingDown, playingSoundId: own?.soundId ?? null, stop };
+}
+
+/** The sound this person is playing, for their tile; undefined when none. */
+export function useSoundBadge(userId: string): SoundBadge | undefined {
+  return useSyncExternalStore(soundEvents.subscribe, () => soundEvents.getSnapshot().badges.get(userId));
+}
+
+/** "Mute soundboard" for one person, stored on this device; applies to a sound already playing. */
+export function useSoundboardMute(userId: string): { muted: boolean; toggle(): void } {
+  const muted = useSyncExternalStore(subscribeVolumeStorage, () => isSoundboardMuted(userId));
+  const toggle = useCallback(() => setSoundboardMuted(userId, !isSoundboardMuted(userId)), [userId]);
+  return { muted, toggle };
 }
 
 /**
@@ -76,10 +122,10 @@ export function useSoundboard(communityId: string | null, open: boolean): Soundb
 
   const playSoundboard = actions.playSoundboard;
   const play = useCallback(
-    (fileId: string) => {
+    (sound: Pick<SoundboardSound, 'id' | 'fileId'>) => {
       // `playSoundboard` resolves once the clip is playing; a rejected fetch is the board's to report, not a
       // press's unhandled rejection.
-      void Promise.resolve(playSoundboard(fileId)).catch((error: unknown) => {
+      void Promise.resolve(playSoundboard({ id: sound.id, fileId: sound.fileId })).catch((error: unknown) => {
         logger.error('[Soundboard] Failed to play sound', error);
       });
     },

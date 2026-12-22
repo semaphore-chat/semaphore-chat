@@ -2,7 +2,12 @@ import { ErrorCode } from '@semaphore-chat/shared';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { DatabaseService } from '@/database/database.service';
 import { ForbiddenException, Injectable, Logger } from '@nestjs/common';
-import { InstanceRole, OverwriteTarget, RbacActions } from '@prisma/client';
+import {
+  InstanceRole,
+  OverwriteTarget,
+  Prisma,
+  RbacActions,
+} from '@prisma/client';
 import {
   ChannelPermissionInput,
   channelActionsGranted,
@@ -370,13 +375,14 @@ export class PermissionsService {
   async getRank(
     userId: string,
     communityId: string,
+    db: Prisma.TransactionClient = this.databaseService,
   ): Promise<{ best: number; isTop: boolean }> {
     const [mine, top] = await Promise.all([
-      this.databaseService.userRoles.findMany({
+      db.userRoles.findMany({
         where: { userId, communityId, isInstanceRole: false },
         select: { role: { select: { position: true } } },
       }),
-      this.databaseService.role.findFirst({
+      db.role.findFirst({
         where: { communityId },
         orderBy: { position: 'asc' },
         select: { position: true },
@@ -393,9 +399,12 @@ export class PermissionsService {
    * community, whatever community roles they hold (the moderation rank rule
    * and the voice path share this).
    */
-  async instanceOwnerIds(userIds: string[]): Promise<Set<string>> {
+  async instanceOwnerIds(
+    userIds: string[],
+    db: Prisma.TransactionClient = this.databaseService,
+  ): Promise<Set<string>> {
     if (userIds.length === 0) return new Set();
-    const owners = await this.databaseService.user.findMany({
+    const owners = await db.user.findMany({
       where: { id: { in: userIds }, role: InstanceRole.OWNER },
       select: { id: true },
     });
@@ -469,8 +478,9 @@ export class PermissionsService {
     communityId: string,
     position: number,
     excludeUserId: string,
+    db: Prisma.TransactionClient = this.databaseService,
   ): Promise<Map<string, { id: string; actions: RbacActions[] }[]>> {
-    const rows = await this.databaseService.userRoles.findMany({
+    const rows = await db.userRoles.findMany({
       where: {
         communityId,
         isInstanceRole: false,

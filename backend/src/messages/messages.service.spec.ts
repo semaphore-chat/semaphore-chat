@@ -2,11 +2,16 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { MessagesService } from './messages.service';
 import { DatabaseService } from '@/database/database.service';
-import { FileService } from '@/file/file.service';
+import {
+  releaseMessageFiles,
+  releaseRemovedAttachments,
+} from '@/common/utils/file-release.utils';
+import { encodePageToken } from '@/common/utils/page-token.utils';
 import {
   BadRequestException,
   ForbiddenException,
   NotFoundException,
+  Logger,
 } from '@nestjs/common';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
@@ -47,10 +52,11 @@ function buildMessageWithIncludes(
   };
 }
 
+jest.mock('@/common/utils/file-release.utils');
+
 describe('MessagesService', () => {
   let service: MessagesService;
   let mockDatabase: ReturnType<typeof createMockDatabase>;
-  let fileService: Mocked<FileService>;
   let channelAccessService: Mocked<ChannelAccessService>;
   let permissionsService: Mocked<PermissionsService>;
 
@@ -62,10 +68,8 @@ describe('MessagesService', () => {
       ({ where }: { where: { id: { in: string[] } } }) =>
         Promise.resolve(where.id.in.length),
     );
-    mockDatabase.file.findMany.mockImplementation(
-      ({ where }: { where: { id: { in: string[] } } }) =>
-        Promise.resolve(where.id.in.map((id) => ({ id }))),
-    );
+    mockDatabase.message.findMany.mockResolvedValue([]);
+    mockDatabase.readReceipt.findMany.mockResolvedValue([]);
     mockDatabase.message.findUniqueOrThrow.mockResolvedValue({
       authorId: 'user-123',
     });
@@ -76,7 +80,6 @@ describe('MessagesService', () => {
       .compile();
 
     service = unit;
-    fileService = unitRef.get(FileService);
     channelAccessService = unitRef.get(ChannelAccessService);
     permissionsService = unitRef.get(PermissionsService);
   });
@@ -738,82 +741,25 @@ describe('MessagesService', () => {
       expect(updateCall.data.editedAt).toBeInstanceOf(Date);
     });
 
-    it('only marks files the author uploaded for deletion', async () => {
-      mockDatabase.file.findMany.mockResolvedValue([{ id: 'own-file' }]);
-      mockDatabase.messageAttachment.findMany.mockResolvedValue([]);
+    it('releases the attachments an edit removes', async () => {
+      mockDatabase.messageAttachment.findMany.mockResolvedValue([
+        { fileId: 'file-1' },
+      ]);
       mockDatabase.message.update.mockResolvedValue(
         buildMessageWithIncludes({ id: 'msg-123' }),
       );
 
-      await service.update('msg-123', { attachments: [] }, [
-        'own-file',
-        'foreign-file',
+      await service.update('msg-123', { attachments: ['file-1'] }, [
+        'file-1',
+        'file-2',
+        'file-3',
       ]);
 
-      expect(mockDatabase.file.findMany).toHaveBeenCalledWith({
-        where: {
-          id: { in: ['own-file', 'foreign-file'] },
-          uploadedById: 'user-123',
-        },
-        select: { id: true },
-      });
-      expect(fileService.markForDeletion).toHaveBeenCalledTimes(1);
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'own-file',
+      expect(releaseRemovedAttachments).toHaveBeenCalledWith(
         expect.any(Object),
+        'user-123',
+        ['file-2', 'file-3'],
       );
-    });
-
-    it('should mark removed attachments for deletion', async () => {
-      const messageId = 'msg-123';
-      const originalAttachments = ['file-1', 'file-2', 'file-3'];
-      const newAttachments = ['file-1', 'file-3']; // file-2 removed
-      const updateDto = { attachments: newAttachments };
-
-      mockDatabase.messageAttachment.deleteMany.mockResolvedValue({ count: 1 });
-      mockDatabase.messageAttachment.findMany.mockResolvedValue(
-        newAttachments.map((fid) => ({ fileId: fid })),
-      );
-      mockDatabase.message.update.mockResolvedValue(
-        buildMessageWithIncludes({ id: messageId }),
-      );
-
-      await service.update(messageId, updateDto, originalAttachments);
-
-      // markForDeletion is called with fileId and transaction client
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'file-2',
-        expect.any(Object),
-      );
-      expect(fileService.markForDeletion).toHaveBeenCalledTimes(1);
-    });
-
-    it('should mark multiple removed attachments for deletion', async () => {
-      const messageId = 'msg-123';
-      const originalAttachments = ['file-1', 'file-2', 'file-3'];
-      const newAttachments = ['file-1']; // file-2 and file-3 removed
-      const updateDto = { attachments: newAttachments };
-
-      mockDatabase.messageAttachment.deleteMany.mockResolvedValue({ count: 2 });
-      mockDatabase.messageAttachment.findMany.mockResolvedValue(
-        newAttachments.map((fid) => ({ fileId: fid })),
-      );
-      mockDatabase.message.update.mockResolvedValue(
-        buildMessageWithIncludes({ id: messageId }),
-      );
-
-      await service.update(messageId, updateDto, originalAttachments);
-
-      // markForDeletion is called with fileId and transaction client
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'file-2',
-        expect.any(Object),
-      );
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'file-3',
-        expect.any(Object),
-      );
-      expect(fileService.markForDeletion).toHaveBeenCalledTimes(2);
     });
 
     it('should not set editedAt when only attachments are updated (no spans)', async () => {
@@ -833,7 +779,7 @@ describe('MessagesService', () => {
       expect(updateCall.data.editedAt).toBeUndefined();
     });
 
-    it('should not mark files for deletion if no attachments changed', async () => {
+    it('releases nothing when no attachments changed', async () => {
       const messageId = 'msg-123';
       const updateDto = {
         spans: [
@@ -857,7 +803,7 @@ describe('MessagesService', () => {
 
       await service.update(messageId, updateDto);
 
-      expect(fileService.markForDeletion).not.toHaveBeenCalled();
+      expect(releaseRemovedAttachments).not.toHaveBeenCalled();
     });
 
     it('should handle update errors', async () => {
@@ -971,49 +917,40 @@ describe('MessagesService', () => {
       });
     });
 
-    it('should mark attachments for deletion when removing message', async () => {
-      const messageId = 'msg-123';
-      const file1 = {
-        id: 'file-1',
-        filename: 'a.png',
-        mimeType: 'image/png',
-        fileType: FileType.IMAGE,
-        size: 100,
-        thumbnailPath: null,
-      };
-      const file2 = {
-        id: 'file-2',
-        filename: 'b.png',
-        mimeType: 'image/png',
-        fileType: FileType.IMAGE,
-        size: 200,
-        thumbnailPath: null,
-      };
-
-      mockDatabase.message.delete.mockResolvedValue(
-        buildMessageWithIncludes({ id: messageId }, [file1, file2]),
-      );
-
-      await service.remove(messageId);
-
-      // markForDeletion is called with fileId and transaction client
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'file-1',
-        expect.any(Object),
-      );
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'file-2',
-        expect.any(Object),
-      );
-      expect(fileService.markForDeletion).toHaveBeenCalledTimes(2);
-    });
-
-    it('should not mark files for deletion if no attachments', async () => {
+    it('releases files and moves receipts before deleting anything', async () => {
       mockDatabase.message.delete.mockResolvedValue(buildMessageWithIncludes());
 
-      await service.remove('msg-id');
+      await service.remove('msg-123');
 
-      expect(fileService.markForDeletion).not.toHaveBeenCalled();
+      expect(releaseMessageFiles).toHaveBeenCalledTimes(1);
+      const deleted = mockDatabase.message.delete.mock.invocationCallOrder[0];
+      const released =
+        jest.mocked(releaseMessageFiles).mock.invocationCallOrder[0];
+      expect(released).toBeLessThan(deleted);
+      expect(
+        mockDatabase.readReceipt.findMany.mock.invocationCallOrder[0],
+      ).toBeLessThan(deleted);
+    });
+
+    it('points receipts at the newest older message', async () => {
+      const sentAt = new Date('2026-01-02T00:00:00Z');
+      mockDatabase.message.findMany.mockResolvedValueOnce([
+        { id: 'msg-2', channelId: 'channel-1', sentAt },
+      ]);
+      mockDatabase.readReceipt.findMany.mockResolvedValueOnce([
+        { lastReadMessageId: 'msg-2' },
+      ]);
+      mockDatabase.$queryRaw.mockResolvedValueOnce([{ id: 'msg-1' }]);
+      mockDatabase.message.delete.mockResolvedValue(
+        buildMessageWithIncludes({ id: 'msg-2' }),
+      );
+
+      await service.remove('msg-2');
+
+      expect(mockDatabase.readReceipt.updateMany).toHaveBeenCalledWith({
+        where: { lastReadMessageId: 'msg-2' },
+        data: { lastReadMessageId: 'msg-1' },
+      });
     });
 
     it('should handle delete errors', async () => {
@@ -1046,7 +983,6 @@ describe('MessagesService', () => {
       // Should find thread replies
       expect(mockDatabase.message.findMany).toHaveBeenCalledWith({
         where: { parentMessageId: parentId },
-        include: { attachments: { include: { file: true } } },
       });
 
       // Should delete all thread replies
@@ -1063,36 +999,6 @@ describe('MessagesService', () => {
           attachments: expect.any(Object),
         }),
       });
-    });
-
-    it('should mark thread reply attachments for deletion', async () => {
-      const parentId = 'parent-msg';
-      const replyFile = {
-        id: 'reply-file-1',
-        filename: 'reply-attachment.png',
-        mimeType: 'image/png',
-        fileType: FileType.IMAGE,
-        size: 512,
-        thumbnailPath: null,
-      };
-      const reply = {
-        id: 'reply-1',
-        parentMessageId: parentId,
-        attachments: [{ file: replyFile }],
-      };
-
-      mockDatabase.message.findMany.mockResolvedValue([reply]);
-      mockDatabase.message.deleteMany.mockResolvedValue({ count: 1 });
-      mockDatabase.message.delete.mockResolvedValue(
-        buildMessageWithIncludes({ id: parentId }),
-      );
-
-      await service.remove(parentId);
-
-      expect(fileService.markForDeletion).toHaveBeenCalledWith(
-        'reply-file-1',
-        expect.any(Object),
-      );
     });
 
     it('should not explicitly delete thread subscribers (cascade handles it)', async () => {
@@ -1128,7 +1034,7 @@ describe('MessagesService', () => {
           channelId,
           parentMessageId: null,
         },
-        orderBy: { sentAt: 'desc' },
+        orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
         take: 50,
         include: expect.objectContaining({
           spans: expect.any(Object),
@@ -1148,35 +1054,31 @@ describe('MessagesService', () => {
 
       const result = await service.findAllForChannel(channelId, 50);
 
-      expect(result.continuationToken).toBe(messages[49].id);
+      expect(result.continuationToken).toBe(encodePageToken(messages[49]));
     });
 
     it('should use continuation token for pagination', async () => {
       const channelId = 'channel-123';
-      const continuationToken = 'msg-50';
-      const messages = Array.from({ length: 10 }, () =>
-        buildMessageWithIncludes({ channelId }),
+      const sentAt = new Date('2026-01-01T00:00:00Z');
+      mockDatabase.message.findMany.mockResolvedValue([]);
+
+      await service.findAllForChannel(
+        channelId,
+        50,
+        encodePageToken({ sentAt, id: 'msg-50' }),
       );
 
-      mockDatabase.message.findMany.mockResolvedValue(messages);
-
-      await service.findAllForChannel(channelId, 50, continuationToken);
-
-      expect(mockDatabase.message.findMany).toHaveBeenCalledWith({
-        where: {
-          channelId,
-          parentMessageId: null,
-        },
-        orderBy: { sentAt: 'desc' },
-        take: 50,
-        include: expect.objectContaining({
-          spans: expect.any(Object),
-          reactions: true,
-          attachments: expect.any(Object),
+      expect(mockDatabase.message.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            channelId,
+            parentMessageId: null,
+            sentAt: { lte: sentAt },
+            OR: [{ sentAt: { lt: sentAt } }, { sentAt, id: { lt: 'msg-50' } }],
+          },
+          orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
         }),
-        cursor: { id: continuationToken },
-        skip: 1,
-      });
+      );
     });
 
     it('should throw NotFoundException when no channelId provided', async () => {
@@ -1239,7 +1141,7 @@ describe('MessagesService', () => {
   describe('findAllByField with direction=newer', () => {
     it('should return newer messages in newest-first order', async () => {
       const channelId = 'channel-123';
-      const cursorId = 'cursor-msg';
+      const cursorId = encodePageToken({ sentAt: new Date(), id: 'cursor' });
       // Prisma returns in asc order for newer
       const msg1 = buildMessageWithIncludes({
         channelId,
@@ -1271,9 +1173,7 @@ describe('MessagesService', () => {
 
       expect(mockDatabase.message.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
-          orderBy: { sentAt: 'asc' },
-          cursor: { id: cursorId },
-          skip: 1,
+          orderBy: [{ sentAt: 'asc' }, { id: 'asc' }],
         }),
       );
     });
@@ -1288,19 +1188,19 @@ describe('MessagesService', () => {
       );
 
       // Save the last element's id before the service mutates the array via reverse()
-      const newestMessageId = messages[messages.length - 1].id;
+      const newestToken = encodePageToken(messages[messages.length - 1]);
 
       mockDatabase.message.findMany.mockResolvedValue(messages);
 
       const result = await service.findAllForChannel(
         channelId,
         25,
-        'cursor-msg',
+        encodePageToken({ sentAt: new Date(), id: 'cursor-msg' }),
         'newer',
       );
 
       // Token is computed before reverse — last element in asc order (newest message)
-      expect(result.continuationToken).toBe(newestMessageId);
+      expect(result.continuationToken).toBe(newestToken);
     });
   });
 
@@ -1332,7 +1232,7 @@ describe('MessagesService', () => {
           directMessageGroupId: dmGroupId,
           parentMessageId: null,
         },
-        orderBy: { sentAt: 'desc' },
+        orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
         take: 50,
         include: expect.objectContaining({
           spans: expect.any(Object),
@@ -1504,6 +1404,16 @@ describe('MessagesService', () => {
   });
 
   describe('searchChannelMessages', () => {
+    it('keeps the search text out of the log', async () => {
+      const log = jest.spyOn(Logger.prototype, 'log');
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+
+      await service.searchChannelMessages('channel-123', 'secret words');
+
+      expect(JSON.stringify(log.mock.calls)).not.toContain('secret words');
+      log.mockRestore();
+    });
+
     it('should return empty array for empty query', async () => {
       const result = await service.searchChannelMessages('channel-123', '');
       expect(result).toEqual([]);
@@ -1795,8 +1705,12 @@ describe('MessagesService', () => {
 
       const result = await service.findAroundForChannel(channelId, anchorId);
 
-      expect(result.olderContinuationToken).toBe(olderMsgs[halfLimit - 1].id);
-      expect(result.newerContinuationToken).toBe(newerMsgs[halfLimit - 1].id);
+      expect(result.olderContinuationToken).toBe(
+        encodePageToken(olderMsgs[halfLimit - 1]),
+      );
+      expect(result.newerContinuationToken).toBe(
+        encodePageToken(newerMsgs[halfLimit - 1]),
+      );
     });
 
     it('should omit continuation tokens when results do not fill half limit', async () => {

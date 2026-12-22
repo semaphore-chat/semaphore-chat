@@ -9,9 +9,11 @@ These shortcuts work in the desktop layout (wide browser windows and the desktop
 | Esc | Close the open thread, pinned messages or search panel; with none open, mark the conversation read |
 | ↑ (in an empty message box) | Edit your last message |
 | Ctrl+/ | Show the list of shortcuts (also **Keyboard shortcuts** in the account menu) |
+| Ctrl++ / Ctrl+- / Ctrl+0 | **Desktop app only:** zoom in, zoom out, back to 100% |
 
 Notes:
 
+- The desktop app's zoom is also in **Settings > Appearance** and is kept on that device. Zooming far in on a narrow window switches to the phone layout, as in a browser.
 - Channel navigation skips voice channels, because opening one joins the call.
 - The navigation keys and Esc work from the message box but not from other text fields. Ctrl+/ works everywhere.
 - If your push-to-talk key is one of these keys, push-to-talk takes priority.

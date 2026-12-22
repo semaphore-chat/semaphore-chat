@@ -13,7 +13,7 @@
  */
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, Stack, Text, useQueryLoadState, useWidthRange, type RowActionsRequest } from '../../../../kit';
+import { Button, Stack, Text, useQueryLoadState, useToasts, useWidthRange, type RowActionsRequest } from '../../../../kit';
 import { useCommunity } from '../../../../data/communities';
 import { hasCommunitySettings, useCommunitySettingsAccess } from '../../../../data/communitySettings';
 import { communitySettingsPath } from '../../../loungeRoutes';
@@ -23,6 +23,7 @@ import type { Channel } from '../../../../types/channel.type';
 import { useCommunityPresence, useIdentityCache } from '../../../../data/members';
 import { useUnreadSummary } from '../../../../data/unread';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { useMarkCommunityRead } from '../../../../hooks/useMarkCommunityRead';
 import { isPermanentAccessError } from '../../../../utils/httpError';
 import { rememberLastCommunity } from '../../../../utils/lastCommunity';
 import { noteVoiceChannels } from '../../../voiceChannelMemory';
@@ -137,16 +138,20 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
   const leaveConfirm = useLeaveCommunityConfirm(communityId, community?.name ?? 'this community');
   const requestLeave = leaveConfirm.request;
   const canLeave = communityStatus === 'success';
+  const toasts = useToasts();
+  const onMarkReadFailure = useCallback((message: string) => toasts.show({ tone: 'danger', message }), [toasts]);
+  const { unread: anyUnread, markRead } = useMarkCommunityRead(communityId, onMarkReadFailure);
   const actions = useMemo<CommunityAction[]>(
-    () => [...(canOpenSettings ? (['settings'] as const) : []), ...(canLeave ? (['leave'] as const) : [])],
+    () => [...(canLeave ? (['markRead'] as const) : []), ...(canOpenSettings ? (['settings'] as const) : []), ...(canLeave ? (['leave'] as const) : [])],
     [canOpenSettings, canLeave],
   );
   const onAction = useCallback(
     (action: CommunityAction) => {
       if (action === 'settings') startTransition(() => navigate(communitySettingsPath(communityId)));
       else if (action === 'leave') requestLeave();
+      else markRead();
     },
-    [navigate, communityId, requestLeave],
+    [navigate, communityId, requestLeave, markRead],
   );
   const links = useLoungeLinks();
   const hrefFor = useCallback((id: string) => links.channel(communityId, id), [links, communityId]);
@@ -223,6 +228,7 @@ export function CommunityLeft({ communityId, channelId }: CommunityLeftProps): J
         src: blobUrl ?? undefined,
         aroundCount,
         actions,
+        unread: anyUnread,
         onAction,
         onShowMembers,
         // At wide the members can be an island beside the list; below it they are always a Sheet over it.

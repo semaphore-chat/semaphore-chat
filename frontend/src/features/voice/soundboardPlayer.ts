@@ -25,6 +25,14 @@ export const SOUNDBOARD_TRACK_NAME = 'soundboard';
 /** How long play() waits for the soundboard track to be published before it drops the clip. */
 export const PLAY_PUBLISH_WAIT_MS = 2_000;
 
+/** How long a clip waits after the track was just published, so listeners have subscribed to it. */
+export const SUBSCRIBE_WAIT_MS = 500;
+
+/** How one play is heard here and shared: the local monitor's gain (your own soundboard volume, deafen). */
+export interface LegacyPlayOptions {
+  monitorGain?: number;
+}
+
 /**
  * Soundboard playback engine.
  *
@@ -36,6 +44,7 @@ export const PLAY_PUBLISH_WAIT_MS = 2_000;
  *       ├→ MediaStreamAudioDestinationNode → MediaStreamTrack → publishTrack()  (remote participants)
  *       └→ AudioContext.destination                                            (local monitor)
  *
+ * Only used while the call needs the old way (an old server, or `carrier: 'track'`, #1309).
  * The published track is kept alive for the whole voice session (published lazily
  * on first play) rather than published/unpublished per clip. This avoids a
  * subscribe race — republishing on every trigger would make remote clients
@@ -48,15 +57,17 @@ class SoundboardPlayer {
   private destination: MediaStreamAudioDestinationNode | null = null;
   private publication: LocalTrackPublication | null = null;
   private currentSource: AudioBufferSourceNode | null = null;
+  private currentEnded: (() => void) | null = null;
   private readonly bufferCache = new Map<string, AudioBuffer>();
   /**
-   * The publish that is running, and the room it is for. A second caller (a
-   * warm-up under StrictMode, a warm-up racing the first play) awaits it
-   * instead of publishing the track again (#803).
+   * The publish that is running, and the room it is for. A second caller (two
+   * quick presses) awaits it instead of publishing the track again (#803).
    */
   private pending: { room: Room; promise: Promise<void> } | null = null;
   /** Bumped by dispose(): a publish that finishes after a leave is undone, not kept. */
   private generation = 0;
+  /** Bumped by stop() and each play(): a clip still waiting for its publish is not started afterwards. */
+  private playSequence = 0;
 
   private ensureContext(): AudioContext {
     if (!this.audioContext || this.audioContext.state === 'closed') {
@@ -100,7 +111,7 @@ class SoundboardPlayer {
         return;
       } catch {
         // The publish this caller waited for failed: one that started before this caller asked
-        // (a warm-up refused mid-flight by a moderator mute, which LiveKit only reports by timing
+        // (refused mid-flight by a moderator mute, which LiveKit only reports by timing
         // out). This caller asked now, with the grant it has now: publish again below.
       }
       if (this.adopt(room)) return;
@@ -164,44 +175,28 @@ class SoundboardPlayer {
   }
 
   /**
-   * Eagerly build the WebAudio graph and publish the (silent) soundboard track.
-   *
-   * Called by useSoundboardWarmup (VoiceSessionEffects, the one caller) once a
-   * community call is connected and the grant allows it, so the remote
-   * TrackPublished → subscribe → attach pipeline is already warm before the
-   * first clip is triggered — publishing lazily on first play() would race
-   * remote subscription (~100-500ms) and clip or swallow the first sound.
-   *
-   * Safe to call repeatedly and concurrently (one publish per room; a running
-   * one is awaited); errors are logged, not thrown (play() retries
-   * ensurePublished as a fallback). The AudioContext may start suspended
-   * without a user gesture — that's fine: the published track just carries
-   * silence until play() resumes it on click.
+   * Plays an already fetched clip into the track (and locally), publishing the track on first use. A new clip
+   * stops the one playing. Resolves once the clip has started; `ended` resolves when it finishes or is stopped
+   * (at once when it was dropped).
    */
-  async warmup(room: Room): Promise<void> {
-    try {
-      this.ensureContext();
-      await this.ensurePublished(room);
-    } catch (err) {
-      logger.warn('[Soundboard] Warmup failed (will retry on first play)', err);
-    }
-  }
-
-  /**
-   * Fetch already handled by the caller; `arrayBuffer` is the raw encoded audio.
-   * Decodes (and caches by fileId) then plays the clip, publishing the track on
-   * first use. Rapid re-triggers stop the currently-playing clip and start the
-   * new one.
-   */
-  async play(room: Room, fileId: string, arrayBuffer: ArrayBuffer): Promise<void> {
+  async play(
+    room: Room,
+    fileId: string,
+    arrayBuffer: ArrayBuffer,
+    options: LegacyPlayOptions = {},
+  ): Promise<{ ended: Promise<void> }> {
+    const dropped = { ended: Promise.resolve() };
     if (room.state !== CONNECTION_STATE.Connected) {
       logger.warn('[Soundboard] Room is not connected; dropping clip', fileId, room.state);
-      return;
+      return dropped;
     }
+    const sequence = ++this.playSequence;
+    const generation = this.generation;
     const ctx = this.ensureContext();
     if (ctx.state === 'suspended') {
       await ctx.resume();
     }
+    const fresh = !this.adopt(room);
     // Bounded: a publish refused by the server mid-flight (a moderator mute) is reported by LiveKit
     // only when it gives up, 10-20 s later. A clip that plays that late is worse than none, so past
     // PLAY_PUBLISH_WAIT_MS the clip is dropped (not played locally either: the user must not hear a
@@ -220,6 +215,8 @@ class SoundboardPlayer {
     } finally {
       clearTimeout(timer);
     }
+    if (fresh) await new Promise((resolve) => setTimeout(resolve, SUBSCRIBE_WAIT_MS));
+    if (sequence !== this.playSequence || generation !== this.generation) return dropped;
 
     let buffer = this.bufferCache.get(fileId);
     if (!buffer) {
@@ -228,21 +225,36 @@ class SoundboardPlayer {
       buffer = await ctx.decodeAudioData(arrayBuffer.slice(0));
       this.bufferCache.set(fileId, buffer);
     }
+    if (sequence !== this.playSequence || generation !== this.generation) return dropped;
 
     this.stopCurrentSource();
 
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     source.connect(this.destination!); // → remote participants
-    source.connect(ctx.destination); // → local speakers (monitor)
-    source.onended = () => {
-      if (this.currentSource === source) {
-        this.currentSource = null;
-      }
-    };
+    const monitor = ctx.createGain();
+    monitor.gain.value = options.monitorGain ?? 1;
+    source.connect(monitor);
+    monitor.connect(ctx.destination); // → local speakers (monitor)
+    const ended = new Promise<void>((resolve) => {
+      this.currentEnded = resolve;
+      source.onended = () => {
+        if (this.currentSource === source) {
+          this.currentSource = null;
+        }
+        resolve();
+      };
+    });
     this.currentSource = source;
     source.start();
     logger.info('[Soundboard] Playing sound', fileId);
+    return { ended };
+  }
+
+  /** Stops the clip (and one still on its way); the track stays published. */
+  stop(): void {
+    this.playSequence += 1;
+    this.stopCurrentSource();
   }
 
   private stopCurrentSource(): void {
@@ -254,6 +266,7 @@ class SoundboardPlayer {
         // already stopped
       }
       this.currentSource = null;
+      this.currentEnded?.();
     }
   }
 

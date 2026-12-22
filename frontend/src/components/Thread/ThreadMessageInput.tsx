@@ -36,12 +36,15 @@ interface ThreadMessageInputProps {
   communityId?: string;
   /** The parent's channel (undefined in DM threads): gates replying. */
   channelId?: string;
+  /** A reply is being sent; the returned function is told whether it went through. */
+  onSend?: () => ((sent: boolean) => void) | void;
 }
 
 export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
   parentMessageId,
   communityId,
   channelId,
+  onSend,
 }) => {
   const theme = useTheme();
   const availability = useComposerAvailability({
@@ -137,6 +140,7 @@ export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
     const trimmedContent = content.trim();
     if (!trimmedContent || isSending) return;
 
+    const settle = onSend?.();
     setIsSending(true);
 
     // Parse markdown-style rich-text formatting (bold/italic/strike/code).
@@ -151,6 +155,7 @@ export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
     // this text goes through; null when the socket is not connected.
     const outcome = await sendReply({ content: trimmedContent, spans });
     setIsSending(false);
+    settle?.(!!outcome && !outcome.error);
     if (!outcome) return;
 
     if (outcome.clear) setContent("");

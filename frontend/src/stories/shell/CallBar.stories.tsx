@@ -5,6 +5,7 @@
  */
 import { useEffect } from 'react';
 import { useToasts } from '../../kit';
+import { MIC_TURNED_OFF_MESSAGE } from '../../features/voice/callMic';
 import { tokens } from '../../theme/generated/tokens';
 import { CallBar } from '../../shell/lounge/pieces/call/CallBar';
 import type { CallBarModel } from '../../data/callBar';
@@ -79,7 +80,6 @@ function KeepToast() {
   return null;
 }
 
-/** A toast while in a call: it sits in the main island, above the bar and the dock, never over them. */
 export const WithToast = () => (
   <CallSlotFrame>
     {() => (
@@ -90,3 +90,6 @@ export const WithToast = () => (
     )}
   </CallSlotFrame>
 );
+
+/** A reconnect left the mic off: the bar says so until dismissed or the mic is on again. */
+export const MicNotReopened = () => <Bar mic={MIC.muted} micNotice={MIC_TURNED_OFF_MESSAGE} />;

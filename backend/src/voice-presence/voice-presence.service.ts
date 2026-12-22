@@ -152,6 +152,20 @@ export class VoicePresenceService {
   }
 
   /**
+   * One user's presence in a voice channel; null when they aren't in it.
+   * Throws when Redis does.
+   */
+  async getUserPresence(
+    channelId: string,
+    userId: string,
+  ): Promise<VoicePresenceUser | null> {
+    const value = await this.redis.get(
+      `${this.VOICE_PRESENCE_USER_DATA_PREFIX}:${channelId}:${userId}`,
+    );
+    return value ? (JSON.parse(value) as VoicePresenceUser) : null;
+  }
+
+  /**
    * Join a voice channel directly - called by frontend as belt-and-suspenders
    * alongside LiveKit webhooks. Ensures presence is registered even if
    * webhooks are delayed or misconfigured.

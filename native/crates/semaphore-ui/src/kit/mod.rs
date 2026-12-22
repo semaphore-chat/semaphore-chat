@@ -53,7 +53,10 @@ mod tests_layout;
 mod tests_lists_overlays;
 #[cfg(test)]
 mod tests_lounge;
+mod tri_state;
 mod typography;
+#[cfg(test)]
+mod zoom_tests;
 
 pub use assets::{UiAssets, icon_path};
 pub(crate) use behaviour::list_focus;
@@ -112,6 +115,7 @@ pub use overlays::{
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use surface::{Surface, SurfaceScope};
 pub use tabs::{TabItem, Tabs, TabsVariant};
+pub use tri_state::{SegmentPaint, TriState, TriStateValue, segment_paint};
 pub use typography::{Variant, link, text};
 
 /// An action with no payload.

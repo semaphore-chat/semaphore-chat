@@ -77,8 +77,9 @@ export function useThreadConversation({ parentMessageId, parent }: UseThreadConv
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   // Pages loaded since the thread opened: a list keys its "new reply" announcements on it, so a page is never news.
   const [pagesLoaded, setPagesLoaded] = useState(0);
-  const loadMore = useCallback(async () => {
-    if (!continuationToken || isLoading) return;
+  /** Resolves true if the page was added to the list. */
+  const loadMore = useCallback(async (): Promise<boolean> => {
+    if (!continuationToken || isLoading) return false;
     setIsLoadingMore(true);
     try {
       const nextPage = await queryClient.fetchQuery(
@@ -92,10 +93,18 @@ export function useThreadConversation({ parentMessageId, parent }: UseThreadConv
         path: { parentMessageId },
         query: { limit: THREAD_PAGE_SIZE, continuationToken: '' },
       }).queryKey;
-      queryClient.setQueryData(baseQueryKey, (old: ThreadRepliesResponseDto | undefined) => mergeThreadPage(old, nextPage));
-      setPagesLoaded((n) => n + 1);
+      let added = false;
+      queryClient.setQueryData(baseQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
+        // The list was re-read or reset meanwhile (#839): this page no longer follows on from it.
+        if (old?.continuationToken !== continuationToken) return old;
+        added = true;
+        return mergeThreadPage(old, nextPage);
+      });
+      if (added) setPagesLoaded((n) => n + 1);
+      return added;
     } catch (loadError) {
       logger.error('Failed to load more thread replies:', loadError);
+      return false;
     } finally {
       setIsLoadingMore(false);
     }

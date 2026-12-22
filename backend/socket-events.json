@@ -296,6 +296,16 @@
         "$ref": "./openapi.json#/components/schemas/CommunitySoundPayloadDto"
       }
     },
+    "soundboardSoundPlayed": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/SoundboardSoundPlayedPayloadDto"
+      }
+    },
+    "soundboardSoundStopped": {
+      "payload": {
+        "$ref": "./openapi.json#/components/schemas/SoundboardSoundStoppedPayloadDto"
+      }
+    },
     "threadReplyCountUpdated": {
       "payload": {
         "$ref": "./openapi.json#/components/schemas/ThreadReplyCountUpdatedPayloadDto"

@@ -129,3 +129,16 @@ export const ReconnectingNarrow320 = defineComponent(
 
 // A 320px column is a phone layout only.
 ReconnectingNarrow320.meta = { viewports: ['phone'] };
+
+/** Desktop: the soundboard popover while deafened, with why it is off. */
+export const SoundboardDeafened = defineComponent(
+  bigCommunityScenario,
+  () => (
+    <ReplayBufferProvider>
+      <VoiceBottomBar />
+      <ClickOnMount find={() => document.querySelector<HTMLElement>('button[aria-label="Open soundboard"]')} />
+    </ReplayBufferProvider>
+  ),
+  { maxWidth: false, voiceState: { ...connectedVoiceState, isDeafened: true } },
+);
+SoundboardDeafened.meta = { viewports: ['tablet', 'desktop'] };

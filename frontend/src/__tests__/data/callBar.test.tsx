@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, act } from '@testing-library/react';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { createFakeElectronAPI } from '../test-utils';
@@ -40,6 +40,7 @@ vi.mock('../../hooks/useSpeaking', () => ({
 }));
 
 import { useCallBarModel } from '../../data/callBar';
+import { MIC_TURNED_OFF_MESSAGE, setMicTurnedOff } from '../../features/voice/callMic';
 
 const room = {
   remoteParticipants: new Map([
@@ -292,5 +293,29 @@ describe('useCallBarModel: identity and routes', () => {
     expect(bar.callViewPath).toBe('/');
     bar.actions.openCallView();
     expect(mockNavigate).toHaveBeenCalledWith('/', { state: { showCall: true } });
+  });
+});
+
+describe('useCallBarModel: the mic a reconnect left off', () => {
+  afterEach(() => act(() => setMicTurnedOff(false)));
+
+  it('says so until dismissed', () => {
+    m.media = { ...m.media, isMicrophoneEnabled: false };
+    const { result } = model();
+    expect(result.current?.micNotice).toBeNull();
+    act(() => setMicTurnedOff(true));
+    expect(result.current?.micNotice).toBe(MIC_TURNED_OFF_MESSAGE);
+    act(() => result.current?.actions.dismissMicNotice());
+    expect(result.current?.micNotice).toBeNull();
+  });
+
+  it.each([
+    ['the mic is on', () => undefined],
+    ['server-muted', () => { m.media.isMicrophoneEnabled = false; m.state = { ...IN_CHANNEL, isServerMuted: true }; }],
+    ['speaking is blocked', () => { m.media.isMicrophoneEnabled = false; m.publish = { ...m.publish, canSpeak: false }; }],
+  ])('says nothing when %s', (_name, arrange) => {
+    arrange();
+    act(() => setMicTurnedOff(true));
+    expect(model().result.current?.micNotice).toBeNull();
   });
 });

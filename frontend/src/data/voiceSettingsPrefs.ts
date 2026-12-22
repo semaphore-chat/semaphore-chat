@@ -21,6 +21,7 @@ export interface VoiceSettingsPrefs {
   autoGainControl: boolean;
   voiceIsolation: boolean;
   micQuality: MicQuality;
+  soundboardVolume: number;
   setInputMode(mode: VoiceInputMode): void;
   /** The key recorder's handler: a keydown whose `code` is the key. */
   setPushToTalkKey(event: KeyboardEvent): void;
@@ -30,6 +31,7 @@ export interface VoiceSettingsPrefs {
   setAutoGainControl(enabled: boolean): void;
   setVoiceIsolation(enabled: boolean): void;
   setMicQuality(quality: MicQuality): void;
+  setSoundboardVolume(volume: number): void;
 }
 
 export function useVoiceSettingsPrefs(): VoiceSettingsPrefs {
@@ -45,6 +47,7 @@ export function useVoiceSettingsPrefs(): VoiceSettingsPrefs {
     autoGainControl: voice.autoGainControl,
     voiceIsolation: voice.voiceIsolation,
     micQuality: voice.micQuality,
+    soundboardVolume: voice.soundboardVolume,
     setInputMode: voice.setInputMode,
     setPushToTalkKey: voice.setPushToTalkKey,
     setVoiceActivityThreshold: voice.setVoiceActivityThreshold,
@@ -53,5 +56,6 @@ export function useVoiceSettingsPrefs(): VoiceSettingsPrefs {
     setAutoGainControl: (enabled) => voice.setAudioProcessing('autoGainControl', enabled),
     setVoiceIsolation: (enabled) => voice.setAudioProcessing('voiceIsolation', enabled),
     setMicQuality: voice.setMicQuality,
+    setSoundboardVolume: voice.setSoundboardVolume,
   };
 }

@@ -8,13 +8,18 @@ import {
 } from '../../api-client/@tanstack/react-query.gen';
 import type { PaginatedMessagesResponseDto } from '../../api-client/types.gen';
 import { isDetachedFromLiveEdge } from '../../utils/messageCacheUpdaters';
+import { threadFromKey } from '../../utils/messagePages';
 import { markStale, startResync } from '../messageSync';
+import { scheduleListsRefetch } from './listsRefetch';
 
 /**
  * Consolidated reconnect handler. After a socket reconnect, invalidate all
  * caches that may have missed updates during the disconnect gap.
  */
 export function handleReconnect(queryClient: QueryClient): void {
+  // The lists around the messages, friend requests with their badge and alerts included, once per burst of reconnects.
+  scheduleListsRefetch(queryClient);
+
   // Messages (see messageSync.ts). A detached window (newest page evicted at
   // MESSAGE_MAX_PAGES) no longer includes the live edge: reset it instead.
   for (const _id of [
@@ -34,6 +39,17 @@ export function handleReconnect(queryClient: QueryClient): void {
         void queryClient.invalidateQueries({ queryKey: query.queryKey, exact: true, refetchType: 'none' });
         if (query.getObserversCount() > 0) startResync(queryClient, query);
       }
+    }
+  }
+
+  // Threads: the same resync. (Entries for later pages are one-off reads, not lists.)
+  for (const query of queryClient.getQueryCache().findAll({ queryKey: [{ _id: 'threadsControllerGetReplies' }] })) {
+    if (!threadFromKey(query.queryKey)) continue;
+    if (query.state.data === undefined) {
+      void queryClient.resetQueries({ queryKey: query.queryKey, exact: true });
+    } else {
+      markStale(queryClient, query);
+      if (query.getObserversCount() > 0) startResync(queryClient, query);
     }
   }
 

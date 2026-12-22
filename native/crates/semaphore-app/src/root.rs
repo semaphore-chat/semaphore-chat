@@ -21,7 +21,7 @@ use semaphore_core::model::{
     VoiceStatus,
 };
 use semaphore_core::platform::{CaptureKind, PickerKind};
-use semaphore_core::{Core, CoreEvent};
+use semaphore_core::{ConnectionState, Core, CoreEvent};
 use semaphore_platform_desktop::lifecycle::{self, OsEvent, OsWatcher};
 use semaphore_ui::Shell;
 use semaphore_ui::auth::{AuthEvent, AuthScreen, AuthStep};
@@ -66,6 +66,7 @@ pub mod spelling;
 pub mod startup;
 pub mod u9;
 pub mod update;
+pub(crate) mod zoom;
 
 /// Resuming the session stored at the last run.
 #[derive(Debug, Clone, PartialEq)]
@@ -224,6 +225,11 @@ pub struct AppRoot {
 
 impl AppRoot {
     pub fn new(config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Before the first draw, so a saved zoom never flashes at 100 %.
+        window.set_ui_zoom(
+            semaphore_ui::zoom::factor(config.settings.get().zoom_percent),
+            cx,
+        );
         let activity = Arc::new(Activity::default());
         let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let started = services::start(
@@ -1055,6 +1061,13 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
             } if self.call_memory.waiting() => cx.notify(),
+            // Back online: pictures that failed for want of it are asked for as they're drawn.
+            CoreEvent::ConnectionChanged {
+                state: ConnectionState::Connected,
+            } => {
+                files::store().retry_failed();
+                cx.notify();
+            }
             _ => {}
         }
         self.inbox_on_core(event, cx);

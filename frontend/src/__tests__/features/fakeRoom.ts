@@ -21,6 +21,7 @@ export class FakeRoom {
     {
       identity: 'u1',
       permissions: undefined,
+      trackPublications: new Map(),
       getTrackPublication: () => this.mic ?? undefined,
       setMicrophoneEnabled: async (enabled: boolean) => {
         if (enabled && !this.mic) {

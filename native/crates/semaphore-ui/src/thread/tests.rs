@@ -289,6 +289,7 @@ fn escape_rig(cx: &mut TestAppContext, with_composer: bool) -> EscapeRig {
                                 drafts: cx.new(|_| DraftStore::default()),
                                 placeholder: "Reply in thread...".into(),
                                 max_file_bytes: None,
+                                attachment_type_caps: None,
                                 mode: ComposerMode::Thread,
                             },
                             window,

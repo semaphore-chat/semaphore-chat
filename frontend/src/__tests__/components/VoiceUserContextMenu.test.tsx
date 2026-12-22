@@ -153,3 +153,25 @@ describe('VoiceUserContextMenu volume control', () => {
     expect(audioBoostManager.applyVolume).not.toHaveBeenCalled();
   });
 });
+
+describe('VoiceUserContextMenu "Mute soundboard"', () => {
+  afterEach(() => localStorage.clear());
+
+  it('is offered in a community, and mutes then unmutes that person', () => {
+    const view = () => render(
+      <VoiceUserContextMenu anchorPosition={{ top: 10, left: 10 }} open onClose={vi.fn()} user={user} communityId="c-1" onViewProfile={vi.fn()} />,
+    );
+    const first = view();
+    fireEvent.click(screen.getByText('Mute soundboard'));
+    expect(localStorage.getItem('soundboard-muted:user-2')).toBe('1');
+    first.unmount();
+    view();
+    fireEvent.click(screen.getByText('Unmute soundboard'));
+    expect(localStorage.getItem('soundboard-muted:user-2')).toBeNull();
+  });
+
+  it('is not offered outside a community', () => {
+    renderMenu();
+    expect(screen.queryByText('Mute soundboard')).toBeNull();
+  });
+});

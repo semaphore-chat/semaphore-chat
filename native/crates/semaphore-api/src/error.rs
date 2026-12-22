@@ -77,6 +77,26 @@ pub async fn from_progenitor(error: Error<()>) -> ApiError {
     }
 }
 
+/// [`from_progenitor`], with the message left empty when the response's body wasn't the server's
+/// own `ErrorResponseDto`: a proxy's HTML page is nothing to show a person, and the caller says it
+/// in its own words.
+pub async fn from_progenitor_without_page(error: Error<()>) -> ApiError {
+    let Error::UnexpectedResponse(response) = error else {
+        return from_progenitor(error).await;
+    };
+    let status = response.status().as_u16();
+    let header_wait = retry_after_header_ms(response.headers());
+    let body = response.text().await.unwrap_or_default();
+    let mut error = from_body(status, &body);
+    if serde_json::from_str::<ErrorResponseDto>(&body).is_err() {
+        error.message.clear();
+    }
+    if error.retry_after_ms.is_none() {
+        error.retry_after_ms = header_wait;
+    }
+    error
+}
+
 /// How long the response's `Retry-After` headers say to wait, in milliseconds: the longest of
 /// `Retry-After` and the named throttlers' `Retry-After-<name>` (`@nestjs/throttler` sends one per
 /// throttler that refused, e.g. `Retry-After-short`). Only delta-seconds are read; an HTTP-date,
@@ -400,12 +420,11 @@ mod tests {
     #[tokio::test]
     async fn a_closed_port_is_unreachable() {
         let _ = rustls::crypto::ring::default_provider().install_default();
-        // Bind and drop a listener: nothing is listening on that port any more.
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
+        // Bound but not listening: a connect is refused, and no test running in parallel can
+        // be given the port while `socket` lives.
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let port = socket.local_addr().unwrap().port();
         let error = reqwest::Client::new()
             .get(format!("http://127.0.0.1:{port}/"))
             .send()

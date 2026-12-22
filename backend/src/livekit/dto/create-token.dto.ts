@@ -3,6 +3,7 @@ import {
   IsNotEmpty,
   IsOptional,
   IsNumber,
+  IsBoolean,
   Min,
   Max,
 } from 'class-validator';
@@ -37,4 +38,13 @@ export class CreateTokenDto {
   @Max(3600)
   @ApiPropertyOptional({ type: 'integer' })
   ttl?: number;
+
+  /**
+   * This client plays soundboard sounds from the `soundboardSoundPlayed`
+   * event. Send true only then: others in the call keep using a LiveKit
+   * track while anyone lacks it.
+   */
+  @IsOptional()
+  @IsBoolean()
+  soundEvents?: boolean;
 }

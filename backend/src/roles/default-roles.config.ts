@@ -365,7 +365,7 @@ export const DEFAULT_MEMBER_ROLE: DefaultRoleConfig = {
     // Replay capture permission
     RbacActions.CAPTURE_REPLAY,
 
-    // Soundboard: members can list and play sounds (playing is client-side)
+    // Soundboard: members can list sounds and (with SPEAK) play them in calls
     RbacActions.READ_SOUNDBOARD_SOUND,
   ],
 };

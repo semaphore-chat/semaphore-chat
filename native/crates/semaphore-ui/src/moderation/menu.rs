@@ -52,6 +52,8 @@ pub struct ModerationMenu {
     user: UserView,
     target: ModerationTargetView,
     position: Point<Pixels>,
+    /// The zoom `position` was taken at (`zoom::changed`).
+    zoom: Option<f32>,
     can_view_profile: bool,
     time: TimeFormat,
     /// The last render was a phone's: items take touch height.
@@ -69,6 +71,7 @@ impl ModerationMenu {
             },
             user,
             position,
+            zoom: None,
             can_view_profile: true,
             time: TimeFormat::default(),
             phone_cache: false,
@@ -341,6 +344,10 @@ impl ModerationMenu {
 
 impl Render for ModerationMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Opened at a point, which a zoom moves.
+        if crate::zoom::changed(&mut self.zoom, window) {
+            cx.emit(ModerationMenuEvent::Close);
+        }
         let phone = is_phone(window);
         let body = self.body(phone, cx);
         if phone {

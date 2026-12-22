@@ -352,8 +352,8 @@ Gradle, so the runtime cannot change behind a `docker build`.
 
 ## LiveKit patch
 
-The app ships fixes for two native crashes in livekit-android 2.31.0 as patches of two of its
-source files.
+The app ships fixes for two native crashes in livekit-android 2.31.0, and for one fault in how it
+reconnects, as patches of two of its source files.
 
 **`PeerConnectionTransport` (#1258).** A native SIGSEGV in `PeerConnection.addIceCandidate` on
 `LK_RTC_THREAD_1`. `PeerConnectionTransport` applies a remote description inside
@@ -379,6 +379,30 @@ thread after an `isDisposed` check there, as `publishVideoTrack` already does: a
 fails the publish (`LocalTrackPublicationFailed`) or is left out of the report. Still in 2.32.0
 and upstream main (checked 2026-12-12); no upstream issue yet.
 
+**`LocalParticipant` (#1426).** A full reconnect takes our publications down, and
+`republishTracks()` puts them back later, from a copy it saved; `Reconnected` is posted before
+that, and nothing public says when it is over. A mic or camera changed in between went wrong: one
+never published was added before the new connection existed (a track the server lists with no
+sound), an unmute that got through was torn down again by the republish, and a camera or screen
+share turned off had no publication to act on, so it came back live. Now `setTrackEnabled`, for a
+source with no publication:
+
+- **on** waits until `republishTracks()` returns. It gives way to an off that came after it (a
+  screen share that never started returns false), and returns false, starting nothing, if the room
+  is cleaned up first;
+- **off** marks the saved publication muted at once, so the republish skips it, and ends the
+  camera's or the share's capture. It waits only if that publication is being republished at that
+  moment: nothing more is sent on it, and it ends muted, or for a share unpublished.
+
+A share the system ends (the projection's `onStop`, on the capture's thread) is dropped the same way,
+before and after its unpublish. Captures are only ever stopped with `republishLock` released: a stop
+waits for the capture's thread, which may be waiting for the lock.
+
+`cleanup()` marks the participant closed until the next connect and takes the saved list before it
+disposes any track, so an off can't touch a disposed one; it opens the gate last, so an on that was
+waiting finds the room closed. It also ends the tracks the reconnect had not republished yet. Not
+covered: a first publish cut off by a quick (resume) reconnect.
+
 How the patch is built:
 
 - `livekit-patch/` compiles the two files against the SDK they patch, each under a modification
@@ -388,7 +412,8 @@ How the patch is built:
   - `participant/LocalParticipant.kt` from the `v2.31.0` tag, trimmed to the `LocalParticipant`
     class and the file's top-level functions, values and typealias (its top-level classes, the
     publish options, `ParticipantTrackPermission`, `RpcInvocationData` and so on, are not
-    recompiled and stay the SDK's own), with the three id reads moved onto the RTC thread
+    recompiled and stay the SDK's own), with the three id reads moved onto the RTC thread and the
+    republish gate (`republishGate`, #1426) added
     (`livekit-local-participant.patch` is that diff, against the trimmed file).
 
   The module sees the SDK's `internal` declarations (Kotlin friend paths) and compiles under the
@@ -420,10 +445,19 @@ How the patch is built:
   fail the publish (`LocalTrackPublicationFailed`) without reading its id. Without the patch the
   dispose lands inside the read in both held cases, the late-disposed track's id is read, and a
   disposed published track makes `publishTracksInfo()` throw.
-- Both run without the patch with:
+- `app/src/test/.../io/livekit/android/room/participant/ReconnectPublishTest.kt` runs full
+  reconnects over the same harness and changes the mic, camera and screen share during them,
+  watching which tracks the client asks the server to add. Without the patch every case fails but
+  two: `aScreenShareLeftOnIsRepublished` guards what already worked, and
+  `aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed` guards the patch's own code.
+  `DeviceVoiceTest.anUnmuteDuringAFullReconnectIsHeard` does one case against a real LiveKit
+  server, which it makes forget us (`NODE_FAILURE`): the open-source server ignores the SDK's
+  `SERVER_LEAVE_FULL_RECONNECT` scenario; `aCameraOnThroughAFullReconnectStaysOnAndTurnsOffWithOnePress`
+  does the same with the camera on.
+- They run without the patch with:
 
   ```
-  ./gradlew :app:testDebugUnitTest --tests '*LiveKitPatchTest' --tests '*LocalParticipantPatchTest' -Psemaphore.livekitPatch=off
+  ./gradlew :app:testDebugUnitTest --tests '*LiveKitPatchTest' --tests '*LocalParticipantPatchTest' --tests '*ReconnectPublishTest' -Psemaphore.livekitPatch=off
   ```
 
   or the whole JVM suite with `SEMAPHORE_LIVEKIT_PATCH=off native/scripts/android.sh`.
@@ -449,7 +483,8 @@ Three guards in `gradle.properties` tie the patch to the SDK it was taken from, 
 On a LiveKit bump, for each file:
 
 - if the new release has the fix (for `PeerConnectionTransport`, #1091 or another fix for #1090;
-  for `LocalParticipant`, every `rtcTrack.id()` in the file read inside `withRTCTrack`): delete the
+  for `LocalParticipant`, every `rtcTrack.id()` in the file read inside `withRTCTrack`, and a
+  change made during a full reconnect held until the republish, an off never republished): delete the
   file and its `.patch`, its entry in `LiveKitPatch.FILES` and its sha256 property, and check that
   its test passes on the plain SDK (keep the test). With both files gone, delete `livekit-patch/`,
   its `include` in `settings.gradle.kts`, the transform section of `app/build.gradle.kts` and the
@@ -462,10 +497,11 @@ On a LiveKit bump, for each file:
     delete its top-level classes, interfaces and enums (keep the `LocalParticipant` class and every
     top-level `fun`, `val` and `typealias`), then apply `livekit-local-participant.patch` (or port
     it by hand: every `rtcTrack.id()` read through `withRTCTrack(null) { id() }`, a null id
-    failing the publish), and `grep -n 'rtcTrack.id()'` it for new reads;
+    failing the publish; the republish gate around `setTrackEnabled`, `prepareForFullReconnect`,
+    `republishTracks` and `cleanup`), and `grep -n 'rtcTrack.id()'` it for new reads;
   - then update the module's `compileOnly` versions from the SDK's POM, the version property and
     the file's sha256 property (from the new AAR's `classes.jar`), the `livekit-android-test`
-    version in `app/build.gradle.kts`, and run both tests with and without the patch.
+    version in `app/build.gradle.kts`, and run the three tests with and without the patch.
 
 ## LiveKit mic prewarm is off
 

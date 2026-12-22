@@ -13,6 +13,7 @@
 import type { JSX } from 'react';
 import { Button, MediaTile, Stack, type MediaTileStatus } from '../../../../kit';
 import type { StageTile, VoiceStage } from '../../../../data/voiceStage';
+import { useSoundBadge } from '../../../../data/soundboard';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { VideoTile } from '../../call/VideoTile';
 import { RoomShareVolumeButton } from './RoomUserMenu';
@@ -32,6 +33,7 @@ export function AvatarPersonTile({
   serverMuted = false,
   onOpenActions,
   absent,
+  sound,
 }: {
   name: string;
   avatarFileId: string | null;
@@ -41,6 +43,8 @@ export function AvatarPersonTile({
   onOpenActions?: (at: { x: number; y: number }) => void;
   /** Not in the call: greyed, with this note under the name. */
   absent?: { note: string; pulse?: boolean };
+  /** The soundboard sound they are playing. */
+  sound?: { emoji: string | null; name: string };
 }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(avatarFileId);
   return (
@@ -52,6 +56,7 @@ export function AvatarPersonTile({
       status={marksOf({ deafened, serverMuted })}
       onOpenActions={onOpenActions}
       absent={absent}
+      sound={sound}
     />
   );
 }
@@ -71,6 +76,8 @@ export function RoomTile({
 }): JSX.Element {
   const { watch, stopWatchingTile, setFocus } = stage;
   const status = marksOf(tile);
+  // On the person's camera or avatar tile, not their shared screen.
+  const sound = useSoundBadge(tile.kind === 'camera' || tile.kind === 'avatar' ? tile.identity : '');
 
   // A DM member who is not in the call: nobody to act on, so no menu, no Watch and no actions.
   if (tile.kind === 'absent') {
@@ -92,6 +99,7 @@ export function RoomTile({
         deafened={tile.deafened}
         serverMuted={tile.serverMuted}
         onOpenActions={onOpenActions}
+        sound={sound}
       />
     );
     // A camera published but not watched: the kit draws no action on an avatar tile (and no avatar on a camera
@@ -120,6 +128,7 @@ export function RoomTile({
         label={tile.kind === 'screen' ? `${tile.name}'s screen` : tile.name}
         speaking={tile.speaking}
         status={status}
+        sound={sound}
         onOpenActions={onOpenActions}
         action={
           <Button
@@ -141,6 +150,7 @@ export function RoomTile({
   const video = {
     tile: { name: tile.name, kind: tile.kind, track: tile.track, speaking: tile.speaking },
     status,
+    sound,
     mirrored: tile.isLocal && tile.kind === 'camera',
     label: tile.isLocal && tile.kind === 'screen' ? 'Your screen' : undefined,
     onOpenActions,

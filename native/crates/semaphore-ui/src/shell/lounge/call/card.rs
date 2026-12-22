@@ -357,6 +357,8 @@ pub struct CallCard {
     frames: Option<Arc<VideoFrames>>,
     place: CardPlace,
     drag: Option<Drag>,
+    /// The zoom a drag's positions were taken at (`zoom::changed`).
+    zoom: Option<f32>,
     /// The area the card floats in, from its last paint.
     area: Rc<Cell<Option<Bounds<Pixels>>>>,
     hovered: bool,
@@ -385,6 +387,7 @@ impl CallCard {
             frames,
             place,
             drag: None,
+            zoom: None,
             area: Rc::default(),
             hovered: false,
             focus: cx.focus_handle().tab_stop(true),
@@ -918,6 +921,10 @@ fn corner_outline(
 
 impl Render for CallCard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // A drag's positions are in the old zoom's px: it ends where it began.
+        if crate::zoom::changed(&mut self.zoom, window) {
+            self.drag = None;
+        }
         let sem = cx.sem().clone();
         let area = self.area.clone();
         let dragging = self.drag.is_some();

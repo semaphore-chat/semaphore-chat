@@ -53,6 +53,7 @@ import uniffi.semaphore.ServerInputException
 import uniffi.semaphore.ServerScheme as CoreServerScheme
 import uniffi.semaphore.InviteLink
 import uniffi.semaphore.SessionState
+import uniffi.semaphore.SessionStorage
 import uniffi.semaphore.SignInProblem
 import uniffi.semaphore.VoiceRoom
 import uniffi.semaphore.canonicalServerUrl
@@ -143,6 +144,8 @@ class AppModel(
     val recents: RecentConversations = RecentConversations.InMemory(),
     /** Whether the app is on screen: a failed restore retries by itself only while it is. */
     private val inForeground: () -> Boolean = { true },
+    /** Whether a notification's Reply or Mark as read is running: it retries a restore as the screen does. */
+    private val actionRunning: () -> Boolean = { false },
 ) {
     val navigator = Navigator(Route.Start, onGone = ::gone)
 
@@ -394,8 +397,12 @@ class AppModel(
                 // ended) is not for the next one, and the sign-in screen is not a place to keep it.
                 RestoreOutcome.NoSession -> {
                     stopAutomaticRetry(resetFailures = true)
-                    recents.clear()
-                    onRestoredSignedOut()
+                    // A store that couldn't be read may still hold the session: nothing of it ends,
+                    // and the next start reads it again.
+                    if (core.sessionStorage() != SessionStorage.UNAVAILABLE) {
+                        recents.clear()
+                        onRestoredSignedOut()
+                    }
                     dropPendingLink()
                     toConnect(server, notice = null)
                 }
@@ -442,16 +449,24 @@ class AppModel(
         if (resetFailures) synchronized(retryLock) { retryFailures = 0 }
     }
 
-    /** The server couldn't be reached: try again after core's delay, while the app is on screen. */
+    /** Whether a failed restore may retry by itself now: someone is waiting for it. */
+    private fun mayRetry() = inForeground() || actionRunning()
+
+    /** A notification action started: it needs the session, so an unreachable restore tries at once. */
+    fun actionBegan() {
+        if (startState.value is StartState.Unreachable) retryRestore()
+    }
+
+    /** The server couldn't be reached: try again after core's delay, while [mayRetry]. */
     private fun scheduleRetry(retryAfterMs: ULong?) = synchronized(retryLock) {
         val failures = ++retryFailures
-        if (!inForeground()) return@synchronized
+        if (!mayRetry()) return@synchronized
         val waitMs = retryDelay(failures.toUInt(), retryAfterMs).toMillis()
         retryTimer?.cancel()
         retryTimer = scope.launch {
             delay(waitMs)
             synchronized(retryLock) { retryTimer = null }
-            if (inForeground()) retryRestore()
+            if (mayRetry()) retryRestore()
         }
     }
 
@@ -474,8 +489,9 @@ class AppModel(
         }
     }
 
-    /** The app left the screen: no restore retry runs while it is away. */
+    /** The app left the screen: no restore retry runs while it is away, unless an action waits for one. */
     fun appBackgrounded() {
+        if (actionRunning()) return
         cancelRetryTimer()
         synchronized(networkLock) {
             networkRetry?.cancel()
@@ -502,11 +518,11 @@ class AppModel(
     }
 
     private fun onNetworkAvailable() = synchronized(networkLock) {
-        if (!inForeground()) return@synchronized
+        if (!mayRetry()) return@synchronized
         networkRetry?.cancel()
         networkRetry = scope.launch {
             delay(networkDebounceMs)
-            if (inForeground() && startState.value is StartState.Unreachable) retryRestore()
+            if (mayRetry() && startState.value is StartState.Unreachable) retryRestore()
         }
     }
 

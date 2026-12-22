@@ -154,4 +154,20 @@ describe('ThreadMessageInput sending', () => {
       'error',
     );
   });
+
+  it.each([
+    [{ ok: true, messageId: 'reply-1' }, true],
+    [{ ok: false, error: { errorCode: ErrorCode.INTERNAL, message: 'x', retryable: true } }, false],
+  ])('tells the panel how a send ended (%#)', async (ack, sent) => {
+    acks.push(ack);
+    socket.connected = true;
+    const done = vi.fn();
+    const { user } = renderWithProviders(<ThreadMessageInput parentMessageId="msg-1" onSend={() => done} />, {
+      socket: socket as never,
+    });
+
+    await send(user, 'hello');
+
+    await waitFor(() => expect(done).toHaveBeenCalledWith(sent));
+  });
 });

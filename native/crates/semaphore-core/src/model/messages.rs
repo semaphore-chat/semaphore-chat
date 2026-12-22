@@ -1,6 +1,6 @@
 //! Message rows and their parts, list changes, mentions and the composer's draft.
 
-use super::{DraftFile, ErrorView, UploadView, UserView};
+use super::{ErrorView, OutgoingFile, UploadView, UserView};
 
 /// Inline formatting from a span's `bold`, `italic`, `strikethrough` and `code` flags.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -264,5 +264,5 @@ pub struct MessageDraft {
     pub reply_to_message_id: Option<String>,
     /// Sent after the message, as the web does: the message goes with `pendingAttachments` set to
     /// how many, then each file uploads against it. Core holds the bytes only until each one has.
-    pub files: Vec<DraftFile>,
+    pub files: Vec<OutgoingFile>,
 }

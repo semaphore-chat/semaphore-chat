@@ -12,6 +12,13 @@ import { CommunityRolesService } from '@/roles/community-roles.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { isPrismaError } from '@/common/utils/prisma.utils';
+import {
+  BULK_DELETE_TRANSACTION,
+  deleteChannelMessages,
+  lockForDelete,
+  releaseMessageFiles,
+  releaseOwnedFiles,
+} from '@/common/utils/file-release.utils';
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
 import { ChannelType, Prisma, ResourceType } from '@prisma/client';
 import {
@@ -254,9 +261,6 @@ export class CommunityService {
       throw new NotFoundException('Community not found');
     }
 
-    // Notify members before deletion so they still have the room subscription
-    this.eventEmitter.emit(RoomEvents.COMMUNITY_DELETED, { communityId: id });
-
     await this.cascadeDeleteCommunity(id);
   }
 
@@ -393,9 +397,6 @@ export class CommunityService {
       throw new NotFoundException('Community not found');
     }
 
-    // Notify members before deletion so they still have the room subscription
-    this.eventEmitter.emit(RoomEvents.COMMUNITY_DELETED, { communityId: id });
-
     await this.cascadeDeleteCommunity(id);
   }
 
@@ -403,6 +404,14 @@ export class CommunityService {
    * Delete a community and all associated records in a transaction.
    */
   private async cascadeDeleteCommunity(id: string): Promise<void> {
+    // Most messages go first, in batches (see deleteChannelMessages: if this
+    // stops halfway, deleting the community again finishes it)
+    for (const { id: channelId } of await this.databaseService.channel.findMany(
+      { where: { communityId: id }, select: { id: true } },
+    )) {
+      await deleteChannelMessages(this.databaseService, channelId);
+    }
+
     const channels = await this.databaseService.$transaction(async (tx) => {
       // First lock (order in channel-lock.util): joins and removals wait
       await tx.$queryRaw`SELECT "id" FROM "Community" WHERE "id" = ${id} FOR UPDATE`;
@@ -414,6 +423,18 @@ export class CommunityService {
         select: { id: true, type: true },
       });
       const channelIds = channels.map((c) => c.id);
+
+      // Messages and uploads landing now wait for the delete
+      const doomed = Prisma.sql`m."channelId" IN (SELECT "id" FROM "Channel" WHERE "communityId" = ${id})`;
+      await lockForDelete(tx, doomed, {
+        communityId: id,
+        lockChannels: () => tx.$queryRaw`
+          SELECT "id" FROM "Channel" WHERE "communityId" = ${id}
+          ORDER BY "id" FOR UPDATE`,
+        lockMemberships: () => tx.$queryRaw`
+          SELECT "id" FROM "Membership" WHERE "communityId" = ${id}
+          ORDER BY "id" FOR UPDATE`,
+      });
 
       // Delete records that depend on channels/messages
       if (channelIds.length > 0) {
@@ -441,6 +462,11 @@ export class CommunityService {
       await tx.channelMembership.deleteMany({
         where: { channel: { communityId: id } },
       });
+
+      // Files of the messages, and the community's own (images, emoji,
+      // sounds), would cascade with these rows; release them first
+      await releaseMessageFiles(tx, doomed);
+      await releaseOwnedFiles(tx, { communityId: id });
 
       await tx.message.deleteMany({
         where: { channel: { communityId: id } },
@@ -488,7 +514,10 @@ export class CommunityService {
       });
 
       return channels;
-    });
+    }, BULK_DELETE_TRANSACTION);
+
+    // Only once it is really gone; members' sockets are still in its room
+    this.eventEmitter.emit(RoomEvents.COMMUNITY_DELETED, { communityId: id });
 
     // The database delete has committed: close the voice channels' LiveKit
     // rooms and clear their voice presence (handled off the domain event).

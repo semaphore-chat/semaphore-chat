@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { notificationsControllerGetUnreadCountOptions } from '../api-client/@tanstack/react-query.gen';
+import { usePendingRequests } from '../data/friends';
 
 /**
- * Mirrors the unread notification count onto:
+ * Mirrors the unread notification count plus the incoming friend requests onto:
  *  - the installed PWA's icon via the Badging API (Android home screen /
  *    desktop taskbar; Chromium-only, feature-detected), and
  *  - the document title as a "(N) " prefix for browser-tab users.
@@ -16,9 +17,12 @@ export function useAppBadge(baseTitle: string): void {
     ...notificationsControllerGetUnreadCountOptions(),
     refetchOnWindowFocus: true,
   });
-  const unreadCount = data?.count ?? 0;
+  const { incoming } = usePendingRequests();
+  // As Discord does: friend requests waiting on you count too, whatever the alert settings say
+  const unreadCount = (data?.count ?? 0) + incoming.length;
 
-  // PWA icon badge
+  // PWA icon badge. Set again on focus: the service worker sets a countless flag on a push,
+  // which would stay if the count here does not change (read elsewhere meanwhile).
   useEffect(() => {
     if (!('setAppBadge' in navigator)) {
       return;
@@ -27,11 +31,16 @@ export function useAppBadge(baseTitle: string): void {
       setAppBadge: (count?: number) => Promise<void>;
       clearAppBadge: () => Promise<void>;
     };
-    if (unreadCount > 0) {
-      nav.setAppBadge(unreadCount).catch(() => {});
-    } else {
-      nav.clearAppBadge().catch(() => {});
-    }
+    const apply = () => {
+      if (unreadCount > 0) {
+        nav.setAppBadge(unreadCount).catch(() => {});
+      } else {
+        nav.clearAppBadge().catch(() => {});
+      }
+    };
+    apply();
+    window.addEventListener('focus', apply);
+    return () => window.removeEventListener('focus', apply);
   }, [unreadCount]);
 
   // Tab title unread prefix

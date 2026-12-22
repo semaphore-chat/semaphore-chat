@@ -15,10 +15,11 @@
  */
 import type { JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, Icon, LevelMeter, ListRow, SelectField, Stack, Text, type SelectOption } from '../../../../kit';
+import { Button, Icon, LevelMeter, ListRow, SelectField, Slider, Stack, Text, type SelectOption } from '../../../../kit';
 import { useCallDevices, type CallDevice, type CallDevicesSelection } from '../../../../data/callDevices';
 import { useMicLevel } from '../../../../data/micLevel';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
+import { useVoice, VoiceSessionType } from '../../../../contexts/VoiceContext';
 import { useVoiceSettings } from '../../../../hooks/useVoiceSettings';
 import { CLASSIC_VOICE_SETTINGS_PATH } from '../settings/sections';
 
@@ -61,6 +62,9 @@ export interface RoomVoiceSettingsViewProps {
   onSelectInput(deviceId: string): void;
   onSelectOutput(deviceId: string): void;
   onSelectCamera(deviceId: string): void;
+  /** Absent in a DM call: there is no soundboard. */
+  soundboardVolume?: number;
+  onSetSoundboardVolume?(volume: number): void;
   onMoreSettings(): void;
 }
 
@@ -80,6 +84,8 @@ export function RoomVoiceSettingsView({
   onSelectInput,
   onSelectOutput,
   onSelectCamera,
+  soundboardVolume,
+  onSetSoundboardVolume,
   onMoreSettings,
 }: RoomVoiceSettingsViewProps): JSX.Element {
   return (
@@ -136,6 +142,16 @@ export function RoomVoiceSettingsView({
             />
           </Stack>
         )}
+        {soundboardVolume !== undefined && onSetSoundboardVolume && (
+          <Slider
+            label="Soundboard volume"
+            value={soundboardVolume}
+            min={0}
+            max={100}
+            onChange={onSetSoundboardVolume}
+            formatValue={(value) => (value === 0 ? 'Off' : `${value}%`)}
+          />
+        )}
         <ListRow
           primary="More voice settings"
           leading={<Icon name="Settings" size="md" tone="secondary" />}
@@ -160,7 +176,8 @@ export function RoomVoiceSettings({ open, connected, camera }: RoomVoiceSettings
   const navigate = useNavigate();
   const devices = useCallDevices();
   const { canSpeak } = useVoicePublishPermissions();
-  const { inputMode, voiceActivityThreshold } = useVoiceSettings();
+  const { inputMode, voiceActivityThreshold, soundboardVolume, setSoundboardVolume } = useVoiceSettings();
+  const inChannel = useVoice().contextType === VoiceSessionType.Channel;
   const micLevel = useMicLevel(open && canSpeak);
   return (
     <RoomVoiceSettingsView
@@ -179,6 +196,8 @@ export function RoomVoiceSettings({ open, connected, camera }: RoomVoiceSettings
       onSelectInput={devices.switchInput}
       onSelectOutput={devices.switchOutput}
       onSelectCamera={devices.switchCamera}
+      soundboardVolume={inChannel ? soundboardVolume : undefined}
+      onSetSoundboardVolume={setSoundboardVolume}
       onMoreSettings={() => void navigate(CLASSIC_VOICE_SETTINGS_PATH)}
     />
   );

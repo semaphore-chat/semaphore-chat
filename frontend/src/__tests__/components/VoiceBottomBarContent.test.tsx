@@ -201,13 +201,6 @@ vi.mock('../../components/Voice/CaptureReplayModal', () => ({
   CaptureReplayModal: () => null,
 }));
 
-// The bar must not warm the soundboard up itself (useSoundboardWarmup owns it).
-const soundboard = vi.hoisted(() => ({ warmup: vi.fn(() => Promise.resolve()) }));
-vi.mock('../../features/voice/soundboardPlayer', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../features/voice/soundboardPlayer')>();
-  return { ...actual, soundboardPlayer: { ...actual.soundboardPlayer, warmup: soundboard.warmup } };
-});
-
 vi.mock('../../components/Voice/SoundboardButton', () => ({
   SoundboardButton: () => <button aria-label="Open soundboard">sb</button>,
 }));
@@ -1061,18 +1054,6 @@ describe('VoiceBottomBarContent', () => {
       } as never);
     });
 
-    it('publishes no soundboard track on mount, in a community call with a Room (the effects layer does)', () => {
-      phone();
-      vi.mocked(useVoiceConnection).mockReturnValue({
-        state: { ...voiceState, room: { localParticipant: {} } },
-        actions: { ...mockActions, playSoundboard: vi.fn() },
-      } as never);
-      renderWithProviders(<VoiceBottomBar />);
-
-      expect(screen.getByRole('button', { name: /more voice options/i })).toBeInTheDocument();
-      expect(soundboard.warmup).not.toHaveBeenCalled();
-    });
-
     it('renders exactly mic, deafen, camera, hang-up and "more" in the bar', () => {
       phone();
       renderWithProviders(<VoiceBottomBar />);
@@ -1256,5 +1237,20 @@ describe('VoiceBottomBarContent', () => {
       fireEvent.click(camera);
       expect(mockActions.toggleVideo).toHaveBeenCalled();
     });
+  });
+});
+
+describe('VoiceBottomBarContent: the mic a reconnect left off', () => {
+  it('shows the notice until dismissed', async () => {
+    voiceState = { ...defaultVoiceState };
+    vi.mocked(useVoiceConnection).mockReturnValue({ state: voiceState, actions: mockActions } as never);
+    vi.mocked(useLocalMediaState).mockReturnValue({ isCameraEnabled: false, isMicrophoneEnabled: false, isScreenShareEnabled: false, audioTrack: undefined, videoTrack: undefined });
+    const { setMicTurnedOff } = await import('../../features/voice/callMic');
+    setMicTurnedOff(true);
+    renderWithProviders(<VoiceBottomBar />);
+
+    expect(screen.getByRole('alert').textContent).toContain('Your microphone turned off while reconnecting.');
+    fireEvent.click(within(screen.getByRole('alert')).getByRole('button'));
+    expect(screen.queryByRole('alert')).toBeNull();
   });
 });

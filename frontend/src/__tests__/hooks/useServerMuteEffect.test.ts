@@ -3,6 +3,7 @@ import { renderHook } from '@testing-library/react';
 import { useServerMuteEffect } from '../../hooks/useServerMuteEffect';
 import { VoiceActionType } from '../../contexts/VoiceContext';
 import { playSound } from '../../hooks/useSound';
+import { cancelMicWait } from '../../features/voice/voiceActions';
 
 const mockDispatch = vi.fn();
 let mockRoom: { localParticipant: { setMicrophoneEnabled: ReturnType<typeof vi.fn> } } | null = null;
@@ -38,6 +39,8 @@ vi.mock('../../hooks/useRoom', () => ({
 vi.mock('../../hooks/useCurrentUser', () => ({
   useCurrentUser: vi.fn(() => ({ user: mockUser })),
 }));
+
+vi.mock('../../features/voice/voiceActions', () => ({ cancelMicWait: vi.fn() }));
 
 vi.mock('../../utils/logger', () => ({
   logger: { dev: vi.fn(), info: vi.fn(), warn: vi.fn(), error: vi.fn() },
@@ -87,6 +90,14 @@ describe('useServerMuteEffect', () => {
     });
 
     expect(mockRoom!.localParticipant.setMicrophoneEnabled).toHaveBeenCalledWith(false);
+  });
+
+  it('ends the wait for a mic lost in a reconnect when server-muted', () => {
+    renderHook(() => useServerMuteEffect());
+
+    serverEventCallback!({ channelId: 'ch-1', userId: 'user-1', user: { id: 'user-1', isServerMuted: true } });
+
+    expect(cancelMicWait).toHaveBeenCalledWith(mockRoom);
   });
 
   it('dispatches SET_SERVER_MUTED(false) when server-unmuted and does not play sound', () => {

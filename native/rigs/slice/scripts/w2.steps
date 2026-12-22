@@ -226,6 +226,8 @@ click notifications-mark-all
 wait core mentions 0
 wait core badge 3
 wait core requests NotificationsController_markAllAsRead >= 1
+# Core shows 0 before the window is told: wait for the button to go.
+wait core no-element notifications-mark-all
 wait idle
 shot 14-centre-all-read
 click dock-all

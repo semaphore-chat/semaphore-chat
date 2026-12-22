@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, vi, type MockInstance } from 'vitest';
+import { describe, it, expect, beforeEach, onTestFinished, vi, type MockInstance } from 'vitest';
 import { QueryClient } from '@tanstack/react-query';
 import { notificationsControllerGetChannelOverridesQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 import { handleReconnect } from '../../../socket-hub/handlers/reconnectHandlers';
+import { RECONNECT_LISTS_DELAY_MS } from '../../../socket-hub/handlers/listsRefetch';
 import { createInfiniteData, createMessage } from '../../test-utils';
 import { channelMessagesQueryKey, dmMessagesQueryKey } from '../../../utils/messageQueryKeys';
 
@@ -123,5 +124,19 @@ describe('handleReconnect', () => {
         queryKey: [{ _id: 'dmVoicePresenceControllerGetDmPresence' }],
       }),
     );
+  });
+});
+
+describe('handleReconnect and friend requests', () => {
+  it('refetches the pending requests, which the badge and the request alerts read', () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const queryClient = new QueryClient();
+    queryClient.setQueryData([{ _id: 'friendsControllerGetPendingRequests' }], { sent: [], received: [] });
+
+    handleReconnect(queryClient);
+    vi.advanceTimersByTime(RECONNECT_LISTS_DELAY_MS);
+
+    expect(queryClient.getQueryState([{ _id: 'friendsControllerGetPendingRequests' }])?.isInvalidated).toBe(true);
   });
 });

@@ -89,8 +89,8 @@ describe('useSoundboard', () => {
       { id: 's-2', fileId: 'f-2', name: 'Bruh', emoji: null },
     ]);
 
-    act(() => result.current.play('f-1'));
-    expect(voice.playSoundboard).toHaveBeenCalledWith('f-1');
+    act(() => result.current.play({ id: 's-1', fileId: 'f-1' }));
+    expect(voice.playSoundboard).toHaveBeenCalledWith({ id: 's-1', fileId: 'f-1' });
   });
 
   it('trims a blank emoji to null', async () => {
@@ -110,7 +110,7 @@ describe('useSoundboard', () => {
     const { result } = renderHook(() => useSoundboard('c-1', true), { wrapper });
     await waitFor(() => expect(result.current.status).toBe('ready'));
 
-    act(() => result.current.play('f-1'));
+    act(() => result.current.play({ id: 's-1', fileId: 'f-1' }));
     await waitFor(() => expect(logger.error).toHaveBeenCalledWith('[Soundboard] Failed to play sound', expect.any(Error)));
   });
 

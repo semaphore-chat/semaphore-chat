@@ -1,0 +1,287 @@
+/**
+ * Which soundboard sounds play in this call, and who is shown as playing one (#1309): the rules, without React,
+ * Web Audio or livekit-client. `soundEventPlayer.ts` supplies the audio and the singleton; `useSoundboardEvents`
+ * feeds it the socket events; `voiceActions` feeds it your own presses (from the POST's answer, never the event).
+ */
+import type {
+  SoundboardSoundPlayedPayload,
+  SoundboardSoundStoppedPayload,
+} from '@semaphore-chat/shared';
+
+/** A sound that could not start within this long of its event is dropped: out of context is worse than none. */
+export const LATE_AFTER_MS = 2_000;
+/** A badge stays at least this long. */
+export const BADGE_MIN_MS = 2_000;
+/** Sounds of different people that overlap; one more replaces the oldest. */
+export const MAX_SOUNDS = 8;
+/** The upload limit of a sound's length: how long your own stays stoppable when its length is not known here. */
+export const MAX_SOUND_MS = 30_000;
+
+export interface SoundOutput<Clip> {
+  load(fileId: string): Promise<Clip>;
+  /** The clip's length in seconds. */
+  duration(clip: Clip): number;
+  /** Resolves true once audio can actually be heard (an autoplay-blocked context never does). */
+  resume(): Promise<boolean>;
+  start(key: string, clip: Clip, gain: number, onEnded: () => void): void;
+  setGain(key: string, gain: number): void;
+  stop(key: string): void;
+}
+
+export interface SoundPrefs {
+  /** The overall soundboard volume, 0 to 100. */
+  volume(): number;
+  /** "Mute soundboard" for this person. */
+  muted(userId: string): boolean;
+  /** Your voice volume for this person, 0 to 200. */
+  userPercent(userId: string): number;
+}
+
+export interface SoundBadge {
+  playId: string;
+  name: string;
+  emoji: string | null;
+}
+
+export interface SoundEventsSnapshot {
+  badges: ReadonlyMap<string, SoundBadge>;
+  /** Your own sound that is playing, for the board's Stop. */
+  own: { playId: string; soundId: string; channelId: string } | null;
+  /** The server said to wait (429): the board's buttons are off. */
+  coolingDown: boolean;
+}
+
+export interface PlayOptions {
+  /** Your own press, from the POST's answer. */
+  own?: boolean;
+  /** `carrier: 'track'`: your own track play elsewhere; the entry lasts until it ends, and removing it stops it. */
+  track?: { ended: Promise<unknown>; stop: () => void };
+}
+
+/** `failed`: the file could not be fetched or decoded. `badge`: shown but deliberately not played here. */
+export type PlayResult = 'played' | 'badge' | 'ignored' | 'failed';
+
+interface Entry {
+  payload: SoundboardSoundPlayedPayload;
+  own: boolean;
+  /** Sounding (in the output, or as your own track). */
+  audible: boolean;
+  /** Audible through the output here, so it counts towards MAX_SOUNDS. */
+  inOutput: boolean;
+  /** It sounded and is over; only the badge is left. */
+  finished: boolean;
+  minElapsed: boolean;
+  arrived: number;
+  /** How long after `arrived` the entry is kept while it does not sound here. */
+  keepMs: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  stopTrack?: () => void;
+}
+
+export class SoundEvents<Clip> {
+  private channelId: string | null = null;
+  private communityId: string | null = null;
+  private selfId: string | null = null;
+  private blocked: ReadonlySet<string> = new Set();
+  /** One entry per person: a newer play replaces their last one. Insertion order is age. */
+  private readonly entries = new Map<string, Entry>();
+  private readonly listeners = new Set<() => void>();
+  private cooldownTimer: ReturnType<typeof setTimeout> | null = null;
+  private snapshot: SoundEventsSnapshot = { badges: new Map(), own: null, coolingDown: false };
+
+  constructor(
+    private readonly output: SoundOutput<Clip>,
+    private readonly prefs: SoundPrefs,
+    private readonly onError: (message: string, error: unknown) => void = () => undefined,
+  ) {}
+
+  /** The call you are in (`null`: none, which stops everything). */
+  setCall(channelId: string | null, communityId: string | null, selfId: string | null): void {
+    if (channelId !== this.channelId) this.stopAll();
+    this.channelId = channelId;
+    this.communityId = communityId;
+    this.selfId = selfId;
+  }
+
+  /** People you know to be server-muted: their sounds stop, and new ones don't start. */
+  setBlocked(userIds: ReadonlySet<string>): void {
+    this.blocked = userIds;
+    for (const userId of userIds) this.stopUser(userId);
+  }
+
+  /** `soundboardSoundPlayed`: your own is ignored (the POST's answer played it). */
+  received(payload: SoundboardSoundPlayedPayload): Promise<PlayResult> {
+    if (this.channelId === null || payload.channelId !== this.channelId || payload.userId === this.selfId) {
+      return Promise.resolve('ignored');
+    }
+    return this.played(payload);
+  }
+
+  async played(payload: SoundboardSoundPlayedPayload, options: PlayOptions = {}): Promise<PlayResult> {
+    const { userId, playId } = payload;
+    const own = options.own === true;
+    if (!own && this.blocked.has(userId)) return 'ignored';
+    if (this.entries.get(userId)?.payload.playId === playId) return 'ignored';
+    this.remove(userId);
+
+    const arrived = Date.now();
+    const entry: Entry = {
+      payload,
+      own,
+      audible: false,
+      inOutput: false,
+      finished: false,
+      minElapsed: false,
+      arrived,
+      // Everyone else hears your press even when you don't, so Stop must outlast the badge's minimum.
+      keepMs: own && payload.carrier === 'event' ? MAX_SOUND_MS : BADGE_MIN_MS,
+      timer: undefined,
+    };
+    this.entries.set(userId, entry);
+    this.arm(entry, BADGE_MIN_MS);
+
+    if (payload.carrier === 'track') {
+      if (options.track) {
+        entry.audible = true;
+        entry.stopTrack = options.track.stop;
+        void options.track.ended.finally(() => this.ended(entry));
+      }
+      this.publish();
+      return 'badge';
+    }
+    this.publish();
+
+    // Volume 0, or this person muted: the badge only, and no fetch.
+    if (this.prefs.volume() === 0 || (!own && this.prefs.muted(userId))) return 'badge';
+
+    let clip: Clip;
+    let audioRuns: boolean;
+    try {
+      clip = await this.output.load(payload.fileId);
+      if (own && this.isCurrent(entry)) {
+        // The length is known now: keep your own until the others are done hearing it.
+        entry.keepMs = Math.max(BADGE_MIN_MS, this.output.duration(clip) * 1000);
+        if (entry.minElapsed) this.arm(entry, entry.keepMs);
+      }
+      if (!this.isCurrent(entry) || Date.now() - arrived > LATE_AFTER_MS) return 'badge';
+      audioRuns = await this.output.resume();
+    } catch (error) {
+      // Stopped or left meanwhile: nothing went wrong that anyone should hear about.
+      if (!this.isCurrent(entry)) return 'badge';
+      this.onError(`Could not load the soundboard sound ${payload.fileId}`, error);
+      return 'failed';
+    }
+    // Stopped, replaced or left meanwhile; too late; or the browser still blocks audio.
+    if (!audioRuns || !this.isCurrent(entry) || Date.now() - arrived > LATE_AFTER_MS) return 'badge';
+
+    const playing = [...this.entries.values()].filter((other) => other.inOutput);
+    if (playing.length >= MAX_SOUNDS) this.drop(playing[0]);
+    entry.audible = true;
+    entry.inOutput = true;
+    this.output.start(playId, clip, this.gainFor(entry), () => this.ended(entry));
+    this.publish();
+    return 'played';
+  }
+
+  /** Stops only the play named by both `playId` and `userId`. */
+  stopped({ playId, userId }: Pick<SoundboardSoundStoppedPayload, 'playId' | 'userId'>): void {
+    if (this.entries.get(userId)?.payload.playId === playId) this.stopUser(userId);
+  }
+
+  stopUser(userId: string): void {
+    if (this.remove(userId)) this.publish();
+  }
+
+  /** `userTimedOut`: only for the community of this call. */
+  timedOut({ userId, communityId }: { userId: string; communityId: string }): void {
+    if (communityId === this.communityId) this.stopUser(userId);
+  }
+
+  stopAll(): void {
+    for (const userId of [...this.entries.keys()]) this.remove(userId);
+    if (this.cooldownTimer !== null) clearTimeout(this.cooldownTimer);
+    this.cooldownTimer = null;
+    this.publish();
+  }
+
+  /** A volume or "Mute soundboard" changed: applies to the sounds already playing. */
+  refreshGains(): void {
+    for (const entry of this.entries.values()) {
+      if (entry.inOutput) this.output.setGain(entry.payload.playId, this.gainFor(entry));
+    }
+  }
+
+  setCooldown(ms: number): void {
+    if (this.cooldownTimer !== null) clearTimeout(this.cooldownTimer);
+    this.cooldownTimer = setTimeout(() => {
+      this.cooldownTimer = null;
+      this.publish();
+    }, ms);
+    this.publish();
+  }
+
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  };
+
+  getSnapshot = (): SoundEventsSnapshot => this.snapshot;
+
+  /** Looks at the entry again `at` ms after it arrived: drop it, unless it sounds or is still to be kept. */
+  private arm(entry: Entry, at: number): void {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      const age = Date.now() - entry.arrived;
+      if (age >= BADGE_MIN_MS) entry.minElapsed = true;
+      if (entry.audible) return;
+      if (age < entry.keepMs) this.arm(entry, entry.keepMs);
+      else this.drop(entry);
+    }, Math.max(0, at - (Date.now() - entry.arrived)));
+  }
+
+  private gainFor(entry: Entry): number {
+    const { userId } = entry.payload;
+    if (entry.own) return 1;
+    return this.prefs.muted(userId) ? 0 : this.prefs.userPercent(userId) / 100;
+  }
+
+  private isCurrent(entry: Entry): boolean {
+    return this.entries.get(entry.payload.userId) === entry;
+  }
+
+  private ended(entry: Entry): void {
+    if (!this.isCurrent(entry)) return;
+    entry.audible = false;
+    entry.inOutput = false;
+    entry.finished = true;
+    if (entry.minElapsed) this.drop(entry);
+    else this.publish();
+  }
+
+  private drop(entry: Entry): void {
+    if (this.isCurrent(entry)) this.stopUser(entry.payload.userId);
+  }
+
+  private remove(userId: string): boolean {
+    const entry = this.entries.get(userId);
+    if (!entry) return false;
+    this.entries.delete(userId);
+    clearTimeout(entry.timer);
+    if (entry.inOutput) this.output.stop(entry.payload.playId);
+    if (entry.audible) entry.stopTrack?.();
+    return true;
+  }
+
+  private publish(): void {
+    const badges = new Map<string, SoundBadge>();
+    let own: SoundEventsSnapshot['own'] = null;
+    for (const [userId, entry] of this.entries) {
+      const { playId, name, emoji, soundId, channelId } = entry.payload;
+      badges.set(userId, { playId, name, emoji });
+      // Your press stays stoppable while it loads and while it sounds.
+      if (entry.own && !entry.finished) own = { playId, soundId, channelId };
+    }
+    this.snapshot = { badges, own, coolingDown: this.cooldownTimer !== null };
+    for (const listener of this.listeners) listener();
+  }
+}

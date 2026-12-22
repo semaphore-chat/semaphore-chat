@@ -183,13 +183,13 @@ fn a_removed_parent_quotes_no_spans() {
 
 #[test]
 fn a_message_of_files_alone_still_sends_one_empty_span() {
-    use crate::model::{DraftFile, MessageDraft};
+    use crate::model::{FileBody, MessageDraft, OutgoingFile};
     let files = MessageDraft {
         text: String::new(),
-        files: vec![DraftFile {
+        files: vec![OutgoingFile {
             name: "a.txt".into(),
             mime_type: "text/plain".into(),
-            bytes: vec![1],
+            body: FileBody::Bytes(vec![1]),
         }],
         ..MessageDraft::default()
     };

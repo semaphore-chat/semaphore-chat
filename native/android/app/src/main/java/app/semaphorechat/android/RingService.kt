@@ -97,7 +97,7 @@ class RingService : Service() {
 
     companion object {
         private const val TAG = "SemaphoreRing"
-        private const val NOTIFICATION_ID = 0x5e3c
+        internal const val NOTIFICATION_ID = 0x5e3d
         private const val ACTION_STOP = "app.semaphorechat.android.action.RING_STOP"
         private const val EXTRA_NAME = "name"
 

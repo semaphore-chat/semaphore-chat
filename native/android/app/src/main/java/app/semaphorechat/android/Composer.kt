@@ -35,11 +35,12 @@ import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPermissions
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
-import uniffi.semaphore.DraftFile
 import uniffi.semaphore.DraftMention
+import uniffi.semaphore.FileBody
 import uniffi.semaphore.MentionCandidate
 import uniffi.semaphore.MentionKind
 import uniffi.semaphore.MessageDraft
+import uniffi.semaphore.OutgoingFile
 import uniffi.semaphore.SemaphoreCoreInterface
 
 /**
@@ -543,7 +544,8 @@ class ComposerStore(
         synchronized(lock) {
             // An edit can't add files (its attach button is hidden; a late pick is dropped).
             if (mode is ComposerMode.Editing) return
-            fileProblem = attachProblem(files.size, picks, canAttach, channelName, maxFileBytes ?: uploadLimitNow(core))
+            val limit = maxFileBytes ?: uploadLimitNow(core)
+            fileProblem = attachProblem(files.size, picks, canAttach, channelName, limit) { typeLimitNow(core, it.mimeType, limit) }
             if (fileProblem == null) files += picks else picks.forEach { runCatching { it.discard() } }
             publish()
         }
@@ -622,7 +624,7 @@ class ComposerStore(
             try {
                 val mentions = draftMentions(text, picks, ::lookup)
                 // Read only now, one at a time and capped while reading (a picker's size can be wrong).
-                val drafts = withContext(Dispatchers.IO) { sending.map { DraftFile(it.name, it.mimeType, it.read()) } }
+                val drafts = withContext(Dispatchers.IO) { sending.map { OutgoingFile(it.name, it.mimeType, FileBody.Bytes(it.read())) } }
                 if (!core.atLiveEdge(conversation)) core.jumpToPresent(conversation)
                 core.sendMessageWithRow(conversation, MessageDraft(text, mentions, reply?.messageId, drafts))
                 // Sent: a shared file's or a photo's copy in the cache isn't needed any more.

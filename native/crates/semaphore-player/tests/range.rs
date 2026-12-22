@@ -346,7 +346,7 @@ async fn served(file: &str) -> (FakeServer, HttpBackend, String, u64) {
             FileUpload {
                 filename: file.into(),
                 mime_type: "video/webm".into(),
-                bytes: Arc::new(bytes),
+                source: semaphore_core::backend::UploadSource::Bytes(Arc::new(bytes)),
                 resource_type: semaphore_wire::enums::ResourceType::MessageAttachment,
                 // As the app uploads an attachment: for the message it belongs to, which is what
                 // the file routes' access check reads.

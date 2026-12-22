@@ -14,6 +14,7 @@ import { withTimeout } from './livekit-request-timeout.util';
 import {
   LIVEKIT_ISSUED_AT_ATTRIBUTE,
   LIVEKIT_SESSION_ATTRIBUTE,
+  LIVEKIT_SOUND_EVENTS_ATTRIBUTE,
   signIssuedAt,
   signSessionId,
 } from './livekit-token-attributes.util';
@@ -26,6 +27,22 @@ import {
 export interface LivekitParticipantRoom {
   roomName: string;
   attributes: Record<string, string>;
+}
+
+/** A soundboard press waits this long for LiveKit, then goes without it. */
+export const SOUNDBOARD_AUDIENCE_TIMEOUT_MS = 1000;
+
+/**
+ * LiveKit participant kinds that don't listen: ingress (1) and egress (2).
+ * The server SDK doesn't export the enum.
+ */
+const NON_LISTENING_KINDS: ReadonlySet<number> = new Set([1, 2]);
+
+/** Who is in the call, as far as playing a soundboard sound cares. */
+export interface SoundboardAudience {
+  senderConnected: boolean;
+  /** Someone else there can't play sounds from events. */
+  hasLegacyListener: boolean;
 }
 
 @Injectable()
@@ -99,6 +116,9 @@ export class LivekitService {
                 ),
               }
             : {}),
+          ...(createTokenDto.soundEvents
+            ? { [LIVEKIT_SOUND_EVENTS_ATTRIBUTE]: '1' }
+            : {}),
         },
       });
 
@@ -135,6 +155,7 @@ export class LivekitService {
         roomId,
         url: livekitUrl,
         expiresAt: new Date(Date.now() + tokenTtl * 1000),
+        soundEvents: true,
       };
 
       return response;
@@ -307,6 +328,48 @@ export class LivekitService {
         }`,
       );
       return [];
+    }
+  }
+
+  /**
+   * The soundboard's look at a room, in one LiveKit call. The replay recorder
+   * and ingress/egress participants don't listen. Null when LiveKit can't say
+   * (unreachable, slow, unconfigured).
+   */
+  async soundboardAudience(
+    roomId: string,
+    senderIdentity: string,
+  ): Promise<SoundboardAudience | null> {
+    if (!this.roomServiceClient) return null;
+    try {
+      const participants = await withTimeout(
+        this.roomServiceClient.listParticipants(roomId),
+        `listParticipants ${roomId}`,
+        SOUNDBOARD_AUDIENCE_TIMEOUT_MS,
+      );
+      return {
+        senderConnected: participants.some(
+          (p) => p.identity === senderIdentity,
+        ),
+        hasLegacyListener: participants.some(
+          (p) =>
+            p.identity !== senderIdentity &&
+            !NON_LISTENING_KINDS.has(p.kind) &&
+            !isReplayRecorderParticipant(p) &&
+            p.attributes?.[LIVEKIT_SOUND_EVENTS_ATTRIBUTE] !== '1',
+        ),
+      };
+    } catch (error) {
+      // No such room: nobody is connected
+      if ((error as { status?: unknown } | null)?.status === 404) {
+        return { senderConnected: false, hasLegacyListener: false };
+      }
+      this.logger.warn(
+        `Could not look up the soundboard audience of room ${roomId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+      return null;
     }
   }
 

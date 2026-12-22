@@ -5,6 +5,7 @@ import { IncomingCallProvider } from "../contexts/IncomingCallContext";
 import { IncomingCallListener } from "./DirectMessage/IncomingCallListener";
 import { IncomingCallBanner } from "./DirectMessage/IncomingCallBanner";
 import { useNotificationSideEffects } from "../hooks/useNotificationSideEffects";
+import { useFriendRequestAlerts } from "../hooks/useFriendRequestAlerts";
 import { useVoicePresenceSounds } from "../hooks/useVoicePresenceSounds";
 import { useDmCallRingFeed } from "../data/dmCallRing";
 
@@ -15,6 +16,9 @@ const LayoutHooksBridge: React.FC = () => {
     showDesktopNotifications: true,
     playSound: true,
   });
+
+  // Incoming friend requests (#1251): desktop alert, taken down once answered or withdrawn
+  useFriendRequestAlerts();
 
   // Voice presence sounds (other users joining/leaving your channel)
   useVoicePresenceSounds();

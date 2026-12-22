@@ -15,9 +15,12 @@ import { RoomName } from '@/common/utils/room-name.util';
 import {
   ALL_CAPABILITIES,
   canViewChannel,
+  channelActionsGranted,
   ChannelCapabilities,
   ChannelPermissionInput,
+  OverwriteInput,
   isVisibleToWholeCommunity,
+  VIEW_RULES,
   toCapabilities,
   postingRoleNames,
   PostingRole,
@@ -49,6 +52,9 @@ interface UserContext {
   timeoutsByCommunity: Map<string, Date>;
 }
 
+/** How many user ids one viewer query takes. */
+const ID_CHUNK = 10_000;
+
 /**
  * canViewChannel (plus the instance owner bypass) as a filter over the
  * channel's community memberships. The same rule written twice:
@@ -60,55 +66,60 @@ export function viewerWhere(
 ): Prisma.MembershipWhereInput {
   const { communityId, isPrivate, overwrites } = channel;
   const view = RbacActions.READ_CHANNEL;
-  const everyone = overwrites.find(
-    (o) => o.targetType === OverwriteTarget.EVERYONE,
-  );
-  const hiddenFromEveryone =
-    !!everyone?.deny.includes(view) && !everyone.allow.includes(view);
+  const hiddenByDefault =
+    isPrivate ||
+    overwrites.some(
+      (o) => o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
+    );
   const rows = (target: OverwriteTarget, side: 'allow' | 'deny') =>
     overwrites.filter((o) => o.targetType === target && o[side].includes(view));
   const roleIds = (side: 'allow' | 'deny') =>
     rows(OverwriteTarget.ROLE, side).flatMap((o) => o.roleId ?? []);
   const userIds = (side: 'allow' | 'deny') =>
     rows(OverwriteTarget.MEMBER, side).flatMap((o) => o.userId ?? []);
+  const [allowRoles, denyRoles] = [roleIds('allow'), roleIds('deny')];
+  const [allowUsers, denyUsers] = [userIds('allow'), userIds('deny')];
+  if (!hiddenByDefault && !denyRoles.length && !denyUsers.length) {
+    return { communityId };
+  }
+
   const holds = (ids: string[]) => ({
     communityId,
     isInstanceRole: false,
     roleId: { in: ids },
   });
+  const allowed = { user: { UserRoles: { some: holds(allowRoles) } } };
+  const notDenied = { user: { UserRoles: { none: holds(denyRoles) } } };
 
-  const [allowRoles, denyRoles] = [roleIds('allow'), roleIds('deny')];
-  const [allowUsers, denyUsers] = [userIds('allow'), userIds('deny')];
-
-  // What the overwrites say, as conditions that must all hold
-  const conditions: Prisma.MembershipWhereInput[] = [];
-  if (hiddenFromEveryone || denyRoles.length > 0 || denyUsers.length > 0) {
-    // EVERYONE and ROLE layers: any role's allow beats any role's deny
-    const byRole: Prisma.MembershipWhereInput[] = [
-      { user: { UserRoles: { some: holds(allowRoles) } } },
-    ];
-    if (!hiddenFromEveryone) {
-      byRole.push({ user: { UserRoles: { none: holds(denyRoles) } } });
-    }
-    // MEMBER layer, last: its allow wins, then its deny
-    conditions.push({
-      OR: [
-        { userId: { in: allowUsers } },
-        { AND: [{ userId: { notIn: denyUsers } }, { OR: byRole }] },
-      ],
-    });
+  // EVERYONE, ROLE and member list layers: any one of these shows the channel
+  const byRole: Prisma.MembershipWhereInput[] = [];
+  if (allowRoles.length && (!isPrivate || VIEW_RULES.roleAllowOpensPrivate)) {
+    byRole.push(allowed);
   }
-  // Privacy: overwrites never open a private channel to someone not listed
+  if (!hiddenByDefault) byRole.push(notDenied);
   if (isPrivate) {
-    conditions.push({
+    const listed = {
       user: { ChannelMembership: { some: { channelId: channel.id } } },
-    });
+    };
+    byRole.push(
+      VIEW_RULES.memberListBeatsRoleDeny
+        ? listed
+        : { AND: [listed, { OR: [allowed, notDenied] }] },
+    );
   }
 
-  if (conditions.length === 0) return { communityId };
   return {
     communityId,
-    OR: [{ user: { role: InstanceRole.OWNER } }, { AND: conditions }],
+    OR: [
+      { user: { role: InstanceRole.OWNER } },
+      // MEMBER layer, last: its allow wins, then its deny
+      ...(allowUsers.length ? [{ userId: { in: allowUsers } }] : []),
+      // With no layer left to show it, no clause: an empty nested OR would not
+      // match nothing
+      ...(denyUsers.length && byRole.length
+        ? [{ AND: [{ userId: { notIn: denyUsers } }, { OR: byRole }] }]
+        : byRole),
+    ],
   };
 }
 
@@ -307,6 +318,282 @@ export class ChannelAccessService {
   }
 
   /**
+   * The subset of `userIds` who see the channel, as it is stored or as it
+   * would be: `overwrites` replaces its EVERYONE and ROLE rows, `private` its
+   * privacy. For judging a change before it is saved.
+   */
+  async viewersAmong(
+    channelId: string,
+    userIds: string[],
+    change: {
+      overwrites?: Omit<OverwriteInput, 'userId'>[];
+      private?: boolean;
+    } = {},
+    db: Prisma.TransactionClient = this.databaseService,
+  ): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const channel = await db.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel) return new Set();
+    const proposed: ChannelPermissionRow = {
+      ...channel,
+      isPrivate: change.private ?? channel.isPrivate,
+      overwrites: change.overwrites
+        ? [
+            ...change.overwrites.map((o) => ({ ...o, userId: null })),
+            ...channel.overwrites.filter(
+              (o) => o.targetType === OverwriteTarget.MEMBER,
+            ),
+          ]
+        : channel.overwrites,
+    };
+    const where = viewerWhere(proposed);
+    const viewers = new Set<string>();
+    // Bounded statements: the list can be a whole community
+    for (let i = 0; i < userIds.length; i += ID_CHUNK) {
+      const members = await db.membership.findMany({
+        where: {
+          AND: [where, { userId: { in: userIds.slice(i, i + ID_CHUNK) } }],
+        },
+        select: { userId: true },
+      });
+      for (const { userId } of members) viewers.add(userId);
+    }
+    return viewers;
+  }
+
+  /**
+   * Whether the user sees every channel where the role is allowed (or denied)
+   * View, i.e. may hand the role out (or take it away).
+   */
+  async seesRoleViewChannels(
+    userId: string,
+    communityId: string,
+    roleId: string,
+    side: 'allow' | 'deny',
+  ): Promise<boolean> {
+    const rows = await this.databaseService.channelPermissionOverwrite.findMany(
+      {
+        where: { roleId, [side]: { has: RbacActions.READ_CHANNEL } },
+        select: { channelId: true },
+      },
+    );
+    if (rows.length === 0) return true;
+    const visible = new Set(await this.visibleChannelIds(userId, communityId));
+    return rows.every((r) => visible.has(r.channelId));
+  }
+
+  /**
+   * For a public channel about to turn private, inside that transaction and
+   * with the channel locked: drops the member-list rows of everyone who can't
+   * see it now. Public channels collect rows nobody chose (general lists
+   * everyone who joined), and a row would give the channel back to someone
+   * whose role is denied View.
+   */
+  async dropHiddenListRows(
+    tx: Prisma.TransactionClient,
+    channelId: string,
+  ): Promise<void> {
+    const channel = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel) return;
+    await tx.channelMembership.deleteMany({
+      where: {
+        channelId,
+        user: { memberships: { none: viewerWhere(channel) } },
+      },
+    });
+  }
+
+  /**
+   * seesRoleViewChannels again, inside the transaction that hands the role
+   * out or takes it away. Call this first: it locks the channels concerned
+   * (against overwrite saves, privacy changes and member-list removals, not
+   * against messages) and returns their ids. Then lock the users, then call
+   * stillSeesChannels.
+   */
+  async lockRoleViewChannels(
+    tx: Prisma.TransactionClient,
+    roleId: string,
+    side: 'allow' | 'deny',
+  ): Promise<string[]> {
+    const rows = await tx.channelPermissionOverwrite.findMany({
+      where: { roleId, [side]: { has: RbacActions.READ_CHANNEL } },
+      select: { channelId: true },
+    });
+    const ids = rows.map((r) => r.channelId).sort();
+    if (ids.length > 0) {
+      await tx.$queryRaw`
+        SELECT "id" FROM "Channel" WHERE "id" IN (${Prisma.join(ids)})
+        ORDER BY "id" FOR NO KEY UPDATE`;
+    }
+    return ids;
+  }
+
+  /** Whether the user sees all of them, keeping their own roles locked. */
+  async stillSeesChannels(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    communityId: string,
+    channelIds: string[],
+  ): Promise<boolean> {
+    if (channelIds.length === 0) return true;
+    await this.lockUserRoles(tx, userId, communityId);
+    for (const channelId of channelIds) {
+      const seen = await this.viewersAmong(channelId, [userId], {}, tx);
+      if (!seen.has(userId)) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Whether the user may still do `actions` in the channel, inside the
+   * transaction that writes on their behalf (the instance owner always may).
+   * The caller has locked the channel and the user's membership; this keeps
+   * their member-list row and roles until commit, so a removal that is still
+   * open is waited for.
+   */
+  async stillAllows(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    channelId: string,
+    actions: RbacActions[],
+  ): Promise<boolean> {
+    const user = await tx.user.findUnique({
+      where: { id: userId },
+      select: { role: true },
+    });
+    if (user?.role === InstanceRole.OWNER) return true;
+    await tx.$queryRaw`
+      SELECT "id" FROM "ChannelMembership"
+      WHERE "userId" = ${userId} AND "channelId" = ${channelId} FOR SHARE`;
+    const scope = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: { communityId: true },
+    });
+    if (!scope) return false;
+    const { communityId } = scope;
+    await this.lockUserRoles(tx, userId, communityId);
+    // Read after the lock, which may have waited
+    const channel = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel) return false;
+    const membership = await tx.membership.findUnique({
+      where: { userId_communityId: { userId, communityId } },
+      select: { id: true },
+    });
+    const listed = await tx.channelMembership.findUnique({
+      where: { userId_channelId: { userId, channelId } },
+      select: { id: true },
+    });
+    const roles = await tx.userRoles.findMany({
+      where: { userId, communityId, isInstanceRole: false },
+      select: { roleId: true, role: { select: { actions: true } } },
+    });
+    const timeout = await tx.communityTimeout.findUnique({
+      where: { communityId_userId: { communityId, userId } },
+      select: { expiresAt: true },
+    });
+    return channelActionsGranted(
+      {
+        userId,
+        baseActions: roles.flatMap((r) => r.role.actions),
+        roleIds: roles.map((r) => r.roleId),
+        isCommunityMember: !!membership,
+        isPrivate: channel.isPrivate,
+        hasChannelMembership: !!listed,
+        overwrites: channel.overwrites,
+        timedOut: !!timeout && timeout.expiresAt > new Date(),
+      },
+      actions,
+    );
+  }
+
+  /**
+   * Makes taking a community role from this user wait for the transaction.
+   * Only this community's rows, so admins of two communities can't block each
+   * other; instance roles play no part in channel access.
+   */
+  async lockUserRoles(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    communityId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id" FROM "UserRoles"
+      WHERE "userId" = ${userId} AND "communityId" = ${communityId}
+        AND "isInstanceRole" = false
+      ORDER BY "id"
+      FOR SHARE`;
+  }
+
+  /**
+   * The channels the user sees, or saw, with `roleId` held or not: what a role
+   * assignment or removal that is already stored changed.
+   */
+  async visibleChannelIdsWithRole(
+    userId: string,
+    communityId: string,
+    roleId: string,
+    held: boolean,
+  ): Promise<Set<string>> {
+    const [channels, ctx] = await Promise.all([
+      this.loadChannels([communityId]),
+      this.loadUserContext(userId, [communityId]),
+    ]);
+    const roleIds = new Set(ctx.roleIdsByCommunity.get(communityId) ?? []);
+    if (held) roleIds.add(roleId);
+    else roleIds.delete(roleId);
+    ctx.roleIdsByCommunity.set(communityId, [...roleIds]);
+    return new Set(
+      channels
+        .filter((c) => ctx.isOwner || canViewChannel(this.inputFor(ctx, c)))
+        .map((c) => c.id),
+    );
+  }
+
+  /**
+   * The channels whose audience can change when `roleId` is given to or taken
+   * from someone: those where it has a View entry. If the role is already
+   * deleted (its rows with it), every private channel, so a removal handled
+   * after the delete still takes them out.
+   */
+  async channelsAffectedByRole(
+    communityId: string,
+    roleId: string,
+  ): Promise<string[]> {
+    const rows = await this.databaseService.channelPermissionOverwrite.findMany(
+      {
+        where: {
+          roleId,
+          OR: [
+            { allow: { has: RbacActions.READ_CHANNEL } },
+            { deny: { has: RbacActions.READ_CHANNEL } },
+          ],
+        },
+        select: { channelId: true },
+      },
+    );
+    if (rows.length > 0) return rows.map((r) => r.channelId);
+    const role = await this.databaseService.role.findUnique({
+      where: { id: roleId },
+      select: { id: true },
+    });
+    if (role) return [];
+    const channels = await this.databaseService.channel.findMany({
+      where: { communityId, isPrivate: true },
+      select: { id: true },
+    });
+    return channels.map((c) => c.id);
+  }
+
+  /**
    * The channel's viewers as a membership filter, for listing them in pages
    * without loading the community. Null if the channel doesn't exist.
    */
@@ -375,8 +662,11 @@ export class ChannelAccessService {
   }
 
   /** audienceRoom for a channel id (the community room if it doesn't exist). */
-  async audienceRoomFor(channelId: string): Promise<string> {
-    const channel = await this.databaseService.channel.findUnique({
+  async audienceRoomFor(
+    channelId: string,
+    db: Pick<Prisma.TransactionClient, 'channel'> = this.databaseService,
+  ): Promise<string> {
+    const channel = await db.channel.findUnique({
       where: { id: channelId },
       select: CHANNEL_PERMISSION_SELECT,
     });
@@ -410,7 +700,7 @@ export class ChannelAccessService {
       const memberSet = new Set(members.map((m) => m.userId));
       return candidateIds.filter((id) => memberSet.has(id));
     }
-    const viewers = new Set(await this.viewerUserIds(channelId));
+    const viewers = await this.viewersAmong(channelId, candidateIds);
     return candidateIds.filter((id) => viewers.has(id));
   }
 
@@ -418,8 +708,9 @@ export class ChannelAccessService {
   async channelMemberIds(
     channelId: string,
     userIds: string[],
+    db: Prisma.TransactionClient = this.databaseService,
   ): Promise<string[]> {
-    const rows = await this.databaseService.channelMembership.findMany({
+    const rows = await db.channelMembership.findMany({
       where: { channelId, userId: { in: userIds } },
       select: { userId: true },
     });
@@ -477,7 +768,6 @@ export class ChannelAccessService {
 
   // ---------------------------------------------------------------------
 
-  // `restricted` ignores role and member denies of READ_CHANNEL (the API can't store them yet)
   private capabilitiesFor(
     ctx: UserContext,
     channel: ChannelPermissionRow,

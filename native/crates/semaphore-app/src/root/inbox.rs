@@ -1418,7 +1418,7 @@ pub(super) mod tests {
     }
 
     #[derive(Default)]
-    struct RecordingNotifier {
+    pub(in crate::root) struct RecordingNotifier {
         shown: Mutex<Vec<OsNotification>>,
         withdrawn: Mutex<Vec<String>>,
     }
@@ -1498,7 +1498,7 @@ pub(super) mod tests {
         }
     }
 
-    fn test_config(notifier: Arc<dyn Notifier>) -> crate::AppConfig {
+    pub(in crate::root) fn test_config(notifier: Arc<dyn Notifier>) -> crate::AppConfig {
         crate::AppConfig {
             secrets: Arc::new(NoSecrets),
             clock: Arc::new(TestClock),

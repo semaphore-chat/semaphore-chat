@@ -4,12 +4,12 @@
 //! `updateMessage`, which settles the row like any edit.
 //!
 //! A failed upload stays on its row with the server's reason until it's retried or removed; removing
-//! one releases its pending slot (an attach with no file). Core holds each file's bytes only until
-//! that file has been attached or removed.
+//! one releases its pending slot (an attach with no file). Core holds each file's bytes (or its
+//! path, deleting a copy it was given) only until that file has been attached or removed.
 
-use crate::backend::{FileUpload, UploadProgress};
+use crate::backend::{FileUpload, UploadProgress, UploadSource};
 use crate::client::{Core, Effect, State};
-use crate::model::{Conversation, DraftFile, ErrorView, UploadView};
+use crate::model::{Conversation, ErrorView, OutgoingFile, UploadView};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use semaphore_wire::enums::ResourceType;
@@ -27,7 +27,9 @@ pub(crate) struct UploadFile {
     id: u64,
     name: String,
     mime_type: String,
-    bytes: Arc<Vec<u8>>,
+    source: UploadSource,
+    /// Measured before the job was made.
+    size: u64,
     sent: u64,
     failed: Option<ErrorView>,
     running: bool,
@@ -56,19 +58,21 @@ impl UploadJob {
     pub fn new(
         conversation: Conversation,
         client_id: String,
-        files: Vec<DraftFile>,
+        files: Vec<(OutgoingFile, u64)>,
         has_text: bool,
         next: &mut u64,
     ) -> Self {
         let files = files
             .into_iter()
-            .map(|file| {
+            .map(|(file, size)| {
                 *next += 1;
+                let source = UploadSource::new(file.body);
                 UploadFile {
                     id: *next,
                     name: file.name,
                     mime_type: file.mime_type,
-                    bytes: Arc::new(file.bytes),
+                    size,
+                    source,
                     sent: 0,
                     failed: None,
                     running: false,
@@ -94,7 +98,7 @@ impl UploadJob {
             .map(|file| UploadView {
                 id: file.id,
                 name: file.name.clone(),
-                size_bytes: file.bytes.len() as u64,
+                size_bytes: file.size,
                 sent_bytes: file.sent,
                 failed: file.failed.clone(),
             })
@@ -183,6 +187,27 @@ pub(crate) fn has_text(dto: &wire::MessageDto) -> bool {
     crate::text::message_text_length(&spans) > 0
 }
 
+/// Why a file didn't arrive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileFailure {
+    pub error: CoreError,
+    /// The server said no (403): asking again gets the same answer.
+    pub refused: bool,
+    /// A 404: usually for good, but the server can also answer it for a passing fault.
+    pub missing: bool,
+    /// How long the server asked to be left alone.
+    pub retry_after_ms: Option<u64>,
+}
+
+/// Whether the server refused a file or has none, and how long it asked for.
+fn file_refusal(error: &crate::backend::BackendError) -> (bool, bool, Option<u64>) {
+    (
+        error.status == 403,
+        error.status == 404,
+        error.retry_after_ms,
+    )
+}
+
 fn failed(error: &crate::backend::BackendError) -> ErrorView {
     let mut view = error.view();
     if error.status == 413 && view.message.is_empty() {
@@ -212,20 +237,20 @@ impl Core {
                 Some((
                     message_id.clone(),
                     file.id,
+                    file.size,
                     FileUpload {
                         filename: file.name.clone(),
                         mime_type: file.mime_type.clone(),
-                        bytes: file.bytes.clone(),
+                        source: file.source.clone(),
                         resource_type: ResourceType::MessageAttachment,
                         resource_id: Some(message_id.clone()),
                     },
                     cancelled,
                 ))
             });
-            let Some((message_id, file_id, upload, cancelled)) = next else {
+            let Some((message_id, file_id, total, upload, cancelled)) = next else {
                 return;
             };
-            let total = upload.bytes.len() as u64;
             let progress = self.progress(nonce.clone(), file_id, total);
             let uploaded = tokio::select! {
                 biased;
@@ -321,7 +346,9 @@ impl Core {
             {
                 let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
                 let step = (total / PROGRESS_EVERY_FRACTION).max(1);
-                if sent < total && sent < last.0 + step && now < last.1 + PROGRESS_EVERY_MS {
+                // Less than last time is a file starting over, which the row hears at once.
+                let onward = sent >= last.0 && sent < last.0 + step;
+                if sent < total && onward && now < last.1 + PROGRESS_EVERY_MS {
                     return;
                 }
                 *last = (sent, now);
@@ -492,7 +519,23 @@ impl Core {
     /// A file's bytes, with the session's auth: an attachment, its thumbnail, an avatar or an
     /// emoji. Nothing is kept here; the caller caches.
     pub async fn file(&self, file_id: String, thumbnail: bool) -> Result<Vec<u8>, CoreError> {
-        let services = self.services().ok_or_else(|| unavailable("files"))?;
+        self.file_or_failure(file_id, thumbnail)
+            .await
+            .map_err(|failure| failure.error)
+    }
+
+    /// [`Self::file`], saying of a failure whether asking again could help.
+    pub async fn file_or_failure(
+        &self,
+        file_id: String,
+        thumbnail: bool,
+    ) -> Result<Vec<u8>, FileFailure> {
+        let services = self.services().ok_or_else(|| FileFailure {
+            error: unavailable("files"),
+            refused: false,
+            missing: false,
+            retry_after_ms: None,
+        })?;
         let fetched = if thumbnail {
             services
                 .backend
@@ -501,7 +544,15 @@ impl Core {
         } else {
             services.backend.file_controller_get_file(file_id).await
         };
-        fetched.map_err(|error| self.backend_failed(error))
+        fetched.map_err(|error| {
+            let (refused, missing, retry_after_ms) = file_refusal(&error);
+            FileFailure {
+                error: self.backend_failed(error),
+                refused,
+                missing,
+                retry_after_ms,
+            }
+        })
     }
 
     /// Bytes `start..=end` of a file, with the session's auth, for a client writing it out as it
@@ -518,5 +569,31 @@ impl Core {
             .file_controller_get_file_range(file_id, start, end)
             .await
             .map_err(|error| self.backend_failed(error))
+    }
+}
+
+#[cfg(test)]
+mod file_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_refusal_is_final() {
+        let error = |status| crate::backend::BackendError {
+            status,
+            code: semaphore_wire::enums::ErrorCode::Unknown("UNKNOWN".into()),
+            message: String::new(),
+            retryable: false,
+            retry_after_ms: Some(7),
+        };
+        assert_eq!(file_refusal(&error(403)), (true, false, Some(7)));
+        // Not for good at once: the server can answer it for a passing fault.
+        assert_eq!(file_refusal(&error(404)), (false, true, Some(7)));
+        for status in [0, 401, 408, 429, 500, 502, 503] {
+            assert_eq!(
+                file_refusal(&error(status)),
+                (false, false, Some(7)),
+                "{status}"
+            );
+        }
     }
 }

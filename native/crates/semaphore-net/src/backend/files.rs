@@ -46,17 +46,13 @@ impl FilesBackend for HttpBackend {
         })
     }
 
-    /// On a client of its own: the usual read deadline covers sending the whole request too, which a
-    /// large file on a slow link outlasts. Retried once after a refresh, as other calls are.
+    /// On a client of its own, with no read deadline: `upload::send` watches that the file keeps
+    /// moving instead. Retried once after a refresh, as other calls are, reading the file again.
     async fn file_upload_controller_upload_file(
         &self,
         file: semaphore_core::backend::FileUpload,
         progress: semaphore_core::backend::UploadProgress,
     ) -> BackendResult<wire::FileUploadResponseDto> {
-        let upload_timeouts = Timeouts {
-            read: crate::LONG_READ,
-            ..self.inner.timeouts
-        };
         let mut refreshed = false;
         loop {
             let (client, seen, can_refresh) = {
@@ -67,29 +63,22 @@ impl FilesBackend for HttpBackend {
                     .ok_or_else(|| failure("no server URL is set"))?;
                 let client = self
                     .inner
-                    .build_with(&url, state.access.as_ref(), upload_timeouts)
+                    .build_uploader(&url, state.access.as_ref())
                     .ok_or_else(|| failure("cannot build the HTTP client"))?;
                 (client, state.seen(), state.refresh.is_some())
             };
-            let result = client
-                .upload_file_streamed(
-                    &file.filename,
-                    &file.mime_type,
-                    file.bytes.clone(),
-                    &file.resource_type,
-                    file.resource_id.as_deref(),
-                    progress.clone(),
-                )
-                .await;
-            let error = match result {
-                Ok(value) => return Ok(value.into_inner()),
-                Err(error) => convert(error).await,
-            };
+            let error =
+                match upload::send(&client, &file, progress.clone(), self.inner.timeouts).await {
+                    Ok(value) => return Ok(value),
+                    Err(error) => error,
+                };
             if refreshed || !can_refresh || !is_unauthenticated(&error) {
                 return Err(error);
             }
             refreshed = true;
             self.refresh_shared(seen, None).await?;
+            // The file starts over.
+            progress(0);
         }
     }
 

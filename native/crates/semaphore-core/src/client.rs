@@ -59,7 +59,6 @@ pub(crate) enum Effect {
     /// Mark a conversation read up to this message: the reader is at the newest.
     MarkRead(Conversation, String),
     Send(String),
-    RefreshToken,
     /// The media engine ended the call, so the server should hear this client has left it.
     LeavePresence(String),
     /// The session ended under a live call: the engine leaves the room. No presence call, because
@@ -889,7 +888,6 @@ impl Core {
                 self.send_read_mark(conversation, message_id).await
             }
             Effect::Send(nonce) => self.run_send(nonce).await,
-            Effect::RefreshToken => self.refresh_token().await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
             Effect::Upload(nonce) => self.run_uploads(nonce).await,
             Effect::ReleaseSlot { message_id, .. } => self.release_slot(message_id).await,

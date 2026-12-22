@@ -2085,22 +2085,22 @@ async fn auth_lost_signs_out_and_clears_the_session() {
     assert_eq!(rig.backend.logged_out.load(Ordering::SeqCst), 0);
 }
 
+/// The transport refreshes and reauthenticates. Core doing it too would be a second refresh, of
+/// whatever session the backend holds by then.
 #[tokio::test]
-async fn token_expiring_refreshes_and_hands_the_socket_the_new_token() {
+async fn token_expiring_is_left_to_the_transport() {
     let rig = Rig::new().signed_in().await;
-    *rig.backend.access_token.lock().unwrap() = "e30.eyJleHAiOjIwMDB9.sig".into();
-    rig.realtime.ack(Ack::Now(Ok(vec![
-        json!({ "ok": true, "expiresAt": "2030-01-01T00:00:00.000Z" }),
-    ])));
     rig.core.ingest(event(
         "tokenExpiring",
         json!({ "expiresAt": "2026-09-22T18:02:00.000Z" }),
     ));
     rig.core.run_until_idle().await;
-    assert_eq!(rig.backend.refreshes.load(Ordering::SeqCst), 1);
-    let sent = rig.realtime.sent.lock().unwrap().clone();
-    assert_eq!(sent[0].0, "reauthenticate");
-    assert_eq!(sent[0].1["token"], json!("Bearer e30.eyJleHAiOjIwMDB9.sig"));
+    assert_eq!(rig.backend.refreshes.load(Ordering::SeqCst), 0);
+    assert!(rig.realtime.sent.lock().unwrap().is_empty());
+
+    rig.core.ingest(RealtimeEvent::Reauthenticated {
+        result: json!({ "ok": true, "expiresAt": "2030-01-01T00:00:00.000Z" }),
+    });
     rig.core.suspend();
     assert!(
         !rig.core.resume().refresh_token,

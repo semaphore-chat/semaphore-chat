@@ -142,10 +142,15 @@ export class WebsocketService {
   }
 
   /**
-   * Join all sockets in `sourceRoom` to the given rooms.
+   * Join all sockets in `sourceRoom` (one or several rooms) to the given rooms.
    * Typically sourceRoom is a userId (every user joins their own room on connect).
    */
-  joinSocketsToRoom(sourceRoom: string, rooms: string | string[]): void {
+  joinSocketsToRoom(
+    sourceRoom: string | string[],
+    rooms: string | string[],
+  ): void {
+    // An empty list of source rooms would mean every socket
+    if (sourceRoom.length === 0) return;
     if (!this.server) {
       this.logger.error(
         'Attempted to join sockets before server was initialized',
@@ -157,7 +162,7 @@ export class WebsocketService {
       this.server.in(sourceRoom).socketsJoin(rooms);
     } catch (error) {
       this.logger.error(
-        `Failed to join sockets in "${sourceRoom}" to rooms`,
+        `Failed to join sockets in "${String(sourceRoom)}" to rooms`,
         error,
       );
     }
@@ -167,7 +172,12 @@ export class WebsocketService {
    * Remove all sockets in `sourceRoom` from the given rooms.
    * Symmetric counterpart to `joinSocketsToRoom()`.
    */
-  removeSocketsFromRoom(sourceRoom: string, rooms: string | string[]): void {
+  removeSocketsFromRoom(
+    sourceRoom: string | string[],
+    rooms: string | string[],
+  ): void {
+    // An empty list of source rooms would mean every socket
+    if (sourceRoom.length === 0) return;
     if (!this.server) {
       this.logger.error(
         'Attempted to remove sockets before server was initialized',
@@ -179,9 +189,28 @@ export class WebsocketService {
       this.server.in(sourceRoom).socketsLeave(rooms);
     } catch (error) {
       this.logger.error(
-        `Failed to remove sockets in "${sourceRoom}" from rooms`,
+        `Failed to remove sockets in "${String(sourceRoom)}" from rooms`,
         error,
       );
+    }
+  }
+
+  /**
+   * Drop the connection of every socket in `room`. The session stays: clients
+   * reconnect and join their rooms afresh from the database.
+   */
+  disconnectSockets(room: string): void {
+    if (!this.server) {
+      this.logger.error(
+        'Attempted to disconnect sockets before server was initialized',
+      );
+      return;
+    }
+
+    try {
+      this.server.in(room).disconnectSockets(true);
+    } catch (error) {
+      this.logger.error(`Failed to disconnect sockets in "${room}"`, error);
     }
   }
 

@@ -20,6 +20,12 @@ import {
 import { WebsocketService } from '@/websocket/websocket.service';
 import { Channel as SharedChannel, ServerEvents } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
+import {
+  BULK_DELETE_TRANSACTION,
+  deleteChannelMessages,
+  lockForDelete,
+  releaseMessageFiles,
+} from '@/common/utils/file-release.utils';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { RoomName } from '@/common/utils/room-name.util';
 import { lockChannel, lockMembershipShared } from './channel-lock.util';
@@ -144,27 +150,62 @@ export class ChannelsService {
     }
   }
 
+  private assertPrivacyChangeRespectsRanks(
+    toPrivate: boolean,
+    channelId: string,
+    communityId: string,
+    actorId: string,
+    tx?: Prisma.TransactionClient,
+  ): Promise<void> {
+    return toPrivate
+      ? this.assertPrivatizingKeepsHigherRanks(
+          channelId,
+          communityId,
+          actorId,
+          tx,
+        )
+      : this.assertPublishingRespectsHigherRanks(
+          channelId,
+          communityId,
+          actorId,
+          tx,
+        );
+  }
+
   private async assertPrivatizingKeepsHigherRanks(
     channelId: string,
     communityId: string,
     actorId: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     const { best, isTop } = await this.permissionsService.getRank(
       actorId,
       communityId,
+      tx,
     );
     if (isTop) return;
     const higher = await this.permissionsService.usersRankedAtOrAbove(
       communityId,
       best,
       actorId,
+      tx,
     );
     const userIds = [...higher.keys()];
-    if (userIds.length === 0) return;
-    const inChannel = new Set(
-      await this.channelAccessService.channelMemberIds(channelId, userIds),
+    // Who sees it now and would not once private (the member list and roles
+    // allowed View keep it)
+    const before = await this.channelAccessService.viewersAmong(
+      channelId,
+      userIds,
+      {},
+      tx,
     );
-    if (userIds.some((u) => !inChannel.has(u))) {
+    const after = await this.channelAccessService.viewersAmong(
+      channelId,
+      userIds,
+      { private: true },
+      tx,
+    );
+    if ([...before].some((u) => !after.has(u))) {
       throw new ForbiddenException(
         'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
       );
@@ -180,21 +221,29 @@ export class ChannelsService {
     channelId: string,
     communityId: string,
     actorId: string,
+    tx?: Prisma.TransactionClient,
   ): Promise<void> {
     const { best, isTop } = await this.permissionsService.getRank(
       actorId,
       communityId,
+      tx,
     );
     if (isTop) return;
     const higher = await this.permissionsService.usersRankedAtOrAbove(
       communityId,
       best,
       actorId,
+      tx,
     );
-    const onList = await this.channelAccessService.channelMemberIds(channelId, [
-      ...higher.keys(),
+    const userIds = [...higher.keys()];
+    // On the member list, or seeing it through a role. An instance owner sees
+    // every channel anyway, so only their listing counts.
+    const [onList, viewers, owners] = await Promise.all([
+      this.channelAccessService.channelMemberIds(channelId, userIds, tx),
+      this.channelAccessService.viewersAmong(channelId, userIds, {}, tx),
+      this.permissionsService.instanceOwnerIds(userIds, tx),
     ]);
-    if (onList.length > 0) {
+    if (onList.length > 0 || [...viewers].some((u) => !owners.has(u))) {
       throw new ForbiddenException(
         'Making this channel public would expose it over members ranked at or above you; ask an admin',
       );
@@ -275,22 +324,14 @@ export class ChannelsService {
         // Public -> private is an @everyone view deny: it must not lock out
         // anyone ranked at or above the actor (peers included) unless they
         // are on the channel's member list already. Holders of the top
-        // role are exempt. These checks run outside the update's
-        // transaction, so they can be slightly outdated; we accept that.
-        // channel-visibility: public -> private, checked by rank below
-        if (updateChannelDto.isPrivate) {
-          await this.assertPrivatizingKeepsHigherRanks(
-            id,
-            before.communityId,
-            actor.id,
-          );
-        } else {
-          await this.assertPublishingRespectsHigherRanks(
-            id,
-            before.communityId,
-            actor.id,
-          );
-        }
+        // role are exempt. Checked here to refuse early, and again in
+        // the transaction.
+        await this.assertPrivacyChangeRespectsRanks(
+          updateChannelDto.isPrivate, // channel-visibility: direction
+          id,
+          before.communityId,
+          actor.id,
+        );
       }
 
       const { channel: updated, visibilityChanged } =
@@ -311,12 +352,59 @@ export class ChannelsService {
             throw new ConflictException('The channel just changed. Try again.');
           }
 
+          // The rights and rank checks above again, under the lock: the actor
+          // or someone ranked above them may have changed meanwhile
+          if (
+            locked &&
+            // channel-visibility: this request toggles privacy
+            locked.isPrivate !== updateChannelDto.isPrivate &&
+            before &&
+            actor.role !== InstanceRole.OWNER
+          ) {
+            await lockMembershipShared(tx, actor.id, before.communityId);
+            if (
+              !(await this.channelAccessService.stillAllows(tx, actor.id, id, [
+                RbacActions.UPDATE_CHANNEL,
+                RbacActions.MANAGE_CHANNEL_PERMISSIONS,
+              ]))
+            ) {
+              throw new ForbiddenException(
+                "You can't change the privacy of this channel",
+              );
+            }
+            await this.assertPrivacyChangeRespectsRanks(
+              !!updateChannelDto.isPrivate, // channel-visibility: direction
+              id,
+              before.communityId,
+              actor.id,
+              tx,
+            );
+          }
+
+          const hiding =
+            // channel-visibility: public -> private
+            !!locked && !locked.isPrivate && !!updateChannelDto.isPrivate;
+          // Judged while still public: whoever can't see it now must not be on
+          // the list that decides who sees it from here on
+          let actorSees = false;
+          if (hiding) {
+            await this.channelAccessService.dropHiddenListRows(tx, id);
+            actorSees = (
+              await this.channelAccessService.viewersAmong(
+                id,
+                [actor.id],
+                {},
+                tx,
+              )
+            ).has(actor.id);
+          }
+
           const channel = await tx.channel.update({
             where: { id },
             data: updateChannelDto,
           });
           // channel-visibility: keeps the actor on the member list after hiding it
-          if (locked && !locked.isPrivate && updateChannelDto.isPrivate) {
+          if (actorSees) {
             if (await lockMembershipShared(tx, actor.id, channel.communityId)) {
               // channel-visibility: writes the actor's own membership row
               await tx.channelMembership.upsert({
@@ -391,15 +479,15 @@ export class ChannelsService {
       );
     }
 
-    // Notify before deletion so clients still have the room subscription;
-    // only whoever could see the channel learns about it
-    this.websocketService.sendToRoom(
-      await this.channelAccessService.audienceRoomFor(id),
-      ServerEvents.CHANNEL_DELETED,
-      { communityId: channel.communityId, channelId: id },
-    );
+    // Most messages go first, in batches; nothing below refuses any more
+    await deleteChannelMessages(this.databaseService, id);
 
-    await this.databaseService.$transaction(async (tx) => {
+    const audience = await this.databaseService.$transaction(async (tx) => {
+      // Messages and uploads landing now wait for the delete
+      const doomed = Prisma.sql`m."channelId" = ${id}`;
+      await lockForDelete(tx, doomed, {
+        lockChannels: () => lockChannel(tx, id, 'UPDATE'),
+      });
       // Delete records that depend on channel messages
       await tx.notification.deleteMany({
         where: { channelId: id },
@@ -425,13 +513,29 @@ export class ChannelsService {
         where: { channelId: id },
       });
 
+      // The messages' files would cascade with them; release them first
+      await releaseMessageFiles(tx, doomed);
+
       await tx.message.deleteMany({
         where: { channelId: id },
       });
 
+      // Read while the channel is still there, and can't change visibility.
+      // Through `tx`: waiting sends may hold every other connection.
+      const room = await this.channelAccessService.audienceRoomFor(id, tx);
+
       await tx.channel.delete({
         where: { id },
       });
+      return room;
+    }, BULK_DELETE_TRANSACTION);
+
+    // Only once it is really gone. The sockets are still in their rooms (they
+    // leave on the domain event below), and only whoever could see the channel
+    // learns about it.
+    this.websocketService.sendToRoom(audience, ServerEvents.CHANNEL_DELETED, {
+      communityId: channel.communityId,
+      channelId: id,
     });
 
     // Emit domain event — the RoomSubscriptionHandler will remove sockets and,

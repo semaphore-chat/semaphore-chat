@@ -37,6 +37,7 @@ describe('ChannelsService', () => {
     channelAccessService = unitRef.get(ChannelAccessService);
     websocketService = unitRef.get(WebsocketService);
     permissionsService = unitRef.get(PermissionsService);
+    channelAccessService.stillAllows.mockResolvedValue(true);
     channelAccessService.audienceRoomFor.mockImplementation((id) =>
       Promise.resolve(`community:of-${id}`),
     );
@@ -366,6 +367,16 @@ describe('ChannelsService', () => {
       permissionsService.getRank.mockResolvedValue({ best: 20, isTop: false });
       permissionsService.usersRankedAtOrAbove.mockResolvedValue(new Map());
       channelAccessService.channelMemberIds.mockResolvedValue([]);
+      // Public: everyone sees it. Private: the member list does.
+      channelAccessService.viewersAmong.mockImplementation(
+        async (channelId, ids, change) =>
+          new Set(
+            change?.private
+              ? await channelAccessService.channelMemberIds(channelId, ids)
+              : ids,
+          ),
+      );
+      permissionsService.instanceOwnerIds.mockResolvedValue(new Set());
     });
 
     describe('public -> private (an @everyone view deny)', () => {
@@ -399,6 +410,7 @@ describe('ChannelsService', () => {
           'community-1',
           20,
           manager.id,
+          undefined,
         );
         expect(channelAccessService.channelMemberIds).toHaveBeenCalledWith(
           channelId,
@@ -442,9 +454,10 @@ describe('ChannelsService', () => {
         await service.update(channelId, { isPrivate: true }, manager);
 
         expect(upsertInTransaction).toBe(true);
-        // Channel locked for the change first, then the membership (shared)
+        // Channel locked for the change first, then the membership (shared):
+        // once for the rights recheck, once for the member-list row
         const sql = lockSql();
-        expect(sql).toHaveLength(3);
+        expect(sql).toHaveLength(5);
         expect(sql[0]).toContain('"Channel"');
         expect(sql[0]).toContain('FOR UPDATE');
         expect(sql[1]).toContain('"User"');
@@ -458,6 +471,26 @@ describe('ChannelsService', () => {
           create: { userId: manager.id, channelId, addedBy: manager.id },
           update: {},
         });
+      });
+
+      it('drops the member-list rows of those who cannot see it, before the flip', async () => {
+        await service.update(channelId, { isPrivate: true }, owner);
+
+        expect(channelAccessService.dropHiddenListRows).toHaveBeenCalledWith(
+          mockDatabase,
+          channelId,
+        );
+        expect(
+          channelAccessService.dropHiddenListRows.mock.invocationCallOrder[0],
+        ).toBeLessThan(mockDatabase.channel.update.mock.invocationCallOrder[0]);
+      });
+
+      it('does not put an actor who cannot see it on the member list', async () => {
+        channelAccessService.viewersAmong.mockResolvedValue(new Set());
+
+        await service.update(channelId, { isPrivate: true }, owner);
+
+        expect(mockDatabase.channelMembership.upsert).not.toHaveBeenCalled();
       });
 
       it('adds no row for an owner outside the community', async () => {
@@ -505,6 +538,40 @@ describe('ChannelsService', () => {
         expect(mockDatabase.channel.update).toHaveBeenCalled();
         expect(permissionsService.getRank).not.toHaveBeenCalled();
       });
+
+      it.each([
+        ['through a role', new Set(['admin']), new Set<string>(), true],
+        [
+          'only as the instance owner',
+          new Set(['admin']),
+          new Set(['admin']),
+          false,
+        ],
+      ])(
+        'private -> public over someone higher who sees it %s',
+        async (_name, sees, owners, refused) => {
+          mockDatabase.channel.findUnique.mockResolvedValue({
+            isPrivate: true,
+            communityId: 'community-1',
+          });
+          permissionsService.usersRankedAtOrAbove.mockResolvedValue(
+            new Map([['admin', []]]),
+          );
+          channelAccessService.viewersAmong.mockResolvedValue(sees);
+          permissionsService.instanceOwnerIds.mockResolvedValue(owners);
+          mockDatabase.channel.update.mockResolvedValue(
+            ChannelFactory.build({ id: channelId, isPrivate: false }),
+          );
+
+          const update = service.update(
+            channelId,
+            { isPrivate: false },
+            manager,
+          );
+          if (refused) await expect(update).rejects.toThrow(ForbiddenException);
+          else await update;
+        },
+      );
 
       it('private -> public is refused over someone ranked at or above', async () => {
         mockDatabase.channel.findUnique.mockResolvedValue({
@@ -729,6 +796,11 @@ describe('ChannelsService', () => {
   });
 
   describe('remove', () => {
+    beforeEach(() => {
+      // No messages left for the batches that run first
+      mockDatabase.message.findMany.mockResolvedValue([]);
+    });
+
     it('should cascade delete channel and related records', async () => {
       const channel = ChannelFactory.build();
 
@@ -775,6 +847,22 @@ describe('ChannelsService', () => {
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         RoomEvents.CHANNEL_DELETED,
         { channelId: channel.id, type: channel.type },
+      );
+    });
+
+    it('tells clients only once the channel is deleted', async () => {
+      const channel = ChannelFactory.build();
+      mockDatabase.channel.findUnique.mockResolvedValue(channel);
+      mockDatabase.channel.delete.mockRejectedValueOnce(new Error('timeout'));
+
+      await expect(service.remove(channel.id)).rejects.toThrow();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+
+      await service.remove(channel.id);
+      expect(
+        jest.mocked(websocketService.sendToRoom).mock.invocationCallOrder[0],
+      ).toBeGreaterThan(
+        mockDatabase.channel.delete.mock.invocationCallOrder[1],
       );
     });
 

@@ -66,6 +66,11 @@ export const isMobile = (): boolean => {
   return typeof window !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 };
 
+/** Android, whose browsers refuse `new Notification()` and leave an OS alert to the service worker. */
+export const isAndroid = (): boolean => {
+  return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
+};
+
 /**
  * Check if running on desktop browser (not Electron, not mobile)
  * Used to differentiate desktop web from mobile web

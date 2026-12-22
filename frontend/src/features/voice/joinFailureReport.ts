@@ -36,6 +36,8 @@ export function reportJoinFailure(attempt: JoinAttempt, now: number = Date.now()
       durationMs: attempt.durationMs,
       errorKind: attempt.errorKind,
       errorMessage: attempt.errorMessage?.slice(0, MESSAGE_MAX),
+      candidateTypes: candidateTypesOf(attempt.ice),
+      forcedRelay: attempt.ice?.forcedRelay,
     },
   });
 
@@ -49,6 +51,7 @@ export function reportJoinFailure(attempt: JoinAttempt, now: number = Date.now()
       message: (attempt.errorMessage ?? '').slice(0, MESSAGE_MAX),
       durationMs: Math.max(0, Math.round(attempt.durationMs)),
       candidateTypes: candidateTypes.length > 0 ? candidateTypes : undefined,
+      forcedRelay: attempt.ice?.forcedRelay,
       platform: isElectron() ? 'electron' : 'web',
       os: osName(),
       appVersion: getAppVersion().slice(0, 64),
