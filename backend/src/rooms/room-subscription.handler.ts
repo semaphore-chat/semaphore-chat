@@ -716,31 +716,37 @@ export class RoomSubscriptionHandler {
     channelId,
     communityId,
   }: ChannelMembershipRemovedEvent): Promise<void> {
-    this.websocketService.removeSocketsFromRoom(
-      RoomName.user(userId),
-      RoomName.channel(channelId),
-    );
-    this.websocketService.sendToRoom(
-      RoomName.user(userId),
-      ServerEvents.PRIVATE_CHANNEL_REMOVED,
-      { communityId, channelId },
-    );
-    this.announceViewersChanged(channelId, communityId);
-    this.logger.debug(`User ${userId} left private channel room ${channelId}`);
-    // Off the list doesn't always mean out of sight (e.g. a role allow of
-    // READ_CHANNEL): only someone who really lost view leaves the call. If
-    // that can't be checked, they leave too (with access they can rejoin).
+    // Off the list doesn't always mean out of sight (the instance owner, a
+    // role allow of READ_CHANNEL): only someone who really lost view leaves
+    // the room and the call. If that can't be checked, they leave too (with
+    // access they can rejoin).
+    let canView = false;
     try {
-      if (await this.channelAccessService.canViewChannel(userId, channelId)) {
-        return;
-      }
+      canView = await this.channelAccessService.canViewChannel(
+        userId,
+        channelId,
+      );
     } catch (error) {
       this.logger.error(
         `Failed to check access of ${userId} to channel ${channelId}`,
         error,
       );
     }
-    await this.removeFromVoiceChannel(channelId, [userId]);
+    // Before announceViewersChanged: that goes to the channel room
+    if (!canView) {
+      this.websocketService.removeSocketsFromRoom(
+        RoomName.user(userId),
+        RoomName.channel(channelId),
+      );
+    }
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.PRIVATE_CHANNEL_REMOVED,
+      { communityId, channelId },
+    );
+    this.announceViewersChanged(channelId, communityId);
+    this.logger.debug(`User ${userId} off private channel ${channelId}`);
+    if (!canView) await this.removeFromVoiceChannel(channelId, [userId]);
   }
 
   /** Tells the channel's viewers to refetch who else can see it. */

@@ -1065,6 +1065,38 @@ describe('RoomSubscriptionHandler', () => {
       );
     });
 
+    it('keeps someone who can still view it in the room (e.g. the instance owner)', async () => {
+      channelAccessService.canViewChannel.mockResolvedValue(true);
+
+      await handler.onChannelMembershipRemoved({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      expect(websocketService.removeSocketsFromRoom).not.toHaveBeenCalled();
+    });
+
+    it('takes a removed person out of the room before anything is sent to it', async () => {
+      channelAccessService.canViewChannel.mockResolvedValue(false);
+      mockDatabase.channel.findUnique.mockResolvedValue({ type: 'TEXT' });
+
+      await handler.onChannelMembershipRemoved({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      const left =
+        websocketService.removeSocketsFromRoom.mock.invocationCallOrder[0];
+      const announced = websocketService.sendToRoom.mock.calls.findIndex(
+        ([, event]) => event === ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+      );
+      expect(left).toBeLessThan(
+        websocketService.sendToRoom.mock.invocationCallOrder[announced],
+      );
+    });
+
     it('tells only that user their channel list changed', async () => {
       channelAccessService.canViewChannel.mockResolvedValue(true);
 

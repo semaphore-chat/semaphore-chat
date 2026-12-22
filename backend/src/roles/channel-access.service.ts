@@ -477,6 +477,7 @@ export class ChannelAccessService {
 
   // ---------------------------------------------------------------------
 
+  // `restricted` ignores role and member denies of READ_CHANNEL (the API can't store them yet)
   private capabilitiesFor(
     ctx: UserContext,
     channel: ChannelPermissionRow,

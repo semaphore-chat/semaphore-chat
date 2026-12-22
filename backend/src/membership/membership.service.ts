@@ -38,6 +38,11 @@ import { RoomName } from '@/common/utils/room-name.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 import { removeCommunityMemberData } from './member-removal.util';
 import {
+  afterMemberPageKey,
+  encodeMemberPageToken,
+  readMemberPageToken,
+} from './member-page-token.util';
+import {
   lockCommunityShared,
   lockUserForMembership,
 } from '@/channels/channel-lock.util';
@@ -326,30 +331,33 @@ export class MembershipService {
     continuationToken?: string,
     where: Prisma.MembershipWhereInput = { communityId },
   ): Promise<PaginatedMembershipsResponseDto> {
+    const after = continuationToken
+      ? await readMemberPageToken(
+          this.databaseService,
+          communityId,
+          continuationToken,
+        )
+      : undefined;
+
     const memberships = await this.databaseService.membership.findMany({
-      // The cursor is inclusive and its row is left out by id, not by
-      // `skip: 1`: a row that stopped matching `where` since the last page
-      // would make the skip drop the next one.
-      where: continuationToken
-        ? { AND: [where, { id: { not: continuationToken } }] }
-        : where,
+      // By position, not a Prisma cursor: the last row of the previous page
+      // may be gone by now
+      where: after ? { AND: [where, afterMemberPageKey(after)] } : where,
       include: {
         user: { select: PUBLIC_USER_SELECT },
       },
       // Order by joinedAt with id as a tiebreaker — joinedAt alone isn't
       // unique (bulk-created memberships can share a timestamp), and the
-      // cursor below relies on a stable, deterministic sort order.
+      // token relies on a stable, deterministic sort order.
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       take: limit,
-      ...(continuationToken ? { cursor: { id: continuationToken } } : {}),
     });
 
-    // Mirrors the messages cursor pattern: the token is the id of the last
-    // row returned, only emitted when the page was full (a partial page
-    // means we've reached the end).
+    // The token is the position of the last row returned, only emitted when
+    // the page was full (a partial page means we've reached the end).
     const nextToken =
       memberships.length === limit
-        ? memberships[memberships.length - 1].id
+        ? encodeMemberPageToken(memberships[memberships.length - 1])
         : undefined;
 
     const rolesByUserId = await this.rolesByUser(

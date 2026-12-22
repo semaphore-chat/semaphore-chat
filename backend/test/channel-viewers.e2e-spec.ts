@@ -221,6 +221,94 @@ describe('Channel viewers (e2e)', () => {
       );
     });
 
+    it.each([false, true])(
+      'goes on after the last person of a page leaves (private: %s)',
+      async (isPrivate) => {
+        const everyone: Who[] = ['plain', 'a', 'b', 'ab', 'listed'];
+        const id = await channel(isPrivate, isPrivate ? everyone : []);
+        const first = (await viewers('owner', id, '?limit=2').expect(200))
+          .body as Page;
+        const last = first.members[1].userId;
+        const where = { userId_communityId: { userId: last, communityId } };
+        const row = await f.db.membership.findUniqueOrThrow({ where });
+        await f.db.membership.delete({ where });
+        try {
+          const rest = (
+            await viewers(
+              'owner',
+              id,
+              `?limit=100&continuationToken=${first.continuationToken}`,
+            ).expect(200)
+          ).body as Page;
+          const seen = [...first.members, ...rest.members].map((m) => m.userId);
+          const all: Who[] = isPrivate
+            ? ['owner', ...everyone]
+            : ['owner', 'boss', ...everyone, 'bare'];
+          expect(seen.sort()).toEqual(ids(...all));
+        } finally {
+          await f.db.membership.create({ data: row });
+        }
+      },
+    );
+
+    it('neither skips nor doubles rows that joined within one millisecond', async () => {
+      // joinedAt is TIMESTAMP(3): microseconds are rounded away on write, so
+      // these store as equal or neighbouring milliseconds
+      const times: [Who, string][] = [
+        ['owner', '000100'],
+        ['boss', '000200'],
+        ['plain', '000400'],
+        ['a', '000600'],
+        ['b', '000900'],
+        ['ab', '001100'],
+        ['listed', '001200'],
+        ['bare', '001400'],
+      ];
+      for (const [who, micros] of times) {
+        await f.db.$executeRawUnsafe(
+          `UPDATE "Membership" SET "joinedAt" = '2031-01-01 00:00:00.${micros}' WHERE "userId" = '${f.id[who]}' AND "communityId" = '${communityId}'`,
+        );
+      }
+      const id = await channel(false);
+      for (const limit of [1, 2, 3]) {
+        const seen = await allPages('plain', id, limit);
+        expect([...seen].sort()).toEqual(ids(...times.map(([who]) => who)));
+      }
+    });
+
+    it('accepts a bare membership id as the token, while the row exists', async () => {
+      const id = await channel(false);
+      const first = (await viewers('owner', id, '?limit=2').expect(200))
+        .body as Page;
+      const bare = first.continuationToken!.split('_')[1];
+      const query = (token: string) => `?limit=100&continuationToken=${token}`;
+      const viaBare = await viewers('owner', id, query(bare)).expect(200);
+      const viaToken = await viewers(
+        'owner',
+        id,
+        query(first.continuationToken!),
+      ).expect(200);
+      expect(viaBare.body).toEqual(viaToken.body);
+    });
+
+    it.each([
+      '00000000-0000-4000-8000-000000000000',
+      'not%20a%20token',
+      'abc%00',
+      '1_abc%00',
+      '999999999999999_abc',
+      'a&continuationToken=b',
+    ])('answers 400 to the token %s', async (token) => {
+      const id = await channel(false);
+      const query = `?continuationToken=${token}`;
+      await viewers('owner', id, query).expect(400);
+      await f
+        .http()
+        .get(`/api/membership/community/${communityId}${query}`)
+        .set('Authorization', f.bearer('owner'))
+        .expect(400);
+    });
+
     it('reports restricted in the channel capabilities', async () => {
       const open = await channel(false);
       for (const [id, restricted] of [

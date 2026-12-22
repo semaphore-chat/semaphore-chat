@@ -16394,7 +16394,7 @@
           },
           "restricted": {
             "type": "boolean",
-            "description": "Not every community member sees the channel: list its viewers\n(GET /membership/channel/:channelId/viewers), not the community."
+            "description": "The channel is private or hidden from everyone by an overwrite (denies of\nREAD_CHANNEL on a role or member are not counted): list its viewers\n(GET /membership/channel/:channelId/viewers), not the community."
           }
         },
         "required": [

@@ -16,6 +16,7 @@ import {
   ConflictException,
   ForbiddenException,
   NotFoundException,
+  BadRequestException,
 } from '@nestjs/common';
 import {
   createMockDatabase,
@@ -822,6 +823,7 @@ describe('MembershipService', () => {
           communityId: community.id,
           userId: user.id,
           id: `membership-${index}`,
+          joinedAt: new Date(1000 + index),
         }),
         user,
       }));
@@ -835,7 +837,7 @@ describe('MembershipService', () => {
       const page1 = await service.findAllForCommunity(community.id, 2);
 
       expect(page1.members).toHaveLength(2);
-      expect(page1.continuationToken).toBe('membership-1');
+      expect(page1.continuationToken).toBe('1001_membership-1');
       expect(mockDatabase.membership.findMany).toHaveBeenLastCalledWith({
         where: { communityId: community.id },
         include: { user: { select: PUBLIC_USER_SELECT } },
@@ -858,12 +860,20 @@ describe('MembershipService', () => {
       expect(page2.continuationToken).toBeUndefined();
       expect(mockDatabase.membership.findMany).toHaveBeenLastCalledWith({
         where: {
-          AND: [{ communityId: community.id }, { id: { not: 'membership-1' } }],
+          AND: [
+            { communityId: community.id },
+            {
+              joinedAt: { gte: new Date(1001) },
+              OR: [
+                { joinedAt: { gt: new Date(1001) } },
+                { joinedAt: new Date(1001), id: { gt: 'membership-1' } },
+              ],
+            },
+          ],
         },
         include: { user: { select: PUBLIC_USER_SELECT } },
         orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
         take: 2,
-        cursor: { id: 'membership-1' },
       });
 
       // No overlap and no gaps across the two pages
@@ -873,6 +883,17 @@ describe('MembershipService', () => {
       expect(page2Ids).toEqual(users.slice(2, 3).map((u) => u.id));
       expect(page1Ids.filter((id) => page2Ids.includes(id))).toHaveLength(0);
     });
+
+    it.each(['a b', 'x_y', 'abc\u0000', '1_abc\u0000', '123456789012345_a'])(
+      'does not query with a malformed token %j',
+      async (token) => {
+        mockDatabase.membership.findMany.mockResolvedValue([]);
+        const page = service.findAllForCommunity('community-1', 2, token);
+        await expect(page).rejects.toThrow(BadRequestException);
+        expect(mockDatabase.membership.findFirst).not.toHaveBeenCalled();
+        expect(mockDatabase.membership.findMany).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('findViewersForChannel', () => {
