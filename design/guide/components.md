@@ -182,7 +182,8 @@ A small clickable pill: the height and type of a small Pill, as a control. Nativ
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`name`|text|none (required)|The accessible name (the tooltip says the same). Say what a press does, and change it with the state ("Watch Ann's screen", "Stop watching Ann's screen").|
+|`name`|text|none (required)|The accessible name, and an icon-only pill's tooltip. Say what a press does, and change it with the state ("Watch Ann's screen", "Stop watching Ann's screen").|
+|`tip`|text|none|Words for the tooltip. Give one to a pill with a word when the word does not say what a press does.|
 |`text`|text|none|The visible word. Without it the pill is an icon-only round toggle, as high as a small Pill.|
 |`icon`|a name from the icon set|none|An icon before the word, at the Pill's small icon size.|
 |`tone`|`neutral`, `danger`|`neutral`|The colour of the pill, as the Pill's.|
@@ -206,11 +207,12 @@ screen readers, so write it to read well as a tooltip too: sentence case, what a
 press does.
 
 **Tooltip.** Every IconButton shows its label as a [Tooltip](#tooltip)
-on hover and keyboard focus, also while disabled, `aria-disabled` or loading.
-The tooltip leaves out ", current" and the badge's words. `tip` puts other words
-there (why it is off, a shorter name). While the menu or panel the button opened
-is showing, there is no tooltip (web: `aria-expanded`; native: `popupOpen`).
-Never wrap an IconButton in a second tooltip.
+(web: hover and keyboard focus; native: hover), also while disabled,
+`aria-disabled` or loading. The tooltip leaves out ", current" and the badge's
+words. `tip` puts other words there (why it is off, a shorter name). While the
+menu or panel the button opened is showing, there is no tooltip (web:
+`aria-expanded`; native: `popupOpen`). Never wrap an IconButton in a second
+tooltip.
 On the web, Escape closes this tooltip and carries on (one press still closes the
 dialog or panel underneath), and a `tip` that differs from the name describes the
 button all the time. On the web a press also puts the
@@ -226,6 +228,7 @@ do.
 |`variant`|`ghost`, `soft`, `primary`, `danger`|`ghost`|The same looks as the Button variants of those names.|
 |`size`|`sm`, `md`, `lg`|`md`|The size of the button.|
 |`selected`|true, false|not set|Marks a toggle as on. It fills the button and gives the icon the accent colour.|
+|`popupOpen`|true, false|false|The menu or panel it opens is showing: no tooltip. Native only: the web reads `aria-expanded`.|
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list: today the Dock's. The button is then one stop of the list's single Tab stop. A disabled button ignores it. See [Dock](#dock).|
@@ -2187,10 +2190,12 @@ Stories: `kit-popover--open`, `kit-popover--open-compact`,
 A few words of text that name or explain a control.
 
 **Use it when** a control shows only an icon and a short name helps, or when a
-control needs one line of explanation. An IconButton brings its own. On the web
-so do a Button given `tip` (one that shows only an icon or emoji) and an Icon
-with a `label`, or with a `tip` when it alone carries meaning that is named
-elsewhere (pinned, private).
+control needs one line of explanation. An IconButton brings its own. In the
+native kit so do an icon-only PillButton and a row's icon-only menu items; an
+icon that alone carries meaning (muted, pinned, private) takes one through
+`tipped_mark`. On the web so do a Button given `tip` (one that shows only an
+icon or emoji) and an Icon with a `label`, or with a `tip` when it alone
+carries meaning that is named elsewhere (pinned, private).
 
 **Do not use it when** the text is long, holds a link or a button, or is the
 only place a piece of information lives. A Tooltip holds text only. Make it a
