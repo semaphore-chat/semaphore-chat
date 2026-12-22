@@ -12,7 +12,7 @@
 use super::{Act, Retry, RoomPerson, column, text_line};
 use crate::kit::{
     Avatar, AvatarSize, Button, ButtonSize, Icon, IconSize, ListRow, Pill, PillButton, PillSize,
-    PillTone, Presence, RowSize, Spinner, with_tip,
+    PillTone, Presence, RowSize, Spinner, tipped_mark,
 };
 use crate::theme::SemTheme;
 use crate::voice::StreamKind;
@@ -204,10 +204,22 @@ impl RenderOnce for VoiceRoomCard {
         // the speaker in the positive colour, so the open channel stays the only pill.
         .selected(self.open)
         .strong(here && !self.open)
-        .leading(if here && !self.open {
-            Icon::new(icon).color(sem.role.positive)
-        } else {
-            Icon::new(icon)
+        .leading({
+            let glyph = if here && !self.open {
+                Icon::new(icon).color(sem.role.positive)
+            } else {
+                Icon::new(icon)
+            };
+            if icon == LoungeIcon::Lock {
+                tipped_mark(
+                    SharedString::from(format!("channel-locked-{}", self.id)),
+                    glyph,
+                    "You can't join this room",
+                )
+                .into_any_element()
+            } else {
+                glyph.into_any_element()
+            }
         })
         .label(label)
         // Joining: a spinner, but the row still opens the room (ListRow's `busy` would ignore
@@ -279,17 +291,16 @@ impl RenderOnce for VoiceRoomCard {
                         .on_click(move |_, window, cx| {
                             act(&user, StreamKind::Camera, !watching, window, cx)
                         });
-                        with_tip(
-                            div().id(SharedString::from(format!("room-camera-tip-{}", person.id))),
-                            label,
-                        )
-                        .child(button)
-                        .into_any_element()
+                        button.into_any_element()
                     }
-                    None => Icon::new(LoungeIcon::Video)
-                        .size(ICON_SM)
-                        .color(sem.role.text_secondary)
-                        .into_any_element(),
+                    None => tipped_mark(
+                        SharedString::from(format!("room-camera-on-{}", person.id)),
+                        Icon::new(LoungeIcon::Video)
+                            .size(ICON_SM)
+                            .color(sem.role.text_secondary),
+                        "Camera on",
+                    )
+                    .into_any_element(),
                 };
                 marks.push(mark);
             }
@@ -307,18 +318,14 @@ impl RenderOnce for VoiceRoomCard {
                             label.clone(),
                         )
                         .text("Live")
+                        .tip(Some(label.clone()))
                         .tone(PillTone::Danger)
                         .pressed(watching)
                         .when(watching, |button| button.icon(LoungeIcon::Eye))
                         .on_click(move |_, window, cx| {
                             act(&user, StreamKind::Screen, !watching, window, cx)
                         });
-                        with_tip(
-                            div().id(SharedString::from(format!("room-live-tip-{}", person.id))),
-                            label,
-                        )
-                        .child(button)
-                        .into_any_element()
+                        button.into_any_element()
                     }
                     None => Pill::new("Live")
                         .tone(PillTone::Danger)

@@ -20,6 +20,7 @@ mod source;
 pub mod stories_impl;
 
 use crate::kit::PhonePane;
+use crate::kit::tipped_mark;
 use frame::pane_for;
 pub use source::{CoreSource, Load, MemberRow, RailCounts, ShellSource};
 
@@ -836,7 +837,11 @@ impl Shell {
                         .when(voice, |row| {
                             // A voice channel's header, as the web's pre-join: the voice
                             // icon, not the text channel's hash.
-                            row.child(Icon::new(LoungeIcon::Volume2).size(18.).color(secondary))
+                            row.child(tipped_mark(
+                                "channel-header-voice",
+                                Icon::new(LoungeIcon::Volume2).size(18.).color(secondary),
+                                "Voice channel",
+                            ))
                         })
                         .child(
                             crate::kit::type_text(TEXT_TITLE, title.clone())
@@ -848,7 +853,11 @@ impl Shell {
                                 .truncate(),
                         )
                         .when(channel.is_private, |row| {
-                            row.child(Icon::new(LoungeIcon::Lock).size(18.).color(secondary))
+                            row.child(tipped_mark(
+                                "channel-header-private",
+                                Icon::new(LoungeIcon::Lock).size(18.).color(secondary),
+                                "Private channel",
+                            ))
                         }),
                 )
                 .child(
@@ -871,6 +880,7 @@ impl Shell {
         let toggle = cx.entity().downgrade();
         let button = IconButton::new("header-more", LoungeIcon::Ellipsis, "More")
             .selected(self.more_open)
+            .popup_open(self.more_open)
             .track_focus(&self.more_focus)
             .on_click(move |_, _, cx| {
                 toggle

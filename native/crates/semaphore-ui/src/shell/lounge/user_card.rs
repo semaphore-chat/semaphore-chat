@@ -137,6 +137,7 @@ impl RenderOnce for UserCard {
         let account = self.on_account.clone();
         let button = IconButton::new("user-card-menu", LoungeIcon::Ellipsis, ACCOUNT_MENU_LABEL)
             .size(ControlSize::Sm)
+            .popup_open(self.account_menu.is_some())
             .when_some(self.menu_focus.as_ref(), |button, focus| {
                 button.track_focus(focus)
             })

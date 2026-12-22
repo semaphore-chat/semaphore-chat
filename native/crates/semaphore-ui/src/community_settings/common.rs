@@ -6,7 +6,6 @@ use crate::dms::names::user_name;
 use crate::kit::IconButtonVariant;
 use crate::kit::{
     Alert, Button, Dialog, IconButton, LinearProgress, Severity, Skeleton, Variant, spacing, text,
-    with_tip,
 };
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
@@ -197,6 +196,7 @@ pub(crate) fn action_icon(
     let label = label.into();
     let disabled = locked.is_some() || busy;
     let mut button = IconButton::new(id.clone(), icon, label)
+        .tip(locked.clone())
         .small()
         .disabled(disabled);
     if let Some(variant) = variant {
@@ -206,7 +206,8 @@ pub(crate) fn action_icon(
         button = button.on_click(on_click);
     }
     match locked {
-        Some(reason) => with_tip(div().id(SharedString::from(format!("{id}-locked"))), reason)
+        Some(_) => div()
+            .id(SharedString::from(format!("{id}-locked")))
             .test_support()
             .child(button)
             .into_any_element(),

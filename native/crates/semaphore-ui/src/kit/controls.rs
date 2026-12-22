@@ -324,8 +324,8 @@ impl RenderOnce for Button {
 /// A small clickable pill: the size and type of a small [`super::Pill`] (`Live`, a role), but a
 /// control. At rest it wears the pill's own look; hovered and pressed it tints like every button;
 /// `pressed(true)` (a toggle that is on) fills it. Give it a `text`, an `icon`, or both; with only
-/// an icon it is a round toggle the pill's height. `name` is the accessible name (and the
-/// tooltip's words, which the caller adds).
+/// an icon it is a round toggle the pill's height. `name` is the accessible name, and an
+/// icon-only pill's tooltip on hover.
 #[derive(IntoElement)]
 pub struct PillButton {
     id: ElementId,
@@ -338,6 +338,7 @@ pub struct PillButton {
     on: Option<Surface>,
     focus: Option<FocusHandle>,
     on_click: Option<ClickHandler>,
+    tip: Option<SharedString>,
 }
 
 impl PillButton {
@@ -352,7 +353,22 @@ impl PillButton {
             on: None,
             focus: None,
             on_click: None,
+            tip: None,
         }
+    }
+
+    /// A tooltip in place of the default: give one to a pill with a word when the word alone
+    /// does not say what a press does.
+    pub fn tip(mut self, tip: Option<impl Into<SharedString>>) -> Self {
+        self.tip = tip.map(Into::into);
+        self
+    }
+
+    /// What hovering shows: the given words, else the name of an icon-only pill.
+    pub fn tooltip_text(&self) -> Option<&SharedString> {
+        self.tip
+            .as_ref()
+            .or_else(|| self.text.is_none().then_some(&self.name))
     }
 
     /// The visible word.
@@ -444,6 +460,7 @@ impl RenderOnce for PillButton {
         let look = pill_button_look(&p, self.tone, self.pressed.unwrap_or(false), on);
         let ink = c(look.label);
         let round = self.text.is_none();
+        let tip = self.tooltip_text().cloned();
         let mut button = pill(
             self.id,
             self.focus,
@@ -460,7 +477,8 @@ impl RenderOnce for PillButton {
         .h(px(ICON_LG))
         .gap(px(SPACE_XS))
         .when(round, |button| button.w(px(ICON_LG)))
-        .when(!round, |button| button.px(px(SPACE_SM)));
+        .when(!round, |button| button.px(px(SPACE_SM)))
+        .when_some(tip, with_tip);
         if let Some(handler) = self.on_click {
             button = button.on_click(move |event, window, cx| handler(event, window, cx));
         }
@@ -560,8 +578,8 @@ pub fn icon_size(size: ControlSize) -> f32 {
     }
 }
 
-/// A round button that shows only an icon (`IconButton`). Its label is not shown; it names the
-/// button for screen readers.
+/// A round button that shows only an icon (`IconButton`). Its label is not drawn: it names the
+/// button for screen readers and is its tooltip on hover ([`IconButton::tip`] changes the words).
 #[derive(IntoElement)]
 pub struct IconButton {
     id: ElementId,
@@ -585,6 +603,8 @@ pub struct IconButton {
     danger_when_hot: bool,
     fill: bool,
     transmitting: bool,
+    tip: Option<SharedString>,
+    popup_open: bool,
 }
 
 impl IconButton {
@@ -611,7 +631,27 @@ impl IconButton {
             danger_when_hot: false,
             fill: false,
             transmitting: false,
+            tip: None,
+            popup_open: false,
         }
+    }
+
+    /// The tooltip's words in place of the label (why it is off, a shorter name); `None` keeps
+    /// the label. Never wrap the button in a second tooltip.
+    pub fn tip(mut self, tip: Option<impl Into<SharedString>>) -> Self {
+        self.tip = tip.map(Into::into);
+        self
+    }
+
+    /// The menu or panel this button opens is showing: no tooltip, so none covers it.
+    pub fn popup_open(mut self, open: bool) -> Self {
+        self.popup_open = open;
+        self
+    }
+
+    /// What hovering shows; `None` while its popup is open.
+    pub fn tooltip_text(&self) -> Option<&SharedString> {
+        (!self.popup_open).then(|| self.tip.as_ref().unwrap_or(&self.label))
     }
 
     /// As wide as its parent (a row of equal buttons), still its size's height.
@@ -787,6 +827,12 @@ impl RenderOnce for IconButton {
             .filter(|_| !self.selected)
             .unwrap_or(c(look.label));
         let icon_size = icon_size(self.size);
+        debug_assert!(
+            !self.label.trim().is_empty(),
+            "an icon button needs a label: it is its name and tooltip ({:?})",
+            self.id
+        );
+        let tip = self.tooltip_text().cloned();
         let label = icon_button_name(
             &self.label,
             self.current,
@@ -814,7 +860,8 @@ impl RenderOnce for IconButton {
             .accessibility_label(label)
             .when_some(self.tab_stop, |button, stop| button.tab_stop(stop))
             .size(px(self.size.height()))
-            .when(self.fill, |button| button.w_full());
+            .when(self.fill, |button| button.w_full())
+            .when_some(tip, with_tip);
         if let Some(handler) = self.on_click.filter(|_| state.acts()) {
             button = button.on_click(move |event, window, cx| handler(event, window, cx));
         } else if let Some(handler) = self.on_unavailable_press.filter(|_| state.unavailable) {

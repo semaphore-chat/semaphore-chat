@@ -259,3 +259,25 @@ fn resting_the_pointer_on_a_custom_emoji_names_it(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(named(cx).as_deref(), Some(":shipit:"));
 }
+
+#[gpui_kit::test]
+fn resting_the_pointer_on_a_standard_emoji_names_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let at = rig.with(cx, |_, window, _| {
+        window.find("emoji-\u{1F525}").bounds().center()
+    });
+    gpui_kit::VisualTestContext::from_window(rig.window, cx).simulate_mouse_move(
+        at,
+        None,
+        gpui_kit::Modifiers::default(),
+    );
+    cx.executor()
+        .advance_clock(std::time::Duration::from_millis(600));
+    cx.run_until_parked();
+    let named = rig.with(cx, |_, window, _| {
+        window
+            .try_find("tooltip")
+            .and_then(|tip| tip.label().map(str::to_owned))
+    });
+    assert_eq!(named, Some(semaphore_core::emoji::label("\u{1F525}")));
+}
