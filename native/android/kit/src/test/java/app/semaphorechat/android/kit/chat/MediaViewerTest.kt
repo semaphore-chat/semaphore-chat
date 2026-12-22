@@ -292,4 +292,25 @@ class MediaViewerTest {
         compose.waitForIdle()
         compose.onNodeWithText("2 of 3").assertIsDisplayed()
     }
+
+    @Test
+    fun aRotationWhileADismissedPictureSlidesAwayStillClosesOnce() {
+        val size = mutableStateOf(portrait)
+        val calls = show(size = size)
+        compose.mainClock.autoAdvance = false
+        compose.onNodeWithTag("media-viewer").performTouchInput {
+            down(center)
+            moveBy(Offset(0f, height * 0.2f))
+            moveBy(Offset(0f, height * 0.2f))
+            up()
+        }
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        assertEquals("still sliding", 0, calls.closed)
+
+        size.value = landscape
+        compose.mainClock.autoAdvance = true
+        compose.waitForIdle()
+        assertEquals(1, calls.closed)
+    }
 }

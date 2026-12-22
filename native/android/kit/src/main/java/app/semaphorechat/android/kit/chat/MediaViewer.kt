@@ -203,9 +203,17 @@ fun MediaViewer(
     val dismiss = remember { Animatable(0f) }
     var height by remember { mutableStateOf(0f) }
     var width by remember { mutableStateOf(0f) }
-    // A rotation cancels a drag before its end runs: the picture would stay displaced, paging off.
-    LaunchedEffect(width, height) { dismiss.snapTo(0f) }
     val close by rememberUpdatedState(onClose)
+    // Let go far enough to close, and sliding away: the slide ends in close().
+    var closing by remember { mutableStateOf(false) }
+    // A rotation cancels a drag before its end runs: the picture would stay displaced, paging off.
+    // It cancels a slide away too, which still closes.
+    LaunchedEffect(width, height) {
+        val leaving = closing
+        closing = false
+        dismiss.snapTo(0f)
+        if (leaving) close()
+    }
     val shown = items[pager.settledPage.coerceIn(0, items.lastIndex)]
     val progress = ZoomRules.dismissProgress(dismiss.value, height)
 
@@ -218,7 +226,9 @@ fun MediaViewer(
             if (ZoomRules.dismisses(dragY, velocity, height)) {
                 if (!still) {
                     val target = if (dragY < 0f) -height else height
+                    closing = true
                     dismiss.animateTo(target, tween(Tokens.Motion.FastMs.toInt()))
+                    closing = false
                 }
                 close()
             } else if (still) {
@@ -263,7 +273,10 @@ fun MediaViewer(
                     contentAlignment = Alignment.Center,
                 ) {
                     val onTap = { chromeShown = !chromeShown }
-                    val onDrag: (Float) -> Unit = { dy -> scope.launch { dismiss.snapTo(dy) } }
+                    val onDrag: (Float) -> Unit = { dy ->
+                        closing = false
+                        scope.launch { dismiss.snapTo(dy) }
+                    }
                     if (item.video) {
                         Gestures(
                             zoom = remember { mutableStateOf(Zoom()) },
