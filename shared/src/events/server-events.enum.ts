@@ -48,6 +48,12 @@ export enum ServerEvents {
   VOICE_CHANNEL_USER_LEFT = 'voiceChannelUserLeft',
   VOICE_CHANNEL_USER_UPDATED = 'voiceChannelUserUpdated',
 
+  // Soundboard
+  /** Someone in a voice channel pressed a sound; see its `carrier`. */
+  SOUNDBOARD_SOUND_PLAYED = 'soundboardSoundPlayed',
+  /** Stop it, if `userId` is who played that `playId`. */
+  SOUNDBOARD_SOUND_STOPPED = 'soundboardSoundStopped',
+
   // DM Voice Calls
   DM_VOICE_CALL_STARTED = 'dmVoiceCallStarted',
   DM_VOICE_USER_JOINED = 'dmVoiceUserJoined',

@@ -329,6 +329,65 @@ describe('Socket event contract (e2e)', () => {
     await seen(ServerEvents.VOICE_CHANNEL_USER_LEFT);
   });
 
+  it('soundboard: a sound played and stopped', async () => {
+    const database = app.get(DatabaseService);
+    const voice = app.get(VoicePresenceService);
+    const created = await http()
+      .post('/api/channels')
+      .set('Authorization', auth('owner'))
+      .send({ name: 'sounds', communityId, type: 'VOICE', isPrivate: false })
+      .expect(201);
+    const voiceId = (created.body as { id: string }).id;
+    await seen(ServerEvents.CHANNEL_CREATED);
+    for (const who of ['owner', 'member'] as const) {
+      await subscribe(socket[who]!);
+    }
+    const file = await database.file.create({
+      data: {
+        filename: 'contract-horn.mp3',
+        mimeType: 'audio/mpeg',
+        fileType: 'AUDIO',
+        size: 10,
+        checksum: 'contract-horn',
+        resourceType: 'SOUNDBOARD_SOUND',
+        storageType: 'LOCAL',
+        storagePath: '/tmp/contract-horn.mp3',
+      },
+    });
+    const sound = await database.soundboardSound.create({
+      data: { communityId, name: 'contract-horn', fileId: file.id },
+    });
+    await voice.joinVoiceChannelDirect(voiceId, account.member.id);
+
+    const res = await http()
+      .post(`/api/soundboard/channel/${voiceId}/play`)
+      .set('Authorization', auth('member'))
+      .send({ soundId: sound.id })
+      .expect(201);
+    const { playId } = res.body as { playId: string };
+    expectConforms('SoundboardSoundPlayedPayloadDto', 'play answer', res.body);
+    expect(
+      await seen(
+        ServerEvents.SOUNDBOARD_SOUND_PLAYED,
+        (p) => p.playId === playId,
+      ),
+    ).toEqual(res.body);
+
+    await http()
+      .post(`/api/soundboard/channel/${voiceId}/stop`)
+      .set('Authorization', auth('member'))
+      .send({ playId })
+      .expect(204);
+    expect(
+      await seen(
+        ServerEvents.SOUNDBOARD_SOUND_STOPPED,
+        (p) => p.playId === playId,
+      ),
+    ).toEqual({ playId, channelId: voiceId, userId: account.member.id });
+
+    await voice.leaveVoiceChannel(voiceId, account.member.id);
+  });
+
   it('voice in a DM: call started, declined, joined, left, ended', async () => {
     const voice = app.get(VoicePresenceService);
     const decline = () =>

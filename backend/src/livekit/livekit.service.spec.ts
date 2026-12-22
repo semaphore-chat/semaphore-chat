@@ -8,6 +8,7 @@ import { ROOM_SERVICE_CLIENT } from './providers/room-service.provider';
 import {
   LIVEKIT_ISSUED_AT_ATTRIBUTE,
   LIVEKIT_SESSION_ATTRIBUTE,
+  LIVEKIT_SOUND_EVENTS_ATTRIBUTE,
   verifyIssuedAt,
   verifySessionId,
 } from './livekit-token-attributes.util';
@@ -67,6 +68,120 @@ describe('LivekitService', () => {
 
   afterEach(() => {
     jest.clearAllMocks();
+  });
+
+  describe('soundboard', () => {
+    const attributesOfLastToken = () =>
+      (
+        (AccessToken as unknown as jest.Mock).mock.calls.at(-1) as [
+          string,
+          string,
+          { attributes: Record<string, string> },
+        ]
+      )[2].attributes;
+    const dto = { identity: 'user-123', roomId: 'room-456' };
+
+    it('marks a token that asked for sound events', async () => {
+      const result = await service.generateToken({
+        ...dto,
+        soundEvents: true,
+      });
+      expect(attributesOfLastToken()[LIVEKIT_SOUND_EVENTS_ATTRIBUTE]).toBe('1');
+      expect(result.soundEvents).toBe(true);
+    });
+
+    it.each([undefined, false])(
+      'leaves the mark off when soundEvents is %s, and still answers it',
+      async (soundEvents) => {
+        const result = await service.generateToken({ ...dto, soundEvents });
+        expect(attributesOfLastToken()).not.toHaveProperty(
+          LIVEKIT_SOUND_EVENTS_ATTRIBUTE,
+        );
+        expect(result.soundEvents).toBe(true);
+      },
+    );
+
+    const capable = (identity: string) => ({
+      identity,
+      kind: 0,
+      attributes: { [LIVEKIT_SOUND_EVENTS_ATTRIBUTE]: '1' },
+    });
+    const old = (identity: string, kind = 0) => ({
+      identity,
+      kind,
+      attributes: {},
+    });
+    const recorder = {
+      identity: 'replay-recorder-1',
+      kind: 0,
+      attributes: {},
+      permission: {
+        hidden: true,
+        canPublish: false,
+        canPublishData: false,
+      },
+    };
+    const audience = (...participants: object[]) => {
+      mockRoomServiceClient.listParticipants.mockResolvedValue(participants);
+      return service.soundboardAudience('room-456', 'me');
+    };
+
+    it('finds no old listener when everyone plays events', async () => {
+      await expect(audience(capable('me'), capable('a'))).resolves.toEqual({
+        senderConnected: true,
+        hasLegacyListener: false,
+      });
+    });
+
+    it('finds one old listener', async () => {
+      await expect(
+        audience(capable('me'), capable('a'), old('b')),
+      ).resolves.toEqual({ senderConnected: true, hasLegacyListener: true });
+    });
+
+    it('ignores the sender, the recorder, ingress and egress', async () => {
+      await expect(
+        audience(old('me'), recorder, old('in', 1), old('out', 2)),
+      ).resolves.toEqual({ senderConnected: true, hasLegacyListener: false });
+    });
+
+    it('says when the sender is not connected', async () => {
+      await expect(audience(capable('a'))).resolves.toMatchObject({
+        senderConnected: false,
+      });
+    });
+
+    it('treats a missing room as not connected', async () => {
+      mockRoomServiceClient.listParticipants.mockRejectedValue(
+        Object.assign(new Error('not found'), { status: 404 }),
+      );
+      await expect(
+        service.soundboardAudience('room-456', 'me'),
+      ).resolves.toEqual({ senderConnected: false, hasLegacyListener: false });
+    });
+
+    it('is null when LiveKit fails', async () => {
+      mockRoomServiceClient.listParticipants.mockRejectedValue(
+        new Error('down'),
+      );
+      await expect(
+        service.soundboardAudience('room-456', 'me'),
+      ).resolves.toBeNull();
+    });
+
+    it('is null when LiveKit takes over a second', async () => {
+      jest.useFakeTimers();
+      try {
+        mockRoomServiceClient.listParticipants.mockReturnValue(
+          new Promise(() => {}),
+        );
+        const result = service.soundboardAudience('room-456', 'me');
+        await jest.advanceTimersByTimeAsync(1000);
+        await expect(result).resolves.toBeNull();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
   });
 
   describe('generateToken', () => {
