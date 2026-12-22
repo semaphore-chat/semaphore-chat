@@ -45,11 +45,12 @@ export function actionsToStore(
 }
 
 /**
- * Runs a role edit, again from the read if the role changed under it and the
- * edit can be merged. Without `baseActions` the conflict goes to the caller.
+ * Runs a role edit, again from the read if the role changed under it and
+ * running it again is safe: its actions can be merged, or it sets none.
+ * Actions without `baseActions` send the conflict to the caller.
  */
 export async function retryRoleEdit<T>(
-  dto: { baseActions?: RbacActions[] },
+  dto: { actions?: RbacActions[]; baseActions?: RbacActions[] },
   edit: () => Promise<T>,
 ): Promise<T> {
   for (let attempt = 0; ; attempt++) {
@@ -58,7 +59,7 @@ export async function retryRoleEdit<T>(
     } catch (error) {
       const retry =
         error instanceof RoleChangedException &&
-        dto.baseActions &&
+        (dto.baseActions || !dto.actions) &&
         attempt < MAX_RETRIES;
       if (!retry) throw error;
     }

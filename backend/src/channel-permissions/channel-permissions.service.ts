@@ -140,6 +140,9 @@ export class ChannelPermissionsService {
       }))
       // An overwrite that changes nothing is not stored.
       .filter((o) => o.allow.length > 0 || o.deny.length > 0);
+    const targetRoleIds = [
+      ...new Set(rows.flatMap((r) => (r.roleId ? [r.roleId] : []))),
+    ];
 
     // Validation compares against what is stored, so the write only happens
     // if that is still stored: otherwise start over against the new state.
@@ -152,13 +155,36 @@ export class ChannelPermissionsService {
       ) {
         break;
       }
-      await this.validate(channel.communityId, rows, actor, stored.overwrites);
+      const positions = await this.validate(
+        channel.communityId,
+        rows,
+        actor,
+        stored.overwrites,
+      );
 
       written = await this.databaseService.$transaction(async (tx) => {
         // Serializes saves of this channel until commit
         await tx.$queryRaw`SELECT "id" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`;
+        // A role delete locks the role, then its overwrite rows: take the
+        // roles first too. One deleted meanwhile is for validation to report.
+        if (targetRoleIds.length > 0) {
+          const locked = await tx.$queryRaw<{ id: string }[]>`
+            SELECT "id" FROM "Role"
+            WHERE "id" IN (${Prisma.join(targetRoleIds)})
+              AND "communityId" = ${channel.communityId}
+            ORDER BY "id"
+            FOR KEY SHARE`;
+          if (locked.length !== targetRoleIds.length) return false;
+        }
         const now = await this.readStored(tx, channelId);
         if (now.revision !== stored.revision) return false;
+        // Nor may the ranks the check relied on have moved
+        if (
+          positions &&
+          (await this.positionsMoved(tx, channel.communityId, positions))
+        ) {
+          return false;
+        }
 
         await tx.channelPermissionOverwrite.deleteMany({
           where: { channelId, targetType: { in: API_TARGETS } },
@@ -243,6 +269,23 @@ export class ChannelPermissionsService {
     };
   }
 
+  private async positionsMoved(
+    database: Prisma.TransactionClient,
+    communityId: string,
+    seen: Map<string, number>,
+  ): Promise<boolean> {
+    const roles = await database.role.findMany({
+      where: { communityId },
+      select: { id: true, position: true },
+    });
+    const now = new Map(roles.map((r) => [r.id, r.position]));
+    return [...seen].some(([id, position]) => now.get(id) !== position);
+  }
+
+  /**
+   * Refuses a save the actor may not make. Returns the role positions the
+   * decision relied on, if it relied on any.
+   */
   private async validate(
     communityId: string,
     rows: {
@@ -253,7 +296,7 @@ export class ChannelPermissionsService {
     }[],
     actor: UserEntity,
     existing: OverwriteRow[],
-  ): Promise<void> {
+  ): Promise<Map<string, number> | undefined> {
     let everyoneCount = 0;
     const roleIds = new Set<string>();
 
@@ -365,13 +408,17 @@ export class ChannelPermissionsService {
     const everyoneChanged = changed.some((c) => c.roleId === null);
     if (changedRoleIds.size === 0 && !everyoneChanged) return;
 
-    const [{ best: actorBest, isTop }, communityRoles] = await Promise.all([
-      this.permissionsService.getRank(actor.id, communityId),
-      this.databaseService.role.findMany({
-        where: { communityId },
-        select: { id: true, name: true, position: true },
-      }),
-    ]);
+    // Positions are read before the rank, so a reorder in between shows up
+    // as a change at write time.
+    const communityRoles = await this.databaseService.role.findMany({
+      where: { communityId },
+      select: { id: true, name: true, position: true },
+    });
+    const positions = new Map(communityRoles.map((r) => [r.id, r.position]));
+    const { best: actorBest, isTop } = await this.permissionsService.getRank(
+      actor.id,
+      communityId,
+    );
 
     // 2a. No deny may be written on (or removed from) a role ranked at or
     // above the actor.
@@ -394,7 +441,7 @@ export class ChannelPermissionsService {
     // this channel, computed from the role set each of them actually holds
     // (a deny on a lower role they also hold counts). Holders of the
     // community's top-ranked role are exempt.
-    if (isTop) return;
+    if (isTop) return positions;
     const asInput = (m: Map<string, (typeof existing)[number]>) =>
       [...m.values()].map((o) => ({ ...o, userId: null }));
     const beforeSet = asInput(before);
@@ -415,5 +462,6 @@ export class ChannelPermissionsService {
         `This would remove ${[...stripped].join(', ')} from roles above yours; add allows for them or ask an admin`,
       );
     }
+    return positions;
   }
 }

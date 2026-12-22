@@ -1125,6 +1125,41 @@ describe('Channel permissions (e2e)', () => {
       ]);
     });
 
+    it('refuses a save for a role deleted while it was in flight', async () => {
+      const channelId = await createChannel('cp-deleted-role', false);
+      const role = await db.role.create({
+        data: { name: 'Short lived', communityId, position: 90 },
+      });
+      const hold = holdAfter(
+        app.get(ChannelPermissionsService),
+        'validate',
+        id.manager,
+      );
+      try {
+        const save = as('manager')
+          .put(`/api/channels/${channelId}/overwrites`, {
+            preset: 'CUSTOM',
+            overwrites: [
+              {
+                targetType: 'ROLE',
+                roleId: role.id,
+                allow: [RbacActions.CREATE_MESSAGE],
+                deny: [],
+              },
+            ],
+          })
+          .then((res) => res);
+        await hold.reached;
+        await db.role.delete({ where: { id: role.id } });
+        hold.release();
+        expect((await save).status).toBe(400);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect(await stored(channelId)).toEqual([]);
+    });
+
     it('refuses the second of two saves made from the same revision', async () => {
       const channelId = await createChannel('cp-revision', false);
       const url = `/api/channels/${channelId}/overwrites`;

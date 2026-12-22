@@ -1,3 +1,9 @@
+const pending: (() => void)[] = [];
+
+// Also when a test times out before the held step is reached, which skips its
+// own cleanup: nothing stays held or spied on for later tests.
+afterEach(() => pending.splice(0).forEach((cleanUp) => cleanUp()));
+
 /**
  * Overlaps two requests on purpose: the first call to `method` made for
  * `actorId` runs, then waits until released. Aimed at a step between a
@@ -26,5 +32,10 @@ export function holdAfter(target: object, method: string, actorId: string) {
       }
       return result;
     });
-  return { reached, release, restore: () => spy.mockRestore() };
+  const restore = () => spy.mockRestore();
+  pending.push(() => {
+    release();
+    restore();
+  });
+  return { reached, release, restore };
 }

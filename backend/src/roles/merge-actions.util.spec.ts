@@ -1,6 +1,11 @@
 import { ConflictException } from '@nestjs/common';
 import { RbacActions as A } from '@prisma/client';
-import { actionsToStore, mergeActions } from './merge-actions.util';
+import {
+  actionsToStore,
+  mergeActions,
+  retryRoleEdit,
+  RoleChangedException,
+} from './merge-actions.util';
 
 const [READ, SEND, BAN, KICK] = [
   A.READ_MESSAGE,
@@ -36,5 +41,22 @@ describe('actionsToStore', () => {
         actions: [SEND],
       }),
     ).toThrow(ConflictException);
+  });
+});
+
+describe('retryRoleEdit', () => {
+  it.each<[string, { actions?: A[]; baseActions?: A[] }, number]>([
+    ['merged actions', { actions: [SEND], baseActions: [READ] }, 2],
+    ['no actions', {}, 2],
+    ['actions without a base', { actions: [SEND] }, 1],
+  ])('%s', async (_name, dto, runs) => {
+    const edit = jest
+      .fn()
+      .mockRejectedValueOnce(new RoleChangedException())
+      .mockResolvedValue('saved');
+
+    await retryRoleEdit(dto, edit).catch(() => undefined);
+
+    expect(edit).toHaveBeenCalledTimes(runs);
   });
 });

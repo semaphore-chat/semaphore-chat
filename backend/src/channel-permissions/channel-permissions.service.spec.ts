@@ -75,6 +75,8 @@ describe('ChannelPermissionsService', () => {
       ),
     );
     db.role.count.mockResolvedValue(1);
+    // Both row locks; the role lock needs to find the role written for
+    db.$queryRaw.mockResolvedValue([{ id: MOD_ROLE }]);
     // Nothing stored yet; the actor is a Community Admin (position 10)
     // writing for the Moderator role (position 20)
     db.channelPermissionOverwrite.findMany.mockResolvedValue([]);
@@ -155,6 +157,49 @@ describe('ChannelPermissionsService', () => {
         service.replaceOverwrites(CHANNEL, announcement(), admin),
       ).rejects.toBeInstanceOf(ConflictException);
       expect(db.$transaction).toHaveBeenCalledTimes(4);
+      expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+    });
+
+    const denyForModerator = (): ReplaceChannelOverwritesDto => ({
+      preset: ChannelPreset.CUSTOM,
+      overwrites: [concurrentDeny],
+    });
+
+    it('locks the roles written for, and reports one deleted meanwhile', async () => {
+      db.$queryRaw.mockResolvedValue([]);
+      db.role.count.mockResolvedValueOnce(1).mockResolvedValue(0);
+
+      await expect(
+        service.replaceOverwrites(CHANNEL, denyForModerator(), admin),
+      ).rejects.toThrow(BadRequestException);
+
+      const sql = db.$queryRaw.mock.calls.map((c) =>
+        (c[0] as string[]).join('?'),
+      );
+      expect(sql[1]).toContain('FROM "Role"');
+      expect(sql[1]).toContain('FOR KEY SHARE');
+      expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('takes no role lock when no role is written for', async () => {
+      await service.replaceOverwrites(
+        CHANNEL,
+        { preset: ChannelPreset.NORMAL, overwrites: [] },
+        admin,
+      );
+      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks again when a role moves between the check and the write', async () => {
+      const moderator = { id: MOD_ROLE, name: 'Moderator', actions: [] };
+      db.role.findMany
+        .mockResolvedValueOnce([{ ...moderator, position: 20 }])
+        // Now above the actor, who may no longer deny anything on it
+        .mockResolvedValue([{ ...moderator, position: 5 }]);
+
+      await expect(
+        service.replaceOverwrites(CHANNEL, denyForModerator(), admin),
+      ).rejects.toThrow(ForbiddenException);
       expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
     });
 

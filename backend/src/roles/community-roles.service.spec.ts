@@ -1,6 +1,8 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { CommunityRolesService } from './community-roles.service';
+import { getDefaultCommunityRoles } from './default-roles.config';
+import { UpdateRoleDto } from './dto/update-role.dto';
 import { PermissionsService } from './permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import {
@@ -499,6 +501,80 @@ describe('CommunityRolesService', () => {
           ],
         },
       });
+    });
+
+    /** A non-owner actor who holds READ_MESSAGE only. */
+    const actorHoldsRead = () =>
+      mockDatabase.userRoles.findMany.mockResolvedValue([
+        { role: stored([RbacActions.READ_MESSAGE]) },
+      ]);
+    const editAs = (dto: UpdateRoleDto) =>
+      service.updateRole('role-123', 'community-123', dto, 'user-123');
+    const addDelete = {
+      baseActions: [],
+      actions: [RbacActions.DELETE_COMMUNITY],
+    };
+
+    it('runs a rename again when the role moved, guarding its position', async () => {
+      actorHoldsRead();
+      const before = stored([RbacActions.READ_MESSAGE]);
+      const moved = { ...before, position: before.position + 1 };
+      mockDatabase.role.findUnique
+        .mockResolvedValueOnce(before)
+        .mockResolvedValue(moved);
+      mockDatabase.role.findFirst.mockResolvedValue(null);
+      mockDatabase.role.update
+        .mockRejectedValueOnce(changed())
+        .mockResolvedValue(moved);
+
+      await editAs({ name: 'Renamed' });
+
+      expect(mockDatabase.role.update).toHaveBeenLastCalledWith({
+        where: { id: 'role-123', position: moved.position },
+        data: { name: 'Renamed', actions: undefined },
+      });
+    });
+
+    it('guards an edit of actions on the position too', async () => {
+      actorHoldsRead();
+      const role = stored([RbacActions.READ_MESSAGE]);
+      mockDatabase.role.findUnique.mockResolvedValue(role);
+      mockDatabase.role.update.mockResolvedValue(role);
+
+      await editAs({ actions: [RbacActions.READ_MESSAGE] });
+
+      expect(mockDatabase.role.update).toHaveBeenCalledWith({
+        where: {
+          id: 'role-123',
+          position: role.position,
+          actions: { equals: role.actions },
+        },
+        data: { name: undefined, actions: [RbacActions.READ_MESSAGE] },
+      });
+    });
+
+    it("refuses a merged edit that adds an action the actor doesn't hold", async () => {
+      actorHoldsRead();
+      mockDatabase.role.findUnique.mockResolvedValue(
+        stored([RbacActions.READ_MESSAGE]),
+      );
+
+      await expect(editAs(addDelete)).rejects.toThrow(ForbiddenException);
+      expect(mockDatabase.role.update).not.toHaveBeenCalled();
+    });
+
+    it("refuses on the retry when an action the actor doesn't hold was removed meanwhile", async () => {
+      actorHoldsRead();
+      mockDatabase.role.findUnique
+        .mockResolvedValueOnce(
+          stored([RbacActions.READ_MESSAGE, RbacActions.DELETE_COMMUNITY]),
+        )
+        .mockResolvedValue(stored([RbacActions.READ_MESSAGE]));
+      mockDatabase.role.update.mockRejectedValue(changed());
+
+      await expect(editAs(addDelete)).rejects.toThrow(ForbiddenException);
+      // The first write found the role changed; no second one puts it back
+      expect(mockDatabase.role.update).toHaveBeenCalledTimes(1);
     });
 
     it('409s after three retries', async () => {
@@ -1494,6 +1570,38 @@ describe('CommunityRolesService', () => {
         });
         expect(args.data).not.toHaveProperty('UserRoles');
       }
+    });
+  });
+
+  describe('resetDefaultsAsActor', () => {
+    it('judges what is granted on the roles as stored in the transaction', async () => {
+      const defaults = getDefaultCommunityRoles();
+      mockDatabase.$transaction.mockImplementation((fn: any) =>
+        fn(mockDatabase),
+      );
+      // Read outside the transaction, every role is still at its default
+      mockDatabase.role.findMany.mockResolvedValue(
+        defaults.map((r) => RoleFactory.build(r)),
+      );
+      // By the time of the write, an action was removed from one
+      mockDatabase.role.findFirst.mockResolvedValue(
+        RoleFactory.build({
+          ...defaults[0],
+          actions: defaults[0].actions.slice(1),
+        }),
+      );
+      mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
+      await expect(
+        service.resetDefaultsAsActor(
+          { id: 'user-123', role: 'USER' },
+          'community-123',
+        ),
+      ).rejects.toThrow(ForbiddenException);
+
+      expect(mockDatabase.$queryRaw).toHaveBeenCalled();
+      expect(mockDatabase.role.update).not.toHaveBeenCalled();
+      expect(mockDatabase.role.create).not.toHaveBeenCalled();
     });
   });
 

@@ -346,27 +346,21 @@ export class CommunityRolesService {
     communityId: string,
   ): Promise<CommunityRolesResponseDto> {
     const st = await this.standing(actor, communityId);
-    if (!st.isOwner) {
-      const roles = await this.databaseService.role.findMany({
-        where: { communityId },
-      });
-      for (const target of getDefaultCommunityRoles()) {
-        const existing = roles.find((r) => r.name === target.name);
-        const granted = target.actions.filter(
-          (a) => !existing?.actions.includes(a),
-        );
-        const changes =
-          !existing ||
-          granted.length > 0 ||
-          existing.actions.length !== target.actions.length ||
-          existing.position !== target.position;
-        if (!changes) continue;
-        if (existing) this.assertRoleBelowActor(st, existing.position);
-        this.assertRoleBelowActor(st, target.position);
-        this.assertHolds(st, granted);
-      }
-    }
-    return this.resetDefaultCommunityRoles(communityId);
+    return this.resetDefaultCommunityRoles(communityId, (target, existing) => {
+      if (st.isOwner) return;
+      const granted = target.actions.filter(
+        (a) => !existing?.actions.includes(a),
+      );
+      const changes =
+        !existing ||
+        granted.length > 0 ||
+        existing.actions.length !== target.actions.length ||
+        existing.position !== target.position;
+      if (!changes) return;
+      if (existing) this.assertRoleBelowActor(st, existing.position);
+      this.assertRoleBelowActor(st, target.position);
+      this.assertHolds(st, granted);
+    });
   }
 
   async getUserRolesForCommunity(
@@ -645,17 +639,32 @@ export class CommunityRolesService {
    * Reset default community roles to their default permissions.
    * Creates missing default roles and resets permissions on existing ones.
    * Preserves user assignments and custom roles.
+   *
+   * `check` sees each default role as stored, locked, right before it is
+   * written; throwing from it rolls the whole reset back.
    */
   async resetDefaultCommunityRoles(
     communityId: string,
+    check?: (
+      target: ReturnType<typeof getDefaultCommunityRoles>[number],
+      existing: { actions: RbacActions[]; position: number } | null,
+    ) => void,
   ): Promise<CommunityRolesResponseDto> {
     const defaultRoles = getDefaultCommunityRoles();
 
     await this.databaseService.$transaction(async (tx) => {
+      // Holds off other edits and deletes of these roles until commit
+      await tx.$queryRaw`
+        SELECT "id" FROM "Role"
+        WHERE "communityId" = ${communityId}
+        ORDER BY "id"
+        FOR NO KEY UPDATE`;
+
       for (const defaultRole of defaultRoles) {
         const existing = await tx.role.findFirst({
           where: { name: defaultRole.name, communityId },
         });
+        check?.(defaultRole, existing);
 
         if (existing) {
           await tx.role.update({
@@ -1051,15 +1060,15 @@ export class CommunityRolesService {
       }
     }
 
-    // The escalation check above compared against the role as read; when the
-    // edit sets actions, only write if they are still what was read, or a
-    // concurrent edit that removed an action could be overwritten by someone
-    // who lacks it.
+    // The checks above compared against the role as read. Only write if what
+    // they relied on is still stored: its position for the actor's rank, and
+    // its actions when the edit sets them.
     let updatedRole: Awaited<ReturnType<typeof database.role.update>>;
     try {
       updatedRole = await database.role.update({
         where: {
           id: roleId,
+          ...(st && { position: existingRole.position }),
           ...(actions && { actions: { equals: existingRole.actions } }),
         },
         data: {
