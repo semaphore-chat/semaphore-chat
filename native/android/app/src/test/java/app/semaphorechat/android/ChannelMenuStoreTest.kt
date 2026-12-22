@@ -4,6 +4,10 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelLevel
 import app.semaphorechat.android.screens.ChannelLevelModel
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -36,10 +40,29 @@ class ChannelMenuStoreTest {
         var markFails = false
         var gate: CompletableDeferred<Unit>? = null
         var marked = 0
+        var held = false
+        private val heldCalls = AtomicInteger(0)
+        val firstHeld = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
 
         override fun level(channelId: String): ChannelNotifyLevelView {
             reads++
-            return ChannelNotifyLevelView(state, own, own ?: default)
+            if (!held) return ChannelNotifyLevelView(state, own, own ?: default)
+            return when (heldCalls.incrementAndGet()) {
+                1 -> {
+                    firstHeld.countDown()
+                    if (!releaseHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS)) {
+                        throw AssertionError("the held read was never released")
+                    }
+                    ChannelNotifyLevelView(LoadState.Loading, own, own ?: default)
+                }
+                2 -> {
+                    secondHeld.countDown()
+                    ChannelNotifyLevelView(LoadState.Ready, own, own ?: default)
+                }
+                else -> ChannelNotifyLevelView(state, own, own ?: default)
+            }
         }
         override fun defaultLevel() = default
         override suspend fun setLevel(channelId: String, level: NotifyLevel?) {
@@ -189,5 +212,68 @@ class ChannelMenuStoreTest {
         assertTrue(store.model.value.markFailed)
         store.dismissError()
         assertFalse(store.model.value.markFailed)
+    }
+
+    /** Without the read lock the second read stores Ready first, then the stale Loading overwrites it. */
+    private fun aLateReadDoesNotOverwriteANewerOne(
+        core: FakeBackend,
+        snapshotReady: () -> Boolean,
+        firstRead: () -> Unit,
+        secondRead: () -> Unit,
+    ) {
+        val firstFailure = AtomicReference<Throwable?>()
+        val secondFailure = AtomicReference<Throwable?>()
+        val first = Thread({
+            try {
+                firstRead()
+            } catch (failure: Throwable) {
+                firstFailure.set(failure)
+            }
+        }, "menu-first-read")
+        val second = Thread({
+            try {
+                secondRead()
+            } catch (failure: Throwable) {
+                secondFailure.set(failure)
+            }
+        }, "menu-second-read")
+        try {
+            first.start()
+            assertTrue(
+                "the first read never took its Loading snapshot",
+                core.firstHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS),
+            )
+            second.start()
+            if (core.secondHeld.await(SECOND_READ_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                second.join(HOLD_RELEASE_SECONDS * 1000)
+                assertFalse("the second read did not finish", second.isAlive)
+            }
+        } finally {
+            core.releaseHeld.countDown()
+        }
+        first.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the first read did not finish", first.isAlive)
+        second.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the second read did not finish", second.isAlive)
+        firstFailure.get()?.let { throw AssertionError("the first read failed", it) }
+        secondFailure.get()?.let { throw AssertionError("the second read failed", it) }
+        assertTrue("the older Loading snapshot overwrote the newer Ready one", snapshotReady())
+    }
+
+    @Test
+    fun aLateReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { held = true }
+        val store = ChannelMenuStore("ch-1", core, this)
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.level != null },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    private companion object {
+        const val HOLD_RELEASE_SECONDS = 10L
+        const val SECOND_READ_WAIT_MS = 500L
     }
 }

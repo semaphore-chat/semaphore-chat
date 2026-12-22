@@ -125,21 +125,27 @@ class ChannelMembersStore(
     private val backend: ChannelAccessBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(ChannelMembersState())
 
     val model: StateFlow<ChannelMembersState> = state
 
     fun read() {
-        val members = backend.privateMembers(channelId)
-        val community = backend.communityMembers(communityId)
-        state.update { it.copy(members = members, community = community.people, truncated = community.truncated) }
-        readRights()
+        synchronized(readLock) {
+            val members = backend.privateMembers(channelId)
+            val community = backend.communityMembers(communityId)
+            state.update { it.copy(members = members, community = community.people, truncated = community.truncated) }
+            readRights()
+        }
     }
 
     private fun readRights() {
-        val can = backend.canRemoveMembers(communityId)
-        // A remove already on its way keeps its question until it lands.
-        state.update { it.copy(canRemove = can, confirmRemove = if (can || it.removing) it.confirmRemove else null, removeError = if (can || it.removing) it.removeError else null) }
+        synchronized(readLock) {
+            val can = backend.canRemoveMembers(communityId)
+            // A remove already on its way keeps its question until it lands.
+            state.update { it.copy(canRemove = can, confirmRemove = if (can || it.removing) it.confirmRemove else null, removeError = if (can || it.removing) it.removeError else null) }
+        }
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {
@@ -238,13 +244,17 @@ class WebhooksStore(
     private val backend: ChannelAccessBackend,
     private val scope: CoroutineScope,
 ) {
+    /** A read's snapshot and its store must not interleave with another read's. */
+    private val readLock = Any()
     private val state = MutableStateFlow(WebhooksState())
 
     val model: StateFlow<WebhooksState> = state
 
     fun read() {
-        val webhooks = backend.webhooks(channelId)
-        state.update { it.copy(webhooks = webhooks) }
+        synchronized(readLock) {
+            val webhooks = backend.webhooks(channelId)
+            state.update { it.copy(webhooks = webhooks) }
+        }
     }
 
     fun refresh(views: Set<ViewKey>, requested: Boolean) {

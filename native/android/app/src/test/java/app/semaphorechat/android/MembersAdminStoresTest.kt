@@ -15,6 +15,10 @@ import app.semaphorechat.android.screens.MentionGroupForm
 import app.semaphorechat.android.screens.MentionGroupItem
 import app.semaphorechat.android.screens.MentionGroupText
 import app.semaphorechat.android.screens.PersonRow
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -33,6 +37,8 @@ import uniffi.semaphore.ViewKey
 /** Settings > Members and Settings > Mention groups over a fake core. */
 @OptIn(ExperimentalCoroutinesApi::class)
 class MembersAdminStoresTest {
+    private enum class HeldRead { Members, Groups }
+
     private class FakeBackend : MembersAdminBackend {
         var rights: CommunityRights? = CommunityRights(
             addMembers = true,
@@ -58,6 +64,29 @@ class MembersAdminStoresTest {
         var memberReads = 0
         var groupReads = 0
         val calls = mutableListOf<String>()
+        var heldRead: HeldRead? = null
+        private val heldCalls = AtomicInteger(0)
+        val firstHeld = CountDownLatch(1)
+        val releaseHeld = CountDownLatch(1)
+        val secondHeld = CountDownLatch(1)
+
+        private fun <T> heldIf(kind: HeldRead, loading: T, ready: T): T {
+            if (heldRead != kind) return ready
+            return when (heldCalls.incrementAndGet()) {
+                1 -> {
+                    firstHeld.countDown()
+                    if (!releaseHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS)) {
+                        throw AssertionError("$kind: the held read was never released")
+                    }
+                    loading
+                }
+                2 -> {
+                    secondHeld.countDown()
+                    ready
+                }
+                else -> ready
+            }
+        }
 
         private fun fail(call: String) {
             val message = fails ?: return
@@ -68,7 +97,7 @@ class MembersAdminStoresTest {
         override fun meId() = "me"
         override fun members(communityId: String): Load<List<MemberAdminRow>> {
             memberReads++
-            return membersLoad ?: Load.Ready(members.toList())
+            return heldIf(HeldRead.Members, Load.Loading, membersLoad ?: Load.Ready(members.toList()))
         }
         override fun truncated(communityId: String) = truncated
         override suspend fun searchUsersToAdd(communityId: String, query: String): List<PersonRow> {
@@ -83,7 +112,9 @@ class MembersAdminStoresTest {
             calls += "add $userId"
             members += MemberAdminRow(cy)
         }
-        override fun groups(communityId: String) = Load.Ready(groups.toList())
+        override fun groups(communityId: String): Load<List<MentionGroupItem>> {
+            return heldIf(HeldRead.Groups, Load.Loading, Load.Ready(groups.toList()))
+        }
         override fun group(groupId: String): Load<MentionGroupDetail> {
             groupReads++
             groupLoad?.let { return it }
@@ -584,5 +615,80 @@ class MembersAdminStoresTest {
         store.openEditor("g9")
         assertEquals(0, store.form("g9").changes)
         assertEquals("ops", store.form("g9").savedName)
+    }
+
+    /** Without the read lock the second read stores Ready first, then the stale Loading overwrites it. */
+    private fun aLateReadDoesNotOverwriteANewerOne(
+        core: FakeBackend,
+        snapshotReady: () -> Boolean,
+        firstRead: () -> Unit,
+        secondRead: () -> Unit,
+    ) {
+        val firstFailure = AtomicReference<Throwable?>()
+        val secondFailure = AtomicReference<Throwable?>()
+        val first = Thread({
+            try {
+                firstRead()
+            } catch (failure: Throwable) {
+                firstFailure.set(failure)
+            }
+        }, "members-first-read")
+        val second = Thread({
+            try {
+                secondRead()
+            } catch (failure: Throwable) {
+                secondFailure.set(failure)
+            }
+        }, "members-second-read")
+        try {
+            first.start()
+            assertTrue(
+                "the first read never took its Loading snapshot",
+                core.firstHeld.await(HOLD_RELEASE_SECONDS, TimeUnit.SECONDS),
+            )
+            second.start()
+            if (core.secondHeld.await(SECOND_READ_WAIT_MS, TimeUnit.MILLISECONDS)) {
+                second.join(HOLD_RELEASE_SECONDS * 1000)
+                assertFalse("the second read did not finish", second.isAlive)
+            }
+        } finally {
+            core.releaseHeld.countDown()
+        }
+        first.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the first read did not finish", first.isAlive)
+        second.join(HOLD_RELEASE_SECONDS * 1000)
+        assertFalse("the second read did not finish", second.isAlive)
+        firstFailure.get()?.let { throw AssertionError("the first read failed", it) }
+        secondFailure.get()?.let { throw AssertionError("the second read failed", it) }
+        assertTrue("the older Loading snapshot overwrote the newer Ready one", snapshotReady())
+    }
+
+    @Test
+    fun aLateMembersAdminReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { heldRead = HeldRead.Members }
+        val store = MembersAdminStore("c1", core, this)
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.members is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    @Test
+    fun aLateMentionGroupsReadDoesNotOverwriteANewerOne() = runTest {
+        val core = FakeBackend().apply { heldRead = HeldRead.Groups }
+        val store = MentionGroupsStore("c1", core, this)
+        aLateReadDoesNotOverwriteANewerOne(
+            core,
+            { store.model.value.groups is Load.Ready },
+            { store.read() },
+            { store.refresh(emptySet(), requested = true) },
+        )
+    }
+
+    private companion object {
+        const val HOLD_RELEASE_SECONDS = 10L
+        const val SECOND_READ_WAIT_MS = 500L
     }
 }
