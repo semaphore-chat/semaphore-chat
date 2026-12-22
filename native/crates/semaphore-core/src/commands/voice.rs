@@ -256,6 +256,18 @@ impl Core {
         })
     }
 
+    /// Whether someone other than this user is in the DM's call now, asked of the server.
+    pub async fn dm_call_has_others(&self, dm_group_id: String) -> Result<bool, CoreError> {
+        let (services, _) = self.begin("DM call presence")?;
+        let presence = services
+            .backend
+            .dm_voice_presence_controller_get_dm_presence(dm_group_id)
+            .await
+            .map_err(|error| self.backend_failed(error))?;
+        let me = self.read(|state| state.me_id().to_owned());
+        Ok(presence.users.iter().any(|user| user.id != me))
+    }
+
     /// A voice channel this user isn't in, as the pre-join screen shows it: who's here, which join
     /// controls the channel's permissions allow, and whether joining would move them from another
     /// call. `ViewKey::Voice` says when to read again.

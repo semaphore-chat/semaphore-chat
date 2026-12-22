@@ -140,6 +140,23 @@ async fn ringing(dm: &str, by: &str) -> Rig {
     rig
 }
 
+#[tokio::test]
+async fn a_dm_call_has_others_only_when_someone_else_is_read_in_it() {
+    let rig = signed_in().await;
+    for (users, others) in [(vec![], false), (vec![ME], false), (vec![ME, "bob"], true)] {
+        rig.backend.w4.answer(
+            "dm_users",
+            Value::Array(users.iter().map(|id| presence(id)).collect()),
+        );
+        assert_eq!(
+            rig.core.dm_call_has_others(DM.into()).await.unwrap(),
+            others,
+            "{users:?}"
+        );
+    }
+    assert_eq!(rig.backend.w4.count("dm_presence"), 3, "asked each time");
+}
+
 // --- The incoming call ---
 
 #[tokio::test]

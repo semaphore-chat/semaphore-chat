@@ -280,6 +280,9 @@ pub struct SavedCall {
     /// Unix time the app was last in the call, refreshed about once a minute while connected.
     #[serde(default)]
     pub seen_at_ms: u64,
+    /// When this call, rejoined after a restart, got connected; `None` for one the user joined.
+    #[serde(default)]
+    pub rejoined_at_ms: Option<u64>,
 }
 
 /// A record that doesn't read is no call, and never costs the rest of the settings.

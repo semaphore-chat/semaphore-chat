@@ -8,6 +8,9 @@
 //!   community changes, or when the saved time is a minute old, never otherwise.
 //! - **Once a run:** the record is taken off disk before the join, so a join that takes the app
 //!   down isn't tried again.
+//! - **No crash loop:** a rejoined call is marked, and isn't rejoined again unless it stayed
+//!   connected for a minute.
+//! - **No ringing:** a DM's call is rejoined only while someone else is in it.
 
 use super::AppRoot;
 use crate::settings::{InputMode, SavedCall, SettingsStore};
@@ -15,6 +18,7 @@ use gpui_kit::{Context, Window};
 use semaphore_core::model::{
     LoadState, ViewKey, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_core::platform::CoreError;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// How long after the app was last in a call (`SavedCall::seen_at_ms`) it is rejoined. The web's
@@ -33,12 +37,28 @@ pub(super) struct CallMemory {
     checked: bool,
     /// A channel to rejoin, waiting for its community's channels.
     pending: Option<SavedCall>,
+    /// The room a rejoin is joining, to mark its record once connected.
+    rejoining: Option<String>,
 }
 
 fn fresh(call: &SavedCall, now_ms: u64) -> bool {
     // A clock that went backwards mustn't make an old record fresh for ever.
     call.seen_at_ms <= now_ms.saturating_add(REFRESH_EVERY_MS)
         && now_ms.saturating_sub(call.seen_at_ms) <= REJOIN_WITHIN_MS
+}
+
+/// A rejoined call that didn't last may be what took the app down.
+fn stayed(call: &SavedCall) -> bool {
+    call.rejoined_at_ms
+        .is_none_or(|at| call.seen_at_ms.saturating_sub(at) >= REFRESH_EVERY_MS)
+}
+
+/// Joining an empty DM call rings its people: rejoined only if the read says someone else is in it.
+fn still_going(others: Result<bool, CoreError>) -> bool {
+    others.unwrap_or_else(|error| {
+        log::warn!("reading the DM call to rejoin: {error}");
+        false
+    })
 }
 
 fn save(settings: &mut SettingsStore, scope: &str, call: Option<SavedCall>) {
@@ -80,6 +100,7 @@ impl CallMemory {
             || saved.dm != call.dm
             || saved.muted != call.muted
             || saved.deafened != call.deafened
+            || saved.rejoined_at_ms != call.rejoined_at_ms
             || Self::stale(saved, now_ms)
     }
 
@@ -111,10 +132,10 @@ impl CallMemory {
         };
         let saved = settings.get().saved_calls.get(&scope);
         let same = saved.filter(|saved| &saved.room_id == room_id);
+        // Push to talk opens and shuts the mic with the key: that isn't a mute.
+        let muted = settings.get().voice.input_mode != InputMode::PushToTalk && voice.muted;
         match voice.status {
             VoiceStatus::Connected => {
-                // Push to talk opens and shuts the mic with the key: that isn't a mute.
-                let push_to_talk = settings.get().voice.input_mode == InputMode::PushToTalk;
                 let seen_at_ms = same.map_or(now_ms, |saved| {
                     if Self::stale(saved, now_ms) {
                         now_ms
@@ -122,13 +143,19 @@ impl CallMemory {
                         saved.seen_at_ms
                     }
                 });
+                let rejoined_at_ms = self
+                    .rejoining
+                    .take_if(|rejoining| rejoining == room_id)
+                    .map(|_| now_ms)
+                    .or_else(|| same.and_then(|saved| saved.rejoined_at_ms));
                 let call = SavedCall {
                     room_id: room_id.clone(),
                     community_id,
                     dm,
-                    muted: !push_to_talk && voice.muted,
+                    muted,
                     deafened: voice.deafened,
                     seen_at_ms,
+                    rejoined_at_ms,
                 };
                 if Self::should_write(saved, &call, now_ms) {
                     save(settings, &scope, Some(call));
@@ -136,9 +163,30 @@ impl CallMemory {
             }
             // Leaving one room for another: the old one isn't to be rejoined.
             VoiceStatus::Connecting if same.is_none() => save(settings, &scope, None),
+            // A mute made while the connection is down counts, but not as time in the call.
+            VoiceStatus::Reconnecting => {
+                if let Some(saved) = same {
+                    let call = SavedCall {
+                        muted,
+                        deafened: voice.deafened,
+                        ..saved.clone()
+                    };
+                    save(settings, &scope, Some(call));
+                }
+            }
             _ => {}
         }
         self.saved(settings)
+    }
+
+    /// A rejoin's join has started.
+    fn rejoined(&mut self, room_id: String) {
+        self.rejoining = Some(room_id);
+    }
+
+    /// The user is joining a call: not a rejoin's, so it carries no mark.
+    pub(super) fn user_joined(&mut self) {
+        self.rejoining = None;
     }
 
     /// Signed out: nothing of this account's call is rejoined, one still waiting included.
@@ -161,7 +209,7 @@ impl CallMemory {
         }
         let call = settings.get().saved_calls.get(scope).cloned();
         save(settings, scope, None);
-        self.pending = call.filter(|call| fresh(call, now_ms));
+        self.pending = call.filter(|call| fresh(call, now_ms) && stayed(call));
     }
 
     /// The call to join now, once `ready` says its lists are in. Too late, it is dropped.
@@ -285,12 +333,39 @@ impl AppRoot {
             muted: call.muted,
             deafened: call.deafened,
         };
-        log::info!("rejoining the call from before the restart");
-        if call.dm {
-            self.start_dm_call_with(call.room_id, false, Some(options), window, cx);
-        } else {
-            self.join_from_card_with(call.room_id, options, window, cx);
+        if !call.dm {
+            log::info!("rejoining the call from before the restart");
+            self.join_from_card_with(call.room_id.clone(), options, window, cx);
+            self.call_memory.rejoined(call.room_id);
+            return;
         }
+        let Some(exec) = self.services.as_ref().map(|services| services.exec.clone()) else {
+            return;
+        };
+        let joins = self.prejoin.joins;
+        let dm_group_id = call.room_id.clone();
+        exec.run(
+            window,
+            cx,
+            async move { core.dm_call_has_others(dm_group_id).await },
+            move |this, others, window, cx| {
+                // Signed out, or another join, while it was read.
+                let idle = this
+                    .core()
+                    .is_some_and(|core| core.voice().status == VoiceStatus::Disconnected);
+                if !still_going(others)
+                    || !idle
+                    || this.prejoin.joins != joins
+                    || this.last_channel_scope().as_ref() != Some(&scope)
+                {
+                    return;
+                }
+                log::info!("rejoining the DM call from before the restart");
+                let room_id = call.room_id.clone();
+                this.start_dm_call_with(call.room_id, false, Some(options), window, cx);
+                this.call_memory.rejoined(room_id);
+            },
+        );
     }
 }
 
@@ -536,6 +611,91 @@ mod tests {
     }
 
     #[test]
+    fn a_mute_while_reconnecting_is_saved_at_once_without_refreshing_the_time() {
+        let dir = dir("reconnect-mute");
+        let (mut memory, mut store) = connected(&dir, false);
+        let mut voice = in_call(VoiceStatus::Reconnecting, "squad", true);
+        voice.deafened = true;
+        observe(&mut memory, &mut store, &voice, NOW + 5 * REFRESH_EVERY_MS);
+        let call = relaunch(&dir, ME, NOW).expect("rejoined");
+        assert!(call.muted && call.deafened);
+        assert_eq!(call.seen_at_ms, NOW);
+    }
+
+    #[test]
+    fn push_to_talk_isnt_a_mute_while_reconnecting_either() {
+        let dir = dir("reconnect-ptt");
+        let (mut memory, mut store) = connected(&dir, false);
+        store
+            .update(|settings| settings.voice.input_mode = InputMode::PushToTalk)
+            .unwrap();
+        let voice = in_call(VoiceStatus::Reconnecting, "squad", true);
+        observe(&mut memory, &mut store, &voice, NOW + 1);
+        assert!(!store.get().saved_calls[ME].muted);
+    }
+
+    /// The app started again, rejoined `squad` and got connected at `at`.
+    fn rejoin(dir: &std::path::Path, at: u64) -> (CallMemory, SettingsStore) {
+        let mut store = SettingsStore::load(dir);
+        let mut memory = CallMemory::default();
+        memory.take(ME, at, &mut store);
+        let call = memory.next(at, |_| true).expect("rejoined");
+        memory.rejoined(call.room_id);
+        for status in [VoiceStatus::Connecting, VoiceStatus::Connected] {
+            observe(
+                &mut memory,
+                &mut store,
+                &in_call(status, "squad", false),
+                at,
+            );
+        }
+        (memory, store)
+    }
+
+    #[test]
+    fn a_rejoined_call_that_dies_within_a_minute_is_not_rejoined_again() {
+        let dir = dir("loop");
+        connected(&dir, false);
+        rejoin(&dir, NOW + 1000);
+        assert_eq!(relaunch(&dir, ME, NOW + 2000), None);
+    }
+
+    #[test]
+    fn a_rejoined_call_that_stayed_a_minute_is_rejoined_again() {
+        let dir = dir("stayed");
+        connected(&dir, false);
+        let (mut memory, mut store) = rejoin(&dir, NOW + 1000);
+        let later = NOW + 1000 + REFRESH_EVERY_MS;
+        let voice = in_call(VoiceStatus::Connected, "squad", false);
+        observe(&mut memory, &mut store, &voice, later);
+        assert!(relaunch(&dir, ME, later).is_some());
+    }
+
+    #[test]
+    fn a_join_by_the_user_is_not_marked() {
+        let dir = dir("user-join");
+        connected(&dir, false);
+        let mut store = SettingsStore::load(&dir);
+        let mut memory = CallMemory::default();
+        memory.rejoined("squad".into());
+        // The rejoin failed and the user joined by hand.
+        memory.user_joined();
+        let voice = in_call(VoiceStatus::Connected, "squad", false);
+        observe(&mut memory, &mut store, &voice, NOW + 1000);
+        assert_eq!(store.get().saved_calls[ME].rejoined_at_ms, None);
+        assert!(relaunch(&dir, ME, NOW + 2000).is_some());
+    }
+
+    #[test]
+    fn a_dm_call_is_rejoined_only_when_someone_else_is_read_to_be_in_it() {
+        assert!(still_going(Ok(true)));
+        assert!(!still_going(Ok(false)));
+        assert!(!still_going(Err(CoreError::Failed {
+            message: "offline".into()
+        })));
+    }
+
+    #[test]
     fn a_clock_set_back_during_a_call_is_followed() {
         let dir = dir("clock-back");
         let (mut memory, mut store) = connected(&dir, false);
@@ -564,6 +724,7 @@ mod tests {
                         muted: false,
                         deafened: false,
                         seen_at_ms: NOW + REFRESH_EVERY_MS + 1,
+                        rejoined_at_ms: None,
                     },
                 );
             })
