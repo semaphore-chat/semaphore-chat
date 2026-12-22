@@ -163,7 +163,7 @@ const VideoTile: React.FC<VideoTileProps> = ({
   const isScreenTile = !!screenTrack || (isPlaceholder && placeholderType === 'screen');
   const hasCameraTile =
     isScreenTile &&
-    Array.from(participant.videoTrackPublications?.values() ?? []).some(
+    Array.from<TrackPublication>(participant.videoTrackPublications?.values() ?? []).some(
       (publication) => !publication.source.startsWith('screen_share') && !publication.isMuted,
     );
   const sound = hasCameraTile ? undefined : badge;
