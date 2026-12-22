@@ -1503,3 +1503,51 @@ fn a_cards_backdrop_asks_the_app_for_the_banner(cx: &mut TestAppContext) {
     rig.with(cx, |_, _, _| {});
     assert!(asked.borrow().iter().any(|id| id == "banner-file"));
 }
+
+#[gpui_kit::test]
+fn a_persons_marks_have_names(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, 1280., |_, _, _, _| {
+        let person = |id: &str| RoomPerson {
+            id: id.into(),
+            name: id.into(),
+            ..RoomPerson::default()
+        };
+        VoiceRoomCard::new(
+            "vc-squad",
+            "Squad Up",
+            vec![
+                RoomPerson {
+                    muted: true,
+                    server_muted: true,
+                    ..person("u-mod")
+                },
+                RoomPerson {
+                    muted: true,
+                    deafened: true,
+                    ..person("u-self")
+                },
+                RoomPerson {
+                    muted_for_you: true,
+                    ..person("u-you")
+                },
+            ],
+        )
+        .into_any_element()
+    });
+    assert_eq!(
+        label_of(&rig, cx, "room-muted-u-mod").as_deref(),
+        Some("Muted by a moderator")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "room-muted-u-self").as_deref(),
+        Some("Muted")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "room-deafened-u-self").as_deref(),
+        Some("Deafened")
+    );
+    assert_eq!(
+        label_of(&rig, cx, "room-muted-for-you-u-you").as_deref(),
+        Some("Muted for you")
+    );
+}

@@ -61,6 +61,14 @@ pub enum SoundCue {
     ScreenShareStopped,
     /// It failed to start, or its audio did (`error`). Never a cancelled picker.
     ScreenShareFailed,
+    /// I undeafened (`toggleOn`). Deafening is silent, as on the web.
+    Undeafened,
+    /// I turned my camera on (`toggleOn`).
+    CameraOn,
+    /// I turned it off (`toggleOff`).
+    CameraOff,
+    /// A join failed, or a moderator muted me (`error`).
+    Error,
 }
 
 /// What this user may do to others in a voice channel, from their community roles (as the web's

@@ -772,7 +772,7 @@ impl AppRoot {
 
     /// A DM call, as `options` chose (`None`: the mute and deafen already chosen). A join that
     /// fails is the voice notice's, with Retry, and keeps the options it failed with.
-    fn start_dm_call_with(
+    pub(super) fn start_dm_call_with(
         &mut self,
         dm_group_id: String,
         video: bool,

@@ -444,6 +444,7 @@ impl Shell {
             })
             .map(|participant| participant.user.id.clone())
             .collect();
+        let muted_for_you = self.source.muted_for_you();
         let rooms = voice_rows
             .iter()
             .map(|row| {
@@ -462,7 +463,7 @@ impl Shell {
                                     .find(|participant| participant.user.id == user.id)
                             })
                             .flatten();
-                        room_person(row, user, live, &self.watched)
+                        room_person(row, user, live, &self.watched, &muted_for_you)
                     })
                     .collect();
                 let (join_id, open_route) = (
@@ -1308,6 +1309,7 @@ pub(super) fn room_person(
     user: &UserView,
     live: Option<&ParticipantView>,
     watched: &WatchSet,
+    muted_for_you: &HashSet<String>,
 ) -> RoomPerson {
     let watching = |p: &ParticipantView, kind| watched.contains(&Watch::new(&p.identity, kind));
     RoomPerson {
@@ -1318,6 +1320,11 @@ pub(super) fn room_person(
             Some(p) => p.muted || p.server_muted,
             None => row.voice_server_muted.contains(&user.id),
         },
+        server_muted: match live {
+            Some(p) => p.server_muted,
+            None => row.voice_server_muted.contains(&user.id),
+        },
+        muted_for_you: muted_for_you.contains(&user.id),
         deafened: match live {
             Some(p) => p.deafened,
             None => row.voice_deafened.contains(&user.id),

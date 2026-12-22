@@ -1254,3 +1254,25 @@ fn keyboard_focus_shows_the_numbers_and_escape_hides_them(cx: &mut TestAppContex
         "focus coming back shows it again"
     );
 }
+
+#[gpui_kit::test]
+fn the_mic_rings_while_your_voice_is_sent(cx: &mut TestAppContext) {
+    let quiet = bar(|_| {});
+    assert!(!quiet.sending());
+    assert!(bar(|m| m.speaking = true).sending());
+    assert!(
+        !bar(|m| {
+            m.speaking = true;
+            m.muted = true;
+        })
+        .sending()
+    );
+    let (rig, _) = bar_rig_with(cx, bar(|m| m.speaking = true), with_soundboard);
+    assert!(rig.has(cx, "icon-button-transmitting"));
+}
+
+#[gpui_kit::test]
+fn the_share_button_shows_the_replay_recording(cx: &mut TestAppContext) {
+    let (rig, _) = bar_rig_with(cx, bar(|m| m.replay_recording = true), with_soundboard);
+    assert!(rig.has(cx, "voice-recording-dot"));
+}

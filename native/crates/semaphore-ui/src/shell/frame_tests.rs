@@ -1983,7 +1983,13 @@ fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
         .voice_users
         .iter()
         .map(|user| {
-            let person = super::frame::room_person(&row, user, None, &Default::default());
+            let person = super::frame::room_person(
+                &row,
+                user,
+                None,
+                &Default::default(),
+                &Default::default(),
+            );
             (person.id, person.muted, person.deafened)
         })
         .collect();
@@ -1997,7 +2003,13 @@ fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
         ]
     );
     // Presence has no Live, camera or watch state: nothing to watch from there.
-    let ana = super::frame::room_person(&row, &row.voice_users[0], None, &Default::default());
+    let ana = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        None,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(!ana.streaming && !ana.camera && !ana.watchable);
 }
 
@@ -2024,7 +2036,13 @@ fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others(
     };
     let mut watched = crate::voice::WatchSet::new();
     watched.insert(Watch::new("ana-identity", StreamKind::Screen));
-    let person = super::frame::room_person(&row, &row.voice_users[0], Some(&ana), &watched);
+    let person = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        Some(&ana),
+        &watched,
+        &Default::default(),
+    );
     assert!(person.streaming && person.camera && person.watchable);
     assert!(person.watching_screen && !person.watching_camera);
     assert!(person.muted && person.deafened);
@@ -2033,7 +2051,13 @@ fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others(
         is_self: true,
         ..ana
     };
-    let mine = super::frame::room_person(&row, &row.voice_users[0], Some(&me), &watched);
+    let mine = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        Some(&me),
+        &watched,
+        &Default::default(),
+    );
     assert!(mine.streaming && !mine.watchable);
 }
 
@@ -2233,4 +2257,27 @@ impl ShellSource for Noisy {
             effective: level.unwrap_or(NotifyLevel::Mentions),
         })
     }
+}
+
+#[test]
+fn a_row_says_whose_mute_it_is_and_that_you_muted_them() {
+    let row = voice_row();
+    let for_you = std::collections::HashSet::from(["di".to_string()]);
+    let marks: Vec<(String, bool, bool)> = row
+        .voice_users
+        .iter()
+        .map(|user| {
+            let person = super::frame::room_person(&row, user, None, &Default::default(), &for_you);
+            (person.id, person.server_muted, person.muted_for_you)
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("ana".into(), false, false),
+            ("bo".into(), true, false),
+            ("cy".into(), true, false),
+            ("di".into(), false, true),
+        ]
+    );
 }

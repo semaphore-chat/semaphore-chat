@@ -1134,3 +1134,22 @@ fn the_speaking_ring_is_on_an_unwatched_camera_and_never_on_a_share(cx: &mut Tes
     // Two tiles of the same speaker: the camera's wears the ring, the share's does not.
     assert_eq!(found(cx, &open, "media-speaking-ring"), 1);
 }
+
+/// Deafened: the speaker does nothing, by pointer or keys, and no slider opens.
+#[gpui_kit::test]
+fn a_shares_volume_is_off_while_deafened(cx: &mut TestAppContext) {
+    let mut model = sharing_at(140);
+    model.voice.deafened = true;
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    let stage = stage_of(&open, cx);
+    cx.update(|cx| {
+        stage.update(cx, |stage, cx| {
+            stage.set_volume_hover(Some("pri".into()), cx)
+        })
+    });
+    draw(cx, open.window);
+    assert!(cx.update(|cx| stage.read(cx).volume_slider_state().is_none()));
+    click(cx, &open, "tile-pri-screen-volume");
+    assert_eq!(volumes(&open), [] as [u32; 0]);
+}

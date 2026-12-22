@@ -263,6 +263,32 @@ pub struct Settings {
     /// `last-server`, so older builds still read that file, and it needs no new `version`.
     #[serde(deserialize_with = "lenient_server_name")]
     pub server_name: Option<SavedServerName>,
+    /// The call that is up, by `"<server URL> <user id>"`, to rejoin after a crash or a restart
+    /// (`root/rejoin.rs`). Empty outside a call.
+    #[serde(deserialize_with = "lenient_saved_calls")]
+    pub saved_calls: BTreeMap<String, SavedCall>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SavedCall {
+    /// The channel's id, or the DM group's.
+    pub room_id: String,
+    pub community_id: Option<String>,
+    pub dm: bool,
+    pub muted: bool,
+    pub deafened: bool,
+    /// Unix time the app was last in the call, refreshed about once a minute while connected.
+    #[serde(default)]
+    pub seen_at_ms: u64,
+}
+
+/// A record that doesn't read is no call, and never costs the rest of the settings.
+fn lenient_saved_calls<'de, D>(deserializer: D) -> Result<BTreeMap<String, SavedCall>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// A name entry that doesn't read is no name, and never costs the rest of the settings.
@@ -415,6 +441,7 @@ impl Default for Settings {
             call_card: None,
             call_view: None,
             server_name: None,
+            saved_calls: BTreeMap::new(),
         }
     }
 }

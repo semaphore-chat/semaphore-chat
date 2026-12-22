@@ -31,19 +31,20 @@ fn with_recording_dot(button: impl IntoElement, recording: bool, color: Hsla) ->
         .relative()
         .flex_shrink_0()
         .child(button)
-        .when(recording, |wrap| {
-            wrap.child(
-                div()
-                    .id("voice-recording-dot")
-                    .test_support()
-                    .absolute()
-                    .top(px(4.))
-                    .right(px(4.))
-                    .size(px(8.))
-                    .rounded_full()
-                    .bg(color),
-            )
-        })
+        .when(recording, |wrap| wrap.child(recording_dot(color)))
+}
+
+/// The dot itself, for a relative parent's top-right corner.
+pub(crate) fn recording_dot(color: Hsla) -> impl IntoElement {
+    div()
+        .id("voice-recording-dot")
+        .test_support()
+        .absolute()
+        .top(px(4.))
+        .right(px(4.))
+        .size(px(8.))
+        .rounded_full()
+        .bg(color)
 }
 
 /// W4: Capture, while the replay buffer records (the web's success-coloured `MovieCreation`).
@@ -303,6 +304,11 @@ pub(super) fn voice_bar(
             announce(said.clone(), Politeness::Polite, window, cx);
         }
     });
+    let speaking = voice
+        .participants
+        .iter()
+        .any(|person| person.is_self && person.speaking);
+    mic = mic.transmitting(live && (ptt_held || speaking));
     // With push-to-talk the key decides, as on the web. A tap must not silently unmute.
     if !push_to_talk {
         mic = mic.on_click(move |_, _, _| mic_controller.set_muted(!muted));

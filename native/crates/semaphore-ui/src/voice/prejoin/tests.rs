@@ -202,3 +202,22 @@ fn clicking_a_person_opens_their_profile(cx: &mut TestAppContext) {
         }]
     );
 }
+
+#[gpui_kit::test]
+fn the_grid_marks_a_moderators_mute_and_deafened(cx: &mut TestAppContext) {
+    let users = few();
+    let (first, second) = (users[0].id.clone(), users[1].id.clone());
+    let rig = panel_rig(cx, 1280., ready(VoiceJoinMode::Full, users));
+    let id = |kind: &str, user: &str| format!("voice-prejoin-{kind}-{user}");
+    assert!(!rig.has(cx, &id("muted", &first)));
+    let marks = PreJoinMarks {
+        server_muted: vec![first.clone()],
+        deafened: vec![second.clone()],
+    };
+    rig.with(cx, |panel, _, cx| {
+        panel.update(cx, |panel, cx| panel.set_marks(marks, cx))
+    });
+    assert!(rig.has(cx, &id("muted", &first)));
+    assert!(rig.has(cx, &id("deafened", &second)));
+    assert!(!rig.has(cx, &id("deafened", &first)));
+}

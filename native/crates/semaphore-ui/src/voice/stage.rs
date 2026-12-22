@@ -17,7 +17,7 @@ use super::soundboard::SoundboardBar;
 use crate::kit::{
     Avatar, AvatarSize, Button, Card, ControlSize, Icon, IconButton, IconButtonVariant, ListRow,
     MediaKind, MediaStatus, MediaTile, Padding, RowSize, Slider, Surface, SurfaceScope,
-    ToastAnchor, VideoFit, type_text,
+    ToastAnchor, VideoFit, type_text, with_tip,
 };
 use crate::theme::Sem;
 use crate::theme::SemTheme;
@@ -185,6 +185,9 @@ pub(crate) fn volume_chrome(
         slider,
     }
 }
+
+/// The share's speaker while you're deafened: its name and hover text.
+const DEAFENED_VOLUME: &str = "Screen volume unavailable: you're deafened";
 
 /// The volume slider of the screen share whose control is open.
 struct VolumeSlider {
@@ -571,6 +574,9 @@ impl VoiceStage {
         else {
             return false;
         };
+        if self.model.voice.deafened {
+            return false;
+        }
         let Some(next) = key_volume(before, key) else {
             return false;
         };
@@ -628,6 +634,10 @@ impl VoiceStage {
             .filter(|slider| slider.drag_from.is_some())
             .map(|slider| slider.identity.clone());
         self.volume_open = dragging.or_else(|| self.volume_hover.clone()).or(focused);
+        // Deafened, the speaker stays a Tab stop but never opens.
+        if self.model.voice.deafened {
+            self.volume_open = None;
+        }
         let Some(identity) = self.volume_open.clone() else {
             self.volume_slider = None;
             return;
@@ -949,7 +959,9 @@ impl VoiceStage {
         let percent = participant.screen_share_volume_percent;
         let hovered = matches!(place, Place::Alone | Place::Fill)
             || self.hovered.as_deref() == Some(tile.key.as_str());
-        let open = self.volume_open.as_deref() == Some(identity.as_str());
+        // Deafened, nothing is heard: the control says why and changes nothing, as on the web.
+        let deafened = self.model.voice.deafened;
+        let open = !deafened && self.volume_open.as_deref() == Some(identity.as_str());
         let chrome = volume_chrome(percent, hovered, open, place != Place::Strip);
         // Always there, so the speaker is a Tab stop; drawn only when `chrome` says so.
         let drawn = chrome.button || chrome.percent;
@@ -1015,7 +1027,13 @@ impl VoiceStage {
             );
         }
         // Its name carries the value, for a screen reader: arrows, Home and End change it.
-        let (label, icon, variant) = if percent == 0 {
+        let (label, icon, variant) = if deafened {
+            (
+                DEAFENED_VOLUME.to_owned(),
+                LoungeIcon::VolumeX,
+                IconButtonVariant::Soft,
+            )
+        } else if percent == 0 {
             (
                 "Screen volume, muted. Unmute".to_owned(),
                 LoungeIcon::VolumeX,
@@ -1036,6 +1054,7 @@ impl VoiceStage {
         )
         .small()
         .variant(variant)
+        .unavailable(deafened)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             stage
@@ -1048,11 +1067,15 @@ impl VoiceStage {
         if let Some(focus) = self.volume_focus.get(&participant.identity) {
             speaker = speaker.track_focus(focus);
         }
-        control = control.child(
-            div()
-                .when(!chrome.button, |hidden| hidden.opacity(0.))
-                .child(speaker),
-        );
+        let holder = div()
+            .id(SharedString::from(format!("tile-{key}-volume-holder")))
+            .when(!chrome.button, |hidden| hidden.opacity(0.))
+            .child(speaker);
+        control = control.child(if deafened {
+            with_tip(holder, DEAFENED_VOLUME).into_any_element()
+        } else {
+            holder.into_any_element()
+        });
         Some(control.into_any_element())
     }
 

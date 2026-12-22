@@ -17,7 +17,7 @@ const SAVE_AFTER: Duration = Duration::from_secs(2);
 
 impl AppRoot {
     /// `"<server URL> <user id>"` for the signed-in account; none while signed out.
-    fn last_channel_scope(&self) -> Option<String> {
+    pub(super) fn last_channel_scope(&self) -> Option<String> {
         let url = self.services.as_ref()?.backend.server_url()?;
         let SessionState::SignedIn { me } = self.core()?.session() else {
             return None;
