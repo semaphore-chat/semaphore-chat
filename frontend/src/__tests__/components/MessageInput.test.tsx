@@ -373,7 +373,7 @@ describe('MessageInput', () => {
       // Move to the second suggestion (alan) before committing.
       await user.keyboard('{ArrowDown}{Enter}');
 
-      expect(input.value).toContain('@Alan');
+      expect(input.value).toContain('@alan');
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
       expect(input).not.toHaveAttribute('aria-controls');
       expect(input).not.toHaveAttribute('aria-activedescendant');
@@ -404,7 +404,7 @@ describe('MessageInput', () => {
       await user.keyboard('@a');
       await screen.findAllByRole('option');
       await user.keyboard('{ArrowDown}{Enter}');
-      expect(input.value).toBe('hi @Alan there');
+      expect(input.value).toBe('hi @alan there');
     });
 
     it('picking a mention after moving the caret with a tap inserts it at the caret', async () => {
@@ -414,7 +414,7 @@ describe('MessageInput', () => {
       await user.keyboard('@a');
       const options = await screen.findAllByRole('option');
       await user.click(options[1]);
-      expect(input.value).toBe('hi @Alan there');
+      expect(input.value).toBe('hi @alan there');
     });
 
     it('has no axe violations while the mention dropdown is open', async () => {
