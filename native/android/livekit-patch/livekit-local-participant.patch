@@ -1,6 +1,133 @@
 --- a/io/livekit/android/room/participant/LocalParticipant.kt
 +++ b/io/livekit/android/room/participant/LocalParticipant.kt
-@@ -706,12 +706,18 @@
+@@ -69,6 +69,7 @@
+ import io.livekit.android.util.flow
+ import io.livekit.android.util.rethrowIfCancellationSignal
+ import io.livekit.android.webrtc.sortVideoCodecPreferences
++import kotlinx.coroutines.CompletableDeferred
+ import kotlinx.coroutines.CoroutineDispatcher
+ import kotlinx.coroutines.CoroutineStart
+ import kotlinx.coroutines.Job
+@@ -76,6 +77,7 @@
+ import kotlinx.coroutines.async
+ import kotlinx.coroutines.coroutineScope
+ import kotlinx.coroutines.ensureActive
++import kotlinx.coroutines.isActive
+ import kotlinx.coroutines.launch
+ import kotlinx.coroutines.sync.Mutex
+ import kotlinx.coroutines.sync.withLock
+@@ -100,6 +102,7 @@
+ import java.nio.charset.CodingErrorAction
+ import java.util.Collections
+ import java.util.concurrent.atomic.AtomicBoolean
++import java.util.concurrent.atomic.AtomicInteger
+ import javax.inject.Named
+ import kotlin.coroutines.coroutineContext
+ import kotlin.math.max
+@@ -139,6 +142,19 @@
+     var screenShareTrackPublishDefaults: VideoTrackPublishDefaults by defaultsManager::screenShareTrackPublishDefaults
+ 
+     private var republishes: List<LocalTrackPublication>? = null
++
++    // #1426: a full reconnect takes our publications down and republishes them later, and nothing
++    // public says when that is over. [republishGate] is pending from the reconnect's start until
++    // republishTracks() returns (true) or the room is cleaned up (false); [republishing] is the
++    // list republishTracks() is working through. All three, and [republishes], are guarded by
++    // [republishLock].
++    private val republishLock = Any()
++    private var republishGate: CompletableDeferred<Boolean>? = null
++    private var republishing: List<LocalTrackPublication>? = null
++
++    /** How often each source was turned off: an enable held by the gate gives way to a later one. */
++    private val disableCounts = Track.Source.entries.associateWith { AtomicInteger() }
++
+     private val localTrackPublications
+         get() = trackPublications.values
+             .mapNotNull { it as? LocalTrackPublication }
+@@ -363,8 +379,33 @@
+     ): Boolean {
+         var success = false
+         val pubLock = sourcePubLocks[source]!!
++        // #1426: screen shares are unpublished, not muted, so only these two are kept muted.
++        val mutable = source == Track.Source.MICROPHONE || source == Track.Source.CAMERA
++        val disables = disableCounts[source]!!
++        val reconnecting = isAwaitingRepublish()
++        // Before the lock, which an enable waiting out a reconnect holds: what the reconnect saved
++        // is muted at once, so it cannot be republished live ahead of this disable's turn.
++        if (!enabled && mutable) {
++            disables.incrementAndGet()
++            muteSavedPublication(source)
++        }
++        val disablesBefore = disables.get()
+         pubLock.withLock {
+-            val pub = getTrackPublication(source)
++            var pub = getTrackPublication(source)
++            if (pub == null) {
++                // Again under the lock: the reconnect may have saved it since.
++                if (!enabled && mutable) muteSavedPublication(source)
++                val gate = republishGateFor(source, enabled)
++                if (gate != null) {
++                    fun turnedOffSince() = enabled && mutable && disables.get() != disablesBefore
++                    if (turnedOffSince()) return true
++                    if (!gate.await()) return false
++                    if (turnedOffSince()) return true
++                    pub = getTrackPublication(source)
++                } else if (reconnecting && enabled && mutable && disables.get() != disablesBefore) {
++                    return true
++                }
++            }
+             if (enabled) {
+                 if (pub != null) {
+                     // Publication exists, just unmute the existing track.
+@@ -472,6 +513,47 @@
+         return success
+     }
+ 
++    private fun isAwaitingRepublish(): Boolean = synchronized(republishLock) {
++        republishGate != null || engine.connectionState == ConnectionState.RECONNECTING
++    }
++
++    /** Mutes what a full reconnect saved for [source], so that it is not republished live (#1426). */
++    private fun muteSavedPublication(source: Track.Source) {
++        synchronized(republishLock) {
++            (republishes ?: republishing)?.filter { it.source == source }?.forEach { publication ->
++                publication.muted = true
++                (publication.track as? LocalVideoTrack)?.stopCapture()
++            }
++        }
++    }
++
++    /**
++     * The gate a change to [source], which has no publication, must wait on, or null to go ahead
++     * (#1426). An enable waits for the whole reconnect. A disable waits only while a publication of
++     * [source] may still appear (a screen share cannot be muted ahead of its republish).
++     */
++    private fun republishGateFor(source: Track.Source, enabled: Boolean): CompletableDeferred<Boolean>? =
++        synchronized(republishLock) {
++            if (!enabled) {
++                val saved = republishing ?: republishes?.takeIf { source == Track.Source.SCREEN_SHARE }
++                republishGate?.takeIf { saved?.any { it.source == source } == true }
++            } else {
++                // The reconnect has begun but not yet taken our publications down.
++                republishGate ?: CompletableDeferred<Boolean>()
++                    .takeIf { engine.connectionState == ConnectionState.RECONNECTING }
++                    ?.also { republishGate = it }
++            }
++        }
++
++    /** Releases whoever waits on the republish; [republished] is false if there is no room left. */
++    private fun openRepublishGate(republished: Boolean) {
++        val gate = synchronized(republishLock) {
++            republishing = null
++            republishGate.also { republishGate = null }
++        }
++        gate?.complete(republished)
++    }
++
+     /**
+      * Publishes an audio track.
+      *
+@@ -706,12 +788,18 @@
              track.clearSimulcastCodecs()
          }
  
@@ -20,7 +147,7 @@
  
          // For fast publish, we can negotiate PC and request add track at the same time
          var senderTransceiver: SenderTransceiverHandle? = null
-@@ -1437,6 +1443,11 @@
+@@ -1437,6 +1525,11 @@
          )
  
          scope.launch {
@@ -32,7 +159,7 @@
              val transceiver = engine.createSenderTransceiver(track.rtcTrack, transceiverInit)?.transceiver
              if (transceiver == null) {
                  LKLog.w { "couldn't create new transceiver! $codec" }
-@@ -1480,7 +1491,7 @@
+@@ -1480,7 +1573,7 @@
              }
              val publishJob = async {
                  engine.addTrack(
@@ -41,7 +168,68 @@
                      name = existingPublication.name,
                      kind = existingPublication.kind.toProto(),
                      stream = options.stream,
-@@ -1653,9 +1664,11 @@
+@@ -1513,8 +1606,13 @@
+         val pubs = localTrackPublications.toList() // creates a copy, so is safe from the following removal.
+ 
+         // Only set the first time we start a full reconnect.
+-        if (republishes == null) {
+-            republishes = pubs
++        synchronized(republishLock) {
++            if (republishes == null) {
++                republishes = pubs
++            }
++            if (republishGate == null) {
++                republishGate = CompletableDeferred()
++            }
+         }
+ 
+         trackPublications = trackPublications.toMutableMap().apply { clear() }
+@@ -1526,9 +1624,21 @@
+     }
+ 
+     internal suspend fun republishTracks() {
+-        val publish = republishes?.toList() ?: emptyList()
+-        republishes = null
++        val publish = synchronized(republishLock) {
++            val saved = republishes?.toList() ?: emptyList()
++            republishes = null
++            republishing = saved
++            saved
++        }
++
++        try {
++            republish(publish)
++        } finally {
++            openRepublishGate(coroutineContext.isActive)
++        }
++    }
+ 
++    private suspend fun republish(publish: List<LocalTrackPublication>) {
+         for (pub in publish) {
+             val track = pub.track ?: continue
+             unpublishTrack(track, false)
+@@ -1596,7 +1706,10 @@
+ 
+         // Dispose tracks that were saved for republishing but never got republished.
+         // This happens when reconnection fails after prepareForFullReconnect() was called.
+-        val republishesToDispose = republishes?.toList() ?: emptyList()
++        // Taken before they are disposed, so that no disable mutes a disposed one.
++        val republishesToDispose = synchronized(republishLock) {
++            republishes.orEmpty().also { republishes = null }
++        }
+         for (pub in republishesToDispose) {
+             val track = pub.track
+             if (track != null) {
+@@ -1613,7 +1726,7 @@
+                 }
+             }
+         }
+-        republishes = null
++        openRepublishGate(false)
+ 
+         try {
+             defaultAudioTrack?.dispose()
+@@ -1653,9 +1766,11 @@
  internal fun LocalParticipant.publishTracksInfo(): List<LivekitRtc.TrackPublishedResponse> {
      return trackPublications.values.mapNotNull { trackPub ->
          val track = trackPub.track ?: return@mapNotNull null
