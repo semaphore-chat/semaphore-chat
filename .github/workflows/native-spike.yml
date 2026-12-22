@@ -8,6 +8,8 @@ on:
     branches: [main, spike/native-gpui]
     paths:
       - 'native/**'
+      # Read by the desktop app's tests (include_str!).
+      - 'shared/fixtures/**'
       # Android has its own workflow (native-android.yml); nothing in this one reads native/android.
       - '!native/android/**'
       - 'scripts/native-baseline/**'
@@ -15,6 +17,8 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      # Read by the desktop app's tests (include_str!).
+      - 'shared/fixtures/**'
       # Android has its own workflow (native-android.yml); nothing in this one reads native/android.
       - '!native/android/**'
       - 'scripts/native-baseline/**'

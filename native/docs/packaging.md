@@ -182,18 +182,28 @@ dialog, nothing is sent anywhere). Remote reporting is not built: the Electron a
 
 ## Importing the Electron app's settings
 
-On a first run only (no native `settings.json` yet), the app reads the Electron app's
-`userData/settings.json` (`frontend/electron/main.ts:39-59`) and imports what has an exact native
-equivalent: `closeToTray` becomes `close_to_tray`. The Electron folder is
+The app reads the Electron app's `userData/settings.json`: `closeToTray`, and a `native` block the
+Electron app writes at each start (`frontend/electron/native-handover.ts`). The Electron folder is
 `~/.config/Semaphore Chat` on Linux, `%APPDATA%\Semaphore Chat` on Windows and
-`~/Library/Application Support/Semaphore Chat` on macOS. The file is only read; nothing there is
-ever written, and an existing native `settings.json` is never touched. A file with a wrong type, an
-unknown `version` or no JSON object imports nothing (`semaphore-app/src/electron_import.rs`).
+`~/Library/Application Support/Semaphore Chat` on macOS. The file is only read
+(`semaphore-app/src/electron_import.rs`); `shared/fixtures/electron-handover.json` is an example
+that both apps' tests use.
 
-That file holds only `closeToTray` today. The server URL and the renderer settings (volumes,
-devices, drafts) are in Chromium's `localStorage` (LevelDB), the refresh token is encrypted in
-`userData/secure-tokens`: none is read, so the server URL stays unset until the first sign-in and
-devices are picked again. Electron has no start-minimised or notification toggles in a file either.
+| Field | Native | When it is read |
+|---|---|---|
+| `closeToTray` | `close_to_tray` | first run only (no native `settings.json` yet) |
+| `native.userVolumes`, `native.screenShareVolumes` | volume per person and per share | first run only |
+| `native.voice` | echo cancellation, noise suppression, automatic gain, input mode, sensitivity, push-to-talk key | first run only |
+| `native.server` (`url`, `name`) | filled into the address and name fields; the person presses Connect | while there is no `last-server` and no `--server` |
+
+An existing native `settings.json` is never touched. The file is size-capped at 64 KiB; a top-level
+or block `version` this build doesn't know imports nothing from it, and every other bad field is
+dropped on its own. An address must be `http` or `https` with no user name or path. A push-to-talk
+key with no native name (a modifier, the number pad) stays unset.
+
+Not carried over: the sign-in (the refresh token in `userData/secure-tokens` is never read: two apps
+sharing one would sign each other out), device ids (Chromium's mean nothing outside it), and
+unsent drafts. Appearance and notification settings are on the server already.
 
 ## Auto-update
 

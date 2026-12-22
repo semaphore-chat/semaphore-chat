@@ -497,3 +497,43 @@ fn a_stale_notice_does_not_leave_the_connect_step_and_the_form_sends_again(
         stub.logins.load(Ordering::SeqCst) == 2
     });
 }
+
+/// The address and name the Electron app handed over only fill the fields: nothing is tested or
+/// connected until the person presses Connect.
+#[gpui_kit::test]
+fn a_brought_over_server_fills_the_fields_and_waits(cx: &mut TestAppContext) {
+    let rig = app_rig(cx, false);
+    cx.update_window(rig.window, |_, window, cx| {
+        rig.root.update(cx, |root, cx| {
+            std::rc::Rc::get_mut(&mut root.config)
+                .expect("the only owner")
+                .imported_server = Some(crate::electron_import::ImportedServer {
+                url: "http://chat.example.org:3000".into(),
+                name: Some("Home".into()),
+            });
+            let auth = root.build_auth(window, cx);
+            let auth = auth.read(cx);
+            assert_eq!(
+                auth.server_fields(cx),
+                ("chat.example.org:3000".into(), "Home".into())
+            );
+            assert!(matches!(
+                auth.step(),
+                AuthStep::ServerUrl {
+                    testing: false,
+                    error: None
+                }
+            ));
+            // An address from `--server` wins, name and all.
+            std::rc::Rc::get_mut(&mut root.config)
+                .expect("the only owner")
+                .server_url = Some("https://other.example".into());
+            let auth = root.build_auth(window, cx);
+            assert_eq!(
+                auth.read(cx).server_fields(cx),
+                ("other.example".into(), String::new())
+            );
+        });
+    })
+    .expect("window");
+}

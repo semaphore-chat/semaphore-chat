@@ -1,7 +1,9 @@
 //! First-run import of the Electron app's non-secret settings.
 //!
-//! The Electron app keeps `userData/settings.json` (`frontend/electron/main.ts:39-59`), whose only
-//! field today is `closeToTray`. `userData` is Electron's per-app config folder:
+//! The Electron app keeps `userData/settings.json` (`frontend/electron/main.ts`): `closeToTray`,
+//! and a `native` block it writes for this app (`frontend/electron/native-handover.ts`) with the
+//! server's address and name, the volumes set per person, and the voice settings. `userData` is
+//! Electron's per-app config folder:
 //!
 //! | Platform | Folder |
 //! |---|---|
@@ -9,42 +11,104 @@
 //! | Windows | `%APPDATA%\Semaphore Chat` |
 //! | macOS | `~/Library/Application Support/Semaphore Chat` |
 //!
-//! Only [`import_from`] reads it, only when the native `settings.json` doesn't exist yet, and it
-//! never writes there. The refresh token lives in `userData/secure-tokens` and the server URL,
-//! volumes, device ids and drafts live in Chromium's renderer `localStorage` (LevelDB), not in
-//! `settings.json`; this app doesn't read either, so there is nothing secret to import and the
-//! server URL stays unset (`last-server` is written after the first sign-in).
+//! The file is only read, never written. [`import_from`] takes the settings, only when the native
+//! `settings.json` doesn't exist yet. [`server_to_prefill`] takes the server's address, only while
+//! no server is known; it fills in the sign-in screen's field and connects to nothing. Nothing of
+//! the Electron session is read: its refresh token lives in `userData/secure-tokens`.
 //!
-//! The mapping is deliberately strict: a file with an unknown `version`, a wrong type or no JSON
-//! object imports nothing, so a future Electron format can't be half-read.
+//! The file is untrusted input: it is size-capped, a top-level `version` or `native.version` this
+//! build doesn't know is not half-read, and every other bad field is dropped on its own.
 
-use crate::settings::{SETTINGS_FILE, SettingsStore};
-use serde_json::Value;
+use crate::services::read_last_server;
+use crate::settings::{InputMode, MAX_USER_VOLUME, SETTINGS_FILE, Settings, SettingsStore};
+use semaphore_core::links::{ServerScheme, canonical_server_url, split_server_input};
+use semaphore_ui::auth::clean_server_name;
+use serde_json::{Map, Value};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// Electron's app name, from `frontend/package.json`'s `productName`.
 pub const ELECTRON_APP_NAME: &str = "Semaphore Chat";
 /// The file in its `userData` folder.
 pub const ELECTRON_SETTINGS_FILE: &str = "settings.json";
-/// The only schema this reader knows. Electron writes no `version` today; treat that as this one.
+/// The only schema this reader knows, of the file and of its `native` block. Electron writes no
+/// top-level `version`; a file without one is this one.
 pub const KNOWN_VERSION: u64 = 1;
+/// The most entries taken from one volume list.
+const MAX_VOLUMES: usize = 500;
+/// The longest user id taken.
+const MAX_USER_ID: usize = 64;
+
+/// The settings in the file that have a native equivalent; `None` or empty when absent or bad.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Carried {
+    pub close_to_tray: Option<bool>,
+    /// Percent (0..=200) by user id.
+    pub user_volumes: BTreeMap<String, u8>,
+    pub screen_share_volumes: BTreeMap<String, u8>,
+    pub echo_cancellation: Option<bool>,
+    pub noise_suppression: Option<bool>,
+    pub auto_gain: Option<bool>,
+    pub input_mode: Option<InputMode>,
+    /// A GPUI key name; `None` also for a key this app has no name for.
+    pub push_to_talk_key: Option<String>,
+}
+
+impl Carried {
+    fn apply(&self, settings: &mut Settings) {
+        if let Some(value) = self.close_to_tray {
+            settings.close_to_tray = value;
+        }
+        settings.user_volumes.extend(self.user_volumes.clone());
+        settings
+            .screen_share_volumes
+            .extend(self.screen_share_volumes.clone());
+        let voice = &mut settings.voice;
+        if let Some(value) = self.echo_cancellation {
+            voice.echo_cancellation = value;
+        }
+        if let Some(value) = self.noise_suppression {
+            voice.noise_suppression = value;
+        }
+        if let Some(value) = self.auto_gain {
+            voice.auto_gain = value;
+        }
+        if let Some(mode) = self.input_mode {
+            voice.input_mode = mode;
+        }
+        if let Some(key) = &self.push_to_talk_key {
+            voice.push_to_talk_key = Some(key.clone());
+        }
+    }
+}
+
+/// The server the Electron app used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ImportedServer {
+    /// Canonical: `http(s)://host[:port]`.
+    pub url: String,
+    pub name: Option<String>,
+}
 
 /// What an Electron `settings.json` held that this app understands.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ElectronSettings {
-    /// A file this reader understands; `close_to_tray` is `None` when the field is absent.
-    Recognised { close_to_tray: Option<bool> },
+    /// A file this reader understands.
+    Recognised {
+        settings: Box<Carried>,
+        server: Option<ImportedServer>,
+    },
     /// A `version` this build doesn't know: import nothing.
     UnknownVersion(u64),
-    /// Not a JSON object, not UTF-8, or a known field with the wrong type.
+    /// Not a JSON object, not UTF-8, or a `version` that is no number.
     Malformed,
 }
 
 /// What [`import_from`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Import {
-    /// The native settings file was created with this close-to-tray value.
-    Imported { close_to_tray: bool },
+    /// The native settings file was created with these.
+    Imported(Box<Carried>),
     /// Nothing was read or written, for this reason.
     Nothing(Nothing),
     /// The file was understood but the native settings couldn't be saved.
@@ -105,28 +169,46 @@ pub fn import_from(native_data_dir: &Path, electron_user_data: Option<&Path>) ->
     let Some(electron_dir) = electron_user_data else {
         return Import::Nothing(Nothing::NoElectronSettings);
     };
-    let bytes = match read_settings(&electron_dir.join(ELECTRON_SETTINGS_FILE)) {
-        Ok(bytes) => bytes,
-        Err(nothing) => return Import::Nothing(nothing),
-    };
-    let close_to_tray = match map_settings(&bytes) {
-        ElectronSettings::Recognised { close_to_tray } => close_to_tray,
-        ElectronSettings::UnknownVersion(version) => {
+    let carried = match read_electron(electron_dir) {
+        Ok(ElectronSettings::Recognised { settings, .. }) => settings,
+        Ok(ElectronSettings::UnknownVersion(version)) => {
             return Import::Nothing(Nothing::UnknownVersion(version));
         }
-        ElectronSettings::Malformed => return Import::Nothing(Nothing::Malformed),
+        Ok(ElectronSettings::Malformed) => return Import::Nothing(Nothing::Malformed),
+        Err(nothing) => return Import::Nothing(nothing),
     };
-    let Some(close_to_tray) = close_to_tray else {
+    if *carried == Carried::default() {
         return Import::Nothing(Nothing::NothingToImport);
-    };
+    }
     let mut store = SettingsStore::load(native_data_dir);
-    match store.update(|settings| settings.close_to_tray = close_to_tray) {
-        Ok(()) => Import::Imported { close_to_tray },
+    match store.update(|settings| carried.apply(settings)) {
+        Ok(()) => Import::Imported(carried),
         Err(error) => Import::Failed(error.to_string()),
     }
 }
 
-/// The most of Electron's `settings.json` read: the real file is a few hundred bytes.
+/// The address and name to fill into the sign-in screen: only while no server is known, neither
+/// from a sign-in (`last-server`) nor from `--server`.
+pub fn server_to_prefill(
+    native_data_dir: &Path,
+    command_line: Option<&str>,
+    electron_user_data: Option<&Path>,
+) -> Option<ImportedServer> {
+    if command_line.is_some() || read_last_server(native_data_dir).is_some() {
+        return None;
+    }
+    match read_electron(electron_user_data?) {
+        Ok(ElectronSettings::Recognised { server, .. }) => server,
+        _ => None,
+    }
+}
+
+fn read_electron(electron_dir: &Path) -> Result<ElectronSettings, Nothing> {
+    read_settings(&electron_dir.join(ELECTRON_SETTINGS_FILE)).map(|bytes| map_settings(&bytes))
+}
+
+/// The most of Electron's `settings.json` read: the real file is well under this
+/// (`native-handover.ts` caps its lists).
 pub const MAX_ELECTRON_SETTINGS: u64 = 64 * 1024;
 
 /// Electron's `settings.json`, when it is a regular file of at most [`MAX_ELECTRON_SETTINGS`]
@@ -167,12 +249,142 @@ pub fn map_settings(bytes: &[u8]) -> ElectronSettings {
             None => return ElectronSettings::Malformed,
         }
     }
-    let close_to_tray = match object.get("closeToTray") {
-        None | Some(Value::Null) => None,
-        Some(Value::Bool(value)) => Some(*value),
-        Some(_) => return ElectronSettings::Malformed,
+    let mut carried = Carried {
+        close_to_tray: flag(&object, "closeToTray"),
+        ..Carried::default()
     };
-    ElectronSettings::Recognised { close_to_tray }
+    let block = object
+        .get("native")
+        .and_then(Value::as_object)
+        .filter(|block| block.get("version").and_then(Value::as_u64) == Some(KNOWN_VERSION));
+    let Some(block) = block else {
+        return ElectronSettings::Recognised {
+            settings: Box::new(carried),
+            server: None,
+        };
+    };
+    carried.user_volumes = volumes(block, "userVolumes");
+    carried.screen_share_volumes = volumes(block, "screenShareVolumes");
+    if let Some(voice) = block.get("voice").and_then(Value::as_object) {
+        carried.echo_cancellation = flag(voice, "echoCancellation");
+        carried.noise_suppression = flag(voice, "noiseSuppression");
+        carried.auto_gain = flag(voice, "autoGainControl");
+        let threshold = voice
+            .get("voiceActivityThreshold")
+            .and_then(Value::as_u64)
+            .and_then(|value| u8::try_from(value).ok())
+            .filter(|value| *value <= 100);
+        carried.input_mode = match voice.get("inputMode").and_then(Value::as_str) {
+            Some("push_to_talk") => Some(InputMode::PushToTalk),
+            Some("voice_activity") => Some(InputMode::VoiceActivity {
+                threshold: threshold.unwrap_or(0),
+            }),
+            _ => threshold.map(|threshold| InputMode::VoiceActivity { threshold }),
+        };
+        carried.push_to_talk_key = voice
+            .get("pushToTalkKey")
+            .and_then(Value::as_str)
+            .and_then(gpui_key);
+    }
+    ElectronSettings::Recognised {
+        settings: Box::new(carried),
+        server: server(block),
+    }
+}
+
+fn flag(object: &Map<String, Value>, key: &str) -> Option<bool> {
+    object.get(key).and_then(Value::as_bool)
+}
+
+/// The entries of a volume list that are a plausible user id with a percent in range.
+fn volumes(block: &Map<String, Value>, key: &str) -> BTreeMap<String, u8> {
+    let Some(list) = block.get(key).and_then(Value::as_object) else {
+        return BTreeMap::new();
+    };
+    list.iter()
+        .filter(|(id, _)| {
+            !id.is_empty()
+                && id.len() <= MAX_USER_ID
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+        .filter_map(|(id, value)| {
+            let percent = u8::try_from(value.as_u64()?).ok()?;
+            (percent <= MAX_USER_VOLUME).then(|| (id.clone(), percent))
+        })
+        .take(MAX_VOLUMES)
+        .collect()
+}
+
+/// An `http` or `https` address with no user name or path, spelled out with its scheme.
+fn server(block: &Map<String, Value>) -> Option<ImportedServer> {
+    let server = block.get("server")?.as_object()?;
+    let url = server.get("url")?.as_str()?;
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return None;
+    }
+    let url = canonical_server_url(&split_server_input(url, ServerScheme::Https)).ok()?;
+    let name = server
+        .get("name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.chars().any(char::is_control))
+        .and_then(clean_server_name);
+    Some(ImportedServer { url, name })
+}
+
+/// GPUI's name for the key the web recorded as this `KeyboardEvent.code`. `None` for a key with no
+/// sure name here (modifiers, which push to talk ignores, the number pad, media keys): the key is
+/// then left unset, and Settings says "Not set".
+fn gpui_key(code: &str) -> Option<String> {
+    if let Some(letter) = code.strip_prefix("Key")
+        && letter.len() == 1
+        && letter.bytes().all(|b| b.is_ascii_uppercase())
+    {
+        return Some(letter.to_ascii_lowercase());
+    }
+    if let Some(digit) = code.strip_prefix("Digit")
+        && digit.len() == 1
+        && digit.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some(digit.to_owned());
+    }
+    if let Some(number) = code.strip_prefix('F')
+        && number
+            .parse::<u8>()
+            .is_ok_and(|n| (1..=24).contains(&n) && n.to_string() == number)
+    {
+        return Some(code.to_ascii_lowercase());
+    }
+    let name = match code {
+        "Space" => "space",
+        "Backquote" => "`",
+        "Minus" => "-",
+        "Equal" => "=",
+        "BracketLeft" => "[",
+        "BracketRight" => "]",
+        "Backslash" => "\\",
+        "Semicolon" => ";",
+        "Quote" => "'",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "ArrowUp" => "up",
+        "ArrowDown" => "down",
+        "ArrowLeft" => "left",
+        "ArrowRight" => "right",
+        "PageUp" => "pageup",
+        "PageDown" => "pagedown",
+        "Home" => "home",
+        "End" => "end",
+        "Insert" => "insert",
+        "Delete" => "delete",
+        "Backspace" => "backspace",
+        "Tab" => "tab",
+        "Enter" => "enter",
+        _ => return None,
+    };
+    Some(name.to_owned())
 }
 
 #[cfg(test)]
@@ -215,56 +427,223 @@ mod tests {
         }
     }
 
+    /// What `frontend/electron/native-handover.ts` writes: its tests produce this same file.
+    const HANDOVER: &str = include_str!("../../../../shared/fixtures/electron-handover.json");
+    const ALICE: &str = "3f2b8a52-9a0e-4c39-8d2b-1c5a7e0f9b11";
+    const BOB: &str = "9d1c0e44-52b7-4f0a-a1f3-6b8e2d9c4a70";
+
+    fn mapped(text: &str) -> (Carried, Option<ImportedServer>) {
+        match map_settings(text.as_bytes()) {
+            ElectronSettings::Recognised { settings, server } => (*settings, server),
+            other => panic!("{text}: {other:?}"),
+        }
+    }
+
+    fn close_to_tray(value: bool) -> Carried {
+        Carried {
+            close_to_tray: Some(value),
+            ..Carried::default()
+        }
+    }
+
     #[test]
     fn the_electron_settings_format_maps_or_refuses() {
-        // The file Electron writes today (no version, closeToTray only), and the shapes around it.
-        let table: &[(&str, ElectronSettings)] = &[
-            (r#"{"closeToTray":true}"#, recognised(Some(true))),
-            (r#"{"closeToTray":false}"#, recognised(Some(false))),
+        // What an Electron app without the `native` block writes, and the shapes around it.
+        for (text, expected) in [
+            (r#"{"closeToTray":true}"#, close_to_tray(true)),
             // Pretty-printed, as `setSetting` writes it with `JSON.stringify(…, null, 2)`.
-            ("{\n  \"closeToTray\": true\n}", recognised(Some(true))),
+            ("{\n  \"closeToTray\": false\n}", close_to_tray(false)),
             // Unknown fields are ignored: the native reader does the same.
             (
                 r#"{"closeToTray":false,"windowBounds":{"width":10}}"#,
-                recognised(Some(false)),
+                close_to_tray(false),
             ),
-            (
-                r#"{"version":1,"closeToTray":true}"#,
-                recognised(Some(true)),
-            ),
+            (r#"{"version":1,"closeToTray":true}"#, close_to_tray(true)),
+            // A wrong type is dropped on its own.
+            (r#"{"closeToTray":"yes"}"#, Carried::default()),
+            (r#"{"closeToTray":1,"native":[]}"#, Carried::default()),
+            ("{}", Carried::default()),
+        ] {
+            assert_eq!(mapped(text), (expected, None), "{text}");
+        }
+        for (text, expected) in [
             (
                 r#"{"version":2,"closeToTray":true}"#,
                 ElectronSettings::UnknownVersion(2),
             ),
-            (r#"{"version":99}"#, ElectronSettings::UnknownVersion(99)),
             (
                 r#"{"version":"1","closeToTray":true}"#,
                 ElectronSettings::Malformed,
             ),
-            (r#"{"closeToTray":"yes"}"#, ElectronSettings::Malformed),
-            (r#"{"closeToTray":1}"#, ElectronSettings::Malformed),
             ("[]", ElectronSettings::Malformed),
             ("null", ElectronSettings::Malformed),
             ("", ElectronSettings::Malformed),
             ("{ not json", ElectronSettings::Malformed),
-        ];
-        for (text, expected) in table {
-            assert_eq!(map_settings(text.as_bytes()), *expected, "{text}");
+        ] {
+            assert_eq!(map_settings(text.as_bytes()), expected, "{text}");
         }
         assert_eq!(
             map_settings(b"{\"closeToTray\":true,\"x\":\"\xff\"}"),
             ElectronSettings::Malformed,
             "invalid UTF-8 is refused"
         );
+    }
+
+    #[test]
+    fn the_shared_fixture_maps() {
+        let (settings, server) = mapped(HANDOVER);
         assert_eq!(
-            map_settings(b"{}"),
-            recognised(None),
-            "an empty object has nothing to import"
+            server,
+            Some(ImportedServer {
+                url: "https://chat.example.org:8443".into(),
+                name: Some("Home".into()),
+            })
+        );
+        assert_eq!(
+            settings,
+            Carried {
+                close_to_tray: Some(false),
+                user_volumes: [(ALICE.to_owned(), 0), (BOB.to_owned(), 165)].into(),
+                screen_share_volumes: [(ALICE.to_owned(), 40)].into(),
+                echo_cancellation: Some(true),
+                noise_suppression: Some(false),
+                auto_gain: Some(false),
+                input_mode: Some(InputMode::PushToTalk),
+                push_to_talk_key: Some("v".into()),
+            }
         );
     }
 
-    fn recognised(close_to_tray: Option<bool>) -> ElectronSettings {
-        ElectronSettings::Recognised { close_to_tray }
+    #[test]
+    fn each_bad_field_of_the_block_is_dropped_alone() {
+        let (settings, server) = mapped(
+            r#"{"closeToTray":false,"native":{"version":1,
+                "server":{"url":"https://chat.example.org","name":7},
+                "userVolumes":{"a":80,"b":201,"c":-1,"d":1.5,"e":"50","f g":50,"":50},
+                "screenShareVolumes":[1],
+                "voice":{"echoCancellation":"no","noiseSuppression":false,
+                    "inputMode":"always","voiceActivityThreshold":30,
+                    "pushToTalkKey":"ControlLeft"}}}"#,
+        );
+        assert_eq!(
+            settings,
+            Carried {
+                close_to_tray: Some(false),
+                user_volumes: [("a".to_owned(), 80)].into(),
+                noise_suppression: Some(false),
+                input_mode: Some(InputMode::VoiceActivity { threshold: 30 }),
+                ..Carried::default()
+            }
+        );
+        assert_eq!(
+            server.map(|s| (s.url, s.name)),
+            Some(("https://chat.example.org".into(), None))
+        );
+        // A block of a version this build doesn't know, or with none, isn't half-read.
+        for version in [r#""version":2,"#, r#""version":"1","#, ""] {
+            let text = HANDOVER.replace(r#""version": 1,"#, version);
+            assert_eq!(mapped(&text), (close_to_tray(false), None), "{version}");
+        }
+        let long = format!(
+            r#"{{"native":{{"version":1,"userVolumes":{{"{}":1}}}}}}"#,
+            "a".repeat(65)
+        );
+        assert_eq!(mapped(&long).0, Carried::default());
+    }
+
+    #[test]
+    fn only_a_plain_http_or_https_address_is_taken() {
+        let server = |url: &str| {
+            let block = serde_json::json!({"native": {"version": 1, "server": {"url": url}}});
+            mapped(&block.to_string()).1.map(|server| server.url)
+        };
+        assert_eq!(
+            server("http://192.168.1.4:3000").as_deref(),
+            Some("http://192.168.1.4:3000")
+        );
+        assert_eq!(
+            server("https://chat.example.org/").as_deref(),
+            Some("https://chat.example.org")
+        );
+        for url in [
+            "",
+            "chat.example.org",
+            "ftp://chat.example.org",
+            "file:///etc/passwd",
+            "semaphore://chat.example.org",
+            "javascript:alert(1)",
+            "https://user@chat.example.org",
+            "https://user:secret@chat.example.org",
+            "https://chat.example.org/path",
+            "https://chat.example.org?token=1",
+            "https://chat example.org",
+        ] {
+            assert_eq!(server(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn web_key_codes_map_to_native_names() {
+        for (code, name) in [
+            ("KeyV", "v"),
+            ("Digit7", "7"),
+            ("F13", "f13"),
+            ("Space", "space"),
+            ("Backquote", "`"),
+            ("Backslash", "\\"),
+            ("ArrowUp", "up"),
+        ] {
+            assert_eq!(gpui_key(code).as_deref(), Some(name), "{code}");
+        }
+        for code in [
+            "ControlLeft",
+            "Escape",
+            "Numpad1",
+            "F0",
+            "F25",
+            "F01",
+            "Keyv",
+            "KeyVV",
+            "Digit",
+            "",
+        ] {
+            assert_eq!(gpui_key(code), None, "{code}");
+        }
+    }
+
+    #[test]
+    fn a_first_run_takes_the_handover_and_fills_in_the_server() {
+        let dir = TempDir::new();
+        let electron = dir.electron();
+        let native = dir.native();
+        fs::write(electron.join(ELECTRON_SETTINGS_FILE), HANDOVER).unwrap();
+        assert!(matches!(
+            import_from(&native, Some(&electron)),
+            Import::Imported(_)
+        ));
+        let store = SettingsStore::load(&native);
+        let settings = store.get();
+        assert!(!settings.close_to_tray);
+        assert_eq!(settings.user_volumes.get(BOB), Some(&165));
+        assert_eq!(settings.screen_share_volumes.get(ALICE), Some(&40));
+        assert!(!settings.voice.noise_suppression);
+        assert_eq!(settings.voice.input_mode, InputMode::PushToTalk);
+        assert_eq!(settings.voice.push_to_talk_key.as_deref(), Some("v"));
+        assert_eq!(settings.voice.input_device, None);
+        // No sign-in yet, so the next start fills the server in again, whatever settings exist.
+        let prefill = server_to_prefill(&native, None, Some(&electron));
+        assert_eq!(
+            prefill.map(|server| server.url).as_deref(),
+            Some("https://chat.example.org:8443")
+        );
+        assert_eq!(
+            server_to_prefill(&native, Some("https://other.example"), Some(&electron)),
+            None,
+            "--server wins"
+        );
+        crate::services::write_last_server(&native, "https://mine.example");
+        assert_eq!(server_to_prefill(&native, None, Some(&electron)), None);
+        assert_eq!(server_to_prefill(&dir.0.join("x"), None, None), None);
     }
 
     #[test]
@@ -277,9 +656,7 @@ mod tests {
 
         assert_eq!(
             import_from(&native, Some(&electron)),
-            Import::Imported {
-                close_to_tray: false
-            }
+            Import::Imported(Box::new(close_to_tray(false)))
         );
         let mut store = SettingsStore::load(&native);
         assert!(!store.get().close_to_tray);

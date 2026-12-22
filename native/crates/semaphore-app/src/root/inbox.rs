@@ -1503,6 +1503,7 @@ pub(super) mod tests {
             secrets: Arc::new(NoSecrets),
             clock: Arc::new(TestClock),
             server_url: None,
+            imported_server: None,
             time: semaphore_ui::messages::TimeFormat::fixed(0),
             scrollbar: false,
             data_dir: std::path::PathBuf::new(),

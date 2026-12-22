@@ -50,6 +50,9 @@ pub struct AppConfig {
     pub clock: Arc<dyn Clock>,
     /// Fills in the sign-in screen's server field.
     pub server_url: Option<String>,
+    /// The Electron app's server, filled into the same field when `server_url` isn't
+    /// (`electron_import::server_to_prefill`). Nothing connects to it by itself.
+    pub imported_server: Option<electron_import::ImportedServer>,
     /// How rows show times, and the one clock every relative age is measured from ("5m ago",
     /// "Today", a notification's age). Real time unless the rig pins it, so screenshots compare.
     pub time: TimeFormat,

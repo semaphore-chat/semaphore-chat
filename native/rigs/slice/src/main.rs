@@ -1576,6 +1576,7 @@ impl Rig {
                 })
             },
             server_url: Some(self.server.clone()),
+            imported_server: None,
             // The display clock too: every relative age (the notification centre, the DM list,
             // the panels) is measured from this same instant, so shots never depend on the wall
             // clock. Frozen, not counting: only `tick` and `clock hold|run` move core's clock.
