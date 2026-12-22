@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 class ViewerPictureLoader(
     private val fetch: suspend (fileId: String) -> ByteArray,
     private val scope: CoroutineScope,
-    private val maxSide: Int,
+    private val maxSide: () -> Int,
     budgetBytes: Int = cacheBytes(),
 ) : ViewerPictures {
     private val lock = Any()
@@ -81,7 +81,7 @@ class ViewerPictureLoader(
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
             if (!imageDecodable(bytes.size, bounds.outWidth, bounds.outHeight, bounds.outMimeType)) return RemotePicture.Failed
-            val options = BitmapFactory.Options().apply { inSampleSize = viewerSampleSize(bounds.outWidth, bounds.outHeight, maxSide) }
+            val options = BitmapFactory.Options().apply { inSampleSize = viewerSampleSize(bounds.outWidth, bounds.outHeight, maxSide()) }
             val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options) ?: return RemotePicture.Failed
             val image = bitmap.asImageBitmap()
             if (bounds.outMimeType == "image/gif" || bounds.outMimeType == "image/webp") {

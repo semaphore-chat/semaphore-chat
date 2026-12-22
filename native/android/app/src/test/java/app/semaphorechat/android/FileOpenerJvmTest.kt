@@ -210,7 +210,7 @@ class FileOpenerJvmTest {
             val loader = AttachmentLoader(
                 { id, thumbnail -> asked += id to thumbnail; throw IllegalStateException("offline") },
                 scope,
-                maxSide = 96,
+                maxSide = { 96 },
                 budgetBytes = 1024,
             )
             val flow = AvatarLoaders(loader, loader).avatar("f-ava", AvatarSize.Md)
@@ -232,7 +232,7 @@ class FileOpenerJvmTest {
             val loader = AttachmentLoader(
                 { _, _ -> fetches++; throw IllegalStateException("offline") },
                 scope,
-                maxSide = 320,
+                maxSide = { 320 },
                 now = { clock },
             )
             val a = loader.image("f1", false, null)
@@ -258,7 +258,7 @@ class FileOpenerJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         try {
             var fetches = 0
-            val loader = AttachmentLoader({ _, _ -> fetches++; throw IllegalStateException("offline") }, scope, maxSide = 320)
+            val loader = AttachmentLoader({ _, _ -> fetches++; throw IllegalStateException("offline") }, scope, maxSide = { 320 })
             val refused = loader.image("big", false, MAX_IMAGE_BYTES + 1L)
             assertEquals(ImageLoad.Failed, refused.value)
             assertEquals("nothing fetched", 0, fetches)

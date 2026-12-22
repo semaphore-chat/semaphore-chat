@@ -33,7 +33,6 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +65,7 @@ import app.semaphorechat.android.kit.Icon
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconSize
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.IslandFrame
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.ListRow
 import app.semaphorechat.android.kit.RadioGroup
@@ -99,15 +99,6 @@ object SettingsTags {
     const val LICENCES_TEXT = "settings-licences-text"
     const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
-
-/** What [SettingsFrame] was last given, for its movable header and body to read. */
-private class FrameParts(
-    val title: String,
-    val onBack: () -> Unit,
-    val dirty: Boolean,
-    val onFlag: () -> Unit,
-    val content: @Composable () -> Unit,
-)
 
 /** What leaving the open settings frame (a tap in its list) does. */
 sealed interface LeaveVerdict {
@@ -220,44 +211,28 @@ internal fun SettingsFrame(
         onDispose { unregister?.invoke() }
     }
     val showBack = !(LocalFirstLevelBeside.current && LocalDetailBeside.current)
-    val current by rememberUpdatedState(FrameParts(title, onBack, dirty, onFlag, content))
-    // One composition of the header and the body, moved between the pane and the whole-window
-    // frame: a width change keeps the section's scroll position and what it holds.
-    val header = remember {
-        movableContentOf { back: Boolean ->
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                if (back) IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (current.dirty) current.onFlag else current.onBack)
-                Box(Modifier.weight(1f)) { Text(current.title, variant = TextVariant.Title, heading = true, truncate = true) }
-            }
-        }
-    }
-    val body = remember {
-        movableContentOf { modifier: Modifier ->
-            Column(
-                modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
-            ) { current.content() }
-        }
-    }
-    if (LocalInPane.current) {
-        // The nav pane's island pads itself; the content pane's has none.
-        val inset = if (LocalDetailBeside.current) Tokens.Space.Md else Tokens.Space.None
-        Column(Modifier.fillMaxSize().padding(inset), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-            Column(Modifier.weight(1f)) {
-                header(showBack)
-                body(Modifier.weight(1f))
-            }
-            bar?.invoke()
-        }
-        return
-    }
+    val inPane = LocalInPane.current
+    // One call site for everything: a width change only moves modifiers, padding and the frame, so the
+    // section keeps its scroll position and what it holds.
+    val inset = if (LocalDetailBeside.current) Tokens.Space.Md else Tokens.Space.None
     Column(
-        modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
+        // In a pane the pane is the island (the nav pane's pads itself, the content pane's has none).
+        modifier = if (inPane) Modifier.fillMaxSize().padding(inset) else Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
     ) {
-        Island(modifier = Modifier.weight(1f), padding = SurfacePadding.Md) {
-            header(showBack)
-            body(Modifier.weight(1f))
+        IslandFrame(
+            framed = !inPane,
+            modifier = Modifier.weight(1f),
+            padding = if (inPane) SurfacePadding.None else SurfacePadding.Md,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                if (showBack) IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (dirty) onFlag else onBack)
+                Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
+            ) { content() }
         }
         bar?.invoke()
     }

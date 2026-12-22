@@ -60,6 +60,7 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -201,7 +202,18 @@ fun MediaViewer(
     var zoomed by remember { mutableStateOf(false) }
     val dismiss = remember { Animatable(0f) }
     var height by remember { mutableStateOf(0f) }
+    var width by remember { mutableStateOf(0f) }
     val close by rememberUpdatedState(onClose)
+    // Let go far enough to close, and sliding away: the slide ends in close().
+    var closing by remember { mutableStateOf(false) }
+    // A rotation cancels a drag before its end runs: the picture would stay displaced, paging off.
+    // It cancels a slide away too, which still closes.
+    LaunchedEffect(width, height) {
+        val leaving = closing
+        closing = false
+        dismiss.snapTo(0f)
+        if (leaving) close()
+    }
     val shown = items[pager.settledPage.coerceIn(0, items.lastIndex)]
     val progress = ZoomRules.dismissProgress(dismiss.value, height)
 
@@ -214,7 +226,9 @@ fun MediaViewer(
             if (ZoomRules.dismisses(dragY, velocity, height)) {
                 if (!still) {
                     val target = if (dragY < 0f) -height else height
+                    closing = true
                     dismiss.animateTo(target, tween(Tokens.Motion.FastMs.toInt()))
+                    closing = false
                 }
                 close()
             } else if (still) {
@@ -236,7 +250,10 @@ fun MediaViewer(
                 paneTitle = displayName(shown.name)
                 isTraversalGroup = true
             }
-            .onSizeChanged { height = it.height.toFloat() },
+            .onSizeChanged {
+                height = it.height.toFloat()
+                width = it.width.toFloat()
+            },
     ) {
         CompositionLocalProvider(LocalKitSurface provides KitSurface.Ground, LocalContentColor provides palette.text) {
             HorizontalPager(
@@ -256,7 +273,10 @@ fun MediaViewer(
                     contentAlignment = Alignment.Center,
                 ) {
                     val onTap = { chromeShown = !chromeShown }
-                    val onDrag: (Float) -> Unit = { dy -> scope.launch { dismiss.snapTo(dy) } }
+                    val onDrag: (Float) -> Unit = { dy ->
+                        closing = false
+                        scope.launch { dismiss.snapTo(dy) }
+                    }
                     if (item.video) {
                         Gestures(
                             zoom = remember { mutableStateOf(Zoom()) },
@@ -338,8 +358,12 @@ private fun BoxScope.PicturePage(
         is RemotePicture.Animated -> f.first
         else -> (preview as? ImageLoad.Ready)?.image
     }
-    val metrics = LocalContext.current.resources.displayMetrics
-    val maxSide = maxOf(metrics.widthPixels, metrics.heightPixels).coerceAtLeast(1)
+    // Read through the configuration: a fold onto another density recomposes it.
+    val configuration = LocalConfiguration.current
+    val context = LocalContext.current
+    val maxSide = remember(configuration) {
+        context.resources.displayMetrics.let { maxOf(it.widthPixels, it.heightPixels) }.coerceAtLeast(1)
+    }
     Gestures(
         zoom = zoom,
         contentWidth = sized?.width?.toFloat() ?: 0f,
@@ -397,6 +421,13 @@ private fun BoxScope.Gestures(
         val viewW = constraints.maxWidth.toFloat()
         val viewH = constraints.maxHeight.toFloat()
         val (fitW, fitH) = ZoomRules.fit(contentWidth, contentHeight, viewW, viewH)
+        // The view or the fit changed (a rotation, a fold): bring a zoom made for the old one back
+        // inside the picture's overhang. Written here, in the measure pass, so no frame draws it
+        // out of place; a fit of 0 is a picture still loading.
+        if (fitW > 0f) {
+            val clamped = ZoomRules.clamp(zoom.value, fitW, fitH, viewW, viewH)
+            if (clamped != zoom.value) zoom.value = clamped
+        }
         val tap by rememberUpdatedState(onTap)
         val drag by rememberUpdatedState(onDismissDrag)
         val end by rememberUpdatedState(onDismissEnd)

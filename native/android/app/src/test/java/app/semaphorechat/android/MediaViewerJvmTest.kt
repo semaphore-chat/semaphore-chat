@@ -478,7 +478,7 @@ class MediaViewerJvmTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val fetched = AtomicInteger()
-            val loader = ViewerPictureLoader({ fetched.incrementAndGet(); encoded(2000, 1000) }, scope, maxSide = 800)
+            val loader = ViewerPictureLoader({ fetched.incrementAndGet(); encoded(2000, 1000) }, scope, maxSide = { 800 })
             val picture = settled(loader.picture("p", "image/png", null))
             assertTrue(picture is RemotePicture.Still)
             assertEquals(500, (picture as RemotePicture.Still).image.width)
@@ -491,12 +491,26 @@ class MediaViewerJvmTest {
     }
 
     @Test
+    fun theViewerAsksTheScreenSideAtEachDecodeSoAFoldToAnotherDensityIsMet() {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            var side = 800
+            val loader = ViewerPictureLoader({ encoded(2000, 1000) }, scope, maxSide = { side })
+            assertEquals(500, (settled(loader.picture("a", "image/png", null)) as RemotePicture.Still).image.width)
+            side = 3000
+            assertEquals(2000, (settled(loader.picture("b", "image/png", null)) as RemotePicture.Still).image.width)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
     fun aWebpKeepsItsFileSoItCanPlay() {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             @Suppress("DEPRECATION")
             val bytes = encoded(40, 20, Bitmap.CompressFormat.WEBP)
-            val loader = ViewerPictureLoader({ bytes }, scope, maxSide = 800)
+            val loader = ViewerPictureLoader({ bytes }, scope, maxSide = { 800 })
             val picture = settled(loader.picture("w", "image/webp", null))
             assertTrue(picture is RemotePicture.Animated)
             assertArrayEquals(bytes, (picture as RemotePicture.Animated).bytes)
@@ -514,7 +528,7 @@ class MediaViewerJvmTest {
             val loader = ViewerPictureLoader({
                 fetched.incrementAndGet()
                 if (fail) throw IllegalStateException("offline") else encoded(10, 10)
-            }, scope, maxSide = 800)
+            }, scope, maxSide = { 800 })
             assertEquals(RemotePicture.Failed, settled(loader.picture("p", "image/png", null)))
             fail = false
             assertTrue(settled(loader.picture("p", "image/png", null)) is RemotePicture.Still)
@@ -523,7 +537,7 @@ class MediaViewerJvmTest {
             assertEquals(RemotePicture.Failed, loader.picture("big", "image/png", MAX_IMAGE_BYTES + 1L).value)
             assertEquals(2, fetched.get())
             // Not a picture at all.
-            val junk = ViewerPictureLoader({ ByteArray(16) { 1 } }, scope, maxSide = 800)
+            val junk = ViewerPictureLoader({ ByteArray(16) { 1 } }, scope, maxSide = { 800 })
             assertEquals(RemotePicture.Failed, settled(junk.picture("j", "image/png", null)))
         } finally {
             scope.cancel()
@@ -540,7 +554,7 @@ class MediaViewerJvmTest {
                 fetched.incrementAndGet()
                 gate.await()
                 encoded(10, 10)
-            }, scope, maxSide = 800)
+            }, scope, maxSide = { 800 })
             val before = loader.picture("p", "image/png", null)
             loader.clear()
             gate.complete(Unit)

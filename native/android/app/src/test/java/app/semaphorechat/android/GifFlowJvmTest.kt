@@ -92,7 +92,7 @@ class GifFlowJvmTest {
             start(MobileConfig(dir.path, "Semaphore-Android/0.0.0 (JVM test)", "JVM GIF test", "0.0.0"), MemorySecrets(), Clock, pipe, null)
         }.also { it.allowPrivateMediaThroughJna() }
         val core = host.core()
-        val pictures = RemotePictureLoader({ url, kind -> host.thirdPartyImage(url, kind.ffi()) }, scope, maxSide = 320)
+        val pictures = RemotePictureLoader({ url, kind -> host.thirdPartyImage(url, kind.ffi()) }, scope, maxSide = { 320 })
         val remote = RemoteContent(CoreRemoteContent(core), HostThirdPartySwitch(host, core), MemoryPrefs(), scope, session = { core.session() }, onOff = pictures::clear)
         val store = CoreStore(wrap(core), scope, pipe.events, onRefreshed = remote::refresh) {
             remote.sessionEnded()

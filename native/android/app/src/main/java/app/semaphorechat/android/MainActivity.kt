@@ -133,7 +133,7 @@ class MainActivity : ComponentActivity() {
         AppLog.d(TAG, "activity created action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
         // TLS is initialised by SemaphoreApp.onCreate, before any component of this process starts.
         setContent { AppRoot() }
-        // A recreated activity (a rotation) has the tap's intent again: it was opened already.
+        // A recreated activity has the tap's intent again: it was opened already.
         if (savedInstanceState == null) openTapped(intent)
         joinAnswersWhileResumed()
     }
@@ -184,7 +184,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         AppLog.d(TAG, "activity stopped action=${intent?.action ?: "none"} deep_link=${intent?.dataString?.let(SemaphoreHost::isDeepLink) == true}")
-        // A rotation stops and starts the activity at once: not a trip to the background.
+        // A recreation stops and starts the activity at once: not a trip to the background.
         SemaphoreHost.backgroundedNow(this, isChangingConfigurations)
     }
 

@@ -185,7 +185,7 @@ class NotificationsStore(
         watched = true
     }
 
-    /** The section went off screen without being left: a rotation keeps the draft for the return. */
+    /** The section went off screen without being left: a recreation keeps the draft for the return. */
     fun hide() {
         watched = false
     }
@@ -352,7 +352,7 @@ class SessionsStore(
         watched = true
     }
 
-    /** The section went off screen without being left: a rotation keeps its question and notice. */
+    /** The section went off screen without being left: a recreation keeps its question and notice. */
     fun hide() {
         watched = false
     }
@@ -546,7 +546,7 @@ class ProfileEditStore(
         watched = true
     }
 
-    /** The section went off screen without being left: a rotation keeps the draft for the return. */
+    /** The section went off screen without being left: a recreation keeps the draft for the return. */
     fun hide() {
         watched = false
     }
@@ -1009,7 +1009,7 @@ class SettingsStore(
         onOpened()
     }
 
-    /** The section is still the route but off screen (a rotation): its draft stays for the return. */
+    /** The section is still the route but off screen (a recreation): its draft stays for the return. */
     fun hide(section: SettingsSection) {
         when (section) {
             SettingsSection.Notifications -> notifications.hide()

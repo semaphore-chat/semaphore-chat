@@ -15,9 +15,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -33,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Island
+import app.semaphorechat.android.kit.IslandFrame
 import app.semaphorechat.android.kit.SurfacePadding
 
 /** Which pane a phone shows. */
@@ -95,15 +94,6 @@ fun ThreeIslands(
 ) {
     val phone = LocalWidthRange.current == WidthRange.Phone
     val bare = phone && phoneCentreBare && phonePane == PhonePane.Centre
-    val inPane by rememberUpdatedState(!bare)
-    val beside by rememberUpdatedState(!phone)
-    val centreContent by rememberUpdatedState(centre)
-    // One composition of the centre, moved between the island and the bare frame.
-    val movableCentre = remember {
-        movableContentOf {
-            CompositionLocalProvider(LocalInPane provides inPane, LocalDetailBeside provides beside) { centreContent() }
-        }
-    }
     val leftShown = !phone || phonePane == PhonePane.Left
     val centreShown = !phone || phonePane == PhonePane.Centre
     val target = if (phone && phonePane == PhonePane.Left) 0 else 1
@@ -122,10 +112,10 @@ fun ThreeIslands(
             }
             Slot(callSlot)
             PaneHost(shown = centreShown, label = if (phone && !phonePaneTitles) null else centreLabel, focus = focus, index = 1) {
-                if (bare) {
-                    movableCentre()
-                } else {
-                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { Box(Modifier.fillMaxSize()) { movableCentre() } }
+                IslandFrame(framed = !bare, modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) {
+                    CompositionLocalProvider(LocalInPane provides !bare, LocalDetailBeside provides !phone) {
+                        Box(Modifier.fillMaxSize()) { centre() }
+                    }
                 }
             }
         },

@@ -778,7 +778,7 @@ class InstanceAdminStore(
         readOpen()
     }
 
-    /** The page went off screen (another page, or the activity for a rotation): keep its state. */
+    /** The page went off screen (another page, or the activity being recreated): keep its state. */
     fun close(section: InstanceAdminSection) {
         synchronized(lock) {
             if (state.value.section != section) return
@@ -1415,7 +1415,7 @@ class InstanceAdminStore(
     /** The role's page opened ([roleId] null with [isNew]: Create role). */
     fun openRole(roleId: String?, isNew: Boolean) {
         if (!isNew && roleId == null) return
-        // A rotation reopens the page that is already open: its draft stays.
+        // A recreation reopens the page that is already open: its draft stays.
         state.value.roles.editor?.let { open ->
             if (!state.value.roles.editorLoading && open.roleId == roleId && (open.roleId != null || (isNew && open.isNew))) return
         }

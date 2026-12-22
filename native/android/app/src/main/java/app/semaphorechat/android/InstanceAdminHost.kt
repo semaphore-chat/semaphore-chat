@@ -88,7 +88,7 @@ fun InstanceAdminHost(
     }
     DisposableEffect(route.roleId, route.newRole) {
         onDispose {
-            // A rotation disposes the page while its route stays on the stack: the draft stays with it.
+            // A recreation disposes the page while its route stays on the stack: the draft stays with it.
             // Back (or any other pop) took the route away: the draft goes.
             if (editorRoute && route !in model.navigator.stack.value) store.closeRole()
         }
