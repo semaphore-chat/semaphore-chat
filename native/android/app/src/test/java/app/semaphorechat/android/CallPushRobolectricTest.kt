@@ -14,7 +14,9 @@ import android.content.Context
 import android.content.Intent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -65,6 +67,36 @@ class CallPushRobolectricTest {
     private fun service() = Robolectric.buildService(SemaphorePushService::class.java).create().get()
 
     private fun posted(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
+
+    @Test
+    fun theSameRingIsNotPostedAgainSoItKeepsRinging() {
+        service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        val first = checkNotNull(posted(IncomingCallNotification.tag(dm))) { "not posted" }
+        val held = checkNotNull(LastPushedRing.held)
+        // The session a notification action signed in hands the same ring to core, which shows it.
+        IncomingCallNotification.show(app, held.copy(declineToken = null), RING_MS, inCall = false)
+        assertSame(first, posted(IncomingCallNotification.tag(dm)))
+        // Another channel, or another call of this DM, is posted.
+        IncomingCallNotification.show(app, held, RING_MS, inCall = true)
+        assertEquals(NotifyChannels.CALL_WAITING, posted(IncomingCallNotification.tag(dm))?.channelId)
+        val waiting = posted(IncomingCallNotification.tag(dm))
+        IncomingCallNotification.show(app, held.copy(startedAtMs = held.startedAtMs + 1), RING_MS, inCall = true)
+        assertNotSame(waiting, posted(IncomingCallNotification.tag(dm)))
+    }
+
+    @Test
+    fun aRestoreThatCameBackSignedOutStopsThePushedRing() {
+        service().onMessage(PushMessage(ring(), true), INSTANCE_DEFAULT)
+        assertNotNull(posted(IncomingCallNotification.tag(dm)))
+        restoredSignedOut(
+            endPush = {},
+            withdrawRing = { IncomingCallNotification.withdraw(app, it) },
+            SessionNotifications(AndroidNotifier(app), PrefsNotificationOwner(app)),
+        )()
+        assertNull(posted(IncomingCallNotification.tag(dm)))
+        assertNull("no later account is handed it", LastPushedRing.held)
+        assertNull(RingTokens.get(dm))
+    }
 
     @Test
     fun aRingPushIsTheCallNotificationWithAnswerDeclineAndTheFullScreenRing() {

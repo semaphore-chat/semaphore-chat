@@ -14,6 +14,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageInstaller
 import android.os.Build
+import androidx.core.content.ContextCompat
 import java.io.File
 
 /** What Android said about an install session. */
@@ -76,7 +77,7 @@ class UpdateInstaller(
         }
     }
 
-    private fun watch(sessionId: Int) {
+    internal fun watch(sessionId: Int) {
         stopWatching()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(source: Context, intent: Intent) {
@@ -118,12 +119,9 @@ class UpdateInstaller(
         }
         receiver.also { this.receiver = it }
         val filter = IntentFilter(ACTION_INSTALL_STATUS)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            context.registerReceiver(receiver, filter)
-        }
+        // Only this app's own status reaches it. Below API 33 ContextCompat does that with a
+        // signature permission, which this app holds: the installer sends our PendingIntent as us.
+        ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
     private fun stopWatching() {

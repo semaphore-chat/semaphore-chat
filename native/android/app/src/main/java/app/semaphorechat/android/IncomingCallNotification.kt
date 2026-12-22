@@ -103,6 +103,7 @@ object RingText {
  */
 object IncomingCallNotification {
     private const val TAG = "SemaphoreRing"
+    private const val EXTRA_SHOWS = "app.semaphorechat.android.ring.shows"
     private const val CALL_TEMPLATE = "android.app.Notification\$CallStyle"
 
     const val ACTION_ANSWER = "app.semaphorechat.android.ANSWER_CALL"
@@ -110,7 +111,9 @@ object IncomingCallNotification {
 
     fun tag(dmGroupId: String) = "call:$dmGroupId"
 
-    fun missedTag(dmGroupId: String) = "missed-call:$dmGroupId"
+    fun missedTag(dmGroupId: String) = "$MISSED_TAG_PREFIX$dmGroupId"
+
+    const val MISSED_TAG_PREFIX = "missed-call:"
 
     private fun uri(kind: String, dmGroupId: String): Uri =
         Uri.Builder().scheme("semaphore-call").authority(kind).appendPath(dmGroupId).build()
@@ -175,11 +178,15 @@ object IncomingCallNotification {
             builder.addAction(NotificationCompat.Action.Builder(0, "Decline", decline).build())
             builder.addAction(NotificationCompat.Action.Builder(0, "Answer", answer).build())
         }
+        builder.addExtras(Bundle().apply { putString(EXTRA_SHOWS, shows(ring)) })
         return builder.build().apply {
             // The ring loops until the notification goes (answered, declined, cancelled, timed out).
             if (!inCall) this.flags = this.flags or Notification.FLAG_INSISTENT
         }
     }
+
+    /** What a ring's notification draws, and which call it is. */
+    private fun shows(ring: Ring) = "${ring.startedAtMs} ${ring.isGroup} ${ring.name}"
 
     /**
      * Posts the ring. A call-style notification the system refuses (it wants a foreground service
@@ -203,7 +210,18 @@ object IncomingCallNotification {
         ActiveRings.shown(ring.dmGroupId)
         val channel = if (inCall) NotifyChannels.CALL_WAITING else NotifyChannels.INCOMING_CALLS
         try {
-            manager.notify(tag(ring.dmGroupId), 0, build(context, ring, remainingMs, inCall))
+            // Built either way: that refreshes what Answer and Decline carry.
+            val notification = build(context, ring, remainingMs, inCall)
+            // Posting a ring again, even unchanged, stops its sound (FLAG_ONLY_ALERT_ONCE).
+            if (manager.activeNotifications.any {
+                    it.tag == tag(ring.dmGroupId) && it.id == 0 && it.notification.channelId == channel &&
+                        it.notification.extras.getString(EXTRA_SHOWS) == shows(ring)
+                }
+            ) {
+                AppLog.d(TAG, "incoming call notification already shown dm=${ring.dmGroupId} channel=$channel id=0")
+                return
+            }
+            manager.notify(tag(ring.dmGroupId), 0, notification)
             AppLog.i(TAG, "ringing (call style, full-screen ${if (fullScreen) "allowed" else "denied"})")
             AppLog.d(TAG, "incoming call notification shown dm=${ring.dmGroupId} channel=$channel id=0")
         } catch (refused: IllegalArgumentException) {

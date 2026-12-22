@@ -104,6 +104,23 @@ class SessionNotifications(private val notifier: Notifier, private val owners: N
 }
 
 /**
+ * What a restore that came back signed out does, for a session that ended while the app wasn't
+ * running: the push registration ends ([endPush]), a ring a push posted and held for that session
+ * stops ([withdrawRing]) and its decline tokens go, and what the session posted is cleared.
+ */
+fun restoredSignedOut(
+    endPush: () -> Unit,
+    withdrawRing: (dmGroupId: String) -> Unit,
+    notifications: SessionNotifications,
+): () -> Unit = {
+    endPush()
+    // Taken, so no later account is handed it.
+    LastPushedRing.take()?.let { withdrawRing(it.dmGroupId) }
+    RingTokens.clear()
+    notifications.sessionEnded()
+}
+
+/**
  * Whose the posted message notifications and conversation shortcuts are: the server and user
  * they were posted for. Kept across process starts; the action intents carry it too, so a Reply
  * can't act for another account ([NotificationActionHandler]).
@@ -645,7 +662,11 @@ class AndroidNotifier(
     }
 
     override fun clearAll(): Unit = synchronized(LOCK) {
-        val active = listed(manager).filter { it.notification.group == GROUP || it.tag == SUMMARY_TAG }
+        // The missed calls are the session's too, though they are outside the messages' group.
+        val active = listed(manager).filter {
+            it.notification.group == GROUP || it.tag == SUMMARY_TAG ||
+                it.tag?.startsWith(IncomingCallNotification.MISSED_TAG_PREFIX) == true
+        }
         posted.keys.toList().forEach(::cancel)
         active.forEach {
             AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
