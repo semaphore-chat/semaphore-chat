@@ -1,9 +1,10 @@
 import { useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { notificationsControllerGetUnreadCountOptions } from '../api-client/@tanstack/react-query.gen';
+import { usePendingRequests } from '../data/friends';
 
 /**
- * Mirrors the unread notification count onto:
+ * Mirrors the unread notification count plus the incoming friend requests onto:
  *  - the installed PWA's icon via the Badging API (Android home screen /
  *    desktop taskbar; Chromium-only, feature-detected), and
  *  - the document title as a "(N) " prefix for browser-tab users.
@@ -16,7 +17,9 @@ export function useAppBadge(baseTitle: string): void {
     ...notificationsControllerGetUnreadCountOptions(),
     refetchOnWindowFocus: true,
   });
-  const unreadCount = data?.count ?? 0;
+  const { incoming } = usePendingRequests();
+  // As Discord does: friend requests waiting on you count too, whatever the alert settings say
+  const unreadCount = (data?.count ?? 0) + incoming.length;
 
   // PWA icon badge
   useEffect(() => {

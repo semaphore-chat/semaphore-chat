@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { useLocation, useSearchParams } from "react-router-dom";
 import {
   Box,
   Tabs,
@@ -16,6 +17,7 @@ import {
 import FriendList from "./FriendList";
 import FriendRequestList from "./FriendRequestList";
 import AddFriendDialog from "./AddFriendDialog";
+import { friendsViewFromSearch } from "../../data/friends";
 
 interface FriendsPanelProps {
   onSelectDmGroup?: (dmGroupId: string) => void;
@@ -36,7 +38,22 @@ const FriendsPanel: React.FC<FriendsPanelProps> = ({
   hideTitle = false,
   layout = "tabs",
 }) => {
-  const [tabValue, setTabValue] = useState<"all" | "pending">("all");
+  // `?tab=pending` (a friend request alert was clicked) opens Pending, also when this panel is already up
+  const location = useLocation();
+  const askedPending = friendsViewFromSearch(location.search).tab === "pending";
+  const [tabValue, setTabValue] = useState<"all" | "pending">(askedPending ? "pending" : "all");
+  useEffect(() => {
+    if (askedPending) setTabValue("pending");
+  }, [askedPending, location.key]);
+  // Picking a tab drops `?tab`, so the next alert's URL differs and is followed (the service worker's click)
+  const [, setSearchParams] = useSearchParams();
+  const pickTab = (tab: "all" | "pending") => {
+    setTabValue(tab);
+    const params = new URLSearchParams(location.search);
+    if (!params.has("tab")) return;
+    params.delete("tab");
+    setSearchParams(params, { replace: true, state: location.state });
+  };
   const [showAddDialog, setShowAddDialog] = useState(false);
 
   const { data: friends } = useQuery(friendsControllerGetFriendsOptions());
@@ -86,7 +103,7 @@ const FriendsPanel: React.FC<FriendsPanelProps> = ({
       {/* Tabs */}
       <Tabs
         value={tabValue}
-        onChange={(_, newValue) => setTabValue(newValue)}
+        onChange={(_, newValue) => pickTab(newValue)}
         variant="fullWidth"
         sx={{ borderBottom: 1, borderColor: "divider" }}
       >

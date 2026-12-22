@@ -125,3 +125,14 @@ describe('handleReconnect', () => {
     );
   });
 });
+
+describe('handleReconnect and friend requests', () => {
+  it('refetches the pending requests, which the badge and the request alerts read', () => {
+    const queryClient = new QueryClient();
+    queryClient.setQueryData([{ _id: 'friendsControllerGetPendingRequests' }], { sent: [], received: [] });
+
+    handleReconnect(queryClient);
+
+    expect(queryClient.getQueryState([{ _id: 'friendsControllerGetPendingRequests' }])?.isInvalidated).toBe(true);
+  });
+});

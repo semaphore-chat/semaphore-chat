@@ -52,6 +52,7 @@ export const NotificationSettings: React.FC = () => {
     error,
     saving: isUpdating,
     dirty: isDirty,
+    hasFriendRequests,
     change,
     reset: handleReset,
     save,
@@ -371,6 +372,27 @@ export const NotificationSettings: React.FC = () => {
           }
           sx={{ mb: 3, alignItems: 'flex-start' }}
         />
+
+        {/* Friend Requests Toggle: absent on a server without the setting */}
+        {hasFriendRequests && (
+          <FormControlLabel
+            control={
+              <Switch
+                checked={formValues.friendRequestNotifications}
+                onChange={(e) => handleChange('friendRequestNotifications', e.target.checked)}
+              />
+            }
+            label={
+              <Box>
+                <Typography variant="body1">Friend requests</Typography>
+                <Typography variant="caption" color="text.secondary">
+                  When someone sends you a friend request
+                </Typography>
+              </Box>
+            }
+            sx={{ mb: 3, alignItems: 'flex-start' }}
+          />
+        )}
 
         {/* Test Notifications */}
         <Typography variant="subtitle2" gutterBottom>

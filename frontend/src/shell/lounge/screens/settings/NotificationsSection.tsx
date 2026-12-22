@@ -149,6 +149,14 @@ export function NotificationsSection(): JSX.Element {
           label="Direct messages"
           description="Get notified for every direct message."
         />
+        {form.hasFriendRequests && (
+          <Switch
+            checked={values.friendRequestNotifications}
+            onChange={(checked) => change('friendRequestNotifications', checked)}
+            label="Friend requests"
+            description="When someone sends you a friend request."
+          />
+        )}
       </SettingsGroup>
 
       <SettingsGroup title="Channels">

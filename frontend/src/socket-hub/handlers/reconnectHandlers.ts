@@ -10,6 +10,7 @@ import type { PaginatedMessagesResponseDto } from '../../api-client/types.gen';
 import { isDetachedFromLiveEdge } from '../../utils/messageCacheUpdaters';
 import { threadFromKey } from '../../utils/messagePages';
 import { markStale, startResync } from '../messageSync';
+import { invalidateFriendQueries } from '../../utils/queryInvalidation';
 
 /**
  * Consolidated reconnect handler. After a socket reconnect, invalidate all
@@ -80,6 +81,9 @@ export function handleReconnect(queryClient: QueryClient): void {
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'presenceControllerGetCommunityPresence' }],
   });
+
+  // Friend requests answered or withdrawn during the gap (the badge, and alerts still on screen)
+  invalidateFriendQueries(queryClient);
 
   // Voice presence (safety net for missed events during disconnect)
   queryClient.invalidateQueries({

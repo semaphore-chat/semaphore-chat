@@ -8,7 +8,9 @@
 import type {
   DmCallCancelPushPayload,
   DmCallRingPushPayload,
+  FriendRequestPushPayload,
 } from '@semaphore-chat/shared';
+import { swDbGet, SW_DB_KEYS } from './swDb';
 
 // Push notification types
 export interface PushNotificationData {
@@ -25,11 +27,15 @@ export interface PushNotificationData {
     type?: string;
     markReadToken?: string;
     v?: number;
+    friendshipId?: string;
   };
 }
 
 /** The DM call push payload version this service worker understands. */
 export const SUPPORTED_DM_CALL_PUSH_VERSION = 1;
+
+/** The friend request push payload version this service worker understands. */
+export const SUPPORTED_FRIEND_REQUEST_PUSH_VERSION = 1;
 
 /**
  * A ring whose `expiresAt` passed more than this long ago is not shown: the
@@ -41,6 +47,7 @@ export const RING_CLOCK_SKEW_MS = 30_000;
 export type ClassifiedPush =
   | { kind: 'ring'; payload: DmCallRingPushPayload }
   | { kind: 'cancel'; payload: DmCallCancelPushPayload }
+  | { kind: 'friendRequest'; payload: FriendRequestPushPayload }
   | { kind: 'notification'; payload: PushNotificationData };
 
 /**
@@ -65,7 +72,68 @@ export function classifyPush(raw: unknown): ClassifiedPush | null {
       return { kind: 'cancel', payload: raw as DmCallCancelPushPayload };
     }
   }
+  if (
+    data?.type === 'FRIEND_REQUEST' &&
+    typeof data.v === 'number' &&
+    data.v <= SUPPORTED_FRIEND_REQUEST_PUSH_VERSION &&
+    typeof data.friendshipId === 'string'
+  ) {
+    return { kind: 'friendRequest', payload: raw as FriendRequestPushPayload };
+  }
   return { kind: 'notification', payload };
+}
+
+/**
+ * Whether to show a friend request push. Not when a window of the app is
+ * visible (it alerts over the socket if it is unfocused), and not when the
+ * app has already seen the request end.
+ */
+export function shouldShowFriendRequest(
+  payload: FriendRequestPushPayload,
+  hasVisibleClient: boolean,
+  endedIds: readonly string[] | null,
+): boolean {
+  return !hasVisibleClient && !endedIds?.includes(payload.data.friendshipId);
+}
+
+/** Notification options for a friend request: silent, and no vibration (the two together throw). */
+export function buildFriendRequestOptions(payload: FriendRequestPushPayload): NotificationOptions {
+  return {
+    body: payload.body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: payload.tag,
+    data: payload.data,
+    silent: true,
+  };
+}
+
+/** The worker's handling of a friend request push. */
+export async function handleFriendRequestPush(
+  payload: FriendRequestPushPayload,
+  worker: {
+    hasVisibleClient: () => Promise<boolean>;
+    show: (title: string, options: NotificationOptions) => Promise<unknown>;
+    setBadge: () => Promise<unknown>;
+  },
+): Promise<void> {
+  const [visible, ended] = await Promise.all([
+    worker.hasVisibleClient(),
+    swDbGet<string[]>(SW_DB_KEYS.endedFriendRequests),
+  ]);
+  if (!shouldShowFriendRequest(payload, visible, ended)) return;
+  await Promise.all([
+    worker.show(payload.title, buildFriendRequestOptions(payload)),
+    worker.setBadge(),
+  ]);
+}
+
+/**
+ * Whether a click on the notification takes the app-icon flag off. Not for a
+ * friend request: looking at it answers nothing, so it still counts.
+ */
+export function clearsBadgeOnClick(data: PushNotificationData['data']): boolean {
+  return data?.type !== 'FRIEND_REQUEST';
 }
 
 /**
@@ -187,7 +255,9 @@ export function getDeclineRequest(
  * clicked (app uses HashRouter, so paths must be under /#/).
  */
 export function getNavigationHash(data: PushNotificationData['data']): string {
-  if (data?.communityId && data?.channelId) {
+  if (data?.type === 'FRIEND_REQUEST') {
+    return '#/friends?tab=pending';
+  } else if (data?.communityId && data?.channelId) {
     return `#/community/${data.communityId}/channel/${data.channelId}`;
   } else if (data?.directMessageGroupId) {
     return `#/direct-messages/${data.directMessageGroupId}`;

@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type {
   DmCallCancelPushPayload,
   DmCallRingPushPayload,
@@ -10,11 +10,21 @@ import {
   getMarkReadRequest,
   classifyPush,
   shouldShowRing,
+  shouldShowFriendRequest,
+  buildFriendRequestOptions,
   buildCallRingOptions,
   buildMissedCallNotification,
   getDeclineRequest,
   DECLINE_TOKEN_TTL_MS,
+  handleFriendRequestPush,
+  clearsBadgeOnClick,
 } from '../../utils/swPush';
+
+const db = vi.hoisted(() => new Map<string, unknown>());
+vi.mock('../../utils/swDb', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../utils/swDb')>()),
+  swDbGet: async (key: string) => db.get(key) ?? null,
+}));
 
 describe('swPush', () => {
   describe('getNavigationHash', () => {
@@ -343,5 +353,91 @@ describe('swPush', () => {
         expect(getDeclineRequest({ declineToken: 5 })).toBeNull();
       });
     });
+  });
+});
+
+describe('friend request push', () => {
+  const push = {
+    title: 'Mira',
+    body: 'Sent you a friend request',
+    tag: 'friend-request:f-1',
+    data: { type: 'FRIEND_REQUEST', v: 1, friendshipId: 'f-1', senderId: 'u-2', senderName: 'Mira', sentAt: 1 },
+  };
+  const classified = classifyPush(push);
+  if (classified?.kind !== 'friendRequest') throw new Error('not classified as a friend request');
+  const { payload } = classified;
+
+  it('shows silently under the request tag, without vibration', () => {
+    const options = buildFriendRequestOptions(payload);
+    expect(options).toMatchObject({ body: 'Sent you a friend request', tag: 'friend-request:f-1', silent: true });
+    expect(options).not.toHaveProperty('vibrate');
+  });
+
+  it('opens the pending requests on a click', () => {
+    expect(getNavigationHash(payload.data)).toBe('#/friends?tab=pending');
+  });
+
+  it('is skipped with a visible window, or once the request has ended', () => {
+    expect(shouldShowFriendRequest(payload, false, null)).toBe(true);
+    expect(shouldShowFriendRequest(payload, false, ['f-9'])).toBe(true);
+    expect(shouldShowFriendRequest(payload, true, null)).toBe(false);
+    expect(shouldShowFriendRequest(payload, false, ['f-1'])).toBe(false);
+  });
+
+  it('shows a newer payload version as a plain notification', () => {
+    expect(classifyPush({ ...push, data: { ...push.data, v: 2 } })?.kind).toBe('notification');
+  });
+});
+
+describe('handleFriendRequestPush', () => {
+  const push = {
+    title: 'Mira',
+    body: 'Sent you a friend request',
+    tag: 'friend-request:f-1',
+    data: {
+      type: 'FRIEND_REQUEST' as const,
+      v: 1,
+      friendshipId: 'f-1',
+      senderId: 'u-2',
+      senderName: 'Mira',
+      sentAt: 1,
+    },
+  };
+  const worker = (visible = false) => ({
+    hasVisibleClient: vi.fn().mockResolvedValue(visible),
+    show: vi.fn().mockResolvedValue(undefined),
+    setBadge: vi.fn().mockResolvedValue(undefined),
+  });
+
+  beforeEach(() => db.clear());
+
+  it('shows it, silent and tagged, and flags the app icon', async () => {
+    const sw = worker();
+    await handleFriendRequestPush(push, sw);
+    expect(sw.show).toHaveBeenCalledWith(
+      'Mira',
+      expect.objectContaining({ tag: push.tag, data: push.data, silent: true }),
+    );
+    expect(sw.setBadge).toHaveBeenCalled();
+  });
+
+  it('shows nothing for a request the app saw end', async () => {
+    db.set('push:endedFriendRequests', ['f-1']);
+    const sw = worker();
+    await handleFriendRequestPush(push, sw);
+    expect(sw.show).not.toHaveBeenCalled();
+    expect(sw.setBadge).not.toHaveBeenCalled();
+  });
+
+  it('shows nothing while a window of the app is visible', async () => {
+    const sw = worker(true);
+    await handleFriendRequestPush(push, sw);
+    expect(sw.show).not.toHaveBeenCalled();
+  });
+
+  it('keeps the app icon flag on a friend request click only', () => {
+    expect(clearsBadgeOnClick(push.data)).toBe(false);
+    expect(clearsBadgeOnClick({ directMessageGroupId: 'g1' })).toBe(true);
+    expect(clearsBadgeOnClick(undefined)).toBe(true);
   });
 });

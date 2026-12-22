@@ -28,6 +28,7 @@ export type NotificationSettingsValues = Required<
     | 'dndEndTime'
     | 'defaultChannelLevel'
     | 'dmNotifications'
+    | 'friendRequestNotifications'
   >
 >;
 
@@ -41,6 +42,7 @@ export const DEFAULT_NOTIFICATION_SETTINGS: NotificationSettingsValues = {
   dndEndTime: '08:00',
   defaultChannelLevel: 'mentions',
   dmNotifications: true,
+  friendRequestNotifications: true,
 };
 
 const SOUND_TYPES = ['default', 'mention', 'dm'] as const;
@@ -60,6 +62,7 @@ export function valuesFromServer(server: UserNotificationSettingsDto): Notificat
     dndEndTime: server.dndEndTime || d.dndEndTime,
     defaultChannelLevel: oneOf(CHANNEL_LEVELS, server.defaultChannelLevel, d.defaultChannelLevel),
     dmNotifications: server.dmNotifications,
+    friendRequestNotifications: server.friendRequestNotifications ?? d.friendRequestNotifications,
   };
 }
 
@@ -76,6 +79,8 @@ export interface NotificationSettingsForm {
   /** How many fields differ (for "2 unsaved changes"). */
   changes: number;
   loading: boolean;
+  /** The server has the friend request setting (an older one does not: hide its switch). */
+  hasFriendRequests: boolean;
   /** The settings could not be loaded. */
   error: boolean;
   /** Asking again after an error: the section shows its loading state, not the error. */
@@ -128,12 +133,15 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
   const reset = useCallback(() => {
     if (saved) setValues(saved);
   }, [saved]);
+  const hasFriendRequests = data?.friendRequestNotifications !== undefined;
   const save = useCallback(async () => {
     const sent = values;
     const dndTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    await update({ body: { ...sent, dndTimezone } });
+    const { friendRequestNotifications, ...rest } = sent;
+    // An older server rejects a field it does not know
+    await update({ body: { ...rest, ...(hasFriendRequests && { friendRequestNotifications }), dndTimezone } });
     setSaved(sent);
-  }, [update, values, setSaved]);
+  }, [update, values, setSaved, hasFriendRequests]);
 
   const changes = saved
     ? (Object.keys(values) as (keyof NotificationSettingsValues)[]).filter((key) => values[key] !== saved[key]).length
@@ -144,6 +152,7 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     dirty: saved !== null && !sameValues(values, saved),
     changes,
     loading: isLoading,
+    hasFriendRequests,
     error: isError,
     retrying: isError && isFetching,
     retry: () => void refetch(),
