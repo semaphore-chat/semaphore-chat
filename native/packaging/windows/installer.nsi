@@ -12,8 +12,10 @@
 ;
 ; What it does, matching frontend/electron-builder.yml's NSIS configuration:
 ;   - per-user install (RequestExecutionLevel user, no elevation), default
-;     %LOCALAPPDATA%\Programs\Semaphore Chat, directory page to change it;
-;   - Start menu and desktop shortcuts named "Semaphore Chat";
+;     %LOCALAPPDATA%\Programs\Semaphore, directory page to change it. Not "Programs\Semaphore
+;     Chat": that is the Electron app's folder, and versions 0.10 to 0.14 shared it;
+;   - Start menu and desktop shortcuts named "Semaphore Chat", or "Semaphore" where a shortcut
+;     of that name already starts something else (the Electron app);
 ;   - semaphore:// registered in HKCU\Software\Classes with -- "%1", as the app's own
 ;     registration does (crates/semaphore-platform-desktop/src/links.rs): the -- ends the
 ;     app's options, so a link can never add one;
@@ -21,8 +23,12 @@
 ;     quiet-uninstall strings, estimated size) under HKCU;
 ;   - an uninstaller that removes the files, shortcuts and registry values written here, and
 ;     leaves the user's data directory alone (Electron's default: deleteAppDataOnUninstall off);
-;   - upgrades run the previous version's uninstaller silently first, and the running app is
-;     closed (asked first when interactive, silently when /S);
+;   - the running app is closed (asked first when interactive, silently when /S);
+;   - an upgrade runs no uninstaller: it writes the new files, points the shortcuts and registry
+;     at them, and only then deletes the previous copy's files by name. A copy recorded in the
+;     old shared folder, or beside the Electron app, moves to the default folder. The shared
+;     folder's "Uninstall Semaphore Chat.exe" is deleted only when its version resource says it
+;     is ours; otherwise it may be Electron's and is left alone;
 ;   - /S /RELAUNCH is how the app's updater runs it ("Restart to update" on an installed copy,
 ;     crates/semaphore-platform-desktop/src/update/installer.rs): it first gives the app that
 ;     started it time to quit on its own, and once the install succeeded it starts the installed
@@ -64,7 +70,15 @@
 ; Deliberately not the Electron app id (com.semaphorechat.app): both can be installed at once.
 !define APP_ID "app.semaphorechat.semaphore"
 !define APP_EXE_NAME "semaphore-app.exe"
-!define UNINSTALLER_NAME "Uninstall Semaphore Chat.exe"
+; The folder and uninstaller name. Electron (electron-builder, productName "Semaphore Chat")
+; owns "Programs\Semaphore Chat", "Uninstall Semaphore Chat.exe" and "Semaphore Chat.exe".
+!define SHORT_NAME "Semaphore"
+!define UNINSTALLER_NAME "Uninstall ${SHORT_NAME}.exe"
+; What native 0.10 to 0.14 called it: the same name as Electron's.
+!define OLD_UNINSTALLER_NAME "Uninstall ${APP_NAME}.exe"
+; Tells our old uninstaller from Electron's: the FileDescription of every native version's.
+!define FILE_DESCRIPTION "${APP_NAME} installer"
+!define ELECTRON_EXE_NAME "${APP_NAME}.exe"
 !define PUBLISHER "Semaphore Chat Team"
 !define APP_DESCRIPTION "Self-hosted voice and text chat"
 
@@ -73,7 +87,11 @@
 !define PROTOCOL_BASE "Software\Classes\semaphore"
 !define START_MENU_LINK "$SMPROGRAMS\${APP_NAME}.lnk"
 !define DESKTOP_LINK "$DESKTOP\${APP_NAME}.lnk"
-!define DEFAULT_INSTALL_DIR "$LOCALAPPDATA\Programs\${APP_NAME}"
+; Used instead where the name above already starts something that is not us.
+!define START_MENU_ALT_LINK "$SMPROGRAMS\${SHORT_NAME}.lnk"
+!define DESKTOP_ALT_LINK "$DESKTOP\${SHORT_NAME}.lnk"
+!define DEFAULT_INSTALL_DIR "$LOCALAPPDATA\Programs\${SHORT_NAME}"
+!define OLD_DEFAULT_INSTALL_DIR "$LOCALAPPDATA\Programs\${APP_NAME}"
 
 ; ---- Compiler settings ----------------------------------------------------------------------
 
@@ -90,6 +108,8 @@
 
 ; Set by .onInit from /RELAUNCH (GetOptions), in silent mode only: start the app at the end.
 Var Relaunch
+; Where the copy being upgraded is (InstallLocation before this run), or empty.
+Var PreviousDir
 
 Name "${APP_NAME}"
 OutFile "${OUT_FILE}"
@@ -102,7 +122,7 @@ ShowUninstDetails nevershow
 
 VIProductVersion "${VERSION_QUAD}"
 VIAddVersionKey /LANG=1033 "ProductName" "${APP_NAME}"
-VIAddVersionKey /LANG=1033 "FileDescription" "${APP_NAME} installer"
+VIAddVersionKey /LANG=1033 "FileDescription" "${FILE_DESCRIPTION}"
 VIAddVersionKey /LANG=1033 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1033 "CompanyName" "${PUBLISHER}"
@@ -135,7 +155,8 @@ VIAddVersionKey /LANG=1033 "LegalCopyright" "Copyright (c) ${BUILD_YEAR} ${PUBLI
 LangString AppRunning ${LANG_ENGLISH} "${APP_NAME} is running. Click OK to close it and continue, or Cancel to abort."
 LangString AppClosing ${LANG_ENGLISH} "Closing ${APP_NAME}..."
 LangString AppCannotBeClosed ${LANG_ENGLISH} "${APP_NAME} could not be closed. Close it yourself, then click Retry."
-LangString PreviousFailed ${LANG_ENGLISH} "The previous version could not be removed (uninstaller exit code $0). Close ${APP_NAME} and run this installer again."
+LangString WriteFailed ${LANG_ENGLISH} "${APP_NAME} could not be written to $INSTDIR. Close it and run this installer again."
+LangString ElectronFolder ${LANG_ENGLISH} "$INSTDIR holds the older ${APP_NAME} desktop app. This app will be installed in ${DEFAULT_INSTALL_DIR} instead."
 
 ; ---- The running app ------------------------------------------------------------------------
 ; Electron's CHECK_APP_RUNNING asks before closing an interactive install and closes without
@@ -191,6 +212,164 @@ LangString PreviousFailed ${LANG_ENGLISH} "The previous version could not be rem
   ${EndIf}
 !macroend
 
+; ---- Shortcuts --------------------------------------------------------------------------------
+; The Electron app's shortcuts have the same name as ours, so one is only replaced or deleted
+; after reading what it starts.
+
+; Push a .lnk path, pop its target ("" when it can't be read). Stock System plug-in, COM:
+; IShellLinkW::GetPath (vtable 3, SLGP_RAWPATH) after IPersistFile::Load (vtable 5).
+!macro LinkTargetFunction UN
+Function ${UN}LinkTarget
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  StrCpy $4 ""
+  System::Call 'ole32::CoCreateInstance(g "{00021401-0000-0000-C000-000000000046}", p 0, i 1, g "{000214F9-0000-0000-C000-000000000046}", *p .r1) i .r2'
+  ${If} $2 = 0
+    System::Call '$1->0(g "{0000010b-0000-0000-C000-000000000046}", *p .r3) i .r2'
+    ${If} $2 = 0
+      System::Call '$3->5(w r0, i 0) i .r2'
+      ${If} $2 = 0
+        System::Call '$1->3(w .r4, i ${NSIS_MAX_STRLEN}, p 0, i 4) i .r2'
+      ${EndIf}
+      System::Call '$3->2()'
+    ${EndIf}
+    System::Call '$1->2()'
+  ${EndIf}
+  StrCpy $0 $4
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Exch $0
+FunctionEnd
+!macroend
+!insertmacro LinkTargetFunction ""
+!insertmacro LinkTargetFunction "un."
+
+; Sets $R0 to 1 when LINK exists and starts something other than a copy of this app.
+!macro LinkIsForeign LINK
+  StrCpy $R0 0
+  ${If} ${FileExists} "${LINK}"
+    Push "${LINK}"
+    Call LinkTarget
+    Pop $R1
+    ${GetFileName} "$R1" $R2
+    ${If} $R2 != "${APP_EXE_NAME}"
+      StrCpy $R0 1
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+!macro CreateAppLink LINK
+  CreateShortCut "${LINK}" "$INSTDIR\${APP_EXE_NAME}" "" "$INSTDIR\${APP_EXE_NAME}" 0 "" "" "${APP_DESCRIPTION}"
+!macroend
+
+; The shortcut under the app's name, or under the short name where that one is someone else's.
+!macro PlaceShortcut MAIN ALT
+  !insertmacro LinkIsForeign "${MAIN}"
+  ${If} $R0 = 0
+    !insertmacro CreateAppLink "${MAIN}"
+    ; An earlier run's fallback is no longer needed.
+    ${If} ${FileExists} "${ALT}"
+      !insertmacro LinkIsForeign "${ALT}"
+      ${If} $R0 = 0
+        Delete "${ALT}"
+      ${EndIf}
+    ${EndIf}
+  ${Else}
+    !insertmacro LinkIsForeign "${ALT}"
+    ${If} $R0 = 0
+      !insertmacro CreateAppLink "${ALT}"
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+; Deletes LINK only when it starts the copy being uninstalled.
+!macro RemoveAppLink LINK
+  Push "${LINK}"
+  Call un.LinkTarget
+  Pop $R1
+  ${If} $R1 == "$INSTDIR\${APP_EXE_NAME}"
+    Delete "${LINK}"
+  ${EndIf}
+!macroend
+
+; ---- Earlier copies ---------------------------------------------------------------------------
+
+; Push a folder. Deletes its "Uninstall Semaphore Chat.exe" only when that file's version
+; resource (LANG 1033, Unicode) says one of our installers wrote it: in the shared folder it may
+; be Electron's. It is never run.
+Function RemoveOldUninstaller
+  Exch $0
+  Push $1
+  Push $2
+  Push $3
+  Push $4
+  Push $5
+  StrCpy $0 "$0\${OLD_UNINSTALLER_NAME}"
+  System::Call 'version::GetFileVersionInfoSizeW(w r0, p 0) i .r1'
+  ${If} $1 > 0
+    System::Alloc $1
+    Pop $2
+    System::Call 'version::GetFileVersionInfoW(w r0, i 0, i r1, p r2) i .r3'
+    ${If} $3 <> 0
+      System::Call 'version::VerQueryValueW(p r2, w "\StringFileInfo\040904b0\FileDescription", *p .r4, *i .r5) i .r3'
+      ${If} $3 <> 0
+        System::Call 'kernel32::lstrcpynW(w .r5, p r4, i ${NSIS_MAX_STRLEN})'
+        ${If} $5 == "${FILE_DESCRIPTION}"
+          Delete "$0"
+        ${EndIf}
+      ${EndIf}
+    ${EndIf}
+    System::Free $2
+  ${EndIf}
+  Pop $5
+  Pop $4
+  Pop $3
+  Pop $2
+  Pop $1
+  Pop $0
+FunctionEnd
+
+; Once the new copy is in place: the previous one's files, by name, then its folder if that left
+; it empty. A marker file tells whether the two folders are really one under another spelling.
+; The old default folder is checked on every run: a file that was locked during the move goes then.
+!macro DeleteCopyIn DIR
+  ${IfNot} ${FileExists} "${DIR}\same-folder.tmp"
+    Delete "${DIR}\${APP_EXE_NAME}"
+    Delete "${DIR}\${APP_EXE_NAME}.new"
+    Delete "${DIR}\${APP_EXE_NAME}.old"
+    Delete "${DIR}\THIRD-PARTY-LICENCES.txt"
+    Delete "${DIR}\${UNINSTALLER_NAME}"
+  ${EndIf}
+!macroend
+
+Function RemovePreviousCopy
+  ClearErrors
+  FileOpen $0 "$INSTDIR\same-folder.tmp" w
+  ${IfNot} ${Errors}
+    FileClose $0
+    ${If} $PreviousDir != ""
+      !insertmacro DeleteCopyIn "$PreviousDir"
+    ${EndIf}
+    !insertmacro DeleteCopyIn "${OLD_DEFAULT_INSTALL_DIR}"
+    Delete "$INSTDIR\same-folder.tmp"
+  ${EndIf}
+  ${If} $PreviousDir != ""
+    Push "$PreviousDir"
+    Call RemoveOldUninstaller
+    RMDir "$PreviousDir"
+  ${EndIf}
+  Push "${OLD_DEFAULT_INSTALL_DIR}"
+  Call RemoveOldUninstaller
+  RMDir "${OLD_DEFAULT_INSTALL_DIR}"
+  Push "$INSTDIR"
+  Call RemoveOldUninstaller
+FunctionEnd
+
 ; ---- Install --------------------------------------------------------------------------------
 
 Function .onInit
@@ -207,6 +386,17 @@ Function .onInit
     ${GetOptions} $R0 "/RELAUNCH" $R1
     ${IfNot} ${Errors}
       StrCpy $Relaunch 1
+    ${EndIf}
+  ${EndIf}
+
+  ; A copy in the old shared folder, or beside the Electron app, moves to the default folder.
+  ; Only when the folder is the recorded one (InstallDirRegKey): a /D= elsewhere wins.
+  ReadRegStr $PreviousDir HKCU "${INSTALL_KEY}" "InstallLocation"
+  ${If} $PreviousDir != ""
+  ${AndIf} $INSTDIR == $PreviousDir
+    ${If} $PreviousDir == "${OLD_DEFAULT_INSTALL_DIR}"
+    ${OrIf} ${FileExists} "$PreviousDir\${ELECTRON_EXE_NAME}"
+      StrCpy $INSTDIR "${DEFAULT_INSTALL_DIR}"
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -237,11 +427,13 @@ Function .onInstSuccess
   ${EndIf}
 FunctionEnd
 
-; /S /RELAUNCH, and the install failed: the app already quit, so start whatever copy is still
-; installed (the previous one, or a partly updated one), and leave the marker the app reads on its
-; next start (Updater::take_install_failure: "install-failed" in the installer's own folder, the
-; app's private update cache) to say the update didn't install.
+; /S /RELAUNCH, and the install failed: the app already quit, so start the copy the registry
+; still names (the previous one until the very end of the install), and leave the marker the app
+; reads on its next start (Updater::take_install_failure: "install-failed" in the installer's own
+; folder, the app's private update cache) to say the update didn't install.
 Function .onInstFailed
+  ; A full disk can stop the write partway.
+  Delete "$INSTDIR\${APP_EXE_NAME}.new"
   ${If} $Relaunch = 1
     ClearErrors
     FileOpen $0 "$EXEDIR\install-failed" w
@@ -249,8 +441,9 @@ Function .onInstFailed
       FileWrite $0 "${VERSION}"
       FileClose $0
     ${EndIf}
-    ${If} ${FileExists} "$INSTDIR\${APP_EXE_NAME}"
-      Exec '"$INSTDIR\${APP_EXE_NAME}"'
+    ReadRegStr $1 HKCU "${INSTALL_KEY}" "InstallLocation"
+    ${If} ${FileExists} "$1\${APP_EXE_NAME}"
+      Exec '"$1\${APP_EXE_NAME}"'
     ${EndIf}
   ${EndIf}
 FunctionEnd
@@ -263,33 +456,49 @@ Section "Install" INSTALL
   ${EndIf}
   !insertmacro CheckAppRunning inst
 
-  ; An older native install: run its uninstaller silently first, as Electron's installer does
-  ; (it copies the old uninstaller out of the install directory first because that directory is
-  ; about to be deleted). A failed removal is reported instead of half-upgrading.
-  ReadRegStr $R2 HKCU "${INSTALL_KEY}" "InstallLocation"
-  ${If} $R2 != ""
-  ${AndIf} ${FileExists} "$R2\${UNINSTALLER_NAME}"
-    DetailPrint "Removing the previous version in $R2"
-    InitPluginsDir
-    CopyFiles /SILENT "$R2\${UNINSTALLER_NAME}" "$PLUGINSDIR\old-uninstaller.exe"
-    ExecWait '"$PLUGINSDIR\old-uninstaller.exe" /S _?=$R2' $0
-    ${If} ${Errors}
-      MessageBox MB_OK|MB_ICONSTOP "$(PreviousFailed)" /SD IDOK
-      Abort
-    ${EndIf}
-    ${If} $0 != 0
-      MessageBox MB_OK|MB_ICONSTOP "$(PreviousFailed)" /SD IDOK
-      Abort
-    ${EndIf}
+  ; Never into the Electron app's folder: its uninstaller deletes everything in it.
+  ${If} ${FileExists} "$INSTDIR\${ELECTRON_EXE_NAME}"
+    MessageBox MB_OK|MB_ICONINFORMATION "$(ElectronFolder)" /SD IDOK
+    StrCpy $INSTDIR "${DEFAULT_INSTALL_DIR}"
   ${EndIf}
 
+  ; The exe is written beside the old one and swapped in, so a failure (a full disk, a locked
+  ; file) leaves a copy that still starts.
   SetOutPath "$INSTDIR"
-  File "/oname=${APP_EXE_NAME}" "${APP_EXE}"
+  ClearErrors
+  File "/oname=${APP_EXE_NAME}.new" "${APP_EXE}"
+  ${If} ${Errors}
+    Goto write_failed
+  ${EndIf}
+  Delete "$INSTDIR\${APP_EXE_NAME}.old"
+  ${If} ${FileExists} "$INSTDIR\${APP_EXE_NAME}"
+    Rename "$INSTDIR\${APP_EXE_NAME}" "$INSTDIR\${APP_EXE_NAME}.old"
+    ${If} ${Errors}
+      Delete "$INSTDIR\${APP_EXE_NAME}.new"
+      Goto write_failed
+    ${EndIf}
+  ${EndIf}
+  Rename "$INSTDIR\${APP_EXE_NAME}.new" "$INSTDIR\${APP_EXE_NAME}"
+  ${If} ${Errors}
+    Rename "$INSTDIR\${APP_EXE_NAME}.old" "$INSTDIR\${APP_EXE_NAME}"
+    Goto write_failed
+  ${EndIf}
+  Delete "$INSTDIR\${APP_EXE_NAME}.old"
   File "/oname=THIRD-PARTY-LICENCES.txt" "${LICENCES}"
+  ClearErrors
   WriteUninstaller "$INSTDIR\${UNINSTALLER_NAME}"
+  ${If} ${Errors}
+    Goto write_failed
+  ${EndIf}
+  Goto written
 
-  CreateShortCut "${START_MENU_LINK}" "$INSTDIR\${APP_EXE_NAME}" "" "$INSTDIR\${APP_EXE_NAME}" 0 "" "" "${APP_DESCRIPTION}"
-  CreateShortCut "${DESKTOP_LINK}" "$INSTDIR\${APP_EXE_NAME}" "" "$INSTDIR\${APP_EXE_NAME}" 0 "" "" "${APP_DESCRIPTION}"
+  write_failed:
+    MessageBox MB_OK|MB_ICONSTOP "$(WriteFailed)" /SD IDOK
+    Abort
+
+  written:
+  !insertmacro PlaceShortcut "${START_MENU_LINK}" "${START_MENU_ALT_LINK}"
+  !insertmacro PlaceShortcut "${DESKTOP_LINK}" "${DESKTOP_ALT_LINK}"
 
   ; semaphore://: the same values as links.rs::registry_values, so the app's own status check
   ; recognises this registration and leaves it alone.
@@ -313,6 +522,8 @@ Section "Install" INSTALL
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "NoRepair" 1
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   WriteRegDWORD HKCU "${UNINSTALL_KEY}" "EstimatedSize" $0
+
+  Call RemovePreviousCopy
 SectionEnd
 
 ; ---- Uninstall ------------------------------------------------------------------------------
@@ -336,8 +547,10 @@ Section "Uninstall"
 
   !insertmacro CheckAppRunning un
 
-  Delete "${DESKTOP_LINK}"
-  Delete "${START_MENU_LINK}"
+  !insertmacro RemoveAppLink "${DESKTOP_LINK}"
+  !insertmacro RemoveAppLink "${DESKTOP_ALT_LINK}"
+  !insertmacro RemoveAppLink "${START_MENU_LINK}"
+  !insertmacro RemoveAppLink "${START_MENU_ALT_LINK}"
 
   ; Leave the scheme alone when another Semaphore Chat build (the Electron app, say) owns it.
   ; Ours in either form: the current one (-- "%1"), or the one older builds and installers
@@ -353,6 +566,8 @@ Section "Uninstall"
   ; recursive delete: the directory page takes any path as-is, so the install directory can be
   ; one the user already kept other things in.
   Delete "$INSTDIR\${APP_EXE_NAME}"
+  Delete "$INSTDIR\${APP_EXE_NAME}.new"
+  Delete "$INSTDIR\${APP_EXE_NAME}.old"
   Delete "$INSTDIR\THIRD-PARTY-LICENCES.txt"
   Delete "$INSTDIR\${UNINSTALLER_NAME}"
   RMDir "$INSTDIR"

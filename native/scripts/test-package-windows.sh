@@ -9,6 +9,8 @@
 #   - package-windows.sh names the artifact Semaphore-Chat-Native-Setup-<version>-x64.exe and
 #     writes a sha256sum-format .sha256 that verifies;
 #   - 7z lists the exe, the third-party licences and the uninstaller inside the installer;
+#   - nothing is shared with the Electron app: folder and uninstaller names, the move out of the
+#     old folder, no uninstaller ever run, shortcuts read before they are replaced or deleted;
 #   - every registry key written by the install section is deleted by the uninstall section,
 #     every shortcut created is deleted, each installed file has its own Delete (never a recursive delete),
 #     the user's data directory is never touched, and semaphore:// is registered with -- "%1"
@@ -104,7 +106,6 @@ check "warnings are errors" grep -qF '"$MAKENSIS" -WX' "$PACKAGE"
 check "silent uninstall registered" grep -qE 'QuietUninstallString.*/S' "$SCRIPT"
 check "upgrade closes the app" grep -qF 'CheckAppRunning inst' "$SCRIPT"
 check "uninstall closes the app" grep -qF 'CheckAppRunning un' "$SCRIPT"
-check "previous version removed first" grep -qF 'old-uninstaller.exe" /S _?=$R2' "$SCRIPT"
 check "semaphore:// open command ends options before %1" \
   grep -qF 'WriteRegStr HKCU "${PROTOCOL_BASE}\shell\open\command" "" '"'"'"$INSTDIR\${APP_EXE_NAME}" -- "%1"'"'" "$SCRIPT"
 if grep -v '^ *;' "$SCRIPT" | grep -F 'WriteRegStr' | grep -qF '${APP_EXE_NAME}" "%1"'; then
@@ -142,10 +143,12 @@ STATE_RS="$NATIVE_DIR/crates/semaphore-platform-desktop/src/update/state.rs"
 check "a failed install acts only for the updater's run" grep -qF '${If} $Relaunch = 1' <<<"$on_failed"
 check "a failed install leaves the install-failed marker" grep -qF 'FileOpen $0 "$EXEDIR\install-failed" w' <<<"$on_failed"
 check "the app reads that marker (state.rs)" grep -qF 'pub const INSTALL_FAILED_MARKER: &str = "install-failed";' "$STATE_RS"
-check "a failed install starts the installed copy if it is still there" \
-  grep -qF '${If} ${FileExists} "$INSTDIR\${APP_EXE_NAME}"' <<<"$on_failed"
+check "a failed install starts the copy the registry names" \
+  grep -qF 'ReadRegStr $1 HKCU "${INSTALL_KEY}" "InstallLocation"' <<<"$on_failed"
+check "a failed install starts it only if it is still there" \
+  grep -qF '${If} ${FileExists} "$1\${APP_EXE_NAME}"' <<<"$on_failed"
 check "a failed install's relaunch is the same plain Exec" \
-  grep -qxF "      Exec '\"\$INSTDIR\\\${APP_EXE_NAME}\"'" <<<"$on_failed"
+  grep -qxF "      Exec '\"\$1\\\${APP_EXE_NAME}\"'" <<<"$on_failed"
 if grep -v '^ *;' "$SCRIPT" | grep -qE 'ExecShell[^;]*runas|UAC\.nsh|RequestExecutionLevel (admin|highest)'; then
   bad "relaunch never elevates"
 else
@@ -159,6 +162,42 @@ if grep -v '^ *;' "$SCRIPT" | grep -qE 'nsProcess|WinShell|StdUtils|SpiderBanner
 else
   ok "only stock NSIS plug-ins and headers"
 fi
+
+# Sharing no folder, file or shortcut with the Electron app (productName "Semaphore Chat"), which
+# native 0.10 to 0.14 did.
+code="$(grep -v '^ *;' "$SCRIPT")"
+define_is() { grep -qxF "!define $1 \"$2\"" "$SCRIPT"; }
+check "its own default folder" define_is DEFAULT_INSTALL_DIR '$LOCALAPPDATA\Programs\${SHORT_NAME}'
+check "its own uninstaller name" define_is UNINSTALLER_NAME 'Uninstall ${SHORT_NAME}.exe'
+check "the short name" define_is SHORT_NAME 'Semaphore'
+check "knows the old folder" define_is OLD_DEFAULT_INSTALL_DIR '$LOCALAPPDATA\Programs\${APP_NAME}'
+on_init_has() { grep -qF "$1" <<<"$on_init"; }
+check "a copy in the old folder moves" on_init_has '${If} $PreviousDir == "${OLD_DEFAULT_INSTALL_DIR}"'
+check "a copy beside Electron moves" on_init_has '${OrIf} ${FileExists} "$PreviousDir\${ELECTRON_EXE_NAME}"'
+check "only the recorded folder is overridden, not /D=" on_init_has '${AndIf} $INSTDIR == $PreviousDir'
+check "never installs beside Electron" grep -qF '${If} ${FileExists} "$INSTDIR\${ELECTRON_EXE_NAME}"' <<<"$section_install"
+if grep -qE 'ExecWait|old-uninstaller' <<<"$code"; then
+  bad "runs no uninstaller"
+else
+  ok "runs no uninstaller"
+fi
+check "nothing deletes Electron's exe" bash -c '! grep -E "^ *Delete " "$1" | grep -qF ELECTRON_EXE' _ "$SCRIPT"
+# The shared uninstaller name is deleted in one place, behind the version resource check.
+check "the old uninstaller name is used once" test "$(grep -cF '${OLD_UNINSTALLER_NAME}' <<<"$code")" -eq 1
+old_uninstaller="$(awk '/^Function RemoveOldUninstaller/{f=1} f{print} /^FunctionEnd/{if(f)exit}' "$SCRIPT")"
+check "it is deleted only when our installer wrote it" \
+  grep -qF '${If} $5 == "${FILE_DESCRIPTION}"' <<<"$old_uninstaller"
+check "the installer's FileDescription is that string" \
+  grep -qF '"FileDescription" "${FILE_DESCRIPTION}"' "$SCRIPT"
+check "every native version so far wrote it" define_is FILE_DESCRIPTION '${APP_NAME} installer'
+previous_after_registry() {
+  awk '/WriteRegStr HKCU "\$\{INSTALL_KEY\}" "InstallLocation"/{w=NR} /Call RemovePreviousCopy/{r=NR} END{exit !(w && r > w)}' \
+    <<<"$section_install"
+}
+check "the previous copy is removed only after the new one is registered" previous_after_registry
+identity="$NATIVE_DIR/crates/semaphore-platform-desktop/src/identity.rs"
+check "the app knows both shortcut names (identity.rs)" \
+  grep -qF '["Semaphore Chat.lnk", "Semaphore.lnk"]' "$identity"
 
 # Installed files: both File lines carry /oname, and the uninstaller removes the install tree.
 files_installed="$(printf '%s\n' "$section_install" | grep -cE '^ *File "/oname=' || true)"
@@ -210,20 +249,18 @@ while IFS= read -r key; do
   fi
 done <<<"$written_keys"
 
-# Shortcuts: every CreateShortCut target must be Delete'd by the uninstaller.
-created_links="$(printf '%s\n' "$section_install" \
-  | grep -oE 'CreateShortCut "[^"]+"' | sed -E 's/^CreateShortCut "(.*)"$/\1/')"
-deleted_links="$(printf '%s\n' "$section_uninstall" \
-  | grep -oE '^ *Delete "[^"]+"' | sed -E 's/^ *Delete "(.*)"$/\1/' || true)"
-[ -n "$created_links" ] || bad "the install section creates no shortcut"
-while IFS= read -r link; do
-  [ -n "$link" ] || continue
-  if printf '%s\n' "$deleted_links" | grep -qxF "$link"; then
-    ok "shortcut removed on uninstall: $link"
-  else
-    bad "shortcut created but never removed: $link"
-  fi
-done <<<"$created_links"
+# Shortcuts: each one that can be created is removed, and only when it starts this copy (the
+# Electron app's have the same name).
+check "one place creates shortcuts" test "$(grep -cE '^ *CreateShortCut ' "$SCRIPT")" -eq 1
+for link in START_MENU_LINK START_MENU_ALT_LINK DESKTOP_LINK DESKTOP_ALT_LINK; do
+  check "uninstall removes $link if it is ours" \
+    grep -qF "!insertmacro RemoveAppLink \"\${$link}\"" <<<"$section_uninstall"
+done
+if grep -qE '^ *Delete "\$\{[A-Z_]*LINK\}"' <<<"$section_uninstall"; then
+  bad "uninstall deletes no shortcut unread"
+else
+  ok "uninstall deletes no shortcut unread"
+fi
 
 # Add/Remove Programs values, so a rename cannot silently drop the entry.
 for value in DisplayName DisplayVersion Publisher DisplayIcon UninstallString EstimatedSize; do
@@ -274,7 +311,7 @@ for version in 0.10.0 1.2.3-rc.1; do
   check "compiler used solid lzma" grep -qF 'Using lzma (compress whole) compression' "$log"
   check "installer is NSIS 3 Unicode" grep -qF 'SubType = NSIS-3 Unicode' <(7z l "$file")
   listing="$(7z l "$file")"
-  for entry in semaphore-app.exe THIRD-PARTY-LICENCES.txt "Uninstall Semaphore Chat.exe"; do
+  for entry in semaphore-app.exe THIRD-PARTY-LICENCES.txt "Uninstall Semaphore.exe"; do
     if grep -qF "$entry" <<<"$listing"; then
       ok "7z lists $entry"
     else

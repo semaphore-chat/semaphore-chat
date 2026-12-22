@@ -53,8 +53,9 @@ mod windows {
 
     use super::DISPLAY_NAME;
 
-    /// The installer's Start menu shortcut (installer.nsi, START_MENU_LINK).
-    const SHORTCUT_NAME: &str = "Semaphore Chat.lnk";
+    /// The installer's Start menu shortcut (installer.nsi, START_MENU_LINK, and
+    /// START_MENU_ALT_LINK where the Electron app has the first name).
+    const SHORTCUT_NAMES: [&str; 2] = ["Semaphore Chat.lnk", "Semaphore.lnk"];
 
     pub(super) fn register(data_dir: &Path) {
         if let Err(error) = toast_icon(data_dir) {
@@ -79,18 +80,20 @@ mod windows {
             .map_err(|e| e.to_string())
     }
 
-    /// The shortcut, when it exists and starts this exe; `Ok(Some)` when its ID was changed.
+    /// The shortcut, when one exists and starts this exe; `Ok(Some)` when its ID was changed.
     fn stamp_shortcut() -> Result<Option<PathBuf>, String> {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         // SAFETY: COM on this thread for the calls below, released at the end.
         let initialised = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         let result = programs_dir().and_then(|programs| {
             // The folder NSIS's $SMPROGRAMS names, wherever policy redirected it.
-            let shortcut = programs.join(SHORTCUT_NAME);
-            if !shortcut.is_file() {
-                return Ok(None);
+            for name in SHORTCUT_NAMES {
+                let shortcut = programs.join(name);
+                if shortcut.is_file() && stamp(&shortcut, &exe)? {
+                    return Ok(Some(shortcut));
+                }
             }
-            stamp(&shortcut, &exe).map(|changed| changed.then_some(shortcut))
+            Ok(None)
         });
         if initialised {
             // SAFETY: balances the successful CoInitializeEx above.
