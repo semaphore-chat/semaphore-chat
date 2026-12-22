@@ -4,6 +4,7 @@
  * was made from are gone from the session's directory.
  */
 import { promises as fs } from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import { probeVideo, runFfmpeg } from '@/livekit/ffmpeg-exec';
 import { ReplayPassthroughService } from '@/livekit/replay-passthrough.service';
@@ -14,7 +15,9 @@ import { authzFixture, AuthzFixture } from './helpers/authz-fixture';
 describe('Replay chunk trim (e2e)', () => {
   let f: AuthzFixture<'owner'>;
   let channelId: string;
+  let root: string;
   let dir: string;
+  const savedRoot = process.env.REPLAY_SEGMENTS_PATH;
   const id = crypto.randomUUID();
   const name = (seq: number) => `c-${String(seq).padStart(6, '0')}.mkv`;
 
@@ -42,9 +45,13 @@ describe('Replay chunk trim (e2e)', () => {
   }
 
   beforeAll(async () => {
+    // The default is a path only our containers have
+    root = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-trim-'));
+    process.env.REPLAY_SEGMENTS_PATH = root;
     f = await authzFixture('replay-trim', ['owner']);
     channelId = (await f.community()).generalChannel;
     dir = f.app.get(StorageService).resolveSegmentPath(id);
+    expect(path.dirname(dir)).toBe(root);
     await fs.mkdir(dir, { recursive: true });
     await runFfmpeg(
       [
@@ -71,8 +78,10 @@ describe('Replay chunk trim (e2e)', () => {
 
   afterAll(async () => {
     await f.db.egressSession.deleteMany({ where: { id } });
-    await fs.rm(dir, { recursive: true, force: true });
     await f.app.close();
+    await fs.rm(root, { recursive: true, force: true });
+    if (savedRoot === undefined) delete process.env.REPLAY_SEGMENTS_PATH;
+    else process.env.REPLAY_SEGMENTS_PATH = savedRoot;
   });
 
   it('removes old chunks and leaves an earlier snapshot usable', async () => {
