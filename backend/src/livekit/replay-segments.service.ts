@@ -1,16 +1,29 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron } from '@nestjs/schedule';
+import { promises as fs } from 'fs';
+import * as path from 'path';
+import { EgressSession } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
 import { FileStats } from '@/storage/interfaces/storage-provider.interface';
 import { getErrorMessage } from '@/common/utils/error.utils';
-import { REPLAY_WORK_DIR } from './replay-passthrough.service';
+import {
+  REPLAY_WORK_DIR,
+  SNAPSHOT_MAX_SECONDS,
+} from './replay-passthrough.service';
 
 /**
- * Replay segment-directory lifecycle: the filesystem-first orphan sweep.
+ * How much recorded media a running share keeps beyond what a snapshot can
+ * cover: chunks a snapshot being built may still be about to link.
+ */
+const TRIM_MARGIN_SECONDS = 150;
+
+/**
+ * Replay segment lifecycle: trimming the chunks of running shares, and the
+ * filesystem-first orphan sweep.
  *
- * Every other cleanup path starts from a session row (the stop path, a
+ * For the sweep: every other cleanup path starts from a session row (the stop path, a
  * recorder event, an ended share). None of them can catch a directory whose
  * row was wiped, whose event was missed, or whose one-time cleanup failed
  * after the row was already marked 'stopped'. This pass lists what is on
@@ -37,6 +50,86 @@ export class ReplaySegmentsService {
     this.logger.log('ReplaySegmentsService initialized');
     this.logger.log(
       `Orphan directory sweep: ${this.orphanSweepEnabled ? 'enabled' : 'disabled'} (grace: ${this.orphanSweepGraceHours}h)`,
+    );
+  }
+
+  /**
+   * Delete the chunks of running shares that replay can no longer reach, so a
+   * long share holds minutes on disk, not hours.
+   *
+   * A snapshot covers the newest SNAPSHOT_MAX_SECONDS of recorded media (gaps
+   * in the recording don't count), so this counts the same way: chunk
+   * durations, newest first, with no clock involved. Only files a stored row
+   * names are touched, never the chunk being written or one not yet reported.
+   * Snapshots and clips keep their own links (or copies) elsewhere. Safe to
+   * run on several replicas at once.
+   */
+  @Cron('*/5 * * * *')
+  async trimActiveSessions(): Promise<void> {
+    try {
+      const sessions = await this.databaseService.egressSession.findMany({
+        where: { status: 'active' },
+      });
+      for (const session of sessions) {
+        try {
+          await this.trimSession(session);
+        } catch (error) {
+          this.logger.warn(
+            `Failed to trim replay chunks of ${session.id}: ${getErrorMessage(error)}`,
+          );
+        }
+      }
+    } catch (error) {
+      this.logger.error(`Replay chunk trim failed: ${getErrorMessage(error)}`);
+    }
+  }
+
+  private async trimSession(session: EgressSession): Promise<void> {
+    const rows = await this.databaseService.replayChunk.findMany({
+      where: { sessionId: session.id },
+      orderBy: { seq: 'desc' },
+      select: { id: true, filename: true, durationSeconds: true },
+    });
+    let newerSeconds = 0;
+    const old = rows.filter((row) => {
+      if (newerSeconds >= SNAPSHOT_MAX_SECONDS + TRIM_MARGIN_SECONDS) {
+        return true;
+      }
+      // Unknown (recovered after a recorder crash): keep more, not less
+      newerSeconds += row.durationSeconds ?? 0;
+      return false;
+    });
+    if (old.length === 0) return;
+
+    const dir = this.storageService.resolveSegmentPath(session.segmentPath);
+    const removed: string[] = [];
+    let failed = 0;
+    let firstError = '';
+    for (const row of old) {
+      // Never outside the session's own directory
+      if (path.basename(row.filename) === row.filename) {
+        try {
+          await fs.rm(path.join(dir, row.filename), { force: true });
+        } catch (error) {
+          // The row stays, so the next run tries again
+          failed++;
+          firstError ||= getErrorMessage(error);
+          continue;
+        }
+      }
+      removed.push(row.id);
+    }
+    await this.databaseService.replayChunk.deleteMany({
+      where: { id: { in: removed } },
+    });
+    // One line however many files failed, or a read-only disk floods the log
+    if (failed > 0) {
+      this.logger.warn(
+        `Failed to delete ${failed} replay chunks of ${session.id}: ${firstError}`,
+      );
+    }
+    this.logger.debug(
+      `Trimmed ${removed.length} replay chunks of ${session.id}`,
     );
   }
 

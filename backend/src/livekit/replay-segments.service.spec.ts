@@ -1,6 +1,10 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { promises as fs } from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import { ReplaySegmentsService } from './replay-segments.service';
 import { DatabaseService } from '@/database/database.service';
 import { StorageService } from '@/storage/storage.service';
@@ -288,6 +292,144 @@ describe('ReplaySegmentsService', () => {
       ).resolves.toBeUndefined();
 
       expect(storageService.deleteSegmentDirectory).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('trimActiveSessions', () => {
+    let root: string;
+    let sessionDir: string;
+
+    const name = (seq: number) => `c-${String(seq).padStart(6, '0')}.mkv`;
+
+    /** Chunk rows (newest first, as queried) with their files on disk. */
+    async function chunks(
+      count: number,
+      durationSeconds: (seq: number) => number | null = () => 30,
+    ) {
+      const rows: {
+        id: string;
+        filename: string;
+        durationSeconds: number | null;
+      }[] = [];
+      for (let seq = count - 1; seq >= 0; seq--) {
+        await fs.writeFile(path.join(sessionDir, name(seq)), 'x');
+        rows.push({
+          id: `chunk-${seq}`,
+          filename: name(seq),
+          durationSeconds: durationSeconds(seq),
+        });
+      }
+      databaseService.replayChunk.findMany.mockResolvedValue(rows as never);
+    }
+
+    const onDisk = async () => (await fs.readdir(sessionDir)).sort();
+    const deletedIds = () =>
+      (
+        databaseService.replayChunk.deleteMany.mock.calls[0][0]!.where!.id as {
+          in: string[];
+        }
+      ).in;
+
+    beforeEach(async () => {
+      root = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-trim-'));
+      sessionDir = path.join(root, 'session-1');
+      await fs.mkdir(sessionDir);
+      databaseService.egressSession.findMany.mockResolvedValue([
+        { id: 'session-1', segmentPath: 'session-1' },
+      ] as never);
+      databaseService.replayChunk.deleteMany.mockResolvedValue({ count: 0 });
+      storageService.resolveSegmentPath.mockImplementation((relative) =>
+        path.join(root, relative),
+      );
+    });
+
+    afterEach(() => fs.rm(root, { recursive: true, force: true }));
+
+    it('is scheduled every 5 minutes', () => {
+      expect(
+        Reflect.getMetadata(
+          // What @Cron sets; the package does not export the key
+          'SCHEDULE_CRON_OPTIONS',
+          ReplaySegmentsService.prototype.trimActiveSessions,
+        ),
+      ).toMatchObject({ cronTime: '*/5 * * * *' });
+    });
+
+    it('keeps about the newest 25 of 60 chunks of 30 s, files and rows', async () => {
+      await chunks(60);
+      // The chunk being written, and one not reported yet
+      await fs.writeFile(path.join(sessionDir, `${name(60)}.part`), 'x');
+      await fs.writeFile(path.join(sessionDir, name(61)), 'x');
+
+      await service.trimActiveSessions();
+
+      expect(await onDisk()).toEqual([
+        ...Array.from({ length: 25 }, (_, i) => name(35 + i)),
+        `${name(60)}.part`,
+        name(61),
+      ]);
+      expect(deletedIds().sort()).toEqual(
+        Array.from({ length: 35 }, (_, seq) => `chunk-${seq}`).sort(),
+      );
+    });
+
+    it('deletes nothing from a share shorter than the buffer and margin', async () => {
+      await chunks(25);
+
+      await service.trimActiveSessions();
+
+      expect(await onDisk()).toHaveLength(25);
+      expect(databaseService.replayChunk.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('counts a chunk of unknown length as nothing, keeping more', async () => {
+      await chunks(30, (seq) => (seq === 29 ? null : 30));
+
+      await service.trimActiveSessions();
+
+      expect(await onDisk()).toHaveLength(26);
+    });
+
+    it('never deletes outside the session directory', async () => {
+      const outside = path.join(root, 'outside.mkv');
+      await fs.writeFile(outside, 'x');
+      databaseService.replayChunk.findMany.mockResolvedValue([
+        { id: 'new', filename: name(1), durationSeconds: 800 },
+        { id: 'bad', filename: '../outside.mkv', durationSeconds: 30 },
+      ] as never);
+
+      await service.trimActiveSessions();
+
+      await expect(fs.readFile(outside, 'utf8')).resolves.toBe('x');
+      expect(deletedIds()).toEqual(['bad']);
+    });
+
+    it('keeps the row of a file it could not delete', async () => {
+      await chunks(27);
+      // A directory in the chunk's place: rm (not recursive) refuses it
+      await fs.rm(path.join(sessionDir, name(0)));
+      await fs.mkdir(path.join(sessionDir, name(0)));
+
+      await service.trimActiveSessions();
+
+      expect(deletedIds()).toEqual(['chunk-1']);
+    });
+
+    it('warns once per session however many files fail', async () => {
+      await chunks(27);
+      for (const seq of [0, 1]) {
+        await fs.rm(path.join(sessionDir, name(seq)));
+        await fs.mkdir(path.join(sessionDir, name(seq)));
+      }
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await service.trimActiveSessions();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(
+        /^Failed to delete 2 replay chunks of session-1: .+/,
+      );
+      warn.mockRestore();
     });
   });
 });
