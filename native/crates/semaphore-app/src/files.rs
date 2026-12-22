@@ -184,7 +184,13 @@ impl FileStore {
                 Ok(()) => Ok(bytes),
                 Err(refusal) => Err(format!("{refusal:?}")),
             })
-            .and_then(budget::within_budget);
+            .and_then(budget::within_budget)
+            .map(|(mut bytes, plan)| {
+                // A download's buffer grew by doubling: up to as much again, held as long as the
+                // file and not counted by the budget.
+                bytes.shrink_to_fit();
+                (bytes, plan)
+            });
         let mut inner = self.lock();
         match accepted {
             Ok((bytes, plan)) => {
@@ -975,6 +981,17 @@ mod tests {
         assert_eq!(store.have("t"), Have::Ready);
         store.clear();
         assert_eq!(store.bytes(), 0);
+    }
+
+    #[test]
+    fn a_kept_file_holds_no_spare_room() {
+        let mut bytes = Vec::with_capacity(1 << 20);
+        bytes.extend_from_slice(&png_header(64, 64));
+        let store = FileStore::default();
+        store.begin("a");
+        assert_eq!(store.finish("a", Ok(bytes)), Stored::Kept);
+        let kept = store.get("a").unwrap();
+        assert!(kept.capacity() < 1 << 16, "{}", kept.capacity());
     }
 
     /// NAT-2: avatars, custom emoji and full-size attachments pass the frame budget as well,

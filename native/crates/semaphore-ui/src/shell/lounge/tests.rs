@@ -1485,15 +1485,16 @@ fn a_channel_row_asks_for_its_menu_from_the_keyboard(cx: &mut TestAppContext) {
 fn a_cards_backdrop_asks_the_app_for_the_banner(cx: &mut TestAppContext) {
     let asked: Rc<RefCell<Vec<String>>> = Rc::default();
     let log = asked.clone();
-    cx.update(|cx| {
+    let cache = cx.update(|cx| {
         let cache = crate::messages::LruImageCache::new(1 << 20, cx);
         cx.set_global(crate::kit::AvatarImages {
             resolve: Rc::new(move |file_id| {
                 log.borrow_mut().push(file_id.to_owned());
-                None
+                Some(gpui_kit::Resource::Embedded(file_id.to_owned().into()))
             }),
-            cache,
+            cache: cache.clone(),
         });
+        cache
     });
     let (rig, _) = host(cx, 320., |_, _, _, _| {
         CommunityHeader::new(Some("Couch Co-op"))
@@ -1502,6 +1503,10 @@ fn a_cards_backdrop_asks_the_app_for_the_banner(cx: &mut TestAppContext) {
     });
     rig.with(cx, |_, _, _| {});
     assert!(asked.borrow().iter().any(|id| id == "banner-file"));
+    // Decoded at the card's size, not a profile page's: one stays cached for every community.
+    let keys = rig.with(cx, |_, _, cx| cache.read(cx).keys());
+    let scaled = |key: &gpui_kit::Resource| matches!(key, gpui_kit::Resource::Embedded(path) if path.starts_with("banner-file#288x72c3@"));
+    assert!(keys.len() == 1 && keys.iter().all(scaled), "{keys:?}");
 }
 
 #[gpui_kit::test]
