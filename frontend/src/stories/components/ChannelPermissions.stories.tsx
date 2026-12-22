@@ -7,6 +7,8 @@ import ChannelPermissionsTab from '../../components/Community/ChannelPermissions
 import EditChannelDialog from '../../components/Community/EditChannelDialog';
 import { defineComponent } from '../fixtures/componentStory';
 import { ClickOnMount } from '../fixtures/interactions';
+import { useDriver, wait, type DriverStep } from '../fixtures/edge/chat';
+import { http, HttpResponse } from 'msw';
 import {
   MANY_ROLES,
   announcementOverwrites,
@@ -81,6 +83,44 @@ export const ManyLongRoleNames = tabStory({
   overwrites: announcementOverwrites,
   roles: MANY_ROLES,
 });
+
+function Drive({ steps }: { steps: DriverStep[] }): null {
+  useDriver([...steps, wait(400)]);
+  return null;
+}
+
+const press = (find: () => HTMLElement | null | undefined): DriverStep => () => {
+  const element = find();
+  element?.click();
+  return !!element;
+};
+
+/** Someone else saved first: the draft stays, the stored set reloads, and the tab says so. */
+export const SaveConflict = (() => {
+  const { scenario, handlers } = channelSettingsFixture({ actor: 'owner' });
+  return defineComponent(
+    scenario,
+    () => (
+      <Paper sx={{ p: 2 }}>
+        <ChannelPermissionsTab channel={settingsChannel} />
+        <Drive
+          steps={[
+            press(() => document.querySelector<HTMLElement>('[data-testid="preset-ANNOUNCEMENT"]')),
+            wait(200),
+            press(() => Array.from(document.querySelectorAll('button')).find((button) => button.textContent === 'Save permissions')),
+          ]}
+        />
+      </Paper>
+    ),
+    {
+      extraHandlers: [
+        http.put('/api/channels/:id/overwrites', () => HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 })),
+        ...handlers,
+      ],
+      maxWidth: 600,
+    },
+  );
+})();
 
 /** The edit dialog opened on its Permissions tab (full-screen sheet on phones). */
 export const DialogPermissionsTab = dialogStory(

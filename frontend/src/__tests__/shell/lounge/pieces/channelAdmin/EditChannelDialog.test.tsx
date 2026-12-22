@@ -42,10 +42,14 @@ vi.mock('../../../../../data/channelAdmin', async (importOriginal) => {
       actor: { bestPosition: null, held: 'all' },
       stored: { preset: 'NORMAL', postRoleIds: [], membersCanAttach: true },
       overwrites: [],
+      revision: stored.revision,
       refetch: () => {},
+      reload: stored.reload,
     }),
   };
 });
+
+const stored = vi.hoisted(() => ({ revision: undefined as string | undefined, reload: vi.fn() }));
 
 const BASE = 'http://localhost:3000';
 const channel = createChannel({ id: 'ch-1', name: 'general', communityId: 'community-1' });
@@ -158,5 +162,50 @@ describe('EditChannelDialog save failures', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent("Couldn't save the permissions. Try again.");
     expect(patches).toBe(0);
+  });
+});
+
+describe('EditChannelDialog, two admins editing at once', () => {
+  const capture = (answer: (expected: string | undefined) => number) => {
+    const bodies: { expectedRevision?: string }[] = [];
+    server.use(
+      http.put(`${BASE}/api/channels/ch-1/overwrites`, async ({ request }) => {
+        const body = (await request.json()) as { expectedRevision?: string };
+        bodies.push(body);
+        const status = answer(body.expectedRevision);
+        return HttpResponse.json(status === 200 ? { channelId: 'ch-1', preset: 'NORMAL', overwrites: [] } : { statusCode: status }, { status });
+      }),
+    );
+    return bodies;
+  };
+
+  it('keeps the editor open on a 409, reloads, and saves again with the new revision', async () => {
+    stored.revision = 'r1';
+    stored.reload.mockResolvedValue({ stored: { preset: 'CUSTOM', postRoleIds: [], membersCanAttach: true }, revision: 'r2' });
+    const bodies = capture((expected) => (expected === 'r2' ? 200 : 409));
+    const { user, onClose } = renderEditor();
+
+    await user.click(await screen.findByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "Someone else changed this channel's permissions. Check them, then save again.",
+    );
+    expect(stored.reload).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('tab', { name: 'Permissions' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('radio', { name: /Normal/ })).toBeChecked();
+    expect(onClose).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies.map((body) => body.expectedRevision)).toEqual(['r1', 'r2']);
+  });
+
+  it('sends no expectedRevision when the server gives no revision', async () => {
+    stored.revision = undefined;
+    const bodies = capture(() => 200);
+    const { user, onClose } = renderEditor();
+    await user.click(await screen.findByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).not.toHaveProperty('expectedRevision');
   });
 });

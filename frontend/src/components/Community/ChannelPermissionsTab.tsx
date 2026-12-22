@@ -54,6 +54,8 @@ import type {
 import type { Channel } from "../../types/channel.type";
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import { useResponsive } from "../../hooks/useResponsive";
+import { OVERWRITES_CHANGED_MESSAGE, expectedRevisionField } from "../../utils/concurrentEdits";
+import { getHttpStatus } from "../../utils/httpError";
 import { TOUCH_TARGETS } from "../../utils/breakpoints";
 import { ACTION_LABELS, type RbacAction } from "../../constants/rbacActions";
 import { invalidateChannelQueries } from "../../utils/queryInvalidation";
@@ -164,15 +166,19 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
   const [membersCanAttach, setMembersCanAttach] = useState(true);
   const [isPrivate, setIsPrivate] = useState(channel.isPrivate);
   const [error, setError] = useState<string | null>(null);
+  // The revision the form was filled from. An edited (or saving) form is not refilled by a reload.
+  const [revision, setRevision] = useState<string>();
+  const [touched, setTouched] = useState(false);
 
   // Start from what is stored
   useEffect(() => {
-    if (!overwritesQuery.data) return;
+    if (!overwritesQuery.data || touched) return;
+    setRevision(overwritesQuery.data.revision);
     setCard(stored.preset);
     setPostRoleIds(stored.postRoleIds);
     // The attach switch belongs to Normal: a read-only kind reads back as "no attaching"
     setMembersCanAttach(stored.preset !== "NORMAL" || stored.membersCanAttach);
-  }, [overwritesQuery.data, stored]);
+  }, [overwritesQuery.data, stored, touched]);
   useEffect(() => setIsPrivate(channel.isPrivate), [channel.isPrivate]);
 
   /** Roles the actor may pick (strictly below them; everything for the owner). */
@@ -185,6 +191,7 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
   const chooseCard = (id: CardId) => {
     if (id === "MODS_ONLY" || id === "CUSTOM") return;
     if (id === "NORMAL" && card !== "NORMAL") setMembersCanAttach(true);
+    setTouched(true);
     setCard(id);
     setError(null);
     if ((id === "READ_ONLY" || id === "ANNOUNCEMENT") && postRoleIds.length === 0) {
@@ -222,6 +229,7 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
 
   const handleSave = async () => {
     setError(null);
+    setTouched(true);
     try {
       if (isPrivate !== channel.isPrivate) {
         await update.mutateAsync({ path: { id: channel.id }, body: { isPrivate } });
@@ -233,14 +241,23 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
           body: {
             preset: built.preset,
             overwrites: built.overwrites as ReplaceOverwriteInputDto[],
+            ...expectedRevisionField(revision),
           },
         });
       }
       invalidateChannelQueries(queryClient);
       invalidateChannelPermissionQueries(queryClient);
+      await overwritesQuery.refetch();
+      setTouched(false);
       onSaved?.();
     } catch (err) {
       logger.error("Failed to save channel permissions:", err);
+      if (getHttpStatus(err) === 409) {
+        const { data, isError } = await overwritesQuery.refetch();
+        if (!isError && data) setRevision(data.revision);
+        setError(OVERWRITES_CHANGED_MESSAGE);
+        return;
+      }
       const message =
         (err as { message?: string })?.message ?? "Couldn't save the channel permissions.";
       setError(message);
@@ -400,11 +417,12 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
                   // The theme tints every chip alike: selected ones get a
                   // check, unselected ones an outline only
                   icon={on ? <CheckIcon /> : undefined}
-                  onClick={() =>
+                  onClick={() => {
+                    setTouched(true);
                     setPostRoleIds((ids) =>
                       on ? ids.filter((id) => id !== role.id) : [...ids, role.id],
-                    )
-                  }
+                    );
+                  }}
                   aria-pressed={on}
                   sx={{
                     maxWidth: "100%",
@@ -437,7 +455,10 @@ export const ChannelPermissionsTab: React.FC<ChannelPermissionsTabProps> = ({
           control={
             <Switch
               checked={membersCanAttach}
-              onChange={(e) => setMembersCanAttach(e.target.checked)}
+              onChange={(e) => {
+                setTouched(true);
+                setMembersCanAttach(e.target.checked);
+              }}
             />
           }
           label="Members can attach files"

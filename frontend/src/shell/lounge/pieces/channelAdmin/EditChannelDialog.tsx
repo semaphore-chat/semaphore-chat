@@ -10,7 +10,6 @@
  */
 import { useId, useState, type JSX } from 'react';
 import { Alert, Button, Stack, Tabs, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
-import type { DetectedPreset } from '@semaphore-chat/shared';
 import {
   CHANNEL_NAME_MAX,
   ChannelSaveError,
@@ -23,10 +22,12 @@ import {
   useChannelPresetData,
   useSaveChannel,
   type ChannelBase,
+  type PresetBase,
   type PresetDraft,
 } from '../../../../data/channelAdmin';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
+import { OVERWRITES_CHANGED_MESSAGE } from '../../../../utils/concurrentEdits';
 import { getHttpStatus } from '../../../../utils/httpError';
 import { logger } from '../../../../utils/logger';
 import { AdaptiveDialog } from './AdaptiveDialog';
@@ -53,7 +54,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const [base, setBase] = useState<ChannelBase>(() => ({ name: channel.name, isPrivate: channel.isPrivate }));
   const [name, setName] = useState(channel.name);
   const [isPrivate, setIsPrivate] = useState(channel.isPrivate);
-  const [presetBase, setPresetBase] = useState<DetectedPreset | null>(null);
+  const [presetBase, setPresetBase] = useState<PresetBase | null>(null);
   const [preset, setPreset] = useState<PresetDraft | null>(null);
   const [tried, setTried] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -65,13 +66,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const presetData = useChannelPresetData(channel.communityId, channel.id, { enabled: open && managePermissions });
   // The preset as it first loaded is the draft's base (adjusted during render: no effect, StrictMode-safe).
   if (presetBase === null && presetData.status === 'success') {
-    setPresetBase(presetData.stored);
+    setPresetBase({ stored: presetData.stored, revision: presetData.revision });
     setPreset(presetDraftFrom(presetData.stored));
   }
 
   const nameError = channelNameError(name);
   const body = channelUpdateBody({ name, isPrivate: managePermissions ? isPrivate : base.isPrivate }, base);
-  const presetDirty = managePermissions && preset !== null && presetBase !== null && presetChanged(preset, presetBase);
+  const presetDirty = managePermissions && preset !== null && presetBase !== null && presetChanged(preset, presetBase.stored);
   const dirty = body !== null || presetDirty;
 
   const confirmClose = useConfirmDestructive({
@@ -98,13 +99,19 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     }
     const built = presetDirty && preset !== null ? buildDraft(preset, presetData.roles, presetData.actor) : null;
     try {
-      await save(channel.id, { body, preset: built }, () => setBase({ name: name.trim(), isPrivate: managePermissions ? isPrivate : base.isPrivate }));
+      await save(channel.id, { body, preset: built, expectedRevision: presetBase?.revision }, () => setBase({ name: name.trim(), isPrivate: managePermissions ? isPrivate : base.isPrivate }));
       onClose();
     } catch (cause) {
       logger.error('Failed to save the channel:', cause);
       if (cause instanceof ChannelSaveError && cause.step === 'channel' && getHttpStatus(cause.cause) === 409) {
         setTab('general');
         setNameFailure(channelSaveMessage(cause.cause, 'save'));
+      } else if (cause instanceof ChannelSaveError && cause.step === 'permissions' && getHttpStatus(cause.cause) === 409) {
+        // The draft stays; the stored set and its revision move under it, so the next Save is a fresh decision.
+        const latest = await presetData.reload();
+        if (latest !== null) setPresetBase(latest);
+        setTab('permissions');
+        setFailure(OVERWRITES_CHANGED_MESSAGE);
       } else if (cause instanceof ChannelSaveError && cause.step === 'permissions') {
         setFailure(body !== null ? "The channel was saved, but its permissions weren't. Try again." : "Couldn't save the permissions. Try again.");
       } else {

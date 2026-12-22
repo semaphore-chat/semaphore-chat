@@ -20,6 +20,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import type { ErrorResponseDto, RbacAction, RoleDto, RoleUserDto } from '../api-client/types.gen';
 import { ACTION_DESCRIPTIONS, ACTION_LABELS, RBAC_ACTIONS } from '../constants/rbacActions';
+import { keptOtherChanges, roleUpdateBody } from '../utils/concurrentEdits';
 import { invalidateInstanceRoleQueries } from '../utils/queryInvalidation';
 
 export interface InstanceAdminAction {
@@ -80,7 +81,8 @@ export function useInstanceRoleMembers(roleId: string, enabled: boolean): {
 
 export function useInstanceRoleEditor(): {
   create(name: string, actions: RbacAction[]): Promise<void>;
-  update(roleId: string, name: string, actions: RbacAction[]): Promise<void>;
+  /** `opened` is the role as the editor opened it. Resolves true when someone else's changes were kept too. */
+  update(opened: Pick<RoleDto, 'id' | 'name' | 'actions'>, name: string, actions: RbacAction[]): Promise<boolean>;
   remove(roleId: string): Promise<void>;
   saving: boolean;
 } {
@@ -100,8 +102,9 @@ export function useInstanceRoleEditor(): {
     [createRole],
   );
   const update = useCallback(
-    async (roleId: string, name: string, actions: RbacAction[]) => {
-      await updateRole({ path: { roleId }, body: { name, actions } });
+    async (opened: Pick<RoleDto, 'id' | 'name' | 'actions'>, name: string, actions: RbacAction[]) => {
+      const saved = await updateRole({ path: { roleId: opened.id }, body: roleUpdateBody(opened, { name, actions }) });
+      return keptOtherChanges(actions, saved.actions);
     },
     [updateRole],
   );

@@ -43,6 +43,7 @@ import {
   rolesControllerReorderRolesMutation,
 } from "../../api-client/@tanstack/react-query.gen";
 import type { CreateRoleDto, RoleDto, UpdateRoleDto } from "../../api-client/types.gen";
+import { MERGED_ROLE_MESSAGE, keptOtherChanges } from "../../utils/concurrentEdits";
 import { invalidateRoleQueries, invalidateAllRoleQueries } from "../../utils/queryInvalidation";
 import ConfirmDialog from "../Common/ConfirmDialog";
 import RoleEditor from "./RoleEditor";
@@ -59,6 +60,7 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [roleToDelete, setRoleToDelete] = useState<RoleDto | null>(null);
   const [viewingRoleUsers, setViewingRoleUsers] = useState<string | null>(null);
+  const [mergedNotice, setMergedNotice] = useState(false);
 
   const { hasPermissions: canReadRoles } = useUserPermissions({
     resourceType: "COMMUNITY",
@@ -149,15 +151,17 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
     if (!editingRole) return;
 
     try {
-      await updateRole({
+      const saved = await updateRole({
         path: { communityId, roleId: editingRole.id },
         body: {
           name: data.name,
           // RoleEditor tracks actions as plain strings; the backend validates
           // them against its RbacActions enum.
           actions: data.actions as UpdateRoleDto["actions"],
+          baseActions: editingRole.actions,
         },
       });
+      setMergedNotice(keptOtherChanges(data.actions, saved.actions));
       setEditingRole(null);
     } catch {
       // Error handled by RTK Query
@@ -292,6 +296,11 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
     <>
       <Card>
         <CardContent>
+          {mergedNotice && (
+            <Alert severity="info" onClose={() => setMergedNotice(false)} sx={{ mb: 2 }}>
+              {MERGED_ROLE_MESSAGE}
+            </Alert>
+          )}
           <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
             <Typography variant="h6">
               Role Management

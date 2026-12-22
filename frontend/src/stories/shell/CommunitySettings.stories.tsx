@@ -529,6 +529,46 @@ export const ChannelEditNameOnly = settingsStory('channels', {
   clicks: () => [...rowAction('Edit #general', '#general', 'Edit channel')],
 });
 
+/** A role saved while another admin changed it: the server kept both, and the toast says so. */
+export const RoleSaveMerged = settingsStory('roles', {
+  handlers: [
+    ...permissionHandlers(),
+    http.put('/api/roles/community/:communityId/:roleId', () => HttpResponse.json({ ...STORY_ROLES[2], actions: [...STORY_ROLES[2].actions, 'ATTACH_FILES'] })),
+  ],
+  clicks: () => [...rowAction('Edit Event host', 'Event host', 'Edit role'), wait(300), click('[role="dialog"] button', 'Save changes')],
+});
+
+/** The channel's permissions changed under the editor: the draft stays, the stored set reloads, and it says so. */
+export const ChannelEditConflict = channelStory('channels', {
+  handlers: [
+    // The first load is Normal; after the refused save the stored set is Custom.
+    ...(() => {
+      let moved = false;
+      return [
+        http.get('/api/channels/:id/overwrites', ({ params }) =>
+          HttpResponse.json({ channelId: params.id, preset: moved ? 'CUSTOM' : 'NORMAL', overwrites: moved ? CUSTOM_OVERWRITES : [], revision: moved ? 'r2' : 'r1' }),
+        ),
+        http.put('/api/channels/:id/overwrites', () => {
+          moved = true;
+          return HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 });
+        }),
+      ];
+    })(),
+  ],
+  clicks: () => [
+    ...rowAction('Edit #general', '#general', 'Edit channel'),
+    wait(300),
+    click('[role="tab"]', 'Permissions'),
+    () => {
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] label')).find((label) => label.textContent?.startsWith('Read-only'));
+      option?.click();
+      return option !== undefined;
+    },
+    wait(200),
+    click('[role="dialog"] button', 'Save changes'),
+  ],
+});
+
 /** Private channels: the first private channel's members, Remove on each, Add members. */
 export const PrivateChannels = channelStory('private-channels');
 

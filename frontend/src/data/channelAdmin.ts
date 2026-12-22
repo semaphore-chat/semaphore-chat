@@ -53,6 +53,7 @@ import type {
 import { RBAC_ACTIONS, ACTION_LABELS, type RbacAction } from '../constants/rbacActions';
 import { useAllCommunityMembers } from '../hooks/useAllCommunityMembers';
 import { useCurrentUser } from '../hooks/useCurrentUser';
+import { expectedRevisionField } from '../utils/concurrentEdits';
 import { invalidateChannelMembershipQueries, invalidateChannelQueries } from '../utils/queryInvalidation';
 import { invalidateChannelPermissionQueries } from '../socket-hub/handlers/communityHandlers';
 import { getHttpStatus } from '../utils/httpError';
@@ -289,7 +290,17 @@ export interface ChannelPresetData {
   actor: PresetActor;
   stored: DetectedPreset;
   overwrites: ChannelOverwriteDto[];
+  /** The stored set's `revision`; undefined before it loads, and from an older server. */
+  revision?: string;
   refetch(): void;
+  /** Loads the stored set again; null when that fails. */
+  reload(): Promise<PresetBase | null>;
+}
+
+/** The stored preset an editor's draft started from, with its revision. */
+export interface PresetBase {
+  stored: DetectedPreset;
+  revision?: string;
 }
 
 const NO_ROLES: PresetRole[] = [];
@@ -332,7 +343,11 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     void refetchMine();
     void refetchOverwrites();
   }, [refetchRoles, refetchMine, refetchOverwrites]);
-  return { status, roles, actor, stored, overwrites, refetch };
+  const reload = useCallback(async () => {
+    const { data, isError } = await refetchOverwrites();
+    return isError || !data ? null : { stored: detectPreset(data.overwrites), revision: data.revision };
+  }, [refetchOverwrites]);
+  return { status, roles, actor, stored, overwrites, revision: overwritesQuery.data?.revision, refetch, reload };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -371,7 +386,7 @@ export function channelUpdateBody(draft: ChannelBase, base: ChannelBase): Update
 export function useSaveChannel(): {
   save(
     channelId: string,
-    changes: { body: UpdateChannelDto | null; preset: BuiltPreset | null },
+    changes: { body: UpdateChannelDto | null; preset: BuiltPreset | null; expectedRevision?: string },
     onChannelSaved?: () => void,
   ): Promise<void>;
   saving: boolean;
@@ -382,7 +397,11 @@ export function useSaveChannel(): {
   const { mutateAsync: patch } = update;
   const { mutateAsync: put } = replace;
   const save = useCallback(
-    async (channelId: string, { body, preset }: { body: UpdateChannelDto | null; preset: BuiltPreset | null }, onChannelSaved?: () => void) => {
+    async (
+      channelId: string,
+      { body, preset, expectedRevision }: { body: UpdateChannelDto | null; preset: BuiltPreset | null; expectedRevision?: string },
+      onChannelSaved?: () => void,
+    ) => {
       try {
         if (body !== null) {
           try {
@@ -397,7 +416,11 @@ export function useSaveChannel(): {
             await put({
               path: { id: channelId },
               // The shared builder's plain strings are the DTO's enum values.
-              body: { preset: preset.preset, overwrites: preset.overwrites as ReplaceOverwriteInputDto[] },
+              body: {
+                preset: preset.preset,
+                overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
+                ...expectedRevisionField(expectedRevision),
+              },
             });
           } catch (error) {
             throw new ChannelSaveError('permissions', error);

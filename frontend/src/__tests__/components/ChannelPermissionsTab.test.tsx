@@ -37,7 +37,7 @@ const ROLES = [ADMIN, MOD, HELPER, MEMBER];
 interface Setup {
   me?: 'OWNER' | 'USER';
   myRoles?: ReturnType<typeof role>[];
-  stored?: { preset: string; overwrites: unknown[] };
+  stored?: { preset: string; overwrites: unknown[]; revision?: string };
 }
 
 function setup({ me = 'USER', myRoles = [MOD], stored = { preset: 'NORMAL', overwrites: [] } }: Setup = {}) {
@@ -237,5 +237,45 @@ describe('ChannelPermissionsTab', () => {
     await waitFor(() =>
       expect(getAllByRole('alert').some((a) => within(a).queryByText(/couldn't load/i))).toBe(true),
     );
+  });
+
+  it('sends the revision it opened with; on a 409 the draft stays and the stored set reloads', async () => {
+    const { user, onSaved } = setup({ me: 'OWNER', myRoles: [], stored: { preset: 'NORMAL', overwrites: [], revision: 'r1' } });
+    await user.click(await card('ANNOUNCEMENT'));
+    const puts: { expectedRevision?: string }[] = [];
+    server.use(
+      http.get(`${BASE}/api/channels/:id/overwrites`, () =>
+        HttpResponse.json({
+          channelId: channel.id,
+          preset: 'CUSTOM',
+          overwrites: [{ targetType: 'EVERYONE', roleId: null, allow: [], deny: ['CREATE_REACTION'] }],
+          revision: 'r2',
+        })),
+      http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
+        const body = (await request.json()) as { expectedRevision?: string };
+        puts.push(body);
+        return body.expectedRevision === 'r2'
+          ? HttpResponse.json({ channelId: channel.id, preset: 'ANNOUNCEMENT', overwrites: [], revision: 'r3' })
+          : HttpResponse.json({ statusCode: 409, message: 'changed' }, { status: 409 });
+      }),
+    );
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    expect(await screen.findByText("Someone else changed this channel's permissions. Check them, then save again.")).toBeInTheDocument();
+    // The draft stays; the reloaded set shows (it is Custom now)
+    expect(await card('ANNOUNCEMENT')).toHaveAttribute('aria-checked', 'true');
+    expect(await card('CUSTOM')).toBeInTheDocument();
+    expect(onSaved).not.toHaveBeenCalled();
+
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(puts.map((body) => body.expectedRevision)).toEqual(['r1', 'r2']);
+  });
+
+  it('sends no expectedRevision when the server gives no revision', async () => {
+    const { user, puts } = setup({ me: 'OWNER', myRoles: [] });
+    await user.click(await card('ANNOUNCEMENT'));
+    await user.click(screen.getByRole('button', { name: /save permissions/i }));
+    await waitFor(() => expect(puts).toHaveLength(1));
+    expect(puts[0]).not.toHaveProperty('expectedRevision');
   });
 });
