@@ -401,7 +401,7 @@ impl EmojiPicker {
                 )
             }
         };
-        let name = matches!(cell, Cell::Custom(_)).then(|| label.clone());
+        let name = label.clone();
         let picked = cell.clone();
         let button = base::Button::new(ElementId::Name(id))
             .accessibility_label(label)
@@ -418,11 +418,8 @@ impl EmojiPicker {
             .hover(move |style| style.bg(hover))
             .child(content)
             .on_click(cx.listener(move |this, _, _, cx| this.pick(&picked, cx)));
-        // A community's emoji are small and alike: the pointer names them.
-        match name {
-            Some(name) => with_tip(button, name).into_any_element(),
-            None => button.into_any_element(),
-        }
+        // Emoji are small and many look alike: the pointer names them.
+        with_tip(button, name).into_any_element()
     }
 
     /// The scroller's children: per section a header, then its rows of `COLUMNS`.

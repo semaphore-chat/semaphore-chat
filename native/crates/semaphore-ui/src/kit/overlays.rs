@@ -25,12 +25,14 @@ use gpui_kit::*;
 use semaphore_design::LoungeIcon;
 use semaphore_design::Rgba as Token;
 use semaphore_design::behaviour::list_focus;
+use semaphore_design::chat::strip_bidi;
 use semaphore_design::lounge::{
     self as t, BORDER_FOCUS, BORDER_HAIRLINE, BORDER_SELECTED, CONTROL_MD, CONTROL_SM, ICON_LG,
     ICON_MD, LAYOUT_DIALOG_MD, LAYOUT_DIALOG_SM, LAYOUT_GUTTER, RADIUS_CARD, RADIUS_ISLAND,
     RADIUS_MD, RADIUS_SM, SPACE_2XS, SPACE_LG, SPACE_MD, SPACE_SM, SPACE_XL, SPACE_XS,
     STATE_DISABLED, STATE_HOVER, STATE_HOVER_ON_FILL, STATE_PRESSED, TextStyle,
 };
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -1595,7 +1597,8 @@ impl Tip {
     pub fn panel(label: impl Into<SharedString>, window: &Window, cx: &App) -> impl IntoElement {
         let sem = cx.sem();
         let most = window.viewport_size().width - px(2. * LAYOUT_GUTTER);
-        let label: SharedString = label.into();
+        // A tooltip often quotes a name someone else chose: no bidi controls, as elsewhere.
+        let label: SharedString = strip_bidi(&label.into()).into();
         type_text(t::TEXT_SMALL, label.clone())
             .id("tooltip")
             .test_support()
@@ -1626,8 +1629,108 @@ pub fn tipped_mark(
     with_tip(div().id(id).flex().flex_shrink_0().child(icon), words)
 }
 
-/// Adds a tooltip to anything with an id.
-pub fn with_tip<E: StatefulInteractiveElement>(element: E, tip: impl Into<SharedString>) -> E {
-    let tip = tip.into();
-    element.tooltip(move |_, cx| cx.new(|_| Tip(tip.clone())).into())
+/// Adds a tooltip to anything with an id. A tooltip that is up, or waiting to show, says the
+/// words the element was last drawn with: a toggle pressed under the pointer changes its own.
+pub fn with_tip<E: StatefulInteractiveElement + ParentElement>(
+    element: E,
+    tip: impl Into<SharedString>,
+) -> E {
+    let slot = TipSlot::default();
+    let shown = slot.clone();
+    element
+        .child(TipWords {
+            words: tip.into(),
+            slot,
+        })
+        .tooltip(move |_, cx| {
+            let words = shown.get().cloned().unwrap_or_default();
+            cx.new(|_| LiveTip(words)).into()
+        })
+}
+
+/// An element's current tooltip words, kept between frames.
+type LiveWords = Rc<RefCell<SharedString>>;
+
+/// Where a frame's [`TipWords`] leaves them for the tooltip built from that frame.
+type TipSlot = Rc<OnceCell<LiveWords>>;
+
+struct LiveTip(LiveWords);
+
+impl Render for LiveTip {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let words = self.0.borrow().clone();
+        Tip::panel(words, window, cx)
+    }
+}
+
+/// Draws nothing and takes no room: it holds the words in the tipped element's state.
+struct TipWords {
+    words: SharedString,
+    slot: TipSlot,
+}
+
+impl IntoElement for TipWords {
+    type Element = Self;
+
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for TipWords {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        Some("tip-words".into())
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let style = Style {
+            position: Position::Absolute,
+            ..Style::default()
+        };
+        (window.request_layout(style, [], cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        _: &mut App,
+    ) {
+        let Some(id) = id else { return };
+        window.with_element_state(id, |state: Option<LiveWords>, _| {
+            let live = state.unwrap_or_default();
+            *live.borrow_mut() = self.words.clone();
+            // A new slot each frame, so this is its one `set`.
+            let _ = self.slot.set(live.clone());
+            ((), live)
+        });
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        _: &mut Window,
+        _: &mut App,
+    ) {
+    }
 }

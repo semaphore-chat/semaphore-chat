@@ -1302,3 +1302,66 @@ fn the_button_under_the_recording_dot_says_replay_is_recording(cx: &mut TestAppC
         Some("More call options \u{b7} replay is recording")
     );
 }
+
+/// What hovering `id` says.
+fn said_on_hover(
+    cx: &mut TestAppContext,
+    model: CallBarModel,
+    edit: impl Fn(CallBar) -> CallBar + 'static,
+    id: &'static str,
+) -> Option<String> {
+    let (rig, _) = bar_rig_with(cx, model, edit);
+    rig.with(cx, move |_, window, cx| window.hover(id, cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    rig.with(cx, |_, window, _| {
+        window
+            .try_find("tooltip")
+            .map(|tip| tip.label().unwrap_or_default().to_owned())
+    })
+}
+
+#[gpui_kit::test]
+fn the_mic_and_deafen_tooltips_say_what_a_press_does(cx: &mut TestAppContext) {
+    let cases: [(fn(&mut CallBarModel), &str, &str); 6] = [
+        (|_| {}, "call-bar-mic", "Mute"),
+        (|m| m.muted = true, "call-bar-mic", "Unmute"),
+        (
+            |m| m.server_muted = true,
+            "call-bar-mic",
+            "Muted by a moderator",
+        ),
+        (|m| m.mode = ptt("V"), "call-bar-mic", "Hold V to talk"),
+        (|_| {}, "call-bar-deafen", "Deafen"),
+        (|m| m.deafened = true, "call-bar-deafen", "Undeafen"),
+    ];
+    for (edit, id, words) in cases {
+        let tip = said_on_hover(cx, bar(edit), |bar| bar, id);
+        assert_eq!(tip.as_deref(), Some(words), "{id}");
+    }
+    let mut blocked = bar(|m| m.speak_blocked = true);
+    blocked.muted = true;
+    let tip = said_on_hover(cx, blocked, |bar| bar, "call-bar-mic");
+    assert_eq!(tip.as_deref(), Some(CANNOT_SPEAK_REASON));
+}
+
+#[gpui_kit::test]
+fn more_has_no_tooltip_under_the_open_soundboard(cx: &mut TestAppContext) {
+    let open = |bar: CallBar| {
+        bar.soundboard(crate::voice::SoundboardBar {
+            view: Some(semaphore_core::model::SoundboardView {
+                community_id: "c".into(),
+                state: semaphore_core::model::LoadState::Ready,
+                sounds: Vec::new(),
+                playing: None,
+                error: None,
+            }),
+            open: true,
+        })
+    };
+    assert_eq!(
+        said_on_hover(cx, bar(|_| {}), with_soundboard, "call-bar-more").as_deref(),
+        Some("More call options")
+    );
+    assert_eq!(said_on_hover(cx, bar(|_| {}), open, "call-bar-more"), None);
+}

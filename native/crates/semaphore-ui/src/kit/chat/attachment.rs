@@ -664,6 +664,8 @@ impl AttachmentTile {
                     Some(
                         centred().child(
                             div()
+                                .id(child_id(&self.id, "play-mark"))
+                                .test_support()
                                 .size(px(CONTROL_LG))
                                 .rounded(px(RADIUS_FULL))
                                 .flex()
@@ -676,14 +678,13 @@ impl AttachmentTile {
                                         .color(sem.role.on_accent)
                                         .into_any_element()
                                 } else {
-                                    tipped_mark(
-                                        child_id(&self.id, "play-mark"),
-                                        Icon::new(LoungeIcon::Play)
-                                            .size(ICON_LG)
-                                            .color(sem.role.on_accent),
-                                        "Play",
-                                    )
-                                    .into_any_element()
+                                    Icon::new(LoungeIcon::Play)
+                                        .size(ICON_LG)
+                                        .color(sem.role.on_accent)
+                                        .into_any_element()
+                                })
+                                .when(!busy, |circle| {
+                                    crate::kit::overlays::with_tip(circle, "Play")
                                 }),
                         ),
                     )

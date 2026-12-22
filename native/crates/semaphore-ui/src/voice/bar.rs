@@ -299,6 +299,14 @@ pub(super) fn voice_bar(
         // A server mute keeps the reason as the button's name, so it is always discoverable.
         said.clone().unwrap_or_else(|| mic_name(muted).to_owned()),
     )
+    // With push-to-talk a press does nothing, so "Mute" would be wrong. A block's reason wins.
+    .tip(
+        model
+            .ptt
+            .as_ref()
+            .filter(|_| blocked.is_none())
+            .map(|ptt| talk_hint(&ptt.key_label)),
+    )
     .selected(blocked.is_none() && (voice.muted || ptt_idle))
     .variant(if ptt_held {
         IconButtonVariant::Primary
@@ -501,13 +509,19 @@ fn more_tip(sharing: bool, recording: bool) -> Option<String> {
     }
 }
 
+/// What a push-to-talk mic says: the key opens it, not a press.
+pub(crate) fn talk_hint(key: &str) -> String {
+    let key = if key.is_empty() { "the key" } else { key };
+    format!("Hold {key} to talk")
+}
+
 /// The mic button's name: what pressing it does, as the player's mute button says it.
-pub(super) fn mic_name(muted: bool) -> &'static str {
+pub(crate) fn mic_name(muted: bool) -> &'static str {
     if muted { "Unmute" } else { "Mute" }
 }
 
 /// The deafen button's name, by what pressing it does.
-pub(super) fn deafen_name(deafened: bool) -> &'static str {
+pub(crate) fn deafen_name(deafened: bool) -> &'static str {
     if deafened { "Undeafen" } else { "Deafen" }
 }
 
@@ -618,6 +632,21 @@ mod mic_tests {
                 .try_find("tooltip")
                 .map(|tip| tip.label().unwrap_or_default().to_owned())
         })
+    }
+
+    #[gpui_kit::test]
+    fn a_push_to_talk_mic_says_to_hold_the_key(cx: &mut TestAppContext) {
+        let mut model = stage(VoiceStatus::Connected, true);
+        model.ptt = Some(PttState {
+            held: false,
+            key_label: "V".into(),
+        });
+        let tip = hovered_tip(cx, model.clone(), false, "voice-mic");
+        assert_eq!(tip.as_deref(), Some("Hold V to talk"));
+        // A moderator's mute is why the key does nothing, so it wins.
+        model.voice.server_muted = true;
+        let tip = hovered_tip(cx, model, false, "voice-mic");
+        assert_eq!(tip.as_deref(), Some("A moderator muted you"));
     }
 
     #[gpui_kit::test]

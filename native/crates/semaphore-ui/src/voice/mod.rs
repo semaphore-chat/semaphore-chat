@@ -38,7 +38,9 @@ pub use demands::DemandKeeper;
 pub(crate) use frames::Fit;
 pub use frames::VideoFrames;
 
-pub(crate) use bar::{recording_dot, recording_words, soundboard_anchor};
+pub(crate) use bar::{
+    deafen_name, mic_name, recording_dot, recording_words, soundboard_anchor, talk_hint,
+};
 pub use incoming::{
     DmCallActions, DmCallState, IncomingActions, IncomingProps, dm_call_controls,
     incoming_call_banner, incoming_subtitle,

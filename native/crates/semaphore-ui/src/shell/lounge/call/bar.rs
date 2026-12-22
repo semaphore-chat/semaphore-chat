@@ -28,6 +28,7 @@ use crate::voice::{
     VoiceStageModel, camera_label_for, cannot_speak, recording_dot, recording_words,
     screen_label_for, soundboard_anchor, speak_blocked_reason,
 };
+use crate::voice::{deafen_name, mic_name, talk_hint};
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
@@ -240,7 +241,7 @@ pub fn call_bar_line(model: &CallBarModel) -> Option<CallBarLine> {
         return line("You're talking", Accent, false);
     }
     if let MicMode::PushToTalk { key } = &model.mode {
-        return line(format!("Hold {} to talk", key_name(key)), Secondary, false);
+        return line(talk_hint(key), Secondary, false);
     }
     if !live {
         return line("Muted", Secondary, false);
@@ -290,10 +291,6 @@ fn inner_width(window: &Window) -> f32 {
     slot - 2. * SPACE_MD
 }
 
-fn key_name(key: &str) -> &str {
-    if key.is_empty() { "the key" } else { key }
-}
-
 /// Why the mic can do nothing right now, said when it is pressed. `None` when a press acts.
 pub fn mic_unavailable_reason(model: &CallBarModel) -> Option<String> {
     if model.server_muted {
@@ -303,7 +300,7 @@ pub fn mic_unavailable_reason(model: &CallBarModel) -> Option<String> {
         return Some(model.speak_reason());
     }
     if let MicMode::PushToTalk { key } = &model.mode {
-        return Some(format!("Hold {} to talk", key_name(key)));
+        return Some(talk_hint(key));
     }
     None
 }
@@ -514,6 +511,10 @@ impl RenderOnce for CallBar {
                 },
             )
             .fill_width()
+            // The name says what the toggle is; the hover text says what a press does.
+            .tip(Some(
+                reason.clone().unwrap_or_else(|| mic_name(muted).to_owned()),
+            ))
             .transmitting(model.sending())
             .selected(toggle && !live)
             .variant(if model.transmitting {
@@ -539,6 +540,7 @@ impl RenderOnce for CallBar {
                 "Deafen",
             )
             .fill_width()
+            .tip(Some(deafen_name(deafened)))
             .selected(deafened)
             .on_click(move |_, _, _| deafen.set_deafened(!deafened));
 
@@ -576,12 +578,14 @@ impl RenderOnce for CallBar {
             });
 
             let more_open = *more_state.read(cx);
+            let soundboard_open = self.soundboard.open && self.soundboard.view.is_some();
             let toggle_more = more_state.clone();
             let more_button =
                 IconButton::new("call-bar-more", LoungeIcon::Ellipsis, "More call options")
                     .fill_width()
                     .selected(more_open)
-                    .popup_open(more_open)
+                    // The soundboard opens over More too.
+                    .popup_open(more_open || soundboard_open)
                     // Folded, More wears Share's dot, so it says what the dot means.
                     .tip(
                         (folded && model.replay_recording)
