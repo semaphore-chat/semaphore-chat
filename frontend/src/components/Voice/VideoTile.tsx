@@ -23,6 +23,7 @@ import type {
 import UserAvatar from '../Common/UserAvatar';
 import ScreenShareVolumeControl from './ScreenShareVolumeControl';
 import { useSpeaking } from '../../hooks/useSpeaking';
+import { useSoundBadge } from '../../data/soundboard';
 import { useResponsive } from '../../hooks/useResponsive';
 import { setScreenShareFocused } from '../../utils/screenShareViewQuality';
 import { voiceTileColor } from '../../utils/voiceTileColor';
@@ -157,6 +158,7 @@ const VideoTile: React.FC<VideoTileProps> = ({
     return () => setScreenShareFocused(track, false);
   }, [isFocused, screenTrack, screenTrack?.track]);
 
+  const sound = useSoundBadge(participant.identity);
   const hasVideo = videoTrack && !videoTrack.isMuted;
   const hasScreen = screenTrack && !screenTrack.isMuted;
   const hasAudio = audioTrack && !audioTrack.isMuted;
@@ -329,6 +331,28 @@ const VideoTile: React.FC<VideoTileProps> = ({
             </Typography>
             <VoiceStatusBadges badges={badges} size={compact ? 14 : 16} />
           </Box>
+        </Box>
+      )}
+
+      {/* The soundboard sound they are playing (#1309) */}
+      {sound && !hasScreen && (
+        <Box
+          data-testid="voice-tile-sound"
+          sx={{
+            position: 'absolute',
+            top: 8,
+            left: 8,
+            maxWidth: '60%',
+            px: 1,
+            py: 0.25,
+            borderRadius: 1,
+            bgcolor: 'background.paper',
+            color: 'text.primary',
+          }}
+        >
+          <Typography variant="caption" noWrap component="div" title={sound.name}>
+            {`${sound.emoji?.trim() || '🔊'} ${sound.name}`}
+          </Typography>
         </Box>
       )}
 

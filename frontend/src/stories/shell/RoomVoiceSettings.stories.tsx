@@ -52,6 +52,8 @@ const BASE: RoomVoiceSettingsViewProps = {
   onSelectOutput: noop,
   onSelectCamera: noop,
   onMoreSettings: noop,
+  soundboardVolume: 70,
+  onSetSoundboardVolume: noop,
 };
 
 function Panel({
@@ -105,3 +107,5 @@ export const PhoneSheet = () => (
   </KitStage>
 );
 PhoneSheet.meta = { viewports: ['phone'] };
+/** The soundboard turned off on this device. */
+export const SoundboardOff = () => <Panel soundboardVolume={0} />;

@@ -13,13 +13,15 @@ export type VideoTileProps = {
   /** Your own camera: shown as in a mirror (the picture only). */
   mirrored?: boolean;
   status?: readonly MediaTileStatus[];
+  /** The soundboard sound they are playing. */
+  sound?: { emoji: string | null; name: string };
   /** Instead of the tile's own words ("Your screen"). */
   label?: string;
   /** A right-click (or the menu key) on the tile: open its actions at that point. */
   onOpenActions?: (at: { x: number; y: number }) => void;
 } & MediaTileControl;
 
-export function VideoTile({ tile, mirrored, status, label, onOpenActions, ...control }: VideoTileProps): JSX.Element {
+export function VideoTile({ tile, mirrored, status, sound, label, onOpenActions, ...control }: VideoTileProps): JSX.Element {
   const shown = useRef<{ element: HTMLVideoElement; track: CallVideoTrack } | null>(null);
   const { track } = tile;
   const attach = useCallback(
@@ -43,6 +45,7 @@ export function VideoTile({ tile, mirrored, status, label, onOpenActions, ...con
       videoRef={track ? attach : undefined}
       mirrored={mirrored}
       status={status}
+      sound={sound}
       onOpenActions={onOpenActions}
       {...control}
     />

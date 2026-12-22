@@ -25,6 +25,7 @@ import {
   Text,
 } from '../../../../kit';
 import { useParticipantVolume, type ParticipantVolume } from '../../../../data/participantVolume';
+import { useSoundboardMute } from '../../../../data/soundboard';
 import { useVoiceUserMenu } from '../../../../data/voiceUserMenu';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { RoomOverlay } from './RoomOverlay';
@@ -39,6 +40,8 @@ export interface RoomUserMenuViewProps {
   canServerMute: boolean;
   /** The last server mute/unmute failed: says so under the server action. */
   serverMuteFailed?: boolean;
+  /** "Mute soundboard" for this person; absent for yourself and in a DM. */
+  soundboard?: { muted: boolean; toggle(): void };
   /** Your volume for their mic; absent for yourself. */
   volume?: Pick<ParticipantVolume, 'percent' | 'muted' | 'setPercent' | 'toggleMuted'>;
   /** Your volume for their share's audio; absent unless they share with audio. */
@@ -57,6 +60,7 @@ export function RoomUserMenuView({
   serverMuted,
   canServerMute,
   serverMuteFailed = false,
+  soundboard,
   volume,
   stream,
   onViewProfile,
@@ -91,6 +95,9 @@ export function RoomUserMenuView({
               onChange={volume.setPercent}
               formatValue={(value) => `${value}%`}
             />
+            {soundboard && (
+              <Checkbox checked={soundboard.muted} onChange={() => soundboard.toggle()} label="Mute soundboard" />
+            )}
             {stream && (
               <Slider
                 label="Stream volume"
@@ -156,6 +163,7 @@ export function RoomUserMenu({
   const volume = useParticipantVolume(identity, 'voice');
   const stream = useParticipantVolume(identity, 'share');
   const user = useVoiceUserMenu(identity, communityId);
+  const soundboard = useSoundboardMute(identity);
   return (
     <RoomOverlay open={open} anchor={anchor} point={point} title={`Options for ${name}`} onClose={onClose}>
       <RoomUserMenuView
@@ -168,6 +176,7 @@ export function RoomUserMenu({
         serverMuteFailed={user.muteFailed}
         volume={user.isLocal ? undefined : volume}
         stream={!user.isLocal && stream.hasTrack ? stream : undefined}
+        soundboard={user.isLocal || communityId === null ? undefined : soundboard}
         onViewProfile={() => {
           onClose();
           user.openProfile();

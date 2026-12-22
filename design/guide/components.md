@@ -759,6 +759,7 @@ the tile's bottom-left corner, so the menu opens at the tile.
 |`label`|text|none (required)|Whose tile or what it shows. The accessible name, the caption and the source of an avatar tile's initials.|
 |`kind`|`screen`, `camera`, `avatar`|none (required)|What the tile is. `avatar` never draws a video.|
 |`speaking`|true, false|false|The speaking ring, and ", speaking" in the name.|
+|`sound`|`{ emoji, name }`|none|The soundboard sound the person is playing: an emoji (a speaker without one) and the name on a chip at the top left, cut with an ellipsis, and ", playing <name>" in the tile's name.|
 |`videoRef`|a callback `(element: HTMLVideoElement or null) => void`|none|Draws a `<video>` for `screen` and `camera` and hands it to you; called with `null` when it goes. See above.|
 |`onOpenActions`|a callback `(at: { x, y }) => void`|none|A right-click or the context-menu key on the tile: the point to open at (the cursor's, or the tile's bottom-left from the keyboard), with the browser's menu held back. It is not a second button; give the screen a visible actions button too.|
 
@@ -1276,6 +1277,7 @@ the same way.
 |`onPick`|function|none (required)|A cell was picked (its item and section id).|
 |`loadMore`|function|none|Load more at the end.|
 |`footer`|kit pieces|none|Under the last section.|
+|`disabled`|true, false|false|Nothing can be picked for now: cells are greyed, marked `aria-disabled` and stay reachable by keyboard. Say why in text beside the grid.|
 |`activeCellRef`|ref|none|The cell in the Tab order.|
 
 Stories: `kit-picker-grid--grids`, `kit-picker-grid--grids-light`,
