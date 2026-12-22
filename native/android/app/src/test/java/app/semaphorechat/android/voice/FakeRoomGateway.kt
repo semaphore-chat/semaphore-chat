@@ -84,6 +84,8 @@ class FakeRoomGateway : RoomGateway {
     var failConnects = 0
     /** How many [setMicrophoneEnabled] calls to refuse. */
     var failMic = 0
+    /** How many [setCameraEnabled] calls to refuse. */
+    var failCamera = 0
     /** Runs inside [connect] once it is recorded, for a test that cancels a connect mid-flight. */
     var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
@@ -377,6 +379,10 @@ class FakeRoomGateway : RoomGateway {
     override suspend fun setCameraEnabled(on: Boolean) = cameraLock.withLock {
         cameras += on
         cameraHold?.await()
+        if (failCamera > 0) {
+            failCamera--
+            throw IllegalStateException("the camera refused")
+        }
         val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
         camera.muted = !on
         emit(RoomGateway.Event.MutedChanged(localIdentity, !on))

@@ -166,9 +166,13 @@ class LiveKitRoomGateway(
      */
     fun release() = lifetime.release()
 
-    /** Has the server order a full reconnect, as it does when it moves the room (for the device tests). */
+    /**
+     * Has the server forget us as if its node had died, which ends in a full reconnect (for the
+     * device tests). The SDK's `SERVER_LEAVE_FULL_RECONNECT` would ask for one directly, but the
+     * open-source server (v1.13.7, `Room.onSimulateScenario`) has no case for it and ignores it.
+     */
     internal fun forceFullReconnectForTest() {
-        liveRoom().sendSimulateScenario(Room.SimulateScenario.SERVER_LEAVE_FULL_RECONNECT)
+        liveRoom().sendSimulateScenario(Room.SimulateScenario.NODE_FAILURE)
     }
 
     /** Whether [release] has run (for the device tests). */
