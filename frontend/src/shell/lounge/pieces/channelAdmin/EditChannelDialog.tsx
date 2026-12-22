@@ -8,7 +8,7 @@
  * what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this
  * user did not touch. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
-import { useId, useState, type JSX } from 'react';
+import { useCallback, useId, useState, type JSX } from 'react';
 import { Alert, Button, Stack, Tabs, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
 import {
   CHANNEL_NAME_MAX,
@@ -74,6 +74,9 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const body = channelUpdateBody({ name, isPrivate: managePermissions ? isPrivate : base.isPrivate }, base);
   const presetDirty = managePermissions && preset !== null && presetBase !== null && presetChanged(preset, presetBase.stored);
   const dirty = body !== null || presetDirty;
+
+  // A long tab on a phone would leave the failure below the fold.
+  const showFailure = useCallback((node: HTMLDivElement | null) => node?.scrollIntoView?.({ block: 'nearest' }), []);
 
   const confirmClose = useConfirmDestructive({
     title: 'Close the channel editor?',
@@ -188,7 +191,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
           <div id={`${uid}-panel`} role={tabs.length > 1 ? 'tabpanel' : undefined} aria-labelledby={tabs.length > 1 ? tabElementId(tabsId, shown) : undefined}>
             {panel}
           </div>
-          {failure !== null && <Alert severity="danger">{failure}</Alert>}
+          {failure !== null && (
+            <div ref={showFailure}>
+              <Alert severity="danger">{failure}</Alert>
+            </div>
+          )}
         </Stack>
       </AdaptiveDialog>
       {confirmClose.dialog}

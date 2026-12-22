@@ -529,15 +529,6 @@ export const ChannelEditNameOnly = settingsStory('channels', {
   clicks: () => [...rowAction('Edit #general', '#general', 'Edit channel')],
 });
 
-/** A role saved while another admin changed it: the server kept both, and the toast says so. */
-export const RoleSaveMerged = settingsStory('roles', {
-  handlers: [
-    ...permissionHandlers(),
-    http.put('/api/roles/community/:communityId/:roleId', () => HttpResponse.json({ ...STORY_ROLES[2], actions: [...STORY_ROLES[2].actions, 'ATTACH_FILES'] })),
-  ],
-  clicks: () => [...rowAction('Edit Event host', 'Event host', 'Edit role'), wait(300), click('[role="dialog"] button', 'Save changes')],
-});
-
 /** The channel's permissions changed under the editor: the draft stays, the stored set reloads, and it says so. */
 export const ChannelEditConflict = channelStory('channels', {
   handlers: [
@@ -769,6 +760,13 @@ export const RolesNoAccess = rolesStory({ actions: ['READ_MEMBER'] });
 
 /** On a phone a role's controls are one More menu. */
 export const RolesPhoneMenu = rolesStory({ clicks: () => [click('button', 'More for Event host')] });
+
+/** A role saved while another admin changed it: the server kept both, and the toast says so. */
+export const RoleSaveMerged = rolesStory({
+  // What comes back differs from what was sent, as after a merge.
+  handlers: [http.put(`${ROLES_URL}/:roleId`, () => HttpResponse.json({ id: 'r-host', name: 'Event host', position: 10, isDefault: false, createdAt: AT, actions: ['CREATE_MESSAGE'] }))],
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), click('[role="dialog"] button', 'Save changes')],
+});
 RolesPhoneMenu.meta = { viewports: ['phone'] };
 
 /** Delete a role: the question. */

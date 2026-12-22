@@ -69,7 +69,7 @@ export const SaveMerged = defineComponent(
     extraHandlers: [
       http.put('/api/roles/community/:communityId/:roleId', async ({ request }) => {
         const body = (await request.json()) as { actions: string[] };
-        return HttpResponse.json({ ...makeRole(primaryCommunity.id, 'Member', MEMBER_ACTIONS, 100), actions: [...body.actions, 'KICK_USER'] });
+        return HttpResponse.json({ ...makeRole(primaryCommunity.id, 'Member', MEMBER_ACTIONS, 100), actions: body.actions.slice(1) });
       }),
     ],
   },

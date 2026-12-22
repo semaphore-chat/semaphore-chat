@@ -473,7 +473,7 @@ export const RolesNoPermission = roles({ noAccess: true });
 export const RolesDialog = roles({ clicks: () => [click('button', 'Create role')] });
 /** A role saved while another admin changed it: the server kept both, and the toast says so. */
 export const RolesSaveMerged = roles({
-  handlers: [http.put('/api/roles/instance/:roleId', () => HttpResponse.json({ ...ROLES[1], actions: [...ROLES[1].actions, 'DELETE_USER'] }))],
+  handlers: [http.put('/api/roles/instance/:roleId', () => HttpResponse.json({ ...ROLES[1], actions: [...ROLES[1].actions, 'READ_INSTANCE_STATS'] }))],
   clicks: () => [click('button', 'Edit Moderator'), wait(300), click('[role="dialog"] button', 'Save changes')],
 });
 export const RolesDeleteDialog = roles({ clicks: () => [click('button', 'Delete Moderator')] });
