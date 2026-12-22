@@ -9,13 +9,15 @@
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { Profiler, type ReactNode } from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { ClientEvents } from '@semaphore-chat/shared';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, useLocation, useNavigationType } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
-import { createTestQueryClient, createChannel } from '../../test-utils';
+import { createTestQueryClient, createChannel, createMockSocket } from '../../test-utils';
+import type { MockSocket } from '../../test-utils/mockSocket';
 import { createTestHubWrapper } from '../../test-utils/wrappers';
 import { createEventBus } from '../../../socket-hub/emitter';
 
@@ -37,7 +39,9 @@ const mocks = vi.hoisted(() => ({
   aroundCount: 9 as number | null,
   notice: null as unknown,
   activeCall: null as null | { communityId: string | null; leave: () => void },
+  touch: false,
 }));
+vi.mock('../../../data/touchFirst', () => ({ useTouchFirst: () => mocks.touch }));
 vi.mock('../../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({
     state: mocks.voiceState,
@@ -164,10 +168,10 @@ function Kit({ children }: { children: ReactNode }) {
   );
 }
 
-function renderLeft(channelId: string | null = 'ch-general', chrome?: ScreenChrome, initialPath = '/community/c-1') {
+function renderLeft(channelId: string | null = 'ch-general', chrome?: ScreenChrome, initialPath = '/community/c-1', socket: MockSocket | null = null) {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'u-alexk', username: 'alexk' } as never);
-  const Hub = createTestHubWrapper({ queryClient, eventBus: createEventBus() });
+  const Hub = createTestHubWrapper({ queryClient, eventBus: createEventBus(), socket });
   const user = userEvent.setup();
   const result = render(
     <Hub>
@@ -206,6 +210,7 @@ beforeEach(() => {
   mocks.aroundCount = 9;
   mocks.notice = null;
   mocks.activeCall = null;
+  mocks.touch = false;
   mocks.joinVoiceChannel.mockResolvedValue(undefined);
   act(() => setPendingVoiceJoin(null));
   location = '';
@@ -938,5 +943,214 @@ describe('UserCard (connected)', () => {
     expect(await screen.findByText('Joining Squad Up')).toBeInTheDocument();
     expect(screen.getByText('Muted by a moderator')).toBeInTheDocument();
     mocks.callBar = null;
+  });
+});
+
+const OVERRIDES = `${BASE}/api/notifications/channel-overrides`;
+
+/** The notification endpoints, with the levels as the server holds them and every request seen. */
+function serveLevels({ levels = {} as Record<string, string>, defaultChannelLevel = 'mentions', list = true, failWrites = false } = {}) {
+  const state = { levels: { ...levels } as Record<string, string>, requests: [] as string[] };
+  server.use(
+    http.get(`${BASE}/api/notifications/settings`, () => HttpResponse.json({ defaultChannelLevel })),
+    http.get(OVERRIDES, () => {
+      state.requests.push('LIST');
+      return list
+        ? HttpResponse.json(Object.entries(state.levels).map(([channelId, level]) => ({ channelId, level })))
+        : new HttpResponse(null, { status: 404 });
+    }),
+    http.get(`${BASE}/api/notifications/channels/:channelId/override`, ({ params }) => {
+      const id = params.channelId as string;
+      state.requests.push(`GET ${id}`);
+      return HttpResponse.json(state.levels[id] ? { channelId: id, level: state.levels[id] } : null);
+    }),
+    http.put(`${BASE}/api/notifications/channels/:channelId/override`, async ({ params, request }) => {
+      const id = params.channelId as string;
+      state.requests.push(`PUT ${id}`);
+      if (failWrites) return HttpResponse.json({ message: 'nope' }, { status: 500 });
+      state.levels[id] = ((await request.json()) as { level: string }).level;
+      return HttpResponse.json({ channelId: id, level: state.levels[id] });
+    }),
+    http.delete(`${BASE}/api/notifications/channels/:channelId/override`, ({ params }) => {
+      const id = params.channelId as string;
+      state.requests.push(`DELETE ${id}`);
+      delete state.levels[id];
+      return new HttpResponse(null, { status: 200 });
+    }),
+  );
+  return state;
+}
+
+const row = (name: string) => screen.findByRole('link', { name: new RegExp(`^${name}\\b`) });
+const rightClick = (user: ReturnType<typeof userEvent.setup>, target: Element) => user.pointer({ keys: '[MouseRight]', target });
+const radios = (menu: HTMLElement) =>
+  within(menu)
+    .getAllByRole('menuitemradio')
+    .map((item) => [item.textContent, item.getAttribute('aria-checked')]);
+/** The menu once the channel's level has been read (the levels are off until then). */
+async function levelMenu(name: string) {
+  const menu = await screen.findByRole('menu', { name: `${name} channel menu` });
+  await waitFor(() => expect(within(menu).getByRole('menuitemradio', { name: 'Nothing' })).not.toHaveAttribute('aria-disabled'));
+  return menu;
+}
+
+describe("a channel row's actions", () => {
+  it("a right-click opens Mark as read and the levels, reading only that channel's level, and only then", async () => {
+    serve();
+    const levels = serveLevels();
+    const { user } = renderLeft();
+    const clipsRow = await row('clips');
+    expect(levels.requests.filter((r) => r.startsWith('GET'))).toEqual([]);
+    await rightClick(user, clipsRow);
+    const menu = await levelMenu('clips');
+    expect(within(menu).getByRole('menuitem', { name: 'Mark as read' })).not.toHaveAttribute('aria-disabled');
+    expect(radios(menu)).toEqual([
+      ['All messages', 'false'],
+      ['Only @mentions', 'false'],
+      ['Nothing', 'false'],
+      ['Use default (Only @mentions)', 'true'],
+    ]);
+    expect(levels.requests.filter((r) => r.startsWith('GET'))).toEqual(['GET ch-clips']);
+    // A right-click does not open the channel.
+    expect(location).toBe('/community/c-1');
+  });
+
+  it('Mark as read is off for a channel with nothing new', async () => {
+    serve();
+    serveLevels();
+    const { user } = renderLeft();
+    await rightClick(user, await row('lfg'));
+    const menu = await levelMenu('lfg');
+    expect(within(menu).getByRole('menuitem', { name: 'Mark as read' })).toHaveAttribute('aria-disabled', 'true');
+  });
+
+  it.each([
+    ['Shift+F10', '{Shift>}{F10}{/Shift}'],
+    ['the Menu key', '{ContextMenu}'],
+  ])('%s opens the menu; Escape closes it and focus is back on the row', async (_, keys) => {
+    serve();
+    serveLevels();
+    const { user } = renderLeft('ch-clips');
+    const lfgRow = await row('lfg');
+    act(() => lfgRow.focus());
+    await user.keyboard(keys);
+    await levelMenu('lfg');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(lfgRow).toHaveFocus();
+  });
+
+  it('Mark as read sends the newest message as the read mark and clears the counts', async () => {
+    serve();
+    serveLevels();
+    let limit: string | null = null;
+    server.use(
+      http.get(`${BASE}/api/messages/channel/ch-clips`, ({ request }) => {
+        limit = new URL(request.url).searchParams.get('limit');
+        return HttpResponse.json({ messages: [{ id: 'm-9' }] });
+      }),
+    );
+    const socket = createMockSocket();
+    const { user } = renderLeft('ch-general', undefined, '/community/c-1', socket);
+    await rightClick(user, await row('clips'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
+    await waitFor(() => expect(socket.emit).toHaveBeenCalledWith(ClientEvents.MARK_AS_READ, { lastReadMessageId: 'm-9', channelId: 'ch-clips' }), { timeout: 3000 });
+    expect(limit).toBe('1');
+    expect(await screen.findByRole('link', { name: 'clips' })).toBeInTheDocument();
+  });
+
+  it('Mark as read that fails says so and keeps the counts', async () => {
+    serve();
+    serveLevels();
+    server.use(http.get(`${BASE}/api/messages/channel/ch-clips`, () => HttpResponse.json({ message: 'no' }, { status: 500 })));
+    const { user } = renderLeft('ch-general', undefined, '/community/c-1', createMockSocket());
+    await rightClick(user, await row('clips'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Mark as read' }));
+    expect((await screen.findAllByText("Couldn't mark the channel as read")).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: /2 mentions/ })).toBeInTheDocument();
+  });
+
+  it('choosing a level saves it and dims the row; "Use default" removes it', async () => {
+    serve();
+    const levels = serveLevels();
+    const { user } = renderLeft();
+    await rightClick(user, await row('clips'));
+    await user.click(within(await levelMenu('clips')).getByRole('menuitemradio', { name: 'Nothing' }));
+    expect(await screen.findByRole('link', { name: /^clips.*muted$/ })).toBeInTheDocument();
+    expect(levels.requests).toContain('PUT ch-clips');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+    await rightClick(user, await row('clips'));
+    const menu = await levelMenu('clips');
+    await waitFor(() => expect(within(menu).getByRole('menuitemradio', { name: 'Nothing' })).toHaveAttribute('aria-checked', 'true'));
+    await user.click(within(menu).getByRole('menuitemradio', { name: 'Use default' }));
+    await waitFor(() => expect(screen.queryByRole('link', { name: /muted/ })).toBeNull());
+    expect(levels.requests).toContain('DELETE ch-clips');
+  });
+
+  it('a refused level says so, and the row is not dimmed', async () => {
+    serve();
+    serveLevels({ failWrites: true });
+    const { user } = renderLeft();
+    await rightClick(user, await row('clips'));
+    await user.click(within(await levelMenu('clips')).getByRole('menuitemradio', { name: 'Nothing' }));
+    expect((await screen.findAllByText("Couldn't change the notification level")).length).toBeGreaterThan(0);
+    expect(screen.queryByRole('link', { name: /muted/ })).toBeNull();
+  });
+
+  it('on a touch-first device a long press opens the same actions as a sheet, and does not open the channel', async () => {
+    mocks.touch = true;
+    serve();
+    const levels = serveLevels();
+    const { user } = renderLeft();
+    const clipsRow = await row('clips');
+    fireEvent.pointerDown(clipsRow, { pointerType: 'touch', clientX: 10, clientY: 10 });
+    const sheet = await screen.findByRole('dialog', { name: '#clips' });
+    fireEvent.pointerUp(clipsRow, { pointerType: 'touch', clientX: 10, clientY: 10 });
+    fireEvent.click(clipsRow);
+    expect(location).toBe('/community/c-1');
+    expect(within(sheet).getByRole('button', { name: 'Mark as read' })).toBeEnabled();
+    const nothing = within(sheet).getByRole('button', { name: 'Nothing' });
+    await waitFor(() => expect(nothing).toBeEnabled());
+    expect(within(sheet).getByRole('button', { name: 'Use default (Only @mentions), selected' })).toBeInTheDocument();
+    await user.click(nothing);
+    await waitFor(() => expect(levels.requests).toContain('PUT ch-clips'));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});
+
+describe('muted channels', () => {
+  const counts = [
+    { channelId: 'ch-clips', communityId: 'c-1', unreadCount: 4, mentionCount: 2 },
+    { channelId: 'ch-lfg', communityId: 'c-1', unreadCount: 3, mentionCount: 0 },
+  ];
+
+  it('are dimmed and not bold; a mention still shows its badge; one request for them all', async () => {
+    serve({ counts });
+    const levels = serveLevels({ levels: { 'ch-clips': 'none', 'ch-lfg': 'none' } });
+    renderLeft();
+    expect(await screen.findByRole('link', { name: 'clips, 2 mentions, muted' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'lfg, muted' })).toBeInTheDocument();
+    expect(weight(line('lfg'))).toBe(weight(line('general')));
+    expect(getComputedStyle(line('lfg')).color).not.toBe(getComputedStyle(line('general')).color);
+    expect(screen.getByText('2')).toBeInTheDocument();
+    expect(levels.requests).toEqual(['LIST']);
+  });
+
+  it('a default level of Nothing mutes every channel without an override', async () => {
+    serve({ counts });
+    serveLevels({ levels: { 'ch-clips': 'all' }, defaultChannelLevel: 'none' });
+    renderLeft();
+    expect(await screen.findByRole('link', { name: 'lfg, muted' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'clips, unread, 2 mentions' })).toBeInTheDocument();
+  });
+
+  it('on a server without the list, nothing is dimmed and no channel is asked for one by one', async () => {
+    serve({ counts });
+    const levels = serveLevels({ levels: { 'ch-lfg': 'none' }, list: false });
+    renderLeft();
+    await screen.findByRole('link', { name: 'lfg, unread' });
+    await waitFor(() => expect(levels.requests).toEqual(['LIST']));
+    expect(screen.queryByRole('link', { name: /muted/ })).toBeNull();
   });
 });

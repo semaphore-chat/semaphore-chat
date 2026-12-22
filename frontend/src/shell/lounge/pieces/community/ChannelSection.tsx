@@ -6,10 +6,13 @@
  * accessible name carries what it shows: "clips, unread, 2 mentions". The rows are only what the server's
  * filtered list returned (a private channel you cannot see never arrives).
  *
+ * A row's own actions (right-click, long press, the context-menu key or Shift+F10) are `onOpenActions`. A muted
+ * channel is dimmed and shows no unread mark; its mentions still count (as Discord's, and the native client's).
+ *
  * Rows are memoised: an unread change re-renders the row it touched, a presence or voice event none.
  */
 import { memo, useCallback, useMemo, useRef, type JSX } from 'react';
-import { Badge, Icon, IconButton, ListRow, LoadState, Skeleton, Stack, Text, useListFocus, type LoadController, type RowFocus } from '../../../../kit';
+import { Badge, Icon, IconButton, ListRow, LoadState, Skeleton, Stack, Text, useListFocus, type LoadController, type RowActionsRequest, type RowFocus } from '../../../../kit';
 import { LOUNGE_ROW_ATTRIBUTE } from '../../../routeMemory';
 import { sameRowFocus } from '../sameRowFocus';
 import { channelTrailingLabel } from './lines';
@@ -23,6 +26,8 @@ export interface ChannelItem {
   isPrivate: boolean;
   /** An announcement channel (`preset === 'ANNOUNCEMENT'`): most members only read it. */
   announcement: boolean;
+  /** Notifications are off for it. */
+  muted?: boolean;
 }
 
 export interface ChannelSectionProps {
@@ -45,6 +50,8 @@ export interface ChannelSectionProps {
   onCreate?(): void;
   /** A gear on each row, on hover or focus (Discord's): edit the channel (`UPDATE_CHANNEL`). Absent: no gear. Keep it stable. */
   onEdit?(id: string): void;
+  /** A row's actions were asked for. Keep it stable. */
+  onOpenActions?(id: string, request: RowActionsRequest): void;
 }
 
 const SKELETON_ROWS = 6;
@@ -67,12 +74,15 @@ interface ChannelRowProps {
   marker: (element: HTMLElement | null) => void;
   busy?: boolean;
   onEdit?(id: string): void;
+  onOpenActions?(id: string, request: RowActionsRequest): void;
 }
 
-function ChannelRowView({ channel, selected, href, focus, marker, busy = false, onEdit }: ChannelRowProps): JSX.Element {
+function ChannelRowView({ channel, selected, href, focus, marker, busy = false, onEdit, onOpenActions }: ChannelRowProps): JSX.Element {
   // The classic rule: the channel you are in shows neither unread nor mentions.
   const mentions = selected ? 0 : channel.mentions;
   const icon = channel.announcement ? 'Megaphone' : channel.isPrivate ? 'Lock' : 'Hash';
+  const muted = channel.muted === true;
+  const label = [channelTrailingLabel(channel, mentions), muted ? 'muted' : ''].filter(Boolean).join(', ');
   return (
     <ListRow
       ref={marker}
@@ -80,13 +90,15 @@ function ChannelRowView({ channel, selected, href, focus, marker, busy = false, 
       primary={channel.name}
       href={href}
       selected={selected}
-      unread={!selected && channel.unread}
+      muted={muted}
+      unread={!selected && !muted && channel.unread}
       leading={<Icon name={icon} tip={channel.announcement ? 'Announcement channel' : channel.isPrivate ? 'Private channel' : undefined} />}
       trailing={mentions > 0 ? <Badge count={mentions} tone="accent" label={mentions === 1 ? '1 mention' : `${mentions} mentions`} /> : undefined}
-      trailingLabel={channelTrailingLabel(channel, mentions)}
+      trailingLabel={label}
       hoverTrailing={onEdit && <IconButton icon="Settings" label={`Edit #${channel.name}`} size="sm" onClick={() => onEdit(channel.id)} />}
       focus={focus}
       busy={busy}
+      onOpenActions={onOpenActions && ((request) => onOpenActions(channel.id, request))}
     />
   );
 }
@@ -101,6 +113,7 @@ export const ChannelRow = memo(
     a.marker === b.marker &&
     a.busy === b.busy &&
     a.onEdit === b.onEdit &&
+    a.onOpenActions === b.onOpenActions &&
     sameRowFocus(a.focus, b.focus),
 );
 
@@ -145,6 +158,7 @@ export function ChannelSection({
   busyId = null,
   onCreate,
   onEdit,
+  onOpenActions,
 }: ChannelSectionProps): JSX.Element {
   const rows = useMemo(() => channels.map((channel) => ({ id: channel.id, label: channel.name, disabled: false })), [channels]);
   const list = useListFocus({ rows, selected: selectedId, onSelect: onActivate });
@@ -175,6 +189,7 @@ export function ChannelSection({
               marker={marker(channel.id)}
               busy={channel.id === busyId}
               onEdit={onEdit}
+              onOpenActions={onOpenActions}
             />
           ))}
         </div>

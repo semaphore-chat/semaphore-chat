@@ -20,6 +20,7 @@ import {
   TRAILING_ATTRIBUTE,
   type RowFocus,
 } from '../behaviour/hosts/listFocus';
+import { useRowActions, type RowActionsRequest } from './useRowActions';
 
 export interface ListRowProps {
   primary: string;
@@ -77,6 +78,12 @@ export interface ListRowProps {
    * focusable. A busy button ignores presses. Ignored on a plain or disabled row.
    */
   busy?: boolean;
+  /**
+   * The row has its own actions (a channel row's): a right-click, a touch long press, the context-menu key or
+   * Shift+F10 ask for them, instead of the browser's menu. The screen shows them (a Menu, or a Sheet on touch).
+   * Ignored on a plain or disabled row.
+   */
+  onOpenActions?: (request: RowActionsRequest) => void;
   ref?: Ref<HTMLElement>;
   id?: string;
   /**
@@ -98,6 +105,7 @@ interface LookProps {
   $interactive: boolean;
   $disabled: boolean;
   $on: Surface;
+  $actions?: boolean;
 }
 
 /**
@@ -106,7 +114,7 @@ interface LookProps {
  * text yet above this background.
  */
 const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
-  ({ theme, $size, $selected, $interactive, $disabled, $on }) => {
+  ({ theme, $size, $selected, $interactive, $disabled, $on, $actions }) => {
     const { palette } = kitTheme(theme);
     const under = $selected ? palette.accent : tintBase(palette, $on);
     return {
@@ -140,6 +148,8 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
           },
         }),
       ...($disabled && { opacity: tokens.state.disabled }),
+      // A long press is the row's: no callout for the link, and no text selection under a finger.
+      ...($actions && { WebkitTouchCallout: 'none', '@media (pointer: coarse)': { userSelect: 'none' } }),
       // The hover-only controls: shown while the row is hovered or holds focus; always on a device without hover.
       [`&:hover [${HOVER_ATTRIBUTE}], &:focus-within [${HOVER_ATTRIBUTE}]`]: { opacity: 1 },
     };
@@ -300,6 +310,7 @@ export function ListRow({
   label,
   chevron = false,
   busy = false,
+  onOpenActions,
   ref,
   id,
   focus,
@@ -324,9 +335,17 @@ export function ListRow({
     };
   }, [rovingOn, hasTrailing]);
   const rovingRef = roving?.ref;
+  const mainElement = useRef<HTMLElement | null>(null);
+  const actionable = onOpenActions !== undefined && !disabled && (href !== undefined || onClick !== undefined);
+  const actions = useRowActions({
+    onOpenActions: actionable ? onOpenActions : undefined,
+    main: mainElement,
+    trailing: trailingRef,
+  });
   // Stable, so neither the caller's ref nor the list's is detached and attached again on every render.
   const mainRef = useCallback(
     (element: HTMLElement | null) => {
+      mainElement.current = element;
       assignRef(ref, element);
       rovingRef?.(element);
     },
@@ -399,6 +418,8 @@ export function ListRow({
         aria-describedby={describedBy}
         aria-current={current}
         aria-busy={working || undefined}
+        // A long press on a link would otherwise start dragging it.
+        draggable={actionable ? false : undefined}
         $on={on}
         {...focusProps}
         onClick={roving === undefined ? undefined : roving.onClick}
@@ -464,7 +485,9 @@ export function ListRow({
       $interactive={interactive}
       $disabled={disabled}
       $on={on}
+      $actions={actionable}
       {...(roving !== undefined && { [ROW_ATTRIBUTE]: '' })}
+      {...actions}
     >
       {/* A selected row is the accent pill; an unselected one keeps the layer around it. */}
       <SurfaceContext value={selected ? 'accent' : on}>

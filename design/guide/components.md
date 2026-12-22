@@ -1139,7 +1139,8 @@ of this, so keep it out of the slots of a selected row, or give it colours that
 read on the accent.
 
 `unread` makes the main line bolder and brings it to the full text colour. `muted`
-dims both lines. Disabled dims the row and a disabled link or button cannot be
+dims both lines: a muted channel's row is `muted` and never `unread`, keeps its mention Badge, and says
+"muted" in `trailingLabel`. Disabled dims the row and a disabled link or button cannot be
 used.
 
 |Prop|Values|Default|Meaning|
@@ -1161,7 +1162,8 @@ used.
 |`chevron`|true, false|false|A chevron (`ChevronRight`, `icon.sm`) at the end of the link or button, before `trailing`: a visible sign, on touch too, that the row goes somewhere. It takes `icon.sm` + `space.sm` from the text. Hidden from screen readers. Ignored on a plain row. Web kit only so far.|
 |`busy`|true, false|false|The link or button is working: what it opens is still loading (a tapped channel whose screen is a chunk on its way). It sets `aria-busy`, shows a small Spinner (`icon.sm`) at the end of the link or button in place of the chevron, and stays focusable. A busy button ignores presses. Ignored on a plain or disabled row. Stories: `kit-list-row--busy`, `kit-list-row--busy-light`, `kit-list-row--busy-tinted`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list. See below.|
-|`onLongClick`, `longClickLabel`|a function; text|none|A touch long press on a button row opens the row's actions (a channel row's channel sheet). `longClickLabel` names it in TalkBack's actions menu ("Channel options"). It is never the only way to those actions: the screen also gives a visible button (the chat header's "Channel options"). Android kit only so far; the web and desktop counterpart is a right-click (#1236).|
+|`onOpenActions`|a function|none|The row has its own actions (a channel row's). A right-click, a touch long press, the context-menu key and Shift+F10 ask for them instead of the browser's menu. It is told `via` (`pointer`, `touch` or `keyboard`), the point for the first two, and `anchor`, the row's link or button. The screen opens a Menu (at the point, or beside `anchor`), or a Sheet on a touch-first device. A long press does not also open the row, and one on a control in `trailing` is that control's. Ignored on a plain or disabled row. It is not the only way to those actions: the screen also gives a visible button (the chat header's "More"). Stories: `kit-list-row--own-actions`. Web kit; the desktop kit's is `on_menu` (right-click, Menu key, Shift+F10).|
+|`onLongClick`, `longClickLabel`|a function; text|none|The Android kit's `onOpenActions`: a touch long press on a button row. `longClickLabel` names it in TalkBack's actions menu ("Channel options").|
 
 `leading` holds an Avatar (a person or a community) or an Icon (a channel, a
 setting). The text lines up in the same place whichever you use. `trailing`

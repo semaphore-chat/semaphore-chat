@@ -1,4 +1,5 @@
-import { Avatar, Badge, Icon, IconButton, Island, ListRow, Pill } from '../../kit';
+import { useState } from 'react';
+import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, type RowActionsRequest } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
 const noop = () => undefined;
@@ -203,5 +204,32 @@ export const BusyLight = () => (
 export const BusyTinted = () => (
   <KitStage mode="dark" base="#0d9488" intensity="vibrant">
     <BusyBody />
+  </KitStage>
+);
+
+function OwnActionsBody() {
+  const [request, setRequest] = useState<RowActionsRequest | null>(null);
+  return (
+    <div style={{ width: 288, maxWidth: '100%' }}><Island padding="md">
+      <ListRow size="sm" primary="general" leading={hash} href="#general" onOpenActions={setRequest} />
+      <ListRow size="sm" primary="old-news" leading={hash} muted trailingLabel="muted" href="#old-news" onOpenActions={setRequest} />
+      {request !== null && (
+        <Menu
+          open
+          anchor={request.anchor}
+          point={request.via === 'keyboard' ? undefined : { x: request.x, y: request.y }}
+          onClose={() => setRequest(null)}
+          label="Channel menu"
+          items={[{ id: 'mark-read', label: 'Mark as read', icon: 'Check', onSelect: noop }]}
+        />
+      )}
+    </Island></div>
+  );
+}
+
+/** Rows with their own actions: right-click, long press, the context-menu key or Shift+F10 opens a Menu. */
+export const OwnActions = () => (
+  <KitStage mode="dark">
+    <OwnActionsBody />
   </KitStage>
 );

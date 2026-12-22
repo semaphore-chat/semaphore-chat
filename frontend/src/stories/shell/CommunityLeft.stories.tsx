@@ -4,8 +4,12 @@
  * mock-ups' sample data; the connected island is in the `lounge-frame--three-islands-*` stories.
  * A phone shows the left pane (a community home) and no user card.
  */
-import { useEffect, type JSX } from 'react';
-import { ConfirmDialog, useWidthRange, type ConfirmDialogProps } from '../../kit';
+import { useEffect, useState, type JSX } from 'react';
+import { ConfirmDialog, useToasts, useWidthRange, type ConfirmDialogProps, type RowActionsRequest } from '../../kit';
+import type { ChannelLevelChoice } from '../../data/channelNotifications';
+import { useTouchFirst } from '../../data/touchFirst';
+import { ChannelActionsView, type ChannelActionsViewProps } from '../../shell/lounge/pieces/community/ChannelActions';
+import type { ChannelItem } from '../../shell/lounge/pieces/community/ChannelSection';
 import { LEAVE_LABEL, leaveDescription, leaveTitle } from '../../shell/lounge/pieces/community/leaveCommunity';
 import { SignOutQuestionHost } from '../../shell/lounge/pieces/signOutConfirm';
 import { useSignOutRequest } from '../../shell/lounge/pieces/signOutRequest';
@@ -425,3 +429,99 @@ export const ManagerGearLongName = () => (
     <FocusOnMount selector='button[aria-label^="Edit #the"], button[aria-label^="Edit #"]' />
   </>
 );
+
+/** clips is muted with mentions (dimmed, the badge stays), lfg is muted with new messages (dimmed, no bold), memes is not. */
+const MUTED_CHANNELS: ChannelItem[] = CHANNELS.map((channel) => {
+  if (channel.id === 'ch-clips') return { ...channel, muted: true };
+  if (channel.id === 'ch-lfg') return { ...channel, unread: true, muted: true };
+  if (channel.id === 'ch-memes') return { ...channel, unread: true };
+  return channel;
+});
+
+/** Muted channels in the list. */
+export const ChannelsMuted = () => <Left channels={{ channels: MUTED_CHANNELS }} />;
+
+/** The same, light. */
+export const ChannelsMutedLight = () => <Left mode="light" channels={{ channels: MUTED_CHANNELS }} />;
+
+/** You are in the muted channel: the selected pill looks as any other. */
+export const ChannelMutedSelected = () => <Left channels={{ channels: MUTED_CHANNELS, selectedId: 'ch-clips' }} />;
+
+interface ActionsStoryProps {
+  /** The row whose actions are asked for on mount, by a right-click. */
+  openOn: string;
+  level?: ChannelLevelChoice;
+  /** The channel's level is not read yet. */
+  loading?: boolean;
+}
+
+/** The list with its rows' actions, as the connected island wires them (nothing is saved: the choice is local). */
+function LeftWithActions({ openOn, level = 'default', loading: unknown = false }: ActionsStoryProps): JSX.Element {
+  const touch = useTouchFirst(useWidthRange());
+  const [target, setTarget] = useState<{ id: string; request: RowActionsRequest; open: boolean } | null>(null);
+  const [choice, setChoice] = useState<ChannelLevelChoice>(level);
+  const channels = MUTED_CHANNELS.map((channel) => (channel.id === openOn ? { ...channel, muted: choice === 'none' } : channel));
+  useEffect(() => {
+    let tries = 0;
+    const timer = setInterval(() => {
+      const row = document.querySelector<HTMLElement>(`[data-lounge-row="${openOn}"]`);
+      tries += 1;
+      if (row === null && tries < 40) return;
+      clearInterval(timer);
+      if (row === null) return;
+      const box = row.getBoundingClientRect();
+      setTarget({ id: openOn, open: true, request: { via: 'pointer', x: box.left + box.width / 3, y: box.bottom, anchor: row } });
+    }, 100);
+    return () => clearInterval(timer);
+  }, [openOn]);
+  const channel = channels.find((entry) => entry.id === target?.id);
+  let dialogs: ChannelActionsViewProps | null = null;
+  if (target !== null && channel !== undefined) {
+    dialogs = {
+      open: target.open,
+      name: channel.name,
+      request: target.request,
+      touch,
+      unread: channel.unread || channel.mentions > 0,
+      notifications: { choice, defaultLevel: 'mentions', known: !unknown, busy: false },
+      onMarkRead: noop,
+      onChoose: setChoice,
+      onClose: () => setTarget((current) => current && { ...current, open: false }),
+    };
+  }
+  return (
+    <Left
+      channels={{
+        channels,
+        onOpenActions: (id, request) => setTarget({ id, request, open: true }),
+      }}
+      view={{ dialogs: dialogs && <ChannelActionsView {...dialogs} /> }}
+    />
+  );
+}
+
+/** A channel with mentions, on its default level: Mark as read, the levels, "Use default (Only @mentions)" checked. */
+export const ChannelMenu = () => <LeftWithActions openOn="ch-clips" />;
+
+/** A muted channel: "Nothing" is checked, and the default is not named. */
+export const ChannelMenuMuted = () => <LeftWithActions openOn="ch-lfg" level="none" />;
+
+/** A channel with nothing new: Mark as read is off. */
+export const ChannelMenuRead = () => <LeftWithActions openOn="ch-general" />;
+
+/** The channel's level is still being read: the levels are off. */
+export const ChannelMenuLoading = () => <LeftWithActions openOn="ch-clips" loading />;
+
+function ActionFailure({ message }: { message: string }): null {
+  const toasts = useToasts();
+  useEffect(() => {
+    toasts.show({ tone: 'danger', message });
+  }, [toasts, message]);
+  return null;
+}
+
+/** The server refused a level change. */
+export const ChannelLevelFailed = () => <Left view={{ dialogs: <ActionFailure message="Couldn't change the notification level" /> }} />;
+
+/** Mark as read could not be sent. */
+export const ChannelMarkReadFailed = () => <Left view={{ dialogs: <ActionFailure message="Couldn't mark the channel as read" /> }} />;
