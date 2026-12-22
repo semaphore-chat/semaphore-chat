@@ -1086,9 +1086,9 @@ class AppModel(
         store.threadComposer(parentMessageId, communityId, channelId)
 
     /**
-     * A message's thread, over its channel: the channel shows the parent (opened at it when the
-     * list doesn't have it), and Back returns there. [messageId] is the tapped reply, for a
-     * mention's jump; null opens at the parent.
+     * A jump to a message's thread (a link, a notification, a search result, a pin), over its
+     * channel: the channel shows the parent (opened at it when the list doesn't have it), and Back
+     * returns there. [messageId] is the tapped reply, for a mention's jump; null opens at the parent.
      */
     fun openThread(communityId: String, channelId: String, parentMessageId: String, messageId: String? = null) {
         chat(channelId, communityId).focus(parentMessageId)
@@ -1101,6 +1101,21 @@ class AppModel(
         } else {
             navigator.push(thread)
         }
+    }
+
+    /**
+     * The thread of a message in [route]'s list (a channel or a DM), opened from that row. The list
+     * holds the parent and the reader is at it, so nothing scrolls there and Back finds the place as
+     * it was (#1415); [openThread] and [openThreadInDm] are jumps, which move the list to the parent.
+     */
+    fun openThreadFromRow(route: Route, parentMessageId: String) {
+        val thread = when (route) {
+            is Route.Channel -> Route.Thread(parentMessageId, route.communityId, route.channelId)
+            is Route.Dm -> Route.Thread(parentMessageId, dmId = route.id)
+            else -> return
+        }
+        // Only over that list: a second tap finds the thread already there.
+        if (navigator.top == route) navigator.push(thread)
     }
 
     /** A message's thread in a DM: its conversation over the inbox, and Back returns there. */

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
@@ -24,6 +25,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.kit.chat.UNREAD_BAR_MARK_READ
 import app.semaphorechat.android.screens.ChatText
+import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ThreadText
 import java.io.File
@@ -31,7 +33,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import kotlinx.coroutines.runBlocking
-import uniffi.semaphore.SearchScope
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -192,11 +194,18 @@ class DeviceUnreadTest {
             waitFor(hasText("Settings"))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             assertStillAt(row, "settings")
-            val parent = runBlocking { session.host.core().searchMessages(SearchScope.Channel(channel), "device unread 2", 1u) }
-            session.model.openThread(community, channel, checkNotNull(parent.first().row.id))
+            // From its row, a few below the first on screen, as a reader opens it. Where that row
+            // is drawn is compared too: a jump to the parent would leave the rows above it in view.
+            val parent = "device unread ${row.substringAfterLast(' ').toInt() + 3}"
+            fun top() = compose.onNode(hasText(parent)).whenStill(compose).fetchSemanticsNode().boundsInRoot.top
+            val before = top()
+            compose.onNode(hasText(parent)).whenStill(compose).performTouchInput { longClick() }
+            waitFor(hasText(MessageActionText.REPLY_IN_THREAD) and hasClickAction())
+            compose.onNode(hasText(MessageActionText.REPLY_IN_THREAD) and hasClickAction()).whenStill(compose).performClick()
             waitFor(hasText(ThreadText.TITLE))
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
             assertStillAt(row, "a thread")
+            assertEquals("the list moved under the thread", before, top(), 1f)
 
             // At the newest, then settings, or friends, over the channel: what arrives is not read.
             fun readMarks() = Regex("\"event\":\"markAsRead\"[^{}]*\"payload\":\\{[^{}]*\"$channel\"")

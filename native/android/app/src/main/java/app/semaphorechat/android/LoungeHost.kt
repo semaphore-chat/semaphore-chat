@@ -404,7 +404,7 @@ internal fun LoungeDetail(
                     onOpenDetails = { onOpenDmDetails() },
                     onOpenProfile = onOpenProfile,
                     call = callActions,
-                    onOpenThread = { message -> message.id?.let { model.openThreadInDm(route.id, it) } },
+                    onOpenThread = { message -> message.id?.let { model.openThreadFromRow(route, it) } },
                     linkOf = { message -> message.id?.let { model.messageLink(Conversation.DirectMessage(route.id), null, it) } },
                 )
             }
@@ -446,7 +446,7 @@ internal fun LoungeDetail(
                     onOpenMembers = onOpenMembers,
                     onOpenChannelMenu = { onOpenChannelMenu(route.channelId) },
                     onOpenProfile = onOpenProfile,
-                    onOpenThread = { message -> message.id?.let { model.openThread(route.communityId, route.channelId, it) } },
+                    onOpenThread = { message -> message.id?.let { model.openThreadFromRow(route, it) } },
                     linkOf = { message ->
                         message.id?.let { model.messageLink(Conversation.Channel(route.channelId), route.communityId, it) }
                     },

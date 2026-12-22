@@ -33,6 +33,16 @@ import uniffi.semaphore.UnreadMarker
 import uniffi.semaphore.UserView
 import uniffi.semaphore.WallClock
 
+/** A text message of someone else's, numbered [seq]. */
+internal fun testRow(seq: Long) = MessageRow(
+    seq = seq, id = "id$seq", clientNonce = null, author = UserView("u-a", "a", null, null), sentAtMs = seq * 1000,
+    edited = false, mine = false, editPending = false, removed = false, removedBy = null, removedReason = null,
+    display = "m$seq", segs = listOf(TextSeg(2u, SegKind.Text, TextStyle(false, false, false, false))), attachments = emptyList(),
+    reactions = emptyList(), replyCount = 0u, lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null,
+    pinned = false, pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
+    uploads = emptyList(), revision = 0u,
+)
+
 /**
  * A visit to a conversation as the app tracks it (#1415): what an open asks core for, what a
  * failure shows, what is forgotten when it leaves the stack, and what core is told.
@@ -55,15 +65,6 @@ class ConversationVisitTest {
         override fun jump(newCount: Int) = JumpLabel("$newCount", "$newCount", newCount > 0)
         override fun imageBox(width: UInt?, height: UInt?) = 240f to 160f
     }
-
-    private fun row(seq: Long) = MessageRow(
-        seq = seq, id = "id$seq", clientNonce = null, author = UserView("u-a", "a", null, null), sentAtMs = seq * 1000,
-        edited = false, mine = false, editPending = false, removed = false, removedBy = null, removedReason = null,
-        display = "m$seq", segs = listOf(TextSeg(2u, SegKind.Text, TextStyle(false, false, false, false))), attachments = emptyList(),
-        reactions = emptyList(), replyCount = 0u, lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null,
-        pinned = false, pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
-        uploads = emptyList(), revision = 0u,
-    )
 
     /** Records what the store asks of core; each open waits for [answers] in turn. */
     private inner class Core(val calls: MutableList<String> = mutableListOf()) {
@@ -108,7 +109,7 @@ class ConversationVisitTest {
 
     private fun refused() = CompletableDeferred<Unit>().apply { completeExceptionally(CoreException.Failed("offline")) }
 
-    private fun ConversationStore.rows(vararg seqs: Long) = apply(listOf(ListOp.Reset(seqs.map { row(it) })))
+    private fun ConversationStore.rows(vararg seqs: Long) = apply(listOf(ListOp.Reset(seqs.map(::testRow))))
 
     @Test
     fun everyOpenAsksCoreAndALandingSaysWhereToGo() {
