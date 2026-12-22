@@ -554,19 +554,32 @@ impl RenderOnce for MessageRow {
                         )
                         .child(crate::kit::overlays::type_text(TEXT_SMALL, reason).min_w_0()),
                 )
-                .children(self.on_retry.clone().map(|retry| {
-                    Button::new(child_id(&self.id, "retry"), "Retry")
-                        .text()
-                        .size(ControlSize::Sm)
-                        .loading(self.retrying)
-                        .on_click(move |_, window, cx| retry(window, cx))
-                }))
-                .children(self.on_delete.clone().map(|delete| {
-                    Button::new(child_id(&self.id, "delete"), "Delete")
-                        .quiet_danger()
-                        .size(ControlSize::Sm)
-                        .on_click(move |_, window, cx| delete(window, cx))
-                }))
+                // One group: on a narrow list both go under the reason, never Delete alone.
+                .when(
+                    self.on_retry.is_some() || self.on_delete.is_some(),
+                    |line| {
+                        line.child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .items_center()
+                                .gap(px(SPACE_SM))
+                                .children(self.on_retry.clone().map(|retry| {
+                                    Button::new(child_id(&self.id, "retry"), "Retry")
+                                        .text()
+                                        .size(ControlSize::Sm)
+                                        .loading(self.retrying)
+                                        .on_click(move |_, window, cx| retry(window, cx))
+                                }))
+                                .children(self.on_delete.clone().map(|delete| {
+                                    Button::new(child_id(&self.id, "delete"), "Delete")
+                                        .quiet_danger()
+                                        .size(ControlSize::Sm)
+                                        .on_click(move |_, window, cx| delete(window, cx))
+                                })),
+                        )
+                    },
+                )
         });
 
         let slot = |content: AnyElement| div().flex().min_w_0().child(content);

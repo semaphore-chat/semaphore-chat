@@ -267,6 +267,30 @@ fn a_failed_row_says_why_and_offers_retry_and_delete(cx: &mut TestAppContext) {
     assert_eq!(logged(&log), ["retry plain", "delete plain"]);
 }
 
+/// On a narrow list the two buttons wrap together.
+#[gpui_kit::test]
+fn retry_and_delete_stay_on_one_line(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |log, _, _, _| {
+        div()
+            .w(px(300.))
+            .child(
+                MessageRow::new("narrow", "alexk", "8:24 PM")
+                    .state(MessageState::Failed)
+                    .failed_reason("Failed to send: You're offline")
+                    .on_retry(note(log, "retry"))
+                    .on_delete(note(log, "delete"))
+                    .body(words("b1", "did not make it")),
+            )
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        let retry = window.find_by_label("Retry").bounds();
+        let delete = window.find_by_label("Delete").bounds();
+        assert_eq!(retry.center().y, delete.center().y);
+        assert!(delete.left() > retry.right());
+    });
+}
+
 #[gpui_kit::test]
 fn the_name_and_the_avatar_open_the_author(cx: &mut TestAppContext) {
     let (rig, log) = host(cx, |log, _, _, _| {

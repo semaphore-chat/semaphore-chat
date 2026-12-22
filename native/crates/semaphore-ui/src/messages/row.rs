@@ -487,16 +487,17 @@ impl Shared {
 pub(crate) fn failed_reason(error: &ErrorView) -> String {
     let wait = error.retry_after_ms.filter(|ms| *ms > 0).map(wait_text);
     let why = match (error.code.as_str(), wait) {
-        ("SLOWMODE", Some(wait)) => format!("slow mode is on, wait {wait}"),
-        ("RATE_LIMITED", Some(wait)) => format!("you're sending too fast, wait {wait}"),
-        ("TIMED_OUT", Some(wait)) => format!("you're timed out for {wait}"),
-        ("MESSAGE_TOO_LONG", _) => "the message is too long".to_owned(),
-        ("NOT_CONNECTED", _) => "you're offline".to_owned(),
-        ("ACK_TIMEOUT", _) => "the server didn't answer".to_owned(),
+        ("SLOWMODE", Some(wait)) => format!("Slow mode is on, wait {wait}"),
+        ("RATE_LIMITED", Some(wait)) => format!("You're sending too fast, wait {wait}"),
+        ("TIMED_OUT", Some(wait)) => format!("You're timed out for {wait}"),
+        ("MESSAGE_TOO_LONG", _) => "The message is too long".to_owned(),
+        ("NOT_CONNECTED", _) => "You're offline".to_owned(),
+        ("ACK_TIMEOUT", _) => "The server didn't answer".to_owned(),
         _ if error.message.is_empty() || error.message == "Failed to send" => {
             return "Failed to send".to_owned();
         }
-        _ => error.message.clone(),
+        // Some of the server's sentences end in a full stop, some don't.
+        _ => error.message.trim_end_matches('.').to_owned(),
     };
     format!("Failed to send: {why}")
 }
