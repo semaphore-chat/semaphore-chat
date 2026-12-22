@@ -219,6 +219,45 @@ describe('EditChannelDialog, who can see a private channel', () => {
     expect(calls[1].body).not.toHaveProperty('includesView');
   });
 
+  it('says which half was saved when making the channel private fails, and retries only that', async () => {
+    const { user, calls } = open();
+    server.use(http.patch(`${BASE}/api/channels/:id`, () => HttpResponse.json({ statusCode: 500 }, { status: 500 })));
+    await permissions(user);
+    await user.click(privacy());
+    await user.click(screen.getByRole('checkbox', { name: 'Crew' }));
+    await user.click(save());
+    expect(await screen.findByText(/The permissions were saved, but the channel wasn't made private\./)).toBeInTheDocument();
+    await user.click(save());
+    await waitFor(() => expect(save()).toBeEnabled());
+    expect(calls.map((c) => c.method)).toEqual(['PUT']);
+  });
+
+  it('keeps the advanced changes through a 409 and sends them with the new revision', async () => {
+    const { user, onClose } = open();
+    const bodies: Record<string, unknown>[] = [];
+    server.use(
+      http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
+        bodies.push((await request.json()) as Record<string, unknown>);
+        return bodies.length === 1
+          ? HttpResponse.json({ statusCode: 409 }, { status: 409 })
+          : HttpResponse.json({ channelId: 'ch-1', preset: 'CUSTOM', overwrites: [] });
+      }),
+    );
+    await permissions(user);
+    await advanced(user, 'Crew');
+    await pick(user, 'Send messages', 'Deny');
+    server.use(
+      http.get(`${BASE}/api/channels/:id/overwrites`, () =>
+        HttpResponse.json({ channelId: 'ch-1', preset: 'NORMAL', overwrites: [], revision: 'r9', overridableActions: ALL })),
+    );
+    await user.click(save());
+    expect(await screen.findByText(/Someone else changed this channel's permissions/)).toBeInTheDocument();
+    await user.click(save());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(bodies[1].expectedRevision).toBe('r9');
+    expect(bodies[1].overwrites).toEqual(bodies[0].overwrites);
+  });
+
   it('no longer offers "Mods only"', async () => {
     const { user } = open();
     await permissions(user);
