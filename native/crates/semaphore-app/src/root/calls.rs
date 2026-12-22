@@ -830,6 +830,7 @@ impl AppRoot {
         VoiceJoinOptions {
             muted: voice.muted || voice.deafened,
             deafened: voice.deafened,
+            room_muted: false,
         }
     }
 
@@ -1899,6 +1900,7 @@ mod tests {
         let options = VoiceJoinOptions {
             muted: true,
             deafened: false,
+            room_muted: false,
         };
         let notice = SlotNotice::join_failed(channel_room(), JoinFailureClass::Unknown, options);
         assert_eq!(
@@ -1916,6 +1918,7 @@ mod tests {
         let options = VoiceJoinOptions {
             muted: true,
             deafened: false,
+            room_muted: false,
         };
         let mut calls = Calls::default();
         calls.on_voice(&VoiceView {

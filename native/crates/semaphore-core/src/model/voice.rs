@@ -25,8 +25,13 @@ pub enum VoiceJoinMode {
 /// How a join starts. The screen chooses; core puts it on the engine before connecting.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct VoiceJoinOptions {
+    /// The user's own mute.
     pub muted: bool,
+    /// Joins with the mic shut whatever `muted` says, and undeafening restores `muted`.
     pub deafened: bool,
+    /// The room had muted the call that ended (Retry): not the user's mute, so push-to-talk's key
+    /// works again once nothing mutes them.
+    pub room_muted: bool,
 }
 
 /// `Core::voice_prejoin`: a voice channel this user isn't in, as the screen before joining shows
