@@ -534,6 +534,8 @@ struct Inner {
     /// Woken whenever a read of the unread counts ends, landed or failed: what
     /// [`Core::open_conversation_unread`] waits on.
     counts_read_ended: tokio::sync::Notify,
+    /// One community is marked read at a time, so their pacing adds up.
+    mark_turn: tokio::sync::Mutex<()>,
     /// `State::delivered`, for [`Core::events_delivered`] to wait on. Only sent outside the state
     /// lock, since it wakes whoever waits.
     delivered: tokio::sync::watch::Sender<u64>,
@@ -580,6 +582,7 @@ impl Core {
                 services,
                 app_version: OnceLock::new(),
                 counts_read_ended: tokio::sync::Notify::new(),
+                mark_turn: Default::default(),
                 delivered: tokio::sync::watch::channel(0).0,
                 last_join_failure_report_ms: AtomicU64::new(0),
             }),
@@ -619,6 +622,10 @@ impl Core {
 
     pub(crate) fn services(&self) -> Option<&Services> {
         self.inner.services.as_ref()
+    }
+
+    pub(crate) fn mark_turn(&self) -> &tokio::sync::Mutex<()> {
+        &self.inner.mark_turn
     }
 
     /// Woken whenever a read of the unread counts ends (`fetch_query`).

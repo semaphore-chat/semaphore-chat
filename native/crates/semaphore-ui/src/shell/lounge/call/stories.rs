@@ -62,6 +62,7 @@ fn connected() -> CallBarModel {
         phase: CallPhase::Connected,
         muted: false,
         transmitting: false,
+        speaking: false,
         mode: MicMode::Toggle,
         server_muted: false,
         speak_blocked: false,
@@ -330,6 +331,14 @@ pub fn stories() -> Vec<Story> {
         story!("shell-call-bar-talking", || scene(
             |bar| bar.talking = Some("dropbear".into())
         )),
+        story!("shell-call-bar-speaking", || scene(
+            |bar| bar.speaking = true
+        )),
+        story!("shell-call-bar-recording", || scene(|bar| {
+            bar.screen = ShareLook::On;
+            bar.sharing_screen = true;
+            bar.replay_recording = true;
+        })),
         story!("shell-call-bar-muted", || scene(|bar| bar.muted = true)),
         story!("shell-call-bar-muted-light", || light(scene(|bar| bar
             .muted =

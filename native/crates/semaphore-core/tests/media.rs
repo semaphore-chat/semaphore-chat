@@ -4,8 +4,9 @@ mod common;
 
 use common::*;
 use semaphore_core::model::{
-    ConnectionQuality, LocalMediaView, LocalShare, ParticipantView, UserView, VideoDemand,
-    VideoTrackView, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus, VoiceView,
+    ConnectionQuality, LoadState, LocalMediaView, LocalShare, ParticipantView, UserView,
+    VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus,
+    VoiceView,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_wire::enums::ErrorCode;
@@ -886,4 +887,43 @@ async fn the_engine_hears_the_network_and_waking() {
     rig.core.suspend();
     rig.core.resume();
     assert_eq!(*rig.media.connectivity.lock().unwrap(), [false, true, true]);
+}
+
+#[tokio::test]
+async fn a_voice_rooms_people_are_loading_or_failed_rather_than_nobody() {
+    let rig = Rig::new().signed_in().await;
+    assert!(matches!(
+        rig.core.voice_people_state("vc"),
+        LoadState::Loading
+    ));
+    *rig.backend.voice_presence_error.lock().unwrap() =
+        Some(api_error(500, ErrorCode::Internal, "offline"));
+    rig.core.voice_prejoin("c".into(), "vc".into());
+    rig.core.run_until_idle().await;
+    assert!(matches!(
+        rig.core.voice_people_state("vc"),
+        LoadState::Failed { .. }
+    ));
+    *rig.backend.voice_presence_error.lock().unwrap() = None;
+    rig.core.retry_failed();
+    rig.core.voice_prejoin("c".into(), "vc".into());
+    rig.core.run_until_idle().await;
+    assert!(matches!(
+        rig.core.voice_people_state("vc"),
+        LoadState::Ready
+    ));
+}
+
+#[tokio::test]
+async fn a_communitys_banner_comes_from_the_list_already_read() {
+    let rig = Rig::new();
+    *rig.backend.community_banner.lock().unwrap() = Some("file-banner".into());
+    let rig = rig.signed_in().await;
+    rig.core.communities();
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.core.community_banner("comm").as_deref(),
+        Some("file-banner")
+    );
+    assert_eq!(rig.core.community_banner("other"), None);
 }

@@ -8,6 +8,7 @@ mod assets;
 mod behaviour;
 mod bus;
 pub(crate) mod chat;
+pub(crate) mod clipboard_keys;
 mod controls;
 mod display;
 #[cfg(feature = "stories")]
@@ -59,8 +60,8 @@ pub(crate) use behaviour::list_focus;
 pub use behaviour::{
     Announcer, BehaviourHost, BehaviourRoot, CloseReason, ConfirmDestructive, ConfirmDialog,
     ConfirmOptions, LayerKind, LoadResult, LoadState, LoadStateView, Politeness, ToastRegion,
-    ToastRequest, Toasts, announce, confirm_destructive, escape_open_layer, screen_escape,
-    screen_focus_target, use_load_state,
+    ToastRequest, Toasts, announce, confirm_destructive, escape_open_layer, layer_open,
+    screen_escape, screen_focus_target, use_load_state,
 };
 pub use bus::{emit_core_event, on_core_event};
 pub use chat::{

@@ -23,6 +23,7 @@ mod tests;
 
 pub use call_sounds::{CallSoundsModel, CueRow};
 pub use center::{kind_label, notification_label};
+pub(crate) use menu::level_icon;
 pub use menu::{level_label, level_tooltip};
 pub use settings::{DEFAULT_DND_END, DEFAULT_DND_START, SettingsError, SettingsForm, valid_time};
 

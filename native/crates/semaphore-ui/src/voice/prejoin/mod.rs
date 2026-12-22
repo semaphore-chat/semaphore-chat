@@ -15,7 +15,8 @@ use crate::dms::names::user_name;
 use crate::kit::{Button, ButtonSize, Icon, Skeleton, Variant, spacing, text};
 use crate::messages::{CacheKind, Media, MediaSource, MediaState, SizeHint, TimeFormat};
 use crate::panel::common::is_phone;
-use crate::theme::SemTheme;
+use crate::theme::{Sem, SemTheme};
+use crate::voice::voice_mark;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -51,7 +52,16 @@ pub enum PreJoinEvent {
     OpenProfile { user_id: String },
 }
 
+/// The marks voice presence has for the people in a room you aren't in, by user id. It doesn't
+/// know self-mutes, cameras or screen shares.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PreJoinMarks {
+    pub deafened: Vec<String>,
+    pub server_muted: Vec<String>,
+}
+
 pub struct PreJoinPanel {
+    marks: PreJoinMarks,
     view: VoicePreJoinView,
     time: TimeFormat,
     media: Option<Media>,
@@ -62,6 +72,7 @@ impl EventEmitter<PreJoinEvent> for PreJoinPanel {}
 impl PreJoinPanel {
     pub fn new(_window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
+            marks: PreJoinMarks::default(),
             view: VoicePreJoinView::default(),
             time: TimeFormat::default(),
             media: None,
@@ -71,6 +82,12 @@ impl PreJoinPanel {
     /// `Core::voice_prejoin(community_id, channel_id)`.
     pub fn set_view(&mut self, view: VoicePreJoinView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// Who in the grid is deafened or muted by a moderator (`ChannelRow`'s).
+    pub fn set_marks(&mut self, marks: PreJoinMarks, cx: &mut Context<Self>) {
+        self.marks = marks;
         cx.notify();
     }
 
@@ -271,6 +288,33 @@ impl PreJoinPanel {
         }
     }
 
+    /// The person's marks, when they have any.
+    fn marks_of(&self, user_id: &str, sem: &Sem) -> Option<Div> {
+        let muted = self.marks.server_muted.iter().any(|id| id == user_id);
+        let deafened = self.marks.deafened.iter().any(|id| id == user_id);
+        (muted || deafened).then(|| {
+            div()
+                .flex()
+                .gap(spacing(0.5))
+                .when(muted, |line| {
+                    line.child(voice_mark(
+                        format!("voice-prejoin-muted-{user_id}"),
+                        LoungeIcon::MicOff,
+                        sem.role.warning,
+                        "Muted by a moderator",
+                    ))
+                })
+                .when(deafened, |line| {
+                    line.child(voice_mark(
+                        format!("voice-prejoin-deafened-{user_id}"),
+                        LoungeIcon::HeadphoneOff,
+                        sem.role.text_secondary,
+                        "Deafened",
+                    ))
+                })
+        })
+    }
+
     fn grid(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
         let tiles: Vec<AnyElement> = self
@@ -310,6 +354,8 @@ impl PreJoinPanel {
                             .truncate()
                             .text_color(sem.role.text),
                     )
+                    // A line of their own, so they never cut a name short.
+                    .children(self.marks_of(&user.id, &sem))
                     .into_any_element()
             })
             .collect();

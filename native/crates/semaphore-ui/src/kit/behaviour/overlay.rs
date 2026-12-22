@@ -818,6 +818,12 @@ pub(crate) fn escape(host: &Entity<BehaviourHost>, window: &mut Window, cx: &mut
     )
 }
 
+/// Whether a dialog, sheet, menu or popover is open in `window`: a shortcut that would change the
+/// screen beneath it must not run.
+pub fn layer_open(window: &Window, cx: &App) -> bool {
+    BehaviourHost::of(window, cx).is_some_and(|host| !host.read(cx).overlay.layers().is_empty())
+}
+
 /// For a screen's own Escape binding (a pane's `escape` in its key context): asks the stack
 /// first. True when a layer is open: the stack gets this Escape (after the caller's handler
 /// returns), and the screen does nothing.

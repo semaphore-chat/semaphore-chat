@@ -34,7 +34,7 @@ use semaphore_ui::kit::{Variant, text};
 use semaphore_ui::messages::MediaSource;
 use semaphore_ui::nav::Route;
 use semaphore_ui::theme::SemTheme;
-use semaphore_ui::voice::prejoin::{PreJoinEvent, PreJoinPanel};
+use semaphore_ui::voice::prejoin::{PreJoinEvent, PreJoinMarks, PreJoinPanel};
 use std::rc::Rc;
 
 /// WP's state: what it has on screen. Gone with the session.
@@ -233,7 +233,19 @@ impl AppRoot {
             return;
         }
         let view = core.voice_prejoin(shown.community_id.clone(), shown.channel_id.clone());
-        shown.panel.update(cx, |panel, cx| panel.set_view(view, cx));
+        let marks = core
+            .channels(shown.community_id.clone())
+            .into_iter()
+            .find(|row| row.id == shown.channel_id)
+            .map(|row| PreJoinMarks {
+                deafened: row.voice_deafened,
+                server_muted: row.voice_server_muted,
+            })
+            .unwrap_or_default();
+        shown.panel.update(cx, |panel, cx| {
+            panel.set_marks(marks, cx);
+            panel.set_view(view, cx);
+        });
     }
 
     fn on_prejoin_event(

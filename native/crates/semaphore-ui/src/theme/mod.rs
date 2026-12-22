@@ -225,6 +225,7 @@ pub fn init(cx: &mut App) {
         eprintln!("semaphore-ui: registering the bundled fonts failed: {error}");
     }
     apply(ThemeInput::default(), cx);
+    crate::kit::clipboard_keys::bind(cx);
 }
 
 pub fn apply(input: ThemeInput, cx: &mut App) {

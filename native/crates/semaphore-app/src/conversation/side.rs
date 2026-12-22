@@ -67,6 +67,8 @@ pub(crate) struct ThreadView {
     pub parent_loaded: bool,
     /// The server's reply count (`ThreadInfo`), for the separator under the parent.
     pub reply_count: u32,
+    /// The last load of the replies failed: the pane says so.
+    pub replies_failed: bool,
     /// A reply to tint once it arrives (a jump to a thread reply).
     pub flash: Option<String>,
     /// The search result this thread was opened from: closing the thread gives it focus back.
@@ -299,6 +301,7 @@ impl ConversationPane {
         let panel = cx.new(|cx| {
             let mut panel = PinsPanel::new(cx);
             panel.set_clock(self.panel_clock, cx);
+            panel.set_media(self.media.clone(), cx);
             panel
         });
         panel.update(cx, |panel, cx| panel.focus_in(window, cx));
@@ -616,6 +619,7 @@ impl ConversationPane {
             rows: vec![parent],
             parent_loaded,
             reply_count,
+            replies_failed: false,
             flash: None,
             from_result: None,
             opener: None,
@@ -640,6 +644,23 @@ impl ConversationPane {
             let composer = thread.composer.clone();
             composer.update(cx, |composer, cx| composer.focus(window, cx));
         }
+        self.load_replies(conversation, window, cx);
+    }
+
+    /// Opens the thread's conversation in core, which fetches its replies; a failure is said in
+    /// the pane, with Try again.
+    fn load_replies(
+        &mut self,
+        conversation: Conversation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(thread) = &mut self.thread {
+            thread.replies_failed = false;
+            thread
+                .pane
+                .update(cx, |pane, cx| pane.set_replies_failed(false, cx));
+        }
         let core = self.core.clone();
         let opening = conversation.clone();
         self.exec.run(
@@ -647,14 +668,18 @@ impl ConversationPane {
             cx,
             async move { core.open_conversation(opening).await },
             move |this, result, _, cx| {
-                let Some(thread) = &this.thread else {
+                let Some(thread) = &mut this.thread else {
                     return;
                 };
                 if thread.conversation != conversation {
                     return;
                 }
                 if let Err(error) = result {
-                    this.report("opening the thread", &error, cx);
+                    log::warn!("opening the thread failed: {error}");
+                    thread.replies_failed = true;
+                    thread
+                        .pane
+                        .update(cx, |pane, cx| pane.set_replies_failed(true, cx));
                 }
             },
         );
@@ -726,7 +751,7 @@ impl ConversationPane {
             ThreadPaneEvent::Retry => {
                 self.core.retry_failed();
                 self.refresh_thread_info(&parent_id, cx);
-                // The replies come back from core's own retry; a parent the channel had not
+                // Replies that failed are asked for again here; a parent the channel had not
                 // loaded needs the channel opened at it, which sends its rows and fills row 0.
                 let target = self.thread.as_ref().and_then(|thread| {
                     retry_parent_target(
@@ -735,6 +760,14 @@ impl ConversationPane {
                         &thread.parent_id,
                     )
                 });
+                let replies = self
+                    .thread
+                    .as_ref()
+                    .filter(|thread| thread.replies_failed)
+                    .map(|thread| thread.conversation.clone());
+                if let Some(conversation) = replies {
+                    self.load_replies(conversation, window, cx);
+                }
                 if let Some((conversation, message_id)) = target {
                     let core = self.core.clone();
                     self.command("loading the original message", window, cx, async move {
@@ -819,6 +852,18 @@ impl ConversationPane {
         let Some(parent) = thread.rows.first().cloned() else {
             return;
         };
+        // Replies that came another way (the connection returning) answer a failed load.
+        // A reset is only sent for a loaded window, so an empty one answers it too.
+        let replies_came = ops.iter().any(|op| match op {
+            ListOp::Reset { .. } => true,
+            ListOp::Insert { rows, .. } => !rows.is_empty(),
+            _ => false,
+        });
+        if replies_came && std::mem::take(&mut thread.replies_failed) {
+            thread
+                .pane
+                .update(cx, |pane, cx| pane.set_replies_failed(false, cx));
+        }
         let ops = thread_ops(&parent, ops);
         for op in &ops {
             thread
@@ -1110,6 +1155,7 @@ pub(crate) mod tests {
             previews: Arc::new(PreviewFetcher::new(false)),
             arrived,
             community: RefCell::new(None),
+            upload_previews: Default::default(),
         });
         let server_url: super::super::ServerUrl = Rc::new(|| None);
         let (window, pane) = cx.update(|cx| {
@@ -1408,6 +1454,31 @@ pub(crate) mod tests {
         rig.thread_ready(cx);
         rig.draw(cx);
         rig
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_reload_clears_the_failed_replies(cx: &mut TestAppContext) {
+        let rig = open_thread_rig(cx);
+        let failed = |cx: &mut TestAppContext| {
+            rig.pane.read_with(cx, |pane, _| {
+                pane.thread.as_ref().expect("thread").replies_failed
+            })
+        };
+        rig.pane.update(cx, |pane, cx| {
+            pane.thread.as_mut().expect("thread").replies_failed = true;
+            pane.thread_rows_changed(
+                &[ListOp::Insert {
+                    index: 0,
+                    rows: Vec::new(),
+                }],
+                cx,
+            );
+        });
+        assert!(failed(cx), "nothing was loaded");
+        rig.pane.update(cx, |pane, cx| {
+            pane.thread_rows_changed(&[ListOp::Reset { rows: Vec::new() }], cx)
+        });
+        assert!(!failed(cx));
     }
 
     #[gpui_kit::test]

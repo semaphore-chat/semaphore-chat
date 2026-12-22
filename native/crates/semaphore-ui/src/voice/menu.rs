@@ -25,6 +25,7 @@ use semaphore_core::model::{
 };
 use semaphore_design::LoungeIcon;
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 pub const MAX_VOLUME: u32 = 200;
@@ -149,6 +150,8 @@ const SUBMENU_W: f32 = 180.;
 /// The window margin the menu keeps (`snap_to_window_with_margin`).
 const EDGE: f32 = 8.;
 
+/// How far Left and Right move a volume.
+const VOLUME_STEP: i32 = 5;
 /// The submenu's height: six lengths, its padding and border.
 const SUBMENU_H: f32 = 6. * 36. + 16. + 2.;
 /// How long the pointer may rest on another row before the submenu folds: long enough to cross
@@ -200,6 +203,10 @@ pub struct ParticipantMenu {
     timeout_row_top: Rc<Cell<Option<f32>>>,
     /// The pending fold after the pointer moved on to another row (`fold_soon`).
     fold: Option<Task<()>>,
+    /// Each row's focus, by element id, for the keys.
+    stops: HashMap<SharedString, FocusHandle>,
+    /// What had focus when the menu opened: it goes back there on Escape or a choice.
+    opener: Option<FocusHandle>,
 }
 
 impl EventEmitter<ParticipantMenuEvent> for ParticipantMenu {}
@@ -208,9 +215,13 @@ impl ParticipantMenu {
     pub fn new(
         model: ParticipantMenuModel,
         position: Point<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        // Focus starts on View Profile, so the keys work at once.
+        let opener = window.focused(cx);
+        let first = cx.focus_handle();
+        window.focus(&first, cx);
         let (slider, events) = Self::slider(model.volume_percent, cx);
         let (screen_share_slider, screen_share_events) = if model.shows_screen_share_volume() {
             let (slider, events) = Self::screen_share_slider(model.screen_share_volume_percent, cx);
@@ -229,6 +240,150 @@ impl ParticipantMenu {
             submenu_bounds: Rc::default(),
             timeout_row_top: Rc::default(),
             fold: None,
+            stops: HashMap::from([(SharedString::from("participant-profile"), first)]),
+            opener,
+        }
+    }
+
+    /// The rows the keys move through, in the order drawn (not the submenu's).
+    fn row_ids(&self) -> Vec<&'static str> {
+        let model = &self.model;
+        let mut ids = vec!["participant-profile"];
+        if !model.others() {
+            return ids;
+        }
+        ids.extend(["participant-local-mute", "participant-volume-block"]);
+        let rows = [
+            (
+                self.screen_share_slider.is_some() && model.shows_screen_share_volume(),
+                "participant-share-volume-block",
+            ),
+            (model.shows_server_mute(), "participant-server-mute"),
+            (model.shows_kick(), "participant-kick"),
+            (model.shows_timeout(), "participant-timeout"),
+            (model.shows_remove_timeout(), "participant-remove-timeout"),
+            (model.shows_ban(), "participant-ban"),
+        ];
+        ids.extend(
+            rows.into_iter()
+                .filter(|(shown, _)| *shown)
+                .map(|(_, id)| id),
+        );
+        ids
+    }
+
+    fn submenu_ids() -> Vec<SharedString> {
+        timeout_choices()
+            .into_iter()
+            .map(|(seconds, _)| format!("participant-timeout-{seconds}").into())
+            .collect()
+    }
+
+    fn stop(&mut self, id: &str, cx: &mut Context<Self>) -> FocusHandle {
+        self.stops
+            .entry(SharedString::from(id.to_owned()))
+            .or_insert_with(|| cx.focus_handle())
+            .clone()
+    }
+
+    /// The row the keys are on.
+    fn focused_stop(&self, window: &Window) -> Option<SharedString> {
+        self.stops
+            .iter()
+            .find(|(_, handle)| handle.is_focused(window))
+            .map(|(id, _)| id.clone())
+    }
+
+    fn focus_stop(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.stop(id, cx);
+        window.focus(&handle, cx);
+        cx.notify();
+    }
+
+    /// Closes, with focus back where it was, before whatever a choice opens takes it.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(opener) = &self.opener {
+            window.focus(opener, cx);
+        }
+        cx.emit(ParticipantMenuEvent::Close);
+    }
+
+    /// Left or Right on a volume row: five percent, as far as the slider goes.
+    fn nudge(&mut self, id: &str, by: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let step = |percent: u32| percent.saturating_add_signed(by).min(MAX_VOLUME);
+        let identity = self.model.participant.identity.clone();
+        if id == "participant-volume-block" {
+            let percent = step(self.model.volume_percent);
+            self.model.volume_percent = percent;
+            self.slider.update(cx, |slider, cx| {
+                slider.set_value(percent as f32, window, cx)
+            });
+            cx.emit(ParticipantMenuEvent::SetVolume { identity, percent });
+        } else if let Some(slider) = &self.screen_share_slider {
+            let percent = step(self.model.screen_share_volume_percent);
+            self.model.screen_share_volume_percent = percent;
+            slider.update(cx, |slider, cx| {
+                slider.set_value(percent as f32, window, cx)
+            });
+            cx.emit(ParticipantMenuEvent::SetScreenShareVolume { identity, percent });
+        }
+        cx.notify();
+    }
+
+    /// The menu's keys: Up, Down, Home and End move between rows (within the lengths while in the
+    /// submenu), Right opens Timeout and Left leaves it, Left and Right move a volume, and Escape
+    /// closes the submenu, then the menu. Enter and Space press the focused row itself.
+    fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.keystroke.modifiers.modified() {
+            return;
+        }
+        let Some(at) = self.focused_stop(window) else {
+            return;
+        };
+        let submenu = Self::submenu_ids();
+        let in_submenu = submenu.contains(&at);
+        let rows: Vec<SharedString> = if in_submenu {
+            submenu.clone()
+        } else {
+            self.row_ids().into_iter().map(SharedString::from).collect()
+        };
+        let here = rows.iter().position(|id| *id == at).unwrap_or(0);
+        let count = rows.len();
+        let volume = at == "participant-volume-block" || at == "participant-share-volume-block";
+        let target = match event.keystroke.key.as_str() {
+            "down" => Some(rows[(here + 1) % count].clone()),
+            "up" => Some(rows[(here + count - 1) % count].clone()),
+            "home" => Some(rows[0].clone()),
+            "end" => Some(rows[count - 1].clone()),
+            "right" if at == "participant-timeout" => {
+                self.set_timeout_open(true, cx);
+                submenu.first().cloned()
+            }
+            "left" | "escape" if in_submenu => {
+                self.set_timeout_open(false, cx);
+                Some("participant-timeout".into())
+            }
+            "left" if volume => {
+                self.nudge(&at, -VOLUME_STEP, window, cx);
+                None
+            }
+            "right" if volume => {
+                self.nudge(&at, VOLUME_STEP, window, cx);
+                None
+            }
+            "escape" => {
+                self.close(window, cx);
+                None
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        if let Some(target) = target {
+            // Moving on folds the submenu at once: the keys have no diagonal to cross.
+            if !in_submenu && target != "participant-timeout" && !submenu.contains(&target) {
+                self.set_timeout_open(false, cx);
+            }
+            self.focus_stop(&target, window, cx);
         }
     }
 
@@ -370,7 +525,7 @@ impl ParticipantMenu {
     }
 
     fn item(
-        &self,
+        &mut self,
         id: &'static str,
         glyph: LoungeIcon,
         colors: (Hsla, Hsla),
@@ -393,7 +548,7 @@ impl ParticipantMenu {
     /// hover is `extend`'s to give.
     #[allow(clippy::too_many_arguments)]
     fn item_with(
-        &self,
+        &mut self,
         id: &'static str,
         glyph: LoungeIcon,
         (icon_color, color): (Hsla, Hsla),
@@ -408,8 +563,11 @@ impl ParticipantMenu {
             .text
             .opacity(semaphore_design::lounge::STATE_HOVER);
         let label = label.into();
+        let focus = self.stop(id, cx);
         let row = div()
             .id(id)
+            .track_focus(&focus)
+            .focus_visible(move |style| style.bg(hover))
             .role(Role::MenuItem)
             .aria_label(label.clone())
             .min_h(px(36.))
@@ -458,13 +616,14 @@ impl ParticipantMenu {
             .child(Slider::new(slider, aria).label_hidden())
     }
 
-    fn menu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn menu(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
-        let model = &self.model;
+        let model = self.model.clone();
         let participant = &model.participant;
         let name = display_name(participant).to_owned();
         let user_id = participant.user.id.clone();
         let identity = participant.identity.clone();
+        let focused = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
         let mut list = div()
             .id("participant-menu")
             .test_support()
@@ -479,6 +638,7 @@ impl ParticipantMenu {
             .border_color(sem.role.hairline)
             .shadow_lg()
             .occlude()
+            .on_key_down(cx.listener(Self::on_key))
             .on_mouse_down_out(cx.listener(|menu, event: &MouseDownEvent, _, cx| {
                 // The submenu hangs outside the list's bounds, but a press on it is inside.
                 let on_submenu = menu
@@ -495,11 +655,11 @@ impl ParticipantMenu {
                 (sem.role.text_secondary, sem.role.text),
                 "View Profile",
                 cx,
-                move |_, _, cx| {
+                move |menu, window, cx| {
                     cx.emit(ParticipantMenuEvent::ViewProfile {
                         user_id: user_id.clone(),
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 },
             ));
         if !model.others() {
@@ -523,39 +683,47 @@ impl ParticipantMenu {
                     "Mute for Me"
                 },
                 cx,
-                move |menu, _, cx| {
+                move |menu, window, cx| {
                     cx.emit(ParticipantMenuEvent::SetVolume {
                         identity: volume_identity.clone(),
                         percent: toggled_volume(menu.model.volume_percent),
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 },
             ))
             .child(
-                Self::folds("participant-volume-block", cx).child(Self::volume_block(
-                    "User Volume",
-                    model.volume_percent,
-                    &self.slider,
-                    format!("Volume for {name}"),
-                    cx,
-                )),
+                Self::folds("participant-volume-block", cx)
+                    .track_focus(&self.stop("participant-volume-block", cx))
+                    .focus_visible(|style| style.bg(focused))
+                    .test_support()
+                    .child(Self::volume_block(
+                        "User Volume",
+                        model.volume_percent,
+                        &self.slider,
+                        format!("Volume for {name}"),
+                        cx,
+                    )),
             );
-        if let Some(share_slider) = self
+        let share_slider = self
             .screen_share_slider
-            .as_ref()
-            .filter(|_| model.shows_screen_share_volume())
-        {
+            .clone()
+            .filter(|_| model.shows_screen_share_volume());
+        if let Some(share_slider) = share_slider {
             // The share's audio, apart from their mic, as the web's tile control: only while the
             // share carries audio at all.
-            list = list.child(Self::folds("participant-share-volume-block", cx).child(
-                Self::volume_block(
-                    "Screen share volume",
-                    model.screen_share_volume_percent,
-                    share_slider,
-                    format!("Screen share volume for {name}"),
-                    cx,
-                ),
-            ));
+            list = list.child(
+                Self::folds("participant-share-volume-block", cx)
+                    .track_focus(&self.stop("participant-share-volume-block", cx))
+                    .focus_visible(|style| style.bg(focused))
+                    .test_support()
+                    .child(Self::volume_block(
+                        "Screen share volume",
+                        model.screen_share_volume_percent,
+                        &share_slider,
+                        format!("Screen share volume for {name}"),
+                        cx,
+                    )),
+            );
         }
         if model.shows_server_mute() {
             let mute = !participant.server_muted;
@@ -566,12 +734,12 @@ impl ParticipantMenu {
                 (sem.role.warning, sem.role.text),
                 if mute { "Server Mute" } else { "Server Unmute" },
                 cx,
-                move |_, _, cx| {
+                move |menu, window, cx| {
                     cx.emit(ParticipantMenuEvent::ServerMute {
                         identity: mute_identity.clone(),
                         mute,
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 },
             ));
         }
@@ -582,11 +750,11 @@ impl ParticipantMenu {
                 (sem.role.danger, sem.role.danger),
                 "Kick",
                 cx,
-                |menu, _, cx| {
+                |menu, window, cx| {
                     cx.emit(ParticipantMenuEvent::Kick {
                         user: menu.model.participant.user.clone(),
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 },
             ));
         }
@@ -648,11 +816,11 @@ impl ParticipantMenu {
                 (sem.role.text_secondary, sem.role.text),
                 "Remove Timeout",
                 cx,
-                |menu, _, cx| {
+                |menu, window, cx| {
                     cx.emit(ParticipantMenuEvent::RemoveTimeout {
                         user: menu.model.participant.user.clone(),
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 },
             ));
         }
@@ -663,11 +831,11 @@ impl ParticipantMenu {
                 danger,
                 "Ban\u{2026}",
                 cx,
-                |menu, _, cx| {
+                |menu, window, cx| {
                     cx.emit(ParticipantMenuEvent::Ban {
                         user: menu.model.participant.user.clone(),
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 },
             ));
         }
@@ -676,7 +844,7 @@ impl ParticipantMenu {
 
     /// The lengths, beside "Timeout ›": to its right, or its left where the window ends first, and
     /// moved up where the window ends below it.
-    fn timeout_submenu(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn timeout_submenu(&mut self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let sem = cx.sem().clone();
         let left = submenu_left(
             f32::from(window.viewport_size().width),
@@ -714,8 +882,11 @@ impl ParticipantMenu {
             );
         submenu = submenu.left(px(left));
         for (seconds, label) in timeout_choices() {
+            let id = format!("participant-timeout-{seconds}");
+            let focus = self.stop(&id, cx);
             let row = div()
-                .id(SharedString::from(format!("participant-timeout-{seconds}")))
+                .id(SharedString::from(id))
+                .track_focus(&focus)
                 .test_support()
                 .role(Role::MenuItem)
                 .aria_label(label.clone())
@@ -727,14 +898,17 @@ impl ParticipantMenu {
                 .hover(|style| {
                     style.bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
                 })
+                .focus_visible(|style| {
+                    style.bg(sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER))
+                })
                 .text_color(sem.role.text)
                 .child(text(Variant::Body1, label))
-                .on_click(cx.listener(move |menu, _, _, cx| {
+                .on_click(cx.listener(move |menu, _, window, cx| {
                     cx.emit(ParticipantMenuEvent::Timeout {
                         user: menu.model.participant.user.clone(),
                         seconds,
                     });
-                    cx.emit(ParticipantMenuEvent::Close);
+                    menu.close(window, cx);
                 }));
             submenu = submenu.child(row);
         }
@@ -967,5 +1141,101 @@ mod tests {
         // A phone: over the menu, inside the window.
         let x = 80. + submenu_left(390., 80.);
         assert!(x >= EDGE && x + SUBMENU_W <= 390. - EDGE);
+    }
+}
+
+#[cfg(test)]
+mod key_tests {
+    use super::*;
+    use crate::dms::rig::{Rig, rig};
+    use core::prelude::v1::test;
+    use gpui_kit::TestAppContext;
+    use gpui_kit::test::TestWindowExt as _;
+
+    type MenuRig = Rig<ParticipantMenu, ParticipantMenuEvent>;
+
+    fn menu(cx: &mut TestAppContext) -> MenuRig {
+        rig(cx, 900., |window, cx| {
+            ParticipantMenu::new(
+                ParticipantMenuModel {
+                    participant: ParticipantView {
+                        identity: "u2".into(),
+                        ..ParticipantView::default()
+                    },
+                    volume_percent: 100,
+                    screen_share_volume_percent: 100,
+                    caps: VoiceModerationCaps::default(),
+                    in_channel: true,
+                    moderation: VoiceMenuModeration {
+                        can_timeout: true,
+                        can_ban: true,
+                        ..VoiceMenuModeration::default()
+                    },
+                },
+                point(px(10.), px(10.)),
+                window,
+                cx,
+            )
+        })
+    }
+
+    fn press(rig: &MenuRig, cx: &mut TestAppContext, keys: &[&'static str]) {
+        for key in keys {
+            rig.with(cx, |_, window, cx| window.press(key, cx));
+        }
+    }
+
+    #[gpui_kit::test]
+    fn arrows_and_enter_choose_a_row(cx: &mut TestAppContext) {
+        let rig = menu(cx);
+        rig.with(cx, |_, _, _| ());
+        press(&rig, cx, &["down", "enter"]);
+        assert_eq!(
+            rig.events(),
+            [
+                ParticipantMenuEvent::SetVolume {
+                    identity: "u2".into(),
+                    percent: 0
+                },
+                ParticipantMenuEvent::Close
+            ]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn left_and_right_move_the_volume(cx: &mut TestAppContext) {
+        let rig = menu(cx);
+        rig.with(cx, |_, _, _| ());
+        press(&rig, cx, &["down", "down", "right", "left", "left"]);
+        let volumes: Vec<u32> = rig
+            .events()
+            .into_iter()
+            .filter_map(|event| match event {
+                ParticipantMenuEvent::SetVolume { percent, .. } => Some(percent),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(volumes, [105, 100, 95]);
+    }
+
+    #[gpui_kit::test]
+    fn right_opens_timeout_and_escape_backs_out_a_level_at_a_time(cx: &mut TestAppContext) {
+        let rig = menu(cx);
+        rig.with(cx, |_, _, _| ());
+        // Up from the first row wraps to the last (Ban), then Timeout.
+        press(&rig, cx, &["up", "up", "right"]);
+        assert!(rig.has(cx, "participant-timeout-menu"));
+        press(&rig, cx, &["escape"]);
+        assert!(!rig.has(cx, "participant-timeout-menu"));
+        assert!(rig.events().is_empty());
+        press(&rig, cx, &["right", "down", "enter"]);
+        assert!(matches!(
+            rig.events().first(),
+            Some(ParticipantMenuEvent::Timeout { seconds: 300, .. })
+        ));
+        rig.clear();
+        // The menu is still drawn here (the app drops it on Close), focus back in its submenu.
+        press(&rig, cx, &["escape", "escape"]);
+        assert_eq!(rig.events(), [ParticipantMenuEvent::Close]);
     }
 }

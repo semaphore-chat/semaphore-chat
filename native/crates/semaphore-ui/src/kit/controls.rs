@@ -584,6 +584,7 @@ pub struct IconButton {
     current: bool,
     danger_when_hot: bool,
     fill: bool,
+    transmitting: bool,
 }
 
 impl IconButton {
@@ -609,6 +610,7 @@ impl IconButton {
             current: false,
             danger_when_hot: false,
             fill: false,
+            transmitting: false,
         }
     }
 
@@ -687,6 +689,13 @@ impl IconButton {
     pub fn toggle(mut self, pressed: bool) -> Self {
         self.selected = pressed;
         self.toggle = true;
+        self
+    }
+
+    /// Your voice is going out through this button's mic: a ring in the positive colour. Looks
+    /// only; say it elsewhere too where it matters.
+    pub fn transmitting(mut self, transmitting: bool) -> Self {
+        self.transmitting = transmitting;
         self
     }
 
@@ -824,6 +833,21 @@ impl RenderOnce for IconButton {
                     .rounded_full()
                     .border(px(gap))
                     .border_color(accent),
+            );
+        }
+        if self.transmitting {
+            button = button.relative().child(
+                div()
+                    .id("icon-button-transmitting")
+                    .test_support()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .rounded_full()
+                    .border(px(semaphore_design::lounge::BORDER_SELECTED))
+                    .border_color(cx.sem().role.positive),
             );
         }
         if let Some((count, words)) = self.badge {

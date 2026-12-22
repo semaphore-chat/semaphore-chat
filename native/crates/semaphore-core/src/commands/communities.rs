@@ -307,6 +307,17 @@ impl Core {
         })
     }
 
+    /// Whether a community's custom emoji list has arrived, so an id it lacks really is unknown
+    /// (deleted, or another community's) and not just not fetched yet.
+    pub fn custom_emojis_loaded(&self, community_id: String) -> bool {
+        self.read(|state| {
+            state
+                .cache
+                .emojis(&keys::scoped(keys::EMOJIS, &community_id))
+                .is_some()
+        })
+    }
+
     /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and
     /// `@channel`, the community's mention groups, then people, or its channels after `#`. A
     /// non-empty query ranks matches best first (see [`mention_rank`]), then people, groups and

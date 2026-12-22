@@ -383,3 +383,18 @@ fn escape_in_thread_composer_reply_cancels_reply_first(cx: &mut TestAppContext) 
     rig.draw(cx);
     assert_eq!(rig.events.borrow().as_slice(), [ThreadPaneEvent::Close]);
 }
+
+#[gpui_kit::test]
+fn replies_that_failed_to_load_say_so_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let rig = rig(cx, ready(false, 2), 400.);
+    assert!(!rig.has(cx, "thread-replies-error"));
+    rig.with(cx, |_, cx| {
+        rig.pane
+            .update(cx, |pane, cx| pane.set_replies_failed(true, cx))
+    });
+    assert!(rig.has(cx, "thread-replies-error"));
+    assert!(rig.has(cx, "thread-chat"), "the parent stays");
+    assert!(rig.has(cx, "thread-composer"));
+    rig.with(cx, |window, cx| window.click("thread-replies-retry", cx));
+    assert_eq!(rig.events.borrow().as_slice(), [ThreadPaneEvent::Retry]);
+}

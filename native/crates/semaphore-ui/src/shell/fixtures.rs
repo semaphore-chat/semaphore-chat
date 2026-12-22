@@ -3,8 +3,8 @@
 
 use super::{Load, MemberRow, RailCounts, ShellSource};
 use semaphore_core::model::{
-    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, ParticipantView,
-    SessionState, UserView, VoiceStatus, VoiceView,
+    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState,
+    LocalMediaView, NotifyLevel, ParticipantView, SessionState, UserView, VoiceStatus, VoiceView,
 };
 use semaphore_core::scenario::ScenarioViews;
 use serde_json::Value;
@@ -34,6 +34,8 @@ pub struct Fixture {
     /// W5: what `me` may do in every community. `None`: the scenarios' `me`, an owner, may do
     /// everything.
     pub caps: Option<CommunityCaps>,
+    /// Channels whose notification level is Nothing.
+    pub muted_channels: Vec<String>,
 }
 
 /// Every flag set: the owner's caps.
@@ -157,6 +159,21 @@ impl ShellSource for FixtureSource {
         self.0.borrow().views.voice.clone()
     }
 
+    fn channel_notify(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        let level = self
+            .0
+            .borrow()
+            .muted_channels
+            .iter()
+            .any(|muted| muted == channel_id)
+            .then_some(NotifyLevel::Muted);
+        Some(ChannelNotifyLevelView {
+            state: LoadState::Ready,
+            level,
+            effective: level.unwrap_or(NotifyLevel::Mentions),
+        })
+    }
+
     fn community_caps(&self, _community_id: &str) -> CommunityCaps {
         self.0.borrow().caps.unwrap_or_else(owner_caps)
     }
@@ -204,6 +221,7 @@ impl Fixture {
             .filter(|notification| !notification["read"].as_bool().unwrap_or(false))
             .count() as u32;
         Ok(Self {
+            muted_channels: Vec::new(),
             views,
             members,
             counts: RailCounts {

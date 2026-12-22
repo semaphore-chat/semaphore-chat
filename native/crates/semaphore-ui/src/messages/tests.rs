@@ -3247,3 +3247,162 @@ fn a_webhook_then_a_person_does_not_group(cx: &mut TestAppContext) {
     ];
     assert_eq!(grouped(rows, cx), [false, false]);
 }
+
+#[gpui_kit::test]
+fn a_row_carries_the_full_date_and_a_thread_footer_its_last_reply(cx: &mut TestAppContext) {
+    let (rows, _) = fixture::conversation();
+    let threaded = rows
+        .iter()
+        .find(|row| row.reply_count > 0)
+        .expect("a threaded row")
+        .seq;
+    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    scroll_to(&view, threaded, 0., cx);
+    let full = view.read_with(cx, |view, _| {
+        let row = view.shared.rows.borrow().by_seq(threaded).cloned();
+        let row = row.expect("the threaded row");
+        view.shared.prepared_for(&row).full_time.clone()
+    });
+    assert!(full.contains(", 20") && full.contains(" at "), "{full}");
+    cx.update(|window, _| {
+        assert!(
+            window
+                .try_find(("thread-last-reply", threaded as u64))
+                .is_some(),
+            "no last reply beside the count"
+        );
+    });
+}
+
+#[test]
+fn a_failed_send_says_why() {
+    let reason = |code: &str, message: &str, retry_after_ms: Option<u64>| {
+        super::row::failed_reason(&semaphore_core::model::ErrorView {
+            code: code.into(),
+            message: message.into(),
+            retryable: true,
+            retry_after_ms,
+        })
+    };
+    let cases = [
+        (
+            "SLOWMODE",
+            "Slowmode is enabled.",
+            Some(29_200),
+            "Slow mode is on, wait 30 seconds",
+        ),
+        (
+            "RATE_LIMITED",
+            "Too many",
+            Some(1_000),
+            "You're sending too fast, wait 1 second",
+        ),
+        (
+            "TIMED_OUT",
+            "Timed out",
+            Some(61_000),
+            "You're timed out for 2 minutes",
+        ),
+        (
+            "SLOWMODE",
+            "x",
+            Some(3_600_000),
+            "Slow mode is on, wait 1 hour",
+        ),
+        (
+            "SLOWMODE",
+            "x",
+            Some(3_600_001),
+            "Slow mode is on, wait 2 hours",
+        ),
+        (
+            "MESSAGE_TOO_LONG",
+            "shorter please",
+            None,
+            "The message is too long",
+        ),
+        ("NOT_CONNECTED", "Not connected.", None, "You're offline"),
+        (
+            "ACK_TIMEOUT",
+            "Timed out.",
+            None,
+            "The server didn't answer",
+        ),
+        // The server's words otherwise, and when slow mode comes without a wait.
+        (
+            "SLOWMODE",
+            "Slowmode is enabled.",
+            None,
+            "Slowmode is enabled",
+        ),
+        (
+            "FORBIDDEN",
+            "You can't send messages here",
+            None,
+            "You can't send messages here",
+        ),
+    ];
+    for (code, message, wait, why) in cases {
+        assert_eq!(
+            reason(code, message, wait),
+            format!("Failed to send: {why}"),
+            "{code}"
+        );
+    }
+    assert_eq!(reason("INTERNAL", "Failed to send", None), "Failed to send");
+    assert_eq!(reason("UNKNOWN", "", None), "Failed to send");
+}
+
+#[gpui_kit::test]
+fn a_page_on_its_way_is_said_over_the_list_without_moving_it(cx: &mut TestAppContext) {
+    let (view, cx) = open_list(cx, one_author(0, 100), Rc::new(NoMedia));
+    settle(cx);
+    let tops = row_tops(&view, cx);
+    let shown = |id: &'static str, cx: &mut VisualTestContext| {
+        cx.update(|window, _| window.try_find(id).is_some())
+    };
+    for (page, id) in [
+        (super::view::Page::Older, "loading-older"),
+        (super::view::Page::Newer, "loading-newer"),
+    ] {
+        view.update(cx, |view, cx| view.set_loading_page(page, true, cx));
+        draw(cx);
+        assert!(shown(id, cx), "{id}");
+        assert_eq!(
+            max_shift(&tops, &row_tops(&view, cx)).1,
+            0.,
+            "{id} moved rows"
+        );
+        view.update(cx, |view, cx| view.set_loading_page(page, false, cx));
+        draw(cx);
+        assert!(!shown(id, cx), "{id} stayed");
+    }
+}
+
+#[gpui_kit::test]
+fn escape_on_a_focused_row_asks_for_the_message_box(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (view, cx) = open_list(cx, one_author(0, 30), Rc::new(NoMedia));
+    let events = record_events(&view, cx);
+    settle(cx);
+    let asked = |events: &Rc<RefCell<Vec<MessageListEvent>>>| {
+        events
+            .borrow()
+            .iter()
+            .filter(|event| **event == MessageListEvent::FocusComposer)
+            .count()
+    };
+    // On the list itself the key is not the list's to use.
+    focus_list(&view, cx);
+    cx.update(|window, cx| window.press("escape", cx));
+    draw(cx);
+    assert_eq!(asked(&events), 0);
+    cx.update(|window, cx| {
+        let row = view.update(cx, |view, cx| view.shared.row_focus(29, cx));
+        window.focus(&row.handle, cx);
+    });
+    draw(cx);
+    cx.update(|window, cx| window.press("escape", cx));
+    draw(cx);
+    assert_eq!(asked(&events), 1);
+}

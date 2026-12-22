@@ -739,6 +739,18 @@ impl AppRoot {
         });
     }
 
+    /// The push to talk key, while a push to talk call is connected.
+    fn u9_talk_key(&self) -> Option<String> {
+        (self.ptt_setting() && self.ptt_call().0)
+            .then(|| self.configured_ptt_key())
+            .flatten()
+    }
+
+    /// A dialog or menu is open. The participant menu is no kit layer, so it is asked for here.
+    pub(super) fn u9_layer_open(&self, window: &Window, cx: &App) -> bool {
+        semaphore_ui::kit::layer_open(window, cx) || self.calls.menu.is_some()
+    }
+
     fn u9_run_shortcut(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
         match shortcut {
             Shortcut::PrevChannel => self.u9_step(-1, false, cx),
@@ -845,9 +857,36 @@ impl AppRoot {
     }
 }
 
+/// The key a shortcut is bound to, as the settings store a talk key.
+fn u9_key(shortcut: Shortcut) -> &'static str {
+    match shortcut {
+        Shortcut::PrevChannel | Shortcut::PrevUnread => "up",
+        Shortcut::NextChannel | Shortcut::NextUnread => "down",
+        Shortcut::Sheet => "/",
+    }
+}
+
+/// The web's rule: the talk key of a push-to-talk call is never a shortcut, whatever modifiers
+/// are held. `talk_key` is `None` outside such a call.
+fn u9_is_talk_key(shortcut: Shortcut, talk_key: Option<&str>) -> bool {
+    talk_key == Some(u9_key(shortcut))
+}
+
+/// Whether a shortcut would change what is behind an open dialog or menu. The sheet's own key
+/// still toggles it, since the sheet is one of those dialogs.
+fn u9_behind_layer(shortcut: Shortcut, layer_open: bool) -> bool {
+    layer_open && shortcut != Shortcut::Sheet
+}
+
 /// Runs a shortcut on the app root. A keystroke's action arrives without the window, and a window
 /// cannot be borrowed again inside a frame, so this takes it once the frame is done.
 fn u9_dispatch(cx: &mut App, root: &WeakEntity<AppRoot>, shortcut: Shortcut) {
+    let talk_key = root.upgrade().and_then(|root| root.read(cx).u9_talk_key());
+    if u9_is_talk_key(shortcut, talk_key.as_deref()) {
+        // On to the root's key listeners, where the key talks.
+        cx.propagate();
+        return;
+    }
     let Some(window) = cx.active_window() else {
         return;
     };
@@ -855,8 +894,12 @@ fn u9_dispatch(cx: &mut App, root: &WeakEntity<AppRoot>, shortcut: Shortcut) {
     cx.defer(move |cx| {
         window
             .update(cx, |_, window, cx| {
-                root.update(cx, |root, cx| root.u9_run_shortcut(shortcut, window, cx))
-                    .ok();
+                root.update(cx, |root, cx| {
+                    if !u9_behind_layer(shortcut, root.u9_layer_open(window, cx)) {
+                        root.u9_run_shortcut(shortcut, window, cx);
+                    }
+                })
+                .ok();
             })
             .ok();
     });
@@ -1022,10 +1065,30 @@ fn error_view(error: &semaphore_core::platform::CoreError) -> ErrorView {
 
 #[cfg(test)]
 mod tests {
-    use super::{NavItem, Plan, u9_is_group, u9_plan, u9_step_target};
+    use super::{
+        NavItem, Plan, Shortcut, u9_behind_layer, u9_is_group, u9_is_talk_key, u9_plan,
+        u9_step_target,
+    };
     use core::prelude::v1::test;
     use semaphore_core::model::{DmRow, UserView};
     use semaphore_ui::nav::Route;
+
+    #[test]
+    fn the_talk_key_is_never_a_shortcut() {
+        assert!(u9_is_talk_key(Shortcut::PrevChannel, Some("up")));
+        assert!(u9_is_talk_key(Shortcut::NextUnread, Some("down")));
+        assert!(u9_is_talk_key(Shortcut::Sheet, Some("/")));
+        assert!(!u9_is_talk_key(Shortcut::PrevChannel, Some("f13")));
+        assert!(!u9_is_talk_key(Shortcut::PrevChannel, None));
+    }
+
+    #[test]
+    fn navigation_waits_while_a_dialog_or_menu_is_open() {
+        assert!(u9_behind_layer(Shortcut::NextChannel, true));
+        assert!(u9_behind_layer(Shortcut::PrevUnread, true));
+        assert!(!u9_behind_layer(Shortcut::Sheet, true));
+        assert!(!u9_behind_layer(Shortcut::NextChannel, false));
+    }
 
     #[test]
     fn opening_a_route_is_one_of_these_plans() {

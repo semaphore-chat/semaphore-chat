@@ -138,6 +138,8 @@ fn long_pins() -> Vec<PinnedRow> {
         attachment("file-notes", "notes.pdf", AttachmentKind::Document),
         attachment("file-more", "more.zip", AttachmentKind::Other),
     ];
+    let mut with_video = row(13, CLEO, 3 * DAY, "Clip of the bug");
+    with_video.attachments = vec![attachment("vid-bug", "bug.mp4", AttachmentKind::Video)];
     let mut file_only = row(11, BEN, 40 * DAY, "");
     file_only.attachments = vec![attachment(
         "file-spec",
@@ -147,6 +149,7 @@ fn long_pins() -> Vec<PinnedRow> {
     let mut pins = vec![
         pin(row(12, LONG_NAME, 400 * DAY, LONG_TEXT)),
         pin(with_image),
+        pin(with_video),
         pin(file_only),
     ];
     pins.extend((0..8).map(|index| {
@@ -163,6 +166,10 @@ fn long_pins() -> Vec<PinnedRow> {
 fn pins_panel(state: LoadState, rows: Vec<PinnedRow>, can_unpin: bool, cx: &mut App) -> AnyView {
     cx.new(|cx| {
         let mut panel = PinsPanel::new(cx);
+        panel.set_media(
+            std::rc::Rc::new(crate::messages::fixture::FixtureMedia::new()),
+            cx,
+        );
         panel.set_clock(PanelClock::fixed(NOW_MS), cx);
         panel.set_pins(PinnedList { state, rows }, can_unpin, cx);
         panel

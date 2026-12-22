@@ -140,6 +140,23 @@ async fn ringing(dm: &str, by: &str) -> Rig {
     rig
 }
 
+#[tokio::test]
+async fn a_dm_call_has_others_only_when_someone_else_is_read_in_it() {
+    let rig = signed_in().await;
+    for (users, others) in [(vec![], false), (vec![ME], false), (vec![ME, "bob"], true)] {
+        rig.backend.w4.answer(
+            "dm_users",
+            Value::Array(users.iter().map(|id| presence(id)).collect()),
+        );
+        assert_eq!(
+            rig.core.dm_call_has_others(DM.into()).await.unwrap(),
+            others,
+            "{users:?}"
+        );
+    }
+    assert_eq!(rig.backend.w4.count("dm_presence"), 3, "asked each time");
+}
+
 // --- The incoming call ---
 
 #[tokio::test]
@@ -3773,7 +3790,7 @@ async fn an_unmute_during_a_rejoin_is_not_refused() {
 }
 
 #[tokio::test]
-async fn a_moderators_mute_is_not_my_toggle_so_it_has_no_cue() {
+async fn a_moderators_mute_is_not_my_toggle_so_it_has_the_error_cue() {
     let mut rig = in_channel_call(&[ME]).await;
     rig.settle().await;
     let mut me = presence(ME);
@@ -3782,7 +3799,8 @@ async fn a_moderators_mute_is_not_my_toggle_so_it_has_no_cue() {
         "voiceChannelUserUpdated",
         json!({ "channelId": VOICE, "userId": ME, "user": me }),
     ));
-    assert_eq!(cues(&rig.settle().await), vec![]);
+    // Not the mic toggle's cue: the error one.
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::Error]);
     // My refused unmute isn't heard either.
     assert!(rig.core.set_muted(false).await.is_err());
     assert_eq!(cues(&rig.settle().await), vec![]);
@@ -3896,4 +3914,73 @@ async fn a_stale_starts_stop_runs_before_the_next_shares_start() {
         rig.core.voice().replay,
         ReplayState::Recording { .. }
     ));
+}
+
+#[tokio::test]
+async fn only_undeafening_in_a_call_is_heard() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    rig.core.set_deafened(true).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![]);
+    rig.core.set_deafened(false).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::Undeafened]);
+    rig.core.leave_voice().await.unwrap();
+    rig.settle().await;
+    rig.core.set_deafened(true).await.unwrap();
+    rig.core.set_deafened(false).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![], "outside a call");
+}
+
+#[tokio::test]
+async fn the_camera_is_heard_going_on_and_off() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    rig.core.set_camera(true).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::CameraOn]);
+    rig.core.set_camera(false).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::CameraOff]);
+    *rig.media.camera_fails.lock().unwrap() = Some("busy".into());
+    assert!(rig.core.set_camera(true).await.is_err());
+    assert_eq!(cues(&rig.settle().await), vec![]);
+}
+
+#[tokio::test]
+async fn a_failed_join_is_heard() {
+    let mut rig = signed_in().await;
+    *rig.media.connect_fails.lock().unwrap() = true;
+    rig.core.join_voice(VOICE.into()).await.unwrap_err();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::Error]);
+}
+
+#[tokio::test]
+async fn a_moderators_mute_is_heard_once_and_lifting_it_is_not() {
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.settle().await;
+    let update = |muted: bool| {
+        let mut me = presence(ME);
+        me["isServerMuted"] = json!(muted);
+        event(
+            "voiceChannelUserUpdated",
+            json!({ "channelId": VOICE, "userId": ME, "user": me }),
+        )
+    };
+    rig.core.ingest(update(true));
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::Error]);
+    rig.core.ingest(update(true));
+    assert_eq!(cues(&rig.settle().await), vec![]);
+    rig.core.ingest(update(false));
+    assert_eq!(cues(&rig.settle().await), vec![]);
+    rig.core.ingest(update(true));
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::Error]);
+}
+
+#[tokio::test]
+async fn joining_already_muted_by_a_moderator_is_silent() {
+    let rig = Rig::with_media();
+    let mut me = presence(ME);
+    me["isServerMuted"] = json!(true);
+    *rig.backend.voice_users.lock().unwrap() = vec![me];
+    let mut rig = rig.signed_in().await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    assert_eq!(cues(&rig.settle().await), vec![SoundCue::Connected]);
 }

@@ -6,17 +6,18 @@ use super::common::{message_preview, panel_heading, relative_time};
 use super::{PinsPanel, PinsPanelEvent};
 use crate::kit::LiveElement as _;
 use crate::kit::{
-    Avatar, AvatarSize, Button, IconButton, ListRow, PanelPane, RowSize, Skeleton, Variant, text,
+    Avatar, AvatarSize, Button, Icon, IconButton, ListRow, PanelPane, RowSize, Skeleton, Variant,
+    text,
 };
-use crate::messages::author_label;
+use crate::messages::{CacheKind, MediaState, SizeHint, author_label};
 use crate::shell::lounge::{Rows, focused};
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{LoadState, PinnedRow};
-use semaphore_design::lounge::{SPACE_MD, SPACE_SM, SPACE_XS};
+use semaphore_core::model::{AttachmentKind, AttachmentView, LoadState, PinnedRow};
+use semaphore_design::lounge::{AVATAR_LG, RADIUS_MD, SPACE_MD, SPACE_SM, SPACE_XS};
 use semaphore_design::{LoungeIcon, person_colour};
 
 /// "1 file", "3 files".
@@ -48,6 +49,17 @@ pub(crate) fn pin_secondary(pin: &PinnedRow) -> String {
     }
 }
 
+/// The preview's picture is decoded at twice its box, its first frame only: it never animates.
+const PREVIEW: SizeHint = SizeHint {
+    first_frame: true,
+    ..SizeHint::cover(2 * AVATAR_LG as u32, 2 * AVATAR_LG as u32, None)
+};
+
+/// A preview's element id, by its file.
+fn preview_id(attachment: &AttachmentView) -> String {
+    format!("pin-preview-{}", attachment.file_id)
+}
+
 /// A pin's row id: the rig and the tests click `pin-<message id>`.
 fn row_id(pin: &PinnedRow) -> String {
     format!("pin-{}", pin.row.id.as_deref().unwrap_or_default())
@@ -72,12 +84,73 @@ impl PinsPanel {
         cx.emit(PinsPanelEvent::Unpin { message_id });
     }
 
+    /// The first picture or video of a pin, as a small square. A video says so with Play, over
+    /// its still when the server has one.
+    fn preview(
+        &self,
+        pin: &PinnedRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let media = self.media.as_ref()?;
+        let attachment = pin.row.attachments.iter().find(|attachment| {
+            matches!(
+                attachment.kind,
+                AttachmentKind::Image | AttachmentKind::Video
+            )
+        })?;
+        let video = attachment.kind == AttachmentKind::Video;
+        let source = if video {
+            media.source.video_still(attachment)
+        } else {
+            media.source.attachment(attachment)
+        };
+        let state = media.resolve(source.sized(PREVIEW), CacheKind::Small, window, cx);
+        let sem = cx.sem();
+        let (fill, ink) = (sem.role.hairline, sem.role.text);
+        let picture = match state {
+            MediaState::Ready(image) => Some(
+                img(ImageSource::Render(image))
+                    .size_full()
+                    .rounded(px(RADIUS_MD))
+                    .object_fit(ObjectFit::Cover),
+            ),
+            _ => None,
+        };
+        Some(
+            div()
+                .id(SharedString::from(preview_id(attachment)))
+                .test_support()
+                .role(Role::Image)
+                .aria_label(attachment.filename.clone())
+                .relative()
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .size(px(AVATAR_LG))
+                .overflow_hidden()
+                .rounded(px(RADIUS_MD))
+                .bg(fill)
+                .children(picture)
+                .when(video, |frame| {
+                    frame.child(
+                        div()
+                            .absolute()
+                            .child(Icon::new(LoungeIcon::Play).color(ink)),
+                    )
+                })
+                .into_any_element(),
+        )
+    }
+
     fn pin_row(
         &self,
         index: usize,
         pin: &PinnedRow,
         now_ms: i64,
         rows: &Rows,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row = &pin.row;
@@ -108,20 +181,29 @@ impl PinsPanel {
                 })
                 .ok();
             });
-        if self.can_unpin {
+        let preview = self.preview(pin, window, cx);
+        let unpin = self.can_unpin.then(|| {
             let view = cx.entity().downgrade();
+            IconButton::new(
+                SharedString::from(format!("unpin-{message_id}")),
+                LoungeIcon::PinOff,
+                format!("Unpin the message from {name}"),
+            )
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                let message_id = message_id.clone();
+                view.update(cx, |panel, cx| panel.unpin(message_id, index, cx))
+                    .ok();
+            })
+        });
+        if preview.is_some() || unpin.is_some() {
             list_row = list_row.trailing(
-                IconButton::new(
-                    SharedString::from(format!("unpin-{message_id}")),
-                    LoungeIcon::PinOff,
-                    format!("Unpin the message from {name}"),
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    let message_id = message_id.clone();
-                    view.update(cx, |panel, cx| panel.unpin(message_id, index, cx))
-                        .ok();
-                }),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(SPACE_SM))
+                    .children(preview)
+                    .children(unpin),
             );
         }
         focused(list_row, rows, &id, cx)
@@ -256,7 +338,7 @@ impl Render for PinsPanel {
                 let items: Vec<AnyElement> = listed
                     .iter()
                     .enumerate()
-                    .map(|(index, pin)| self.pin_row(index, pin, now, &rows, cx))
+                    .map(|(index, pin)| self.pin_row(index, pin, now, &rows, window, cx))
                     .collect();
                 rows.keys(div().flex().flex_col().gap(px(SPACE_XS)).children(items))
                     .into_any_element()

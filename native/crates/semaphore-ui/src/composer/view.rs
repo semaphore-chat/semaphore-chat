@@ -1003,7 +1003,8 @@ impl Composer {
 
     // ---- Sending. ----
 
-    fn can_compose(&self) -> bool {
+    /// Whether there is a message box to type in (not a read-only or timed-out notice).
+    pub fn can_compose(&self) -> bool {
         matches!(self.availability, Availability::Open { .. })
     }
 
@@ -1394,8 +1395,14 @@ impl Composer {
                         .avatar(None, semaphore_design::person_colour(Some(&candidate.id)))
                         .avatar_file(candidate.avatar_file_id.as_deref());
                 }
-                let suggestion = Suggestion::new(key, candidate.insert_text.clone())
-                    .detail(candidate.label.clone());
+                // Core's label for @here and @channel is the word again: say who hears it.
+                let detail = match (candidate.kind, candidate.id.as_str()) {
+                    (MentionKind::Special, "here") => "Notify online members in this channel",
+                    (MentionKind::Special, "channel") => "Notify all members in this channel",
+                    _ => candidate.label.as_str(),
+                };
+                let suggestion =
+                    Suggestion::new(key, candidate.insert_text.clone()).detail(detail.to_owned());
                 match candidate.kind {
                     MentionKind::User => suggestion,
                     MentionKind::Alias => suggestion.icon(LoungeIcon::Users),

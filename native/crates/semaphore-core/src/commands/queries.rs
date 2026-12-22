@@ -405,6 +405,25 @@ impl Core {
         })
     }
 
+    /// Whether the people in a voice channel are known yet: a list that is loading or failed is
+    /// not an empty room.
+    pub fn voice_people_state(&self, channel_id: &str) -> LoadState {
+        self.read(|state| state.load_of(&keys::scoped(keys::VOICE_PRESENCE, channel_id)))
+    }
+
+    /// The file id of a community's banner, from the communities list already read.
+    pub fn community_banner(&self, community_id: &str) -> Option<String> {
+        self.read(|state| {
+            state
+                .cache
+                .communities(&keys::op(keys::COMMUNITIES))?
+                .iter()
+                .find(|community| community.id == community_id)?
+                .banner
+                .clone()
+        })
+    }
+
     /// Fetches again whatever failed. A new connection does this by itself.
     pub fn retry_failed(&self) {
         self.write(|state, _| {

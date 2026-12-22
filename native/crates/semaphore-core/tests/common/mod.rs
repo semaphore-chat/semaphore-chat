@@ -276,6 +276,10 @@ pub struct FakeBackend {
     pub capabilities_error: Mutex<Option<BackendError>>,
     pub capability_requests: AtomicU64,
     pub voice_users: Mutex<Vec<Value>>,
+    /// The banner file id of the one community.
+    pub community_banner: Mutex<Option<String>>,
+    /// Fails every channel presence read while set.
+    pub voice_presence_error: Mutex<Option<BackendError>>,
     pub tokens_minted: AtomicU64,
     /// What a channel voice token request fails with, while set.
     pub token_error: Mutex<Option<BackendError>>,
@@ -549,7 +553,8 @@ impl CommunitiesBackend for FakeBackend {
             return Err(error);
         }
         decoded(json!([{
-            "id": "comm", "name": "Community", "description": null, "avatar": null, "banner": null,
+            "id": "comm", "name": "Community", "description": null, "avatar": null,
+            "banner": self.community_banner.lock().unwrap().clone(),
             "createdAt": "2026-09-22T18:00:00.000Z",
         }]))
     }
@@ -901,6 +906,9 @@ impl VoiceBackend for FakeBackend {
         channel_id: String,
     ) -> BackendResult<wire::ChannelVoicePresenceResponseDto> {
         self.presence_requests.fetch_add(1, Ordering::SeqCst);
+        if let Some(error) = self.voice_presence_error.lock().unwrap().clone() {
+            return Err(error);
+        }
         let users = self.voice_users.lock().unwrap().clone();
         decoded(json!({ "channelId": channel_id, "count": users.len(), "users": users }))
     }

@@ -8,8 +8,8 @@ use super::lines::{CallStatus, MemberGroups, Mic, group_summaries};
 use super::{
     AllCommunitiesSheet, ChannelItem, ChannelSection, CommunityHeader, CommunityLeft,
     CommunityLeftAccess, DockCommunity, DockCurrent, DockStatus, Face, MemberSummary,
-    MembersIsland, Retry, RoomPerson, SheetCommunity, ShellDock, UserCard, VoiceRoomCard, column,
-    text_line,
+    MembersIsland, Retry, RoomPeople, RoomPerson, SheetCommunity, ShellDock, UserCard,
+    VoiceRoomCard, column, text_line,
 };
 use crate::kit::{AppFrame, Avatar, PhonePane, ThreeIslands, WidthRange, text_state};
 use crate::stories::Story;
@@ -191,6 +191,7 @@ struct Room {
     here: bool,
     speaking: Vec<&'static str>,
     can_join: bool,
+    people_state: RoomPeople,
 }
 
 fn room(id: &'static str, name: &str, people: Vec<RoomPerson>) -> Room {
@@ -201,6 +202,7 @@ fn room(id: &'static str, name: &str, people: Vec<RoomPerson>) -> Room {
         here: false,
         speaking: Vec::new(),
         can_join: true,
+        people_state: RoomPeople::Known,
     }
 }
 
@@ -420,6 +422,10 @@ struct Scene {
     members_button: bool,
     right_open: Option<bool>,
     pane: PhonePane,
+    /// Channels with notifications off.
+    muted: &'static [&'static str],
+    /// The banner picture behind the community header, as a gradient.
+    banner: Option<([u8; 3], [u8; 3])>,
 }
 
 fn base() -> Scene {
@@ -449,6 +455,8 @@ fn base() -> Scene {
         members_button: false,
         right_open: None,
         pane: PhonePane::Left,
+        muted: &[],
+        banner: None,
     }
 }
 
@@ -612,6 +620,12 @@ impl Render for Demo {
             .on_menu(toggle_menu)
             .on_menu_close(close_menu.clone())
             .on_settings(close_menu.clone())
+            .on_mark_read(close_menu.clone())
+            .on_notifications(close_menu.clone())
+            .banner_preview(
+                s.banner
+                    .map(|(from, to)| crate::profile::stories::picture(900, 200, from, to)),
+            )
             .on_leave(close_menu);
         if s.members_button && s.members.is_some() {
             header = header.on_show_members(show_members);
@@ -619,6 +633,7 @@ impl Render for Demo {
         let channels = ChannelSection::new(s.channels.clone(), s.channel_face.clone())
             .selected(s.selected.map(Into::into))
             .busy(s.busy.map(Into::into))
+            .muted(s.muted.iter().map(|id| (*id).to_owned()).collect())
             .has_rooms(!s.rooms.is_empty())
             .scroll(&self.left_scroll);
         let rooms = s
@@ -630,6 +645,7 @@ impl Render for Demo {
                     .you_are_here(room.here)
                     .open(s.selected == Some(room.id))
                     .can_join(room.can_join)
+                    .people_state(room.people_state.clone())
                     .speaking(
                         room.speaking
                             .iter()
@@ -1004,10 +1020,14 @@ pub fn stories() -> Vec<Story> {
                         },
                         RoomPerson {
                             muted: true,
+                            server_muted: true,
                             deafened: true,
                             ..person("u-gracie", "gracie")
                         },
-                        person("u-pri", "pri"),
+                        RoomPerson {
+                            muted_for_you: true,
+                            ..person("u-pri", "pri")
+                        },
                     ]
                 ),
             ],
@@ -1074,6 +1094,56 @@ pub fn stories() -> Vec<Story> {
         story!("community-left-not-member", || Scene {
             access: CommunityLeftAccess::NotMember,
             you: None,
+            ..left()
+        }),
+        // Who is in a voice room is still loading, or could not be loaded.
+        story!("community-left-voice-people-loading", || Scene {
+            rooms: vec![Room {
+                people_state: RoomPeople::Loading,
+                ..room("vc-squad", "Squad Up", Vec::new())
+            }],
+            ..left()
+        }),
+        story!("community-left-voice-people-failed", || Scene {
+            rooms: vec![
+                Room {
+                    people_state: RoomPeople::Failed(Retry::new(|_, _| {})),
+                    ..room("vc-squad", "Squad Up", Vec::new())
+                },
+                afk(),
+            ],
+            ..left()
+        }),
+        story!("community-left-voice-people-failed-light", || Scene {
+            mode: Mode::Light,
+            rooms: vec![Room {
+                people_state: RoomPeople::Failed(Retry::new(|_, _| {})),
+                ..room("vc-squad", "Squad Up", Vec::new())
+            }],
+            ..left()
+        }),
+        // Muted channels are dimmed and show no unread mark.
+        story!("community-left-muted-channels", || Scene {
+            muted: &["ch-lfg", "ch-clips"],
+            ..left()
+        }),
+        // A banner behind the header, the worst case for the text included (white, then black).
+        story!("community-left-banner", || Scene {
+            banner: Some(([230, 90, 60], [70, 40, 160])),
+            ..left()
+        }),
+        story!("community-left-banner-light", || Scene {
+            mode: Mode::Light,
+            banner: Some(([230, 90, 60], [70, 40, 160])),
+            ..left()
+        }),
+        story!("community-left-banner-white", || Scene {
+            banner: Some(([255, 255, 255], [255, 255, 255])),
+            ..left()
+        }),
+        story!("community-left-banner-black-light", || Scene {
+            mode: Mode::Light,
+            banner: Some(([0, 0, 0], [0, 0, 0])),
             ..left()
         }),
         story!("community-left-user-muted", || Scene {

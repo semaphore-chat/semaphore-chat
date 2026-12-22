@@ -28,7 +28,7 @@ pub fn level_tooltip(own: Option<NotifyLevel>, default: NotifyLevel) -> String {
     }
 }
 
-fn level_icon(level: NotifyLevel) -> LoungeIcon {
+pub(crate) fn level_icon(level: NotifyLevel) -> LoungeIcon {
     match level {
         NotifyLevel::All => LoungeIcon::BellRing,
         NotifyLevel::Mentions => LoungeIcon::AtSign,

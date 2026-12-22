@@ -18,8 +18,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, OwnPresence,
-    SessionState, UserView, VoiceRoom, VoiceStatus, VoiceView,
+    ChannelKind, ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView,
+    LoadState, LocalMediaView, NotifyLevel, OwnPresence, SessionState, UserView, VoiceRoom,
+    VoiceStatus, VoiceView,
 };
 use semaphore_core::{ConnectionState, CoreEvent};
 use std::cell::{Cell, RefCell};
@@ -1982,7 +1983,13 @@ fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
         .voice_users
         .iter()
         .map(|user| {
-            let person = super::frame::room_person(&row, user, None, &Default::default());
+            let person = super::frame::room_person(
+                &row,
+                user,
+                None,
+                &Default::default(),
+                &Default::default(),
+            );
             (person.id, person.muted, person.deafened)
         })
         .collect();
@@ -1996,7 +2003,13 @@ fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
         ]
     );
     // Presence has no Live, camera or watch state: nothing to watch from there.
-    let ana = super::frame::room_person(&row, &row.voice_users[0], None, &Default::default());
+    let ana = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        None,
+        &Default::default(),
+        &Default::default(),
+    );
     assert!(!ana.streaming && !ana.camera && !ana.watchable);
 }
 
@@ -2023,7 +2036,13 @@ fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others(
     };
     let mut watched = crate::voice::WatchSet::new();
     watched.insert(Watch::new("ana-identity", StreamKind::Screen));
-    let person = super::frame::room_person(&row, &row.voice_users[0], Some(&ana), &watched);
+    let person = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        Some(&ana),
+        &watched,
+        &Default::default(),
+    );
     assert!(person.streaming && person.camera && person.watchable);
     assert!(person.watching_screen && !person.watching_camera);
     assert!(person.muted && person.deafened);
@@ -2032,7 +2051,13 @@ fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others(
         is_self: true,
         ..ana
     };
-    let mine = super::frame::room_person(&row, &row.voice_users[0], Some(&me), &watched);
+    let mine = super::frame::room_person(
+        &row,
+        &row.voice_users[0],
+        Some(&me),
+        &watched,
+        &Default::default(),
+    );
     assert!(mine.streaming && !mine.watchable);
 }
 
@@ -2133,5 +2158,173 @@ fn the_live_and_camera_buttons_of_your_room_watch_and_stop_watching(cx: &mut Tes
             .iter()
             .any(|event| matches!(event, ShellEvent::Navigated(_))),
         "the row still opens the room"
+    );
+}
+
+fn right_click(cx: &mut VisualTestContext, id: &str) {
+    let id = id.to_owned();
+    cx.update(|window, cx| window.right_click(id, cx));
+    draw(cx);
+}
+
+#[gpui_kit::test]
+fn a_channel_rows_menu_marks_it_read_and_sets_its_level(cx: &mut TestAppContext) {
+    let (_, cx, events, _) = shell_on(cx, 1280., general(), Rc::new(Noisy));
+    right_click(cx, "channel-general");
+    assert!(has(cx, "channel-menu"), "a right-click opens the menu");
+    click(cx, "channel-mark-read");
+    assert!(!has(cx, "channel-menu"), "the choice closes it");
+    right_click(cx, "channel-general");
+    click(cx, "channel-level-muted");
+    let sent = events.borrow();
+    assert!(sent.contains(&ShellEvent::MarkChannelRead {
+        channel_id: "general".into()
+    }));
+    assert!(sent.contains(&ShellEvent::SetChannelLevel {
+        channel_id: "general".into(),
+        level: Some(NotifyLevel::Muted),
+    }));
+}
+
+#[gpui_kit::test]
+fn the_community_menu_marks_everything_read(cx: &mut TestAppContext) {
+    let (view, cx, events, _) = shell(cx, 1280., general());
+    click(cx, "community-menu");
+    click(cx, "community-mark-read");
+    assert_eq!(
+        count(&events, |event| matches!(
+            event,
+            ShellEvent::MarkCommunityRead { community_id } if community_id == "c1"
+        )),
+        1
+    );
+    click(cx, "community-menu");
+    click(cx, "community-notifications");
+    let route = cx.update(|_, cx| view.read(cx).nav().current().clone());
+    assert_eq!(
+        route,
+        Route::Settings {
+            tab: crate::settings::SettingsTab::Notifications
+        }
+    );
+}
+
+#[gpui_kit::test]
+fn a_muted_channel_is_dimmed_and_says_so(cx: &mut TestAppContext) {
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), Rc::new(Noisy));
+    let label = cx.update(|window, _| {
+        window
+            .find("channel-random")
+            .label()
+            .unwrap_or_default()
+            .to_owned()
+    });
+    assert!(label.contains("muted"), "{label}");
+    assert!(!label.contains("unread"), "{label}");
+}
+
+#[gpui_kit::test]
+fn dimming_reads_only_levels_already_known(cx: &mut TestAppContext) {
+    let fetched = Rc::new(std::cell::Cell::new(0));
+    let source = Rc::new(Quiet(fetched.clone()));
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), source);
+    let label = cx.update(|window, _| {
+        window
+            .find("channel-random")
+            .label()
+            .unwrap_or_default()
+            .to_owned()
+    });
+    assert!(label.contains("muted"), "{label}");
+    assert_eq!(fetched.get(), 0, "no level was asked for");
+}
+
+/// [`Noisy`] whose levels are known, counting the reads that would fetch one.
+struct Quiet(Rc<std::cell::Cell<u32>>);
+
+impl ShellSource for Quiet {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>> {
+        Noisy.channels(community_id)
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        Couch.voice()
+    }
+    fn channel_notify(&self, _: &str) -> Option<ChannelNotifyLevelView> {
+        self.0.set(self.0.get() + 1);
+        None
+    }
+    fn channel_notify_known(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        Noisy.channel_notify(channel_id)
+    }
+}
+
+/// [`Couch`] with an unread channel that is muted, and levels it can read.
+struct Noisy;
+
+impl ShellSource for Noisy {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, _: &str) -> Load<Vec<ChannelRow>> {
+        let mut muted = channel("random", ChannelKind::Text, 1);
+        muted.unread_count = 3;
+        let mut general = channel("general", ChannelKind::Text, 0);
+        general.unread_count = 1;
+        Load::Ready(vec![general, muted])
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        Couch.voice()
+    }
+    fn channel_notify(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        let level = (channel_id == "random").then_some(NotifyLevel::Muted);
+        Some(ChannelNotifyLevelView {
+            state: LoadState::Ready,
+            level,
+            effective: level.unwrap_or(NotifyLevel::Mentions),
+        })
+    }
+}
+
+#[test]
+fn a_row_says_whose_mute_it_is_and_that_you_muted_them() {
+    let row = voice_row();
+    let for_you = std::collections::HashSet::from(["di".to_string()]);
+    let marks: Vec<(String, bool, bool)> = row
+        .voice_users
+        .iter()
+        .map(|user| {
+            let person = super::frame::room_person(&row, user, None, &Default::default(), &for_you);
+            (person.id, person.server_muted, person.muted_for_you)
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("ana".into(), false, false),
+            ("bo".into(), true, false),
+            ("cy".into(), true, false),
+            ("di".into(), false, true),
+        ]
     );
 }

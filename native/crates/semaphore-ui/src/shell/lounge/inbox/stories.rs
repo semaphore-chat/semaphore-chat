@@ -280,6 +280,8 @@ struct Scene {
     has_more: bool,
     /// Who in a group is around, as the group aside shows it.
     around: Around,
+    /// The conversation whose call this device is in.
+    in_call: Option<&'static str>,
 }
 
 /// How a group's presence reads in a story.
@@ -342,6 +344,20 @@ fn presence_of_scene(row: &DmRow, around: Around) -> Option<semaphore_core::mode
     }
 }
 
+/// An unnamed group of six (the viewer and five others), the newest conversation.
+fn with_unnamed_group() -> Vec<DmRow> {
+    let mut all = conversations();
+    all.push(dm(
+        "dm-unnamed",
+        None,
+        vec![ava(), ben(), cleo(), dev(), aiko()],
+        Some(("u-ben", "who's in?", NOW - MINUTE)),
+        0,
+        false,
+    ));
+    all
+}
+
 fn base() -> Scene {
     Scene {
         mode: Mode::Dark,
@@ -356,6 +372,7 @@ fn base() -> Scene {
         friends_online: 0,
         friends_open: false,
         has_more: false,
+        in_call: None,
         around: Around::Mixed,
     }
 }
@@ -526,6 +543,7 @@ fn demo(scene: fn() -> Scene, window: &mut Window, cx: &mut App) -> AnyView {
         inbox.set_friends_open(scene.friends_open, cx);
         inbox.set_tab(scene.tab, cx);
         inbox.set_selected(scene.selected.map(str::to_owned), cx);
+        inbox.set_in_call(scene.in_call.map(str::to_owned), cx);
     });
     let aside = cx.new(DmAside::new);
     let presence = selected
@@ -640,6 +658,17 @@ pub(crate) fn stories() -> Vec<Story> {
         }),
         story!("shell-inbox-error-light", || light(Scene {
             dm_state: failing(),
+            ..base()
+        })),
+        story!("shell-inbox-in-call", || Scene {
+            dms: with_unnamed_group(),
+            in_call: Some("dm-unnamed"),
+            ..base()
+        }),
+        story!("shell-inbox-in-call-selected-light", || light(Scene {
+            dms: with_unnamed_group(),
+            in_call: Some("dm-ava"),
+            selected: Some("dm-ava"),
             ..base()
         })),
         story!("shell-inbox-long-names", || Scene {

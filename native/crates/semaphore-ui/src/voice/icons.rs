@@ -2,7 +2,36 @@
 //! texture to its rectangle, so the tile draws its corners back on top. The icons in the voice UI
 //! are the design system's (`LoungeIcon`), not this module's business any more.
 
+use crate::kit::{Icon, with_tip};
+use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
+
+/// A person's mark in a voice list or grid (muted, deafened, …): the icon, with `label` as its
+/// hover text and accessible name.
+pub(crate) fn voice_mark(
+    id: String,
+    icon: LoungeIcon,
+    color: Hsla,
+    label: &'static str,
+) -> AnyElement {
+    with_tip(
+        div()
+            .id(SharedString::from(id))
+            .test_support()
+            .role(Role::Image)
+            .aria_label(label),
+        label,
+    )
+    .flex()
+    .flex_shrink_0()
+    .child(
+        Icon::new(icon)
+            .size(semaphore_design::lounge::ICON_SM)
+            .color(color),
+    )
+    .into_any_element()
+}
 
 /// What lies outside a rounded corner, one per corner, for a video clipped to a square tile.
 const CORNERS: [(&str, &str); 4] = [
