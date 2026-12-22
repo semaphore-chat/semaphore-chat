@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.attachmentLimit
 
 /**
  * The largest attachment Android sends: sending reads each file whole into memory ([readCapped]),
@@ -59,6 +60,16 @@ fun androidAttachmentLimit(serverBytes: Long?): Long =
  */
 fun uploadLimitNow(core: SemaphoreCoreInterface): Long =
     ComposerCaps.maxFileBytes(core.serverInfo()?.maxFileBytes?.toLong())
+
+/**
+ * The server's cap for a file of [mimeType] as it is now (the smaller of its limit and the type's
+ * own), no more than [maxFileBytes]; [maxFileBytes] itself from a server that sends no caps.
+ */
+fun typeLimitNow(core: SemaphoreCoreInterface, mimeType: String, maxFileBytes: Long): Long {
+    val info = core.serverInfo()?.takeIf { it.attachmentTypeCaps != null } ?: return maxFileBytes
+    val cap = attachmentLimit(info, mimeType.lowercase())?.toLong() ?: return maxFileBytes
+    return minOf(maxFileBytes, cap)
+}
 
 /** The most a pick may read now: [uploadLimitNow], capped for this phone's heap. */
 fun attachmentReadLimit(core: SemaphoreCoreInterface): Long =
@@ -100,15 +111,16 @@ fun attachProblem(
     canAttach: Boolean,
     channelName: String,
     maxFileBytes: Long = ComposerCaps.MAX_FILE_BYTES,
+    limitOf: (PickedFile) -> Long = { maxFileBytes },
 ): String? {
     if (!canAttach) {
         return if (channelName.isEmpty()) "Attaching files is turned off in this channel" else "Attaching files is turned off in #$channelName"
     }
     // The server's limit is the one named when it is the tighter: past it the upload would fail anyway.
-    picked.firstOrNull { (it.sizeBytes ?: 0) > maxFileBytes }?.let {
-        return "File \"${it.name}\" exceeds the ${fileSizeText(maxFileBytes)} size limit"
+    picked.firstOrNull { (it.sizeBytes ?: 0) > limitOf(it) }?.let {
+        return "File \"${it.name}\" exceeds the ${fileSizeText(limitOf(it))} size limit"
     }
-    picked.firstOrNull { (it.sizeBytes ?: 0) > androidAttachmentLimit(maxFileBytes) }?.let {
+    picked.firstOrNull { (it.sizeBytes ?: 0) > androidAttachmentLimit(limitOf(it)) }?.let {
         return "File \"${it.name}\" is too large to send from this phone (max ${fileSizeText(ANDROID_MAX_ATTACHMENT_BYTES)})"
     }
     if (queued + picked.size > ComposerCaps.MAX_FILES) return "Maximum ${ComposerCaps.MAX_FILES} files per message"

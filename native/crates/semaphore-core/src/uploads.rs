@@ -4,12 +4,12 @@
 //! `updateMessage`, which settles the row like any edit.
 //!
 //! A failed upload stays on its row with the server's reason until it's retried or removed; removing
-//! one releases its pending slot (an attach with no file). Core holds each file's bytes only until
-//! that file has been attached or removed.
+//! one releases its pending slot (an attach with no file). Core holds each file's bytes (or its
+//! path, deleting a copy it was given) only until that file has been attached or removed.
 
-use crate::backend::{FileUpload, UploadProgress};
+use crate::backend::{FileUpload, UploadProgress, UploadSource};
 use crate::client::{Core, Effect, State};
-use crate::model::{Conversation, DraftFile, ErrorView, UploadView};
+use crate::model::{Conversation, ErrorView, OutgoingFile, UploadView};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use semaphore_wire::enums::ResourceType;
@@ -27,7 +27,9 @@ pub(crate) struct UploadFile {
     id: u64,
     name: String,
     mime_type: String,
-    bytes: Arc<Vec<u8>>,
+    source: UploadSource,
+    /// Measured when the job was made.
+    size: u64,
     sent: u64,
     failed: Option<ErrorView>,
     running: bool,
@@ -56,7 +58,7 @@ impl UploadJob {
     pub fn new(
         conversation: Conversation,
         client_id: String,
-        files: Vec<DraftFile>,
+        files: Vec<OutgoingFile>,
         has_text: bool,
         next: &mut u64,
     ) -> Self {
@@ -64,11 +66,13 @@ impl UploadJob {
             .into_iter()
             .map(|file| {
                 *next += 1;
+                let source = UploadSource::new(file.body);
                 UploadFile {
                     id: *next,
                     name: file.name,
                     mime_type: file.mime_type,
-                    bytes: Arc::new(file.bytes),
+                    size: source.size(),
+                    source,
                     sent: 0,
                     failed: None,
                     running: false,
@@ -94,7 +98,7 @@ impl UploadJob {
             .map(|file| UploadView {
                 id: file.id,
                 name: file.name.clone(),
-                size_bytes: file.bytes.len() as u64,
+                size_bytes: file.size,
                 sent_bytes: file.sent,
                 failed: file.failed.clone(),
             })
@@ -233,20 +237,20 @@ impl Core {
                 Some((
                     message_id.clone(),
                     file.id,
+                    file.size,
                     FileUpload {
                         filename: file.name.clone(),
                         mime_type: file.mime_type.clone(),
-                        bytes: file.bytes.clone(),
+                        source: file.source.clone(),
                         resource_type: ResourceType::MessageAttachment,
                         resource_id: Some(message_id.clone()),
                     },
                     cancelled,
                 ))
             });
-            let Some((message_id, file_id, upload, cancelled)) = next else {
+            let Some((message_id, file_id, total, upload, cancelled)) = next else {
                 return;
             };
-            let total = upload.bytes.len() as u64;
             let progress = self.progress(nonce.clone(), file_id, total);
             let uploaded = tokio::select! {
                 biased;

@@ -5,16 +5,23 @@ use crate::messages;
 use crate::{Inner, lock, png};
 use axum::Router;
 use axum::body::Bytes;
+use axum::extract::DefaultBodyLimit;
 use axum::extract::{Path, State};
 use axum::http::{HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use axum::routing::{get, post};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 pub(super) fn routes() -> Router<Arc<Inner>> {
     Router::new()
-        .route("/api/file-upload", post(upload_file))
+        .route(
+            "/api/file-upload",
+            // axum's 2 MB default would refuse any real attachment.
+            post(upload_file).layer(DefaultBodyLimit::disable()),
+        )
         .route("/api/messages/{id}/attachments", post(add_attachment))
         .route("/__fixtures/{name}", get(fixture_image))
         .route("/api/file/{id}", get(get_file))
@@ -398,6 +405,22 @@ async fn fixture_image(Path(name): Path<String>) -> Response {
     image_response(&name, "fixture", None)
 }
 
+async fn digest(
+    mut field: axum::extract::multipart::Field<'_>,
+    filename: &str,
+) -> Result<crate::UploadDigest, axum::extract::multipart::MultipartError> {
+    let (mut hash, mut size) = (Sha256::new(), 0u64);
+    while let Some(chunk) = field.chunk().await? {
+        size += chunk.len() as u64;
+        hash.update(&chunk);
+    }
+    Ok(crate::UploadDigest {
+        filename: filename.to_owned(),
+        size,
+        sha256: hash.finalize().into(),
+    })
+}
+
 /// `POST /api/file-upload`: keeps the file and answers with its record. The id is a UUID, as the
 /// attach call's DTO requires.
 async fn upload_file(
@@ -406,6 +429,8 @@ async fn upload_file(
     mut multipart: axum::extract::Multipart,
 ) -> Response {
     let (mut file, mut resource_type, mut resource_id) = (None, None, None);
+    let counting = inner.count_uploads.load(Ordering::Relaxed);
+    let mut counted = None;
     while let Ok(Some(field)) = multipart.next_field().await {
         match field.name().unwrap_or_default() {
             "file" => {
@@ -414,7 +439,15 @@ async fn upload_file(
                     .content_type()
                     .unwrap_or("application/octet-stream")
                     .to_owned();
-                match field.bytes().await {
+                let received = if counting {
+                    digest(field, &filename).await.map(|digest| {
+                        counted = Some(digest);
+                        Default::default()
+                    })
+                } else {
+                    field.bytes().await
+                };
+                match received {
                     Ok(bytes) => {
                         file = Some(crate::StoredFile {
                             uploaded_by: String::new(),
@@ -440,6 +473,12 @@ async fn upload_file(
     let (Some(mut file), Some(resource_type)) = (file, resource_type) else {
         return invalid("file and resourceType are required");
     };
+    let size = counted
+        .as_ref()
+        .map_or(file.bytes.len() as u64, |digest| digest.size);
+    if let Some(digest) = counted {
+        lock(&inner.upload_digests).push(digest);
+    }
     let uploader = inner.user_of(super::bearer_token(&headers));
     file.uploaded_by = uploader.clone();
     file.resource_type = resource_type.clone();
@@ -476,7 +515,7 @@ async fn upload_file(
         "id": id, "checksum": "fake", "deletedAt": null, "fileCommunityId": file_community_id,
         "fileMessageId": file_message_id, "fileType": file_type, "fileUserId": file_user_id,
         "filename": file.filename, "mimeType": file.mime_type, "resourceType": resource_type,
-        "size": file.bytes.len(), "storagePath": format!("fake/{id}"), "storageType": "LOCAL",
+        "size": size, "storagePath": format!("fake/{id}"), "storageType": "LOCAL",
         "hasThumbnail": file.has_thumbnail(), "height": file.height, "width": file.width,
         "thumbnailPath": thumbnail_path, "uploadedAt": inner.now(), "uploadedById": uploader,
     });

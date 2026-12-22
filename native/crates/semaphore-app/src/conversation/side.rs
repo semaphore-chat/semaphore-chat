@@ -585,6 +585,7 @@ impl ConversationPane {
             drafts: self.drafts.clone(),
             placeholder: "Reply in thread...".into(),
             max_file_bytes: self.max_file_bytes(),
+            attachment_type_caps: self.attachment_type_caps(),
             mode: ComposerMode::Thread,
         };
         let composer = cx.new(|cx| {
@@ -1596,6 +1597,7 @@ pub(crate) mod tests {
                     drafts: pane.drafts.clone(),
                     placeholder: "Message".into(),
                     max_file_bytes: pane.max_file_bytes(),
+                    attachment_type_caps: pane.attachment_type_caps(),
                     mode: ComposerMode::Send,
                 };
                 pane.composer = Some(cx.new(|cx| Composer::new(config, window, cx)));

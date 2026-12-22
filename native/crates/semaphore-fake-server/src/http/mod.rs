@@ -41,6 +41,7 @@ use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{any, post};
+use futures_util::StreamExt;
 use semaphore_wire::enums::PresenceStatus;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -195,6 +196,10 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
         && let Some(required) = inner.required_access_token()
         && bearer_token(request.headers()) != Some(required.as_str())
     {
+        // Read what is being sent first, as the real server and its proxy do: an answer over an
+        // unread upload closes the connection, and the client never hears the 401.
+        let mut body = request.into_body().into_data_stream();
+        while let Some(Ok(_)) = body.next().await {}
         let response = inner.error(401, "UNAUTHENTICATED", "Access token expired", false);
         inner.record_http(
             method.as_str(),

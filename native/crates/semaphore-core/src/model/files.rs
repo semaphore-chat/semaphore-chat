@@ -1,6 +1,7 @@
 //! Files on their way to a message.
 
 use super::ErrorView;
+use std::path::PathBuf;
 
 /// A file to send with a message.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -8,6 +9,79 @@ pub struct DraftFile {
     pub name: String,
     pub mime_type: String,
     pub bytes: Vec<u8>,
+}
+
+/// A file to send with a message. Unlike [`DraftFile`] it can be read from disk as it uploads, so
+/// a large file is never held in memory.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutgoingFile {
+    pub name: String,
+    pub mime_type: String,
+    pub body: FileBody,
+}
+
+/// Where an [`OutgoingFile`]'s bytes are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileBody {
+    Bytes(Vec<u8>),
+    /// A file, opened and measured again at each upload attempt.
+    Path {
+        path: PathBuf,
+        /// The file is the sender's own copy: core deletes it once it is attached, removed or the
+        /// session ends. Core takes it over only for a send it accepts, so a refused one leaves it.
+        delete_when_done: bool,
+    },
+}
+
+impl Default for FileBody {
+    fn default() -> Self {
+        Self::Bytes(Vec::new())
+    }
+}
+
+impl From<DraftFile> for OutgoingFile {
+    fn from(file: DraftFile) -> Self {
+        Self {
+            name: file.name,
+            mime_type: file.mime_type,
+            body: FileBody::Bytes(file.bytes),
+        }
+    }
+}
+
+/// A MIME type from a file name's extension: the common ones, and octet-stream for the rest.
+pub fn mime_for(name: &str) -> String {
+    let extension = name
+        .rsplit_once('.')
+        .map(|(_, extension)| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "txt" | "log" | "md" => "text/plain",
+        "json" => "application/json",
+        "zip" => "application/zip",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        "mkv" => "video/x-matroska",
+        "ogv" => "video/ogg",
+        "avi" => "video/x-msvideo",
+        "mp3" => "audio/mpeg",
+        "m4a" => "audio/mp4",
+        "aac" => "audio/aac",
+        "ogg" | "oga" => "audio/ogg",
+        "opus" => "audio/opus",
+        "flac" => "audio/flac",
+        "wav" => "audio/wav",
+        _ => "application/octet-stream",
+    }
+    .to_owned()
 }
 
 /// A file of this client's on its way to a message it sent.

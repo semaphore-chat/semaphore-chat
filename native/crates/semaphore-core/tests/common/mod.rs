@@ -1060,7 +1060,7 @@ impl FilesBackend for FakeBackend {
         file: semaphore_core::backend::FileUpload,
         progress: semaphore_core::backend::UploadProgress,
     ) -> BackendResult<wire::FileUploadResponseDto> {
-        let size = file.bytes.len();
+        let size = file.source.size() as usize;
         *self.upload_progress.lock().unwrap() = Some(progress.clone());
         self.uploads
             .lock()

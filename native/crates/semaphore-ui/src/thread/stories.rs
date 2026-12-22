@@ -111,6 +111,7 @@ fn composer(window: &mut Window, cx: &mut App) -> AnyView {
                 drafts,
                 placeholder: "Reply in thread...".into(),
                 max_file_bytes: None,
+                attachment_type_caps: None,
                 mode: crate::composer::ComposerMode::Thread,
             },
             window,

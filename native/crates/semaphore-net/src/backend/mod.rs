@@ -390,19 +390,37 @@ impl Inner {
         access: Option<&Token>,
         timeouts: Timeouts,
     ) -> Option<Arc<Client>> {
+        self.build_client(url, access, |headers| {
+            http_client_with_timeouts(headers, timeouts)
+        })
+    }
+
+    fn build_client(
+        &self,
+        url: &str,
+        access: Option<&Token>,
+        http: impl FnOnce(HeaderMap) -> Result<reqwest::Client, CoreError>,
+    ) -> Option<Arc<Client>> {
         let mut headers = self.base_headers();
         if let Some(Token(access)) = access {
             let mut value = HeaderValue::from_str(&format!("Bearer {access}")).ok()?;
             value.set_sensitive(true);
             headers.insert(AUTHORIZATION, value);
         }
-        match http_client_with_timeouts(headers, timeouts) {
+        match http(headers) {
             Ok(http) => Some(Arc::new(Client::new_with_client(url, http))),
             Err(error) => {
                 log::error!("cannot build the HTTP client: {error}");
                 None
             }
         }
+    }
+
+    /// [`build`](Self::build) for an upload: no read deadline, `upload::watched` keeps time.
+    fn build_uploader(&self, url: &str, access: Option<&Token>) -> Option<Arc<Client>> {
+        self.build_client(url, access, |headers| {
+            crate::build_http_client(headers, self.timeouts.connect, None)
+        })
     }
 
     /// Queues a write. Never blocks, so it is safe under the session lock, and it should be called
@@ -1018,4 +1036,5 @@ mod session;
 mod social;
 mod soundboard;
 mod threads;
+mod upload;
 pub mod voice;

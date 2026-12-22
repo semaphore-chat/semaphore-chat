@@ -8434,6 +8434,7 @@ dependencies = [
  "semaphore-platform-desktop",
  "semaphore-wire",
  "serde_json",
+ "sha2 0.10.9",
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite 0.26.2",

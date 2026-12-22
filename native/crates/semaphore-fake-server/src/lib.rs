@@ -147,6 +147,14 @@ pub(crate) struct Data {
     pub social: social::Social,
 }
 
+/// What arrived of an upload made while `set_count_uploads` was on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UploadDigest {
+    pub filename: String,
+    pub size: u64,
+    pub sha256: [u8; 32],
+}
+
 /// An uploaded file, kept in memory for the server's life.
 #[derive(Clone, Debug)]
 pub(crate) struct StoredFile {
@@ -228,6 +236,9 @@ pub(crate) struct Inner {
     next_sid: std::sync::atomic::AtomicU64,
     next_message: std::sync::atomic::AtomicU64,
     next_receipt: std::sync::atomic::AtomicU64,
+    /// `set_count_uploads`: uploads are hashed as they arrive and not kept.
+    pub count_uploads: std::sync::atomic::AtomicBool,
+    pub upload_digests: Mutex<Vec<UploadDigest>>,
     inflight: AtomicUsize,
     /// Responses whose handler has run and that `hold_responses` is holding now.
     held: AtomicUsize,
@@ -656,6 +667,8 @@ impl FakeServer {
             next_sid: std::sync::atomic::AtomicU64::new(0),
             next_message: std::sync::atomic::AtomicU64::new(0),
             next_receipt: std::sync::atomic::AtomicU64::new(0),
+            count_uploads: Default::default(),
+            upload_digests: Mutex::new(Vec::new()),
             inflight: AtomicUsize::new(0),
             held: AtomicUsize::new(0),
             queued: AtomicUsize::new(0),
@@ -847,6 +860,19 @@ impl FakeServer {
     /// returns too. Until this is called, any non-empty bearer is accepted.
     pub fn expire_access_token(&self) {
         self.inner.expire_access_token();
+    }
+
+    /// From now on an upload's bytes are only counted and hashed ([`Self::upload_digests`]), so a
+    /// test can send a large file without this server holding it.
+    pub fn set_count_uploads(&self, count: bool) {
+        self.inner
+            .count_uploads
+            .store(count, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The uploads received while counting, in order.
+    pub fn upload_digests(&self) -> Vec<UploadDigest> {
+        lock(&self.inner.upload_digests).clone()
     }
 
     /// Plays the browser's `POST /auth/desktop/authorize` for the signed-in fake user: mints the

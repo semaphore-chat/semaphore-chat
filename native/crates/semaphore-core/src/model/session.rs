@@ -33,6 +33,45 @@ pub enum SignOutReason {
     SignedOutElsewhere,
 }
 
+/// The most one attachment of each kind may be, in bytes (`attachmentTypeCaps`), by the prefix of
+/// its MIME type.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AttachmentTypeCaps {
+    pub image_bytes: u64,
+    pub video_bytes: u64,
+    pub audio_bytes: u64,
+    pub document_bytes: u64,
+}
+
+impl AttachmentTypeCaps {
+    fn for_mime(&self, mime_type: &str) -> u64 {
+        let mime_type = mime_type.to_ascii_lowercase();
+        if mime_type.starts_with("image/") {
+            self.image_bytes
+        } else if mime_type.starts_with("video/") {
+            self.video_bytes
+        } else if mime_type.starts_with("audio/") {
+            self.audio_bytes
+        } else {
+            self.document_bytes
+        }
+    }
+}
+
+/// The largest attachment of `mime_type` the server takes: the instance's limit or the type's cap,
+/// whichever is smaller; `None` when the server said neither.
+pub fn attachment_limit(
+    max_file_bytes: Option<u64>,
+    type_caps: Option<&AttachmentTypeCaps>,
+    mime_type: &str,
+) -> Option<u64> {
+    let cap = type_caps.map(|caps| caps.for_mime(mime_type));
+    match (max_file_bytes, cap) {
+        (Some(max), Some(cap)) => Some(max.min(cap)),
+        (max, cap) => max.or(cap),
+    }
+}
+
 /// What a server says about itself before anyone signs in.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerInfo {
@@ -40,6 +79,9 @@ pub struct ServerInfo {
     pub url: String,
     pub name: Option<String>,
     pub max_file_bytes: Option<u64>,
+    /// The per-type caps under `max_file_bytes` (`attachmentTypeCaps`); `None` from a server older
+    /// than the field, which then only the server enforces.
+    pub attachment_type_caps: Option<AttachmentTypeCaps>,
     /// The longest message text the server takes, in code points (`maxMessageLength`); 0 from a
     /// server older than the field (#1215), which has no limit: no counter, no local refusal.
     pub max_message_length: u32,
@@ -73,6 +115,15 @@ impl ServerInfo {
             max_file_bytes: u64::try_from(settings.max_file_size_bytes)
                 .ok()
                 .filter(|bytes| *bytes > 0),
+            attachment_type_caps: settings.attachment_type_caps.as_ref().map(|caps| {
+                let bytes = |value: i64| u64::try_from(value).unwrap_or(0);
+                AttachmentTypeCaps {
+                    image_bytes: bytes(caps.image_bytes),
+                    video_bytes: bytes(caps.video_bytes),
+                    audio_bytes: bytes(caps.audio_bytes),
+                    document_bytes: bytes(caps.document_bytes),
+                }
+            }),
             max_message_length: settings
                 .max_message_length
                 .and_then(|length| u32::try_from(length).ok())
@@ -118,4 +169,67 @@ pub enum RestoreOutcome {
     Refused,
     /// The server didn't answer, or failed. The stored session is kept: try again.
     Unreachable { error: ErrorView },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MB: u64 = 1024 * 1024;
+
+    fn caps() -> AttachmentTypeCaps {
+        AttachmentTypeCaps {
+            image_bytes: 25 * MB,
+            video_bytes: 500 * MB,
+            audio_bytes: 50 * MB,
+            document_bytes: 100 * MB,
+        }
+    }
+
+    #[test]
+    fn a_type_cap_and_the_instance_limit_the_smaller_wins() {
+        let caps = caps();
+        let limit = |max, mime| attachment_limit(max, Some(&caps), mime);
+        let big = Some(1000 * MB);
+        assert_eq!(limit(big, "image/png"), Some(25 * MB));
+        assert_eq!(limit(big, "IMAGE/PNG"), Some(25 * MB));
+        assert_eq!(limit(big, "video/mp4"), Some(500 * MB));
+        assert_eq!(limit(big, "audio/ogg"), Some(50 * MB));
+        assert_eq!(limit(big, "application/zip"), Some(100 * MB));
+        assert_eq!(limit(big, ""), Some(100 * MB));
+        assert_eq!(limit(Some(10 * MB), "video/mp4"), Some(10 * MB));
+        assert_eq!(limit(None, "video/mp4"), Some(500 * MB));
+    }
+
+    #[test]
+    fn a_server_without_caps_leaves_the_instance_limit() {
+        assert_eq!(attachment_limit(Some(7), None, "image/png"), Some(7));
+        assert_eq!(attachment_limit(None, None, "image/png"), None);
+    }
+
+    #[test]
+    fn settings_decode_with_and_without_the_caps() {
+        let mut json = serde_json::json!({
+            "name": "n", "registrationMode": "OPEN", "maxFileSizeBytes": 10,
+            "maxMessageLength": 4000, "passwordResetEnabled": false,
+            "desktopBrowserLogin": false, "gifSearchEnabled": false,
+        });
+        let read = |json: &serde_json::Value| {
+            let settings = serde_json::from_value(json.clone()).expect("decodes");
+            ServerInfo::from_settings("u".into(), &settings, false).attachment_type_caps
+        };
+        assert_eq!(read(&json), None);
+        json["attachmentTypeCaps"] = serde_json::json!({
+            "imageBytes": 1, "videoBytes": 2, "audioBytes": 3, "documentBytes": 4,
+        });
+        assert_eq!(
+            read(&json),
+            Some(AttachmentTypeCaps {
+                image_bytes: 1,
+                video_bytes: 2,
+                audio_bytes: 3,
+                document_bytes: 4,
+            })
+        );
+    }
 }

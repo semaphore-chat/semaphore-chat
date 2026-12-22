@@ -29,7 +29,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::backend::{BackendError, BackendResult, FileUpload, UploadProgress};
+use crate::backend::{BackendError, BackendResult, FileUpload, UploadProgress, UploadSource};
 use crate::cache::{CacheValue, QueryKey, keys};
 use crate::client::{Core, Effect, Services, State, user_view};
 use crate::model::{
@@ -954,7 +954,7 @@ impl Core {
         let upload = FileUpload {
             filename: file.name,
             mime_type: file.mime_type,
-            bytes: Arc::new(file.bytes),
+            source: UploadSource::Bytes(Arc::new(file.bytes)),
             resource_type,
             resource_id: Some(resource_id.to_owned()),
         };

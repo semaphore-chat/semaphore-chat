@@ -260,6 +260,13 @@ async fn public_settings(State(inner): State<Arc<Inner>>) -> Response {
         "name": "Semaphore fake server",
         "registrationMode": "INVITE_ONLY",
         "maxFileSizeBytes": 10 * 1024 * 1024,
+        // The backend's `attachmentCapFor` numbers.
+        "attachmentTypeCaps": {
+            "imageBytes": 25 * 1024 * 1024,
+            "videoBytes": 500 * 1024 * 1024,
+            "audioBytes": 50 * 1024 * 1024,
+            "documentBytes": 100 * 1024 * 1024,
+        },
         "maxMessageLength": 4000,
         "gifSearchEnabled": false,
         "passwordResetEnabled": false,

@@ -20,7 +20,8 @@ use gpui_kit::accesskit::Live;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::commands::messages::{OpenFailure, open_failure};
-use semaphore_core::model::{AttachmentView, DraftFile};
+pub use semaphore_core::model::mime_for;
+use semaphore_core::model::{AttachmentView, FileBody, OutgoingFile};
 use semaphore_core::model::{
     ChannelModeration, ChannelPermissions, ChannelRow, Conversation, ListOp, MentionCandidate,
     MessageRow, SessionState, ViewKey,
@@ -302,6 +303,12 @@ impl ConversationPane {
     /// `None` when the server sent none, so they keep the web's 10 MB (`MAX_FILE_BYTES`).
     fn max_file_bytes(&self) -> Option<u64> {
         self.core.server_info().and_then(|info| info.max_file_bytes)
+    }
+
+    fn attachment_type_caps(&self) -> Option<semaphore_core::model::AttachmentTypeCaps> {
+        self.core
+            .server_info()
+            .and_then(|info| info.attachment_type_caps)
     }
 
     /// Keyboard focus to the composer, for a conversation the shell just landed on or re-selected.
@@ -594,6 +601,7 @@ impl ConversationPane {
                     drafts: self.drafts.clone(),
                     placeholder: self.placeholder(),
                     max_file_bytes: self.max_file_bytes(),
+                    attachment_type_caps: self.attachment_type_caps(),
                     mode: semaphore_ui::composer::ComposerMode::Send,
                 };
                 let composer = cx.new(|cx| {
@@ -1162,63 +1170,43 @@ enum FileSource {
     Bytes(String, Vec<u8>),
 }
 
-/// The composer's files as core takes them: bytes, a name and a MIME type. Fails the send, with
-/// the composer's draft put back, if one can't be read.
-fn read_files(files: &[FileSource]) -> Result<Vec<DraftFile>, semaphore_core::CoreError> {
+/// The composer's files as core takes them. A file on disk is only opened and measured here, and
+/// read as it uploads. Fails the send, with the composer's draft put back, if one can't be opened.
+fn read_files(files: Vec<FileSource>) -> Result<Vec<OutgoingFile>, semaphore_core::CoreError> {
     files
-        .iter()
+        .into_iter()
         .map(|file| {
-            let (name, bytes) = match file {
-                FileSource::Path(name, path) => (
-                    name,
-                    std::fs::read(path).map_err(|error| semaphore_core::CoreError::Failed {
-                        message: format!("couldn't read {name}: {error}"),
-                    })?,
-                ),
-                FileSource::Bytes(name, bytes) => (name, bytes.clone()),
+            let (name, body) = match file {
+                FileSource::Path(name, path) => {
+                    let regular = std::fs::File::open(&path)
+                        .and_then(|file| file.metadata())
+                        .and_then(|meta| {
+                            meta.is_file()
+                                .then_some(())
+                                .ok_or_else(|| std::io::Error::other("not a file"))
+                        });
+                    if let Err(error) = regular {
+                        return Err(semaphore_core::CoreError::Failed {
+                            message: format!("couldn't read {name}: {error}"),
+                        });
+                    }
+                    (
+                        name,
+                        FileBody::Path {
+                            path,
+                            delete_when_done: false,
+                        },
+                    )
+                }
+                FileSource::Bytes(name, bytes) => (name, FileBody::Bytes(bytes)),
             };
-            Ok(DraftFile {
-                name: name.clone(),
-                mime_type: mime_for(name),
-                bytes,
+            Ok(OutgoingFile {
+                mime_type: mime_for(&name),
+                name,
+                body,
             })
         })
         .collect()
-}
-
-/// A MIME type from a file name's extension: the common ones, and octet-stream for the rest.
-pub fn mime_for(name: &str) -> String {
-    let extension = name
-        .rsplit_once('.')
-        .map(|(_, extension)| extension.to_ascii_lowercase())
-        .unwrap_or_default();
-    match extension.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "svg" => "image/svg+xml",
-        "pdf" => "application/pdf",
-        "txt" | "log" | "md" => "text/plain",
-        "json" => "application/json",
-        "zip" => "application/zip",
-        "mp4" | "m4v" => "video/mp4",
-        "mov" => "video/quicktime",
-        "webm" => "video/webm",
-        "mkv" => "video/x-matroska",
-        "ogv" => "video/ogg",
-        "avi" => "video/x-msvideo",
-        "mp3" => "audio/mpeg",
-        "m4a" => "audio/mp4",
-        "aac" => "audio/aac",
-        "ogg" | "oga" => "audio/ogg",
-        "opus" => "audio/opus",
-        "flac" => "audio/flac",
-        "wav" => "audio/wav",
-        _ => "application/octet-stream",
-    }
-    .to_owned()
 }
 
 impl Render for ConversationPane {

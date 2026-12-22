@@ -126,6 +126,7 @@ fn new_composer(
                 drafts,
                 placeholder: placeholder.into(),
                 max_file_bytes: None,
+                attachment_type_caps: None,
                 mode,
             },
             window,

@@ -66,35 +66,36 @@ impl Client {
     }
 }
 
-/// How big each piece of a streamed upload is, and so how often progress is heard.
-const UPLOAD_CHUNK: usize = 64 * 1024;
-
 impl Client {
-    /// [`upload_file`](Self::upload_file) from shared bytes, streamed so `progress` hears how many
-    /// have gone. Fails as the generated calls do, so a caller can refresh and retry the same way.
+    /// [`upload_file`](Self::upload_file) with the file's bytes as a stream of exactly `length`
+    /// bytes, so the caller can read them as they go. Fails as the generated calls do, so a caller
+    /// can refresh and retry the same way.
     // The generated calls' error type, so `HttpBackend` refreshes and retries this the same way.
     #[allow(clippy::result_large_err)]
-    pub async fn upload_file_streamed(
+    pub async fn upload_file_streamed<S>(
         &self,
         filename: &str,
         mime_type: &str,
-        bytes: std::sync::Arc<Vec<u8>>,
+        length: u64,
+        chunks: S,
         resource_type: &ResourceType,
         resource_id: Option<&str>,
-        progress: std::sync::Arc<dyn Fn(u64) + Send + Sync>,
-    ) -> Result<progenitor_client::ResponseValue<FileUploadResponseDto>, Error<()>> {
-        let total = bytes.len();
-        let chunks = futures_util::stream::iter((0..total.div_ceil(UPLOAD_CHUNK).max(1)).map(
-            move |index| {
-                let start = index * UPLOAD_CHUNK;
-                let end = (start + UPLOAD_CHUNK).min(total);
-                progress(end as u64);
-                Ok::<_, std::io::Error>(bytes[start..end].to_vec())
-            },
-        ));
+    ) -> Result<progenitor_client::ResponseValue<FileUploadResponseDto>, Error<()>>
+    where
+        S: futures_util::Stream<Item = std::io::Result<Vec<u8>>> + Send + 'static,
+    {
+        // reqwest wants a `Sync` stream; a mutex that is only ever locked by the one reader is.
+        let chunks = std::sync::Mutex::new(Box::pin(chunks));
+        let chunks = futures_util::stream::poll_fn(move |context| {
+            chunks
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .as_mut()
+                .poll_next(context)
+        });
         let part = reqwest::multipart::Part::stream_with_length(
             reqwest::Body::wrap_stream(chunks),
-            total as u64,
+            length,
         )
         .file_name(filename.to_owned())
         .mime_str(mime_type)
