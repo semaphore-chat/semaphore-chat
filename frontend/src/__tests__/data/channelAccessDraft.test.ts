@@ -33,6 +33,15 @@ describe('controlLock', () => {
     expect(controlLock(context({ actor: { bestPosition: null, held: 'all' } }), higher, VIEW)).toEqual({ disabled: false, blocked: [] });
   });
 
+  it('an allow the role does not need is not locked on a private channel', () => {
+    const sends = { ...higher, actions: [VIEW, 'CREATE_MESSAGE'] };
+    const storedRows = [{ targetType: 'ROLE' as const, roleId: 'r-admin', allow: ['CREATE_MESSAGE'], deny: [] }];
+    const actor = { bestPosition: 50, held: new Set([VIEW, 'CREATE_MESSAGE']) };
+    expect(controlLock(context({ storedRows, actor, roles: [top, sends, mine] }), sends, 'CREATE_MESSAGE').disabled).toBe(false);
+    // Still locked where the allow is all the role has
+    expect(controlLock(context({ storedRows, actor }), higher, 'CREATE_MESSAGE').disabled).toBe(true);
+  });
+
   it('View cannot be changed by someone who cannot see the channel', () => {
     expect(controlLock(context({ canView: false }), mine, VIEW).reason).toBe(
       'Only people who can see this channel can change who sees it.',

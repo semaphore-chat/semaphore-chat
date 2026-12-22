@@ -19,7 +19,7 @@
  *
  * Run: scripts/run-e2e.sh lounge-community
  */
-import type { APIRequestContext, Page } from '@playwright/test';
+import type { APIRequestContext, Locator, Page } from '@playwright/test';
 import { test, expect, TEST_USER, API_BASE, openSession, shot, createTestCommunity, generateTestName, deleteWorlds } from './fixtures';
 import { loungeWorld, registerFreshUser } from './fixtures/lounge';
 
@@ -483,7 +483,7 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       const editor = owner.page.getByRole('dialog', { name: 'Edit #staff' });
       await editor.getByRole('tab', { name: 'Permissions' }).click();
       await editor.getByRole('checkbox', { name: roleName }).check();
-      await expect(editor.getByRole('alert')).toContainText('They can read everything already posted.');
+      await expect(editor.getByRole('alert')).toContainText('can read everything already posted.');
       await shot(owner.page, testInfo, 'private-role');
       await editor.getByRole('button', { name: 'Save changes' }).click();
       await expect(editor).toBeHidden(EVENTUAL);
@@ -491,6 +491,59 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
     } finally {
       await owner.context.close();
       await member.context.close();
+    }
+  });
+
+  test('privacy and permissions are saved together: a role denied View never gets in, either way round', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const roleName = generateTestName('e2e-crew');
+    await giveCommunityRole(request, world.owner.token, world.c1.id, world.member.id, ['READ_CHANNEL'], roleName);
+    const staffId = world.c1.staffId!;
+    const read = async (channelId: string) =>
+      (await request.get(`${API_BASE}/messages/channel/${channelId}`, { headers: auth(world.member.token) })).status();
+    const owner = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/channels`);
+    const sent: string[] = [];
+    owner.page.on('request', (req) => {
+      if (['PATCH', 'PUT'].includes(req.method())) sent.push(req.method());
+    });
+    const edit = async (name: string) => {
+      await owner.page.getByRole('button', { name: `Edit #${name}` }).click();
+      const editor = owner.page.getByRole('dialog', { name: `Edit #${name}` });
+      await editor.getByRole('tab', { name: 'Permissions' }).click();
+      return editor;
+    };
+    const viewOfCrew = async (editor: Locator, state: 'Deny' | 'Inherit') => {
+      await editor.getByRole('button', { name: /Advanced permissions/ }).click();
+      await editor.getByRole('combobox', { name: 'Permissions for' }).click();
+      await owner.page.getByRole('option', { name: new RegExp(`^${roleName}`) }).click();
+      await editor.getByRole('radiogroup', { name: 'View channel' }).getByRole('radio', { name: state }).click();
+    };
+    try {
+      // Private to public, with the role denied in the same save
+      expect(await read(staffId)).toBe(403);
+      let editor = await edit('staff');
+      await editor.getByRole('switch', { name: /Private channel/ }).click();
+      await viewOfCrew(editor, 'Deny');
+      await editor.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editor).toBeHidden(EVENTUAL);
+      expect(sent).toEqual(['PUT']);
+      expect(await read(staffId)).toBe(403);
+
+      // And back: Private on, the deny lifted. The dialog says how many on its list stay.
+      editor = await edit('staff');
+      await editor.getByRole('switch', { name: /Private channel/ }).click();
+      await expect(editor.getByRole('alert')).toContainText('already on its list');
+      await expect(editor.getByRole('alert')).toContainText('The instance owner always sees it.');
+      await viewOfCrew(editor, 'Inherit');
+      // The Save stays in view however long the page is
+      await expect(editor.getByRole('button', { name: 'Save changes' })).toBeInViewport({ ratio: 1 });
+      await shot(owner.page, testInfo, 'private-again');
+      await editor.getByRole('button', { name: 'Save changes' }).click();
+      await expect(editor).toBeHidden(EVENTUAL);
+      expect(sent).toEqual(['PUT', 'PUT']);
+      expect(await read(staffId)).toBe(403);
+    } finally {
+      await owner.context.close();
     }
   });
 

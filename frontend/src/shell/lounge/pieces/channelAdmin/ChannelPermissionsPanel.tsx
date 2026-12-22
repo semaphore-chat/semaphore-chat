@@ -27,6 +27,7 @@ import {
   audienceText,
   controlLock,
   draftSet,
+  nameList,
   sameRows,
   setRowState,
   type AccessDraft,
@@ -39,6 +40,13 @@ const CARDS: readonly { id: PresetCard; label: string; description: string }[] =
   { id: 'READ_ONLY', label: 'Read-only', description: 'Everyone reads. Only chosen roles post or react.' },
   { id: 'ANNOUNCEMENT', label: 'Announcement', description: 'Only chosen roles post. Everyone can react.' },
 ];
+
+/** What making a channel private keeps of its list. An older server does not count it. */
+function listKept(count: number | undefined): string {
+  if (count === 0) return 'No one already on its list keeps seeing it.';
+  if (count === 1) return '1 person already on its list keeps seeing it.';
+  return `${count === undefined ? 'People' : `${count} people`} already on its list keep seeing it.`;
+}
 
 export interface ChannelPermissionsPanelProps {
   data: ChannelPresetData;
@@ -77,7 +85,8 @@ export function ChannelPermissionsPanel({
       description={viewSupported ? 'Only people you add and roles you choose can see it.' : 'Only members you add can see it.'}
       checked={isPrivate}
       onChange={onPrivateChange}
-      disabled={disabled}
+      // How it is saved depends on what the server says it accepts
+      disabled={disabled || data.status !== 'success'}
     />
   );
   if (data.status === 'error') {
@@ -108,19 +117,23 @@ export function ChannelPermissionsPanel({
   const viewRows = draft.rows ?? draft.view;
   const viewChanged = !sameRows(splitView(set.rows).view, splitView(storedRows).view);
   const privacyChanged = isPrivate !== wasPrivate;
-  const newlyAllowed = roles.some(
+  const newlyAllowed = roles.filter(
     (role) =>
       stateOf(set.rows, { targetType: 'ROLE', roleId: role.id }, VIEW) === 'allow' &&
       stateOf(storedRows, { targetType: 'ROLE', roleId: role.id }, VIEW) !== 'allow',
   );
-  const opensHistory = (privacyChanged && !isPrivate) || (isPrivate && newlyAllowed);
+  // Who gets to read what was posted before
+  const history = isPrivate
+    ? newlyAllowed.length > 0 && `People with ${nameList(newlyAllowed.map((role) => role.name))} can read everything already posted.`
+    : privacyChanged && 'Anyone who can see it can read everything already posted.';
   const audience = audienceText(set.rows, isPrivate, roles);
   const audienceNote =
     privacyChanged || viewChanged ? (
       <Alert severity="warning">
         <span style={{ overflowWrap: 'anywhere' }}>
           {`After you save: ${audience}`}
-          {opensHistory && ' They can read everything already posted.'}
+          {privacyChanged && isPrivate && ` ${listKept(data.keptOnListCount)} The instance owner always sees it.`}
+          {history && ` ${history}`}
         </span>
       </Alert>
     ) : viewSupported && (isPrivate || splitView(set.rows).view.length > 0) ? (
@@ -134,7 +147,7 @@ export function ChannelPermissionsPanel({
       <Stack gap="lg">
         <AdvancedPermissions
           rows={draft.rows ?? set.rows}
-          onChange={(rows) => onDraftChange(accessDraftFromRows(rows))}
+          onChange={(rows) => onDraftChange(accessDraftFromRows(rows, roles, actor))}
           onBack={() => setAdvanced(false)}
           context={context}
           overridableActions={data.overridableActions}
@@ -154,7 +167,7 @@ export function ChannelPermissionsPanel({
   const seeRole = (roleId: string, on: boolean) => {
     const role = roles.find((entry) => entry.id === roleId)!;
     const next = setRowState(viewRows, role, VIEW, on ? 'allow' : 'inherit');
-    onDraftChange(draft.rows ? accessDraftFromRows(next) : { ...draft, view: next });
+    onDraftChange(draft.rows ? accessDraftFromRows(next, roles, actor) : { ...draft, view: next });
   };
   const options: RadioOption[] = cards.map((card) => {
     if (card.id === 'MODS_ONLY' || card.id === 'CUSTOM') return { value: card.id, label: card.label, description: card.description, disabled: card.id !== draft.card };

@@ -195,7 +195,8 @@ describe('EditChannelDialog, two admins editing at once', () => {
     );
     expect(stored.reload).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('tab', { name: 'Permissions' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByRole('radio', { name: /Normal/ })).toBeChecked();
+    // The preset was not touched, so it shows what is stored now
+    expect(screen.getByRole('radio', { name: /Custom/ })).toBeChecked();
     expect(onClose).not.toHaveBeenCalled();
 
     await user.click(screen.getByRole('button', { name: 'Save changes' }));

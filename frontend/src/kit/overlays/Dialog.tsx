@@ -22,6 +22,11 @@ export interface DialogProps {
   /** Kit Buttons. Put the safe action first: focus starts on the first one. */
   actions: ReactNode;
   size?: 'sm' | 'md';
+  /**
+   * What scrolls when the content is taller than the screen. `'dialog'`: the whole box. `'body'`: only the content,
+   * so the title and the actions stay in view.
+   */
+  scroll?: 'dialog' | 'body';
 }
 
 const WIDTH = { sm: tokens.layout.dialogSm, md: tokens.layout.dialogMd } as const;
@@ -35,6 +40,16 @@ const Description = styled('p')(({ theme }) => ({
 }));
 
 const Body = styled('div')({ marginTop: `${tokens.space.lg}px` });
+
+/** Scrolls on its own; the inset keeps the focus rings of what is inside from being clipped. */
+const ScrollBody = styled('div')({
+  flex: '0 1 auto',
+  minHeight: 0,
+  overflowY: 'auto',
+  overscrollBehavior: 'contain',
+  margin: `${tokens.space.lg - tokens.space.xs}px -${tokens.space.xs}px 0`,
+  padding: `${tokens.space.xs}px`,
+});
 
 const Actions = styled('div')({
   display: 'flex',
@@ -75,7 +90,9 @@ export function Dialog({
   children,
   actions,
   size = 'sm',
+  scroll = 'dialog',
 }: DialogProps): JSX.Element {
+  const Content = scroll === 'body' ? ScrollBody : Body;
   const uid = useId();
   const titleId = `${uid}-title`;
   const descriptionId = description ? `${uid}-description` : undefined;
@@ -94,12 +111,13 @@ export function Dialog({
           ...panelBase(lounge, shadow(lounge, 'overlay')),
           maxWidth: `${WIDTH[size]}px`,
           padding: `${tokens.space.xl}px`,
+          ...(scroll === 'body' && { display: 'flex', flexDirection: 'column', overflow: 'hidden' }),
         };
       }}
     >
       <ModalTitle id={titleId}>{title}</ModalTitle>
       {description && <Description id={descriptionId}>{description}</Description>}
-      {children !== undefined && <Body>{children}</Body>}
+      {children !== undefined && <Content>{children}</Content>}
       <Foot>{actions}</Foot>
     </Modal>
   );

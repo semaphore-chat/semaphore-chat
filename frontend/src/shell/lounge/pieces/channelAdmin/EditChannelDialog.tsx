@@ -31,10 +31,11 @@ import {
   accessDraftFrom,
   draftSet,
   hidesFromActor,
+  rebaseDraft,
   sameRows,
   type AccessDraft,
 } from '../../../../data/channelAccessDraft';
-import { detectPreset, splitView } from '@semaphore-chat/shared';
+import { splitView } from '@semaphore-chat/shared';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
@@ -94,13 +95,16 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   }
 
   const nameError = channelNameError(name);
-  const body = channelUpdateBody({ name, isPrivate: managePermissions ? isPrivate : base.isPrivate }, base);
   const { roles, actor } = presetData;
   const viewSupported = presetData.overridableActions?.includes(VIEW) === true;
+  const privacyChanged = managePermissions && isPrivate !== base.isPrivate;
+  // A server with View entries saves the privacy with the permissions; an older one with the channel
+  const body = channelUpdateBody({ name, isPrivate: privacyChanged && !viewSupported ? isPrivate : base.isPrivate }, base);
   const storedRows = presetBase?.rows ?? NO_ROWS;
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
-  const dirty = body !== null || presetDirty;
+  const permissionsDirty = presetDirty || (viewSupported && privacyChanged);
+  const dirty = body !== null || permissionsDirty;
 
   // The server refuses a save that would hide the channel from the person saving: say so instead.
   const { user } = useCurrentUser();
@@ -111,11 +115,12 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     viewSupported &&
     drafted !== null &&
     canView() &&
-    (privatizing || isPrivate !== base.isPrivate || !sameRows(splitView(drafted.rows).view, splitView(storedRows).view)) &&
+    // Making it private cannot lock you out: the server adds you to its list
+    !privatizing &&
+    (isPrivate !== base.isPrivate || !sameRows(splitView(drafted.rows).view, splitView(storedRows).view)) &&
     hidesFromActor({
       rows: drafted.rows,
-      // Made private: the permissions are written while it is still public, and the server then adds you to it
-      isPrivate: privatizing ? false : isPrivate,
+      isPrivate,
       actorRoleIds: actor.roleIds ?? [],
       // Until the list loads, leave it to the server
       onList: !people.query.data || people.members.some((person) => person.userId === user?.id),
@@ -139,8 +144,6 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     }
     onClose();
   };
-  const permissionsFirst = () => viewSupported && privatizing;
-
   const submit = async () => {
     setTried(true);
     setFailure(null);
@@ -151,22 +154,18 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       return;
     }
     const change =
-      presetDirty && drafted !== null ? { preset: drafted.preset, overwrites: drafted.rows, includesView: viewSupported } : null;
-    let permissionsSaved = false;
+      permissionsDirty && drafted !== null
+        ? {
+            preset: drafted.preset,
+            overwrites: drafted.rows,
+            includesView: viewSupported,
+            ...(viewSupported && privacyChanged ? { isPrivate } : {}),
+          }
+        : null;
     try {
-      await save(
-        channel.id,
-        { body, preset: change, expectedRevision: presetBase?.revision },
-        () => setBase({ name: name.trim(), isPrivate: managePermissions ? isPrivate : base.isPrivate }),
-        (saved) => {
-          // A retry of the other half starts from what is stored now
-          permissionsSaved = true;
-          const rows = asRows(saved.overwrites);
-          const stored = detectPreset(rows);
-          setPresetTouched(true);
-          setPresetBase({ stored, revision: saved.revision, rows });
-          setPreset(accessDraftFrom(stored, rows));
-        },
+      await save(channel.id, { body, preset: change, expectedRevision: presetBase?.revision }, () =>
+        // A retry of the other half starts from what is stored now
+        setBase({ name: name.trim(), isPrivate: body?.isPrivate ?? base.isPrivate }),
       );
       onClose();
     } catch (cause) {
@@ -179,10 +178,8 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         const latest = await presetData.reload();
         setTab('permissions');
         if (latest !== null) {
-          // Who can see it follows theirs, unless this user changed it
-          if (preset !== null && !preset.rows && sameRows(preset.view, splitView(storedRows).view)) {
-            setPreset({ ...preset, view: splitView(latest.rows ?? NO_ROWS).view });
-          }
+          // What this user did not touch follows theirs
+          if (preset !== null && presetBase !== null) setPreset(rebaseDraft(preset, presetBase, latest));
           // The draft stays, so it no longer follows reloads.
           setPresetTouched(true);
           setPresetBase(latest);
@@ -191,12 +188,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
           setFailure("Couldn't save the permissions. Try again.");
         }
       } else if (cause instanceof ChannelSaveError && cause.step === 'permissions') {
-        const failed = body !== null && !permissionsFirst() ? "The channel was saved, but its permissions weren't. Try again." : "Couldn't save the permissions. Try again.";
+        // A role deleted meanwhile: once the roles reload, the next save leaves it out
+        if (getHttpStatus(cause.cause) === 400) presetData.refetch();
+        const failed = body !== null ? "The channel was saved, but its permissions weren't. Try again." : "Couldn't save the permissions. Try again.";
         // A refusal says what the server would not do
         setFailure(getHttpStatus(cause.cause) === 403 ? `${failed} ${getErrorMessage(cause.cause, '')}`.trim() : failed);
       } else {
-        const message = channelSaveMessage(cause instanceof ChannelSaveError ? cause.cause : cause, 'save');
-        setFailure(permissionsSaved ? `The permissions were saved, but the channel wasn't made private. ${message}` : message);
+        setFailure(channelSaveMessage(cause instanceof ChannelSaveError ? cause.cause : cause, 'save'));
       }
     }
   };
@@ -267,6 +265,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         onClose={close}
         title={channel.type === 'TEXT' ? `Edit #${base.name}` : `Edit ${base.name}`}
         size="md"
+        scroll="body"
         actions={
           <>
             <Button variant="ghost" onClick={close} disabled={saving}>

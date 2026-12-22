@@ -8,6 +8,7 @@ import {
   handleRoleUnassigned,
   handleInstanceRolesUpdated,
 } from '../../../socket-hub/handlers/roleHandlers';
+import { userControllerGetProfileQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 
 describe('roleHandlers', () => {
   let queryClient: QueryClient;
@@ -148,5 +149,25 @@ describe('roleHandlers', () => {
         'rolesControllerGetCommunityRoles',
       );
     });
+  });
+});
+
+describe('channel list refetch on a role change', () => {
+  const refetched = (handle: typeof handleRoleAssigned | typeof handleRoleUnassigned, userId: string, me?: string) => {
+    const queryClient = new QueryClient();
+    if (me) queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: me });
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+    handle({ userId } as never, queryClient);
+    return spy.mock.calls.some((call) => (call[0] as { queryKey: [{ _id: string }] }).queryKey[0]._id === 'channelsControllerFindAllForCommunity');
+  };
+
+  it.each([
+    ['assigned', handleRoleAssigned],
+    ['unassigned', handleRoleUnassigned],
+  ])('a role %s: only the person it is about refetches their channels', (_name, handle) => {
+    expect(refetched(handle, 'me', 'me')).toBe(true);
+    expect(refetched(handle, 'someone', 'me')).toBe(false);
+    // Not known yet who this is: refetch rather than miss a channel
+    expect(refetched(handle, 'someone')).toBe(true);
   });
 });

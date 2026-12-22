@@ -154,3 +154,35 @@ export const FromCard = () => (
     <FromCardBody />
   </KitStage>
 );
+
+function LongDialog() {
+  return (
+    <Dialog
+      open
+      onClose={() => undefined}
+      title="Who can see #memes?"
+      size="md"
+      scroll="body"
+      actions={
+        <>
+          <Button variant="ghost">Cancel</Button>
+          <Button variant="primary">Save changes</Button>
+        </>
+      }
+    >
+      <div style={{ display: 'flex', flexDirection: 'column', gap: tokens.space.md }}>
+        {Array.from({ length: 40 }, (_, i) => (
+          <Text key={i} as="p">{`Role ${i + 1}`}</Text>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+/** Content taller than the screen with `scroll="body"`: the title and the actions stay in view. */
+export const LongContent = () => (
+  <KitStage mode="dark">
+    <PageBehind />
+    <LongDialog />
+  </KitStage>
+);

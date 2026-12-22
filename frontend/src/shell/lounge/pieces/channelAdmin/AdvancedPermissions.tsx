@@ -6,12 +6,14 @@
  */
 import { useState, type JSX, type ReactNode } from 'react';
 import { CHANNEL_ACTION_GROUPS, stateOf, type PresetOverwrite, type PresetRole } from '@semaphore-chat/shared';
-import { Button, Icon, SelectField, Stack, Text, TriState } from '../../../../kit';
+import { Alert, Button, Icon, SelectField, Stack, Text, TriState } from '../../../../kit';
 import {
   VIEW,
   channelActionLabel,
   controlLock,
   inheritedOutcome,
+  nameList,
+  rolesAboveToAllow,
   setRowState,
   type LockContext,
 } from '../../../../data/channelAccessDraft';
@@ -64,8 +66,8 @@ export function AdvancedPermissions({
   );
 
   const options = [
-    { value: EVERYONE, label: rows.some((r) => r.targetType === 'EVERYONE') ? '@everyone (changed)' : '@everyone' },
-    ...roles.map((entry) => ({ value: entry.id, label: rows.some((r) => r.roleId === entry.id) ? `${entry.name} (changed)` : entry.name })),
+    { value: EVERYONE, label: rows.some((r) => r.targetType === 'EVERYONE') ? '@everyone (custom)' : '@everyone' },
+    ...roles.map((entry) => ({ value: entry.id, label: rows.some((r) => r.roleId === entry.id) ? `${entry.name} (custom)` : entry.name })),
   ];
   const keptNames = roles.filter((entry) => keptRoleIds.includes(entry.id)).map((entry) => entry.name);
 
@@ -90,10 +92,9 @@ export function AdvancedPermissions({
           </Text>
           {group.actions.map((action) => {
             const lock = controlLock(context, role, action);
-            return (
+            const above = role === null ? [] : rolesAboveToAllow(context, rows, role, action);
+            const control = (
               <TriState
-                // A new control per target, so a reason asked for on one role does not show on the next
-                key={`${role?.id ?? EVERYONE}:${action}`}
                 label={channelActionLabel(action)}
                 description={action === VIEW ? 'See the channel and everything in it.' : ACTION_DESCRIPTIONS[action as RbacAction]}
                 hint={role === null ? undefined : inheritedOutcome(role, rows, action, context.isPrivate)}
@@ -103,6 +104,25 @@ export function AdvancedPermissions({
                 blocked={lock.blocked}
                 reason={lock.reason}
               />
+            );
+            return (
+              // A new control per target, so a reason asked for on one role does not show on the next
+              <Stack key={`${role?.id ?? EVERYONE}:${action}`} gap="xs">
+                {control}
+                {above.length > 0 && (
+                  <Alert
+                    severity="warning"
+                    action={{
+                      label: 'Allow it for them',
+                      onClick: () => onChange(above.reduce((next, higher) => setRowState(next, higher, action, 'allow'), [...rows])),
+                    }}
+                  >
+                    <span style={{ overflowWrap: 'anywhere' }}>
+                      {`People ranked at or above you who also have ${role!.name} would lose this, so the save would be refused. It can be allowed for ${nameList(above.map((higher) => higher.name))} too.`}
+                    </span>
+                  </Alert>
+                )}
+              </Stack>
             );
           })}
           {group.id === 'general' && audience}

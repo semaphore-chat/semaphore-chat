@@ -19,7 +19,7 @@ design, open the channel's editor (the gear beside its name, or **Community sett
 - Turning **Private channel** off shows the channel and its history to the whole community.
 - The instance owner sees every channel.
 
-The editor says who will see the channel before you save.
+The editor says who will see the channel before you save, and the privacy and permissions are saved together.
 
 ## Presets
 

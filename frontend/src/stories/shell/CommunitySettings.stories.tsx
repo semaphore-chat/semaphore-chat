@@ -383,7 +383,7 @@ const OVERRIDABLE = [
   'READ_CHANNEL', 'CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION', 'PIN_MESSAGE', 'UNPIN_MESSAGE', 'DELETE_ANY_MESSAGE',
   'JOIN_CHANNEL', 'SPEAK', 'VIDEO', 'SCREEN_SHARE', 'MUTE_PARTICIPANT', 'CAPTURE_REPLAY',
 ];
-const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = STORY_ROLES, oldServer = false } = {}): HttpHandler[] => [
+const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = STORY_ROLES, oldServer = false, preset = 'NORMAL' } = {}): HttpHandler[] => [
   http.get(`${CHANNELS_URL}/permissions/me`, () =>
     HttpResponse.json({
       communityId: LOUNGE_COMMUNITY_ID,
@@ -396,7 +396,7 @@ const permissionHandlers = (overwrites: unknown[] = [], { roles: storyRoles = ST
     }),
   ),
   http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles: storyRoles })),
-  http.get('/api/channels/:id/overwrites', ({ params }) => HttpResponse.json({ channelId: params.id, preset: 'NORMAL', overwrites, ...(oldServer ? {} : { overridableActions: OVERRIDABLE }) }),
+  http.get('/api/channels/:id/overwrites', ({ params }) => HttpResponse.json({ channelId: params.id, preset, overwrites, ...(oldServer ? {} : { overridableActions: OVERRIDABLE, keptOnListCount: 212 }) }),
   ),
   http.get('/api/channels/:channelId/webhooks', () =>
     HttpResponse.json([
@@ -557,13 +557,14 @@ interface AccessStory {
   overwrites?: unknown[];
   roles?: typeof STORY_ROLES;
   oldServer?: boolean;
+  preset?: string;
   /** The signed-in user's role: below Admin, so Admin is above them. */
   as?: { position: number; actions: string[] };
   handlers?: HttpHandler[];
   clicks: () => DriverStep[];
 }
 
-const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServer, as, handlers = [], clicks }: AccessStory) =>
+const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServer, preset, as, handlers = [], clicks }: AccessStory) =>
   settingsStory('channels', {
     handlers: [
       ...handlers,
@@ -579,7 +580,7 @@ const accessStory = ({ overwrites = [], roles: storyRoles = STORY_ROLES, oldServ
           )
         : myRoles([...ADMIN, ...OVERRIDABLE]),
       channelMembersHandler(PRIVATE_MEMBERS),
-      ...permissionHandlers(overwrites, { roles: storyRoles, oldServer }),
+      ...permissionHandlers(overwrites, { roles: storyRoles, oldServer, preset }),
     ],
     clicks,
   });
@@ -630,6 +631,33 @@ export const ChannelAdvancedDisabledByRank = accessStory({
   // Everything a community admin does here, but no pinning
   as: { position: 10, actions: [...ADMIN, ...POSTING, 'READ_CHANNEL'] },
   clicks: () => openAdvanced('Admin'),
+});
+
+/** Picks a state of one action in the advanced permissions. */
+const choose = (action: string, state: string): DriverStep => () => {
+  const group = Array.from(document.querySelectorAll('[role="radiogroup"]')).find(
+    (candidate) => document.getElementById(candidate.getAttribute('aria-labelledby') ?? '')?.textContent === action,
+  );
+  const radio = group?.querySelector<HTMLElement>(`[role="radio"][aria-label="${state}"]`);
+  if (!radio) return false;
+  radio.click();
+  return true;
+};
+
+/** Denying a lower role what people above also hold through it: the warning, and the offer to allow it for them. */
+export const ChannelAdvancedDenyTakesFromAbove = accessStory({
+  as: { position: 10, actions: [...ADMIN, ...POSTING, 'READ_CHANNEL'] },
+  clicks: () => [...openAdvanced('Member'), choose('Send messages', 'Deny')],
+});
+
+/** A role allowed only part of what Read-only takes: Custom, so its allow is kept. */
+export const ChannelEditPartialAllow = accessStory({
+  preset: 'READ_ONLY',
+  overwrites: [
+    { targetType: 'EVERYONE', roleId: null, allow: [], deny: POSTING },
+    { targetType: 'ROLE', roleId: 'r-host', allow: ['CREATE_REACTION'], deny: [] },
+  ],
+  clicks: () => openPermissions(),
 });
 
 /** A save on its way. */

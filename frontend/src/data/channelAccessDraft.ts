@@ -5,7 +5,6 @@
  */
 import {
   CHANNEL_ACTIONS,
-  detectPreset,
   lockFor,
   mergeView,
   resultForRole,
@@ -23,7 +22,7 @@ import {
   type StoredPresetId,
 } from '@semaphore-chat/shared';
 import { ACTION_LABELS, type RbacAction } from '../constants/rbacActions';
-import { buildDraft, presetChanged, presetDraftFrom, type PresetActor, type PresetDraft } from './channelAdmin';
+import { buildDraft, detectEditorPreset, presetChanged, presetDraftFrom, type PresetActor, type PresetBase, type PresetDraft } from './channelAdmin';
 
 export const VIEW = 'READ_CHANNEL';
 
@@ -40,8 +39,8 @@ export const accessDraftFrom = (stored: DetectedPreset, storedRows: readonly Pre
 });
 
 /** The draft after the advanced editor made `rows`: the simple page shows what they amount to. */
-export const accessDraftFromRows = (rows: PresetOverwrite[]): AccessDraft => ({
-  ...presetDraftFrom(detectPreset(rows)),
+export const accessDraftFromRows = (rows: PresetOverwrite[], roles: readonly PresetRole[], actor: PresetActor): AccessDraft => ({
+  ...presetDraftFrom(detectEditorPreset(rows, roles, actor)),
   view: splitView(rows).view,
   rows,
 });
@@ -65,6 +64,10 @@ export interface DraftSet {
   keptRoleIds: string[];
 }
 
+/** Without the rows of roles that have been deleted: the server refuses them. */
+const ofRoles = (rows: readonly PresetOverwrite[], roles: readonly PresetRole[]) =>
+  rows.filter((row) => row.targetType !== 'ROLE' || roles.some((role) => role.id === row.roleId));
+
 /** The set a save of this draft would write. */
 export function draftSet(
   draft: AccessDraft,
@@ -74,20 +77,40 @@ export function draftSet(
   actor: PresetActor,
 ): DraftSet {
   if (draft.rows) {
-    const kept = withKeptAllows(draft.rows, storedRows, roles, channelActor(actor));
-    return { ...kept, preset: detectPreset(kept.rows).preset };
+    const kept = withKeptAllows(ofRoles(draft.rows, roles), storedRows, roles, channelActor(actor));
+    return { ...kept, preset: detectEditorPreset(kept.rows, roles, actor).preset };
   }
   const built = presetChanged(draft, stored) ? buildDraft(draft, roles, actor) : null;
   if (built === null) {
     // The preset is as stored: keep its rows exactly, with the drafted View entries
-    return { rows: mergeView(storedRows, draft.view), preset: stored.preset, keptRoleIds: [] };
+    return { rows: ofRoles(mergeView(storedRows, draft.view), roles), preset: stored.preset, keptRoleIds: [] };
   }
-  return { rows: mergeView(built.overwrites, draft.view), preset: built.preset, keptRoleIds: [] };
+  return { rows: ofRoles(mergeView(built.overwrites, draft.view), roles), preset: built.preset, keptRoleIds: [] };
 }
 
 export function accessChanged(draft: AccessDraft, stored: DetectedPreset, storedRows: readonly PresetOverwrite[], roles: readonly PresetRole[], actor: PresetActor): boolean {
-  if (draft.rows) return !sameRows(draftSet(draft, stored, storedRows, roles, actor).rows, storedRows);
+  if (draft.rows) return !sameRows(draftSet(draft, stored, storedRows, roles, actor).rows, ofRoles(storedRows, roles));
   return presetChanged(draft, stored) || !sameRows(draft.view, splitView(storedRows).view);
+}
+
+/**
+ * The draft moved onto what is now stored (after a 409): what the user did not touch, the preset choice and who can
+ * see it each on their own, follows. The advanced editor's rows are all theirs.
+ */
+export function rebaseDraft(draft: AccessDraft, from: PresetBase, to: PresetBase): AccessDraft {
+  if (draft.rows) return draft;
+  const was = presetDraftFrom(from.stored);
+  const samePreset =
+    draft.card === was.card &&
+    draft.membersCanAttach === was.membersCanAttach &&
+    draft.postRoleIds.length === was.postRoleIds.length &&
+    draft.postRoleIds.every((id) => was.postRoleIds.includes(id));
+  const sameView = sameRows(draft.view, splitView(from.rows ?? []).view);
+  return {
+    ...draft,
+    ...(samePreset ? presetDraftFrom(to.stored) : {}),
+    view: sameView ? splitView(to.rows ?? []).view : draft.view,
+  };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -149,7 +172,8 @@ export function controlLock(context: LockContext, role: PresetRole | null, actio
   if (role !== null && best !== null && !isTop && role.position <= best) {
     const target: OverwriteTargetRef = { targetType: 'ROLE', roleId: role.id };
     const without = withState(storedRows, target, action, 'inherit');
-    if (stateOf(storedRows, target, action) === 'allow' && !resultForRole(role, without, isPrivate).includes(action)) {
+    // Privacy only decides View: the server judges every other action by the roles alone
+    if (stateOf(storedRows, target, action) === 'allow' && !resultForRole(role, without, action === VIEW && isPrivate).includes(action)) {
       return { disabled: true, blocked: [], reason: 'Only someone above this role can take this away.' };
     }
   }
@@ -159,6 +183,29 @@ export function controlLock(context: LockContext, role: PresetRole | null, actio
     blocked: lock.blocked.filter((state): state is 'allow' | 'deny' => state !== 'inherit'),
     reason: reasonText(lock.reason, action),
   };
+}
+
+/**
+ * The roles at or above the actor that need an allow for a newly drafted deny on a lower role to be saved: someone
+ * holding one of them and that role would lose the action, which the server refuses. Holders of the top role are
+ * exempt. On a private channel a View deny takes nothing unless it replaces an allow.
+ */
+export function rolesAboveToAllow(context: LockContext, rows: readonly PresetOverwrite[], role: PresetRole, action: string): PresetRole[] {
+  const { actor, roles, storedRows, isPrivate } = context;
+  const best = actor.bestPosition;
+  const target: OverwriteTargetRef = { targetType: 'ROLE', roleId: role.id };
+  if (best === null || role.position <= best || roles.every((r) => r.position >= best)) return [];
+  const was = stateOf(storedRows, target, action);
+  if (was === 'deny' || stateOf(rows, target, action) !== 'deny') return [];
+  if (action === VIEW && isPrivate && was !== 'allow') return [];
+  return roles
+    .filter(
+      (r) =>
+        r.position <= best &&
+        stateOf(rows, { targetType: 'ROLE', roleId: r.id }, action) !== 'allow' &&
+        !storedRows.some((row) => row.roleId === r.id && row.deny.length > 0),
+    )
+    .sort((a, b) => a.position - b.position);
 }
 
 /** What a role gets if this action is left to inherit: the words under its Inherit. */
@@ -192,7 +239,7 @@ export function hidesFromActor(input: {
   return isPrivate || mine.includes('deny');
 }
 
-const nameList = (names: readonly string[]) =>
+export const nameList = (names: readonly string[]) =>
   names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 
 /** Plain words for who sees a channel with these rows. */

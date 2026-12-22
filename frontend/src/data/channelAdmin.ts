@@ -19,6 +19,7 @@ import {
   buildPresetOverwrites,
   detectPreset,
   presetDenies,
+  splitView,
   type BuiltPreset,
   type DetectedPreset,
   type PresetId,
@@ -48,7 +49,6 @@ import type {
   ChannelDto,
   ChannelMembershipResponseDto,
   ChannelOverwriteDto,
-  ChannelOverwritesDto,
   ReplaceOverwriteInputDto,
   UpdateChannelDto,
   WebhookDto,
@@ -273,6 +273,24 @@ export function buildDraft(draft: PresetDraft, roles: readonly PresetRole[], act
   });
 }
 
+/**
+ * `detectPreset` for this editor: Custom as well when the simple page would drop an allow by rebuilding the preset (a
+ * role allowed only part of what the preset takes, which is not one the builder adds by itself), so its rows are kept.
+ */
+export function detectEditorPreset(
+  rows: readonly PresetOverwrite[],
+  roles: readonly PresetRole[],
+  actor: Pick<PresetActor, 'bestPosition'>,
+): DetectedPreset {
+  const found = detectPreset(rows);
+  if (found.preset === 'CUSTOM') return found;
+  const built = buildPresetOverwrites({ ...found, preset: found.preset, roles, actorBestPosition: actor.bestPosition }).overwrites;
+  const drops = splitView(rows).rows.some(
+    (row) => row.targetType === 'ROLE' && row.allow.some((action) => !built.find((b) => b.roleId === row.roleId)?.allow.includes(action)),
+  );
+  return drops ? { preset: 'CUSTOM', postRoleIds: [], membersCanAttach: true } : found;
+}
+
 export const actionLabel = (action: string) =>
   action === 'READ_CHANNEL' ? 'View channel' : (ACTION_LABELS[action as RbacAction] ?? action);
 
@@ -316,6 +334,8 @@ export interface ChannelPresetData {
   revision?: string;
   /** What this server accepts in an overwrite; absent from older servers. */
   overridableActions?: readonly string[];
+  /** For a public channel: how many on its list would stay if it were made private. Absent from older servers. */
+  keptOnListCount?: number;
   refetch(): void;
   /** Loads the stored set again; null when that fails. */
   reload(): Promise<PresetBase | null>;
@@ -358,7 +378,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     };
   }, [owner, mine]);
   const overwrites = overwritesQuery.data?.overwrites ?? NO_OVERWRITES;
-  const stored = useMemo(() => detectPreset(overwrites), [overwrites]);
+  const stored = useMemo(() => detectEditorPreset(asRows(overwrites), roles, actor), [overwrites, roles, actor]);
   const status =
     rolesQuery.isError || overwritesQuery.isError || mineQuery.isError
       ? 'error'
@@ -375,8 +395,10 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
   }, [refetchRoles, refetchMine, refetchOverwrites]);
   const reload = useCallback(async () => {
     const { data, isError } = await refetchOverwrites();
-    return isError || !data ? null : { stored: detectPreset(data.overwrites), revision: data.revision, rows: asRows(data.overwrites) };
-  }, [refetchOverwrites]);
+    if (isError || !data) return null;
+    const rows = asRows(data.overwrites);
+    return { stored: detectEditorPreset(rows, roles, actor), revision: data.revision, rows };
+  }, [refetchOverwrites, roles, actor]);
   return {
     status,
     roles,
@@ -385,6 +407,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     overwrites,
     revision: overwritesQuery.data?.revision,
     overridableActions: overwritesQuery.data?.overridableActions,
+    keptOnListCount: overwritesQuery.data?.keptOnListCount,
     refetch,
     reload,
   };
@@ -424,20 +447,20 @@ export interface PermissionsChange {
   overwrites: PresetOverwrite[];
   /** The set includes the View entries (only for a server that accepts them). */
   includesView?: boolean;
+  /** The privacy, when it changes and the server saves it with the overwrites (one with View entries). */
+  isPrivate?: boolean;
 }
 
 /**
- * Saves the editor: one PATCH with the name and privacy that changed, and the overwrites. Privacy goes first, except
- * when a channel with View entries is made private: the roles allowed in are written first, or they would be out of
- * the channel (and its call) between the two. `onChannelSaved` and `onPermissionsSaved` tell the caller which half
- * went through, so a retry does not send it again.
+ * Saves the editor: one PATCH with what changed of the channel itself, then one PUT with the permissions. A server
+ * with View entries takes the privacy in that PUT, saved with them or not at all; an older one takes it in the PATCH.
+ * `onChannelSaved` tells the caller the first half went through, so a retry does not send it again.
  */
 export function useSaveChannel(): {
   save(
     channelId: string,
     changes: { body: UpdateChannelDto | null; preset: PermissionsChange | null; expectedRevision?: string },
     onChannelSaved?: () => void,
-    onPermissionsSaved?: (saved: ChannelOverwritesDto) => void,
   ): Promise<void>;
   saving: boolean;
 } {
@@ -451,43 +474,32 @@ export function useSaveChannel(): {
       channelId: string,
       { body, preset, expectedRevision }: { body: UpdateChannelDto | null; preset: PermissionsChange | null; expectedRevision?: string },
       onChannelSaved?: () => void,
-      onPermissionsSaved?: (saved: ChannelOverwritesDto) => void,
     ) => {
-      const saveChannel = async () => {
-        if (body === null) return;
-        try {
-          await patch({ path: { id: channelId }, body });
-        } catch (error) {
-          throw new ChannelSaveError('channel', error);
-        }
-        onChannelSaved?.();
-      };
-      const savePermissions = async () => {
-        if (preset === null) return;
-        try {
-          const saved = await put({
-            path: { id: channelId },
-            // The shared builder's plain strings are the DTO's enum values.
-            body: {
-              preset: preset.preset,
-              overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
-              ...(preset.includesView ? { includesView: true } : {}),
-              ...expectedRevisionField(expectedRevision),
-            },
-          });
-          onPermissionsSaved?.(saved);
-        } catch (error) {
-          throw new ChannelSaveError('permissions', error);
-        }
-      };
-      const permissionsFirst = preset?.includesView === true && body?.isPrivate === true;
       try {
-        if (permissionsFirst) {
-          await savePermissions();
-          await saveChannel();
-        } else {
-          await saveChannel();
-          await savePermissions();
+        if (body !== null) {
+          try {
+            await patch({ path: { id: channelId }, body });
+          } catch (error) {
+            throw new ChannelSaveError('channel', error);
+          }
+          onChannelSaved?.();
+        }
+        if (preset !== null) {
+          try {
+            await put({
+              path: { id: channelId },
+              // The shared builder's plain strings are the DTO's enum values.
+              body: {
+                preset: preset.preset,
+                overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
+                ...(preset.includesView ? { includesView: true } : {}),
+                ...(preset.isPrivate === undefined ? {} : { isPrivate: preset.isPrivate }),
+                ...expectedRevisionField(expectedRevision),
+              },
+            });
+          } catch (error) {
+            throw new ChannelSaveError('permissions', error);
+          }
         }
       } finally {
         invalidateChannelQueries(queryClient);

@@ -410,6 +410,25 @@ export class ChannelAccessService {
   }
 
   /**
+   * For a public channel, how many on its member list would stay there if it
+   * turned private (those dropHiddenListRows keeps). Undefined for a private
+   * channel, whose list the member list endpoint serves.
+   */
+  async listedViewerCount(channelId: string): Promise<number | undefined> {
+    const channel = await this.databaseService.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel || channel.isPrivate) return undefined;
+    return this.databaseService.channelMembership.count({
+      where: {
+        channelId,
+        user: { memberships: { some: viewerWhere(channel) } },
+      },
+    });
+  }
+
+  /**
    * seesRoleViewChannels again, inside the transaction that hands the role
    * out or takes it away. Call this first: it locks the channels concerned
    * (against overwrite saves, privacy changes and member-list removals, not
