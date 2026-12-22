@@ -207,6 +207,37 @@ class ChatScreenUnreadTest {
         assertEquals(3L to true, log.reports.last())
     }
 
+    /**
+     * Back from under a sheet or from a thread, with more than a screenful arrived: core lands at
+     * the divider, and the list is there before it says anything of that landing.
+     */
+    private fun returnsToTheDivider(composed: Boolean) {
+        val list = LazyListState()
+        val log = Log()
+        val read = messages(60)
+        val rows = messages(100)
+        // Covered: the landing is the last one, kept. A list composed again starts from this.
+        val covered = ChatModel(ChatFace.Ready, rows, landing = 1, landingAt = LandingAt.Kept)
+        val publish = if (composed) {
+            val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, read, landing = 1, landingAt = LandingAt.Newest))
+            publish(covered)
+            publish
+        } else {
+            showInTurn(list, log, covered)
+        }
+        log.reports.clear()
+        publish(ChatModel(ChatFace.Ready, rows, landing = 2, landingAt = LandingAt.Unread, unread = UnreadModel(afterKey = 59, count = 40)))
+        val divider = chatEntries(rows, format, 59L).asReversed().indexOfFirst { it is ChatEntry.Unread }
+        assertTrue("the divider is on screen: ${shownIndices(list)}", divider in shownIndices(list))
+        assertEquals(listOf(2L to false), log.reports.filter { it.first == 2L }.distinct())
+    }
+
+    @Test
+    fun aListStillComposedReturnsToTheDivider() = returnsToTheDivider(composed = true)
+
+    @Test
+    fun aListComposedAgainReturnsToTheDivider() = returnsToTheDivider(composed = false)
+
     @Test
     fun aLandingAtTheNewestLeavesAKeptPositionForTheNewest() {
         val list = LazyListState()

@@ -14,6 +14,10 @@
 //! 2. when core changes the rows other than by ordinary events and paging: a load ending with rows,
 //!    or a resync that adds rows (`Kept`) or replaces them (`Newest` or `Unread`).
 //!
+//! A cover also keeps the reader's last report. Coming back to a conversation they had at its
+//! newest, with something unread now, is a new visit's landing (at the divider), not `Kept`; a
+//! reader up in the history gets `Kept`. A landing covered before any report is owed again.
+//!
 //! It is paid by who is looking. On screen: sent now. `Covered`: the window owes it, and the next
 //! `Kept` sends it instead. A later landing replaces an owed one, except `Kept`, which moves
 //! nothing. `Left`: nothing is owed, as the next open is a new visit.
@@ -719,6 +723,12 @@ impl State {
         let stale = window.stale;
         let stale_detached = window.is_stale_and_detached();
         let hides = loaded && was == Presence::Left;
+        // A reader who was at the newest, and has unread now, would be taken past what they
+        // haven't seen by staying there. A jump that is owed still goes to its message.
+        let behind = was == Presence::Covered
+            && window.followed
+            && unread.is_some()
+            && !matches!(window.owed, Some(Landing::Message { .. }));
         let target = match &unread {
             Some((anchor, count)) if *count >= OPEN_AT_UNREAD_FROM => {
                 LoadTarget::Around(anchor.clone())
@@ -733,7 +743,7 @@ impl State {
                 self.start_load(conversation, target, true, hides)
             };
         }
-        let at = if !reset && loaded && was != Presence::Left && !stale_detached {
+        let at = if !reset && !behind && loaded && was != Presence::Left && !stale_detached {
             Some(Landing::Kept)
         } else if let Some((anchor, count)) = &unread {
             if loaded && !stale_detached && window.holds_row_after(anchor) {
@@ -958,6 +968,7 @@ impl State {
         self.next_landing += 1;
         window.landing = self.next_landing;
         window.at_newest = None;
+        window.sent = Some(at.clone());
         if at != Landing::Kept {
             window.marked = None;
         }
@@ -985,6 +996,17 @@ impl State {
             return;
         }
         window.place = to;
+        // The client's last word says whether the reader was at the newest. With none, it never
+        // placed the landing: that is owed again, and what is known of the reader stays.
+        if to == Presence::Covered {
+            match window.at_newest {
+                Some(at) => window.followed = at,
+                None if window.owed.is_none() => {
+                    window.owed = window.sent.clone().filter(|at| *at != Landing::Kept);
+                }
+                None => {}
+            }
+        }
         window.at_newest = None;
         let unseen = std::mem::take(&mut window.unseen);
         // A covered window keeps sending its changes, so a return resends nothing.
@@ -993,6 +1015,8 @@ impl State {
             window.hold(None);
             window.reset_deferred = None;
             window.owed = None;
+            window.sent = None;
+            window.followed = false;
         }
         let slot = match conversation {
             Conversation::Thread { .. } => &mut self.thread_conversation,

@@ -35,6 +35,7 @@ import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.UiDispatcher
+import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.chat.GifPanel
 import app.semaphorechat.android.kit.chat.LocalAttachmentImages
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
@@ -538,9 +539,6 @@ private fun chatStateOrEmpty(chat: ConversationStore?): ChatModel {
     return state
 }
 
-/** A sheet that can fill the screen is over the frame (pinned messages, members, a profile). */
-internal val LocalChatCovered = compositionLocalOf { false }
-
 /**
  * A conversation's chat (a channel's or a DM's), or a thread's, over its [ConversationStore]: its
  * list, composer, pickers and lifecycle. A [thread] draws [ThreadScreen] in place of [ChatScreen].
@@ -660,7 +658,7 @@ private fun ConversationChat(
     LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
     val state by chat.state.collectOnMain()
     // The viewer, or a sheet over the frame, covers the chat: what arrives under it is not read.
-    val covered = viewerState.open != null || LocalChatCovered.current
+    val covered = viewerState.open != null || LocalSheetWatch.current?.covering == true
     // `visit`: a conversation left and chosen again before a frame was drawn opens again.
     LaunchedEffect(chat, state.visit, covered) {
         if (covered) {

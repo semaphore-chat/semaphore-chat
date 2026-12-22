@@ -71,6 +71,7 @@ class ConversationVisitTest {
         val answers = mutableListOf<CompletableDeferred<Unit>>()
         private val next = AtomicInteger()
         var marker: UnreadMarker? = null
+        var liveEdge = true
 
         private suspend fun answer() {
             val at = next.getAndIncrement()
@@ -80,6 +81,7 @@ class ConversationVisitTest {
         val core: SemaphoreCoreInterface = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
             override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
             override fun unreadMarker(conversation: Conversation): UnreadMarker? = marker
+            override fun atLiveEdge(conversation: Conversation): Boolean = liveEdge
             override suspend fun openConversationUnread(conversation: Conversation) {
                 calls += "unread"
                 answer()
@@ -257,6 +259,64 @@ class ConversationVisitTest {
         late.calls.clear()
         answer.complete(Unit)
         assertEquals(listOf("cover"), late.calls)
+    }
+
+    @Test
+    fun anOpenThatReachesCoreAfterTheReaderLeftEndsAsLeft() {
+        val core = Core()
+        val answer = CompletableDeferred<Unit>()
+        core.answers += answer
+        val chat = store(core)
+        chat.open()
+        chat.leave()
+        core.calls.clear()
+        answer.complete(Unit)
+        assertEquals(listOf("close"), core.calls)
+
+        // Chosen again before the old open ends: that one says nothing.
+        val again = Core()
+        val old = CompletableDeferred<Unit>()
+        again.answers += old
+        val back = store(again)
+        back.open()
+        back.leave()
+        back.open()
+        again.calls.clear()
+        old.complete(Unit)
+        assertTrue(again.calls.toString(), again.calls.isEmpty())
+    }
+
+    /** `atLiveEdge` is core's at once, the rows come by event: the screen must see them together. */
+    @Test
+    fun theLiveEdgeIsNotSaidBeforeTheRowsThatReachIt() {
+        val core = Core()
+        val chat = store(core)
+        core.liveEdge = false
+        chat.rows(1, 2)
+        assertEquals(false, chat.state.value.atLiveEdge)
+        // The last newer page is in core; its rows are still in the collector's queue.
+        core.liveEdge = true
+        chat.setAway(false)
+        assertEquals("the rows shown are not the newest", false, chat.state.value.atLiveEdge)
+        chat.apply(listOf(ListOp.Insert(2u, listOf(testRow(3)))))
+        assertEquals(true, chat.state.value.atLiveEdge)
+    }
+
+    /** A list still in the stack keeps its rows and place; one dropped is closed in core too. */
+    @Test
+    fun aCoveredListIsNotEvictedAndAnEvictedOneIsClosedInCore() {
+        val core = Core()
+        val events = kotlinx.coroutines.channels.Channel<CoreEvent>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val lists = CoreStore(core.core, scope, events)
+        val under = lists.conversation(channel)
+        under.open()
+        under.cover()
+        val dropped = lists.conversation(Conversation.Channel("other"))
+        core.calls.clear()
+        repeat(KEPT_CONVERSATIONS) { lists.conversation(Conversation.Thread("p$it")) }
+        assertTrue("the covered list is kept", lists.conversation(channel) === under)
+        assertTrue("the other is not", lists.conversation(Conversation.Channel("other")) !== dropped)
+        assertTrue("and core closed it: ${core.calls}", "close" in core.calls)
     }
 
     @org.junit.After

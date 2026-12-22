@@ -28,6 +28,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -39,6 +44,18 @@ import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.WidthRange
+
+/**
+ * How many sheets are open, for what one may hide: the chat marks nothing read under a sheet
+ * (#1415). A [Sheet] counts itself in the watch provided around it, so none can be forgotten.
+ * Menus and dialogs are not sheets and don't count.
+ */
+class SheetWatch {
+    var open by mutableIntStateOf(0)
+    val covering: Boolean get() = open > 0
+}
+
+val LocalSheetWatch = staticCompositionLocalOf<SheetWatch?> { null }
 
 /**
  * A bottom sheet over the screen (the web kit's `Sheet` below the phone breakpoint): the scrim,
@@ -61,6 +78,11 @@ fun Sheet(
     // Nothing registered while closed: a closed sheet must not hold a Back callback under a page
     // that composes after it (the newest callback wins, so Back would go to that page).
     if (!open) return
+    val watch = LocalSheetWatch.current
+    DisposableEffect(watch) {
+        watch?.let { it.open++ }
+        onDispose { watch?.let { it.open-- } }
+    }
     Overlay { SheetBody(onClose, title, modifier, onBack, content) }
 }
 

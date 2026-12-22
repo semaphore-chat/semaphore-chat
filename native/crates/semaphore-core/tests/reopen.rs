@@ -452,7 +452,8 @@ async fn a_covered_channel_in_history_is_where_it_was() {
         .open_conversation_at(channel(), "m-20".into())
         .await
         .unwrap();
-    rig.sync();
+    let landing = landed(&rig.sync())[0].0;
+    rig.core.set_at_newest(channel(), landing, false);
     let asked = requests(&rig);
     rig.core.cover_conversation(channel());
     let mut edited = message_json("m-20", "someone", "edited");
@@ -474,7 +475,8 @@ async fn a_covered_channel_in_history_is_where_it_was() {
 async fn a_message_arriving_while_covered_comes_as_an_op() {
     let mut rig = rig_with(10, counts("m-9", 0)).await;
     open(&rig).await;
-    rig.sync();
+    let landing = landed(&rig.sync())[0].0;
+    rig.core.set_at_newest(channel(), landing, false);
     rig.core.cover_conversation(channel());
     rig.core.ingest(new_message("m-10", "someone", "x"));
     let events = rig.sync();
@@ -518,6 +520,8 @@ async fn a_channel_replaced_without_a_close_is_kept() {
         .open_conversation_at(channel(), "m-20".into())
         .await
         .unwrap();
+    let landing = landed(&rig.sync()).last().unwrap().0;
+    rig.core.set_at_newest(channel(), landing, false);
     rig.core
         .open_conversation(Conversation::Channel { id: "other".into() })
         .await
@@ -660,6 +664,8 @@ async fn a_dropped_visit_does_not_hang_the_one_waiting_on_it() {
 async fn a_covered_window_outlives_the_left_ones() {
     let mut rig = rig_with(10, counts("m-9", 0)).await;
     open(&rig).await;
+    let landing = landed(&rig.sync())[0].0;
+    rig.core.set_at_newest(channel(), landing, true);
     rig.core.cover_conversation(channel());
     for n in 0..12 {
         let other = Conversation::Channel {
@@ -694,6 +700,8 @@ async fn a_thread_is_visited_covered_and_returned_to() {
     let events = rig.events.take();
     assert!(has_reset(&events));
     assert_eq!(one_landing(&events), Landing::Newest);
+    rig.core
+        .set_at_newest(thread.clone(), landed(&events)[0].0, true);
     rig.core.cover_conversation(thread.clone());
     rig.core.open_conversation_unread(thread).await.unwrap();
     let events = rig.events.take();
@@ -889,6 +897,8 @@ async fn covered_during_the_first_load_lands_at_the_divider_on_return() {
     assert_eq!(one_landing(&events), unread_at(&rig, "m-189"));
     assert!(marks(&rig).is_empty());
     // Paid once: the next return moves nothing.
+    let landing = landed(&events)[0].0;
+    report(&mut rig, landing, false).await;
     rig.core.cover_conversation(channel());
     open(&rig).await;
     assert_eq!(one_landing(&rig.sync()), Landing::Kept);
@@ -948,7 +958,8 @@ async fn a_failed_jump_from_a_covered_channel_still_lands() {
 
 #[tokio::test]
 async fn a_jump_refused_by_a_selection_from_a_covered_channel_still_lands() {
-    let (mut rig, _) = on_screen().await;
+    let (mut rig, id) = on_screen().await;
+    report(&mut rig, id, true).await;
     let seq = rig.rows[0].seq;
     rig.core.hold_rows(channel(), Some((seq, seq)));
     rig.core.cover_conversation(channel());
@@ -1252,4 +1263,84 @@ async fn a_visit_that_joins_a_failing_jump_does_not_hide_the_failure() {
     visiting.await.unwrap().unwrap();
     rig.sync();
     assert_eq!(rig.ids().last().unwrap(), "m-199");
+}
+
+// --- Coming back to a conversation that was read to the newest ---
+
+/// On screen and reported at the newest, then covered while these arrive from `author`.
+async fn followed_then_covered(author: &str, arrivals: usize, composed: bool) -> Rig {
+    let (mut rig, id) = on_screen().await;
+    report(&mut rig, id, true).await;
+    rig.core.cover_conversation(channel());
+    for n in 0..arrivals {
+        rig.core
+            .ingest(new_message(&format!("m-{}", 10 + n), author, "x"));
+    }
+    rig.settle().await;
+    if composed {
+        // A list still composed under a sheet follows the rows and says so.
+        report(&mut rig, id, true).await;
+    }
+    rig
+}
+
+#[tokio::test]
+async fn returning_to_more_than_a_screenful_lands_at_the_divider() {
+    for composed in [false, true] {
+        let mut rig = followed_then_covered("someone", 40, composed).await;
+        let before = marks(&rig);
+        open(&rig).await;
+        let events = rig.settle().await;
+        assert_eq!(one_landing(&events), unread_at(&rig, "m-9"), "{composed}");
+        assert_eq!(marks(&rig), before, "nothing unseen is read: {composed}");
+    }
+}
+
+#[tokio::test]
+async fn returning_to_nothing_new_or_only_my_own_moves_nothing() {
+    for (author, arrivals) in [("someone", 0), ("me", 40)] {
+        let mut rig = followed_then_covered(author, arrivals, false).await;
+        open(&rig).await;
+        assert_eq!(one_landing(&rig.settle().await), Landing::Kept, "{author}");
+    }
+}
+
+#[tokio::test]
+async fn a_reader_up_in_the_history_is_left_where_they_were() {
+    let (mut rig, id) = on_screen().await;
+    report(&mut rig, id, false).await;
+    rig.core.cover_conversation(channel());
+    rig.core.ingest(new_message("m-10", "someone", "x"));
+    rig.settle().await;
+    open(&rig).await;
+    assert_eq!(one_landing(&rig.settle().await), Landing::Kept);
+}
+
+#[tokio::test]
+async fn a_return_left_unreported_still_lands_at_the_divider() {
+    // Covered again before the client placed the return: it was at the newest before.
+    let mut rig = followed_then_covered("someone", 40, false).await;
+    open(&rig).await;
+    rig.settle().await;
+    rig.core.cover_conversation(channel());
+    open(&rig).await;
+    assert_eq!(one_landing(&rig.settle().await), unread_at(&rig, "m-9"));
+}
+
+// --- A landing sent but never placed ---
+
+#[tokio::test]
+async fn a_landing_covered_before_it_was_placed_is_sent_again() {
+    let mut rig = rig_with(200, counts("m-179", 20)).await;
+    let (release, opening) = held_visit(&rig).await;
+    release.send(()).unwrap();
+    opening.await.unwrap().unwrap();
+    let first = one_landing(&rig.settle().await);
+    assert_eq!(first, unread_at(&rig, "m-179"));
+    // No report: the list was never drawn.
+    rig.core.cover_conversation(channel());
+    open(&rig).await;
+    let events = rig.settle().await;
+    assert_eq!(one_landing(&events), first);
+    assert!(marks(&rig).is_empty());
 }

@@ -234,6 +234,42 @@ class DeviceUnreadTest {
                 compose.onNode(hasText("lfg") and hasClickAction()).whenStill(compose).performClick()
             }
 
+            // Read to the newest, then more than a screenful arrives under a cover: back at the
+            // first of them, and none read. Under settings the list is composed again; under a
+            // message's sheet it stays composed.
+            fun returnsToTheDivider(name: String, cover: () -> Unit) {
+                toNewest()
+                compose.waitUntil(DeviceSignIn.timeoutMs) { unreadNow() == 0u }
+                cover()
+                compose.waitForIdle()
+                val marks = readMarks()
+                repeat(30) {
+                    control(server, "advance_clock", """{"ms":1}""")
+                    control(server, "post_as", """{"channelId":"$channel","authorId":"$author","text":"$name $it","broadcast":true}""")
+                }
+                compose.waitUntil(DeviceSignIn.timeoutMs) { unreadNow() >= 30u }
+                assertTrue("read while covered", readMarks() == marks)
+                back()
+                waitFor(divider)
+                waitFor(hasText("$name 0"))
+                compose.waitForIdle()
+                compose.onNode(divider).assertIsDisplayed()
+                compose.onNode(hasText("$name 0")).assertIsDisplayed()
+                assertTrue("read unseen after $name", readMarks() == marks && unreadNow() >= 30u)
+                toNewest()
+                compose.waitUntil(DeviceSignIn.timeoutMs) { readMarks() > marks && unreadNow() == 0u }
+            }
+            returnsToTheDivider("device flood settings") {
+                session.model.openSettings()
+                waitFor(hasText("Settings"))
+            }
+            returnsToTheDivider("device flood sheet") {
+                val newest = hasText("device flood settings 29")
+                waitFor(newest)
+                compose.onNode(newest).whenStill(compose).performTouchInput { longClick() }
+                waitFor(hasText(MessageActionText.REPLY_IN_THREAD) and hasClickAction())
+            }
+
             // Back to the channels; 30 more arrive meanwhile. Opened again, the list lands at the
             // first of them, not at the last visit's divider.
             scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }

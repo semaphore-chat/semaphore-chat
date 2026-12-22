@@ -341,6 +341,51 @@ fn a_covered_conversation_at_the_newest_reads_what_came_when_it_returns(cx: &mut
     assert_eq!(reader.marks(), ["m-9", "new-1"]);
 }
 
+/// The list follows the tail while it isn't drawn, so what arrived is under it on return: it has
+/// to be put at the divider before anything is reported.
+#[gpui_kit::test]
+fn a_covered_conversation_at_the_newest_returns_to_the_divider_of_more_than_a_screenful(
+    cx: &mut TestAppContext,
+) {
+    let mut reader = reader(cx, 40, 39, 0);
+    reader.open(cx, here());
+    assert_eq!(reader.marks(), ["m-39"]);
+    let list = reader.list(cx);
+
+    reader.hide(cx, Hidden::Covered);
+    for n in 0..40 {
+        reader.arrives(cx, &format!("new-{n}"));
+    }
+    reader.open(cx, here());
+    assert_eq!(reader.list(cx).entity_id(), list.entity_id());
+    assert!(reader.on_screen(cx, "m-39"), "the divider's row");
+    assert!(!reader.on_screen(cx, "new-39"));
+    assert_eq!(reader.marks(), ["m-39"], "nothing unseen is read");
+
+    reader.jump_to_latest(cx);
+    assert_eq!(reader.marks(), ["m-39", "new-39"]);
+}
+
+/// The open runs off the UI's thread: the pane can be hidden before core has heard it.
+#[gpui_kit::test]
+fn an_open_that_reaches_core_after_the_pane_was_hidden_ends_hidden(cx: &mut TestAppContext) {
+    for hidden in [Hidden::Left, Hidden::Covered] {
+        let mut reader = reader(cx, 10, 9, 0);
+        reader.show(cx, here());
+        reader.hide(cx, hidden);
+        reader.pump(cx);
+        reader.arrives(cx, "new-1");
+        let unread = reader
+            .core
+            .core
+            .channels("comm".into())
+            .iter()
+            .find(|channel| channel.id == CHANNEL)
+            .map(|channel| channel.unread_count);
+        assert_eq!(unread, Some(1), "nobody is looking: {hidden:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_left_conversation_comes_back_as_a_new_visit_in_a_new_list(cx: &mut TestAppContext) {
     let mut reader = reader(cx, 40, 39, 0);

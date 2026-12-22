@@ -363,9 +363,21 @@ class ConversationStore(
     /** [ChatModel.visit]. */
     private var visit = 0
     /** A screen shows this conversation: between [open] and [cover] or [leave]. */
+    @Volatile
     private var displayed = false
-    /** The edge as last published: rows landing at the end count as new only from the live edge. */
-    private var wasAtLiveEdge = true
+    /**
+     * Core's live edge for the rows held here. Core says it at once but the rows come by event, so
+     * it is read only on CoreStore's collector: a screen told of the newest rows before it has
+     * them would report the old ones as the newest, and core would mark what wasn't seen.
+     */
+    private var atLiveEdge = true
+    /** In the stack and covered ([cover]): the list, and the reader's place in it, are kept. */
+    @Volatile
+    private var covered = false
+    /** Left ([forget]): an open that reaches core after that is closed again, not covered. */
+    private var left = false
+    /** Whether CoreStore must keep this list: a screen shows it, or Back returns to it. */
+    val kept: Boolean get() = displayed || covered
     private var typingCheck: Job? = null
     /** Failed sends whose Retry is running: drawn busy. */
     private val retrying = HashSet<String>()
@@ -402,7 +414,8 @@ class ConversationStore(
         // A message of mine on its way: the unread divider goes, as Discord's does when you post.
         if (rows.any { it.sendState == SendState.Pending }) clearUnreadMarker()
         // A page `load_newer` brought toward the present lands at the end too: that is history.
-        if (away && wasAtLiveEdge) newCount += arrived
+        if (away && atLiveEdge) newCount += arrived
+        atLiveEdge = core.atLiveEdge(conversation)
         mapped = mapper.map(rows, meId)
         // Rows arriving while the first page loads mean it is there.
         if (face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
@@ -492,6 +505,8 @@ class ConversationStore(
         val seq = synchronized(lock) {
             target = wanted
             displayed = true
+            covered = false
+            left = false
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
             ++openSeq
@@ -516,8 +531,11 @@ class ConversationStore(
             }
             // Core counts an opened conversation as the one on screen. With no screen showing it (a
             // thread's channel opened around its parent, a jump the reader has moved on from), its
-            // messages would never count as unread or notify.
-            synchronized(lock) { if (!displayed) core.coverConversation(conversation) }
+            // messages would never count as unread or notify. Left meanwhile, it is left again: the
+            // open may have reached core after the close.
+            synchronized(lock) {
+                if (left) core.closeConversation(conversation) else if (!displayed) core.coverConversation(conversation)
+            }
             if (failure == null) return@launch
             onCollector {
                 synchronized(lock) {
@@ -532,6 +550,7 @@ class ConversationStore(
 
     /** Core landed (`CoreEvent.Landed`), after the rows it is about. On CoreStore's collector. */
     fun landed(id: Long, at: Landing) = synchronized(lock) {
+        atLiveEdge = core.atLiveEdge(conversation)
         landing = id
         landingAt = when (at) {
             is Landing.Kept -> LandingAt.Kept
@@ -567,6 +586,7 @@ class ConversationStore(
     /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
     private fun openAround(messageId: String) {
         val seq = synchronized(lock) {
+            left = false
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
             ++openSeq
@@ -633,7 +653,16 @@ class ConversationStore(
 
     /** Newer rows, near the bottom of a list that moved away from the newest. */
     fun loadNewer() {
-        scope.launch { runCatching { core.loadNewer(conversation) } }
+        scope.launch {
+            runCatching { core.loadNewer(conversation) }
+            // The last page may add no row, and then no event says the list reaches the newest.
+            onCollector {
+                synchronized(lock) {
+                    atLiveEdge = core.atLiveEdge(conversation)
+                    publish()
+                }
+            }
+        }
     }
 
     /** "Jump to latest": back to the newest rows, which a list that moved away loads again. */
@@ -668,6 +697,7 @@ class ConversationStore(
         // The list composed again places nothing until core lands it again.
         synchronized(lock) {
             displayed = false
+            covered = true
             landingAt = LandingAt.Kept
             publish()
         }
@@ -689,6 +719,9 @@ class ConversationStore(
         olderFailed = null
         wanted = null
         displayed = false
+        covered = false
+        left = true
+        atLiveEdge = true
         landing = 0
         face = ChatFace.Loading
         // A failure of an open from that visit says nothing now.
@@ -990,8 +1023,6 @@ class ConversationStore(
 
     /** Builds the state from what is held and what core says now. Under [lock]. */
     private fun publish() {
-        val atLiveEdge = core.atLiveEdge(conversation)
-        wasAtLiveEdge = atLiveEdge
         val typingNames = core.typingUsers(conversation).map(::nameOf)
         stateFlow.value = ChatModel(
             face = face,

@@ -158,6 +158,10 @@ pub struct Window {
     pub reset_deferred: Option<LoadTarget>,
     /// A landing that fell due while `Covered`, sent on return (`commands`, "The landing rule").
     pub owed: Option<crate::model::Landing>,
+    /// The last landing sent: owed again if a cover comes before the client places it.
+    pub sent: Option<crate::model::Landing>,
+    /// Whether the reader was at the newest row when the conversation was last covered.
+    pub followed: bool,
     pub place: Presence,
     pub load: Option<Load>,
     /// The number of the last `CoreEvent::Landed`; 0 for none.

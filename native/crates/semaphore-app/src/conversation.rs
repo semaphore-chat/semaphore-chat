@@ -727,6 +727,13 @@ impl ConversationPane {
         if self.conversation.as_ref() != Some(conversation) {
             return;
         }
+        // Hidden while the open was on its way: it may have reached core after the hide, so core
+        // is told again. Said twice, it changes nothing.
+        match self.hidden {
+            Some(Hidden::Left) => self.core.close_conversation(conversation.clone()),
+            Some(Hidden::Covered) => self.core.cover_conversation(conversation.clone()),
+            None => {}
+        }
         // Success says nothing: the open may have been superseded, its rows still to come.
         // `Landed` and `MessagesChanged` make the list ready.
         if let Err(error) = result {

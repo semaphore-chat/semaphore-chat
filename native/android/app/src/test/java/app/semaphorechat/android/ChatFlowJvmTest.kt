@@ -612,7 +612,8 @@ class ChatFlowJvmTest {
             seen()
             until("read again") { unread() == 0u }
 
-            // Only the lists of the conversations opened last are kept.
+            // Only the lists of the conversations opened last are kept, beside those in the stack.
+            chat.leave()
             (1..KEPT_CONVERSATIONS + 2).forEach { store.conversation(Conversation.Channel("elsewhere-$it")) }
             assertEquals(KEPT_CONVERSATIONS, store.keptConversations)
             assertTrue(store.conversation(Conversation.Channel(channelId)) !== chat)
