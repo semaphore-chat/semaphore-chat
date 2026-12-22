@@ -106,13 +106,14 @@ fun notificationValues(settings: NotificationSettings): NotificationValues = Not
 )
 
 /**
- * The patch that saves [values] over [saved]: every field set and the device's time zone, as the
- * web sends it, except the Do Not Disturb hours, which go only when one changed or the switch was
+ * The patch that saves [values] over [saved]: every field set, except the Do Not Disturb hours, which go only when one changed or the switch was
  * turned on (no hours means all day, which saving something else must not undo). They go as a pair:
  * [saved] can be older than the server's, and one time alone also means all day there. An emptied
- * time is sent as "", which clears it.
+ * time is sent as "", which clears it. The device's [timezone] goes only with hours that are sent, or
+ * when hours are stored without one ([savedTimezone]), as on desktop: saving another setting on a
+ * phone abroad must not move the hours there.
  */
-fun notificationPatch(values: NotificationValues, saved: NotificationValues, timezone: String): NotificationSettingsPatch {
+fun notificationPatch(values: NotificationValues, saved: NotificationValues, savedTimezone: String?, timezone: String): NotificationSettingsPatch {
     val sendHours = values.dndStart != saved.dndStart || values.dndEnd != saved.dndEnd ||
         (values.doNotDisturb && !saved.doNotDisturb)
     return NotificationSettingsPatch(
@@ -123,7 +124,7 @@ fun notificationPatch(values: NotificationValues, saved: NotificationValues, tim
         dnd = values.doNotDisturb,
         dndStart = values.dndStart.takeIf { sendHours },
         dndEnd = values.dndEnd.takeIf { sendHours },
-        dndTimezone = timezone,
+        dndTimezone = timezone.takeIf { (sendHours || savedTimezone.isNullOrEmpty()) && values.dndStart.isNotEmpty() },
         defaultLevel = notifyLevel(values.channelLevel),
         dmNotifications = values.dmNotifications,
     )
@@ -166,6 +167,7 @@ class NotificationsStore(
     private val lock = Any()
     private val state = MutableStateFlow<Load<NotificationsForm>>(Load.Loading)
     private var saved: NotificationValues? = null
+    private var savedTimezone: String? = null
     private var draft = NotificationValues()
     private var saving = false
     private var saveFailed = false
@@ -202,6 +204,7 @@ class NotificationsStore(
     fun reset(): Unit = synchronized(lock) {
         watched = false
         saved = null
+        savedTimezone = null
         draft = NotificationValues()
         saving = false
         saveFailed = false
@@ -227,6 +230,7 @@ class NotificationsStore(
                     val before = saved
                     if (before == null || draft == before) draft = loaded
                     saved = loaded
+                    savedTimezone = view.settings.dndTimezone
                     failure = null
                 }
             }
@@ -263,8 +267,10 @@ class NotificationsStore(
     fun save() {
         val sent: NotificationValues
         val before: NotificationValues
+        val zone: String?
         synchronized(lock) {
             before = saved ?: return
+            zone = savedTimezone
             if (saving || draft == before || !draft.valid) return
             sent = sendable(draft, before)
             draft = sent
@@ -274,7 +280,7 @@ class NotificationsStore(
         }
         scope.launch {
             val ok = try {
-                backend.updateNotificationSettings(notificationPatch(sent, before, timezone()))
+                backend.updateNotificationSettings(notificationPatch(sent, before, zone, timezone()))
                 true
             } catch (_: CoreException) {
                 false

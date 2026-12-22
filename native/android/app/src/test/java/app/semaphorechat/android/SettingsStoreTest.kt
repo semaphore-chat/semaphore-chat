@@ -122,6 +122,7 @@ class SettingsStoreTest {
             dnd: Boolean = false,
             start: String? = null,
             end: String? = null,
+            zone: String? = null,
         ) = NotificationSettings(
             desktopEnabled = enabled,
             playSound = true,
@@ -129,7 +130,7 @@ class SettingsStoreTest {
             dnd = dnd,
             dndStart = start,
             dndEnd = end,
-            dndTimezone = null,
+            dndTimezone = zone,
             defaultLevel = level,
             dmNotifications = true,
         )
@@ -261,6 +262,45 @@ class SettingsStoreTest {
         // The next edit takes the notice away.
         store.change(store.ready().values.copy(enabled = false))
         assertNull(store.ready().notice)
+    }
+
+    @Test
+    fun savingAnotherSettingAbroadLeavesTheHoursInTheirOwnTimeZone() = runTest {
+        val backend = FakeBackend().apply {
+            notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = true, start = "22:00", end = "08:00", zone = "Europe/Berlin"))
+        }
+        val store = notifications(backend, "America/Denver").also { it.read() }
+        store.change(store.ready().values.copy(dmNotifications = false))
+        store.save()
+        runCurrent()
+        assertNull(backend.notifyPatches.single().dndTimezone)
+        // New hours are this phone's.
+        store.change(store.ready().values.copy(dndStart = "23:00"))
+        store.save()
+        runCurrent()
+        assertEquals("America/Denver", backend.notifyPatches.last().dndTimezone)
+    }
+
+    @Test
+    fun hoursStoredWithoutATimeZoneGetThisDevices() = runTest {
+        val backend = FakeBackend().apply {
+            notify = NotificationSettingsView(LoadState.Ready, aSettings(dnd = true, start = "22:00", end = "08:00"))
+        }
+        val store = notifications(backend, "America/Denver").also { it.read() }
+        store.change(store.ready().values.copy(dmNotifications = false))
+        store.save()
+        runCurrent()
+        assertEquals("America/Denver", backend.notifyPatches.single().dndTimezone)
+    }
+
+    @Test
+    fun withoutHoursNoTimeZoneIsSent() = runTest {
+        val backend = FakeBackend()
+        val store = notifications(backend, "America/Denver").also { it.read() }
+        store.change(store.ready().values.copy(dmNotifications = false))
+        store.save()
+        runCurrent()
+        assertNull(backend.notifyPatches.single().dndTimezone)
     }
 
     @Test
