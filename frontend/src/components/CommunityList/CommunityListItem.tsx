@@ -4,11 +4,53 @@ import Avatar from "@mui/material/Avatar";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { Community } from "../../types/community.type";
-import { Button } from "@mui/material";
+import { Button, ListItemIcon, ListItemText, Menu, MenuItem } from "@mui/material";
+import CheckIcon from "@mui/icons-material/Check";
 import { useTheme, alpha } from "@mui/material/styles";
 import { useNavigate } from "react-router-dom";
+import { useNotification } from "../../contexts/NotificationContext";
+import { MARK_ALL_READ_LABEL, useMarkCommunityRead } from "../../hooks/useMarkCommunityRead";
 import { useAuthenticatedImage } from "../../hooks/useAuthenticatedImage";
 import { stringToColor, getCommunityInitials } from "../../utils/communityHelpers";
+
+interface CommunityContextMenuProps {
+  communityId: string;
+  name: string;
+  open: boolean;
+  /** Where it was asked for. */
+  position: { top: number; left: number };
+  onClose(): void;
+}
+
+/** The rail's right-click menu (the new shell has it in the community's header). */
+const CommunityContextMenu: React.FC<CommunityContextMenuProps> = ({ communityId, name, open, position, onClose }) => {
+  const { showNotification } = useNotification();
+  const onFailure = React.useCallback((message: string) => showNotification(message, 'error'), [showNotification]);
+  const { unread, markRead } = useMarkCommunityRead(communityId, onFailure);
+
+  return (
+    <Menu
+      open={open}
+      onClose={onClose}
+      anchorReference="anchorPosition"
+      anchorPosition={position}
+      slotProps={{ list: { 'aria-label': `${name} menu` } }}
+    >
+      <MenuItem
+        disabled={!unread}
+        onClick={() => {
+          onClose();
+          markRead();
+        }}
+      >
+        <ListItemIcon>
+          <CheckIcon fontSize="small" />
+        </ListItemIcon>
+        <ListItemText>{MARK_ALL_READ_LABEL}</ListItemText>
+      </MenuItem>
+    </Menu>
+  );
+};
 
 interface CommunityListItemProps {
   community: Community;
@@ -31,9 +73,20 @@ const CommunityListItem: React.FC<CommunityListItemProps> = ({
     navigate(`/community/${communityId}`);
   };
 
+  // Kept (closed) after the first time, so focus goes back where it was.
+  const [menu, setMenu] = React.useState<{ open: boolean; top: number; left: number } | null>(null);
+  const openMenu = (event: React.MouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    // The keyboard's menu key may give no pointer position.
+    const box = event.currentTarget.getBoundingClientRect();
+    const pointer = event.clientX !== 0 || event.clientY !== 0;
+    setMenu({ open: true, top: pointer ? event.clientY : box.bottom, left: pointer ? event.clientX : box.left });
+  };
+
   const content = (
     <Button
       onClick={() => navigateToCommunity(community.id)}
+      onContextMenu={openMenu}
       variant="text"
       sx={{ width: isExpanded ? "100%" : "90%", minWidth: 0, padding: 0 }}
     >
@@ -118,12 +171,25 @@ const CommunityListItem: React.FC<CommunityListItemProps> = ({
       </Box>
     </Button>
   );
-  return isExpanded ? (
-    content
-  ) : (
-    <Tooltip title={community.name} placement="right" arrow>
-      {content}
-    </Tooltip>
+  return (
+    <>
+      {isExpanded ? (
+        content
+      ) : (
+        <Tooltip title={community.name} placement="right" arrow>
+          {content}
+        </Tooltip>
+      )}
+      {menu && (
+        <CommunityContextMenu
+          communityId={community.id}
+          name={community.name}
+          open={menu.open}
+          position={menu}
+          onClose={() => setMenu((current) => current && { ...current, open: false })}
+        />
+      )}
+    </>
   );
 };
 

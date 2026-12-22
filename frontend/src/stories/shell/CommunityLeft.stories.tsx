@@ -8,6 +8,7 @@ import { useEffect, useState, type JSX } from 'react';
 import { ConfirmDialog, useToasts, useWidthRange, type ConfirmDialogProps, type RowActionsRequest } from '../../kit';
 import type { ChannelLevelChoice } from '../../data/channelNotifications';
 import { useTouchFirst } from '../../data/touchFirst';
+import { MARK_ALL_READ_FAILED } from '../../hooks/useMarkCommunityRead';
 import { ChannelActionsView, type ChannelActionsViewProps } from '../../shell/lounge/pieces/community/ChannelActions';
 import type { ChannelItem } from '../../shell/lounge/pieces/community/ChannelSection';
 import { LEAVE_LABEL, leaveDescription, leaveTitle } from '../../shell/lounge/pieces/community/leaveCommunity';
@@ -269,7 +270,7 @@ export const SignOutQuestion = () => <Left user={USER_IDLE} account="signOut" />
 const findCommunityMenu = (): HTMLElement | null =>
   document.querySelector<HTMLElement>('button[aria-label$=", community menu"]');
 
-/** The community menu open: Community settings, then (after a divider) Leave community in the danger colour. */
+/** The community menu open: Mark all as read, Community settings, then (after a divider) Leave community in the danger colour. */
 export const CommunityMenu = () => (
   <>
     <Left />
@@ -277,10 +278,18 @@ export const CommunityMenu = () => (
   </>
 );
 
-/** A plain member's menu: only Leave community (no settings to manage). */
+/** Nothing unread in the community: Mark all as read is off. */
+export const CommunityMenuNothingUnread = () => (
+  <>
+    <Left view={{ header: { ...HEADER, unread: false } }} />
+    <ClickOnMount find={findCommunityMenu} />
+  </>
+);
+
+/** A plain member's menu: no settings to manage. */
 export const CommunityMenuLeaveOnly = () => (
   <>
-    <Left view={{ header: { ...HEADER, actions: ['leave'] } }} />
+    <Left view={{ header: { ...HEADER, actions: ['markRead', 'leave'] } }} />
     <ClickOnMount find={findCommunityMenu} />
   </>
 );
@@ -522,6 +531,9 @@ function ActionFailure({ message }: { message: string }): null {
 
 /** The server refused a level change. */
 export const ChannelLevelFailed = () => <Left view={{ dialogs: <ActionFailure message="Couldn't change the notification level" /> }} />;
+
+/** "Mark all as read" failed. */
+export const CommunityMarkReadFailed = () => <Left view={{ dialogs: <ActionFailure message={MARK_ALL_READ_FAILED} /> }} />;
 
 /** Mark as read could not be sent. */
 export const ChannelMarkReadFailed = () => <Left view={{ dialogs: <ActionFailure message="Couldn't mark the channel as read" /> }} />;
