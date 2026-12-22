@@ -145,6 +145,13 @@ class LiveKitMediaEngine(
     /** The byte totals of the last [diagnostics], for its bitrates; a new call starts again. */
     private var statsTotals: StatsTotals? = null
 
+    /**
+     * The join under way, first or rejoin; null between them. The mic waits for it ([syncMic]): a
+     * mic published before the room's transport is up is registered by the server without sound,
+     * and the next attempt is queued behind it until it times out.
+     */
+    private var joining: Any? = null
+
     /** Set while [disconnect] runs: a disconnect of our own is not one to rejoin. */
     private var leaving = false
 
@@ -205,7 +212,7 @@ class LiveKitMediaEngine(
         videoDemands = emptyList()
         watched = emptyList()
         try {
-            gateway.connect(url, token)
+            join(url, token)
         } catch (cancelled: CancellationException) {
             // A cancelled connect can still be half in the room: leave it, uncancellably.
             withContext(NonCancellable) { runCatching { gateway.disconnect() } }
@@ -579,6 +586,10 @@ class LiveKitMediaEngine(
                 if (!event.permissions.canPublishMicrophone) endSound()
                 syncMic()
             }
+            // The SDK's own full reconnect takes our mic down and publishes it again as it was, live:
+            // a mute or deafen in between found no track to mute, so it is set again here.
+            is RoomGateway.Event.AudioPublished ->
+                if (event.identity == gateway.snapshot().localIdentity) syncMic()
             // Data saver follows the network mid-call: the gateway sizes the camera again.
             is RoomGateway.Event.MeteredChanged ->
                 if (settings.dataSaver && cameraOn && link is Link.Connected) gateway.setCameraEnabled(true)
@@ -626,7 +637,7 @@ class LiveKitMediaEngine(
                     null
                 }
                 val connected = token != null && try {
-                    gateway.connect(url, token)
+                    join(url, token)
                     true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -644,9 +655,21 @@ class LiveKitMediaEngine(
         }
     }
 
+    /** Connects the room; [restore] follows and sets the mic, whatever changed during the join. */
+    private suspend fun join(url: String, token: String) {
+        val mine = Any()
+        joining = mine
+        try {
+            gateway.connect(url, token)
+        } finally {
+            // A cancelled rejoin can end after the next call's join began.
+            if (joining === mine) joining = null
+        }
+    }
+
     /** What this call sends: on unless the user muted, deafened, or the room won't allow it. */
     private suspend fun syncMic() {
-        if (call == null) return
+        if (call == null || joining != null) return
         val maySpeak = gateway.snapshot().permissions.canPublishMicrophone
         // Only while connected: the gateway answers "no permission" until a room is joined again
         // (every rejoin), and that is not a loss.
