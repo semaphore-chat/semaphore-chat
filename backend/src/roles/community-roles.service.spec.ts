@@ -4,6 +4,7 @@ import { CommunityRolesService } from './community-roles.service';
 import { getDefaultCommunityRoles } from './default-roles.config';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { PermissionsService } from './permissions.service';
+import { ChannelAccessService } from './channel-access.service';
 import { DatabaseService } from '@/database/database.service';
 import {
   PermissionsCacheService,
@@ -26,6 +27,7 @@ import {
 
 describe('CommunityRolesService', () => {
   let service: CommunityRolesService;
+  let channelAccess: Mocked<ChannelAccessService>;
   let mockDatabase: ReturnType<typeof createMockDatabase>;
   let permissionsCacheService: Mocked<PermissionsCacheService>;
 
@@ -40,6 +42,10 @@ describe('CommunityRolesService', () => {
       .compile();
 
     service = unit;
+    channelAccess = unitRef.get(ChannelAccessService);
+    channelAccess.seesRoleViewChannels.mockResolvedValue(true);
+    channelAccess.lockRoleViewChannels.mockResolvedValue([]);
+    channelAccess.stillSeesChannels.mockResolvedValue(true);
     permissionsCacheService = unitRef.get(PermissionsCacheService);
     // Rank is covered end to end in test/role-hierarchy.e2e-spec.ts
     unitRef
@@ -924,6 +930,58 @@ describe('CommunityRolesService', () => {
     });
   });
 
+  describe('roles that decide View', () => {
+    const communityId = 'community-123';
+    const actor = { id: 'actor-1', role: 'USER' };
+
+    beforeEach(() => {
+      const actorRole = RoleFactory.build({
+        communityId,
+        position: 10,
+        actions: [RbacActions.READ_CHANNEL, RbacActions.UPDATE_MEMBER],
+      });
+      mockDatabase.role.findUnique.mockResolvedValue(
+        RoleFactory.build({ communityId, position: 60, actions: [] }),
+      );
+      mockDatabase.role.findFirst.mockResolvedValue({ position: 10 });
+      mockDatabase.userRoles.findMany.mockResolvedValue([
+        { userId: actor.id, roleId: actorRole.id, role: actorRole },
+      ]);
+      mockDatabase.userRoles.findFirst.mockResolvedValue({ id: 'ur-1' });
+      mockDatabase.channelPermissionOverwrite.findMany.mockResolvedValue([]);
+      mockDatabase.membership.findUnique.mockResolvedValue({ id: 'm-1' });
+      mockDatabase.communityBan.findUnique.mockResolvedValue(null);
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+      channelAccess.seesRoleViewChannels.mockResolvedValue(false);
+    });
+
+    it('refuses giving a role that opens channels the actor cannot see', async () => {
+      await expect(
+        service.assignRoleAsActor(actor, actor.id, communityId, 'role-r'),
+      ).rejects.toThrow('channels you can’t see');
+      expect(channelAccess.seesRoleViewChannels).toHaveBeenCalledWith(
+        actor.id,
+        communityId,
+        'role-r',
+        'allow',
+      );
+      expect(mockDatabase.userRoles.create).not.toHaveBeenCalled();
+    });
+
+    it('refuses taking a role that hides channels the actor cannot see', async () => {
+      await expect(
+        service.removeRoleAsActor(actor, 'target-1', communityId, 'role-r'),
+      ).rejects.toThrow('channels you can’t see');
+      expect(channelAccess.seesRoleViewChannels).toHaveBeenCalledWith(
+        actor.id,
+        communityId,
+        'role-r',
+        'deny',
+      );
+      expect(mockDatabase.userRoles.delete).not.toHaveBeenCalled();
+    });
+  });
+
   describe('assignRoleAsActor', () => {
     it('still refuses a role that holds an action the actor lacks', async () => {
       const communityId = 'community-123';
@@ -1038,6 +1096,10 @@ describe('CommunityRolesService', () => {
       service = unit;
       permissionsService = unitRef.get(PermissionsService);
       permissionsService.instanceOwnerIds.mockResolvedValue(new Set());
+      channelAccess = unitRef.get(ChannelAccessService);
+      channelAccess.seesRoleViewChannels.mockResolvedValue(true);
+      channelAccess.lockRoleViewChannels.mockResolvedValue([]);
+      channelAccess.stillSeesChannels.mockResolvedValue(true);
       mockDatabase.role.findUnique.mockResolvedValue({
         communityId,
         position: 60,

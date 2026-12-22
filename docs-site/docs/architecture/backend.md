@@ -160,6 +160,10 @@ The guard resolves the resource (channel -> community), loads the user's roles f
 
 ---
 
+### Hidden channels
+
+A channel can be hidden from a role by denying it View, but leaving the community and joining again drops that role (as in Discord), so use a private channel for what must stay hidden.
+
 ## WebSocket Architecture
 
 ### Gateways

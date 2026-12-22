@@ -281,6 +281,8 @@ export interface RoleAssignedEvent {
   userId: string;
   roleId: string;
   roleName: string;
+  /** Given as part of joining; not sent to clients. */
+  joined?: boolean;
 }
 
 export interface UserBlocksChangedEvent {
