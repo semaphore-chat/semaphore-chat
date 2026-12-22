@@ -157,6 +157,38 @@ class NavigatorTest {
     }
 
     @Test
+    fun routesThatLeaveTheStackAreReportedAndOnesCoveredAreNot() {
+        val gone = mutableListOf<Route>()
+        val navigator = Navigator(Route.Community("c1"), onGone = { gone += it })
+        fun taken(): List<Route> = gone.toList().also { gone.clear() }
+        val design = Route.Channel("c1", "design")
+        val general = Route.Channel("c1", "general")
+        val thread = Route.Thread("p1", communityId = "c1", channelId = "general")
+
+        // Pushed over: still there for Back.
+        navigator.openChannelFromList("c1", "design")
+        navigator.push(Route.Search("c1", "design"))
+        navigator.push(Route.Settings())
+        assertEquals(emptyList<Route>(), taken())
+        navigator.pop()
+        assertEquals(listOf<Route>(Route.Settings()), taken())
+        navigator.pop()
+        assertEquals(listOf<Route>(Route.Search("c1", "design")), taken())
+
+        // Another channel from the list replaces the one shown.
+        navigator.openChannelFromList("c1", "general")
+        assertEquals(listOf<Route>(design), taken())
+        navigator.push(thread)
+        assertEquals(emptyList<Route>(), taken())
+
+        // Replaced (a link, a notification): only what isn't in the new stack is gone.
+        navigator.replace(Route.Community("c1"), general)
+        assertEquals(listOf<Route>(thread), taken())
+        navigator.reset(Route.Inbox)
+        assertEquals(listOf(Route.Community("c1"), general), taken())
+    }
+
+    @Test
     fun aThreadSitsOverItsChannelOrConversationAndBackReturnsThere() {
         val navigator = Navigator(Route.Community("c1"))
         navigator.push(Route.Channel("c1", "general"))

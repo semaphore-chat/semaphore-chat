@@ -747,11 +747,13 @@ class CoreStore(
     }
 
     /**
-     * Closes a conversation core had open around something else (a thread's parent) and no screen
-     * shows: it counts as unread again and its messages notify, as [ConversationStore.leave] does
-     * for the conversation on screen. Its list, if kept, stays loaded.
+     * A conversation left the app's stack (#1415): core treats it as closed, so choosing it again is
+     * a new visit, and its list, if kept, is forgotten. Says nothing about what is on screen now.
      */
-    fun closeConversation(conversation: Conversation) = core.closeConversation(conversation)
+    fun leave(conversation: Conversation) {
+        core.closeConversation(conversation)
+        synchronized(conversations) { conversations.entries.firstOrNull { it.key == conversation }?.value }?.forget()
+    }
 
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
     fun watchInbox() {
@@ -804,6 +806,10 @@ class CoreStore(
                 is CoreEvent.MessagesChanged ->
                     synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
                         ?.apply(event.ops)
+                // After its rows, in order: where the list goes.
+                is CoreEvent.Landed ->
+                    synchronized(conversations) { conversations.entries.firstOrNull { it.key == event.conversation }?.value }
+                        ?.landed(event.id.toLong(), event.at)
                 // Core decided it is due (notify.rs::decide) and says what it is. An incoming call
                 // is not posted here: the session's IncomingCalls reads core's ring and shows it as
                 // the in-app prompt or the call notification, by whether the app is on screen.
