@@ -97,14 +97,21 @@ const press = (find: () => HTMLElement | null | undefined): DriverStep => () => 
 };
 
 /** Someone else saved first (`theirs`): the draft stays, and the tab says what is saved now, with "Use theirs". */
-function conflictStory(theirs: ChannelOverwriteDto[], roles?: RoleDto[]) {
+function conflictStory(theirs: ChannelOverwriteDto[], roles?: RoleDto[], inDialog = false) {
   const { scenario, handlers } = channelSettingsFixture({ actor: 'owner', roles });
   let moved = false;
   return defineComponent(
     scenario,
     () => (
       <Paper sx={{ p: 2 }}>
-        <ChannelPermissionsTab channel={settingsChannel} />
+        {inDialog ? (
+          <>
+            <ClickOnMount find={findPermissionsTab} />
+            <EditChannelDialog open channel={settingsChannel} onClose={() => {}} />
+          </>
+        ) : (
+          <ChannelPermissionsTab channel={settingsChannel} />
+        )}
         <Drive
           steps={[
             press(() => document.querySelector<HTMLElement>('[data-testid="preset-ANNOUNCEMENT"]')),
@@ -130,7 +137,7 @@ function conflictStory(theirs: ChannelOverwriteDto[], roles?: RoleDto[]) {
         }),
         ...handlers,
       ],
-      maxWidth: 600,
+      maxWidth: inDialog ? false : 600,
     },
   );
 }
@@ -138,10 +145,11 @@ function conflictStory(theirs: ChannelOverwriteDto[], roles?: RoleDto[]) {
 /** The other admin made the channel read-only. */
 export const SaveConflict = conflictStory(readOnlyOverwrites);
 
-/** A long stored set on a phone: the message is in view after the refused save. */
+/** A long stored set in the dialog on a phone: the message is in view after the refused save. */
 export const SaveConflictLongSet = conflictStory(
   MANY_ROLES.map((role) => ({ targetType: 'ROLE', roleId: role.id, allow: ['CREATE_MESSAGE'], deny: ['ATTACH_FILES', 'CREATE_REACTION'] })),
   MANY_ROLES,
+  true,
 );
 SaveConflictLongSet.meta = { viewports: ['phone'] };
 
