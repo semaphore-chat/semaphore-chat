@@ -145,6 +145,7 @@ async fn join_muted_starts_the_call_muted_and_tells_the_engine_before_connecting
             VoiceJoinOptions {
                 muted: true,
                 deafened: false,
+                room_muted: false,
             },
         )
         .await
@@ -172,6 +173,7 @@ async fn join_deafened_starts_deafened_and_the_view_says_so() {
             VoiceJoinOptions {
                 muted: false,
                 deafened: true,
+                room_muted: false,
             },
         )
         .await
@@ -198,6 +200,7 @@ async fn join_deafened_implies_muted() {
             VoiceJoinOptions {
                 muted: false,
                 deafened: true,
+                room_muted: false,
             },
         )
         .await

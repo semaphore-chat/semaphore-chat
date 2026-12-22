@@ -95,8 +95,9 @@ impl State {
         reason: Option<VoiceEndReason>,
         error: Option<String>,
     ) {
-        // Muted by me, or by the room: the engine's report says, which unlike its `muted` isn't
-        // set by push to talk's key being up. Read while the room is still here.
+        // Muted by the room: the engine's report says, which unlike its `muted` isn't set by push to
+        // talk's key being up. Read while the room is still here. Kept apart from my own mute, so a
+        // retry doesn't make the room's mine.
         let room_muted =
             self.me_server_muted() || self.media.as_ref().is_some_and(|media| media.server_muted);
         let channel_id = self.voice.channel_id.take();
@@ -106,8 +107,9 @@ impl State {
         // Retry joins the room again as the call was left, never with a mic the user had turned off
         // (see `VoiceJoinOptions`: deafened means muted).
         let options = VoiceJoinOptions {
-            muted: self.voice.muted || self.voice.deafened || room_muted,
+            muted: self.voice.muted || self.voice.deafened,
             deafened: self.voice.deafened,
+            room_muted,
         };
         self.voice = VoiceView {
             error: error.clone(),
@@ -173,6 +175,11 @@ fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto 
 
 /// A call a camera or share can start in: one that's up, or rejoining (the engine republishes).
 impl State {
+    /// A join that hasn't reached the engine, which may still be in the call before.
+    fn joining_over_another_call(&self) -> bool {
+        self.voice.status == VoiceStatus::Connecting && self.w4_platform.engine_call != self.call
+    }
+
     /// The room I'm connected to doesn't let me send the mic. Only once the engine says it is
     /// connected: while it joins or rejoins it has no permissions to report, which is no refusal.
     fn room_refuses_mic(&self) -> bool {
@@ -406,10 +413,14 @@ impl Core {
             muted,
             deafened
         );
-        // The engine remembers these across calls, and what this call starts with is what's shown.
-        // Deafen first: undeafening restores a mute this then overrides.
-        media.set_deafened(deafened);
-        media.set_muted(muted);
+        // The engine may still be in the call this one replaces: only what shuts goes to it now,
+        // and the rest with the connect.
+        if deafened {
+            media.set_deafened(true);
+        }
+        if muted {
+            media.set_muted(true);
+        }
         let fail = |error: BackendError| (failure_class(&error), self.backend_failed(error));
         // Whether this join is still the one the user wants: checked after every wait, so a join
         // replaced while it waited neither connects, nor announces itself, nor rings a DM.
@@ -464,6 +475,15 @@ impl Core {
             });
             if !still {
                 return stale(false, false);
+            }
+            // The engine remembers these across calls, and what this call starts with is what's
+            // shown (as toggled meanwhile). Deafen first: undeafening restores a mute this then
+            // overrides.
+            let (muted, deafened) = self.read(|state| (state.voice.muted, state.voice.deafened));
+            media.set_deafened(deafened);
+            media.set_muted(muted);
+            if options.is_some_and(|options| options.room_muted) && !muted {
+                media.set_room_muted();
             }
             media
                 .connect(url, token.token, call)
@@ -714,7 +734,10 @@ impl Core {
             state.view_changed(ViewKey::Voice);
         });
         log::debug!("voice mute muted={muted}");
-        if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+        // An unmute waits for the join to take it to the new call (see `join_room`).
+        if (muted || !self.read(State::joining_over_another_call))
+            && let Some(media) = self.services().and_then(|services| services.media.as_ref())
+        {
             media.set_muted(muted);
         }
         Ok(())
@@ -736,7 +759,9 @@ impl Core {
             state.voice.room.clone()
         });
         log::debug!("voice deafen deafened={deafened}");
-        if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+        if (deafened || !self.read(State::joining_over_another_call))
+            && let Some(media) = self.services().and_then(|services| services.media.as_ref())
+        {
             media.set_deafened(deafened);
         }
         if let (Some(room), Some(services)) = (room, self.services()) {

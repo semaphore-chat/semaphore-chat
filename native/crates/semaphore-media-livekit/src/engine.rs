@@ -459,6 +459,51 @@ type PendingHold = (
     tokio::sync::oneshot::Receiver<()>,
 );
 
+/// Connects we gave up on that the SDK may still finish. Each joins as us, and LiveKit then throws
+/// out whichever session of ours is newer (`DuplicateIdentity`).
+#[derive(Default)]
+struct Abandoned {
+    running: usize,
+    /// When the last one finished: its eviction can reach us just after.
+    ended: Option<std::time::Instant>,
+}
+
+impl Abandoned {
+    /// Whether a `DuplicateIdentity` now can be our own doing. A finished connect answers for one.
+    fn forgive(&mut self) -> bool {
+        self.running > 0
+            || self
+                .ended
+                .take()
+                .is_some_and(|ended| ended.elapsed() < FORGIVE_FOR)
+    }
+}
+
+const FORGIVE_FOR: Duration = Duration::from_secs(5);
+
+/// One `Room::connect`, and whether its caller stopped waiting before it finished.
+#[derive(Default)]
+struct Connecting {
+    done: bool,
+    given_up: bool,
+}
+
+/// Held by whoever waits for a connect; dropped early, the connect counts as abandoned.
+struct Waiting<'a> {
+    inner: &'a Inner,
+    connecting: Arc<Mutex<Connecting>>,
+}
+
+impl Drop for Waiting<'_> {
+    fn drop(&mut self) {
+        let mut connecting = lock(&self.connecting);
+        if !connecting.done {
+            connecting.given_up = true;
+            lock(&self.inner.abandoned).running += 1;
+        }
+    }
+}
+
 struct Session {
     leave: watch::Sender<bool>,
     task: JoinHandle<()>,
@@ -478,6 +523,9 @@ struct Inner {
     mixer: Arc<Mixer>,
     wanted: Mutex<Wanted>,
     room: RwLock<Option<Arc<Room>>>,
+    /// Bumped at every change of `room`.
+    room_changes: watch::Sender<u64>,
+    abandoned: Mutex<Abandoned>,
     mic_source: Mutex<Option<NativeAudioSource>>,
     /// Where the mic's audio goes while a call has audio, `None` otherwise. Held while a stream
     /// is kept or dropped (never while one opens), so a device that opens late isn't kept.
@@ -769,6 +817,8 @@ impl LiveKitEngine {
                 mixer: Arc::new(Mixer::default()),
                 wanted: Mutex::new(wanted),
                 room: RwLock::new(None),
+                room_changes: watch::channel(0).0,
+                abandoned: Mutex::default(),
                 mic_source: Mutex::new(None),
                 mic_tx: Mutex::new(None),
                 mic_apply: Mutex::default(),
@@ -927,6 +977,15 @@ impl LiveKitEngine {
         self.inner.apply_server_mute(server_muted);
     }
 
+    /// A call that starts with the room's mute carried over from the one before: as a moderator's
+    /// mute, but one the publish lifts in push-to-talk, and presence reapplies if it still stands.
+    pub fn set_room_muted(&self) {
+        let _enter = self.inner.runtime.enter_started();
+        self.inner.force_mute();
+        self.inner.apply_mic_state();
+        self.inner.publish_snapshot();
+    }
+
     /// Deafening mutes the mic too, and undeafening restores what it was, like the web client.
     pub fn set_deafened(&self, deafened: bool) {
         let _enter = self.inner.runtime.enter_started();
@@ -1053,6 +1112,12 @@ impl LiveKitEngine {
     /// Stops the capture and unpublishes the track. Nothing is left in the OS audio graph.
     pub fn stop_system_audio(&self) {
         self.inner.stop_system_audio();
+    }
+
+    /// Tests: connects given up on that are still running.
+    #[doc(hidden)]
+    pub fn abandoned_connects_for_test(&self) -> usize {
+        lock(&self.inner.abandoned).running
     }
 
     /// Tests and rigs: closes the room as if the network had dropped it for good, so the engine
@@ -1450,6 +1515,10 @@ impl MediaEngine for LiveKitEngine {
         LiveKitEngine::set_muted(self, muted);
     }
 
+    fn set_room_muted(&self) {
+        LiveKitEngine::set_room_muted(self);
+    }
+
     fn set_deafened(&self, deafened: bool) {
         LiveKitEngine::set_deafened(self, deafened);
     }
@@ -1556,6 +1625,16 @@ pub struct ShareLayerStats {
     pub encoder: String,
 }
 
+/// How often a failed connect is tried again, as the SDK would by itself.
+const JOIN_RETRIES: u32 = 3;
+
+/// The server said this token won't do (401 or 403), so another try won't either. The SDK's own
+/// rule, read from the error's text: it doesn't export the type to match on.
+fn token_refused(error: &livekit::RoomError) -> bool {
+    let error = format!("{error:?}");
+    error.contains("Client(401") || error.contains("Client(403")
+}
+
 fn room_options() -> RoomOptions {
     let mut options = RoomOptions::default();
     // We subscribe by hand (`apply_reception`): mics and the soundboard always; a camera, a screen
@@ -1567,6 +1646,8 @@ fn room_options() -> RoomOptions {
     // Adaptive stream starts video paused and expects sizes from attached elements. We have no
     // elements: `VideoDemand` drives layers and pausing explicitly.
     options.adaptive_stream = false;
+    // `connect_room` does the retrying, and stops once nobody waits.
+    options.join_retries = 0;
     // Lets libwebrtc's bandwidth probes go above their 5 Mbps default (#1156).
     options.publisher_max_bitrate_bps = Some(publish::PUBLISHER_MAX_BITRATE_BPS);
     options
@@ -1693,6 +1774,7 @@ impl Inner {
             *lock(&self.mic_reconcile) = Arc::new(tokio::sync::Mutex::new(()));
         }
         *self.room.write().unwrap_or_else(|p| p.into_inner()) = room;
+        self.room_changes.send_modify(|changes| *changes += 1);
     }
 
     fn webrtc_alive(&self) -> bool {
@@ -1808,10 +1890,28 @@ impl Inner {
         self.set_status(call, VoiceStatus::Connecting, None);
         // Given up on, whatever this got to is ended by the join or leave that superseded it,
         // which is next to hold `lifecycle`.
+        let attempts = async {
+            let joined = self.connect_call(url.clone(), token.clone(), call).await;
+            // A room that connected and then failed to set up may have been thrown out by a
+            // connect of ours that we gave up on: once more, then.
+            if joined.is_err()
+                && let Some(room) = self.current_room()
+                && lock(&self.abandoned).forgive()
+            {
+                log::info!("join failed with an abandoned connect of ours about: trying once more");
+                self.set_room(None);
+                self.end_media();
+                tokio::spawn(async move {
+                    let _ = room.close().await;
+                });
+                return self.connect_call(url, token, call).await;
+            }
+            joined
+        };
         let joined = tokio::select! {
             biased;
             () = self.until_superseded(join) => return Err(failed(JOIN_ABANDONED)),
-            joined = self.connect_call(url, token, call) => joined,
+            joined = attempts => joined,
         };
         if let Err(error) = joined {
             self.end_current(Some(error.clone())).await;
@@ -1889,11 +1989,42 @@ impl Inner {
         let (url, token) = (url.to_owned(), token.to_owned());
         let (send, receive) = tokio::sync::oneshot::channel();
         let this = self.clone();
+        let waiting = Waiting {
+            inner: self,
+            connecting: Arc::default(),
+        };
+        let connecting = waiting.connecting.clone();
         tokio::spawn(async move {
-            let connected = Room::connect(&url, &token, room_options())
-                .await
+            // The retries are ours, not the SDK's (`room_options`), to stop once the caller has
+            // given up: every one that reaches the server joins as us again.
+            let mut retries = 0;
+            let connected = loop {
+                match Room::connect(&url, &token, room_options()).await {
+                    Err(error)
+                        if retries < JOIN_RETRIES
+                            && !token_refused(&error)
+                            && !lock(&connecting).given_up =>
+                    {
+                        retries += 1;
+                        log::warn!(
+                            "connecting failed, trying again ({retries}/{JOIN_RETRIES}): {error}"
+                        );
+                    }
+                    connected => break connected,
+                }
+            };
+            let connected = connected
                 .map(|connected| Unclaimed(Some(connected)))
                 .map_err(|error| error.to_string());
+            {
+                let mut connecting = lock(&connecting);
+                connecting.done = true;
+                if connecting.given_up {
+                    let mut abandoned = lock(&this.abandoned);
+                    abandoned.running -= 1;
+                    abandoned.ended = Some(std::time::Instant::now());
+                }
+            }
             this.held(TestPoint::Connected).await;
             // Nobody left to take it: `Unclaimed` closes it.
             let _ = send.send(connected);
@@ -2458,7 +2589,12 @@ impl Inner {
                 RoomEvent::Disconnected { reason } => {
                     log::debug!("livekit room disconnected reason={reason:?}");
                     log::info!("room disconnected: {reason:?}");
-                    return if server_meant_it(reason) {
+                    let our_own = reason == DisconnectReason::DuplicateIdentity
+                        && lock(&self.abandoned).forgive();
+                    if our_own {
+                        log::info!("thrown out by a connect of ours that we gave up on: rejoining");
+                    }
+                    return if server_meant_it(reason) && !our_own {
                         RoomEnd::Ended(format!("{reason:?}"))
                     } else {
                         RoomEnd::Lost
@@ -2756,17 +2892,22 @@ impl Inner {
         self.apply_server_mute(now_muted);
     }
 
+    /// The mic muted by the room: push to talk lifts it by itself (`release_forced_mute`).
+    fn force_mute(&self) {
+        let mut wanted = lock(&self.wanted);
+        wanted.muted = true;
+        wanted.forced_mute = true;
+        // Undeafening mustn't bring back a mic the server shut.
+        wanted.muted_before_deafen = true;
+    }
+
     /// A server mute mutes the mic as the user's mute does (the web's `setMicrophoneEnabled(false)`)
     /// and holds the publication muted and the gate shut until it's lifted. Lifting it leaves the
     /// mic muted: the user unmutes.
     fn apply_server_mute(&self, server_muted: bool) {
         self.server_muted.store(server_muted, Ordering::SeqCst);
         if server_muted {
-            let mut wanted = lock(&self.wanted);
-            wanted.muted = true;
-            wanted.forced_mute = true;
-            // Undeafening mustn't bring back a mic the server shut.
-            wanted.muted_before_deafen = true;
+            self.force_mute();
         } else if self.current_room().is_none_or(|room| mic_permitted(&room)) {
             self.release_forced_mute();
         }
@@ -3025,26 +3166,26 @@ impl Inner {
         what: &str,
         call: &mpsc::Sender<Vec<i16>>,
     ) {
-        match result {
-            Ok(stream) => {
-                {
-                    let current = lock(&self.mic_tx);
-                    // The call ended while the device was opening: dropping it closes it.
-                    if !current.as_ref().is_some_and(|tx| tx.same_channel(call)) {
-                        return;
-                    }
+        let audio_error = {
+            let current = lock(&self.mic_tx);
+            // The call ended while the device was opening: neither its stream (dropping it closes
+            // it) nor its failure is this call's.
+            if !current.as_ref().is_some_and(|tx| tx.same_channel(call)) {
+                return;
+            }
+            match result {
+                Ok(stream) => {
                     *lock(slot) = Some(stream);
+                    None
                 }
-                self.update_snapshot(|snapshot| snapshot.audio_error = None);
+                Err(error) => {
+                    log::warn!("couldn't open {what}: {error}");
+                    *lock(slot) = None;
+                    Some(format!("{what}: {error}"))
+                }
             }
-            Err(error) => {
-                log::warn!("couldn't open {what}: {error}");
-                *lock(slot) = None;
-                self.update_snapshot(|snapshot| {
-                    snapshot.audio_error = Some(format!("{what}: {error}"));
-                });
-            }
-        }
+        };
+        self.update_snapshot(|snapshot| snapshot.audio_error = audio_error);
     }
 
     fn reopen_lost_streams(&self) {
@@ -4417,16 +4558,19 @@ impl Inner {
             }
             // The room as it is now, which a rejoin may have changed while the capture started.
             // With none, the rejoin under way publishes it.
+            let mut room_changes = self.room_changes.subscribe();
             match self.current_room() {
                 Some(room) => {
-                    let published = tokio::select! {
+                    // Into a room that is gone, a publish can hang for 10 s, and the rejoin's
+                    // republish waits for this lock.
+                    tokio::select! {
                         biased;
                         _ = call_over.changed() => return Err(CALL_OVER.into()),
+                        _ = room_changes.changed() => None,
                         published = publish_video(&room, name, source, options.clone(), &sid) => {
-                            published
+                            Some((room.clone(), published))
                         }
-                    };
-                    Some((room, published))
+                    }
                 }
                 None => None,
             }
@@ -4743,6 +4887,49 @@ async fn unpublish_source(room: &Room, source: TrackSource) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_duplicate_identity_is_forgiven_only_with_an_abandoned_connect_of_ours() {
+        let mut abandoned = Abandoned::default();
+        assert!(!abandoned.forgive());
+        abandoned.running = 1;
+        assert!(abandoned.forgive() && abandoned.forgive(), "while it runs");
+        abandoned.running = 0;
+        abandoned.ended = Some(std::time::Instant::now());
+        assert!(abandoned.forgive(), "once it has just ended");
+        assert!(!abandoned.forgive(), "once only");
+        abandoned.ended = std::time::Instant::now().checked_sub(FORGIVE_FOR);
+        assert!(!abandoned.forgive(), "long ended");
+    }
+
+    #[test]
+    fn a_device_that_fails_to_open_for_an_earlier_call_leaves_this_calls_alone() {
+        let io = crate::audio::virtual_io::VirtualIo::new();
+        let engine = LiveKitEngine::new(EngineOptions {
+            audio_io: Arc::new(io.clone()),
+            ..EngineOptions::default()
+        });
+        let inner = &engine.inner;
+        let (earlier, _earlier_frames) = mpsc::channel(1);
+        let (current, _current_frames) = mpsc::channel(1);
+        *lock(&inner.mic_tx) = Some(current.clone());
+        for (slot, what) in [
+            (&inner.input_stream, "microphone"),
+            (&inner.output_stream, "speakers"),
+        ] {
+            let stream = inner
+                .io
+                .open_output(None, Box::new(|_, _| {}), Arc::new(|_| {}));
+            inner.record_stream(stream, slot, what, &current);
+            inner.record_stream(Err("busy".into()), slot, what, &earlier);
+            assert!(lock(slot).is_some(), "{what}");
+            assert_eq!(engine.snapshot().audio_error, None, "{what}");
+            inner.record_stream(Err("busy".into()), slot, what, &current);
+            assert!(lock(slot).is_none(), "{what}");
+            assert!(engine.snapshot().audio_error.is_some(), "{what}");
+            inner.update_snapshot(|snapshot| snapshot.audio_error = None);
+        }
+    }
+
     /// The soundboard's track (source `unknown`) is in the grant only for a member who may speak.
     #[test]
     fn the_soundboard_follows_the_grant_like_every_source() {
@@ -4773,6 +4960,7 @@ mod tests {
         let options = room_options();
         assert_eq!(options.publisher_max_bitrate_bps, Some(100_000_000));
         assert!(!options.auto_subscribe && options.dynacast && !options.adaptive_stream);
+        assert_eq!(options.join_retries, 0, "`connect_room` does the retrying");
     }
 
     #[test]

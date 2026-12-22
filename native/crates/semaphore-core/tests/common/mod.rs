@@ -222,6 +222,8 @@ pub struct FakeBackend {
     pub files: Mutex<HashMap<String, Vec<u8>>>,
     /// W4: the next channel presence join waits for this.
     pub join_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next channel voice token waits for this.
+    pub token_gate: Mutex<Option<oneshot::Receiver<()>>>,
     /// The next connection-info read fails with this (a join that fails before the engine
     /// connects), while set.
     pub connection_info_error: Mutex<Option<BackendError>>,
@@ -892,6 +894,10 @@ impl VoiceBackend for FakeBackend {
         &self,
         body: wire::CreateTokenDto,
     ) -> BackendResult<wire::TokenResponseDto> {
+        let gate = self.token_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         if let Some(error) = self.token_error.lock().unwrap().clone() {
             return Err(error);
         }
@@ -1321,6 +1327,9 @@ impl MediaEngine for FakeMedia {
     }
     fn set_muted(&self, muted: bool) {
         self.calls.lock().unwrap().push(format!("muted {muted}"));
+    }
+    fn set_room_muted(&self) {
+        self.calls.lock().unwrap().push("room muted".into());
     }
     fn set_deafened(&self, deafened: bool) {
         self.calls

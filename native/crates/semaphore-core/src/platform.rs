@@ -232,6 +232,11 @@ pub trait MediaEngine: Send + Sync {
     fn set_muted(&self, muted: bool);
     /// Deafening mutes the mic too. Undeafening restores what the mic was.
     fn set_deafened(&self, deafened: bool);
+    /// Mutes for the room, not the user: a call retried after it ended muted by a moderator or by
+    /// lost permission. Push-to-talk lifts it once the mic is published.
+    fn set_room_muted(&self) {
+        self.set_muted(true);
+    }
     /// Replaces what's on screen. An implementation whose SDK chooses layers by itself can use this
     /// for pausing alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>);

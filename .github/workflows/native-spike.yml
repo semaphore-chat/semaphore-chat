@@ -94,6 +94,16 @@ jobs:
         env:
           LK_STACK_NAME: ci-backup-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-backup-codec.sh
+      # The same for the voice calls: join, leave, mute and devices, then joins, leaves, rejoins and
+      # starts that overlap.
+      - name: Voice against a real LiveKit
+        env:
+          LK_STACK_NAME: ci-voice-${{ github.run_id }}
+        run: native/crates/semaphore-media-livekit/proof/test-voice.sh
+      - name: Overlapping calls against a real LiveKit
+        env:
+          LK_STACK_NAME: ci-life-${{ github.run_id }}
+        run: native/crates/semaphore-media-livekit/proof/test-lifecycle.sh
       # A share's estimate has to climb past libwebrtc's 5 Mbps probe ceiling, on the first
       # publisher connection and after a full reconnect (#1156). Without this a rebase of
       # livekit.patch that drops the cap still compiles and passes every other test.

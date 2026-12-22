@@ -21,6 +21,7 @@ use semaphore_media_livekit::testing::{
 };
 use semaphore_media_livekit::{EngineOptions, LiveKitEngine, TestPoint};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
@@ -450,4 +451,201 @@ async fn stopping_the_camera_while_a_rejoin_republishes_it_leaves_no_track() {
     };
     eventually("no camera track", no_camera).await;
     holds("no camera track", no_camera).await;
+}
+
+/// Forwards to the SFU's signal port. While `stalled`, a new connection is accepted and nothing is
+/// forwarded; once `deaf`, a connection already open passes nothing more from the server.
+struct Proxy {
+    url: String,
+    stalled: Arc<AtomicBool>,
+    accepted: Arc<AtomicUsize>,
+    deaf: Arc<tokio::sync::watch::Sender<usize>>,
+}
+
+async fn proxy(url: &str) -> Proxy {
+    let target = url.trim_start_matches("ws://").to_owned();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let proxy = Proxy {
+        url: format!("ws://{}", listener.local_addr().unwrap()),
+        stalled: Arc::default(),
+        accepted: Arc::default(),
+        deaf: Arc::new(tokio::sync::watch::channel(0).0),
+    };
+    let (stalled, accepted, deaf) = (
+        proxy.stalled.clone(),
+        proxy.accepted.clone(),
+        proxy.deaf.clone(),
+    );
+    tokio::spawn(async move {
+        loop {
+            let (client, _) = listener.accept().await.unwrap();
+            let number = accepted.fetch_add(1, Ordering::SeqCst) + 1;
+            let (stalled, target) = (stalled.clone(), target.clone());
+            let mut deaf = deaf.subscribe();
+            tokio::spawn(async move {
+                while stalled.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let server = tokio::net::TcpStream::connect(&target).await.unwrap();
+                let (mut from_client, mut to_client) = client.into_split();
+                let (mut from_server, mut to_server) = server.into_split();
+                tokio::select! {
+                    _ = tokio::io::copy(&mut from_client, &mut to_server) => {}
+                    _ = async {
+                        tokio::select! {
+                            _ = tokio::io::copy(&mut from_server, &mut to_client) => {}
+                            // The value `wait_for` hands back is a lock guard: dropped here,
+                            // before the wait for ever.
+                            () = async {
+                                let _ = deaf.wait_for(|upto| *upto >= number).await;
+                            } => std::future::pending::<()>().await,
+                        }
+                    } => {}
+                }
+            });
+        }
+    });
+    proxy
+}
+
+/// Waits out the connect given up on (it joins as me, and LiveKit throws the newer me out), then
+/// checks I am still in the call.
+async fn assert_survives_the_abandoned_connect(
+    url: &str,
+    room: &str,
+    proxy: &Proxy,
+    me: &Peer,
+    them: &Peer,
+) {
+    proxy.stalled.store(false, Ordering::SeqCst);
+    eventually("thrown out, and back", || {
+        me.engine.snapshot().rejoins >= 1 || me.status() == VoiceStatus::Disconnected
+    })
+    .await;
+    // Its own wait for media, 15 s; it must not try again after that.
+    eventually_within(GONE, "the abandoned connect is done", || {
+        me.engine.abandoned_connects_for_test() == 0
+    })
+    .await;
+    assert_in_call(url, room, me, them).await;
+    assert_eq!(me.engine.snapshot().call, 2);
+    assert_eq!(me.engine.snapshot().rejoins, 1, "thrown out once");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_during_the_first_connect_and_joining_again_keeps_the_new_call() {
+    let url = server!();
+    let room = room_name("abandoned-join");
+    let them = listener(&url, &room).await;
+    let me = Peer::new(MY_HZ);
+    let proxy = proxy(&url).await;
+    proxy.stalled.store(true, Ordering::SeqCst);
+    let first = me.joining(&proxy.url, &room, 1);
+    eventually("the first connect is out", || {
+        proxy.accepted.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    me.leave().await;
+    assert!(within("the first join", first).await.unwrap().is_err());
+    within("the second join", me.joining(&url, &room, 2))
+        .await
+        .unwrap()
+        .expect("joins again");
+    assert_survives_the_abandoned_connect(&url, &room, &proxy, &me, &them).await;
+}
+
+/// Joined through the proxy, then rejoining with the signal connection stalled.
+async fn stalled_rejoin(proxy: &Proxy, room: &str, me: &Peer) {
+    me.join(&proxy.url, room, "me").await.unwrap();
+    let before = proxy.accepted.load(Ordering::SeqCst);
+    proxy.stalled.store(true, Ordering::SeqCst);
+    me.engine.drop_room_for_test();
+    eventually("the rejoin connects", || {
+        proxy.accepted.load(Ordering::SeqCst) > before
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn leaving_during_a_rejoins_connect_and_joining_again_keeps_the_new_call() {
+    let url = server!();
+    let room = room_name("abandoned-rejoin");
+    let them = listener(&url, &room).await;
+    let me = Peer::new(MY_HZ);
+    let proxy = proxy(&url).await;
+    stalled_rejoin(&proxy, &room, &me).await;
+    me.leave().await;
+    within("the second join", me.joining(&url, &room, 2))
+        .await
+        .unwrap()
+        .expect("joins again");
+    assert_survives_the_abandoned_connect(&url, &room, &proxy, &me, &them).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_join_thrown_out_while_setting_up_is_tried_again() {
+    let url = server!();
+    let room = room_name("abandoned-set-up");
+    let them = listener(&url, &room).await;
+    let me = Peer::new(MY_HZ);
+    let proxy = proxy(&url).await;
+    proxy.stalled.store(true, Ordering::SeqCst);
+    let first = me.joining(&proxy.url, &room, 1);
+    eventually("the first connect is out", || {
+        proxy.accepted.load(Ordering::SeqCst) > 0
+    })
+    .await;
+    me.leave().await;
+    assert!(within("the first join", first).await.unwrap().is_err());
+    let set_up = me.engine.hold_for_test(TestPoint::SetUp);
+    let second = me.joining(&url, &room, 2);
+    within("the second connect", set_up.entered).await.unwrap();
+    proxy.stalled.store(false, Ordering::SeqCst);
+    eventually_within(GONE, "the abandoned connect is done", || {
+        me.engine.abandoned_connects_for_test() == 0
+    })
+    .await;
+    let _ = set_up.release.send(());
+    within("the second join", second)
+        .await
+        .unwrap()
+        .expect("joins again");
+    assert_in_call(&url, &room, &me, &them).await;
+}
+
+/// The camera's publish gets no answer from a room that is then lost: the rejoin must not wait for
+/// it to time out.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_publish_into_a_lost_room_does_not_delay_the_rejoin() {
+    let url = server!();
+    let room = room_name("publish-lost");
+    let _them = listener(&url, &room).await;
+    let me = Peer::new(MY_HZ);
+    let proxy = proxy(&url).await;
+    me.join(&proxy.url, &room, "me").await.unwrap();
+    let (hold, started, release) = frame_hold();
+    *me.sources.hold_next_camera_frame.lock().unwrap() = Some(hold);
+    let engine = me.engine.clone();
+    let start = tokio::spawn(async move { engine.set_camera(true).await });
+    entered(started).await;
+    proxy
+        .deaf
+        .send_replace(proxy.accepted.load(Ordering::SeqCst));
+    let _ = release.send(());
+    // Time for the publish to be asked for and left unanswered.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let lost = Instant::now();
+    me.engine.drop_room_for_test();
+    eventually("we rejoined", || {
+        me.engine.snapshot().rejoins == 1 && me.status() == VoiceStatus::Connected
+    })
+    .await;
+    let took = lost.elapsed();
+    println!("rejoined after {took:?}");
+    assert!(took < Duration::from_secs(5), "rejoined after {took:?}");
+    within("the start", start).await.unwrap().expect("starts");
+    eventually("the camera is published", || {
+        published(&url, &room).is_some_and(|tracks| tracks.iter().any(|t| t == "CAMERA"))
+    })
+    .await;
 }

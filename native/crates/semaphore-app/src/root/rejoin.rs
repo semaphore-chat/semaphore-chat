@@ -332,6 +332,7 @@ impl AppRoot {
         let options = VoiceJoinOptions {
             muted: call.muted,
             deafened: call.deafened,
+            room_muted: false,
         };
         if !call.dm {
             log::info!("rejoining the call from before the restart");

@@ -119,6 +119,7 @@ async fn a_call_starts_with_what_was_asked_before_it() {
     assert_eq!(
         media_calls(&rig),
         [
+            "muted true",
             "deafened false",
             "muted true",
             "connect ws://livekit token-1"
@@ -403,6 +404,7 @@ async fn an_ending_carries_the_mute_it_ended_with() {
         VoiceJoinOptions {
             muted: true,
             deafened: false,
+            room_muted: false,
         },
         "Retry rejoins with a mic the user had turned off"
     );
@@ -1020,7 +1022,36 @@ async fn an_ending_carries_a_mute_the_room_applied() {
     );
     rig.core.ingest_media(CALL, an_ending());
     let ended = rig.core.voice().ended.expect("ended");
-    assert!(ended.options.muted, "Retry joins muted, as the mic showed");
+    assert!(
+        ended.options.room_muted,
+        "Retry joins muted, as the mic showed"
+    );
+    assert!(!ended.options.muted, "but not as the user's own mute");
+}
+
+#[tokio::test]
+async fn retrying_after_a_rooms_mute_gives_it_to_the_engine_as_the_rooms() {
+    let mut rig = in_call(&["me"]).await;
+    rig.core.ingest_media(CALL, room_muted());
+    rig.core.ingest_media(CALL, an_ending());
+    let options = rig.core.voice().ended.expect("ended").options;
+    rig.settle().await;
+    rig.media.calls.lock().unwrap().clear();
+    rig.core
+        .join_voice_with(ROOM.into(), options)
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert_eq!(
+        media_calls(&rig),
+        [
+            "deafened false",
+            "muted false",
+            "room muted",
+            "connect ws://livekit token-2"
+        ]
+    );
+    assert!(!rig.core.voice().muted);
 }
 
 #[tokio::test]
@@ -1065,4 +1096,36 @@ async fn ending_one_call_leaves_the_next_one_alone() {
     rig.settle().await;
     assert!(!media_calls(&rig).contains(&"disconnect".to_owned()));
     assert_eq!(rig.core.voice().status, VoiceStatus::Connected);
+}
+
+/// The engine stays in the old call until `connect`: an unmute or undeafen for the next one,
+/// asked with the join or while it waits on the server, must not open the mic in the old one.
+#[tokio::test]
+async fn nothing_opens_in_the_old_call_while_the_next_join_waits() {
+    let rig = in_call(&["me"]).await;
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    rig.core.set_deafened(true).await.unwrap();
+    rig.media.calls.lock().unwrap().clear();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.token_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move {
+        let options = VoiceJoinOptions::default();
+        core.join_voice_with("another".into(), options).await
+    });
+    while rig.core.voice().status != VoiceStatus::Connecting {
+        tokio::task::yield_now().await;
+    }
+    rig.core.set_muted(false).await.unwrap();
+    rig.core.set_deafened(false).await.unwrap();
+    assert_eq!(media_calls(&rig), [] as [&str; 0]);
+    rig.core.set_muted(true).await.unwrap();
+    rig.core.set_muted(false).await.unwrap();
+    assert_eq!(media_calls(&rig), ["muted true"], "a mute goes at once");
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    let calls = media_calls(&rig);
+    assert_eq!(calls[1..3], ["deafened false", "muted false"]);
+    assert!(calls[3].starts_with("connect "), "{calls:?}");
 }
