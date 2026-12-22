@@ -141,6 +141,8 @@ The native clients are still a **preview** next to the Electron app, which stays
 - **Native desktop: Do Not Disturb hours are saved together**, so changing one time can no longer turn it into all day. (#1422)
 - **Native desktop: screen readers announce the name of dialogs, sheets and drawers.** (#1360, #1422)
 - **Native desktop: the call returns to your mic and speakers when they are plugged in again** (or stays on the default if they won't open), and the video player's controls stay readable over a tall video. (#1413)
+- **Android: your mic no longer stays silent now and then when you join a call.** The app could switch it on before the call was ready; it showed as on, but nobody heard you. (#1424, #1425)
+- **Android: muting yourself while a call reconnects now sticks.** Your mic could come back on while the app showed it as muted. (#1425)
 - **Android: saving a notification setting no longer turns an all-day Do Not Disturb into 22:00 to 08:00.** The screen now says when no hours are set, and the hours are changed only when you change them. (#1417)
 - **Android: an instance admin page no longer stays on "loading"** when two updates arrive at almost the same time. (#1417)
 - **Android: the instance role editor and the instance settings ask before unsaved changes are left.** Leaving them by Back or a tap in the settings list now shows the "Careful" bar instead of dropping what you typed. (#1404)
