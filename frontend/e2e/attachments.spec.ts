@@ -72,6 +72,6 @@ test.describe('Attachments', () => {
     // The tile goes, the real attachment (a download card) takes its place.
     await expect(progress).toHaveCount(0, { timeout: 15000 });
     await expect(page.getByText('e2e-notes.txt')).toBeVisible();
-    await expect(page.getByRole('button', { name: 'download file' })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Download e2e-notes\.txt/ })).toBeVisible();
   });
 });

@@ -19,7 +19,7 @@ import {
   loginViaApi,
   dismissNativeAppOffer,
   turnOffNewDesign,
-  useClassicShell,
+  pinClassicShell,
 } from './auth.fixture';
 import { createTestCommunity, generateTestName } from './test-data';
 
@@ -56,7 +56,7 @@ export async function openSession(
     throw new Error(`Login failed: ${login.status()} ${await login.text()}`);
   }
   const { accessToken } = await login.json();
-  if (design === 'classic') await useClassicShell(context);
+  if (design === 'classic') await pinClassicShell(context);
   if (design === 'off') await turnOffNewDesign(context, accessToken);
   const page = await context.newPage();
   await page.goto('/');

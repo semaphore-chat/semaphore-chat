@@ -20,7 +20,7 @@ export async function dismissNativeAppOffer(context: BrowserContext): Promise<vo
  * the account, so it is safe for the shared seeded users while other specs run as them in parallel. A `?design=`
  * link in the spec still wins. A whole spec file asks for it with `test.use({ classicShell: true })`.
  */
-export async function useClassicShell(context: BrowserContext): Promise<void> {
+export async function pinClassicShell(context: BrowserContext): Promise<void> {
   await context.addInitScript(() => {
     try {
       if (!sessionStorage.getItem('semaphore-design-preview')) sessionStorage.setItem('semaphore-design-preview', 'classic');
@@ -172,7 +172,7 @@ interface AuthFixtures {
 }
 
 interface AuthOptions {
-  /** Every context of the file shows the classic shell (see useClassicShell). The new design is the default. */
+  /** Every context of the file shows the classic shell (see pinClassicShell). The new design is the default. */
   classicShell: boolean;
 }
 
@@ -200,7 +200,7 @@ export const test = base.extend<AuthFixtures, AuthOptions & { browser: Browser }
             return async (...args: Parameters<Browser['newContext']>) => {
               const context = await target.newContext(...args);
               await dismissNativeAppOffer(context);
-              if (classicShell) await useClassicShell(context);
+              if (classicShell) await pinClassicShell(context);
               return context;
             };
           }
@@ -214,7 +214,7 @@ export const test = base.extend<AuthFixtures, AuthOptions & { browser: Browser }
   ],
   context: async ({ context, classicShell }, use) => {
     await dismissNativeAppOffer(context);
-    if (classicShell) await useClassicShell(context);
+    if (classicShell) await pinClassicShell(context);
     await use(context);
   },
   // Authenticated page fixture - reuses storageState auth or falls back to API login

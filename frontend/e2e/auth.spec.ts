@@ -132,7 +132,7 @@ test.describe('Authentication', () => {
     });
 
     test('has link to login page', async ({ page }) => {
-      await page.goto('/register');
+      await page.goto('/#/register');
       await page.getByRole('button', { name: 'Already have an account? Sign in' }).click();
       await expect(page).toHaveURL(/\/login/);
     });

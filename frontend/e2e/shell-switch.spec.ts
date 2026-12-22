@@ -8,7 +8,7 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import type { Page, Request } from '@playwright/test';
-import { test, expect, TEST_USER, API_BASE, createWorld, deleteWorlds, openSession, shot, useClassicShell } from './fixtures';
+import { test, expect, TEST_USER, API_BASE, createWorld, deleteWorlds, openSession, shot, pinClassicShell } from './fixtures';
 import { NEW_SHELL_REQUEST, registerFreshUser } from './fixtures/lounge';
 
 test.describe.configure({ mode: 'serial' });
@@ -271,7 +271,7 @@ test.describe('Shell switch', () => {
       await page.goto('/#/login');
       await expect(page.locator('[data-lounge-auth]')).toBeAttached(eventually);
 
-      await useClassicShell(context);
+      await pinClassicShell(context);
       const classic = await context.newPage();
       const urls = recordRequests(classic);
       await classic.goto('/#/login');
