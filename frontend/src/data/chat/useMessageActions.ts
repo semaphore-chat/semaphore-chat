@@ -297,7 +297,7 @@ export function useMessageActions(
         : draftLength([], limit),
     [isEditing, message, editText, limit, editChannelName, queryClient],
   );
-  // The save under way; cleared by cancel and unmount, which tells it to stop.
+  // The save under way; cleared by cancel, which tells it to stop. Leaving the screen does not: it was asked for.
   const saveRef = useRef<{ done?: Promise<void> } | null>(null);
   const [stagedForDelete, setStagedForDelete] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
@@ -306,7 +306,6 @@ export function useMessageActions(
 
   useEffect(() => {
     return () => {
-      saveRef.current = null;
       if (deleteTimeoutRef.current) {
         clearTimeout(deleteTimeoutRef.current);
       }

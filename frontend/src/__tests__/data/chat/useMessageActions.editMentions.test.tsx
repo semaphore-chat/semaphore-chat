@@ -220,13 +220,13 @@ describe('useMessageActions — cancel, repeat and unmount during a save', () =>
     expect(patched).toHaveBeenCalledTimes(1);
   });
 
-  it('sends nothing after unmount', async () => {
+  it('still saves when the screen is left right after Enter', async () => {
     const { release, patched } = holdLists();
     const { unmount, first } = startEdit();
     unmount();
     release();
     await first;
-    expect(patched).not.toHaveBeenCalled();
+    expect(patched).toHaveBeenCalledTimes(1);
   });
 });
 
