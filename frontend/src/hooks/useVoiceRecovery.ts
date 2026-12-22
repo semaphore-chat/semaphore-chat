@@ -93,7 +93,9 @@ export function useVoiceRecovery() {
 
           await actions.joinDmVoice(
             savedConnection.dmGroupId,
-            savedConnection.dmGroupName
+            savedConnection.dmGroupName,
+            // Keep the mic off if it was off (older saved records lack the field)
+            { startMuted: savedConnection.micMuted === true },
           );
 
           logger.info('[VoiceRecovery] ✓ Successfully recovered DM voice connection');

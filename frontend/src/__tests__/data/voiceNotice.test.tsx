@@ -84,6 +84,18 @@ describe('useVoiceNotice', () => {
     expect(mockJoinDmVoice).toHaveBeenCalledWith('dm-1', 'Aiko');
   });
 
+  it('Retry of a call whose mic was off joins muted', async () => {
+    voiceState = { ...base, lastEnded: { reason: VoiceEndReason.ReconnectFailed, at: 9, target: { ...dm, startMuted: true } } };
+    const first = renderHook(() => useVoiceNotice());
+    await first.result.current!.retry();
+    expect(mockJoinDmVoice).toHaveBeenCalledWith('dm-1', 'Aiko', { startMuted: true });
+
+    voiceState = { ...base, joinFailure: { kind: VoiceFailureKind.ServerUnreachable, at: 5, target: { ...channel, startMuted: true } } };
+    const second = renderHook(() => useVoiceNotice());
+    await second.result.current!.retry();
+    expect(mockJoinVoiceChannel).toHaveBeenCalledWith('vc-1', 'Squad Up', 'c-1', false, expect.any(String), { startMuted: true });
+  });
+
   it('a Retry that fails again is logged, not thrown (the next notice explains it)', async () => {
     mockJoinVoiceChannel.mockRejectedValueOnce(new Error('still down'));
     voiceState = { ...base, joinFailure: { kind: VoiceFailureKind.ServerUnreachable, at: 5, target: channel } };

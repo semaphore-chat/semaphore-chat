@@ -46,6 +46,18 @@ describe('voice notice state', () => {
     expect(result.current.state.lastEnded?.target).toEqual({ type: 'dm', dmGroupId: 'dm-1', dmGroupName: 'Alice' });
   });
 
+  it('a call ended with the mic off keeps that on its Retry target', () => {
+    const { result } = renderHook(useBoth, { wrapper });
+    act(() => result.current.dispatch({ type: VoiceActionType.SetConnected, payload: channelPayload }));
+    act(() =>
+      result.current.dispatch({
+        type: VoiceActionType.SetDisconnected,
+        payload: { reason: VoiceEndReason.ReconnectFailed, startMuted: true },
+      }),
+    );
+    expect(result.current.state.lastEnded?.target).toEqual({ ...target, startMuted: true });
+  });
+
   it('a join failure stays until dismissed or a new join starts', () => {
     const { result } = renderHook(useBoth, { wrapper });
     const payload = { kind: VoiceFailureKind.MediaUnreachable, error: 'x', target };

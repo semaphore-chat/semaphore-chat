@@ -58,6 +58,19 @@ describe('useVoiceRecovery — mic state', () => {
     expect(mockJoin).toHaveBeenCalledWith('ch-1', 'Hangout', 'c1', false, '2025-01-01T00:00:00Z', { startMuted: false });
   });
 
+  it('rejoins a DM call muted when the mic was off', async () => {
+    mockSaved = {
+      userId: 'me',
+      contextType: VoiceSessionType.Dm,
+      dmGroupId: 'dm-1',
+      dmGroupName: 'Hangout',
+      micMuted: true,
+      timestamp: Date.now(),
+    };
+    renderHook(() => useVoiceRecovery());
+    await waitFor(() => expect(mockJoinDm).toHaveBeenCalledWith('dm-1', 'Hangout', { startMuted: true }));
+  });
+
   it('treats an older saved record without micMuted as unmuted', async () => {
     mockSaved = { ...base };
     renderHook(() => useVoiceRecovery());
@@ -159,7 +172,7 @@ describe('useVoiceRecovery — recovery pending', () => {
       channelKey: useRecoveryPending('dm-1'),
     }));
 
-    await waitFor(() => expect(mockJoinDm).toHaveBeenCalledWith('dm-1', 'Hangout'));
+    await waitFor(() => expect(mockJoinDm).toHaveBeenCalledWith('dm-1', 'Hangout', { startMuted: false }));
     expect(mockJoin).not.toHaveBeenCalled();
     expect(result.current.dmPending).toBe(true);
     expect(result.current.rawKey).toBe(true);

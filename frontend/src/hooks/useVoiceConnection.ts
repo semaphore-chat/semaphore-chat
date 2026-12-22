@@ -218,8 +218,8 @@ export const useVoiceConnection = () => {
   }, [getDeps]);
 
   const handleEndVoiceSession = useCallback(
-    async (reason: VoiceEndReason, error: string | null = null) => {
-      await endVoiceSession(reason, getDeps(), error);
+    async (reason: VoiceEndReason, error: string | null = null, startMuted = false) => {
+      await endVoiceSession(reason, getDeps(), error, startMuted);
     },
     [getDeps]
   );

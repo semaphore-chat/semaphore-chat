@@ -30,6 +30,7 @@ import { getApiUrl } from "../../config/env";
 import { playSound, Sounds } from "../../hooks/useSound";
 import { setUpdateDeferred } from "../../utils/swUpdate";
 import { cancelVoiceReconnect } from "./reconnectControl";
+import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted } from "./callMic";
 import { classifyJoinFailure, joinErrorMessage } from "./joinFailure";
 import { recordJoinAttempt, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
 import { reportJoinFailure } from "./joinFailureReport";
@@ -203,6 +204,23 @@ function updateSavedMicMuted(micMuted: boolean) {
   const saved = getCachedItem<SavedVoiceConnection>(VOICE_CONNECTION_KEY);
   if (!saved || saved.micMuted === micMuted) return;
   setCachedItem(VOICE_CONNECTION_KEY, { ...saved, micMuted });
+}
+
+/** The call's mic state, for a rejoin (dropped call) and a recovery rejoin (reload). */
+function rememberMicMuted(muted: boolean) {
+  setCallMicMuted(muted);
+  updateSavedMicMuted(muted);
+}
+
+/** A mute or unmute pressed while there is no working mic: the rejoin applies it. */
+function chooseMicMuted(muted: boolean) {
+  chooseCallMicMuted(muted);
+  updateSavedMicMuted(muted);
+}
+
+/** No room, a dead one, or a rejoin still under way: the mic can't say what the user wants. */
+function isRejoining(room: Room | null, state: VoiceState): boolean {
+  return !room || room.state === 'disconnected' || !!state.reconnect;
 }
 
 /** LiveKit protocol `TrackSource.MICROPHONE` (canPublishSources holds protocol values). */
@@ -413,7 +431,9 @@ async function connectToLiveKitRoom(
   // different events: the user muting is TrackMuted, while a page unload, a leave or a device switch unpublishes the
   // mic. Recording an unpublish would make every reload's recovery rejoin muted (the teardown happens before the
   // saved connection is cleared), so only the mute/unmute and publish events decide what a recovery rejoin gets.
-  const syncSavedMic = () => updateSavedMicMuted(!room.localParticipant.isMicrophoneEnabled);
+  const syncSavedMic = () => {
+    if (room.state !== 'disconnected') rememberMicMuted(!room.localParticipant.isMicrophoneEnabled);
+  };
   room.on(RoomEvent.TrackMuted, syncSavedMic);
   room.on(RoomEvent.TrackUnmuted, syncSavedMic);
   room.on(RoomEvent.LocalTrackPublished, syncSavedMic);
@@ -451,7 +471,11 @@ async function connectToLiveKitRoom(
     room.localParticipant.permissions as { canPublish?: boolean; canPublishSources?: number[] } | undefined,
   );
 
-  if (isPushToTalk || options.startMuted || !micAllowed) {
+  // A mute or unmute pressed while this join was connecting wins.
+  const startMuted = getCallMicChoice() ?? !!options.startMuted;
+  setCallMicMuted(startMuted || isPushToTalk);
+
+  if (isPushToTalk || startMuted || !micAllowed) {
     // Push-to-talk, "Join muted" and listen-only joins start with the mic off.
     logger.info(
       `[Voice] ${isPushToTalk ? 'Push to Talk mode' : micAllowed ? 'Joining muted' : 'Listen-only (no mic permission)'} - microphone starts disabled`,
@@ -475,6 +499,10 @@ async function connectToLiveKitRoom(
       });
       await Promise.race([micPromise, timeoutPromise]);
       logger.info('[Voice] Microphone enabled successfully');
+      // Muted while the mic was opening.
+      if (getCallMicChoice() === true) {
+        await room.localParticipant.setMicrophoneEnabled(false);
+      }
     } catch (error) {
       logger.warn('[Voice] Failed to enable microphone (user will join muted):', error);
       if (timedOut) {
@@ -528,6 +556,10 @@ async function connectToLiveKitRoom(
     logger.warn('[Voice] Failed to apply device preferences:', error);
   }
 
+  // A room that died meanwhile has no publications: keep what was meant.
+  if (room.state !== 'disconnected') {
+    setCallMicMuted(!room.localParticipant.isMicrophoneEnabled);
+  }
   logger.info('[Voice] Room connection complete');
   return room;
 }
@@ -562,6 +594,7 @@ export const ICE_SUMMARY_DELAY_MS = 2000;
 type AttemptStart = Pick<JoinAttempt, 'startedAt' | 'target' | 'quiet'>;
 
 function startAttempt(target: JoinAttempt['target'], quiet: boolean | undefined): AttemptStart {
+  resetCallMicChoice();
   return { startedAt: Date.now(), target, quiet: quiet === true };
 }
 
@@ -705,7 +738,7 @@ export async function joinVoiceChannel(
       communityId,
       isPrivate,
       createdAt,
-      micMuted: !room.localParticipant.isMicrophoneEnabled,
+      micMuted: isCallMicMuted(),
     });
 
     if (!quiet) playSound(Sounds.connected);
@@ -725,7 +758,8 @@ export async function joinVoiceChannel(
     attemptFailed(
       attempt,
       error,
-      { type: 'channel', channelId, channelName, communityId, isPrivate, createdAt },
+      // Retry keeps a muted join muted
+      { type: 'channel', channelId, channelName, communityId, isPrivate, createdAt, ...(startMuted && { startMuted }) },
       dispatch,
     );
     setRoom(null);
@@ -832,6 +866,8 @@ export async function endVoiceSession(
   reason: VoiceEndReason,
   deps: VoiceActionDeps,
   error: string | null = null,
+  /** The mic was off: a Retry of this call must join muted. */
+  startMuted = false,
 ) {
   const { dispatch, getRoom, setRoom } = deps;
   const room = getRoom();
@@ -840,7 +876,7 @@ export async function endVoiceSession(
   logger.warn('[Voice] Voice session ended:', reason, error ?? '');
 
   setRoom(null);
-  dispatch({ type: VoiceActionType.SetDisconnected, payload: { reason, error } });
+  dispatch({ type: VoiceActionType.SetDisconnected, payload: { reason, error, ...(startMuted && { startMuted }) } });
   // Don't let a page refresh rejoin (it would kick the other device).
   clearConnectionState();
   setUpdateDeferred(false);
@@ -933,6 +969,7 @@ export async function joinDmVoice(
       contextType: VoiceSessionType.Dm,
       dmGroupId,
       dmGroupName,
+      micMuted: isCallMicMuted(),
     });
 
     if (!quiet) playSound(Sounds.connected);
@@ -947,7 +984,7 @@ export async function joinDmVoice(
     logger.error("Failed to join DM voice call:", error);
     const message = error instanceof Error ? error.message : "Failed to join DM voice call";
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
-    attemptFailed(attempt, error, { type: 'dm', dmGroupId, dmGroupName }, dispatch);
+    attemptFailed(attempt, error, { type: 'dm', dmGroupId, dmGroupName, ...(startMuted && { startMuted }) }, dispatch);
     setRoom(null);
     throw error;
   } finally {
@@ -969,12 +1006,13 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   const { currentChannelId, currentDmGroupId } = state;
   const room = getRoom();
 
-  if (!room || (!currentChannelId && !currentDmGroupId)) {
-    logger.warn('[Voice] toggleMicrophone: No room or channel/DM');
+  if (!currentChannelId && !currentDmGroupId) {
+    logger.warn('[Voice] toggleMicrophone: No channel/DM');
     return;
   }
 
-  const isCurrentlyEnabled = room.localParticipant.isMicrophoneEnabled;
+  const rejoining = isRejoining(room, state);
+  const isCurrentlyEnabled = rejoining ? !isCallMicMuted() : !!room?.localParticipant.isMicrophoneEnabled;
   const newState = !isCurrentlyEnabled;
 
   // Block unmute when server-muted
@@ -984,6 +1022,15 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   }
 
   logger.info('[Voice] Toggling microphone:', isCurrentlyEnabled, '->', newState);
+
+  if (rejoining) {
+    chooseMicMuted(!newState);
+    if (!room || room.state === 'disconnected') {
+      playSound(newState ? Sounds.toggleOn : Sounds.toggleOff);
+      return;
+    }
+  }
+  if (!room) return;
 
   try {
     noteMicIntent(room, newState);
@@ -1220,8 +1267,21 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
       }).catch(onDeafenSyncError);
     }
 
-    if (newDeafenedState && room) {
-      const isMicEnabled = room.localParticipant.isMicrophoneEnabled;
+    const rejoining = isRejoining(room, getVoiceState());
+    const isPushToTalk = getCachedItem<VoiceSettings>(VOICE_SETTINGS_KEY)?.inputMode === 'push_to_talk';
+    if (rejoining && (!room || room.state === 'disconnected')) {
+      // Same rules as below, on the state the rejoin will apply.
+      if (newDeafenedState) {
+        dispatch({ type: VoiceActionType.SetWasMutedBeforeDeafen, payload: isCallMicMuted() });
+        chooseMicMuted(true);
+      } else {
+        const currentState = getVoiceState();
+        chooseMicMuted(currentState.wasMutedBeforeDeafen || currentState.isServerMuted || isPushToTalk);
+        playSound(Sounds.toggleOn);
+      }
+    } else if (newDeafenedState && room) {
+      const isMicEnabled = rejoining ? !isCallMicMuted() : room.localParticipant.isMicrophoneEnabled;
+      if (rejoining) chooseMicMuted(true);
       dispatch({ type: VoiceActionType.SetWasMutedBeforeDeafen, payload: !isMicEnabled });
       if (isMicEnabled) {
         await room.localParticipant.setMicrophoneEnabled(false);
@@ -1231,8 +1291,9 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
       const currentState = getVoiceState();
       // In push-to-talk the mic rests muted: a deafen during a hold (or before
       // a mode switch) must not leave it open after undeafening.
-      const isPushToTalk = getCachedItem<VoiceSettings>(VOICE_SETTINGS_KEY)?.inputMode === 'push_to_talk';
-      if (!currentState.wasMutedBeforeDeafen && !currentState.isServerMuted && !isPushToTalk) {
+      const unmute = !currentState.wasMutedBeforeDeafen && !currentState.isServerMuted && !isPushToTalk;
+      if (rejoining) chooseMicMuted(!unmute);
+      if (unmute) {
         noteMicIntent(room, true);
         await room.localParticipant.setMicrophoneEnabled(true, getAudioCaptureOptions());
       }

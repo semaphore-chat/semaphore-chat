@@ -14,7 +14,8 @@ export interface CameraPreview {
   failed: boolean;
 }
 
-export function useCameraPreview(active: boolean, deviceId: string | null): CameraPreview {
+/** `choice`: a device id, full constraints (keep their identity stable), or null for any camera. */
+export function useCameraPreview(active: boolean, choice: string | MediaTrackConstraints | null): CameraPreview {
   const [stream, setStream] = useState<MediaStream | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -34,7 +35,7 @@ export function useCameraPreview(active: boolean, deviceId: string | null): Came
       }
       try {
         const video: MediaTrackConstraints | true =
-          deviceId === null ? true : { deviceId: { exact: deviceId } };
+          typeof choice === 'string' ? { deviceId: { exact: choice } } : (choice ?? true);
         const next = await devices.getUserMedia({ audio: false, video });
         if (cancelled) {
           for (const track of next.getTracks()) track.stop();
@@ -51,7 +52,7 @@ export function useCameraPreview(active: boolean, deviceId: string | null): Came
       cancelled = true;
       if (capture !== null) for (const track of capture.getTracks()) track.stop();
     };
-  }, [active, deviceId]);
+  }, [active, choice]);
 
   return { stream, failed };
 }

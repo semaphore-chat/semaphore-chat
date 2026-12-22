@@ -1,5 +1,7 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useSyncExternalStore } from 'react';
 import { useRoom } from './useRoom';
+import { useVoice } from '../contexts/VoiceContext';
+import { isCallMicMuted, subscribeCallMic } from '../features/voice/callMic';
 import type {
   Track,
   LocalAudioTrack,
@@ -27,7 +29,8 @@ import { ROOM_EVENT, TRACK_SOURCE } from '../features/voice/livekitEvents';
  * - isAudioEnabled (microphone)
  * - isScreenSharing
  *
- * LiveKit is the single source of truth for these states.
+ * LiveKit is the single source of truth for these states, except the mic while
+ * a dropped call is being rejoined: then it is what the rejoin will apply.
  *
  * @returns Local media state from LiveKit room
  *
@@ -40,6 +43,8 @@ import { ROOM_EVENT, TRACK_SOURCE } from '../features/voice/livekitEvents';
  */
 export const useLocalMediaState = () => {
   const { room } = useRoom();
+  const { reconnect, isDeafened } = useVoice();
+  const callMicMuted = useSyncExternalStore(subscribeCallMic, isCallMicMuted);
   const [isCameraEnabled, setIsCameraEnabled] = useState(false);
   const [isMicrophoneEnabled, setIsMicrophoneEnabled] = useState(false);
   const [isScreenShareEnabled, setIsScreenShareEnabled] = useState(false);
@@ -163,7 +168,7 @@ export const useLocalMediaState = () => {
 
   return {
     isCameraEnabled,
-    isMicrophoneEnabled,
+    isMicrophoneEnabled: reconnect ? !callMicMuted && !isDeafened : isMicrophoneEnabled,
     isScreenShareEnabled,
     audioTrack,
     videoTrack,

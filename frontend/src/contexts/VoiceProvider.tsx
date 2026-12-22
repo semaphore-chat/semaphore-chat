@@ -65,6 +65,11 @@ function currentTarget(state: VoiceState): VoiceJoinTarget | null {
   return null;
 }
 
+function endedTarget(state: VoiceState, startMuted?: boolean): VoiceJoinTarget | null {
+  const target = currentTarget(state);
+  return target && startMuted ? { ...target, startMuted } : target;
+}
+
 function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
   switch (action.type) {
     case VoiceActionType.SetConnecting:
@@ -123,7 +128,7 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
               reason: action.payload.reason,
               error: action.payload.error ?? null,
               at: Date.now(),
-              target: currentTarget(state),
+              target: endedTarget(state, action.payload.startMuted),
             }
           : null,
         // A failed join stays visible until dismissed or retried (a hang-up

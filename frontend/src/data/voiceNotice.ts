@@ -43,9 +43,10 @@ export function useVoiceNotice(): VoiceNotice | null {
     const target = retryTarget.type === 'dm' ? retryTarget.dmGroupId : retryTarget.channelId;
     const current = retryTarget.type === 'dm' ? now.currentDmGroupId : now.currentChannelId;
     if ((now.isConnected || now.isConnecting) && current !== target) return;
+    const options: [{ startMuted: true }] | [] = retryTarget.startMuted ? [{ startMuted: true }] : [];
     try {
       if (retryTarget.type === 'dm') {
-        await actions.joinDmVoice(retryTarget.dmGroupId, retryTarget.dmGroupName);
+        await actions.joinDmVoice(retryTarget.dmGroupId, retryTarget.dmGroupName, ...options);
       } else {
         await actions.joinVoiceChannel(
           retryTarget.channelId,
@@ -53,6 +54,7 @@ export function useVoiceNotice(): VoiceNotice | null {
           retryTarget.communityId,
           retryTarget.isPrivate,
           retryTarget.createdAt,
+          ...options,
         );
       }
     } catch (error) {
