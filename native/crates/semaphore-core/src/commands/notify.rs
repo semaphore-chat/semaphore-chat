@@ -709,11 +709,10 @@ impl State {
         }
         let key = keys::op(keys::NOTIFY_SETTINGS);
         if self.cache.notify_settings(&key).is_none() {
-            self.w2.friend_waiting.push(event);
             self.ensure_query(key.clone());
-            // Backing off after a failed read: stay quiet rather than alert late.
-            if !self.fetching.contains_key(&key) {
-                self.w2.friend_waiting.clear();
+            // Twice failed and backing off: stay quiet rather than alert late.
+            if self.fetching.contains_key(&key) || self.failed_queries.attempts(&key) < 2 {
+                self.w2.friend_waiting.push(event);
             }
             return;
         }

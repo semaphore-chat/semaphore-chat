@@ -7,6 +7,7 @@ use common::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{FriendRequestAlert, NotificationSettingsPatch, ViewKey};
 use semaphore_core::realtime::RealtimeEvent;
+use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
 
 const ADA: &str = "00000000-0000-4000-8000-0000000000ad";
@@ -323,17 +324,149 @@ async fn the_badge_counts_incoming_requests_and_says_when_it_changes() {
 async fn a_list_read_before_the_request_does_not_take_its_alert_down() {
     let rig = rig().await;
     rig.backend.w2.answer("requests", requests(&[]));
-    let release = rig.backend.w2.hold("requests");
+    let release = rig.backend.w2.hold_answer("requests");
+    let asked = rig.backend.w2.count("requests");
     rig.core.friends();
-    rig.core.ingest(notify());
-    // The held read was asked before the request; the one after it holds it.
     let core = rig.core.clone();
     let reading = tokio::spawn(async move { core.run_until_idle().await });
-    tokio::task::yield_now().await;
+    while rig.backend.w2.count("requests") == asked {
+        tokio::task::yield_now().await;
+    }
+    // The held read was answered before the request; the one after it holds it.
     rig.backend.w2.answer("requests", requests(&[REQUEST]));
+    rig.core.ingest(notify());
     release.send(()).unwrap();
     reading.await.unwrap();
     let events = rig.events.take();
     assert_eq!(alerts(&events).len(), 1);
     assert!(withdrawn(&events).is_empty());
+}
+
+/// Signed in with the settings read failing `times` times, and an alert that arrived during it.
+async fn settings_read_failing(times: usize) -> Rig {
+    let rig = scripted(settings(json!({})));
+    rig.backend.w2.fail_always(
+        "settings",
+        api_error(500, ErrorCode::Unknown("INTERNAL".into()), "no"),
+    );
+    let rig = rig.signed_in().await;
+    rig.core.set_focused(false);
+    rig.events.take();
+    assert!(alerts(&take(&rig, notify()).await).is_empty());
+    for _ in 1..times {
+        retry(&rig).await;
+    }
+    rig
+}
+
+/// Past any wait, and the host's retry timer.
+async fn retry(rig: &Rig) {
+    rig.clock.advance(10 * 60 * 1000);
+    rig.core.retry_due_queries();
+    rig.core.run_until_idle().await;
+}
+
+async fn settings_read_again(rig: &Rig) -> Vec<FriendRequestAlert> {
+    rig.backend.w2.always_errors.lock().unwrap().clear();
+    retry(rig).await;
+    alerts(&rig.events.take())
+}
+
+#[tokio::test]
+async fn one_failed_settings_read_keeps_the_alert_for_the_retry() {
+    let rig = settings_read_failing(1).await;
+    assert!(alerts(&rig.events.take()).is_empty(), "not without them");
+    assert_eq!(settings_read_again(&rig).await.len(), 1);
+}
+
+#[tokio::test]
+async fn an_alert_arriving_in_the_backoff_after_one_failure_waits_too() {
+    let rig = settings_read_failing(1).await;
+    let other = "00000000-0000-4000-8000-0000000000f2";
+    let events = take(&rig, notify_named(other, "ada", Value::Null)).await;
+    assert!(alerts(&events).is_empty());
+    assert_eq!(settings_read_again(&rig).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_second_failed_settings_read_drops_the_alerts() {
+    let rig = settings_read_failing(2).await;
+    // One that arrives while that is backing off stays quiet as well.
+    let other = "00000000-0000-4000-8000-0000000000f2";
+    take(&rig, notify_named(other, "ada", Value::Null)).await;
+    assert!(settings_read_again(&rig).await.is_empty());
+}
+
+/// Blocks Ada. `reread` false: the read of the friends after it fails, so only what the block
+/// itself does is left.
+async fn block_ada(rig: &Rig, reread: bool) {
+    rig.backend.w2.answer("block", json!({}));
+    if reread {
+        rig.backend.w2.answer("requests", requests(&[]));
+    } else {
+        rig.backend.w2.fail_always(
+            "requests",
+            api_error(500, ErrorCode::Unknown("INTERNAL".into()), "no"),
+        );
+    }
+    rig.core.block_user(ADA.into()).await.unwrap();
+    rig.core.run_until_idle().await;
+}
+
+/// `(friends loaded before, friends read after)`.
+const BLOCKS: [(bool, bool); 3] = [(false, true), (true, true), (true, false)];
+
+#[tokio::test]
+async fn blocking_the_sender_takes_a_showing_alert_down() {
+    for (loaded, reread) in BLOCKS {
+        let rig = rig().await;
+        if loaded {
+            rig.core.friends();
+            rig.core.run_until_idle().await;
+        }
+        take(&rig, notify()).await;
+        block_ada(&rig, reread).await;
+        assert_eq!(
+            withdrawn(&rig.events.take()),
+            [TAG],
+            "loaded {loaded}, reread {reread}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn blocking_the_sender_drops_a_waiting_alert() {
+    for (loaded, reread) in BLOCKS {
+        let rig = settings_read_failing(1).await;
+        if loaded {
+            rig.core.friends();
+            rig.core.run_until_idle().await;
+        }
+        block_ada(&rig, reread).await;
+        assert!(
+            settings_read_again(&rig).await.is_empty(),
+            "loaded {loaded}, reread {reread}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn another_accounts_alerts_go_when_signing_in_over_a_session() {
+    let again = |rig: &Rig| {
+        let core = rig.core.clone();
+        async move {
+            core.sign_in("http://server".into(), "other".into(), "pw".into())
+                .await
+                .unwrap();
+            core.run_until_idle().await;
+        }
+    };
+    let rig = rig().await;
+    take(&rig, notify()).await;
+    again(&rig).await;
+    assert_eq!(withdrawn(&rig.events.take()), [TAG], "a showing one");
+
+    let rig = settings_read_failing(1).await;
+    again(&rig).await;
+    assert!(settings_read_again(&rig).await.is_empty(), "a waiting one");
 }

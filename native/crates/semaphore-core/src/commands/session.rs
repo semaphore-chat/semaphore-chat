@@ -19,7 +19,12 @@ impl Core {
     fn end_live_socket(&self, services: &crate::client::Services) {
         if self.read(|state| state.me.is_some()) {
             services.realtime.disconnect();
-            self.write(|state, _| state.socket_ended());
+            self.write(|state, _| {
+                state.socket_ended();
+                // The next one may be another account: none of this one's alerts under it.
+                state.w2_withdraw_friend_alerts();
+                state.w2.friend_waiting.clear();
+            });
         }
     }
 

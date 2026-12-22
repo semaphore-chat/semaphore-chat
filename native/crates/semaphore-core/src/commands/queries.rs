@@ -77,10 +77,6 @@ impl Core {
                     }
                 }
                 Err(error) => {
-                    // Alerts waiting for the settings stay quiet: a retry would be too late.
-                    if key.op() == keys::NOTIFY_SETTINGS {
-                        state.w2.friend_waiting.clear();
-                    }
                     let shown = State::shows_failure(&key);
                     let retry_at = state.failed_queries.record(
                         key.clone(),
@@ -89,6 +85,11 @@ impl Core {
                         now,
                         state.retry_seed,
                     );
+                    // Alerts waiting for the settings get one retry; after that they'd be late.
+                    if key.op() == keys::NOTIFY_SETTINGS && state.failed_queries.attempts(&key) > 1
+                    {
+                        state.w2.friend_waiting.clear();
+                    }
                     // The operation only: a key's later segments can hold typed search text.
                     log::warn!(
                         "fetching {} failed (try {}, again in {} ms): {error}",
