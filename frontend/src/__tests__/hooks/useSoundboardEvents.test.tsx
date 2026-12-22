@@ -57,13 +57,16 @@ import { setSoundboardMuted } from '../../features/voice/volumeStorage';
 import { VOICE_SETTINGS_CHANGED_EVENT } from '../../features/voice/soundboardVolume';
 import { useSoundboardEvents, PRELOAD_DELAY_MS } from '../../hooks/useSoundboardEvents';
 
+// One client, as in the app: a new one per render would rerun the preload by itself.
+let client = new QueryClient();
 const wrapper = ({ children }: { children: ReactNode }) => (
-  <QueryClientProvider client={new QueryClient()}>{children}</QueryClientProvider>
+  <QueryClientProvider client={client}>{children}</QueryClientProvider>
 );
 
 beforeEach(() => {
   vi.useFakeTimers();
   vi.clearAllMocks();
+  client = new QueryClient();
   localStorage.clear();
   voice.state.isDeafened = false;
   voice.state.contextType = 'channel';
