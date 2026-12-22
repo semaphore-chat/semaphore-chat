@@ -4,6 +4,22 @@
 //! is waiting on returns its failure, because no event says so. Reads return what's cached at once,
 //! and fetch what's missing or stale, as `useQuery` does: `CoreEvent::ViewChanged` says when to read
 //! again.
+//!
+//! # The landing rule (#1415)
+//!
+//! `CoreEvent::Landed` tells a client where to put its list, and a read mark needs the client's
+//! report for the newest landing. A landing is due:
+//!
+//! 1. when a conversation is chosen (an open, a jump), also when that fails with rows to show; and
+//! 2. when core changes the rows other than by ordinary events and paging: a load ending with rows,
+//!    or a resync that adds rows (`Kept`) or replaces them (`Newest` or `Unread`).
+//!
+//! It is paid by who is looking. On screen: sent now. `Covered`: the window owes it, and the next
+//! `Kept` sends it instead. A later landing replaces an owed one, except `Kept`, which moves
+//! nothing. `Left`: nothing is owed, as the next open is a new visit.
+//!
+//! While rows may be missing (`stale`, or a load running) nothing is marked read. A gap during a
+//! load leaves the window stale when it ends, and it is read again.
 
 pub mod account;
 pub(crate) mod actions;
@@ -38,10 +54,12 @@ mod voice;
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, Effect, State, user_view};
 use crate::model::{
-    BrowserSignInView, Conversation, ErrorView, SessionState, SignOutReason, UserView, ViewKey,
-    VoiceView,
+    BrowserSignInView, Conversation, ErrorView, Landing, SessionState, SignOutReason, UserView,
+    ViewKey, VoiceView,
 };
-use crate::platform::CoreError;
+use crate::platform::{CoreError, CoreEvent};
+use crate::store::{Load, LoadTarget, Presence};
+use reading::OPEN_AT_UNREAD_FROM;
 use semaphore_wire::types as wire;
 
 /// How many members a mention search asks for.
@@ -55,7 +73,30 @@ const MAX_MEMBERS: usize = 1000;
 /// How many mention searches stay cached, most recently used first.
 const MEMBER_SEARCHES_KEPT: usize = 32;
 /// How many messages to ask for around an anchor: half on each side.
-const AROUND_LIMIT: i64 = 50;
+pub(crate) const AROUND_LIMIT: i64 = 50;
+
+/// What an open asks for.
+#[derive(Debug, Clone)]
+pub(crate) enum Want {
+    /// The conversation as core holds it: threads, Retry.
+    Plain,
+    /// Chosen by the reader: kept, or a new visit that lands at the first unread, else the newest.
+    Visit,
+    /// A jump to a message.
+    At(String),
+    /// Back to the newest. Doesn't put the conversation on screen.
+    Newest,
+}
+
+/// What the caller of [`State::begin_open`] does next.
+pub(crate) enum Step {
+    Done,
+    /// Another call's load is this call's too.
+    Wait(tokio::sync::watch::Receiver<Option<Result<(), CoreError>>>),
+    /// Run this load (`Core::run_load`).
+    Load(u64),
+    Refused(CoreError),
+}
 
 /// How closely a mention candidate matches the typed needle, as the web's
 /// `useMentionAutocomplete` ranks people: exact handle, handle prefix, display-name prefix, then
@@ -580,60 +621,431 @@ impl State {
         }
         self.private_members_changed(user_id);
     }
+}
 
-    /// `(on screen, still needs its first page)` after opening a conversation.
-    fn open(&mut self, conversation: &Conversation) -> bool {
-        self.reading_opened(conversation);
-        match conversation {
-            Conversation::Thread { .. } => {
-                let previous = self.thread_conversation.replace(conversation.clone());
-                self.hide_if_replaced(previous, conversation);
-            }
+/// Opening, leaving and landing (#1415).
+impl State {
+    /// Puts the conversation on screen, and returns where it was until now.
+    fn enter(&mut self, conversation: &Conversation) -> Presence {
+        let was = self
+            .windows
+            .get(conversation)
+            .map_or(Presence::Left, |window| window.place);
+        self.reading_opened(conversation, was);
+        let previous = match conversation {
+            Conversation::Thread { .. } => self.thread_conversation.replace(conversation.clone()),
             _ => {
                 self.reading.opens += 1;
-                let previous = self.main_conversation.replace(conversation.clone());
-                self.hide_if_replaced(previous, conversation);
+                self.main_conversation.replace(conversation.clone())
             }
-        }
+        };
+        self.hide_if_replaced(previous, conversation);
         self.use_counter += 1;
         let used = self.use_counter;
         let window = self.windows.entry(conversation.clone()).or_default();
         window.last_used = used;
-        window.show();
-        let loaded = window.is_loaded();
-        let (stale, detached) = (window.stale, window.is_detached_from_live_edge());
-        if loaded && stale {
-            if detached {
-                self.request_reset(conversation);
+        window.place = Presence::Shown;
+        self.trim_windows();
+        was
+    }
+
+    /// The one decision every open and jump goes through.
+    pub(crate) fn begin_open(&mut self, conversation: &Conversation, want: Want) -> Step {
+        if matches!(want, Want::Newest) {
+            return self.begin_newest(conversation);
+        }
+        let was = self.enter(conversation);
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return Step::Done;
+        };
+        // A list that was dropped, or never had the rows, needs all of them.
+        if matches!(want, Want::Plain) || was == Presence::Left || !window.is_shown() {
+            window.show();
+        }
+        match want {
+            // A thread reads to its end, so a jump only opens it.
+            Want::At(id) if !matches!(conversation, Conversation::Thread { .. }) => {
+                self.begin_at(conversation, id, was)
+            }
+            Want::Visit => self.begin_visit(conversation, was, false),
+            _ => self.begin_plain(conversation, was),
+        }
+    }
+
+    fn begin_plain(&mut self, conversation: &Conversation, was: Presence) -> Step {
+        let Some(window) = self.windows.get(conversation) else {
+            return Step::Done;
+        };
+        if let Some(load) = &window.load {
+            let visit = load.visit;
+            let hides = window.is_loaded() && was == Presence::Left;
+            return self.join_load(conversation, visit, hides);
+        }
+        if !window.is_loaded() {
+            return self.start_load(conversation, LoadTarget::Newest, true, false);
+        }
+        if window.stale {
+            if window.is_detached_from_live_edge() {
+                self.request_reset(conversation, LoadTarget::Visit);
             } else {
                 self.push_effect(Effect::ResyncWindow(conversation.clone()));
             }
         }
-        self.trim_windows();
-        !loaded
+        self.land(conversation, Landing::Kept);
+        Step::Done
     }
 
-    /// The conversation is no longer on screen; its window stays loaded for the next open.
-    fn close(&mut self, conversation: &Conversation) {
+    /// The new-visit rule. `reset` is a reload of rows that may have missed events, or never
+    /// came: it neither keeps the reader's place nor settles for what's held.
+    fn begin_visit(&mut self, conversation: &Conversation, was: Presence, reset: bool) -> Step {
+        let unread = self.unread_target(conversation, was == Presence::Shown);
+        let Some(window) = self.windows.get(conversation) else {
+            return Step::Done;
+        };
+        let loaded = window.is_loaded();
+        let detached = window.is_detached_from_live_edge();
+        let stale = window.stale;
+        let stale_detached = window.is_stale_and_detached();
+        let hides = loaded && was == Presence::Left;
+        let target = match &unread {
+            Some((anchor, count)) if *count >= OPEN_AT_UNREAD_FROM => {
+                LoadTarget::Around(anchor.clone())
+            }
+            _ => LoadTarget::Newest,
+        };
+        // The rows of a running load are on their way out, so they don't count.
+        if let Some(load) = &window.load {
+            return if load.target == target {
+                self.join_load(conversation, true, hides)
+            } else {
+                self.start_load(conversation, target, true, hides)
+            };
+        }
+        let at = if !reset && loaded && was != Presence::Left && !stale_detached {
+            Some(Landing::Kept)
+        } else if let Some((anchor, count)) = &unread {
+            if loaded && !stale_detached && window.holds_row_after(anchor) {
+                window
+                    .seq_of(anchor)
+                    .map(|after_seq| Landing::Unread { after_seq })
+            } else {
+                // The message last read was deleted: the rows held are what a read would give.
+                (*count < OPEN_AT_UNREAD_FROM
+                    && loaded
+                    && !detached
+                    && !stale
+                    && !window.holds_id(anchor))
+                .then_some(Landing::Newest)
+            }
+        } else {
+            (!reset && loaded && !detached).then_some(Landing::Newest)
+        };
+        if let Some(at) = at {
+            if stale && !detached {
+                self.push_effect(Effect::ResyncWindow(conversation.clone()));
+            }
+            self.land(conversation, at);
+            return Step::Done;
+        }
+        if window.is_held() {
+            // The selection's rows can't be replaced yet.
+            self.request_reset(conversation, LoadTarget::Visit);
+            if !reset {
+                self.land(conversation, Landing::Kept);
+            }
+            return Step::Done;
+        }
+        self.start_load(conversation, target, true, hides)
+    }
+
+    fn begin_at(&mut self, conversation: &Conversation, id: String, was: Presence) -> Step {
+        let Some(window) = self.windows.get(conversation) else {
+            return Step::Done;
+        };
+        // Held rows are the answer, whatever is on its way to replace them.
+        if window.is_loaded() && window.holds_id(&id) && !window.is_stale_and_detached() {
+            if window.stale {
+                self.push_effect(Effect::ResyncWindow(conversation.clone()));
+            }
+            self.cancel_load(conversation);
+            let at = self.landing_at(conversation, id);
+            self.land(conversation, at);
+            return Step::Done;
+        }
+        if window.is_held() {
+            self.land(conversation, Landing::Kept);
+            return Step::Refused(CoreError::Failed {
+                message: "a selection holds the rows".into(),
+            });
+        }
+        let hides = window.is_loaded() && was == Presence::Left;
+        let target = LoadTarget::Around(id);
+        if window
+            .load
+            .as_ref()
+            .is_some_and(|load| load.target == target)
+        {
+            return self.join_load(conversation, false, hides);
+        }
+        self.start_load(conversation, target, false, hides)
+    }
+
+    fn begin_newest(&mut self, conversation: &Conversation) -> Step {
+        let Some(window) = self.windows.get(conversation) else {
+            return Step::Done;
+        };
+        if window.load.is_none() && window.is_loaded() && !window.is_detached_from_live_edge() {
+            // A reload that's moot by now moves nobody who has covered the conversation.
+            if self.is_on_screen(conversation) {
+                self.land(conversation, Landing::Newest);
+            }
+            return Step::Done;
+        }
+        if window.is_held() {
+            self.request_reset(conversation, LoadTarget::Newest);
+            return Step::Done;
+        }
+        let hides = window.is_loaded() && window.place == Presence::Left;
+        if window
+            .load
+            .as_ref()
+            .is_some_and(|load| load.target == LoadTarget::Newest)
+        {
+            return self.join_load(conversation, false, hides);
+        }
+        self.start_load(conversation, LoadTarget::Newest, false, hides)
+    }
+
+    /// A reload that was due: after a gap, or one that failed and may work now.
+    pub(crate) fn begin_reset_visit(&mut self, conversation: &Conversation) -> Step {
+        let Some(window) = self.windows.get(conversation) else {
+            return Step::Done;
+        };
+        // Another read since got there first, or what the reader has just asked for is on its way.
+        if (window.is_loaded() && !window.stale)
+            || window.load.as_ref().is_some_and(|load| !load.visit)
+        {
+            return Step::Done;
+        }
+        let was = window.place;
+        self.retake_marker(conversation);
+        let step = self.begin_visit(conversation, was, true);
+        if let Some(load) = self
+            .windows
+            .get_mut(conversation)
+            .and_then(|window| window.load.as_mut())
+        {
+            load.reset = true;
+        }
+        step
+    }
+
+    /// Reads a jump's rows again, after a gap opened while they loaded.
+    pub(crate) fn begin_reload(&mut self, conversation: &Conversation, id: String) -> Step {
+        let on_screen = self.is_on_screen(conversation);
+        let Some(window) = self.windows.get(conversation) else {
+            return Step::Done;
+        };
+        // Off screen, it waits for the next open.
+        if !on_screen || !window.stale || window.load.is_some() {
+            return Step::Done;
+        }
+        if window.is_held() {
+            self.request_reset(conversation, LoadTarget::Around(id));
+            return Step::Done;
+        }
+        self.start_load(conversation, LoadTarget::Around(id), false, false)
+    }
+
+    /// Starts a load, superseding the one running: its caller finds its number gone.
+    fn start_load(
+        &mut self,
+        conversation: &Conversation,
+        target: LoadTarget,
+        visit: bool,
+        mut hides_rows: bool,
+    ) -> Step {
+        self.next_load += 1;
+        let id = self.next_load;
+        let window = self.windows.entry(conversation.clone()).or_default();
+        if let Some(old) = window.load.take() {
+            old.done.send_replace(Some(Ok(())));
+            hides_rows |= old.hides_rows;
+        }
+        // Pages and resyncs on their way are for the rows this replaces.
+        window.epoch += 1;
+        window.begin_fetch();
+        window.load = Some(Load {
+            id,
+            target,
+            visit,
+            hides_rows,
+            reset: false,
+            gapped: false,
+            done: tokio::sync::watch::channel(None).0,
+        });
+        Step::Load(id)
+    }
+
+    /// Waits on the running load, which now also serves this call.
+    fn join_load(&mut self, conversation: &Conversation, visit: bool, hides_rows: bool) -> Step {
+        let Some(load) = self
+            .windows
+            .get_mut(conversation)
+            .and_then(|window| window.load.as_mut())
+        else {
+            return Step::Done;
+        };
+        load.visit = visit;
+        load.hides_rows |= hides_rows;
+        Step::Wait(load.done.subscribe())
+    }
+
+    fn cancel_load(&mut self, conversation: &Conversation) {
+        if let Some(load) = self
+            .windows
+            .get_mut(conversation)
+            .and_then(|window| window.load.take())
+        {
+            load.done.send_replace(Some(Ok(())));
+        }
+    }
+
+    /// Where a landing on this held message is: at the divider, if it's the one above it.
+    pub(crate) fn landing_at(&self, conversation: &Conversation, id: String) -> Landing {
+        let seq = self
+            .windows
+            .get(conversation)
+            .and_then(|window| window.seq_of(&id));
+        match seq {
+            Some(after_seq) if self.marker_after(conversation) == Some(id.as_str()) => {
+                Landing::Unread { after_seq }
+            }
+            _ => Landing::Message { message_id: id },
+        }
+    }
+
+    /// Tells the client where to put its list, after this change's rows: now, or on return if
+    /// the conversation is covered (the module's landing rule).
+    pub(crate) fn land(&mut self, conversation: &Conversation, at: Landing) {
+        let on_screen = self.is_on_screen(conversation);
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return;
+        };
+        let owed = window.owed.take();
+        let at = match at {
+            Landing::Kept => owed.unwrap_or(Landing::Kept),
+            at => at,
+        };
+        if !on_screen {
+            if window.place == Presence::Covered {
+                window.owed = Some(at);
+            }
+            return;
+        }
+        self.next_landing += 1;
+        window.landing = self.next_landing;
+        window.at_newest = None;
+        if at != Landing::Kept {
+            window.marked = None;
+        }
+        window.retry_on_connect = false;
+        self.landings.push(CoreEvent::Landed {
+            conversation: conversation.clone(),
+            id: self.next_landing,
+            at,
+        });
+    }
+
+    /// The conversation is no longer on screen: still underneath (`Covered`), or gone from there
+    /// (`Left`). Its window stays loaded either way.
+    pub(crate) fn leave(&mut self, conversation: &Conversation, to: Presence) {
+        if self.reading.waiting.as_ref() == Some(conversation) {
+            // The open waiting for the counts opens nothing.
+            self.reading.opens += 1;
+            self.reading.waiting = None;
+        }
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return;
+        };
+        // A late cover never undoes a leave.
+        if to == Presence::Covered && window.place != Presence::Shown {
+            return;
+        }
+        window.place = to;
+        window.at_newest = None;
+        let unseen = std::mem::take(&mut window.unseen);
+        // A covered window keeps sending its changes, so a return resends nothing.
+        if to == Presence::Left {
+            window.hide();
+            window.hold(None);
+            window.reset_deferred = None;
+            window.owed = None;
+        }
         let slot = match conversation {
             Conversation::Thread { .. } => &mut self.thread_conversation,
             _ => &mut self.main_conversation,
         };
-        if slot.as_ref() != Some(conversation) {
-            return;
+        if slot.as_ref() == Some(conversation) {
+            *slot = None;
         }
-        *slot = None;
-        if let Some(window) = self.windows.get_mut(conversation) {
-            window.hide();
+        if unseen > 0
+            && let Conversation::Channel { id } | Conversation::DirectMessage { id } = conversation
+        {
+            self.bump_unread(conversation, id, i64::from(unseen), 0);
         }
     }
 
+    /// Being replaced isn't being left: the client says when it is.
     fn hide_if_replaced(&mut self, previous: Option<Conversation>, next: &Conversation) {
         if let Some(previous) = previous
             && previous != *next
-            && let Some(window) = self.windows.get_mut(&previous)
         {
-            window.hide();
+            self.leave(&previous, Presence::Covered);
+        }
+    }
+
+    /// Marks the conversation read up to its newest message while the reader is there to see it:
+    /// on screen in the main column, the app focused, its rows current, and the client's word
+    /// that the newest is in view.
+    pub(crate) fn mark_if_reading(&mut self) {
+        if !self.has_services || !self.focused {
+            return;
+        }
+        let Some(conversation) = &self.main_conversation else {
+            return;
+        };
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return;
+        };
+        if !window.is_loaded()
+            || window.stale
+            || window.load.is_some()
+            || window.is_detached_from_live_edge()
+            || window.at_newest != Some(true)
+        {
+            return;
+        }
+        window.unseen = 0;
+        let Some(newest) = window.newest_settled_id().map(str::to_owned) else {
+            return;
+        };
+        if window.marked.as_ref() == Some(&newest) {
+            return;
+        }
+        window.marked = Some(newest.clone());
+        window.mark_failed = false;
+        let conversation = conversation.clone();
+        self.push_effect(Effect::MarkRead(conversation, newest));
+    }
+
+    /// Read marks that failed may go again. Only a connection, focus or a report does this, so
+    /// that being offline doesn't loop.
+    pub(crate) fn retry_failed_marks(&mut self) {
+        for window in self.windows.values_mut() {
+            if std::mem::take(&mut window.mark_failed) {
+                window.marked = None;
+            }
         }
     }
 }

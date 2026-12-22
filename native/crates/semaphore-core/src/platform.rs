@@ -6,7 +6,7 @@
 use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    Conversation, ListOp, MediaDiagnostics, NotifySound, OsNotification, RemovalCause,
+    Conversation, Landing, ListOp, MediaDiagnostics, NotifySound, OsNotification, RemovalCause,
     ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue, VideoDemand, ViewKey,
     WatchedStream,
 };
@@ -54,6 +54,14 @@ pub enum CoreEvent {
     MessagesChanged {
         conversation: Conversation,
         ops: Vec<ListOp>,
+    },
+    /// An open or a jump has its rows: they are in the `MessagesChanged` before this one, or
+    /// already held. Sent once for each, only while the conversation is on screen. `id` is what
+    /// `Core::set_at_newest` reports against.
+    Landed {
+        conversation: Conversation,
+        id: u64,
+        at: Landing,
     },
     /// Raise this OS notification: core has decided it should show (W2's `notify::decide`). The
     /// app hands it to `Notifier::show`. A newer one with the same `tag` replaces the older.

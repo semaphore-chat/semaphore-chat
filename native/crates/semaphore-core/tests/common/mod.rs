@@ -232,6 +232,7 @@ pub struct FakeBackend {
     pub page_error: Mutex<Option<BackendError>>,
     /// Likewise for the next around-page.
     pub around_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    pub around_requests: AtomicU64,
     pub unread: Mutex<Vec<Value>>,
     pub unread_requests: AtomicU64,
     /// What the unread-counts read fails with, while set.
@@ -727,6 +728,7 @@ impl MessagesBackend for FakeBackend {
         message_id: String,
         limit: Option<i64>,
     ) -> BackendResult<wire::AnchoredMessagesResponseDto> {
+        self.around_requests.fetch_add(1, Ordering::SeqCst);
         let page = self.around(&channel_id, &message_id, limit);
         let gate = self.around_gate.lock().unwrap().take();
         if let Some(gate) = gate {
@@ -1172,6 +1174,8 @@ pub struct FakeRealtime {
     pub acks: Mutex<VecDeque<Ack>>,
     pub sent: Mutex<Vec<(String, Value)>>,
     pub emitted: Mutex<Vec<(String, Value)>>,
+    /// Every `emit` fails while set.
+    pub emit_fails: Mutex<bool>,
     pub calls: Mutex<Vec<String>>,
 }
 
@@ -1232,6 +1236,9 @@ impl Realtime for FakeRealtime {
     }
     async fn emit(&self, event: String, payload: Value) -> Result<(), RealtimeError> {
         self.emitted.lock().unwrap().push((event, payload));
+        if *self.emit_fails.lock().unwrap() {
+            return Err(RealtimeError::Closed);
+        }
         Ok(())
     }
     async fn emit_with_ack(

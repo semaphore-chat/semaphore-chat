@@ -9,11 +9,16 @@
 
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, Effect, State, window_key};
-use crate::model::{Conversation, ViewKey};
+use crate::commands::messages::{OpenFailure, open_failure};
+use crate::commands::reading::OPEN_COUNTS_WAIT_MS;
+use crate::commands::{AROUND_LIMIT, Step, Want};
+use crate::lifecycle::ConnectionState;
+use crate::model::{Conversation, Landing, ViewKey};
 use crate::platform::CoreError;
-use crate::store::{MAX_ROWS, PAGE_SIZE, ResyncOutcome, THREAD_PAGE_SIZE};
+use crate::store::{LoadTarget, MAX_ROWS, PAGE_SIZE, ResyncOutcome, THREAD_PAGE_SIZE};
 use semaphore_wire::enums::MessagePageDirection;
-use semaphore_wire::types::MessageDto;
+use semaphore_wire::types::{AnchoredMessagesResponseDto, MessageDto};
+use std::collections::HashSet;
 
 /// `handleReconnect`'s queries, besides the message windows. `fixtures/cache/socket-rules.json`
 /// is the web's list, and a test holds this to it.
@@ -79,6 +84,14 @@ impl State {
         for conversation in conversations {
             marked.push(window_key(&conversation));
             self.mark_window_stale(&conversation);
+        }
+        // An open that failed for want of a connection left nothing to resync: open it again.
+        if let Some(main) = self.main_conversation.clone()
+            && self.windows.get(&main).is_some_and(|window| {
+                !window.is_loaded() && window.load.is_none() && window.retry_on_connect
+            })
+        {
+            self.push_effect(Effect::ResetWindow(main, LoadTarget::Visit));
         }
         self.note_invalidated(marked.clone());
         log::debug!("resync start queries={} windows={}", marked.len(), windows);
@@ -179,29 +192,36 @@ impl State {
         let Some(window) = self.windows.get_mut(conversation) else {
             return;
         };
+        if let Some(load) = &mut window.load {
+            load.gapped = true;
+        }
         if !window.is_loaded() {
             return;
         }
         window.stale = true;
+        window.gaps += 1;
         if !on_screen {
             return;
         }
         if window.is_detached_from_live_edge() {
-            self.request_reset(conversation);
+            self.request_reset(conversation, LoadTarget::Visit);
         } else {
             self.push_effect(Effect::ResyncWindow(conversation.clone()));
         }
     }
 
-    /// Back to the live edge, unless a selection holds these rows: then when it lets go.
-    pub fn request_reset(&mut self, conversation: &Conversation) {
+    /// New rows for a window (`Newest` or `Visit`), unless a selection holds these: then when it
+    /// lets go, and `Newest` wins if both were asked.
+    pub(crate) fn request_reset(&mut self, conversation: &Conversation, target: LoadTarget) {
         let Some(window) = self.windows.get_mut(conversation) else {
             return;
         };
         if window.is_held() {
-            window.reset_deferred = true;
+            if window.reset_deferred != Some(LoadTarget::Newest) {
+                window.reset_deferred = Some(target);
+            }
         } else {
-            self.push_effect(Effect::ResetWindow(conversation.clone()));
+            self.push_effect(Effect::ResetWindow(conversation.clone(), target));
         }
     }
 }
@@ -279,82 +299,178 @@ impl Core {
         }
     }
 
-    /// Replaces a window with the live edge. Seqs don't carry over: this is the reset the model
-    /// warns about, so nothing does it while a span is held.
-    pub(crate) async fn reset_window(&self, conversation: Conversation) {
-        if let Err(error) = self.load_live_edge(&conversation).await {
+    /// Runs a reload that fell due (`State::request_reset`). Seqs don't carry over: this is the
+    /// reset the model warns about, so nothing does it while a span is held.
+    pub(crate) async fn reset_window(&self, conversation: Conversation, target: LoadTarget) {
+        if target == LoadTarget::Visit {
+            // Where it lands depends on what arrived during the gap.
+            self.fresh_counts().await;
+        }
+        let step = self.write(|state, _| match target {
+            LoadTarget::Newest => state.begin_open(&conversation, Want::Newest),
+            LoadTarget::Visit => state.begin_reset_visit(&conversation),
+            LoadTarget::Around(id) => state.begin_reload(&conversation, id),
+        });
+        // Anything else is another call's load, or nothing to read.
+        if let Step::Load(id) = step
+            && let Err(error) = self.run_load(&conversation, id).await
+        {
             log::warn!("resetting {conversation:?} failed: {error}");
         }
     }
 
-    pub(crate) async fn load_live_edge(
+    /// Reads the unread counts again if they're stale, and waits for them as an open does: at
+    /// most [`OPEN_COUNTS_WAIT_MS`], and not while offline.
+    async fn fresh_counts(&self) {
+        let counts = keys::op(keys::UNREAD);
+        let ended = self.counts_read_ended().notified();
+        let mut ended = std::pin::pin!(ended);
+        ended.as_mut().enable();
+        let reading = self.write(|state, _| {
+            if matches!(
+                state.connection,
+                ConnectionState::Offline | ConnectionState::Suspended
+            ) {
+                return false;
+            }
+            state.ensure_query(counts.clone());
+            state.fetching.contains_key(&counts)
+        });
+        if reading {
+            let wait = std::time::Duration::from_millis(OPEN_COUNTS_WAIT_MS);
+            let _ = tokio::time::timeout(wait, ended).await;
+        }
+    }
+
+    /// Fetches what the window's load asks for, then applies it and lands, unless another load
+    /// has taken its place.
+    pub(crate) async fn run_load(
         &self,
         conversation: &Conversation,
+        id: u64,
     ) -> Result<(), CoreError> {
-        let begun = self.write(|state, _| {
-            let window = state.windows.entry(conversation.clone()).or_default();
-            if window.is_held() {
-                window.reset_deferred = true;
-                return None;
-            }
-            Some(window.begin_fetch())
+        // If this call is dropped mid-load, the guard still ends the load for any waiter.
+        let mut guard = LoadGuard {
+            core: self.clone(),
+            conversation: conversation.clone(),
+            id,
+            settled: false,
+        };
+        let asked = self.read(|state| {
+            let load = state.windows.get(conversation)?.load.as_ref()?;
+            (load.id == id).then(|| (load.target.clone(), load.visit))
         });
-        let Some(epoch) = begun else {
-            return Ok(());
+        // Superseded before it began: nothing to fetch.
+        let Some((target, as_visit)) = asked else {
+            return guard.settle(Err(cancelled()));
         };
-        let result = match conversation {
-            Conversation::Thread { parent_message_id } => self
-                .fetch_thread(parent_message_id)
-                .await
-                .map(|replies| (replies, None, true)),
-            _ => self
-                .fetch_page(conversation, None)
-                .await
-                .map(|(page, token)| (page, token, false)),
-        };
-        self.write(|state, _| {
-            let Some(window) = state.windows.get_mut(conversation) else {
-                return;
+        let mut fetched = self.fetch_target(conversation, &target).await;
+        // A jump's message that can't be read, though a visit which joined it goes on.
+        let mut jump_failed = None;
+        if let Err(error) = &fetched
+            && matches!(target, LoadTarget::Around(_))
+        {
+            let error = error.clone();
+            // A visit that can't read around its first unread reads the newest instead.
+            let again = self.write(|state, _| {
+                let load = state.windows.get_mut(conversation)?.load.as_mut()?;
+                (load.id == id && load.visit).then(|| load.target = LoadTarget::Newest)
+            });
+            if again.is_some() {
+                jump_failed = (!as_visit).then_some(error);
+                fetched = self.fetch_target(conversation, &LoadTarget::Newest).await;
+            }
+        }
+        let settled = guard.settle(fetched);
+        jump_failed.map_or(settled, Err)
+    }
+
+    async fn fetch_target(
+        &self,
+        conversation: &Conversation,
+        target: &LoadTarget,
+    ) -> Result<Fetched, CoreError> {
+        let LoadTarget::Around(message_id) = target else {
+            return match conversation {
+                Conversation::Thread { parent_message_id } => self
+                    .fetch_thread(parent_message_id)
+                    .await
+                    .map(Fetched::Thread),
+                _ => self
+                    .fetch_page(conversation, None)
+                    .await
+                    .map(|(rows, token)| Fetched::Newest(rows, token)),
             };
-            if let Ok((rows, token, is_thread)) = &result
-                && window.epoch == epoch
-            {
-                if *is_thread {
-                    window.apply_thread(rows.clone());
-                } else {
-                    window.apply_live_page(rows.clone(), token.clone());
-                }
+        };
+        let services = self.services().ok_or_else(|| unavailable("the backend"))?;
+        match conversation {
+            Conversation::Channel { id } => {
+                services
+                    .backend
+                    .messages_controller_find_around_for_channel(
+                        id.clone(),
+                        message_id.clone(),
+                        Some(AROUND_LIMIT),
+                    )
+                    .await
             }
-            window.end_fetch();
-        });
-        result.map(|_| ())
+            Conversation::DirectMessage { id } => {
+                services
+                    .backend
+                    .messages_controller_find_around_for_group(
+                        id.clone(),
+                        message_id.clone(),
+                        Some(AROUND_LIMIT),
+                    )
+                    .await
+            }
+            Conversation::Thread { .. } => {
+                return Err(CoreError::Failed {
+                    message: "a thread has no pages".into(),
+                });
+            }
+        }
+        .map(Fetched::Around)
+        .map_err(|error| self.backend_failed(error))
     }
 
     /// Reads from the live edge down to where the loaded rows begin, then merges.
     pub(crate) async fn resync_window(&self, conversation: Conversation) {
         let begun = self.write(|state, _| {
             let window = state.windows.get_mut(&conversation)?;
-            window.is_loaded().then(|| {
+            // A load on its way replaces these rows.
+            (window.is_loaded() && window.load.is_none()).then(|| {
                 let epoch = window.begin_fetch();
-                (epoch, window.oldest_settled_id().map(str::to_owned))
+                let oldest = window.oldest_settled_id().map(str::to_owned);
+                (epoch, window.gaps, oldest)
             })
         });
-        let Some((epoch, oldest)) = begun else {
+        let Some((epoch, gaps, oldest)) = begun else {
             return;
         };
         log::debug!("resync window start");
         let fetched = self.fetch_until(&conversation, oldest.as_deref()).await;
         self.write(|state, _| {
+            let (mut added, mut replaced) = (false, false);
             let held = {
                 let Some(window) = state.windows.get_mut(&conversation) else {
                     return;
                 };
                 if let Ok((rows, token, reaches_oldest)) = &fetched
                     && window.epoch == epoch
+                    && window.gaps == gaps
                 {
+                    let before: HashSet<String> = window
+                        .rows()
+                        .map(|row| row.message.dto.id.clone())
+                        .collect();
                     match window.apply_resync(rows.clone(), *reaches_oldest) {
                         ResyncOutcome::Merged => {
                             log::debug!("resync window outcome=merged rows={}", rows.len());
+                            // Rows the reader may not have seen: a fresh report is needed.
+                            added = window
+                                .rows()
+                                .any(|row| !before.contains(&row.message.dto.id));
                             false
                         }
                         ResyncOutcome::NeedsReset if window.is_held() => {
@@ -364,6 +480,7 @@ impl Core {
                         ResyncOutcome::NeedsReset => {
                             log::debug!("resync window outcome=reset rows={}", rows.len());
                             window.apply_live_page(rows.clone(), token.clone());
+                            replaced = true;
                             false
                         }
                     }
@@ -377,10 +494,17 @@ impl Core {
                 if let Some(window) = state.windows.get_mut(&conversation) {
                     window.mark_detached();
                 }
-                state.request_reset(&conversation);
+                state.request_reset(&conversation, LoadTarget::Newest);
             }
             if let Some(window) = state.windows.get_mut(&conversation) {
                 window.end_fetch();
+            }
+            if replaced {
+                state.retake_marker(&conversation);
+                let at = state.newest_landing(&conversation);
+                state.land(&conversation, at);
+            } else if added {
+                state.land(&conversation, Landing::Kept);
             }
         });
         if let Err(error) = fetched {
@@ -411,6 +535,152 @@ impl Core {
             }
         }
         Ok((rows, token, false))
+    }
+}
+
+/// What a load read.
+enum Fetched {
+    Around(AnchoredMessagesResponseDto),
+    /// Newest first, and the token after them.
+    Newest(Vec<MessageDto>, Option<String>),
+    Thread(Vec<MessageDto>),
+}
+
+/// Ends a load exactly once: with what it read, or as a failure if its call is dropped first.
+struct LoadGuard {
+    core: Core,
+    conversation: Conversation,
+    id: u64,
+    settled: bool,
+}
+
+impl LoadGuard {
+    fn settle(&mut self, fetched: Result<Fetched, CoreError>) -> Result<(), CoreError> {
+        self.settled = true;
+        self.core
+            .write(|state, _| state.finish_load(&self.conversation, self.id, fetched))
+    }
+}
+
+impl Drop for LoadGuard {
+    fn drop(&mut self) {
+        if !self.settled {
+            let _ = self.settle(Err(cancelled()));
+        }
+    }
+}
+
+fn cancelled() -> CoreError {
+    CoreError::Failed {
+        message: "the load was cancelled".into(),
+    }
+}
+
+impl State {
+    /// The end of load `id`. Only the window's current load may replace its rows or land.
+    fn finish_load(
+        &mut self,
+        conversation: &Conversation,
+        id: u64,
+        fetched: Result<Fetched, CoreError>,
+    ) -> Result<(), CoreError> {
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return fetched.map(|_| ());
+        };
+        let Some(load) = window.load.take_if(|load| load.id == id) else {
+            // Superseded or cancelled: whoever did that answers for the rows.
+            window.end_fetch();
+            return Ok(());
+        };
+        let fetched = match fetched {
+            Ok(fetched) => fetched,
+            Err(error) => {
+                let attached = !window.is_detached_from_live_edge();
+                // Rows hidden for this load that still end at the newest are only behind: they
+                // show again, and catch up. History that was to be replaced goes.
+                let shown_again = load.hides_rows && window.is_loaded() && attached;
+                if load.hides_rows && !attached {
+                    window.unload();
+                }
+                window.stale |= shown_again;
+                let loaded = window.is_loaded();
+                if !loaded {
+                    window.retry_on_connect = !matches!(
+                        open_failure(&error),
+                        OpenFailure::NotFound | OpenFailure::NoAccess
+                    );
+                }
+                let stale = window.stale;
+                window.end_fetch();
+                load.done.send_replace(Some(Err(error.clone())));
+                if loaded {
+                    if stale && attached {
+                        self.push_effect(Effect::ResyncWindow(conversation.clone()));
+                    } else if stale && load.gapped && self.is_on_screen(conversation) {
+                        // The reload this gap asked for gave way to this load.
+                        self.request_reset(conversation, LoadTarget::Visit);
+                    }
+                    let at = if shown_again {
+                        self.newest_landing(conversation)
+                    } else {
+                        Landing::Kept
+                    };
+                    self.land(conversation, at);
+                }
+                return Err(error);
+            }
+        };
+        match fetched {
+            Fetched::Around(page) => {
+                let present = |token: Option<String>| token.filter(|token| !token.is_empty());
+                window.apply_around_page(
+                    page.messages,
+                    present(page.older_continuation_token),
+                    present(page.newer_continuation_token).is_some(),
+                );
+            }
+            Fetched::Newest(rows, token) => window.apply_live_page(rows, token),
+            Fetched::Thread(replies) => window.apply_thread(replies),
+        }
+        window.end_fetch();
+        load.done.send_replace(Some(Ok(())));
+        let detached = window.is_detached_from_live_edge();
+        if load.reset {
+            // The counts may have moved while it loaded.
+            self.retake_marker(conversation);
+        }
+        let at = match &load.target {
+            LoadTarget::Around(id) => self.landing_at(conversation, id.clone()),
+            // A visit's newest page still lands at the divider when it holds the first unread.
+            _ if load.visit => self.newest_landing(conversation),
+            _ => Landing::Newest,
+        };
+        self.land(conversation, at);
+        if load.gapped {
+            match load.target {
+                // A jump's history is read again where it is, so the gap doesn't undo the jump.
+                LoadTarget::Around(id) if detached && self.is_on_screen(conversation) => {
+                    if let Some(window) = self.windows.get_mut(conversation) {
+                        window.stale = true;
+                    }
+                    self.request_reset(conversation, LoadTarget::Around(id));
+                }
+                _ => self.mark_window_stale(conversation),
+            }
+        }
+        Ok(())
+    }
+
+    /// Where rows ending at the newest put a reader: at the divider if they hold the first
+    /// unread, else at the newest.
+    fn newest_landing(&self, conversation: &Conversation) -> Landing {
+        let unread = self.unread_target(conversation, true);
+        let window = self.windows.get(conversation);
+        unread
+            .zip(window)
+            .filter(|((anchor, _), window)| window.holds_row_after(anchor))
+            .and_then(|((anchor, _), window)| window.seq_of(&anchor))
+            .map_or(Landing::Newest, |after_seq| Landing::Unread { after_seq })
     }
 }
 

@@ -663,6 +663,7 @@ impl Shell {
             }
             CoreEvent::QueriesInvalidated { .. }
             | CoreEvent::MessagesChanged { .. }
+            | CoreEvent::Landed { .. }
             | CoreEvent::Notify { .. }
             | CoreEvent::NotificationSound { .. }
             | CoreEvent::WithdrawNotifications { .. }
