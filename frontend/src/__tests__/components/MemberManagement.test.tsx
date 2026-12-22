@@ -88,3 +88,20 @@ describe('MemberManagement add members', () => {
     expect(await screen.findByText('Failed to load users. Please try again.', {}, { timeout: 4000 })).toBeInTheDocument();
   });
 });
+
+describe('MemberManagement member rows', () => {
+  it('keeps a cut-off name readable and both row actions available', async () => {
+    const username = 'bartholomew_featherstonehaugh_of_the_release_team';
+    server.use(
+      http.get(`${API}/membership/community/c-1`, () =>
+        HttpResponse.json({
+          members: [{ id: 'm-1', userId: 'u-1', communityId: 'c-1', user: account('u-1', username) }],
+        }),
+      ),
+    );
+    renderWithProviders(<MemberManagement communityId="c-1" />);
+    expect(await screen.findByText(username)).toHaveAttribute('title', username);
+    expect(screen.getByRole('button', { name: 'Manage roles' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Remove member' })).toBeInTheDocument();
+  });
+});

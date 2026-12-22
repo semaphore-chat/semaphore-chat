@@ -302,11 +302,11 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
               {MERGED_ROLE_MESSAGE}
             </Alert>
           )}
-          <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
+          <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap={{ xs: "wrap", sm: "nowrap" }} gap={{ xs: 1, sm: 0 }} mb={3}>
             <Typography variant="h6">
               Role Management
             </Typography>
-            <Box display="flex" gap={1}>
+            <Box display="flex" flexWrap={{ xs: "wrap", sm: "nowrap" }} gap={1}>
               {canUpdateRoles && (
                 <Button
                   variant="outlined"

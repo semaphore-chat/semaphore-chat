@@ -124,8 +124,8 @@ const RoleEditor: React.FC<RoleEditorProps> = ({
   return (
     <Card>
       <CardContent>
-        <Box display="flex" justifyContent="space-between" alignItems="center" mb={3}>
-          <Typography variant="h6">
+        <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap={{ xs: "wrap", sm: "nowrap" }} gap={{ xs: 1, sm: 0 }} mb={3}>
+          <Typography variant="h6" minWidth={0} sx={{ overflowWrap: "anywhere" }}>
             {isEditing ? `Edit Role: ${role?.name}` : "Create New Role"}
           </Typography>
           <Box display="flex" gap={1}>
@@ -273,7 +273,7 @@ const RoleEditor: React.FC<RoleEditorProps> = ({
 
         <Divider sx={{ my: 3 }} />
 
-        <Box display="flex" justifyContent="space-between" alignItems="center">
+        <Box display="flex" justifyContent="space-between" alignItems="center" flexWrap={{ xs: "wrap", sm: "nowrap" }} gap={{ xs: 1, sm: 0 }}>
           <Typography variant="body2" color="text.secondary">
             {isEditing ? "Changes will take effect immediately" : "Role will be available for assignment after creation"}
           </Typography>
