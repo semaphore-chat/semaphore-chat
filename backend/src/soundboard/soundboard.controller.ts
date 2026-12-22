@@ -22,13 +22,61 @@ import {
 import { RbacActions } from '@prisma/client';
 import { AuthenticatedRequest } from '@/types';
 import { SoundboardService } from './soundboard.service';
+import { SoundboardPlayService } from './soundboard-play.service';
+import {
+  PlaySoundboardSoundDto,
+  StopSoundboardSoundDto,
+} from './dto/play-soundboard-sound.dto';
+import { SoundboardSoundPlayedPayloadDto } from '@/websocket/dto/socket-events.dto';
 import { CreateSoundboardSoundDto } from './dto/create-soundboard-sound.dto';
 import { SoundboardSoundDto } from './dto/soundboard-sound-response.dto';
 
 @Controller('soundboard')
 @UseGuards(JwtAuthGuard, RbacGuard)
 export class SoundboardController {
-  constructor(private readonly soundboardService: SoundboardService) {}
+  constructor(
+    private readonly soundboardService: SoundboardService,
+    private readonly soundboardPlayService: SoundboardPlayService,
+  ) {}
+
+  /**
+   * Play a sound to everyone in the voice channel's call. The caller must be
+   * in it, not server-muted and not deafened.
+   */
+  @Post('channel/:channelId/play')
+  @ApiCreatedResponse({ type: SoundboardSoundPlayedPayloadDto })
+  @RequiredActions(RbacActions.READ_SOUNDBOARD_SOUND, RbacActions.SPEAK)
+  @RbacResource({
+    type: RbacResourceType.CHANNEL,
+    idKey: 'channelId',
+    source: ResourceIdSource.PARAM,
+  })
+  async playSound(
+    @Param('channelId', ParseUUIDPipe) channelId: string,
+    @Body() dto: PlaySoundboardSoundDto,
+    @Req() req: AuthenticatedRequest,
+  ): Promise<SoundboardSoundPlayedPayloadDto> {
+    return this.soundboardPlayService.play(req.user.id, channelId, dto);
+  }
+
+  /**
+   * Stop a sound the caller played, for everyone.
+   */
+  @Post('channel/:channelId/stop')
+  @HttpCode(204)
+  @RequiredActions(RbacActions.JOIN_CHANNEL)
+  @RbacResource({
+    type: RbacResourceType.CHANNEL,
+    idKey: 'channelId',
+    source: ResourceIdSource.PARAM,
+  })
+  stopSound(
+    @Param('channelId', ParseUUIDPipe) channelId: string,
+    @Body() dto: StopSoundboardSoundDto,
+    @Req() req: AuthenticatedRequest,
+  ): void {
+    this.soundboardPlayService.stop(req.user.id, channelId, dto.playId);
+  }
 
   /**
    * List all soundboard sounds for a community.

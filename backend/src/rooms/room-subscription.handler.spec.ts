@@ -1598,6 +1598,32 @@ describe('RoomSubscriptionHandler', () => {
   });
 
   describe('soundboard', () => {
+    it('sends played and stopped sounds to the channel room', () => {
+      const stopped = { playId: 'p1', channelId: 'ch1', userId: 'u1' };
+      const played = {
+        ...stopped,
+        communityId: 'c1',
+        soundId: 's1',
+        fileId: 'f1',
+        name: 'airhorn',
+        emoji: null,
+        carrier: 'event' as const,
+      };
+      handler.onSoundboardSoundPlayed(played);
+      handler.onSoundboardSoundStopped(stopped);
+
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'ch1',
+        ServerEvents.SOUNDBOARD_SOUND_PLAYED,
+        played,
+      );
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'ch1',
+        ServerEvents.SOUNDBOARD_SOUND_STOPPED,
+        stopped,
+      );
+    });
+
     it('announces a created sound to the community', () => {
       handler.onSoundboardSoundCreated({
         communityId: 'community-456',

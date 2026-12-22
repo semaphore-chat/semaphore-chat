@@ -185,6 +185,35 @@ export class VoiceChannelUserUpdatedPayloadDto {
   user: VoicePresenceUserDto;
 }
 
+/**
+ * SOUNDBOARD_SOUND_PLAYED, and the answer to the play request. `event`: every
+ * listener plays the file itself. `track`: the sender publishes it as a
+ * LiveKit track, and nobody plays the file.
+ */
+export class SoundboardSoundPlayedPayloadDto {
+  playId: string;
+  channelId: string;
+  communityId: string;
+  userId: string;
+  soundId: string;
+  fileId: string;
+  name: string;
+  @ApiProperty({ type: String, nullable: true })
+  emoji: string | null;
+  @ApiProperty({ enum: ['event', 'track'] })
+  carrier: 'event' | 'track';
+}
+
+/**
+ * SOUNDBOARD_SOUND_STOPPED: `userId` is who asked. Only their own play with
+ * this `playId` may be stopped.
+ */
+export class SoundboardSoundStoppedPayloadDto {
+  playId: string;
+  channelId: string;
+  userId: string;
+}
+
 /** DM_GROUP_CREATED: every member of the new group. */
 export class DmGroupCreatedPayloadDto {
   groupId: string;

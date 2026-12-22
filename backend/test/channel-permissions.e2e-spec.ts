@@ -1,4 +1,8 @@
+import { randomUUID } from 'crypto';
+import type Redis from 'ioredis';
 import * as request from 'supertest';
+import { REDIS_CLIENT } from '@/redis/redis.constants';
+import { VoicePresenceService } from '@/voice-presence/voice-presence.service';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 import { RbacActions } from '@prisma/client';
@@ -614,6 +618,198 @@ describe('Channel permissions (e2e)', () => {
         canPublish: true,
         canPublishSources: ['microphone'],
       });
+    });
+  });
+
+  describe('soundboard play and stop', () => {
+    let soundId: string;
+    let otherSoundId: string;
+
+    const playSound = (who: keyof typeof users, channelId = voiceId) =>
+      as(who).post(`/api/soundboard/channel/${channelId}/play`, { soundId });
+    const stopSound = (who: keyof typeof users, channelId = voiceId) =>
+      as(who).post(`/api/soundboard/channel/${channelId}/stop`, {
+        playId: randomUUID(),
+      });
+    const setOverwrites = (deny: RbacActions[]) =>
+      as('manager')
+        .put(`/api/channels/${voiceId}/overwrites`, {
+          preset: deny.length ? 'CUSTOM' : 'NORMAL',
+          overwrites: deny.length
+            ? [{ targetType: 'EVERYONE', allow: [], deny }]
+            : [],
+        })
+        .expect(200);
+    const clearLimits = async () => {
+      const redis = app.get<Redis>(REDIS_CLIENT);
+      const keys = await redis.keys('soundboard:*');
+      if (keys.length) await redis.del(...keys);
+    };
+    const join = async (who: keyof typeof users) => {
+      await as(who)
+        .post(`/api/channels/${voiceId}/voice-presence/join`)
+        .expect(201);
+    };
+
+    async function createSound(community: string, name: string) {
+      const file = await db.file.create({
+        data: {
+          filename: `${name}.mp3`,
+          mimeType: 'audio/mpeg',
+          fileType: 'AUDIO',
+          size: 10,
+          checksum: name,
+          resourceType: 'SOUNDBOARD_SOUND',
+          storageType: 'LOCAL',
+          storagePath: `/tmp/${name}.mp3`,
+        },
+      });
+      const sound = await db.soundboardSound.create({
+        data: { communityId: community, name, fileId: file.id },
+      });
+      return sound.id;
+    }
+
+    beforeAll(async () => {
+      soundId = await createSound(communityId, 'cp-airhorn');
+      const other = await db.community.create({
+        data: { name: 'cp-other-community' },
+      });
+      otherSoundId = await createSound(other.id, 'cp-foreign');
+      await join('member');
+      await join('owner');
+    });
+
+    beforeEach(clearLimits);
+
+    afterAll(async () => {
+      for (const who of ['member', 'owner'] as const) {
+        await as(who).post(`/api/channels/${voiceId}/voice-presence/leave`);
+      }
+      await setOverwrites([]);
+      await db.communityTimeout.deleteMany({ where: { userId: id.member } });
+      await clearLimits();
+    });
+
+    it('a member in the call can play and stop', async () => {
+      const res = await playSound('member').expect(201);
+      expect(res.body).toMatchObject({
+        channelId: voiceId,
+        communityId,
+        userId: id.member,
+        soundId,
+        carrier: 'event',
+      });
+      await stopSound('member').expect(204);
+    });
+
+    it('a second press within a second is a 429 with retryAfterMs', async () => {
+      await playSound('member').expect(201);
+      const res = await playSound('member').expect(429);
+      expect(res.body).toMatchObject({ errorCode: 'RATE_LIMITED' });
+      expect(
+        (res.body as { retryAfterMs: number }).retryAfterMs,
+      ).toBeGreaterThan(0);
+    });
+
+    it('not in the call: 409', async () => {
+      const res = await playSound('mod').expect(409);
+      expect(res.body).toMatchObject({
+        errorCode: 'SOUNDBOARD_NOT_IN_CALL',
+      });
+    });
+
+    it('not in the community: 403 for play and stop', async () => {
+      await playSound('outsider').expect(403);
+      await stopSound('outsider').expect(403);
+    });
+
+    it('a text channel is not found', async () => {
+      await playSound('member', generalId).expect(404);
+    });
+
+    it("another community's sound is not found", async () => {
+      await as('member')
+        .post(`/api/soundboard/channel/${voiceId}/play`, {
+          soundId: otherSoundId,
+        })
+        .expect(404);
+    });
+
+    it('rejects a malformed body', async () => {
+      await as('member')
+        .post(`/api/soundboard/channel/${voiceId}/play`, { soundId: 'x' })
+        .expect(400);
+      await as('member')
+        .post(`/api/soundboard/channel/${voiceId}/stop`, {})
+        .expect(400);
+    });
+
+    it('deafened: 409', async () => {
+      await as('member')
+        .post(`/api/channels/${voiceId}/voice-presence/deafen`, {
+          isDeafened: true,
+        })
+        .expect(201);
+      const res = await playSound('member').expect(409);
+      expect(res.body).toMatchObject({ errorCode: 'SOUNDBOARD_DEAFENED' });
+      await as('member')
+        .post(`/api/channels/${voiceId}/voice-presence/deafen`, {
+          isDeafened: false,
+        })
+        .expect(201);
+    });
+
+    it('server-muted: 403, the instance owner too', async () => {
+      const voice = app.get(VoicePresenceService);
+      for (const who of ['member', 'owner'] as const) {
+        await voice.setServerMuted(voiceId, id[who], true);
+        const res = await playSound(who).expect(403);
+        expect(res.body).toMatchObject({
+          errorCode: 'SOUNDBOARD_SERVER_MUTED',
+        });
+        await voice.setServerMuted(voiceId, id[who], false);
+      }
+    });
+
+    it.each([RbacActions.SPEAK, RbacActions.READ_SOUNDBOARD_SOUND])(
+      'without %s: 403',
+      async (action) => {
+        await setOverwrites([action]);
+        await playSound('member').expect(403);
+        await setOverwrites([]);
+        await playSound('member').expect(201);
+      },
+    );
+
+    it('timed out: 403', async () => {
+      await as('owner')
+        .post(`/api/moderation/timeout/${communityId}/${id.member}`, {
+          durationSeconds: 600,
+        })
+        .expect((res) => expect([200, 201]).toContain(res.status));
+      await playSound('member').expect(403);
+      await db.communityTimeout.deleteMany({ where: { userId: id.member } });
+    });
+
+    it('the token marks only clients that ask for sound events', async () => {
+      const attributes = async (soundEvents?: boolean) => {
+        const res = await as('member')
+          .post('/api/livekit/token', {
+            identity: 'x',
+            roomId: voiceId,
+            soundEvents,
+          })
+          .expect(201);
+        const body = res.body as { token: string; soundEvents: boolean };
+        expect(body.soundEvents).toBe(true);
+        const claims = JSON.parse(
+          Buffer.from(body.token.split('.')[1], 'base64url').toString('utf8'),
+        ) as { attributes: Record<string, string> };
+        return claims.attributes;
+      };
+      expect((await attributes(true))['semaphore.soundEvents']).toBe('1');
+      expect(await attributes()).not.toHaveProperty('semaphore.soundEvents');
     });
   });
 

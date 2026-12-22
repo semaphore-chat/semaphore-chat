@@ -65,6 +65,8 @@ import type {
   UserTimedOutPayloadDto,
   UserTypingPayloadDto,
   UserUnbannedPayloadDto,
+  SoundboardSoundPlayedPayloadDto,
+  SoundboardSoundStoppedPayloadDto,
   VoiceChannelUserJoinedPayloadDto,
   VoiceChannelUserLeftPayloadDto,
   VoiceChannelUserUpdatedPayloadDto,
@@ -145,6 +147,14 @@ export type VoiceChannelUserJoinedPayload = VoiceChannelUserJoinedPayloadDto;
 export type VoiceChannelUserLeftPayload = VoiceChannelUserLeftPayloadDto;
 
 export type VoiceChannelUserUpdatedPayload = VoiceChannelUserUpdatedPayloadDto;
+
+// =============================================================================
+// Soundboard Payloads
+// =============================================================================
+
+export type SoundboardSoundPlayedPayload = SoundboardSoundPlayedPayloadDto;
+
+export type SoundboardSoundStoppedPayload = SoundboardSoundStoppedPayloadDto;
 
 // =============================================================================
 // DM Voice Call Payloads
@@ -351,6 +361,10 @@ export type ServerEventPayloads = {
   [ServerEvents.VOICE_CHANNEL_USER_JOINED]: VoiceChannelUserJoinedPayload;
   [ServerEvents.VOICE_CHANNEL_USER_LEFT]: VoiceChannelUserLeftPayload;
   [ServerEvents.VOICE_CHANNEL_USER_UPDATED]: VoiceChannelUserUpdatedPayload;
+
+  // Soundboard
+  [ServerEvents.SOUNDBOARD_SOUND_PLAYED]: SoundboardSoundPlayedPayload;
+  [ServerEvents.SOUNDBOARD_SOUND_STOPPED]: SoundboardSoundStoppedPayload;
 
   // DM Voice Calls
   [ServerEvents.DM_VOICE_CALL_STARTED]: DmVoiceCallStartedPayload;

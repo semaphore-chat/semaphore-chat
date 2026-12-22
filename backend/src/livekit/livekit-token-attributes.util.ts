@@ -9,13 +9,14 @@ import { createHmac, timingSafeEqual } from 'crypto';
  * Why attributes, and why they are signed: LiveKit tokens can't be revoked
  * and the webhook and the room service only see the participant, not its
  * token, so these facts have to ride along on the participant. Attributes are
- * set from the token at join (and carried into the tokens LiveKit refreshes
- * for connected clients), but our tokens grant `canUpdateOwnMetadata` (the
- * client publishes its deafen state in its metadata), which also lets the
- * client rewrite its own attributes. So each value is `<value>.<hmac>`, keyed
- * with the LiveKit API secret and bound to the attribute and the identity: a
- * client can drop or change a value, but can't forge one, nor copy another
- * user's.
+ * set from the token at join and carried into the tokens LiveKit refreshes for
+ * connected clients. Each value is `<value>.<hmac>`, keyed with the LiveKit
+ * API secret and bound to the attribute and the identity, so a value can't be
+ * forged or copied from another user even if a token ever let a client change
+ * its own attributes (ours grant no `canUpdateOwnMetadata`).
+ *
+ * LIVEKIT_SOUND_EVENTS_ATTRIBUTE is the exception: it is what the client says
+ * it can do, and needs no signature.
  */
 
 /** When the backend issued the token (epoch ms). */
@@ -23,6 +24,9 @@ export const LIVEKIT_ISSUED_AT_ATTRIBUTE = 'semaphore.issuedAt';
 
 /** The auth session (refresh token family, JWT `sid`) the token was issued to. */
 export const LIVEKIT_SESSION_ATTRIBUTE = 'semaphore.sessionId';
+
+/** "1" when the client plays soundboard sounds from socket events. */
+export const LIVEKIT_SOUND_EVENTS_ATTRIBUTE = 'semaphore.soundEvents';
 
 const ISSUED_AT_CONTEXT = 'semaphore-livekit-issued-at:v1';
 const SESSION_CONTEXT = 'semaphore-livekit-session:v1';

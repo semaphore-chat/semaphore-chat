@@ -2,6 +2,7 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { SoundboardController } from './soundboard.controller';
 import { SoundboardService } from './soundboard.service';
+import { SoundboardPlayService } from './soundboard-play.service';
 import type { AuthenticatedRequest } from '@/types';
 
 describe('SoundboardController', () => {
@@ -65,5 +66,18 @@ describe('SoundboardController', () => {
     await controller.deleteSound(communityId, 'sound-1');
 
     expect(service.deleteSound).toHaveBeenCalledWith(communityId, 'sound-1');
+  });
+
+  it('playSound and stopSound act as the caller', async () => {
+    const { unit, unitRef } =
+      await TestBed.solitary(SoundboardController).compile();
+    const play = unitRef.get(SoundboardPlayService);
+    const req = { user: { id: 'user-1' } } as AuthenticatedRequest;
+
+    await unit.playSound('ch1', { soundId: 's1' }, req);
+    unit.stopSound('ch1', { playId: 'p1' }, req);
+
+    expect(play.play).toHaveBeenCalledWith('user-1', 'ch1', { soundId: 's1' });
+    expect(play.stop).toHaveBeenCalledWith('user-1', 'ch1', 'p1');
   });
 });

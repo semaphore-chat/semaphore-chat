@@ -1,4 +1,8 @@
-import type { SessionTerminatedReason } from '@semaphore-chat/shared';
+import type {
+  SessionTerminatedReason,
+  SoundboardSoundPlayedPayload,
+  SoundboardSoundStoppedPayload,
+} from '@semaphore-chat/shared';
 import type { ChannelType } from '@prisma/client';
 
 /**
@@ -47,6 +51,9 @@ export enum RoomEvents {
   CUSTOM_EMOJI_DELETED = 'custom-emoji.deleted',
   SOUNDBOARD_SOUND_CREATED = 'soundboard-sound.created',
   SOUNDBOARD_SOUND_DELETED = 'soundboard-sound.deleted',
+  /** A sound was played in (or stopped for) a voice channel's call. */
+  SOUNDBOARD_SOUND_PLAYED = 'soundboard-sound.played',
+  SOUNDBOARD_SOUND_STOPPED = 'soundboard-sound.stopped',
   WEBHOOK_CREATED = 'webhook.created',
   WEBHOOK_DELETED = 'webhook.deleted',
   COMMUNITY_UPDATED = 'community.updated',
@@ -229,6 +236,10 @@ export interface SoundboardSoundChangedEvent {
   communityId: string;
   soundId: string;
 }
+
+export type SoundboardSoundPlayedEvent = SoundboardSoundPlayedPayload;
+
+export type SoundboardSoundStoppedEvent = SoundboardSoundStoppedPayload;
 
 export interface WebhookChangedEvent {
   communityId: string;

@@ -10785,6 +10785,101 @@
         ]
       }
     },
+    "/api/soundboard/channel/{channelId}/play": {
+      "post": {
+        "operationId": "SoundboardController_playSound",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaySoundboardSoundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SoundboardSoundPlayedPayloadDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Play a sound to everyone in the voice channel's call. The caller must be\nin it, not server-muted and not deafened.",
+        "tags": [
+          "Soundboard"
+        ]
+      }
+    },
+    "/api/soundboard/channel/{channelId}/stop": {
+      "post": {
+        "operationId": "SoundboardController_stopSound",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopSoundboardSoundDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": ""
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stop a sound the caller played, for everyone.",
+        "tags": [
+          "Soundboard"
+        ]
+      }
+    },
     "/api/soundboard/community/{communityId}": {
       "get": {
         "operationId": "SoundboardController_listCommunitySounds",
@@ -14029,6 +14124,10 @@
           "name": {
             "type": "string",
             "description": "Ignored: the display name in the token is the account's. Accepted because\nclients send it, and the whitelist would otherwise only strip it."
+          },
+          "soundEvents": {
+            "type": "boolean",
+            "description": "This client plays soundboard sounds from the `soundboardSoundPlayed`\nevent. Send true only then: others in the call keep using a LiveKit\ntrack while anyone lacks it."
           }
         },
         "required": [
@@ -14054,6 +14153,10 @@
           "expiresAt": {
             "format": "date-time",
             "type": "string"
+          },
+          "soundEvents": {
+            "type": "boolean",
+            "description": "The server has the soundboard play endpoint and events. Always true;\nmissing means an older server."
           }
         },
         "required": [
@@ -17803,6 +17906,82 @@
           "fileId"
         ]
       },
+      "PlaySoundboardSoundDto": {
+        "type": "object",
+        "properties": {
+          "soundId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "canSendTrack": {
+            "type": "boolean",
+            "description": "The sender can publish the sound as a LiveKit track right now, for people\non clients that can't play it from the event. Missing means no."
+          }
+        },
+        "required": [
+          "soundId"
+        ]
+      },
+      "SoundboardSoundPlayedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "emoji": {
+            "type": "string",
+            "nullable": true
+          },
+          "carrier": {
+            "enum": [
+              "event",
+              "track"
+            ],
+            "type": "string"
+          },
+          "playId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "communityId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "soundId": {
+            "type": "string"
+          },
+          "fileId": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "emoji",
+          "carrier",
+          "playId",
+          "channelId",
+          "communityId",
+          "userId",
+          "soundId",
+          "fileId",
+          "name"
+        ]
+      },
+      "StopSoundboardSoundDto": {
+        "type": "object",
+        "properties": {
+          "playId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "playId"
+        ]
+      },
       "SoundboardSoundDto": {
         "type": "object",
         "properties": {
@@ -18649,6 +18828,25 @@
           "channelId",
           "userId",
           "user"
+        ]
+      },
+      "SoundboardSoundStoppedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "playId": {
+            "type": "string"
+          },
+          "channelId": {
+            "type": "string"
+          },
+          "userId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "playId",
+          "channelId",
+          "userId"
         ]
       },
       "DmVoiceCallStarterDto": {
@@ -19555,7 +19753,10 @@
           "INVITE_EXHAUSTED",
           "INVITE_DISABLED",
           "ACCOUNT_BANNED",
-          "ACCOUNT_DELETED"
+          "ACCOUNT_DELETED",
+          "SOUNDBOARD_NOT_IN_CALL",
+          "SOUNDBOARD_SERVER_MUTED",
+          "SOUNDBOARD_DEAFENED"
         ]
       },
       "SendAckErrorDto": {

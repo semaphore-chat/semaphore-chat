@@ -38,6 +38,8 @@ import {
   AliasGroupMembersUpdatedEvent,
   CustomEmojiChangedEvent,
   SoundboardSoundChangedEvent,
+  SoundboardSoundPlayedEvent,
+  SoundboardSoundStoppedEvent,
   WebhookChangedEvent,
   CommunityUpdatedEvent,
   CommunityDeletedEvent,
@@ -1085,6 +1087,26 @@ export class RoomSubscriptionHandler {
       RoomName.community(communityId),
       ServerEvents.SOUNDBOARD_SOUND_DELETED,
       { communityId, soundId },
+    );
+  }
+
+  // The whole channel room, like voice presence: clients outside the call
+  // ignore it, and a lapsed presence key must not silence a listener
+  @OnEvent(RoomEvents.SOUNDBOARD_SOUND_PLAYED)
+  onSoundboardSoundPlayed(event: SoundboardSoundPlayedEvent): void {
+    this.websocketService.sendToRoom(
+      RoomName.channel(event.channelId),
+      ServerEvents.SOUNDBOARD_SOUND_PLAYED,
+      event,
+    );
+  }
+
+  @OnEvent(RoomEvents.SOUNDBOARD_SOUND_STOPPED)
+  onSoundboardSoundStopped(event: SoundboardSoundStoppedEvent): void {
+    this.websocketService.sendToRoom(
+      RoomName.channel(event.channelId),
+      ServerEvents.SOUNDBOARD_SOUND_STOPPED,
+      event,
     );
   }
 
