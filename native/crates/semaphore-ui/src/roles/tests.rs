@@ -568,6 +568,9 @@ fn choosing_and_posting_and_saving() {
     // Back to what's stored: nothing to save.
     let back = choose_card(&stored, Card::Normal, &[]);
     assert!(!preset_dirty(&back, &stored));
+    // Normal has no posters: those left from a read-only kind are no change.
+    let normal = choose_card(&chosen, Card::Normal, &[]);
+    assert!(!preset_dirty(&normal, &stored));
     // Mods only and Custom never save.
     let mut custom = stored.clone();
     custom.card = Card::Custom;
@@ -949,6 +952,7 @@ fn overrides_view(editable: bool, actions: Vec<AdminActionState>) -> ChannelOver
         default_post_role_ids: strings(&["mods"]),
         op: op(actions),
         revision: None,
+        rereading: false,
     }
 }
 
@@ -1052,7 +1056,7 @@ fn expected_revisions(events: &[ChannelOverridesEvent]) -> Vec<Option<String>> {
             ChannelOverridesEvent::Save {
                 expected_revision, ..
             } => Some(expected_revision.clone()),
-            ChannelOverridesEvent::Preview { .. } => None,
+            ChannelOverridesEvent::Preview { .. } | ChannelOverridesEvent::Retry => None,
         })
         .collect()
 }
@@ -1331,4 +1335,100 @@ fn normal_is_open_without_attach_files_but_attaching_cant_be_turned_off(cx: &mut
     let saved = saved.expect("Normal was chosen and saved");
     assert_eq!(saved.card, Card::Normal);
     assert!(saved.members_can_attach);
+}
+
+/// `revised("two")` with the save just sent refused because the set changed.
+fn refused_as_changed(rereading: bool) -> ChannelOverwritesView {
+    let mut view = revised("two");
+    view.rereading = rereading;
+    view.op = with_ends(
+        op(vec![state(
+            AdminActionKind::ReplaceOverwrites,
+            Some("ch"),
+            false,
+            true,
+        )]),
+        &[(AdminActionKind::ReplaceOverwrites, Some("ch"), 1, true)],
+    );
+    for error in [
+        &mut view.op.actions[0].error,
+        &mut view.op.finished[0].error,
+    ] {
+        error.as_mut().expect("failed").code = "CONFLICT".into();
+    }
+    view
+}
+
+fn show(
+    rig: &Rig<ChannelOverrides, ChannelOverridesEvent>,
+    cx: &mut TestAppContext,
+    view: ChannelOverwritesView,
+) {
+    rig.with(cx, |editor, _, cx| {
+        editor.update(cx, |e, cx| e.set_overwrites(view, cx))
+    });
+}
+
+#[gpui_kit::test]
+fn nothing_is_theirs_until_core_has_read_the_set_again(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-save");
+    show(&rig, cx, refused_as_changed(true));
+    rig.clear();
+    assert!(rig.has(cx, "roles-overrides-conflict"));
+    assert!(
+        !rig.has(cx, "roles-overrides-conflict-action"),
+        "no Use theirs, and no Now saved lines, over the old set"
+    );
+    rig.click(cx, "overrides-save");
+    assert!(rig.events().is_empty(), "Save is off while it is read");
+    show(&rig, cx, refused_as_changed(false));
+    assert!(rig.has(cx, "roles-overrides-conflict-action"));
+    rig.click(cx, "overrides-save");
+    assert_eq!(expected_revisions(&rig.events()), [Some("two".to_owned())]);
+}
+
+#[gpui_kit::test]
+fn a_set_that_cant_be_read_is_said_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-save");
+    let mut failed = refused_as_changed(false);
+    failed.state = LoadState::Failed {
+        error: semaphore_core::model::ErrorView {
+            code: "NETWORK".into(),
+            message: "offline".into(),
+            retryable: true,
+            retry_after_ms: None,
+        },
+    };
+    show(&rig, cx, failed);
+    rig.clear();
+    rig.click(cx, "roles-overrides-alert-1-action");
+    assert_eq!(rig.events(), [ChannelOverridesEvent::Retry]);
+    // Read at last: the choice was kept.
+    show(&rig, cx, refused_as_changed(false));
+    assert!(rig.has(cx, "roles-overrides-conflict-action"));
+    rig.with(cx, |editor, _, cx| {
+        assert_eq!(
+            editor.read(cx).choice().map(|choice| choice.card),
+            Some(Card::Announcement)
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn choosing_the_stored_set_ends_the_refusal_for_good(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-save");
+    show(&rig, cx, refused_as_changed(false));
+    rig.click(cx, "preset-normal");
+    assert!(!rig.has(cx, "roles-overrides-conflict"));
+    rig.click(cx, "preset-announcement");
+    assert!(
+        !rig.has(cx, "roles-overrides-conflict"),
+        "an old alert doesn't come back"
+    );
 }

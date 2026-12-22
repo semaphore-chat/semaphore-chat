@@ -153,6 +153,7 @@ pub struct ChannelOverwritesView {
     pub default_post_role_ids: Vec<String>,
     pub revision: Option<String>,
     pub op: AdminOp,
+    pub rereading: bool,
 }
 
 #[uniffi::remote(Record)]

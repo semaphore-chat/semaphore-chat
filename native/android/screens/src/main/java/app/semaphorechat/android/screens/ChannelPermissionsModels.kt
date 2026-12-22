@@ -174,6 +174,8 @@ data class ChannelPermissionsModel(
     val notice: String? = null,
     /** A save refused because the stored set changed, in the server's words. */
     val conflict: String? = null,
+    /** The set is being read again after that refusal: it isn't shown, and nothing saves over it. */
+    val readingAgain: Boolean = false,
     /** Someone else changed the stored set under an unsaved choice. */
     val changedElsewhere: Boolean = false,
 ) {

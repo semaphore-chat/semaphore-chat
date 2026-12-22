@@ -57,6 +57,7 @@ embed-resource = "3"
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+semaphore-fake-server = { path = "../semaphore-fake-server" }
 semaphore-net = { workspace = true, features = ["test-support"] }
 gpui-kit = { workspace = true, features = ["test-support"] }
 tokio = { workspace = true, features = ["macros", "net", "io-util", "rt-multi-thread"] }

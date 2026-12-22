@@ -129,6 +129,17 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
             ),
         )
     },
+    // Refused, and the set not read again yet: no "Now saved", Save off.
+    Story("channel-permissions-conflict-reading") {
+        Page(
+            page(READ_ONLY).copy(
+                draft = PresetChoice(PresetCard.Announcement, listOf("r-mods")),
+                saveError = ChannelPermissionsText.NOT_SAVED,
+                conflict = "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
+                readingAgain = true,
+            ),
+        )
+    },
     Story("channel-permissions-changed-elsewhere") {
         Page(page(READ_ONLY).copy(draft = PresetChoice(PresetCard.Announcement, listOf("r-mods")), changedElsewhere = true))
     },

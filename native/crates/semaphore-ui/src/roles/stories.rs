@@ -612,6 +612,7 @@ fn overwrites(
         detected: found,
         preset_access,
         revision: Some("revision-1".into()),
+        rereading: false,
         op: op(actions),
     }
 }
@@ -641,7 +642,10 @@ fn overrides(
     cx: &mut App,
     tweak: impl FnOnce(&mut ChannelOverrides, &mut Context<ChannelOverrides>),
 ) -> AnyView {
+    // What the user chose on: read, with nothing running or failed.
     let quiet = ChannelOverwritesView {
+        state: LoadState::Ready,
+        rereading: false,
         op: AdminOp::default(),
         ..view.clone()
     };
@@ -659,6 +663,40 @@ fn overrides(
 
 fn ready(viewer: Viewer, rows: Vec<OverwriteRow>, found: DetectedPreset) -> ChannelOverwritesView {
     overwrites(viewer, LoadState::Ready, rows, found, true, Vec::new())
+}
+
+/// Read-only chosen and saved, refused because the set changed, the set now as `state` says.
+fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
+    let mut refused = failed(
+        K::ReplaceOverwrites,
+        Some("ch-1"),
+        "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
+    );
+    if let Some(error) = refused.error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    let mut view = ChannelOverwritesView {
+        rereading,
+        ..overwrites(
+            Viewer::Owner,
+            state,
+            Vec::new(),
+            detected(ChannelPreset::Normal, &[], true),
+            true,
+            vec![refused.clone()],
+        )
+    };
+    // The end of the save the editor sends below.
+    view.op.finished.push(AdminActionOutcome {
+        action: refused.action,
+        seq: 1,
+        error: refused.error,
+        merged: false,
+    });
+    overrides(view, cx, |editor, cx| {
+        editor.choose(super::Card::ReadOnly, cx);
+        editor.save(cx);
+    })
 }
 
 use AdminActionKind as K;
@@ -1289,28 +1327,19 @@ pub(super) fn all() -> Vec<Story> {
                 |editor, cx| editor.choose(super::Card::ReadOnly, cx),
             )
         }),
+        // Someone else saved first: the choice stays, to check and save again.
         ("overrides-conflict", |_, _, cx| {
-            // Someone else saved first: the choice stays, to check and save again.
-            let mut refused = failed(
-                K::ReplaceOverwrites,
-                Some("ch-1"),
-                "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
-            );
-            if let Some(error) = refused.error.as_mut() {
-                error.code = "CONFLICT".into();
-            }
-            overrides(
-                overwrites(
-                    Viewer::Owner,
-                    LoadState::Ready,
-                    Vec::new(),
-                    detected(ChannelPreset::Normal, &[], true),
-                    true,
-                    vec![refused],
-                ),
-                cx,
-                |editor, cx| editor.choose(super::Card::ReadOnly, cx),
-            )
+            refused_save(LoadState::Ready, false, cx)
+        }),
+        // Refused, and the set not read again yet: nothing is "Now saved", Save is off.
+        ("overrides-conflict-reading", |_, _, cx| {
+            refused_save(LoadState::Ready, true, cx)
+        }),
+        ("overrides-conflict-unread", |_, _, cx| {
+            let state = LoadState::Failed {
+                error: error("NETWORK", "The server couldn't be reached."),
+            };
+            refused_save(state, false, cx)
         }),
         ("overrides-error", |_, _, cx| {
             overrides(

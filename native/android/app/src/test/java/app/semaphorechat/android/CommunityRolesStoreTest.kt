@@ -246,6 +246,20 @@ class CommunityRolesStoreTest {
     }
 
     @Test
+    fun resetAfterTheRoleMovedLeavesNothingUnsaved() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setAction("crew", "VIDEO", true)
+        core.shown = core.shown.map { if (it.id == "crew") it.copy(name = "Road crew", actions = listOf("SPEAK", "KICK_USER")) else it }
+        store.refresh(setOf(ViewKey.Roles("c1")), requested = false)
+        store.resetEdits("crew")
+        val form = store.form("crew")
+        assertEquals("Road crew", form.draft.name)
+        assertFalse(form.dirty)
+    }
+
+    @Test
     fun aSaveCountsItsChangesFromWhatTheEditorOpenedWith() = runTest {
         val core = FakeBackend().apply { merged = true }
         val store = store(core)

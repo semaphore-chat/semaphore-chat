@@ -210,6 +210,9 @@ pub struct ChannelOverwritesView {
     /// server that doesn't send it, or before the set is read.
     pub revision: Option<String>,
     pub op: AdminOp,
+    /// A read of the set is on its way: what is here may be from before the last change (after
+    /// a refused save, say).
+    pub rereading: bool,
 }
 
 /// What `Core::replace_channel_overwrites` sends: the whole set.

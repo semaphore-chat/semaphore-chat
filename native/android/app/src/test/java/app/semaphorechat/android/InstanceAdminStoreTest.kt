@@ -1416,6 +1416,21 @@ class InstanceAdminStoreTest {
     }
 
     @Test
+    fun resetAfterTheRoleMovedShowsItAsItIsNow() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.setRoleName("Support team")
+        core.instanceRoles = rolesRead(role.copy(name = "Helpers"))
+        store.read()
+        store.resetRole()
+        assertEquals("Helpers", store.model.value.roles.editor?.name)
+        assertEquals(false, store.model.value.roles.editor?.isDirty())
+    }
+
+    @Test
     fun aRefusedRoleSaveStaysOpenWithWhy() = runTest {
         val core = FakeBackend().apply { roleWriteFails = true }
         val store = InstanceAdminStore(core, this)

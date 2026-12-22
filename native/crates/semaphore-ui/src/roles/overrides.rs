@@ -41,6 +41,8 @@ pub enum ChannelOverridesEvent {
         /// `OverwritesDraft::expected_revision`: the stored set the choice was made on.
         expected_revision: Option<String>,
     },
+    /// "Try again" after the set couldn't be read: `Core::retry_failed`.
+    Retry,
 }
 
 pub struct ChannelOverrides {
@@ -111,6 +113,16 @@ impl ChannelOverrides {
         if self.choice.is_none() && self.view.state == LoadState::Ready {
             self.choice = Some(now);
         }
+        // Theirs is what was chosen: the refusal is over, and doesn't return with a later edit.
+        if self.view.state == LoadState::Ready
+            && !self.view.rereading
+            && self
+                .choice
+                .as_ref()
+                .is_some_and(|choice| !preset_dirty(choice, &self.stored()))
+        {
+            self.conflict = None;
+        }
         cx.notify();
     }
 
@@ -133,6 +145,12 @@ impl ChannelOverrides {
         running(&self.view.op, &self.action())
     }
 
+    /// A save was refused as changed and core hasn't read the set again yet: what it holds is
+    /// from before, so it isn't shown as theirs and nothing is saved over it.
+    fn reading_again(&self) -> bool {
+        self.conflict.is_some() && self.view.rereading
+    }
+
     fn stored(&self) -> PresetChoice {
         stored_choice(&self.view.detected)
     }
@@ -144,6 +162,9 @@ impl ChannelOverrides {
         let stored = self.stored();
         if !preset_dirty(self.choice.as_ref().unwrap_or(&stored), &stored) {
             self.based_on = self.view.revision.clone();
+        }
+        if !self.reading_again() && !preset_dirty(&choice, &stored) {
+            self.conflict = None;
         }
         self.choice = Some(choice.clone());
         self.kept = None;
@@ -207,7 +228,11 @@ impl ChannelOverrides {
         let Some(choice) = self.choice.clone() else {
             return;
         };
-        if !self.view.editable || self.busy() || !preset_dirty(&choice, &self.stored()) {
+        if !self.view.editable
+            || self.busy()
+            || self.reading_again()
+            || !preset_dirty(&choice, &self.stored())
+        {
             return;
         }
         self.pending = Some(Pending::new(self.action(), &self.view.op));
@@ -502,15 +527,24 @@ impl Render for ChannelOverrides {
                     .into_any_element();
             }
             LoadState::Failed { error } => {
+                // The choice stays for when the set can be read.
+                let entity = cx.weak_entity();
                 return root
-                    .child(Alert::new(
-                        "roles-overrides-alert-1",
-                        Severity::Danger,
-                        format!(
-                            "Couldn't load this channel's permissions: {}",
-                            error.message
-                        ),
-                    ))
+                    .child(
+                        Alert::new(
+                            "roles-overrides-alert-1",
+                            Severity::Danger,
+                            format!(
+                                "Couldn't load this channel's permissions: {}",
+                                error.message
+                            ),
+                        )
+                        .action("Try again", move |_, cx| {
+                            entity
+                                .update(cx, |_, cx| cx.emit(ChannelOverridesEvent::Retry))
+                                .ok();
+                        }),
+                    )
                     .into_any_element();
             }
             LoadState::Ready => {}
@@ -547,7 +581,11 @@ impl Render for ChannelOverrides {
         });
         let posters = choice.card.has_posters().then(|| self.posters(&choice, cx));
         let custom = (choice.card == Card::Custom).then(|| self.custom_section(cx));
+        let reading_again = self.reading_again();
         let conflict = self.conflict.clone().filter(|_| dirty).map(|message| {
+            if reading_again {
+                return Alert::new("roles-overrides-conflict", Severity::Danger, message);
+            }
             let entity = cx.weak_entity();
             Alert::new(
                 "roles-overrides-conflict",
@@ -592,7 +630,7 @@ impl Render for ChannelOverrides {
                 Button::new("overrides-save", "Save permissions")
                     .primary()
                     .loading(busy)
-                    .disabled(!dirty || busy || !self.view.editable)
+                    .disabled(!dirty || busy || reading_again || !self.view.editable)
                     .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
             ),
         )

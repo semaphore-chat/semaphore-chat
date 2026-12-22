@@ -511,6 +511,7 @@ impl AppRoot {
         };
         match event.clone() {
             ChannelOverridesEvent::Preview { .. } => self.feed_overrides(&core, cx),
+            ChannelOverridesEvent::Retry => core.retry_failed(),
             ChannelOverridesEvent::Save {
                 channel_id,
                 choice,
@@ -899,5 +900,76 @@ mod tests {
             run_chain(Vec::new(), &AtomicBool::new(false), |_| async { Ok(()) }).await,
             ChainEnd::Done
         );
+    }
+
+    struct NoSecrets;
+    impl semaphore_core::platform::SecretStore for NoSecrets {
+        fn load(&self, _: String) -> Result<Option<String>, CoreError> {
+            Ok(None)
+        }
+        fn save(&self, _: String, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+        fn delete(&self, _: String) -> Result<(), CoreError> {
+            Ok(())
+        }
+    }
+
+    struct Now;
+    impl semaphore_core::platform::Clock for Now {
+        fn now_ms(&self) -> u64 {
+            1_000_000
+        }
+    }
+
+    /// The last step of a save: what core sends the server, which refuses a stale revision.
+    #[gpui_kit::test]
+    fn a_permissions_save_sends_the_revision_it_started_from(cx: &mut gpui_kit::TestAppContext) {
+        use semaphore_core::backend::SessionBackend as _;
+        use semaphore_fake_server::{FakeServer, ScenarioSource, entity_uuid};
+        let net = crate::runtime::net_runtime();
+        let server = net
+            .block_on(FakeServer::start(ScenarioSource::Named("showcase")))
+            .expect("the scenario loads");
+        let backend = semaphore_net::HttpBackend::new(
+            std::sync::Arc::new(NoSecrets),
+            semaphore_net::ClientInfo::desktop(),
+        );
+        backend.set_server_url(server.base_url());
+        let (services, core) = crate::services::test_services(
+            backend,
+            std::sync::Arc::new(Now),
+            std::sync::Arc::new(crate::runtime::Activity::default()),
+        );
+        net.block_on(core.sign_in(server.base_url(), "me".into(), "pw".into()))
+            .expect("signed in");
+        let rig = super::super::inbox::tests::app_rig(cx, false);
+        let channel = entity_uuid("cc-general");
+        rig.root.update(cx, |root, cx| {
+            root.services = Some(services);
+            let view = cx.new(|_| ChannelOverrides::new(channel.clone()));
+            let save = ChannelOverridesEvent::Save {
+                channel_id: channel.clone(),
+                choice: semaphore_ui::roles::rules::PresetChoice {
+                    card: semaphore_ui::roles::rules::Card::Normal,
+                    post_role_ids: vec![],
+                    members_can_attach: false,
+                },
+                expected_revision: Some("not-the-stored-one".into()),
+            };
+            root.on_overrides(view, &save, cx);
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        loop {
+            let op = core.channel_overwrites(channel.clone()).op;
+            if let Some(end) = op.finished.last() {
+                let code = end.error.as_ref().map(|error| error.code.as_str());
+                assert_eq!(code, Some("CONFLICT"));
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "the save never ended");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+        }
     }
 }

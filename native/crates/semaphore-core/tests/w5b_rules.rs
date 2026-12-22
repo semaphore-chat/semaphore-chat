@@ -9,8 +9,8 @@ use common::*;
 use semaphore_core::commands::presets::{self, Role};
 use semaphore_core::model::{
     AdminActionKind, BanDuration, BanRequest, ChannelPreset, LoadState, ModerationActionKind,
-    NotAllowed, OverwriteRow, OverwriteTarget, RoleBlock, RoleDraft, RolePatch, RoleRow,
-    TimeoutRequest,
+    NotAllowed, OverwriteRow, OverwriteTarget, OverwritesDraft, RoleBlock, RoleDraft, RolePatch,
+    RoleRow, TimeoutRequest,
 };
 use serde_json::{Value, json};
 
@@ -1233,4 +1233,76 @@ async fn a_page_of_the_old_filter_stays_out_of_the_new_one() {
     );
     assert_eq!(view.total, 1, "nor its count");
     assert!(!view.loading_more, "and Load more is over");
+}
+
+// --- A refused permissions save ---
+
+#[tokio::test]
+async fn a_refused_permissions_save_reads_as_being_read_again_until_it_is() {
+    let rig = Rig::new();
+    channel_rig_setup(&rig);
+    let mut rig = rig.signed_in().await;
+    script(&rig, &[role_json("lead", 15, LEAD)]);
+    rig.backend.w5b.answer(
+        "overwrites chan",
+        json!({ "channelId": CHANNEL, "preset": "NORMAL", "overwrites": [] }),
+    );
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    let view = settled(&mut rig, |rig| rig.core.channel_overwrites(CHANNEL.into())).await;
+    assert!(!view.rereading);
+    rig.backend
+        .w5b
+        .fail_next("replace_overwrites", refusal(409, "changed"));
+    let core = rig.core.clone();
+    let refused = core
+        .replace_channel_overwrites(
+            CHANNEL.into(),
+            OverwritesDraft {
+                preset: ChannelPreset::Normal,
+                overwrites: vec![],
+                expected_revision: Some("one".into()),
+            },
+        )
+        .await;
+    assert!(refused.is_err());
+    assert!(rig.core.channel_overwrites(CHANNEL.into()).rereading);
+    rig.settle().await;
+    assert!(!rig.core.channel_overwrites(CHANNEL.into()).rereading);
+}
+
+// --- A save that outlives its session ---
+
+#[tokio::test]
+async fn a_merged_answer_after_sign_out_marks_nothing() {
+    let mut rig = owner_with(|_| {}).await;
+    script(&rig, &[]);
+    settled(&mut rig, |rig| rig.core.roles(COMMUNITY.into())).await;
+    let hold = rig.backend.w5b.hold("update_role");
+    // The answer holds other actions than were sent: someone else's change was kept.
+    rig.backend
+        .w5b
+        .answer("update_role", role_json("helper", 30, HELPER));
+    let core = rig.core.clone();
+    let saving = tokio::spawn(async move {
+        core.update_role(
+            COMMUNITY.into(),
+            "helper".into(),
+            RolePatch {
+                name: None,
+                actions: Some(vec!["VIDEO".into()]),
+                base_actions: Some(vec!["SPEAK".into()]),
+            },
+        )
+        .await
+    });
+    tokio::task::yield_now().await;
+    rig.core.sign_out().await.unwrap();
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    hold.send(()).unwrap();
+    let _ = saving.await.unwrap();
+    assert!(rig.core.roles(COMMUNITY.into()).op.actions.is_empty());
 }

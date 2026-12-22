@@ -627,7 +627,7 @@ pub fn preset_dirty(choice: &PresetChoice, stored: &PresetChoice) -> bool {
         return false;
     }
     choice.card != stored.card
-        || choice.post_role_ids != stored.post_role_ids
+        || (choice.card.has_posters() && choice.post_role_ids != stored.post_role_ids)
         || (choice.card == Card::Normal && choice.members_can_attach != stored.members_can_attach)
 }
 

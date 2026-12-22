@@ -1517,13 +1517,17 @@ class InstanceAdminStore(
     }
 
     /** The editor back to the saved role (or an empty new one). */
-    fun resetRole(): Unit = synchronized(lock) {
-        val editor = state.value.roles.editor ?: return
-        if (editor.busy) return
-        val reset = editor.copy(
-            name = editor.originalName.orEmpty(), actions = editor.originalActions, touched = false, error = null, flagged = false,
-        )
-        state.value = state.value.copy(roles = state.value.roles.copy(editor = reset))
+    fun resetRole() {
+        synchronized(lock) {
+            val editor = state.value.roles.editor ?: return
+            if (editor.busy) return
+            val reset = editor.copy(
+                name = editor.originalName.orEmpty(), actions = editor.originalActions, touched = false, error = null, flagged = false,
+            )
+            state.value = state.value.copy(roles = state.value.roles.copy(editor = reset))
+        }
+        // The role may have changed under the edits: untouched now, the editor follows it.
+        readRoles()
     }
 
     fun toggleRoleGroup(label: String): Unit = synchronized(lock) {

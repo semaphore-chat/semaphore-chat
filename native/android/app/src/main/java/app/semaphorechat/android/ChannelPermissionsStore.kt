@@ -53,7 +53,14 @@ interface ChannelPermissionsBackend {
  * read must end). A failed read of the roles or the rights fails a first load, but doesn't end a
  * wait: it isn't the read that shows the save.
  */
-data class PermissionsRead(val info: Load<ChannelPermissionsInfo>, val failure: String? = null)
+data class PermissionsRead(
+    val info: Load<ChannelPermissionsInfo>,
+    val failure: String? = null,
+    /** Core is reading the overrides again: [info] may be from before the last change. */
+    val rereading: Boolean = false,
+    /** The stored set's revision as core has it, even where [info] couldn't be read. */
+    val revision: String? = null,
+)
 
 /** [ChannelPermissionsBackend] over core. */
 class CoreChannelPermissions(private val core: SemaphoreCoreInterface) : ChannelPermissionsBackend {
@@ -89,7 +96,7 @@ fun permissionsRead(view: ChannelOverwritesView, others: List<LoadState>): Permi
         states.any { it == LoadState.Loading } -> Load.Loading
         else -> Load.Ready(permissionsInfo(view))
     }
-    return PermissionsRead(info, words(view.state))
+    return PermissionsRead(info, words(view.state), view.rereading, view.revision)
 }
 
 fun permissionsInfo(view: ChannelOverwritesView): ChannelPermissionsInfo = ChannelPermissionsInfo(
@@ -139,7 +146,8 @@ data class ChannelPermissionsState(
     val draft: PresetChoice? = null,
     /**
      * The stored set's revision when [draft] first differed from it: what a save expects to
-     * replace. Null (and after a refusal because the set changed): the one shown when saving.
+     * replace. Null (after a refusal because the set changed, once a change under the choice is
+     * shown, and after a taken save that didn't come back as sent): the one shown when saving.
      */
     val basis: String? = null,
     /** Core's preview for [draft]; null until it answers. */
@@ -153,6 +161,8 @@ data class ChannelPermissionsState(
     val saveError: String? = null,
     /** The last save was refused because the set changed: the server's words, until Save or Reset. */
     val conflict: String? = null,
+    /** Core is reading the set again. */
+    val rereading: Boolean = false,
     val flagged: Boolean = false,
     val notice: String? = null,
     val changedElsewhere: Boolean = false,
@@ -167,6 +177,7 @@ data class ChannelPermissionsState(
         flagged = flagged,
         notice = notice,
         conflict = conflict,
+        readingAgain = conflict != null && rereading,
         // A save refused for that reason says it already.
         changedElsewhere = changedElsewhere && saveError == null && conflict == null,
     )
@@ -205,15 +216,17 @@ class ChannelPermissionsStore(
      * [read] applied: a stored set that moved under an unsaved choice is said; a save waiting on
      * core's read ends once the read shows it (or someone else's, or core's failure to read).
      */
-    private fun landed(current: ChannelPermissionsState, read: PermissionsRead): ChannelPermissionsState {
+    private fun landed(before: ChannelPermissionsState, read: PermissionsRead): ChannelPermissionsState {
+        val current = before.copy(rereading = read.rereading)
         val was = (current.info as? Load.Ready)?.value
         val info = (read.info as? Load.Ready)?.value
         if (info == null) {
             // Nothing new to show: the last set keeps showing; the overrides' own failed read ends a wait with its words.
-            if (was == null) return current.copy(info = read.info)
+            // After a refused save the set shown is the old one: a failed read takes its place.
+            if (was == null || (current.conflict != null && read.failure != null)) return current.copy(info = read.info)
             val failure = read.failure
             return if (current.landing && failure != null) {
-                current.copy(landing = false, sent = null, before = null, saveError = ChannelPermissionsText.recheckFailed(failure))
+                current.copy(landing = false, sent = null, before = null, basis = read.revision, saveError = ChannelPermissionsText.recheckFailed(failure))
             } else {
                 current
             }
@@ -228,19 +241,20 @@ class ChannelPermissionsStore(
                     next.copy(landing = false, sent = null, before = null, draft = null, autoAllowed = null, notice = ChannelPermissionsText.SAVED)
                 // Someone else's set landed: the choice stays, unsaved, to check and save again.
                 before != null && !sameChoice(info.stored, before, pickable) ->
-                    next.copy(landing = false, sent = null, before = null, saveError = ChannelPermissionsText.CHANGED_WHILE_SAVING)
+                    next.copy(landing = false, sent = null, before = null, basis = null, saveError = ChannelPermissionsText.CHANGED_WHILE_SAVING)
                 else -> next
             }
             return next
         }
         val draft = current.draft ?: return next
-        if (current.saving) return next
+        if (current.saving || (current.conflict != null && read.rereading)) return next
         return when {
             // The stored set caught up with the choice: nothing is unsaved any more.
             !presetDirty(draft, info.stored, pickable) -> next.copy(draft = null, autoAllowed = null, saveError = null, conflict = null, changedElsewhere = false)
             // Nothing was changed in it (picked and picked back): it follows the stored set.
             current.conflict == null && was != null && sameChoice(draft, was.stored, pickable) -> next.copy(draft = null, autoAllowed = null)
-            was != null && !sameChoice(was.stored, info.stored, pickable) -> next.copy(changedElsewhere = true)
+            // The page shows theirs, so saving again is made on it.
+            was != null && !sameChoice(was.stored, info.stored, pickable) -> next.copy(changedElsewhere = true, basis = null)
             else -> next
         }
     }
@@ -265,10 +279,13 @@ class ChannelPermissionsStore(
             if (next == choice) return@update current
             chosen = next
             val fresh = current.draft == null || !presetDirty(current.draft, info.stored, info.pickable)
+            // Theirs chosen: the refusal is over, and doesn't return with a later edit.
+            val theirs = !current.rereading && !presetDirty(next, info.stored, info.pickable)
             current.copy(
+                conflict = current.conflict.takeUnless { theirs },
                 draft = next, autoAllowed = null, saveError = null, flagged = false, notice = null,
                 basis = if (fresh) info.revision else current.basis,
-                changedElsewhere = current.changedElsewhere && current.saveError == null,
+                changedElsewhere = !theirs && current.changedElsewhere && current.saveError == null,
             )
         }
         val choice = chosen ?: return
@@ -310,7 +327,8 @@ class ChannelPermissionsStore(
         state.update { current ->
             val info = (current.info as? Load.Ready)?.value ?: return@update current
             val draft = current.draft ?: return@update current
-            if (!info.editable || current.saving || current.landing || !presetDirty(draft, info.stored, info.pickable)) return@update current
+            if (!info.editable || current.saving || current.landing || (current.conflict != null && current.rereading)) return@update current
+            if (!presetDirty(draft, info.stored, info.pickable)) return@update current
             send = draft
             expected = current.basis ?: info.revision
             current.copy(saving = true, saveError = null, conflict = null, flagged = false, changedElsewhere = false, before = info.stored)
@@ -332,6 +350,8 @@ class ChannelPermissionsStore(
                         before = null,
                         saveError = if (changed) ChannelPermissionsText.NOT_SAVED else error,
                         conflict = error.takeIf { changed },
+                        // Core reads the set again now; [read] says when it has.
+                        rereading = changed,
                         basis = if (changed) null else it.basis,
                     )
                 } else {

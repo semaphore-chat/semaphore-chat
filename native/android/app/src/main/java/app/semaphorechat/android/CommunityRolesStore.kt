@@ -206,7 +206,8 @@ data class RolesAdminState(
         val edit = edit?.takeIf { it.roleId == roleId } ?: RoleEditState(roleId)
         val draft = edit.draft ?: role?.let(RoleDraft::of) ?: RoleDraft()
         val others = info.roles.filter { it.id != roleId }.map { it.name }
-        val changes = role?.let { roleChanges(it, draft, edit.base ?: RoleDraft.of(it)).count } ?: 0
+        val base = edit.base?.takeIf { edit.draft != null }
+        val changes = role?.let { roleChanges(it, draft, base ?: RoleDraft.of(it)).count } ?: 0
         val rights = rights ?: CommunityRights()
         val readOnly = when {
             role == null -> null
@@ -304,7 +305,7 @@ class CommunityRolesStore(
                 // Back to what it started from: nothing is unsaved, and it follows the role again.
                 !edit.landing -> if (!edit.saving && draft != null && draft == edit.base) edit.copy(draft = null, base = null) else edit
                 role == null || draft == null || roleChanges(role, draft).count == 0 ->
-                    edit.copy(landing = false, before = null, draft = null, tried = false, notice = RoleText.SAVED)
+                    edit.copy(landing = false, before = null, draft = null, base = null, tried = false, notice = RoleText.SAVED)
                 // Someone else's version landed: the draft stays, unsaved, to check and save again.
                 before != null && (role.name != before.name || role.actions.toSet() != before.actions.toSet()) ->
                     edit.copy(landing = false, before = null, saveError = RoleText.CHANGED_WHILE_SAVING)
@@ -475,7 +476,7 @@ class CommunityRolesStore(
     }
 
     fun resetEdits(roleId: String?) = edit(roleId) { edit, _ ->
-        if (edit.saving || edit.landing) edit else edit.copy(draft = null, tried = false, saveError = null, flagged = false)
+        if (edit.saving || edit.landing) edit else edit.copy(draft = null, base = null, tried = false, saveError = null, flagged = false)
     }
 
     /** Back with unsaved changes: the bar says so, and the page stays. */

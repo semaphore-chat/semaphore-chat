@@ -532,6 +532,7 @@ impl Core {
         let id = community_id.clone();
         let changed = op.clone();
         let mut merged = false;
+        let session = self.read(|state| state.session_epoch);
         self.w5b_change(
             &[op],
             "updating a role",
@@ -544,7 +545,12 @@ impl Core {
                     .await?;
                 merged = kept_others(&body, &saved);
                 if merged {
-                    self.write(|state, _| state.w5a_op_merged(&changed));
+                    // Not for an ended session: the mark would be taken by the next one's save.
+                    self.write(|state, _| {
+                        if state.session_epoch == session {
+                            state.w5a_op_merged(&changed);
+                        }
+                    });
                 }
                 Ok(saved)
             },
@@ -823,6 +829,7 @@ impl Core {
                 None => (Standing::default(), Vec::new()),
             };
             state.ensure_query(key.clone());
+            let rereading = state.fetching.contains_key(&key);
             let revision = match state.w5b_value(&key) {
                 Some(W5bValue::Overwrites(found)) => found.revision.clone(),
                 _ => None,
@@ -931,6 +938,7 @@ impl Core {
                 preset,
                 overwrites,
                 revision,
+                rereading,
             }
         })
     }
