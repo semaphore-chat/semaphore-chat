@@ -336,21 +336,29 @@ FunctionEnd
 
 ; Once the new copy is in place: the previous one's files, by name, then its folder if that left
 ; it empty. A marker file tells whether the two folders are really one under another spelling.
+; The old default folder is checked on every run: a file that was locked during the move goes then.
+!macro DeleteCopyIn DIR
+  ${IfNot} ${FileExists} "${DIR}\same-folder.tmp"
+    Delete "${DIR}\${APP_EXE_NAME}"
+    Delete "${DIR}\${APP_EXE_NAME}.new"
+    Delete "${DIR}\${APP_EXE_NAME}.old"
+    Delete "${DIR}\THIRD-PARTY-LICENCES.txt"
+    Delete "${DIR}\${UNINSTALLER_NAME}"
+  ${EndIf}
+!macroend
+
 Function RemovePreviousCopy
-  ${If} $PreviousDir != ""
-    ClearErrors
-    FileOpen $0 "$INSTDIR\same-folder.tmp" w
-    ${IfNot} ${Errors}
-      FileClose $0
-      ${IfNot} ${FileExists} "$PreviousDir\same-folder.tmp"
-        Delete "$PreviousDir\${APP_EXE_NAME}"
-        Delete "$PreviousDir\${APP_EXE_NAME}.new"
-        Delete "$PreviousDir\${APP_EXE_NAME}.old"
-        Delete "$PreviousDir\THIRD-PARTY-LICENCES.txt"
-        Delete "$PreviousDir\${UNINSTALLER_NAME}"
-      ${EndIf}
-      Delete "$INSTDIR\same-folder.tmp"
+  ClearErrors
+  FileOpen $0 "$INSTDIR\same-folder.tmp" w
+  ${IfNot} ${Errors}
+    FileClose $0
+    ${If} $PreviousDir != ""
+      !insertmacro DeleteCopyIn "$PreviousDir"
     ${EndIf}
+    !insertmacro DeleteCopyIn "${OLD_DEFAULT_INSTALL_DIR}"
+    Delete "$INSTDIR\same-folder.tmp"
+  ${EndIf}
+  ${If} $PreviousDir != ""
     Push "$PreviousDir"
     Call RemoveOldUninstaller
     RMDir "$PreviousDir"
@@ -424,6 +432,8 @@ FunctionEnd
 ; reads on its next start (Updater::take_install_failure: "install-failed" in the installer's own
 ; folder, the app's private update cache) to say the update didn't install.
 Function .onInstFailed
+  ; A full disk can stop the write partway.
+  Delete "$INSTDIR\${APP_EXE_NAME}.new"
   ${If} $Relaunch = 1
     ClearErrors
     FileOpen $0 "$EXEDIR\install-failed" w
