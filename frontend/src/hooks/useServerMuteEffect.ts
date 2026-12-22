@@ -5,6 +5,7 @@ import { useVoiceDispatch, VoiceActionType } from '../contexts/VoiceContext';
 import { useRoom } from './useRoom';
 import { useCurrentUser } from './useCurrentUser';
 import { logger } from '../utils/logger';
+import { cancelMicWait } from '../features/voice/voiceActions';
 import { playSound, Sounds } from './useSound';
 
 /**
@@ -39,6 +40,7 @@ export const useServerMuteEffect = () => {
     wasServerMutedRef.current = isServerMuted;
 
     if (isServerMuted && room) {
+      cancelMicWait(room);
       room.localParticipant.setMicrophoneEnabled(false).catch((err) => {
         logger.warn('[Voice] Failed to force mic off for server mute:', err);
       });

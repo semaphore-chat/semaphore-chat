@@ -18,6 +18,7 @@ export function fakeCallBarActions(overrides: Partial<CallBarActions> = {}): Cal
     openCallView: noop,
     holdStart: () => true,
     holdEnd: () => true,
+    dismissMicNotice: noop,
     ...overrides,
   };
 }
@@ -136,6 +137,7 @@ export function fakeCallBarModel(overrides: Partial<Omit<CallBarModel, 'actions'
     reconnectAttempt: null,
     kindLabel: 'Voice Connected',
     mic: MIC.live,
+    micNotice: null,
     deafened: false,
     sharingScreen: false,
     talking: null,

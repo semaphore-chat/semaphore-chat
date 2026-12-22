@@ -24,7 +24,7 @@ import { useLocalMediaState } from '../../../../hooks/useLocalMediaState';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
 import { logger } from '../../../../utils/logger';
 import { hasElectronFeature, isWayland } from '../../../../utils/platform';
-import { MicControl } from '../../pieces/call/MicControl';
+import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
 import { RoomVoiceSettings } from './RoomVoiceSettings';
@@ -123,6 +123,8 @@ export function RoomControlsView({
           <Text tone="secondary">{`Reconnecting (${model.reconnectAttempt ?? 1})…`}</Text>
         </div>
       )}
+      {/* Full width, so it takes its own line above the buttons. */}
+      <MicNotice model={model} />
       <MicControl model={model} buttonRef={micRef} size={size} />
       <IconButton
         icon={model.deafened ? 'HeadphoneOff' : 'Headphones'}

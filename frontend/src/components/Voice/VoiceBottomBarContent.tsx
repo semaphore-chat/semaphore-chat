@@ -4,6 +4,7 @@ import {
   Box,
   Paper,
   Typography,
+  Alert,
   IconButton,
   Tooltip,
   Divider,
@@ -296,6 +297,11 @@ const VoiceBottomBarContent: React.FC = () => {
       >
         {shouldUseTouchUI && reconnectStatus && (
           <Box sx={{ px: 1.5, borderBottom: 1, borderColor: "divider" }}>{reconnectStatus}</Box>
+        )}
+        {model.micNotice && (
+          <Alert severity="warning" onClose={model.actions.dismissMicNotice} sx={{ borderRadius: 0 }}>
+            {model.micNotice}
+          </Alert>
         )}
         <Box
           sx={{

@@ -12,6 +12,8 @@ const mockLocalParticipant = {
   metadata: JSON.stringify({ isDeafened: false }),
   identity: 'user-1',
   getTrackPublication: vi.fn().mockReturnValue(null),
+  trackPublications: new Map<string, unknown>(),
+  unpublishTrack: vi.fn().mockResolvedValue(undefined),
 };
 
 const mockRoomInstance = {
@@ -145,9 +147,12 @@ import {
   getRoomOptions,
   canPublishMicrophone,
   TOKEN_REQUEST_TIMEOUT_MS,
+  MIC_RESTORE_WAIT_MS,
+  cancelMicWait,
 } from '../../features/voice/voiceActions';
 import { definitiveRejoinFailure } from '../../features/voice/voiceEndReason';
 import { FORCED_RELAY_MEMORY_MS } from '../../features/voice/joinAttemptLog';
+import { isCallMicMuted, isMicTurnedOff, setCallMicMuted, setMicTurnedOff } from '../../features/voice/callMic';
 import { livekitControllerGenerateDmToken } from '../../api-client/sdk.gen';
 import { VoiceActionType, VoiceEndReason, VoiceFailureKind, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { playSound } from '../../hooks/useSound';
@@ -2001,5 +2006,314 @@ describe('getting back into a call (#309)', () => {
     expect(body.candidateTypes).toEqual(['relay', 'host']);
     expect(body.forcedRelay).toBe(true);
     expect(JSON.stringify(body)).not.toMatch(/203\.0\.113\.7|192\.168|turn-user|turn-secret/);
+  });
+});
+
+describe('microphone after a reconnect', () => {
+  const settings = (inputMode: string) =>
+    vi.mocked(getCachedItem).mockImplementation(((key: string) =>
+      key === 'semaphore_voice_settings' ? { inputMode } : null) as never);
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    Object.keys(roomEventHandlers).forEach((key) => delete roomEventHandlers[key]);
+    mockRoomInstance.connect.mockReset().mockResolvedValue(undefined);
+    mockLocalParticipant.setMicrophoneEnabled.mockReset().mockResolvedValue(undefined);
+    mockLocalParticipant.getTrackPublication.mockReturnValue(null);
+    mockLocalParticipant.trackPublications.clear();
+    mockLocalParticipant.isMicrophoneEnabled = true;
+    vi.mocked(getCachedItem).mockReturnValue(null);
+    Object.assign(mockRoomInstance.localParticipant, { permissions: undefined });
+    setCallMicMuted(false);
+    setMicTurnedOff(false);
+  });
+
+  afterEach(() => {
+    mockLocalParticipant.getTrackPublication.mockReturnValue(null);
+    mockLocalParticipant.trackPublications.clear();
+    setMicTurnedOff(false);
+    vi.useRealTimers();
+  });
+
+  type Deps = ReturnType<typeof createMockDeps>;
+
+  async function joined(options: Parameters<typeof createMockDeps>[0] = {}) {
+    const deps = createMockDeps(options);
+    await joinVoiceChannel(channelParams, deps);
+    mockLocalParticipant.setMicrophoneEnabled.mockClear();
+    return deps;
+  }
+
+  /** A full reconnect that leaves the mic unpublished. */
+  function drop(micWasOn = true) {
+    mockLocalParticipant.isMicrophoneEnabled = micWasOn;
+    roomEventHandlers.reconnecting();
+    mockLocalParticipant.isMicrophoneEnabled = false;
+    roomEventHandlers.reconnected();
+  }
+
+  const wait = (ms = MIC_RESTORE_WAIT_MS) => vi.advanceTimersByTimeAsync(ms);
+  const enabled = () => mockLocalParticipant.setMicrophoneEnabled.mock.calls.filter(([on]) => on === true);
+  const publishLate = () => {
+    mockLocalParticipant.getTrackPublication.mockReturnValue({} as never);
+    mockLocalParticipant.isMicrophoneEnabled = true;
+    roomEventHandlers.localTrackPublished();
+  };
+  const expectUntouched = () => {
+    expect(isMicTurnedOff()).toBe(false);
+    expect(enabled()).toHaveLength(0);
+  };
+
+  it('remembers the mic as off and says so, after waiting for a republish; never opens it', async () => {
+    await joined();
+    drop();
+    await wait(MIC_RESTORE_WAIT_MS - 1);
+    expect(isMicTurnedOff()).toBe(false);
+    expect(isCallMicMuted()).toBe(false);
+    await wait(1);
+    expect(isMicTurnedOff()).toBe(true);
+    expect(isCallMicMuted()).toBe(true);
+    expect(enabled()).toHaveLength(0);
+  });
+
+  it('saves it as off for a recovery after a reload', async () => {
+    const saved = { contextType: VoiceSessionType.Channel, channelId: 'ch-1', micMuted: false, timestamp: Date.now() };
+    await joined();
+    vi.mocked(getCachedItem).mockImplementation(((key: string) =>
+      key === 'semaphore_voice_connection' ? saved : null) as never);
+    drop();
+    await wait();
+    expect(setCachedItem).toHaveBeenCalledWith('semaphore_voice_connection', { ...saved, micMuted: true });
+  });
+
+  it('says nothing when the republish lands within the wait', async () => {
+    await joined();
+    drop();
+    publishLate();
+    await wait();
+    expectUntouched();
+    expect(isCallMicMuted()).toBe(false);
+  });
+
+  it('takes the notice away when the republish lands later, without touching the mic', async () => {
+    await joined();
+    drop();
+    await wait();
+    publishLate();
+    expectUntouched();
+    expect(isCallMicMuted()).toBe(false);
+    expect(mockLocalParticipant.setMicrophoneEnabled).not.toHaveBeenCalled();
+  });
+
+  it('tells of the next drop too after a late republish', async () => {
+    await joined();
+    drop();
+    await wait();
+    publishLate();
+    mockLocalParticipant.getTrackPublication.mockReturnValue(null);
+    drop();
+    await wait();
+    expect(isMicTurnedOff()).toBe(true);
+  });
+
+  it('leaves a mic that was off before alone', async () => {
+    await joined();
+    drop(false);
+    await wait();
+    expectUntouched();
+  });
+
+  it('ends the wait on a press of the mic button, which does what it says', async () => {
+    const deps = await joined();
+    drop();
+    await toggleMicrophone(deps);
+    expect(enabled()).toHaveLength(1);
+    // Remembered as off until the publication says otherwise.
+    expect(isCallMicMuted()).toBe(true);
+    publishLate();
+    expect(isCallMicMuted()).toBe(false);
+    mockLocalParticipant.getTrackPublication.mockReturnValue(null);
+    await wait();
+    expect(isMicTurnedOff()).toBe(false);
+    expect(enabled()).toHaveLength(1);
+  });
+
+  it('ends the wait on a press while LiveKit is still reconnecting', async () => {
+    const deps = await joined();
+    mockLocalParticipant.isMicrophoneEnabled = true;
+    roomEventHandlers.reconnecting();
+    await toggleMicrophone(deps);
+    roomEventHandlers.reconnected();
+    await wait();
+    expect(isMicTurnedOff()).toBe(false);
+  });
+
+  it.each([
+    ['deafen', (deps: Deps) => toggleDeafenUnified(deps)],
+    ['a moderator muting, even when lifted during the wait', async (deps: Deps) => cancelMicWait(deps.getRoom() as Room)],
+  ])('ends the wait on %s, and keeps the mic off', async (_name, press) => {
+    const deps = await joined();
+    drop();
+    await press(deps);
+    await wait();
+    expectUntouched();
+    expect(isCallMicMuted()).toBe(true);
+  });
+
+  it.each([
+    ['deafened', { isDeafened: true }],
+    ['server-muted', { isServerMuted: true }],
+  ])('says nothing when the user is %s', async (_name, state) => {
+    await joined(state);
+    drop();
+    await wait();
+    expectUntouched();
+  });
+
+  it('says nothing in push-to-talk', async () => {
+    settings('push_to_talk');
+    await joined();
+    drop();
+    await wait();
+    expectUntouched();
+  });
+
+  it('says nothing when the grant has no microphone any more', async () => {
+    await joined();
+    drop();
+    Object.assign(mockRoomInstance.localParticipant, {
+      permissions: { canPublish: true, canPublishSources: [1] },
+    });
+    await wait();
+    expectUntouched();
+  });
+
+  it('says nothing after leaving', async () => {
+    const deps = await joined();
+    drop();
+    await leaveVoiceChannel(deps);
+    await wait();
+    expectUntouched();
+  });
+
+  it('says nothing after moving to another call', async () => {
+    const deps = await joined();
+    drop();
+    deps.setRoom({ ...mockRoomInstance } as unknown as Room);
+    await wait();
+    expectUntouched();
+  });
+
+  it('says nothing while the room is not connected', async () => {
+    const deps = await joined();
+    drop();
+    (deps.getRoom() as unknown as { state: string }).state = 'reconnecting';
+    await wait();
+    expectUntouched();
+  });
+
+  it('starts the wait over on a second drop', async () => {
+    await joined();
+    drop();
+    await wait(MIC_RESTORE_WAIT_MS - 1_000);
+    drop(false);
+    await wait(MIC_RESTORE_WAIT_MS - 1);
+    expect(isMicTurnedOff()).toBe(false);
+    await wait(1);
+    expect(isMicTurnedOff()).toBe(true);
+  });
+
+  it('ends the wait on a press after a second drop', async () => {
+    const deps = await joined();
+    drop();
+    await wait(1_000);
+    drop(false);
+    await toggleDeafenUnified(deps);
+    await wait();
+    expect(isMicTurnedOff()).toBe(false);
+  });
+
+  it('keeps the notice when another drop follows it', async () => {
+    await joined();
+    drop();
+    await wait();
+    drop(false);
+    await wait();
+    expect(isMicTurnedOff()).toBe(true);
+  });
+
+  it.each([
+    ['leaving', (deps: Deps) => leaveVoiceChannel(deps)],
+    ['the call ending', (deps: Deps) => endVoiceSession(VoiceEndReason.ParticipantRemoved, deps)],
+    ['joining another call', async () => joinVoiceChannel({ ...channelParams, channelId: 'ch-2' }, createMockDeps())],
+  ])('takes the notice away on %s', async (_name, end) => {
+    const deps = await joined();
+    drop();
+    await wait();
+    await end(deps);
+    expect(isMicTurnedOff()).toBe(false);
+  });
+
+  it('keeps the notice through an automatic rejoin', async () => {
+    const deps = await joined();
+    drop();
+    await wait();
+    await joinVoiceChannel({ ...channelParams, quiet: true, startMuted: true }, deps);
+    expect(isMicTurnedOff()).toBe(true);
+  });
+
+  describe('two microphone publications', () => {
+    const pub = () => ({ source: 'microphone', track: {}, isMuted: false, mute: vi.fn().mockResolvedValue(undefined) });
+
+    function publishTwo() {
+      const [first, second] = [pub(), pub()];
+      mockLocalParticipant.trackPublications.set('a', first).set('c', { source: 'camera', track: {} }).set('b', second);
+      roomEventHandlers.localTrackPublished();
+      return { first, second };
+    }
+
+    it('unpublishes the extra one and leaves a live mic live', async () => {
+      await joined();
+      const { first, second } = publishTwo();
+      expect(mockLocalParticipant.unpublishTrack).toHaveBeenCalledTimes(1);
+      expect(mockLocalParticipant.unpublishTrack.mock.calls[0]).toEqual([second.track, true]);
+      expect(mockLocalParticipant.unpublishTrack.mock.calls[0][0]).not.toBe(first.track);
+      expect(first.mute).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['server-muted', { isServerMuted: true }],
+      ['deafened', { isDeafened: true }],
+    ])('mutes the one it keeps when %s', async (_name, state) => {
+      await joined(state);
+      expect(publishTwo().first.mute).toHaveBeenCalled();
+    });
+
+    it('mutes the one it keeps when the user last muted', async () => {
+      const deps = await joined();
+      mockLocalParticipant.isMicrophoneEnabled = true;
+      await toggleMicrophone(deps);
+      expect(publishTwo().first.mute).toHaveBeenCalled();
+    });
+
+    it('mutes the one it keeps when deafened after an earlier unmute', async () => {
+      const deps = await joined();
+      mockLocalParticipant.isMicrophoneEnabled = false;
+      await toggleMicrophone(deps);
+      await toggleDeafenUnified(deps);
+      const state = deps.getVoiceState();
+      deps.getVoiceState = () => ({ ...state, isDeafened: true });
+      expect(publishTwo().first.mute).toHaveBeenCalled();
+    });
+
+    it('does nothing with a single publication', async () => {
+      await joined({ isServerMuted: true });
+      const only = pub();
+      mockLocalParticipant.trackPublications.set('a', only);
+      roomEventHandlers.localTrackPublished();
+      expect(mockLocalParticipant.unpublishTrack).not.toHaveBeenCalled();
+      expect(only.mute).not.toHaveBeenCalled();
+    });
   });
 });

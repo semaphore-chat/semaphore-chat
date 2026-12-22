@@ -20,7 +20,8 @@
  * attempting a reconnect" test RTCEngine already uses elsewhere.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { Room } from 'livekit-client';
+import { Room, Track } from 'livekit-client';
+import { dropExtraMics } from '../../features/voice/voiceActions';
 
 // RTCEngine's internal PCState enum (not exported): New = 0, Connected = 1.
 const PC_STATE_CONNECTED = 1;
@@ -74,7 +75,9 @@ const SIGNAL_CONNECTED = 1;
 
 class FakeMediaStreamTrack extends EventTarget {
   readonly kind = 'audio';
-  readonly id = 'cid-1';
+  constructor(readonly id = 'cid-1') {
+    super();
+  }
   label = 'fake';
   enabled = true;
   muted = false;
@@ -138,6 +141,8 @@ function publisher() {
   ]);
   const publish = () => participant.publishTrack(new FakeMediaStreamTrack() as unknown as MediaStreamTrack);
   return {
+    room,
+    engine,
     participant,
     publish,
     added,
@@ -198,6 +203,56 @@ describe('livekit-client patch: publishing a track', () => {
     p.negotiated.resolve();
     await p.publish();
     expect(p.participant.trackPublications.size).toBe(1);
+  });
+});
+
+/** Not the patch: the app's answer to two microphone publications, on the real library (voiceActions.ts). */
+describe('two microphone publications', () => {
+  beforeEach(() => {
+    vi.stubGlobal('MediaStreamTrack', FakeMediaStreamTrack);
+    vi.stubGlobal('MediaStream', FakeMediaStream);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A republished mic and the one an unmute opened meanwhile. */
+  async function publishTwoMics() {
+    const p = publisher();
+    let sid = 0;
+    // As the server answers: the source is TrackSource.MICROPHONE (2).
+    Object.assign(p.engine, { addTrack: vi.fn(async () => ({ ...TRACK_INFO, sid: `TR_${++sid}`, source: 2 })) });
+    p.negotiated.resolve();
+    const publishMic = (id: string) =>
+      p.participant.publishTrack(new FakeMediaStreamTrack(id) as unknown as MediaStreamTrack, {
+        source: Track.Source.Microphone,
+      });
+    return { ...p, publishMic };
+  }
+  const state = (isServerMuted: boolean) => ({
+    getVoiceState: () => ({ isServerMuted, isDeafened: false }) as never,
+  });
+
+  it('is what the library leaves alone, and its mute silences only the first', async () => {
+    const p = await publishTwoMics();
+    const first = await p.publishMic('a');
+    const second = await p.publishMic('b');
+    await p.participant.setMicrophoneEnabled(false);
+    expect(p.participant.trackPublications.size).toBe(2);
+    expect(first.isMuted).toBe(true);
+    expect(second.isMuted).toBe(false);
+  });
+
+  it.each([
+    ['live', false],
+    ['muted', true],
+  ])('leaves one publication, %s as the state asks', async (_name, muted) => {
+    const p = await publishTwoMics();
+    p.participant.on('localTrackPublished', () => dropExtraMics(p.room, state(muted)));
+    const first = await p.publishMic('a');
+    const second = await p.publishMic('b');
+    await flush();
+    expect([...p.participant.trackPublications.values()]).toEqual([first]);
+    expect(first.isMuted).toBe(muted);
+    expect(second.track).toBeUndefined();
   });
 });
 

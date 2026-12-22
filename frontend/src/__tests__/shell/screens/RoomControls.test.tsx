@@ -4,7 +4,7 @@
  * soundboard and voice settings in the More Sheet, whose rows close it and open their feature.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 
 const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'compact' | 'wide' }));
 vi.mock('../../../kit', async (importOriginal) => ({
@@ -191,5 +191,20 @@ describe('RoomControlsView on a phone', () => {
     );
     expect(await screen.findByRole('dialog', { name: 'More' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Room settings' })).toBeInTheDocument();
+  });
+});
+
+describe('RoomControlsView: the mic a reconnect left off', () => {
+  it('shows the notice beside the controls, with Dismiss', () => {
+    const dismissMicNotice = vi.fn();
+    renderWithKit(
+      <RoomControlsView
+        model={fakeCallBarModel({ micNotice: 'Your microphone turned off.', actions: { dismissMicNotice } })}
+        voiceSettings={{ open: false, onOpen: vi.fn() }}
+      />,
+    );
+    expect(screen.getByRole('alert').textContent).toContain('Your microphone turned off.');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+    expect(dismissMicNotice).toHaveBeenCalled();
   });
 });

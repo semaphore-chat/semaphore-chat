@@ -29,6 +29,19 @@ export function resetCallMicChoice(): void {
 
 export const getCallMicChoice = (): boolean | null => choice;
 
+export const MIC_TURNED_OFF_MESSAGE =
+  'Your microphone turned off while reconnecting. Press the mic button to turn it back on.';
+
+/** A reconnect left the mic off and the user has not been told otherwise yet (the call bar's notice). */
+let turnedOff = false;
+
+export const isMicTurnedOff = (): boolean => turnedOff;
+
+export function setMicTurnedOff(value: boolean): void {
+  turnedOff = value;
+  listeners.forEach((listener) => listener());
+}
+
 export function subscribeCallMic(listener: () => void): () => void {
   listeners.add(listener);
   return () => {

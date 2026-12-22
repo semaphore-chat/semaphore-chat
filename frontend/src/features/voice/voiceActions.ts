@@ -4,7 +4,7 @@
 // — the runtime module is dynamically imported inside connectToLiveKitRoom(),
 // the single place a Room is constructed, so the bytes only download when a
 // user actually joins a voice/DM call (see PR-11 bundle splitting).
-import type { Room, DisconnectReason, VideoCaptureOptions, AudioCaptureOptions } from "livekit-client";
+import type { Room, DisconnectReason, Track, VideoCaptureOptions, AudioCaptureOptions } from "livekit-client";
 import {
   VoiceSessionType,
   VoiceActionType,
@@ -30,11 +30,12 @@ import { getApiUrl } from "../../config/env";
 import { playSound, Sounds } from "../../hooks/useSound";
 import { setUpdateDeferred } from "../../utils/swUpdate";
 import { cancelVoiceReconnect } from "./reconnectControl";
-import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted } from "./callMic";
+import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted, setMicTurnedOff } from "./callMic";
 import { classifyJoinFailure, joinErrorMessage } from "./joinFailure";
 import { recordJoinAttempt, recentlyMediaUnreachable, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
 import { reportJoinFailure } from "./joinFailureReport";
 import { getIceSummary } from "./iceSummary";
+import { TRACK_SOURCE } from "./livekitEvents";
 import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
 
 // Storage key must match useDeviceSettings.ts
@@ -55,6 +56,8 @@ export const MIC_ENABLE_TIMEOUT_MS = 5000;
 export const TOKEN_REQUEST_TIMEOUT_MS = 15_000;
 /** When to read the ICE path during a connect: LiveKit closes the peer connections at 15 s. */
 export const ICE_DURING_CONNECT_MS = [5_000, 12_000];
+/** How long after a reconnect the microphone may take to come back (LiveKit's publish timeout is 10 s). */
+export const MIC_RESTORE_WAIT_MS = 12_000;
 
 // =============================================================================
 // PENDING JOIN (one join at a time; a hang-up cancels it)
@@ -400,6 +403,78 @@ async function handleMediaDevicesChanged(
   }
 }
 
+/** Rooms whose mic was on when the connection dropped, until the wait after the reconnect (or a press) settles it. */
+const micAwaited = new WeakMap<Room, AbortController>();
+
+function isMicPublished(room: Room): boolean {
+  return !!room.localParticipant.getTrackPublication(TRACK_SOURCE.Microphone as Track.Source);
+}
+
+/**
+ * The user (mute, unmute, deafen) or a moderator has spoken about the mic: what a reconnect left no longer matters.
+ * A mic that is still unpublished is remembered as off; a press that then opens it says so itself.
+ */
+export function cancelMicWait(room: Room | null): void {
+  const wait = room && micAwaited.get(room);
+  if (!room || !wait) return;
+  wait.abort();
+  micAwaited.delete(room);
+  if (room.state !== 'disconnected' && !isMicPublished(room)) rememberMicMuted(true);
+}
+
+/**
+ * The mic was on before a reconnect. LiveKit's full reconnect unpublishes it before restarting it, and when the
+ * restart fails (after sleep, say) nothing retries. The app never opens a mic by itself: give LiveKit's republish
+ * its time, then remember the mic as off and tell the user.
+ */
+function awaitMicAfterReconnect(room: Room, deps: VoiceActionDeps, wait: AbortController): void {
+  const timer = setTimeout(() => {
+    micAwaited.delete(room);
+    if (isMicPublished(room)) return;
+    const state = deps.getVoiceState();
+    const stillWanted =
+      deps.getRoom() === room &&
+      room.state === 'connected' &&
+      !state.isDeafened &&
+      !state.isServerMuted &&
+      // In push-to-talk the mic rests off anyway.
+      getCachedItem<VoiceSettings>(VOICE_SETTINGS_KEY)?.inputMode !== 'push_to_talk' &&
+      canPublishMicrophone(
+        room.localParticipant.permissions as { canPublish?: boolean; canPublishSources?: number[] } | undefined,
+      );
+    if (!stillWanted) return;
+    logger.warn('[Voice] The microphone did not come back after the reconnect');
+    noteMicIntent(room, false);
+    rememberMicMuted(true);
+    setMicTurnedOff(true);
+  }, MIC_RESTORE_WAIT_MS);
+  wait.signal.addEventListener('abort', () => clearTimeout(timer));
+}
+
+/**
+ * LiveKit can end up with two mic publications (its republish is slow and the user unmutes meanwhile), and its
+ * mute then silences only the first. Keep that one, unpublish the rest, and give it the current mute state. Never
+ * unmutes.
+ */
+export function dropExtraMics(room: Room, deps: Pick<VoiceActionDeps, 'getVoiceState'> | undefined): void {
+  const [kept, ...extra] = [...room.localParticipant.trackPublications.values()].filter(
+    (publication) => publication.source === TRACK_SOURCE.Microphone,
+  );
+  if (extra.length === 0) return;
+  logger.warn('[Voice] Unpublishing an extra microphone publication');
+  for (const publication of extra) {
+    if (!publication.track) continue;
+    room.localParticipant.unpublishTrack(publication.track, true).catch((error: unknown) => {
+      logger.error('[Voice] Failed to unpublish the extra microphone:', error);
+    });
+  }
+  const state = deps?.getVoiceState();
+  const intent = micIntent.get(room);
+  if (state?.isServerMuted || intent === false || (state?.isDeafened && intent !== true)) {
+    kept.mute().catch((error: unknown) => logger.error('[Voice] Failed to mute the microphone:', error));
+  }
+}
+
 /**
  * Shared helper to connect to LiveKit room and enable microphone
  */
@@ -408,7 +483,7 @@ async function connectToLiveKitRoom(
   token: string,
   setRoom: (room: Room | null) => void,
   dispatch: React.Dispatch<VoiceAction>,
-  options: { startMuted?: boolean; pending?: PendingJoin; attempt?: AttemptStart } = {},
+  options: { startMuted?: boolean; pending?: PendingJoin; attempt?: AttemptStart; deps?: VoiceActionDeps } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
   // Dynamically import livekit-client (and its Web Worker timer shim) here —
@@ -435,9 +510,15 @@ async function connectToLiveKitRoom(
   // any events that fire during the connection handshake.
   room.on(RoomEvent.Reconnecting, () => {
     logger.warn('[Voice] LiveKit reconnecting...');
+    // A second drop during the wait starts it over: the mic was still on as far as the user knows.
+    const waiting = micAwaited.get(room);
+    waiting?.abort();
+    if (waiting || room.localParticipant.isMicrophoneEnabled) micAwaited.set(room, new AbortController());
   });
   room.on(RoomEvent.Reconnected, () => {
     logger.info('[Voice] LiveKit reconnected');
+    const wait = micAwaited.get(room);
+    if (wait && options.deps) awaitMicAfterReconnect(room, options.deps, wait);
   });
   room.on(RoomEvent.SignalConnected, () => {
     logger.info('[Voice] LiveKit signal connected');
@@ -461,11 +542,16 @@ async function connectToLiveKitRoom(
   // mic. Recording an unpublish would make every reload's recovery rejoin muted (the teardown happens before the
   // saved connection is cleared), so only the mute/unmute and publish events decide what a recovery rejoin gets.
   const syncSavedMic = () => {
-    if (room.state !== 'disconnected') rememberMicMuted(!room.localParticipant.isMicrophoneEnabled);
+    if (room.state === 'disconnected') return;
+    rememberMicMuted(!room.localParticipant.isMicrophoneEnabled);
+    if (room.localParticipant.isMicrophoneEnabled) setMicTurnedOff(false);
   };
   room.on(RoomEvent.TrackMuted, syncSavedMic);
   room.on(RoomEvent.TrackUnmuted, syncSavedMic);
-  room.on(RoomEvent.LocalTrackPublished, syncSavedMic);
+  room.on(RoomEvent.LocalTrackPublished, () => {
+    dropExtraMics(room, options.deps);
+    syncSavedMic();
+  });
 
   try {
     logger.info('[Voice] Connecting to LiveKit server:', url);
@@ -643,6 +729,8 @@ type AttemptStart = Pick<JoinAttempt, 'startedAt' | 'target' | 'quiet' | 'ice'>;
 
 function startAttempt(target: JoinAttempt['target'], quiet: boolean | undefined): AttemptStart {
   resetCallMicChoice();
+  // An automatic rejoin keeps the mic off, so what the notice says still holds.
+  if (!quiet) setMicTurnedOff(false);
   return { startedAt: Date.now(), target, quiet: quiet === true };
 }
 
@@ -725,7 +813,7 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt });
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps });
     throwIfCancelled(join);
 
     dispatch({
@@ -885,6 +973,7 @@ async function leaveVoice(deps: VoiceActionDeps, options: LeaveOptions = {}) {
   logger.info('[Voice] === Leaving voice ===', { channelId: currentChannelId, dmGroupId: state.currentDmGroupId });
 
   // Optimistic: the UI shows the call as over right away.
+  setMicTurnedOff(false);
   setRoom(null);
   dispatch({ type: VoiceActionType.SetDisconnected });
   clearConnectionState();
@@ -924,6 +1013,7 @@ export async function endVoiceSession(
   const room = getRoom();
   cancelVoiceReconnect();
   cancelPendingJoin();
+  setMicTurnedOff(false);
   logger.warn('[Voice] Voice session ended:', reason, error ?? '');
 
   setRoom(null);
@@ -997,6 +1087,7 @@ export async function joinDmVoice(
       startMuted,
       pending: join,
       attempt,
+      deps,
     });
     throwIfCancelled(join);
 
@@ -1077,6 +1168,7 @@ export async function toggleMicrophone(deps: VoiceActionDeps) {
   }
 
   logger.info('[Voice] Toggling microphone:', isCurrentlyEnabled, '->', newState);
+  cancelMicWait(room);
 
   if (rejoining) {
     chooseMicMuted(!newState);
@@ -1300,6 +1392,7 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
 
   const newDeafenedState = !isDeafened;
   const room = getRoom();
+  cancelMicWait(room);
 
   try {
     dispatch({ type: VoiceActionType.SetDeafened, payload: newDeafenedState });
@@ -1338,6 +1431,7 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
       const isMicEnabled = rejoining ? !isCallMicMuted() : room.localParticipant.isMicrophoneEnabled;
       if (rejoining) chooseMicMuted(true);
       dispatch({ type: VoiceActionType.SetWasMutedBeforeDeafen, payload: !isMicEnabled });
+      noteMicIntent(room, false);
       if (isMicEnabled) {
         await room.localParticipant.setMicrophoneEnabled(false);
       }

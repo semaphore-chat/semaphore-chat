@@ -5,6 +5,7 @@
  * in an island, as the stage template puts it at every width. Fed by the pure pieces (`stageTiles`) and fake tracks
  * (canvas pictures, no LiveKit), so no call is needed.
  */
+import { MIC_TURNED_OFF_MESSAGE } from '../../features/voice/callMic';
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
@@ -134,6 +135,7 @@ export const PreJoinLongName = () => (
 // --- in the call --------------------------------------------------------------------------------------------
 
 interface CallProps {
+  micNotice?: string | null;
   mode?: ModeName;
   name?: string;
   people?: VoiceRoomPerson[];
@@ -258,6 +260,7 @@ function Call({
   more,
   moreOpen = false,
   joining = false,
+  micNotice = null,
   connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
@@ -301,7 +304,7 @@ function Call({
           peopleOpen={peopleOpen}
           controls={
             <RoomControlsView
-              model={fakeCallBarModel({ mic: MIC.live, sharingScreen: share })}
+              model={fakeCallBarModel({ mic: micNotice ? MIC.muted : MIC.live, micNotice, sharingScreen: share })}
               camera={{ on: cameraOn, toggle: noop }}
               share={{ on: share, toggle: noop }}
               soundboard={soundboard ? { open: false, onOpen: noop } : undefined}
@@ -384,6 +387,9 @@ export const CallLongName = () => (
 
 /** The stage while its join runs (started from a card): the controls say "Joining…", never an enabled Join. */
 export const CallJoining = () => <Call people={SHARE_PEOPLE} joining />;
+
+/** A reconnect left the mic off: the notice takes its own line above the controls. */
+export const CallMicTurnedOff = () => <Call micNotice={MIC_TURNED_OFF_MESSAGE} />;
 
 /** The header's connection control: every quality the call can report. */
 export const CallConnectionExcellent = () => (

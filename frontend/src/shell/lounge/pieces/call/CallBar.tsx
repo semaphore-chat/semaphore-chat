@@ -19,7 +19,7 @@ import type { JSX } from 'react';
 import { Button, Card, IconButton, ListRow, Spinner, Stack, Text } from '../../../../kit';
 import type { CallBarModel } from '../../../../data/callBar';
 import { callBarLine } from './callBarLine';
-import { MicControl } from './MicControl';
+import { MicControl, MicNotice } from './MicControl';
 
 export interface CallBarProps {
   model: CallBarModel;
@@ -81,6 +81,7 @@ export function CallBar({ model }: CallBarProps): JSX.Element {
             />
           </div>
         )}
+        <MicNotice model={model} />
         {line?.full ? (
           <Stack gap="xs">
             {row}
