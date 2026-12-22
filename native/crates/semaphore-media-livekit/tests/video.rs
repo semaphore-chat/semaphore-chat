@@ -380,12 +380,13 @@ async fn the_camera_reaches_a_viewer_and_shows_as_ours_with_a_preview() {
     assert!(snapshot.voice.local.may_camera && snapshot.voice.local.may_share);
     let ours = me.me().camera.expect("our camera is in our own view");
 
-    // Our preview tile gets frames under our own sid, small, once the tile asks for them: the
-    // stage sends a demand for our own camera as for anyone's, and the engine makes no preview
-    // frames without one.
+    // Our preview tile gets frames under our own sid, at the tile's size, once the tile asks for
+    // them: the stage sends a demand for our own camera as for anyone's, and the engine makes no
+    // preview frames without one.
     me.watch(&ours.track_sid);
     eventually("our preview", WAIT, || me.frames.of(&ours.track_sid).0 >= 5).await;
-    assert_eq!(me.frames.of(&ours.track_sid).1, 640);
+    // The tile is wider than the camera's picture, which is as large as a preview gets.
+    assert_eq!(me.frames.of(&ours.track_sid).1, 1280);
 
     eventually("the viewer sees our camera", WAIT, || {
         viewer.person("sender").camera.is_some()
