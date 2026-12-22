@@ -66,6 +66,7 @@ pub mod spelling;
 pub mod startup;
 pub mod u9;
 pub mod update;
+pub(crate) mod zoom;
 
 /// Resuming the session stored at the last run.
 #[derive(Debug, Clone, PartialEq)]
@@ -224,6 +225,11 @@ pub struct AppRoot {
 
 impl AppRoot {
     pub fn new(config: AppConfig, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // Before the first draw, so a saved zoom never flashes at 100 %.
+        window.set_ui_zoom(
+            semaphore_ui::zoom::factor(config.settings.get().zoom_percent),
+            cx,
+        );
         let activity = Arc::new(Activity::default());
         let call_live = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let started = services::start(

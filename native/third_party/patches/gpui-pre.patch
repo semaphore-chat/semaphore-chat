@@ -50,10 +50,218 @@ diff -ruN a/src/elements/image_cache.rs b/src/elements/image_cache.rs
      /// Returns the cached result without subscribing to completion notifications.
      pub fn get(&self) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
          self.0.get()
+diff -ruN a/src/interactive.rs b/src/interactive.rs
+--- a/src/interactive.rs
++++ b/src/interactive.rs
+@@ -824,6 +824,49 @@
+ }
+ 
+ impl PlatformInput {
++    /// Semaphore patch: UI zoom. Converts the event's positions from desktop px to UI px (or
++    /// the reverse when `factor` > 1). Exhaustive so a new input variant has to be considered.
++    pub(crate) fn scale_positions(&mut self, factor: f32) {
++        match self {
++            PlatformInput::KeyDown(_)
++            | PlatformInput::KeyUp(_)
++            | PlatformInput::ModifiersChanged(_) => {}
++            PlatformInput::MouseDown(event) => event.position = event.position * factor,
++            PlatformInput::MouseUp(event) => event.position = event.position * factor,
++            PlatformInput::MouseMove(event) => event.position = event.position * factor,
++            PlatformInput::MousePressure(event) => event.position = event.position * factor,
++            PlatformInput::MouseExited(event) => event.position = event.position * factor,
++            PlatformInput::Scroll(event) => {
++                event.position = event.position * factor;
++                if let ScrollDelta::Pixels(delta) = &mut event.delta {
++                    *delta = *delta * factor;
++                }
++            }
++            PlatformInput::Pinch(event) => event.position = event.position * factor,
++            PlatformInput::Touch(event) => {
++                event.position = event.position * factor;
++                event.predicted_position = event.predicted_position.map(|p| p * factor);
++            }
++            PlatformInput::LongPress(event) => {
++                event.start_position = event.start_position * factor;
++                event.position = event.position * factor;
++            }
++            PlatformInput::TouchDrag(event) => {
++                event.start_position = event.start_position * factor;
++                event.position = event.position * factor;
++            }
++            PlatformInput::BackGesture(event) => {
++                event.start_position = event.start_position * factor;
++            }
++            PlatformInput::FileDrop(FileDropEvent::Entered { position, .. })
++            | PlatformInput::FileDrop(FileDropEvent::Pending { position })
++            | PlatformInput::FileDrop(FileDropEvent::Submit { position }) => {
++                *position = *position * factor;
++            }
++            PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {}
++        }
++    }
++
+     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
+         match self {
+             PlatformInput::KeyDown { .. } => None,
+diff -ruN a/src/platform/test/window.rs b/src/platform/test/window.rs
+--- a/src/platform/test/window.rs
++++ b/src/platform/test/window.rs
+@@ -1,10 +1,10 @@
+ use crate::{
+-    AnyWindowHandle, Bounds, DevicePixels, DispatchEventResult, DisplayId, GpuSpecs, HeadlessAtlas,
+-    Pixels, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer, PlatformInput,
+-    PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions, Scene, Size,
+-    TestDisplay, TestPlatform, TextInputConfiguration, TextInputStateChange, WindowAppearance,
+-    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowInsets, WindowParams,
+-    WindowVisibility,
++    AnyWindowHandle, Bounds, Corners, Decorations, DevicePixels, DispatchEventResult, DisplayId,
++    GpuSpecs, HeadlessAtlas, Pixels, PlatformAtlas, PlatformDisplay, PlatformHeadlessRenderer,
++    PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton, RequestFrameOptions,
++    ResizeEdge, Scene, Size, TestDisplay, TestPlatform, TextInputConfiguration,
++    TextInputStateChange, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
++    WindowControlArea, WindowInsets, WindowParams, WindowVisibility,
+ };
+ use gpui_util::ResultExt as _;
+ #[cfg(any(test, feature = "test-support"))]
+@@ -18,7 +18,34 @@
+     sync::{self, Arc},
+ };
+ 
++/// Semaphore patch: UI zoom. A test window's platform values, through `Window::test_platform`.
++/// All in desktop px.
++#[derive(Default)]
++pub struct TestPlatformValues {
++    /// Read by GPUI.
++    pub mouse_position: Point<Pixels>,
++    /// Read by GPUI; `None` is server decorations.
++    pub decorations: Option<Decorations>,
++    /// Read by GPUI; `None` keeps the test window's own.
++    pub insets: Option<WindowInsets>,
++    /// Read by GPUI; `None` keeps the test window's own.
++    pub visual_viewport: Option<Bounds<Pixels>>,
++    /// The last `resize`.
++    pub resize: Option<Size<Pixels>>,
++    /// The last `show_window_menu`.
++    pub window_menu: Option<Point<Pixels>>,
++    /// The last `set_input_region`.
++    pub input_region: Option<Vec<Bounds<Pixels>>>,
++    /// The last `set_client_inset`.
++    pub client_inset: Option<Pixels>,
++    /// The last `set_client_corner_radii`.
++    pub corner_radii: Option<Corners<Pixels>>,
++    /// The last `start_window_resize`.
++    pub resize_edge: Option<ResizeEdge>,
++}
++
+ pub(crate) struct TestWindowState {
++    pub(crate) values: TestPlatformValues,
+     pub(crate) bounds: Bounds<Pixels>,
+     pub(crate) handle: AnyWindowHandle,
+     display: Rc<dyn PlatformDisplay>,
+@@ -95,6 +122,7 @@
+             None => Arc::new(HeadlessAtlas::default()),
+         };
+         Self(Rc::new(Mutex::new(TestWindowState {
++            values: TestPlatformValues::default(),
+             bounds: params.bounds,
+             display,
+             platform,
+@@ -318,7 +346,9 @@
+     fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+         let state = self.0.lock();
+         state
++            .values
+             .visual_viewport
++            .or(state.visual_viewport)
+             .unwrap_or_else(|| Bounds::new(Point::default(), state.bounds.size))
+     }
+ 
+@@ -327,7 +357,12 @@
+     }
+ 
+     fn insets(&self) -> WindowInsets {
+-        self.0.lock().insets.clone()
++        let state = self.0.lock();
++        state
++            .values
++            .insets
++            .clone()
++            .unwrap_or_else(|| state.insets.clone())
+     }
+ 
+     fn on_insets_changed(&self, callback: Box<dyn FnMut(WindowInsets)>) {
+@@ -361,6 +396,7 @@
+     fn resize(&mut self, size: Size<Pixels>) {
+         let mut lock = self.0.lock();
+         lock.bounds.size = size;
++        lock.values.resize = Some(size);
+     }
+ 
+     fn scale_factor(&self) -> f32 {
+@@ -376,7 +412,7 @@
+     }
+ 
+     fn mouse_position(&self) -> Point<Pixels> {
+-        Point::default()
++        self.0.lock().values.mouse_position
+     }
+ 
+     fn modifiers(&self) -> crate::Modifiers {
+@@ -592,8 +628,28 @@
+         unimplemented!()
+     }
+ 
+-    fn show_window_menu(&self, _position: Point<Pixels>) {
+-        unimplemented!()
++    fn show_window_menu(&self, position: Point<Pixels>) {
++        self.0.lock().values.window_menu = Some(position);
++    }
++
++    fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
++        self.0.lock().values.input_region = region.map(<[_]>::to_vec);
++    }
++
++    fn set_client_inset(&self, inset: Pixels) {
++        self.0.lock().values.client_inset = Some(inset);
++    }
++
++    fn set_client_corner_radii(&self, radii: Corners<Pixels>) {
++        self.0.lock().values.corner_radii = Some(radii);
++    }
++
++    fn window_decorations(&self) -> Decorations {
++        self.0.lock().values.decorations.unwrap_or(Decorations::Server)
++    }
++
++    fn start_window_resize(&self, edge: ResizeEdge) {
++        self.0.lock().values.resize_edge = Some(edge);
+     }
+ 
+     fn start_window_move(&self) {
+diff -ruN a/src/platform/test.rs b/src/platform/test.rs
+--- a/src/platform/test.rs
++++ b/src/platform/test.rs
+@@ -10,3 +10,5 @@
+ 
+ #[cfg(any(test, feature = "test-support"))]
+ pub use platform::{TestScreenCaptureSource, TestScreenCaptureStream};
++#[cfg(any(test, feature = "test-support"))]
++pub use window::TestPlatformValues;
 diff -ruN a/src/platform.rs b/src/platform.rs
 --- a/src/platform.rs
 +++ b/src/platform.rs
-@@ -1290,6 +1290,21 @@
+@@ -175,7 +175,9 @@
+ pub(crate) use test::*;
+ 
+ #[cfg(any(test, feature = "test-support"))]
+-pub use test::{TestDispatcher, TestScreenCaptureSource, TestScreenCaptureStream};
++pub use test::{
++    TestDispatcher, TestPlatformValues, TestScreenCaptureSource, TestScreenCaptureStream,
++};
+ 
+ #[cfg(any(test, feature = "test-support", feature = "bench-support"))]
+ pub use threaded_dispatcher::ThreadedDispatcher;
+@@ -1290,6 +1292,21 @@
          answers: &[PromptButton],
      ) -> Option<oneshot::Receiver<usize>>;
      fn activate(&self);
@@ -75,7 +283,7 @@ diff -ruN a/src/platform.rs b/src/platform.rs
      /// Requests that the operating system draw attention to this window.
      fn request_attention(&self) {}
      fn is_active(&self) -> bool;
-@@ -1795,6 +1810,11 @@
+@@ -1795,6 +1812,11 @@
  
  #[expect(missing_docs)]
  pub trait PlatformAtlas {
@@ -87,7 +295,7 @@ diff -ruN a/src/platform.rs b/src/platform.rs
      /// The builder runs with the atlas locked and must not re-enter the same atlas.
      fn get_or_insert_with<'a>(
          &self,
-@@ -1809,6 +1829,48 @@
+@@ -1809,6 +1831,48 @@
      }
  }
  
@@ -136,7 +344,73 @@ diff -ruN a/src/platform.rs b/src/platform.rs
  #[doc(hidden)]
  pub trait AtlasBackend {
      fn insert(
-@@ -3384,7 +3446,9 @@
+@@ -2149,7 +2213,13 @@
+ 
+     pub fn bounds_for_range(&mut self, range_utf16: Range<usize>) -> Option<Bounds<Pixels>> {
+         self.cx
+-            .update(|window, cx| self.handler.bounds_for_range(range_utf16, window, cx))
++            .update(|window, cx| {
++                // Semaphore patch: UI zoom. Platforms place the IME popup in desktop px.
++                let zoom = window.ui_zoom();
++                self.handler
++                    .bounds_for_range(range_utf16, window, cx)
++                    .map(|bounds| bounds.map(|v| v * zoom))
++            })
+             .ok()
+             .flatten()
+     }
+@@ -2157,8 +2227,13 @@
+     pub fn selection_bounds_for_range(&mut self, range_utf16: Range<usize>) -> Vec<Bounds<Pixels>> {
+         self.cx
+             .update(|window, cx| {
++                // Semaphore patch: UI zoom. Platforms draw selections in desktop px.
++                let zoom = window.ui_zoom();
+                 self.handler
+                     .selection_bounds_for_range(range_utf16, window, cx)
++                    .into_iter()
++                    .map(|bounds| bounds.map(|v| v * zoom))
++                    .collect()
+             })
+             .unwrap_or_default()
+     }
+@@ -2213,6 +2288,8 @@
+         Self::compute_ime_candidate_bounds(marked_range, &selection, |range| {
+             self.handler.bounds_for_range(range, window, cx)
+         })
++        // Semaphore patch: UI zoom. It called the raw handler, so there is no double conversion.
++        .map(|bounds| bounds.map(|v| v * window.ui_zoom()))
+     }
+ 
+     pub fn ime_candidate_bounds(&mut self) -> Option<Bounds<Pixels>> {
+@@ -2226,7 +2303,11 @@
+     #[allow(unused)]
+     pub fn character_index_for_point(&mut self, point: Point<Pixels>) -> Option<usize> {
+         self.cx
+-            .update(|window, cx| self.handler.character_index_for_point(point, window, cx))
++            .update(|window, cx| {
++                // Semaphore patch: UI zoom. The point arrives in desktop px.
++                self.handler
++                    .character_index_for_point(point / window.ui_zoom(), window, cx)
++            })
+             .ok()
+             .flatten()
+     }
+@@ -2244,7 +2325,13 @@
+     /// See [`InputHandler::element_bounds`].
+     pub fn element_bounds(&mut self) -> Option<Bounds<Pixels>> {
+         self.cx
+-            .update(|window, cx| self.handler.element_bounds(window, cx))
++            .update(|window, cx| {
++                // Semaphore patch: UI zoom. Platforms draw this in desktop px.
++                let zoom = window.ui_zoom();
++                self.handler
++                    .element_bounds(window, cx)
++                    .map(|bounds| bounds.map(|v| v * zoom))
++            })
+             .ok()
+             .flatten()
+     }
+@@ -3384,7 +3471,9 @@
          pixel.swap(0, 2);
      }
  
@@ -166,7 +440,255 @@ diff -ruN a/src/scene.rs b/src/scene.rs
 diff -ruN a/src/window.rs b/src/window.rs
 --- a/src/window.rs
 +++ b/src/window.rs
-@@ -5398,6 +5398,40 @@
+@@ -1264,6 +1264,8 @@
+     modifiers: Modifiers,
+     capslock: Capslock,
+     scale_factor: f32,
++    /// Semaphore patch: UI zoom. 1.0 is the platform's own scale.
++    ui_zoom: f32,
+     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
+     appearance: WindowAppearance,
+     pub(crate) appearance_observers: SingleSubscriberSet<AnyObserver>,
+@@ -1566,6 +1568,16 @@
+     pub(crate) type_name: &'static str,
+ }
+ 
++/// Semaphore patch: UI zoom. The platform's bounds (desktop px) in UI px.
++fn zoomed_out(bounds: WindowBounds, zoom: f32) -> WindowBounds {
++    let ui = |bounds: Bounds<Pixels>| bounds.map(|v| v / zoom);
++    match bounds {
++        WindowBounds::Windowed(bounds) => WindowBounds::Windowed(ui(bounds)),
++        WindowBounds::Maximized(bounds) => WindowBounds::Maximized(ui(bounds)),
++        WindowBounds::Fullscreen(bounds) => WindowBounds::Fullscreen(ui(bounds)),
++    }
++}
++
+ fn default_bounds(display_id: Option<DisplayId>, cx: &mut App) -> WindowBounds {
+     // TODO, BUG: if you open a window with the currently active window
+     // on the stack, this will erroneously fallback to `None`
+@@ -1573,7 +1585,11 @@
+     // TODO these should be the initial window bounds not considering maximized/fullscreen
+     let active_window_bounds = cx
+         .active_window()
+-        .and_then(|w| w.update(cx, |_, window, _| window.window_bounds()).ok());
++        // Semaphore patch: UI zoom. A new window opens in desktop px.
++        .and_then(|w| {
++            w.update(cx, |_, window, _| window.desktop_window_bounds())
++                .ok()
++        });
+ 
+     const CASCADE_OFFSET: f32 = 25.0;
+ 
+@@ -2239,7 +2255,14 @@
+             let mut cx = cx.to_async();
+             Box::new(move |event| {
+                 handle
+-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
++                    .update(&mut cx, |_, window, cx| {
++                        // Semaphore patch: UI zoom. The platform speaks desktop px; elements see
++                        // UI px. Convert only here, not in `dispatch_event`: accessibility clicks
++                        // and test helpers already pass UI px.
++                        let mut event = event;
++                        event.scale_positions(1. / window.ui_zoom);
++                        window.dispatch_event(event, cx)
++                    })
+                     .with_context(|| {
+                         format!("dispatching input for window {:?}", handle.window_id())
+                     })
+@@ -2387,6 +2410,8 @@
+             modifiers,
+             capslock,
+             scale_factor,
++            // Semaphore patch: UI zoom.
++            ui_zoom: 1.0,
+             bounds_observers: SingleSubscriberSet::new(),
+             appearance,
+             appearance_observers: SingleSubscriberSet::new(),
+@@ -2728,18 +2753,42 @@
+     /// - `Some(&[])` is an empty region, so the window receives no pointer or touch input.
+     /// - `None` resets the region to the default, so the whole window receives input again.
+     pub fn set_input_region(&self, region: Option<&[Bounds<Pixels>]>) {
+-        self.platform_window.set_input_region(region);
++        // Semaphore patch: UI zoom. The platform takes desktop px.
++        let zoom = self.ui_zoom;
++        if zoom == 1.0 {
++            self.platform_window.set_input_region(region);
++        } else {
++            let scaled = region.map(|rects| {
++                rects
++                    .iter()
++                    .map(|bounds| bounds.map(|v| v * zoom))
++                    .collect::<Vec<_>>()
++            });
++            self.platform_window.set_input_region(scaled.as_deref());
++        }
+     }
+ 
+     /// Return the `WindowBounds` to indicate that how a window should be opened
+-    /// after it has been closed
++    /// after it has been closed.
++    ///
++    /// Semaphore patch: UI zoom. In UI px, like [`Self::viewport_size`] and
++    /// [`Self::mouse_position`], which callers compare it with. To save a window and open it
++    /// again, use [`Self::desktop_window_bounds`].
+     pub fn window_bounds(&self) -> WindowBounds {
++        zoomed_out(self.platform_window.window_bounds(), self.ui_zoom)
++    }
++
++    /// Semaphore patch: UI zoom. [`Self::window_bounds`] in desktop px, unaffected by the zoom:
++    /// what [`WindowOptions::window_bounds`] takes.
++    pub fn desktop_window_bounds(&self) -> WindowBounds {
+         self.platform_window.window_bounds()
+     }
+ 
+-    /// Return the `WindowBounds` excluding insets (Wayland and X11)
++    /// Return the `WindowBounds` excluding insets (Wayland and X11).
++    ///
++    /// Semaphore patch: UI zoom. In UI px.
+     pub fn inner_window_bounds(&self) -> WindowBounds {
+-        self.platform_window.inner_window_bounds()
++        zoomed_out(self.platform_window.inner_window_bounds(), self.ui_zoom)
+     }
+ 
+     /// Encode the window's native restorable state into an opaque blob.
+@@ -2998,9 +3047,12 @@
+     /// the platform window, then notifies observers. Normally called automatically
+     /// by the platform's resize callback, but exposed publicly for test infrastructure.
+     pub fn bounds_changed(&mut self, cx: &mut App) {
+-        self.scale_factor = self.platform_window.scale_factor();
+-        self.viewport_size = self.platform_window.content_size();
+-        self.mouse_position = self.platform_window.mouse_position();
++        // Semaphore patch: UI zoom. The effective scale is platform scale x zoom, and sizes and
++        // positions read from the platform are in desktop px.
++        let zoom = self.ui_zoom;
++        self.scale_factor = self.platform_window.scale_factor() * zoom;
++        self.viewport_size = self.platform_window.content_size().map(|v| v / zoom);
++        self.mouse_position = self.platform_window.mouse_position() / zoom;
+ 
+         self.refresh();
+ 
+@@ -3077,12 +3129,20 @@
+ 
+     /// Returns the bounds of the current window in the global coordinate space, which could span across multiple displays.
+     pub fn bounds(&self) -> Bounds<Pixels> {
+-        self.platform_window.bounds()
++        // Semaphore patch: UI zoom.
++        self.platform_window.bounds().map(|v| v / self.ui_zoom)
+     }
+ 
+     /// Returns the regions of this window obscured by system UI and the keyboard.
+     pub fn insets(&self) -> WindowInsets {
+-        self.platform_window.insets()
++        // Semaphore patch: UI zoom.
++        let zoom = self.ui_zoom;
++        let insets = self.platform_window.insets();
++        WindowInsets {
++            safe_area: insets.safe_area.map(|v| *v / zoom),
++            ime: insets.ime.map(|v| *v / zoom),
++            corner_radii: insets.corner_radii.map(|v| *v / zoom),
++        }
+     }
+ 
+     /// Renders the current frame's scene to a texture and returns the pixel data as an RGBA image.
+@@ -3111,7 +3171,9 @@
+ 
+     /// Set the content size of the window.
+     pub fn resize(&mut self, size: Size<Pixels>) {
+-        self.platform_window.resize(size);
++        // Semaphore patch: UI zoom. The platform takes desktop px.
++        let zoom = self.ui_zoom;
++        self.platform_window.resize(size.map(|v| v * zoom));
+     }
+ 
+     /// Returns whether or not the window is currently fullscreen
+@@ -3156,7 +3218,10 @@
+     /// During drawing this is a consistent frame snapshot. Outside drawing it
+     /// reflects the latest platform sample, not a synchronous geometry query.
+     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
+-        self.platform_window.visual_viewport_bounds()
++        // Semaphore patch: UI zoom.
++        self.platform_window
++            .visual_viewport_bounds()
++            .map(|v| v / self.ui_zoom)
+     }
+ 
+     /// Returns a conservative rectangle avoiding platform-known obscured content.
+@@ -3164,7 +3229,8 @@
+     /// Intersects the visual viewport with the full layout area inset by system
+     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
+     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
+-        let insets = self.platform_window.insets().effective();
++        // Semaphore patch: UI zoom. Use our UI-px insets, not the platform's desktop px.
++        let insets = self.insets().effective();
+         let viewport = self.viewport_size();
+         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
+         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
+@@ -3217,7 +3283,10 @@
+ 
+     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
+     pub fn show_window_menu(&self, position: Point<Pixels>) {
+-        self.platform_window.show_window_menu(position)
++        // Semaphore patch: UI zoom. The platform takes desktop px.
++        let zoom = self.ui_zoom;
++        self.platform_window
++            .show_window_menu(position.map(|v| v * zoom))
+     }
+ 
+     /// Handle window movement for Linux and macOS.
+@@ -3230,13 +3299,29 @@
+ 
+     /// When using client side decorations, set this to the width of the invisible decorations (Wayland and X11)
+     pub fn set_client_inset(&mut self, inset: Pixels) {
++        // Semaphore patch: UI zoom. Keep `client_inset` in UI px; the platform takes desktop px.
++        let zoom = self.ui_zoom;
+         self.client_inset = Some(inset);
+-        self.platform_window.set_client_inset(inset);
++        self.platform_window.set_client_inset(inset * zoom);
+     }
+ 
+     /// Sets the client-drawn corner radii so platform effects can match the window's shape.
+     pub fn set_client_corner_radii(&mut self, radii: Corners<Pixels>) {
+-        self.platform_window.set_client_corner_radii(radii);
++        // Semaphore patch: UI zoom.
++        let zoom = self.ui_zoom;
++        self.platform_window
++            .set_client_corner_radii(radii.map(|v| *v * zoom));
++    }
++
++    /// Semaphore patch: UI zoom. A test window's platform side: what a test sets for GPUI to
++    /// read, and what GPUI last passed to it, all in desktop px. `None` on a real window.
++    #[cfg(any(test, feature = "test-support"))]
++    pub fn test_platform<R>(
++        &mut self,
++        f: impl FnOnce(&mut crate::TestPlatformValues) -> R,
++    ) -> Option<R> {
++        let window = self.platform_window.as_test()?;
++        Some(f(&mut window.0.lock().values))
+     }
+ 
+     /// Returns the client_inset value by [`Self::set_client_inset`].
+@@ -3318,6 +3403,20 @@
+         self.scale_factor
+     }
+ 
++    /// Semaphore patch: UI zoom. 1.0 is the platform's own scale.
++    pub fn ui_zoom(&self) -> f32 {
++        self.ui_zoom
++    }
++
++    /// Semaphore patch: UI zoom. 1.0 is the platform's own scale.
++    pub fn set_ui_zoom(&mut self, zoom: f32, cx: &mut App) {
++        if !zoom.is_finite() || zoom <= 0. || zoom == self.ui_zoom {
++            return;
++        }
++        self.ui_zoom = zoom;
++        self.bounds_changed(cx); // recomputes, refreshes, notifies bounds observers
++    }
++
+     /// Overrides the display scale factor for tests.
+     #[cfg(any(test, feature = "test-support"))]
+     pub fn set_scale_factor(&mut self, scale_factor: f32) {
+@@ -5398,6 +5497,40 @@
          });
      }
  
@@ -207,7 +729,7 @@ diff -ruN a/src/window.rs b/src/window.rs
      /// Removes an image from the sprite atlas.
      pub fn drop_image(&mut self, data: Arc<RenderImage>) -> Result<()> {
          for frame_index in 0..data.frame_count() {
-@@ -6893,6 +6927,25 @@
+@@ -6893,6 +7026,25 @@
          self.platform_window.activate();
      }
  

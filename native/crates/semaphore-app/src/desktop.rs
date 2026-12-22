@@ -405,7 +405,7 @@ fn handle(event: DesktopEvent, cx: &mut App) {
 impl AppRoot {
     /// Writes the window's state to the settings, if it changed.
     pub fn save_window_state(&mut self, window: &Window) {
-        let state = remembered(window.window_bounds());
+        let state = remembered(window.desktop_window_bounds());
         if self.settings().window.as_ref() != Some(&state) {
             self.update_settings(|settings| settings.window = Some(state));
         }

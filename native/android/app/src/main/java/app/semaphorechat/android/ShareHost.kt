@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.Load
@@ -42,6 +43,7 @@ fun ShareHost(model: AppModel, shares: ShareStore, route: Route, maxFileBytes: (
     val pending by shares.pending.collectOnMain()
     val share = pending ?: return
     if (!signedInRoute(route)) return
+    val context = LocalContext.current
     var query by rememberSaveable(share.id) { mutableStateOf("") }
     var notice by remember(share.id) { mutableStateOf<String?>(null) }
     // The lists the picker reads: the DMs (core reads them once watched) and each community's channels.
@@ -57,15 +59,28 @@ fun ShareHost(model: AppModel, shares: ShareStore, route: Route, maxFileBytes: (
             channels[community.id] = (load as? Load.Ready)?.value
         }
     }
+    // The conversation picked, until the share is handed to it.
+    var chosen by remember(share.id) { mutableStateOf<ShareTarget?>(null) }
     val deliver: (ShareTarget) -> Unit = deliver@{ target ->
         if (!model.canShareTo(target)) {
             notice = "You can't share there any more"
             return@deliver
         }
-        val taken = shares.take() ?: return@deliver
-        val limit = maxFileBytes()
-        val readLimit = androidAttachmentLimit(limit)
-        model.openShared(target, taken.text, taken.files.map { it.picked(readLimit) }, limit, taken.problem)
+        if (!share.copying) chosen = target
+    }
+    LaunchedEffect(share.id, chosen) {
+        val target = chosen ?: return@LaunchedEffect
+        if (maxFileBytes() == null) notice = SHARE_CONNECTING
+        // A cold start: a large share waits for the server's limit rather than meet the fallback.
+        val limit = shareLimit(share.files, maxFileBytes)
+        chosen = null
+        if (limit == null) {
+            notice = SHARE_NOT_CONNECTED
+            return@LaunchedEffect
+        }
+        val taken = shares.take() ?: return@LaunchedEffect
+        val outgoing = outgoingDir(context)
+        model.openShared(target, taken.text, taken.files.map { it.picked(outgoing) }, limit, taken.problem)
     }
     val dms = (inbox.dms as? Load.Ready)?.value
     // Every list a shortcut's conversation can be in has loaded (on a cold start they come after the share).

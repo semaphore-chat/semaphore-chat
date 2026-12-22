@@ -824,6 +824,49 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// Semaphore patch: UI zoom. Converts the event's positions from desktop px to UI px (or
+    /// the reverse when `factor` > 1). Exhaustive so a new input variant has to be considered.
+    pub(crate) fn scale_positions(&mut self, factor: f32) {
+        match self {
+            PlatformInput::KeyDown(_)
+            | PlatformInput::KeyUp(_)
+            | PlatformInput::ModifiersChanged(_) => {}
+            PlatformInput::MouseDown(event) => event.position = event.position * factor,
+            PlatformInput::MouseUp(event) => event.position = event.position * factor,
+            PlatformInput::MouseMove(event) => event.position = event.position * factor,
+            PlatformInput::MousePressure(event) => event.position = event.position * factor,
+            PlatformInput::MouseExited(event) => event.position = event.position * factor,
+            PlatformInput::Scroll(event) => {
+                event.position = event.position * factor;
+                if let ScrollDelta::Pixels(delta) = &mut event.delta {
+                    *delta = *delta * factor;
+                }
+            }
+            PlatformInput::Pinch(event) => event.position = event.position * factor,
+            PlatformInput::Touch(event) => {
+                event.position = event.position * factor;
+                event.predicted_position = event.predicted_position.map(|p| p * factor);
+            }
+            PlatformInput::LongPress(event) => {
+                event.start_position = event.start_position * factor;
+                event.position = event.position * factor;
+            }
+            PlatformInput::TouchDrag(event) => {
+                event.start_position = event.start_position * factor;
+                event.position = event.position * factor;
+            }
+            PlatformInput::BackGesture(event) => {
+                event.start_position = event.start_position * factor;
+            }
+            PlatformInput::FileDrop(FileDropEvent::Entered { position, .. })
+            | PlatformInput::FileDrop(FileDropEvent::Pending { position })
+            | PlatformInput::FileDrop(FileDropEvent::Submit { position }) => {
+                *position = *position * factor;
+            }
+            PlatformInput::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended) => {}
+        }
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

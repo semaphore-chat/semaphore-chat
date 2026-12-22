@@ -315,7 +315,7 @@ class ShareRobolectricTest {
         val file = taken.files.single().file
         assertTrue(file.exists())
         // The composer owns it now: sent or removed, the copy goes.
-        taken.files.single().picked(1_000).discard()
+        taken.files.single().picked().discard()
         assertFalse(file.exists())
     }
 
@@ -400,5 +400,24 @@ class ShareRobolectricTest {
     private fun <T> assertNotNullAndGet(value: T?): T {
         assertNotNull(value)
         return value!!
+    }
+
+    /** Another app can answer the picker: this app's own files and `file:` paths are never read. */
+    @Test
+    fun aPickOfTheAppsOwnFilesIsNeverRead() {
+        val asked = mutableListOf<String>()
+        val uris = listOf(
+            "content://app.semaphorechat.android.files/cache/secret",
+            "content://0@app.semaphorechat.android.files/cache/secret",
+            "file:///data/data/app.semaphorechat.android/files/secret",
+            "content://ours.by.owner/x",
+            "content://media/picker/1",
+        ).map(android.net.Uri::parse)
+        val sources = pickSources(uris, "app.semaphorechat.android", { if (it == "ours.by.owner") "app.semaphorechat.android" else null }) { uri, _ ->
+            asked += uri.toString()
+            ShareSource("a.jpg", 1, "image/jpeg") { java.io.ByteArrayInputStream(ByteArray(1)) }
+        }.map { it() }
+        assertEquals(listOf("content://media/picker/1"), asked)
+        assertEquals(listOf(false, false, false, false, true), sources.map { it.open() != null })
     }
 }

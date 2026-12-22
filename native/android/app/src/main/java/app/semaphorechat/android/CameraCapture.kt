@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import uniffi.semaphore.SemaphoreCoreInterface
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -57,6 +58,9 @@ fun capturedFile(success: Boolean, file: File, kind: CaptureKind, atMs: Long): S
     }
     return SharedFile(captureName(kind, atMs), kind.mimeType, file)
 }
+
+/** The most a recorded video may be now: the server's limit and its cap for videos. */
+fun captureLimit(core: SemaphoreCoreInterface): Long = typeLimitNow(core, CaptureKind.Video.mimeType, uploadLimitNow(core))
 
 /** The video contract, with the most the file may be (`EXTRA_SIZE_LIMIT`), so the camera app stops there. */
 class CaptureVideoCapped(private val limitBytes: () -> Long) : ActivityResultContracts.CaptureVideo() {

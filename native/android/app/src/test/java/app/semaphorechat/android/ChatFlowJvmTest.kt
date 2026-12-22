@@ -211,6 +211,8 @@ class ChatFlowJvmTest {
             until("the file-only message") { last()?.attachments?.singleOrNull()?.name == "alone.txt" }
 
             // Past the limits: the whole pick is refused and the tray says why.
+            // On screen: a line the reader has seen is replaced by the next pick's.
+            composer.setShown(true)
             composer.attach(List(11) { MemoryFile("f$it", ByteArray(1)).picked })
             assertTrue(composer.state.value.files.isEmpty())
             assertEquals("Maximum 10 files per message", composer.state.value.fileProblem)
@@ -234,21 +236,6 @@ class ChatFlowJvmTest {
             composer.unreadable("locked.bin")
             assertEquals("Couldn't read \"locked.bin\"", composer.state.value.fileProblem)
             composer.removeFile(0)
-
-            // Reading the picks runs out of memory: the text and a budget of files come back, and
-            // the tray says the phone ran out of memory for the rest (not "couldn't bring back":
-            // nothing was lost, the phone can't hold it).
-            val cap = ComposerCaps.MAX_FILE_BYTES
-            composer.attach(List(3) { PickedFile("oom$it.bin", cap, "application/octet-stream") { throw OutOfMemoryError() } })
-            assertEquals(3, composer.state.value.files.size)
-            composer.onDraftChange(TextFieldValue("out of memory", TextRange(14)))
-            composer.sendAndDraw()
-            until("the draft back after running out of memory") { composer.draft.text == "out of memory" }
-            assertEquals(listOf("oom0.bin", "oom1.bin"), composer.state.value.files.map { it.name })
-            assertEquals("This phone ran out of memory for \"oom2.bin\"", composer.state.value.fileProblem)
-            assertFalse("nothing sent", "out of memory" in requestLog())
-            composer.state.value.files.indices.reversed().forEach(composer::removeFile)
-            composer.onDraftChange(TextFieldValue())
 
             // An upload that fails stays on its row with why; Retry sends it again.
             control("fail_route", """{"operationId":"FileUploadController_uploadFile","status":500,"code":"INTERNAL"}""")

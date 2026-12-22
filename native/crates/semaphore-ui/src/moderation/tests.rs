@@ -52,6 +52,13 @@ fn menu_rig(
 }
 
 #[gpui_kit::test]
+fn a_zoom_closes_the_menu(cx: &mut TestAppContext) {
+    let rig = menu_rig(cx, target(true, None, false));
+    rig.with(cx, |_, window, cx| window.set_ui_zoom(1.5, cx));
+    assert_eq!(rig.events(), [ModerationMenuEvent::Close]);
+}
+
+#[gpui_kit::test]
 fn menu_items_open_the_matching_dialog_then_close(cx: &mut TestAppContext) {
     let rig = menu_rig(cx, target(true, None, false));
     for id in [

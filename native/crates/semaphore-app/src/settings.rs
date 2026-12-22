@@ -205,6 +205,10 @@ pub struct Settings {
     /// The same for the audio of a user's screen share, which the web keeps apart from the mic.
     pub screen_share_volumes: BTreeMap<String, u8>,
     pub close_to_tray: bool,
+    /// The app's zoom in percent, one of `semaphore_ui::zoom::ZOOM_STEPS`. On this device only:
+    /// it depends on the monitor.
+    #[serde(deserialize_with = "lenient_zoom")]
+    pub zoom_percent: u16,
     pub window: Option<WindowState>,
     /// The text channel last viewed in each community, by `"<server URL> <user id>"` and then
     /// community id: a community opens there again after a restart. Kept per server and account
@@ -283,6 +287,21 @@ pub struct SavedCall {
     /// When this call, rejoined after a restart, got connected; `None` for one the user joined.
     #[serde(default)]
     pub rejoined_at_ms: Option<u64>,
+}
+
+/// A zoom that isn't a whole, positive number is the default, any other the nearest step, and
+/// never costs the rest of the settings.
+fn lenient_zoom<'de, D>(deserializer: D) -> Result<u16, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    Ok(value
+        .as_u64()
+        .filter(|percent| *percent > 0)
+        .map_or(semaphore_ui::zoom::DEFAULT_ZOOM, |percent| {
+            semaphore_ui::zoom::nearest(u16::try_from(percent).unwrap_or(u16::MAX))
+        }))
 }
 
 /// A record that doesn't read is no call, and never costs the rest of the settings.
@@ -427,6 +446,7 @@ impl Default for Settings {
             screen_share_volumes: BTreeMap::new(),
             // On, like Electron. Closing only hides while a tray host shows our icon.
             close_to_tray: true,
+            zoom_percent: semaphore_ui::zoom::DEFAULT_ZOOM,
             window: None,
             last_channels: BTreeMap::new(),
             third_party_media: false,
@@ -1420,5 +1440,30 @@ mod tests {
     fn migrating_current_version_changes_nothing() {
         let value = serde_json::to_value(Settings::default()).unwrap();
         assert_eq!(migrate(CURRENT_VERSION, value.clone()), value);
+    }
+
+    #[test]
+    fn a_zoom_that_does_not_read_is_the_default_and_costs_nothing_else() {
+        let read = |zoom: &str| {
+            let dir = TempDir::new();
+            let text = format!(r#"{{"close_to_tray": true{zoom}}}"#);
+            std::fs::write(dir.file(), text).unwrap();
+            let settings = SettingsStore::load(&dir.0).get().clone();
+            assert!(settings.close_to_tray, "the other fields are kept: {zoom}");
+            settings.zoom_percent
+        };
+        assert_eq!(read(""), 100);
+        for bad in [r#""big""#, "null", "-5", "0"] {
+            assert_eq!(read(&format!(r#", "zoom_percent": {bad}"#)), 100, "{bad}");
+        }
+        assert_eq!(read(r#", "zoom_percent": 103"#), 100);
+        assert_eq!(read(r#", "zoom_percent": 300"#), 200);
+
+        let dir = TempDir::new();
+        let mut store = SettingsStore::load(&dir.0);
+        store
+            .update(|settings| settings.zoom_percent = 150)
+            .unwrap();
+        assert_eq!(SettingsStore::load(&dir.0).get().zoom_percent, 150);
     }
 }

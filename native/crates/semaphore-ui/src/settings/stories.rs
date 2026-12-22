@@ -243,10 +243,20 @@ fn language_story(
     .into()
 }
 
-fn appearance_story(view: AppearanceView, cx: &mut App) -> AnyView {
+fn appearance_story(view: AppearanceView, window: &mut Window, cx: &mut App) -> AnyView {
+    zoomed_appearance_story(view, crate::zoom::DEFAULT_ZOOM, window, cx)
+}
+
+fn zoomed_appearance_story(
+    view: AppearanceView,
+    zoom_percent: u16,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     cx.new(|cx| {
-        let mut settings = AppearanceSettings::new(cx);
+        let mut settings = AppearanceSettings::new(window, cx);
         settings.set_view(view, cx);
+        settings.set_zoom(zoom_percent, window, cx);
         settings
     })
     .into()
@@ -640,78 +650,97 @@ pub fn stories() -> Vec<Story> {
             camera_story(CameraTestState::Idle, true, sample_devices(), window, cx)
         }),
         // Appearance.
-        Story::new("settings-appearance-dark", |_, _, cx| {
+        Story::new("settings-appearance-dark", |_, window, cx| {
             appearance_story(
                 appearance_view(ThemeMode::Dark, AccentColor::Teal, ThemeIntensity::Minimal),
+                window,
                 cx,
             )
         }),
-        Story::new("settings-appearance-light", |_, _, cx| {
+        Story::new("settings-appearance-light", |_, window, cx| {
             appearance_story(
                 appearance_view(ThemeMode::Light, AccentColor::Rose, ThemeIntensity::Minimal),
+                window,
                 cx,
             )
         }),
-        Story::new("settings-appearance-balanced", |_, _, cx| {
+        Story::new("settings-appearance-balanced", |_, window, cx| {
             appearance_story(
                 appearance_view(
                     ThemeMode::Dark,
                     AccentColor::Indigo,
                     ThemeIntensity::Balanced,
                 ),
+                window,
                 cx,
             )
         }),
-        Story::new("settings-appearance-vibrant", |_, _, cx| {
+        Story::new("settings-appearance-vibrant", |_, window, cx| {
             appearance_story(
                 appearance_view(
                     ThemeMode::Light,
                     AccentColor::Amber,
                     ThemeIntensity::Vibrant,
                 ),
+                window,
                 cx,
             )
         }),
         // A new account: the design default, #8e75ff.
-        Story::new("settings-appearance-default", |_, _, cx| {
+        Story::new("settings-appearance-default", |_, window, cx| {
             appearance_story(
                 AppearanceView {
                     state: LoadState::Ready,
                     appearance: Appearance::default(),
                 },
+                window,
                 cx,
             )
         }),
         // Following the system's mode: the third mode button is picked.
-        Story::new("settings-appearance-match-system", |_, _, cx| {
+        Story::new("settings-appearance-match-system", |_, window, cx| {
             let mut view =
                 appearance_view(ThemeMode::Dark, AccentColor::Cyan, ThemeIntensity::Balanced);
             view.appearance.match_system = true;
-            appearance_story(view, cx)
+            appearance_story(view, window, cx)
         }),
         // A base no preset has (set on another client): no swatch is picked, the caption has the hex.
-        Story::new("settings-appearance-custom-base", |_, _, cx| {
+        Story::new("settings-appearance-custom-base", |_, window, cx| {
             let mut view =
                 appearance_view(ThemeMode::Dark, AccentColor::Rose, ThemeIntensity::Vibrant);
             view.appearance.base = semaphore_core::model::Rgb::parse("#e0457b").expect("a colour");
-            appearance_story(view, cx)
+            appearance_story(view, window, cx)
         }),
         // A server older than the base colour (below v0.11.0): the accents' colours, no "Match system".
-        Story::new("settings-appearance-older-server", |_, _, cx| {
+        Story::new("settings-appearance-older-server", |_, window, cx| {
             let mut view =
                 appearance_view(ThemeMode::Dark, AccentColor::Blue, ThemeIntensity::Minimal);
             view.appearance.base_colour_settings = false;
-            appearance_story(view, cx)
+            appearance_story(view, window, cx)
         }),
-        Story::new("settings-appearance-loading", |_, _, cx| {
-            appearance_story(AppearanceView::default(), cx)
+        Story::new("settings-appearance-loading", |_, window, cx| {
+            appearance_story(AppearanceView::default(), window, cx)
         }),
-        Story::new("settings-appearance-failed", |_, _, cx| {
+        Story::new("settings-appearance-failed", |_, window, cx| {
             appearance_story(
                 AppearanceView {
                     state: failed(),
                     ..AppearanceView::default()
                 },
+                window,
+                cx,
+            )
+        }),
+        // Zoomed in: the select shows the step (the story itself draws at 100%). Over the failed
+        // load, the tab's short form, so the select is above the fold.
+        Story::new("settings-appearance-zoom-150", |_, window, cx| {
+            zoomed_appearance_story(
+                AppearanceView {
+                    state: failed(),
+                    ..AppearanceView::default()
+                },
+                150,
+                window,
                 cx,
             )
         }),
