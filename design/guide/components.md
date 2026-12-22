@@ -17,7 +17,7 @@ states. Copy from them, not from a picture.
 
 Fifty-nine components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
-AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, SignalBars,
+AvatarStack, MediaTile, VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
@@ -819,6 +819,27 @@ avatar and no chip over video. GPUI has no container queries, so the avatar
 steps are chosen from the tile's laid-out width in the same frame, at the same
 widths as the web's.
 
+## VideoPreview
+
+A 16:9 box holding a video the screen drives itself. It draws no controls and has no source of its own: the owner
+sets both through `videoRef`, and its buttons are the player.
+
+**Use it when** the screen has to play, seek and loop a video from its own controls, such as the replay trim.
+
+**Do not use it when** you show a file someone sent or saved (AttachmentTile: the browser's player, fetched on
+Play) or a call participant (MediaTile).
+
+|Prop|Values|Default|What it does|
+|---|---|---|---|
+|`label`|text|none (required)|Names the video.|
+|`videoRef`|a ref to the `<video>`|none|The owner's handle on it.|
+|`busy`|boolean|false|A spinner over the box.|
+|`children`|a node|none|Drawn over the top of the box, such as an Alert for a video that could not load.|
+
+Stories: `kit-video-preview--idle`, `kit-video-preview--busy`, `kit-video-preview--failed`.
+
+**In the native kit** this is the `player` module's video player (`native/crates/semaphore-ui/src/player`).
+
 ## Badge
 
 A count, or a dot, attached to something else.
@@ -1344,6 +1365,21 @@ keyboard focus, so a keyboard user can scroll it.
 
 Stories: `kit-table--basic`, `kit-table--empty`, `kit-table--narrow`,
 `kit-table--basic-light`, `kit-table--basic-tinted`.
+
+## CardGrid
+
+Cards in a grid that fills the width it is given.
+
+**Use it when** several cards or tiles sit side by side and wrap.
+
+**Do not use it when** the items are rows of a list (ListRow) or the columns have headings (Table).
+
+|Prop|Values|Default|What it does|
+|---|---|---|---|
+|`columns`|`wide`|none|Cards with a picture or video: at least a left column wide, one a row on a phone.|
+|`minColumn`|a size from the tokens|three small controls' width|The narrowest a cell may be.|
+
+The native kit has no `columns` option yet; its clip library keeps its own 260 px grid.
 
 ## Stack
 

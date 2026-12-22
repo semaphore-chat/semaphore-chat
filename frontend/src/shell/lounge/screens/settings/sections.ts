@@ -6,7 +6,7 @@ import { USER_SETTINGS_PATH } from '../../../loungeRoutes';
 
 export { USER_SETTINGS_PATH };
 
-export type UserSettingsSectionId = 'profile' | 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions' | 'app';
+export type UserSettingsSectionId = 'profile' | 'clips' | 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions' | 'app';
 
 export interface UserSettingsSection {
   readonly id: UserSettingsSectionId;
@@ -19,6 +19,7 @@ export interface UserSettingsSection {
  */
 export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
   { id: 'profile', name: 'Profile' },
+  { id: 'clips', name: 'Clips' },
   { id: 'notifications', name: 'Notifications' },
   { id: 'voice', name: 'Voice & video' },
   { id: 'appearance', name: 'Appearance' },

@@ -4,8 +4,8 @@
  * (`LoungeProfileProvider`), so a members row, a message author, a mention, the voice tile menu and the account
  * menu's "Your profile" all open it.
  */
-import type { JSX } from 'react';
-import { Alert, Sheet, Stack, Text, type SheetCloseReason } from '../../../../kit';
+import { lazy, Suspense, type JSX } from 'react';
+import { Alert, Sheet, Skeleton, Stack, Text, type SheetCloseReason } from '../../../../kit';
 import { useProfile } from '../../../../data/profile';
 import { useProfileMembership } from '../../../../data/members';
 import { useUserPresence } from '../../../../data/presence';
@@ -13,6 +13,8 @@ import { ProfileActions } from './ProfileActions';
 import { ProfileSkeleton, ProfileViewConnected } from './ProfileView';
 
 export const PROFILE_SHEET_TITLE = 'Profile';
+
+const PublicClips = lazy(() => import('../replay/PublicClips'));
 
 interface ProfileBodyProps {
   userId: string;
@@ -51,12 +53,19 @@ export function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyP
       );
     case 'ready':
       return (
-        <ProfileViewConnected
-          profile={load.profile}
-          {...(presence === undefined ? {} : { presence })}
-          {...(membership === undefined ? {} : { membership })}
-          actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
-        />
+        <Stack gap="lg">
+          <ProfileViewConnected
+            profile={load.profile}
+            {...(presence === undefined ? {} : { presence })}
+            {...(membership === undefined ? {} : { membership })}
+            actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
+          />
+          {!load.own && (
+            <Suspense fallback={<Skeleton shape="rect" height="lg" />}>
+              <PublicClips userId={load.profile.id} headingAs="h3" />
+            </Suspense>
+          )}
+        </Stack>
       );
   }
 }

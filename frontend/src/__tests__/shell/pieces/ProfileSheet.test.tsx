@@ -27,6 +27,7 @@ vi.mock('../../../api-client/client.gen', async (importOriginal) => {
 const API = 'http://localhost:3000/api';
 let friendRequests: string[];
 let membershipReads: string[];
+let clipReads: string[];
 /** While set, the member entry waits for it. */
 let slowMembership: Promise<void> | null;
 
@@ -42,6 +43,7 @@ const role = (name: string, position: number, isDefault = false) => ({
 beforeEach(() => {
   friendRequests = [];
   membershipReads = [];
+  clipReads = [];
   slowMembership = null;
   let friendship: Record<string, unknown> = { status: null, direction: null, friendshipId: null };
   server.use(
@@ -77,6 +79,10 @@ beforeEach(() => {
       });
     }),
     http.get(`${API}/presence/user/:id`, ({ params }) => HttpResponse.json({ userId: params.id, isOnline: true })),
+    http.get(`${API}/livekit/clips/user/:userId`, ({ params }) => {
+      clipReads.push(String(params.userId));
+      return HttpResponse.json([]);
+    }),
     http.get(`${API}/friends/status/:id`, () => HttpResponse.json(friendship)),
     http.post(`${API}/friends/request/:id`, ({ params }) => {
       friendRequests.push(String(params.id));
@@ -128,6 +134,20 @@ describe('LoungeProfileProvider and ProfileSheet', () => {
     expect(within(sheet()).getByText(/Line one\s+Line two/)).toBeInTheDocument();
     expect(await within(sheet()).findByRole('img', { name: 'Aiko, online' })).toBeInTheDocument();
     expect(sheet()).not.toHaveTextContent('secret@example.com');
+  });
+
+  it('shows their public clips under the profile, and none under your own', async () => {
+    const { user, unmount } = show('u-aiko');
+    await user.click(screen.getByRole('button', { name: 'open u-aiko' }));
+    expect(await within(sheet()).findByText('This user has no public clips to show.')).toBeInTheDocument();
+    expect(clipReads).toEqual(['u-aiko']);
+    unmount();
+
+    const own = show('current-user-1');
+    await own.user.click(screen.getByRole('button', { name: 'open current-user-1' }));
+    await within(sheet()).findByRole('button', { name: 'Edit profile' });
+    expect(within(sheet()).queryByText('Public clips')).toBeNull();
+    expect(clipReads).toEqual(['u-aiko']);
   });
 
   it('Message opens the conversation and closes the Sheet', async () => {

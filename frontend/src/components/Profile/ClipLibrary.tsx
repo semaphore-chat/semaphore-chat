@@ -21,22 +21,12 @@ import {
   PublicOff,
 } from '@mui/icons-material';
 import { format } from 'date-fns';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  livekitControllerGetMyClipsOptions,
-  livekitControllerGetUserPublicClipsOptions,
-  livekitControllerUpdateClipMutation,
-  livekitControllerDeleteClipMutation,
-} from '../../api-client/@tanstack/react-query.gen';
 
-import type { ClipResponseDto as ClipResponse } from '../../api-client/types.gen';
 import { useNotification } from '../../contexts/NotificationContext';
-import { getApiUrl } from '../../config/env';
-import { getAccessToken } from '../../utils/tokenService';
 import { useVideoUrl } from '../../hooks/useVideoUrl';
 import { formatFileSize, getErrorMessage } from '../../utils/format';
-import { invalidateClipQueries } from '../../utils/queryInvalidation';
 import { logger } from '../../utils/logger';
+import { formatClipDuration, useClipActions, useClips, type Clip as ClipResponse } from '../../data/clips';
 import ConfirmDialog from '../Common/ConfirmDialog';
 import EmptyState from '../Common/EmptyState';
 import ShareClipDialog from './ShareClipDialog';
@@ -52,13 +42,6 @@ interface ClipLibraryProps {
   userId: string;
   isOwnProfile: boolean;
 }
-
-// Helper functions outside component to avoid recreation
-const formatDuration = (seconds: number) => {
-  const mins = Math.floor(seconds / 60);
-  const secs = seconds % 60;
-  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-};
 
 // Skeleton card for loading state
 const ClipCardSkeleton: React.FC = memo(() => (
@@ -124,7 +107,7 @@ const ClipCard: React.FC<{
         </Typography>
         <Box display="flex" gap={2} flexWrap="wrap">
           <Typography variant="body2" color="text.secondary">
-            {formatDuration(clip.durationSeconds)}
+            {formatClipDuration(clip.durationSeconds)}
           </Typography>
           <Typography variant="body2" color="text.secondary">
             {formatFileSize(clip.sizeBytes)}
@@ -193,32 +176,13 @@ const ClipCard: React.FC<{
 
 export const ClipLibrary: React.FC<ClipLibraryProps> = ({ userId, isOwnProfile }) => {
   const { showNotification } = useNotification();
-
-  const queryClient = useQueryClient();
-
-  // Fetch clips based on whether viewing own or other's profile
-  const { data: ownClips, isLoading: ownLoading, error: ownError } = useQuery({
-    ...livekitControllerGetMyClipsOptions(),
-    enabled: isOwnProfile,
-  });
-  const { data: publicClips, isLoading: publicLoading, error: publicError } = useQuery({
-    ...livekitControllerGetUserPublicClipsOptions({ path: { userId } }),
-    enabled: !isOwnProfile,
-  });
-
-  const clips = isOwnProfile ? ownClips : publicClips;
-  const isLoading = isOwnProfile ? ownLoading : publicLoading;
-  const error = isOwnProfile ? ownError : publicError;
-
-  const onClipMutationSuccess = () => invalidateClipQueries(queryClient);
-  const { mutateAsync: updateClip } = useMutation({
-    ...livekitControllerUpdateClipMutation(),
-    onSuccess: onClipMutationSuccess,
-  });
-  const { mutateAsync: deleteClip } = useMutation({
-    ...livekitControllerDeleteClipMutation(),
-    onSuccess: onClipMutationSuccess,
-  });
+  const { clips, isLoading, error } = useClips(userId, isOwnProfile);
+  const {
+    togglePublic: handleTogglePublic,
+    remove,
+    download: handleDownload,
+    downloadingClipId,
+  } = useClipActions();
 
   // Share dialog state
   const [shareDialogOpen, setShareDialogOpen] = useState(false);
@@ -228,22 +192,6 @@ export const ClipLibrary: React.FC<ClipLibraryProps> = ({ userId, isOwnProfile }
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [clipToDelete, setClipToDelete] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
-
-  // Download state tracking
-  const [downloadingClipId, setDownloadingClipId] = useState<string | null>(null);
-
-  const handleTogglePublic = useCallback(async (clipId: string, currentValue: boolean) => {
-    try {
-      await updateClip({ path: { clipId }, body: { isPublic: !currentValue } });
-      showNotification(
-        !currentValue ? 'Clip is now visible on your profile' : 'Clip is now private',
-        'success'
-      );
-    } catch (err) {
-      logger.error('Failed to update clip visibility:', err);
-      showNotification(getErrorMessage(err, 'Failed to update clip visibility'), 'error');
-    }
-  }, [updateClip, showNotification]);
 
   const handleOpenDeleteDialog = useCallback((clipId: string) => {
     setClipToDelete(clipId);
@@ -255,8 +203,7 @@ export const ClipLibrary: React.FC<ClipLibraryProps> = ({ userId, isOwnProfile }
 
     setIsDeleting(true);
     try {
-      await deleteClip({ path: { clipId: clipToDelete } });
-      showNotification('Clip deleted', 'success');
+      await remove(clipToDelete);
       setDeleteDialogOpen(false);
       setClipToDelete(null);
     } catch (err) {
@@ -265,7 +212,7 @@ export const ClipLibrary: React.FC<ClipLibraryProps> = ({ userId, isOwnProfile }
     } finally {
       setIsDeleting(false);
     }
-  }, [clipToDelete, deleteClip, showNotification]);
+  }, [clipToDelete, remove, showNotification]);
 
   const handleCloseDeleteDialog = useCallback(() => {
     if (!isDeleting) {
@@ -273,42 +220,6 @@ export const ClipLibrary: React.FC<ClipLibraryProps> = ({ userId, isOwnProfile }
       setClipToDelete(null);
     }
   }, [isDeleting]);
-
-  const handleDownload = useCallback(async (clip: ClipResponse) => {
-    const token = getAccessToken();
-    if (!token) {
-      showNotification('Not authenticated', 'error');
-      return;
-    }
-
-    setDownloadingClipId(clip.id);
-    try {
-      const response = await fetch(getApiUrl(clip.downloadUrl), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (!response.ok) {
-        throw new Error(`Download failed: ${response.status} ${response.statusText}`);
-      }
-
-      const blob = await response.blob();
-      const blobUrl = URL.createObjectURL(blob);
-      try {
-        const link = document.createElement('a');
-        link.href = blobUrl;
-        link.download = clip.filename;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-      } finally {
-        URL.revokeObjectURL(blobUrl);
-      }
-    } catch (err) {
-      logger.error('Failed to download clip:', err);
-      showNotification(getErrorMessage(err, 'Failed to download clip'), 'error');
-    } finally {
-      setDownloadingClipId(null);
-    }
-  }, [showNotification]);
 
   const handleOpenShareDialog = useCallback((clipId: string) => {
     setSelectedClipId(clipId);
