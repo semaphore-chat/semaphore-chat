@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, screen, fireEvent, waitFor } from '@testing-library/react';
 import { renderWithProviders, runAxe, expectNoAxeViolations } from '../test-utils';
 import MessageInput from '../../components/Message/MessageInput';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
@@ -223,6 +223,22 @@ describe('MessageInput', () => {
     });
   });
 
+  describe('double Enter (#832)', () => {
+    it('sends once for two Enter keydowns before a re-render', async () => {
+      const onSendMessage = vi.fn(() => new Promise<void>(() => {}));
+      const { user, input } = setup(onSendMessage);
+      await user.type(input, 'hi');
+
+      act(() => {
+        fireEvent.keyDown(input, { key: 'Enter' });
+        fireEvent.keyDown(input, { key: 'Enter' });
+      });
+
+      expect(onSendMessage).toHaveBeenCalledTimes(1);
+      expect(input.value).toBe('');
+    });
+  });
+
   describe('keyboard shortcuts', () => {
     function setupWith(props: { onEditLastMessage?: () => boolean; onCancelReply?: () => void }) {
       renderWithProviders(
@@ -373,7 +389,7 @@ describe('MessageInput', () => {
       // Move to the second suggestion (alan) before committing.
       await user.keyboard('{ArrowDown}{Enter}');
 
-      expect(input.value).toContain('@Alan');
+      expect(input.value).toContain('@alan');
       expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
       expect(input).not.toHaveAttribute('aria-controls');
       expect(input).not.toHaveAttribute('aria-activedescendant');
@@ -404,7 +420,7 @@ describe('MessageInput', () => {
       await user.keyboard('@a');
       await screen.findAllByRole('option');
       await user.keyboard('{ArrowDown}{Enter}');
-      expect(input.value).toBe('hi @Alan there');
+      expect(input.value).toBe('hi @alan there');
     });
 
     it('picking a mention after moving the caret with a tap inserts it at the caret', async () => {
@@ -414,7 +430,7 @@ describe('MessageInput', () => {
       await user.keyboard('@a');
       const options = await screen.findAllByRole('option');
       await user.click(options[1]);
-      expect(input.value).toBe('hi @Alan there');
+      expect(input.value).toBe('hi @alan there');
     });
 
     it('has no axe violations while the mention dropdown is open', async () => {

@@ -306,6 +306,58 @@ function withStyle(span: MessageSpan, style: StyleFlags): MessageSpan {
   return styled;
 }
 
+/** A mention a message already carries, with the text `spansToText` wrote for it. */
+export interface OwnMention {
+  text: string;
+  span: MessageSpan;
+}
+
+/** The message's own mentions, in the order they appear in it. */
+export function ownMentionsOf(
+  spans: MessageSpan[],
+  channelName?: (channelId: string) => string | undefined,
+): OwnMention[] {
+  return spans.flatMap(span => {
+    const { type, text, userId, channelId, aliasId, specialKind, communityId } = span;
+    const isMention =
+      (type === SpanType.USER_MENTION && userId) ||
+      (type === SpanType.CHANNEL_MENTION && channelId) ||
+      (type === SpanType.ALIAS_MENTION && aliasId) ||
+      type === SpanType.SPECIAL_MENTION ||
+      type === SpanType.COMMUNITY_MENTION;
+    const rendered = isMention ? spansToText([span], channelName) : '';
+    return rendered
+      ? [{ text: rendered, span: { type, text, userId, channelId, aliasId, specialKind, communityId } }]
+      : [];
+  });
+}
+
+/** A character that would make a mention part of a longer name. */
+const NAME_CHAR = /^[\p{L}\p{M}\p{N}_-]/u;
+
+type OwnMentionMatcher = (text: string, at: number) => { length: number; span: MessageSpan } | undefined;
+
+/**
+ * Finds an own mention starting at a position, by its exact text, longest first. Mentions that render alike are
+ * handed out in the message's order; further copies of the text get the last one.
+ */
+function ownMentionMatcher(own: OwnMention[]): OwnMentionMatcher {
+  const byText = new Map<string, MessageSpan[]>();
+  for (const { text, span } of own) byText.set(text, [...(byText.get(text) ?? []), span]);
+  const texts = [...byText.keys()].sort((a, b) => b.length - a.length);
+  const used = new Map<string, number>();
+  return (text, at) => {
+    const found = texts.find(
+      t => text.startsWith(t, at) && !NAME_CHAR.test(text.slice(at + t.length, at + t.length + 2)),
+    );
+    if (!found) return undefined;
+    const spans = byText.get(found)!;
+    const count = used.get(found) ?? 0;
+    used.set(found, count + 1);
+    return { length: found.length, span: { ...spans[Math.min(count, spans.length - 1)] } };
+  };
+}
+
 /**
  * Parse a segment (no fenced code blocks) into spans, handling inline code and
  * composable bold/italic/strikethrough formatting. Mentions are resolved within
@@ -318,7 +370,8 @@ function parseInline(
   userMentions: UserMention[],
   channelMentions: ChannelMention[],
   aliasMentions: AliasMention[],
-  emojiMentions: EmojiMention[] = []
+  emojiMentions: EmojiMention[],
+  matchOwn: OwnMentionMatcher
 ): MessageSpan[] {
   const result: MessageSpan[] = [];
   let buffer = '';
@@ -359,6 +412,15 @@ function parseInline(
       }
     }
 
+    // The message's own mentions come first: a name may hold anything the parser below would split on.
+    const own = matchOwn(text, i);
+    if (own) {
+      flushBuffer();
+      result.push(own.span);
+      i += own.length;
+      continue;
+    }
+
     // Inline formatting delimiters.
     let matched = false;
     for (const { marker, flag } of INLINE_DELIMITERS) {
@@ -376,7 +438,8 @@ function parseInline(
           userMentions,
           channelMentions,
           aliasMentions,
-          emojiMentions
+          emojiMentions,
+          matchOwn
         )
       );
       i = close + marker.length;
@@ -420,15 +483,19 @@ function extractCodeBlockContent(raw: string): string {
  * (verbatim), and ```` ```fenced code blocks``` ```` (verbatim CODE_BLOCK spans).
  * Formatting composes (bold+italic) and mentions still resolve inside formatted
  * runs. Nothing is parsed inside code.
+ *
+ * `ownMentions` (an edit's existing ones) are recognised by their exact text before anything else is parsed.
  */
 export function parseMessageWithMentions(
   text: string,
   userMentions: UserMention[] = [],
   channelMentions: ChannelMention[] = [],
   aliasMentions: AliasMention[] = [],
-  emojiMentions: EmojiMention[] = []
+  emojiMentions: EmojiMention[] = [],
+  ownMentions: OwnMention[] = []
 ): MessageSpan[] {
   const spans: MessageSpan[] = [];
+  const matchOwn = ownMentionMatcher(ownMentions);
 
   // Extract fenced code blocks first so their contents stay verbatim.
   const fenceRegex = /```([\s\S]*?)```/g;
@@ -444,7 +511,8 @@ export function parseMessageWithMentions(
           userMentions,
           channelMentions,
           aliasMentions,
-          emojiMentions
+          emojiMentions,
+          matchOwn
         )
       );
     }
@@ -463,7 +531,8 @@ export function parseMessageWithMentions(
         userMentions,
         channelMentions,
         aliasMentions,
-        emojiMentions
+        emojiMentions,
+        matchOwn
       )
     );
   }

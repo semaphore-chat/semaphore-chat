@@ -85,6 +85,14 @@ export function isDeletedWhileSending(error: Error | undefined): boolean {
   );
 }
 
+/** The message replied to is gone: a resend must not quote it again. */
+export function isQuoteTargetGone(error: Error | undefined): boolean {
+  return (
+    error instanceof SendFailedError &&
+    error.errorCode === ErrorCode.QUOTE_NOT_FOUND
+  );
+}
+
 /**
  * A new send's identity: the nonce the server echoes, and the optimistic row's
  * id. A retry reuses both, which is what makes it safe.

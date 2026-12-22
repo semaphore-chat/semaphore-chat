@@ -7,7 +7,7 @@ import { useFileCache } from "../contexts/AvatarCacheContext";
 import { describeError, sendMessageWithAttachments } from "../utils/attachmentSend";
 import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
 import { findSavedByNonce, messagesQueryKeyFor, type MessagesInfiniteData } from "../utils/optimisticSend";
-import { isDeletedWhileSending } from "../utils/sendAck";
+import { isDeletedWhileSending, isQuoteTargetGone } from "../utils/sendAck";
 import { beginComposerSend } from "./useComposerDraft";
 import type { Span } from "../types/message.type";
 
@@ -88,7 +88,7 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
         send: rawSendMessage,
       });
       if (detached && !result.success && !isDeletedWhileSending(result.error)) {
-        restore(messageContent, files);
+        restore(messageContent, files, isQuoteTargetGone(result.error) ? undefined : replyToId);
       }
       return;
     }
@@ -99,7 +99,7 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
     // An ack can time out for a message the server did save.
     if (clientNonce && findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)) return;
     onError(describeError(result.error, "Failed to send message"));
-    restore(messageContent);
+    restore(messageContent, [], isQuoteTargetGone(result.error) ? undefined : replyToId);
   };
 
   return { handleSendMessage };

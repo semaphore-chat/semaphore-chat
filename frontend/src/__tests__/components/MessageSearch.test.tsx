@@ -83,4 +83,21 @@ describe('MessageSearch (desktop popover)', () => {
     );
     expect(onClose).toHaveBeenCalled();
   });
+
+  it('a thread reply jumps to its parent and names the thread to open (#919)', async () => {
+    server.use(
+      http.get(`${BASE}/api/messages/search/channel/:channelId`, () =>
+        HttpResponse.json([{ ...first, id: 'reply-1', parentMessageId: 'parent-1' }]),
+      ),
+    );
+    const { user } = renderPopover();
+    await user.type(screen.getByPlaceholderText('Search messages...'), 'deploy');
+    await user.click(await screen.findByText('deploy one'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('location')).toHaveTextContent(
+        '/community/c1/channel/ch1?highlight=parent-1&thread=parent-1',
+      ),
+    );
+  });
 });
