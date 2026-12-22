@@ -178,12 +178,12 @@ describe('message alerts with a service worker (#1479)', () => {
     expect(sound).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
+  it.each<[string, (id: string) => [ServerEvents, unknown]]>([
     ['this one read', (id: string) => [ServerEvents.NOTIFICATION_READ, { notificationId: id }]],
     ['it dismissed', (id: string) => [ServerEvents.NOTIFICATION_DISMISSED, { notificationId: id }]],
     ['its DM read', () => [ServerEvents.NOTIFICATIONS_READ, { scope: 'directMessage', directMessageGroupId: 'g-1' }]],
     ['all read', () => [ServerEvents.NOTIFICATIONS_READ, { scope: 'all' }]],
-  ] as const)('takes the alert down when another device reports %s', async (_name, event) => {
+  ])('takes the alert down when another device reports %s', async (_name, event) => {
     const worker = fakeWorker();
     const { emit } = setup();
     const payload = message();
