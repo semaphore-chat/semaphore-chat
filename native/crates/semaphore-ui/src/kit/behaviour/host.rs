@@ -35,6 +35,8 @@ pub struct BehaviourHost {
     pub(crate) last_focus: Option<WeakFocusHandle>,
     /// An Escape is down: its key repeats do nothing (one layer per press).
     pub(crate) escape_down: bool,
+    /// The zoom the layers were opened at (`zoom::changed`).
+    zoom: Option<f32>,
     /// Follows the window's activation for the toast queue's "hidden" reason, frame or not.
     _activation: Option<Subscription>,
 }
@@ -56,6 +58,7 @@ impl BehaviourHost {
             root: cx.focus_handle(),
             last_focus: None,
             escape_down: false,
+            zoom: None,
             _activation: None,
         }
     }
@@ -157,6 +160,12 @@ impl Element for BehaviourRoot {
             (host.announcer.nodes(), host.root.clone())
         });
         self.live = live;
+        if host.update(cx, |host, _| crate::zoom::changed(&mut host.zoom, window)) {
+            let host = host.clone();
+            window.defer(cx, move |window, cx| {
+                overlay::close_anchored(&host, window, cx)
+            });
+        }
         let child = std::mem::replace(&mut self.child, Empty.into_any_element());
         self.child = div()
             .id("kit-behaviour-root")

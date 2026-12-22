@@ -708,6 +708,13 @@ impl<K: Clone + Eq + Hash> Ledger<K> {
         }
     }
 
+    /// Forgets one entry.
+    pub fn remove(&mut self, key: &K) {
+        if let Some((_, bytes)) = self.entries.remove(key) {
+            self.bytes -= bytes;
+        }
+    }
+
     /// The next entry to evict, if over budget, removed from the ledger.
     pub fn pop_victim(&mut self) -> Option<K> {
         let over = self.bytes > self.max_bytes || self.entries.len() > self.max_entries;
@@ -731,6 +738,8 @@ pub struct LruImageCache {
     ledger: Ledger<Resource>,
     items: HashMap<Resource, ImageCacheItem>,
     pub evicted: usize,
+    /// The zoom of the last load: its copies are shrunk for it (`drop_scaled`).
+    ui_zoom: Option<f32>,
 }
 
 impl LruImageCache {
@@ -739,6 +748,7 @@ impl LruImageCache {
             ledger: Ledger::new(max_bytes),
             items: HashMap::new(),
             evicted: 0,
+            ui_zoom: None,
         })
     }
 
@@ -748,6 +758,7 @@ impl LruImageCache {
             ledger: Ledger::with_entries(max_bytes, max_entries),
             items: HashMap::new(),
             evicted: 0,
+            ui_zoom: None,
         })
     }
 
@@ -776,6 +787,27 @@ impl LruImageCache {
             }
         }
     }
+
+    /// Lets go of the copies shrunk for a scale, and their GPU copies: after a zoom they are
+    /// never drawn again, and would hold the budget until it filled.
+    fn drop_scaled(&mut self, window: &mut Window, cx: &mut App) {
+        let held = self.ledger.bytes();
+        let scaled: Vec<Resource> = self
+            .items
+            .keys()
+            .filter(|resource| sized(resource).is_some_and(|(_, _, scale)| scale.is_some()))
+            .cloned()
+            .collect();
+        for resource in scaled {
+            self.ledger.remove(&resource);
+            if let Some(item) = self.items.remove(&resource)
+                && let Some(Ok(image)) = item.get()
+            {
+                cx.drop_image(image, Some(window));
+            }
+        }
+        DECODED_BYTES.fetch_sub(held - self.ledger.bytes(), Ordering::Relaxed);
+    }
 }
 
 fn image_bytes(image: &RenderImage) -> usize {
@@ -791,6 +823,11 @@ impl ImageCache for LruImageCache {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
+        // The window's zoom, not its scale factor: a cache is shared by windows on monitors of
+        // different scales, which would empty it in turns.
+        if crate::zoom::changed(&mut self.ui_zoom, window) {
+            self.drop_scaled(window, cx);
+        }
         let held = self.ledger.bytes();
         let key = scaled_key(resource, window.scale_factor());
         let resource = &key;

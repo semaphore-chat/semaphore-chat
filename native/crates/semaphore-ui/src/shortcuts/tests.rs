@@ -1,8 +1,9 @@
 //! The sheet's list against the web's, its Mac labels, and its two ways to close.
 
 use super::{SHORTCUTS, ShortcutSheet, ShortcutSheetEvent, shortcut_groups};
-use crate::dms::rig::{Rig, rig};
+use crate::dms::rig::{Rig, rig, rig_sized};
 use core::prelude::v1::test;
+use gpui_kit::test::TestWindowExt as _;
 use gpui_kit::*;
 
 /// One web shortcut: what it does, and the key caps a Linux or Windows build shows.
@@ -43,6 +44,17 @@ const WEB: &[WebGroup] = &[
     ("Help", &[("Show keyboard shortcuts", &["Ctrl", "/"])]),
 ];
 
+/// The desktop app's own group, which the web (zoomed by the browser) doesn't list; it goes
+/// before "Help".
+const DESKTOP: WebGroup = (
+    "View",
+    &[
+        ("Zoom in", &["Ctrl", "+"]),
+        ("Zoom out", &["Ctrl", "-"]),
+        ("Reset zoom", &["Ctrl", "0"]),
+    ],
+);
+
 fn sheet(cx: &mut TestAppContext) -> Rig<ShortcutSheet, ShortcutSheetEvent> {
     rig(cx, 900., ShortcutSheet::new)
 }
@@ -61,7 +73,9 @@ fn every_web_shortcut_is_listed() {
             )
         })
         .collect();
-    let expected: Vec<ListedGroup> = WEB
+    let mut groups = WEB.to_vec();
+    groups.insert(groups.len() - 1, DESKTOP);
+    let expected: Vec<ListedGroup> = groups
         .iter()
         .map(|(group, rows)| {
             (
@@ -103,4 +117,23 @@ fn escape_emits_close(cx: &mut TestAppContext) {
     rig.with(cx, |_, window, _| window.activate_window());
     cx.simulate_keystrokes(rig.window, "escape");
     assert_eq!(rig.events(), [ShortcutSheetEvent::Close]);
+}
+
+/// A short window (200 % on a laptop, say): the list scrolls, Close stays inside the window.
+#[gpui_kit::test]
+fn close_stays_in_a_short_window(cx: &mut TestAppContext) {
+    for width in [900., 390.] {
+        let rig: Rig<ShortcutSheet, ShortcutSheetEvent> =
+            rig_sized(cx, width, 400., ShortcutSheet::new);
+        rig.with(cx, |_, window, _| {
+            let close = window.find("shortcuts-close").bounds();
+            let panel = window.find("dialog-panel").bounds();
+            assert!(
+                close.bottom() <= panel.bottom() && panel.bottom() <= px(400.),
+                "Close ends at {:?} in a panel ending at {:?}",
+                close.bottom(),
+                panel.bottom()
+            );
+        });
+    }
 }

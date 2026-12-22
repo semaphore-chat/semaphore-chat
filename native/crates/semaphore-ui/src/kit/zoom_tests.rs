@@ -2,6 +2,8 @@
 //! see UI px, and the effective scale is the platform scale times the zoom.
 
 use crate::dms::rig::{Rig, rig_sized};
+use crate::kit::{BehaviourRoot, Dialog, Menu, MenuItem};
+use crate::messages::{LruImageCache, SizeHint};
 use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::TestWindowExt as _;
@@ -395,6 +397,68 @@ fn the_resize_edges_follow_the_zoom(cx: &mut TestAppContext) {
         }
         assert_eq!(pressed_at(width / 2., height / 2.), None, "at {zoom}");
     }
+}
+
+// A cache keeps one copy of a picture: the last zoom's is dropped. A monitor of another scale
+// (the cache is shared between windows) drops nothing.
+#[gpui_kit::test]
+fn a_zoom_drops_the_copies_shrunk_for_the_old_one(cx: &mut TestAppContext) {
+    let cache = cx.update(|cx| LruImageCache::new(1 << 20, cx));
+    let picture = SizeHint::AVATAR.apply(Resource::Embedded("picture".into()));
+    let drawn = cache.clone();
+    // An image is loaded while a frame draws it.
+    let rig = host(cx, 800., 600., move |_, _| {
+        let (cache, picture) = (drawn.clone(), picture.clone());
+        canvas(
+            move |_, window, cx| {
+                cache.update(cx, |cache, cx| {
+                    cache.load(&picture, window, cx);
+                });
+            },
+            |_, _, _, _| {},
+        )
+        .size_full()
+        .into_any_element()
+    });
+    let held = |cx: &mut TestAppContext| {
+        let cache = cache.clone();
+        rig.with(cx, move |_, _, cx| cache.read(cx).keys())
+    };
+
+    assert_eq!(held(cx).len(), 1);
+    let vcx = VisualTestContext::from_window(rig.window, cx);
+    vcx.simulate_scale_factor_change(1.25);
+    assert_eq!(held(cx).len(), 2, "another monitor's copy is its own");
+
+    rig.with(cx, |_, window, cx| window.set_ui_zoom(2.0, cx));
+    assert_eq!(held(cx), [Resource::Embedded("picture#88x88c1@2.5".into())]);
+}
+
+// Menus are anchored to points and elements a zoom moves; dialogs stay.
+#[gpui_kit::test]
+fn a_zoom_closes_menus_and_keeps_dialogs(cx: &mut TestAppContext) {
+    let asked = Rc::new(RefCell::new(Vec::new()));
+    let log = asked.clone();
+    let rig = host(cx, 800., 600., move |_, _| {
+        let (menu, dialog) = (log.clone(), log.clone());
+        BehaviourRoot::new(
+            div()
+                .size_full()
+                .child(Dialog::new("dialog", "Stays").on_close(move |_, _| {
+                    dialog.borrow_mut().push("dialog");
+                }))
+                .child(
+                    Menu::new("More", [MenuItem::new("one", "One", |_, _| {})])
+                        .on_close(move |_, _, _| menu.borrow_mut().push("menu")),
+                ),
+        )
+        .into_any_element()
+    });
+    rig.with(cx, |_, _, _| {});
+    assert!(asked.borrow().is_empty());
+    rig.with(cx, |_, window, cx| window.set_ui_zoom(1.5, cx));
+    rig.with(cx, |_, _, _| {});
+    assert_eq!(asked.borrow().as_slice(), ["menu"]);
 }
 
 struct FakeInputHandler {

@@ -2,15 +2,17 @@
 //! from, an intensity, and a live preview. Laid out as the web's appearance card
 //! (`pages/SettingsPage.tsx`) until the settings screens are converted (epic #848, B16); the colour
 //! row is the base colour's, as the design system has it. Core shows a pick at once, so each one
-//! goes out as it's made.
+//! goes out as it's made. Under them, whatever the account's settings are doing, this device's zoom.
 
 use super::shell::{caption, section, segmented, tab_page};
 use super::{AppearanceEvent, AppearanceSettings};
-use crate::kit::{Skeleton, Variant, spacing, text};
+use crate::kit::{SelectField, Skeleton, Variant, spacing, text};
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::{Sem, SemTheme, ThemeInput, system_mode};
+use crate::zoom::ZOOM_STEPS;
 use gpui_kit::base;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -97,7 +99,45 @@ fn intensity_hint(intensity: ThemeIntensity) -> &'static str {
     }
 }
 
+/// "150%".
+pub(super) fn zoom_label(percent: u16) -> SharedString {
+    format!("{percent}%").into()
+}
+
+/// The select's row for `percent`.
+pub(super) fn zoom_row(percent: u16) -> Option<usize> {
+    ZOOM_STEPS.iter().position(|step| *step == percent)
+}
+
 impl AppearanceSettings {
+    pub(super) fn on_zoom(
+        &mut self,
+        _: &Entity<SelectState<Vec<SharedString>>>,
+        event: &SelectEvent<Vec<SharedString>>,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let SelectEvent::Confirm(Some(label)) = event else {
+            return;
+        };
+        if let Some(percent) = ZOOM_STEPS
+            .into_iter()
+            .find(|step| zoom_label(*step) == *label)
+        {
+            cx.emit(AppearanceEvent::SetZoom(percent));
+        }
+    }
+
+    fn zoom_section(&self, cx: &mut Context<Self>) -> Div {
+        section("Zoom", cx)
+            .child(SelectField::new("appearance-zoom", &self.zoom, "Zoom"))
+            .child(caption(
+                "Makes everything in the app bigger or smaller, on this device. Ctrl + and Ctrl - \
+                 do the same; Ctrl 0 goes back to 100%.",
+                cx,
+            ))
+    }
+
     fn update(&mut self, patch: AppearancePatch, cx: &mut Context<Self>) {
         cx.emit(AppearanceEvent::Update(patch));
     }
@@ -132,7 +172,12 @@ impl Render for AppearanceSettings {
             "Appearance",
             Some("Pick a colour and the app works out the rest. Changes apply as you go.".into()),
             Vec::new(),
-            body,
+            div()
+                .flex()
+                .flex_col()
+                .gap(spacing(3.))
+                .child(body)
+                .child(self.zoom_section(cx)),
             cx,
         )
     }
