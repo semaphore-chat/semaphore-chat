@@ -596,12 +596,12 @@ build/icon.ico`) and electron-builder's NSIS templates; its behaviour is summari
 | | Electron (electron-builder) | Native |
 |---|---|---|
 | Mode | assisted; per-user by default, an all-users option elevates through UAC | assisted; **per-user only**, `RequestExecutionLevel user`, never elevates |
-| Install directory | `%LOCALAPPDATA%\Programs\Semaphore Chat`, changeable on the directory page | the same |
-| Shortcuts | Start menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Semaphore Chat.lnk`) and desktop (`%USERPROFILE%\Desktop\Semaphore Chat.lnk`) | the same names and targets |
+| Install directory | `%LOCALAPPDATA%\Programs\Semaphore Chat`, changeable on the directory page | `%LOCALAPPDATA%\Programs\Semaphore`, changeable (see "Beside the Electron app") |
+| Shortcuts | Start menu (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Semaphore Chat.lnk`) and desktop (`%USERPROFILE%\Desktop\Semaphore Chat.lnk`) | the same names; `Semaphore.lnk` where the name already starts something else |
 | Add/Remove Programs | `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<GUID>`: DisplayName `Semaphore Chat <version>`, DisplayVersion, Publisher, DisplayIcon, UninstallString, QuietUninstallString, EstimatedSize, NoModify/NoRepair | `HKCU\...\Uninstall\app.semaphorechat.semaphore` with the same value set |
 | `semaphore://` | `HKCU\Software\Classes\semaphore`: `URL Protocol`, `DefaultIcon`, `shell\open\command` = `"<exe>" -- "%1"` (the `--` ends the app's options, so a link can't add one) | the same values the app writes itself (`semaphore-platform-desktop/src/links.rs::registry_values`), so its own status check recognises the registration. The uninstaller also removes the older `"<exe>" "%1"` form, which the app rewrites on its next start |
 | Run after finish | finish-page "Run" checkbox | the same |
-| Upgrade | closes the running app, runs the previous version's uninstaller silently, then installs | the same (`/S _?=<old dir>`) |
+| Upgrade | closes the running app, runs the previous version's uninstaller silently, then installs | closes the app, installs, then deletes the previous copy's files by name; runs no uninstaller |
 | Compression | electron-builder's default (7z/LZMA) | solid LZMA (`SetCompressor /SOLID lzma`) |
 | Icon | `frontend/build/icon.ico` | the same file as `native/packaging/windows/semaphore-chat.ico`: both are rendered from `branding/` by `scripts/brand-assets.sh`. The exe embeds it as icon 1, so the shortcuts, `DisplayIcon` and `DefaultIcon` point at the exe |
 | App id | `com.semaphorechat.app` | `app.semaphorechat.semaphore`, the native client's own id, so both apps can be installed side by side |
@@ -611,13 +611,39 @@ The installer also:
 - closes the running `semaphore-app.exe` of the current user before touching its files: an
   interactive install asks first and aborts with exit code 2 on Cancel; `/S` closes it without
   asking; a graceful `taskkill` is retried, then a forced one, then it refuses with a message;
-- removes the previous version by running its uninstaller from `%TEMP%` with
-  `/S _?=<old install dir>`, and aborts with a clear message if that fails;
+- upgrades without running any uninstaller: the new exe is written beside the old one and
+  swapped in, and only after the registry names the new copy are the previous one's files deleted,
+  so a failed install leaves a copy that starts;
 - deletes the `semaphore://` key on uninstall **only** when it points at the installed exe, so
   uninstalling the native client does not break an Electron install that owns the scheme;
 - never deletes the user's data directory (settings, session): Electron's
   `deleteAppDataOnUninstall` defaults to false and this installer has no switch for it;
 - adds no services, scheduled tasks, firewall rules or `%PATH%` entries.
+
+### Beside the Electron app
+
+Electron (electron-builder, `productName: Semaphore Chat`) owns
+`%LOCALAPPDATA%\Programs\Semaphore Chat`, `Uninstall Semaphore Chat.exe`, `Semaphore Chat.exe`
+and the `Semaphore Chat.lnk` shortcuts, and its uninstaller deletes its whole folder. Native
+0.10 to 0.14 used the same folder, uninstaller and shortcut names, so installing or updating one
+could remove the other. Since then:
+
+- the native folder is `Programs\Semaphore` and its uninstaller `Uninstall Semaphore.exe`;
+- an upgrade of a copy recorded in the old default folder, or in any folder that also holds
+  `Semaphore Chat.exe`, moves to the new default. `/D=` into a folder holding Electron is
+  redirected the same way. Any other chosen folder stays;
+- the old `Uninstall Semaphore Chat.exe` is deleted only if its version resource's
+  `FileDescription` is `Semaphore Chat installer` (every native installer's). Left in Electron's
+  folder it would read native's new `InstallLocation`, and Electron's next update runs it. It is
+  never run, and Electron's (another description) is left alone;
+- a `Semaphore Chat.lnk` that starts something other than `semaphore-app.exe` is left alone, and
+  native's shortcut is named `Semaphore.lnk`. The uninstaller deletes only shortcuts that start
+  its own exe.
+
+Not covered: a pin to the taskbar made on the old folder's exe points at a file that is gone
+after the move, and has to be pinned again. Electron's own installer and uninstaller still
+replace or delete `Semaphore Chat.lnk` even when it is native's; the next native update creates
+it again.
 
 ### Silent switches
 
@@ -627,7 +653,7 @@ The installer also:
 | `/D=<dir>` | Install directory (NSIS convention: last argument, unquoted, absolute) |
 | `/RELAUNCH` | With `/S` only (read with `GetOptions`): check up to 30 times, half a second apart, for the running app to quit before closing it; start the installed `semaphore-app.exe` once the install succeeded, as the installing user (the installer is per-user, never elevated); on a failed install, start whatever copy is still installed and write `install-failed` beside the installer for the app to report. The updater's "Restart to update" runs `/S /RELAUNCH` |
 | `/currentuser` | Ignored (unknown switches are ignored); there is no all-users mode |
-| `Uninstall Semaphore Chat.exe /S` | Silent uninstall (`QuietUninstallString` points here) |
+| `Uninstall Semaphore.exe /S` | Silent uninstall (`QuietUninstallString` points here) |
 
 There is no license page, matching the commented-out `license` option in
 `frontend/electron-builder.yml`; the third-party licences are installed as
@@ -676,14 +702,15 @@ stock NSIS 3.08, `7z`) with no network:
   `1.2.3-rc.1`;
 - checks the artifact name, the `.sha256` content and `sha256sum -c`;
 - lists the installer with `7z` and requires the exe, `THIRD-PARTY-LICENCES.txt` and
-  `Uninstall Semaphore Chat.exe` inside, solid LZMA and NSIS-3 Unicode;
+  `Uninstall Semaphore.exe` inside, solid LZMA and NSIS-3 Unicode;
 - from the script text: every registry key written by the install section is deleted by the
-  uninstall section (directly or through a parent key), every `CreateShortCut` has a matching
-  `Delete`, each installed file has its own `Delete` and the directory is removed only if empty, `%APPDATA%` is never touched,
+  uninstall section (directly or through a parent key), every shortcut that can be created is
+  removed, and only when it starts this copy, each installed file has its own `Delete` and the directory is removed only if empty, `%APPDATA%` is never touched,
   `semaphore://` has `-- "%1"`, and the Add/Remove Programs values exist;
+- the rules under "Beside the Electron app": the names, when a copy moves, no uninstaller run;
 - the updater's run: `/RELAUNCH` is read with `GetOptions` only when silent, the install waits
   for the app before closing it, the installed exe is started with a plain `Exec` (no `runas`,
-  no elevation) from `.onInstSuccess`, and from `.onInstFailed` only if it still exists, which
+  no elevation) from `.onInstSuccess`, and from `.onInstFailed` the registered copy if it still exists, which
   also writes the `install-failed` marker the app reads; the flags match `INSTALLER_ARGS` in
   `update/installer.rs`.
 
@@ -703,7 +730,7 @@ The workflow uploads `native-windows-installer`; run these against a Windows mac
 disposable VM) with the artifact from the *next* `native-package` run:
 
 1. Run `Semaphore-Chat-Native-Setup-<version>-x64.exe` interactively. The directory page shows
-   `%LOCALAPPDATA%\Programs\Semaphore Chat`; no UAC prompt; the finish-page Run box starts the
+   `%LOCALAPPDATA%\Programs\Semaphore`; no UAC prompt; the finish-page Run box starts the
    app; both shortcuts exist.
 2. Sign in, then open `semaphore://join/<code>` from `Start > Run`: the running app (or a fresh
    one) receives the link. `reg query HKCU\Software\Classes\semaphore\shell\open\command`
@@ -714,7 +741,7 @@ disposable VM) with the artifact from the *next* `native-package` run:
    (after the OK prompt when interactive), the upgrade completes, there is still exactly one
    entry in Settings > Apps, and the shortcuts still work.
 5. Silent: `Semaphore-Chat-Native-Setup-<version>-x64.exe /S /D=C:\Temp\sc-test`, exit code 0,
-   no window; then `"C:\Temp\sc-test\Uninstall Semaphore Chat.exe" /S`, exit code 0; the
+   no window; then `"C:\Temp\sc-test\Uninstall Semaphore.exe" /S`, exit code 0; the
    directory, shortcuts, ARP entry and `HKCU\Software\app.semaphorechat.semaphore` are gone and
    the app's data directory is still there.
 6. Update (epic #848 A7): install 0.1.0 with the installer, publish 0.1.1 to the feed, start
@@ -724,6 +751,21 @@ disposable VM) with the artifact from the *next* `native-package` run:
    of 0.1.0 on the same machine only announces 0.1.1.
 7. If the Electron app is installed too: note which app opens `semaphore://` after each install,
    then uninstall the native client and confirm the Electron registration still works.
+8. The shared folder (native 0.14.0 and the Electron installer, each order, then the new native
+   installer; take a VM snapshot first). In each case Settings > Apps must still uninstall
+   Electron without removing native, and the reverse.
+   - **Native 0.14.0 only.** Update it through the app. It restarts from `Programs\Semaphore`,
+     `Programs\Semaphore Chat` is gone, one Settings entry, both shortcuts start the new exe,
+     `semaphore://` opens it. A later update stays in `Programs\Semaphore`.
+   - **Electron, then native 0.14.0, then new.** Native moves; `Semaphore Chat.exe` stays and
+     starts; `Uninstall Semaphore Chat.exe` is gone (Settings cannot uninstall Electron until
+     Electron's next update or reinstall writes it again: check that reinstalling does, and that
+     native survives it).
+   - **Native 0.14.0, then Electron, then new.** Native moves; `Semaphore Chat.exe`, its
+     uninstaller and its `Semaphore Chat.lnk` shortcuts are unchanged; native's shortcuts are
+     `Semaphore.lnk`. Uninstall native: Electron still starts. Repeat, uninstalling Electron
+     instead: native still starts.
+   - A custom folder without Electron stays where it was chosen, with other files in it kept.
 
 ### Known limits
 
