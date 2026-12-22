@@ -388,6 +388,33 @@ describe('ChannelPermissionsService', () => {
       );
     });
 
+    it('anti-escalation: an action the actor doesn\'t hold, added as an allow', async () => {
+      permissions.getCommunityActions.mockResolvedValue([
+        A.MANAGE_CHANNEL_PERMISSIONS,
+      ]);
+      await expect(
+        service.replaceOverwrites(
+          CHANNEL,
+          {
+            preset: ChannelPreset.CUSTOM,
+            overwrites: [
+              {
+                targetType: OverwriteTarget.EVERYONE,
+                allow: [A.ATTACH_FILES],
+                deny: [],
+              },
+            ],
+          },
+          admin,
+        ),
+      ).rejects.toThrow(
+        new ForbiddenException(
+          "You can't change permissions you don't have: ATTACH_FILES",
+        ),
+      );
+      expect(db.$transaction).not.toHaveBeenCalled();
+    });
+
     it('anti-escalation is checked on the DIFF: removing an entry needs its actions too', async () => {
       // Stored: EVERYONE deny ATTACH_FILES. The actor (no ATTACH_FILES)
       // submits an empty set, i.e. deletes it.

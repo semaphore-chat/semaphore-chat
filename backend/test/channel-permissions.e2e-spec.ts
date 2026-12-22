@@ -168,6 +168,63 @@ describe('Channel permissions (e2e)', () => {
     await app.close();
   });
 
+  describe('allowing an action the actor does not hold', () => {
+    let limited: string;
+    let limitedRoleId: string;
+
+    beforeAll(async () => {
+      const user = { username: 'cp-limited', password: 'Password123!' };
+      const userId = (await registerUser(app, user)).id;
+      limited = (await loginUser(app, user.username, user.password))
+        .accessToken;
+      await as('owner')
+        .post('/api/membership', { userId, communityId })
+        .expect(201);
+      limitedRoleId = (
+        await db.role.create({
+          data: {
+            name: 'Permission manager only',
+            communityId,
+            position: 1000,
+            actions: [RbacActions.MANAGE_CHANNEL_PERMISSIONS],
+          },
+        })
+      ).id;
+      await db.userRoles.deleteMany({ where: { userId, communityId } });
+      await db.userRoles.create({
+        data: { userId, communityId, roleId: limitedRoleId },
+      });
+    });
+
+    // Each case starts from nothing stored, so it is the added allow alone
+    beforeEach(async () => {
+      await db.channelPermissionOverwrite.deleteMany({
+        where: { channelId: generalId },
+      });
+    });
+
+    it.each(['ROLE', 'EVERYONE'])('is refused on %s', async (targetType) => {
+      const res = await http()
+        .put(`/api/channels/${generalId}/overwrites`)
+        .set('Authorization', `Bearer ${limited}`)
+        .send({
+          preset: 'CUSTOM',
+          overwrites: [
+            {
+              targetType,
+              ...(targetType === 'ROLE' && { roleId: limitedRoleId }),
+              allow: [RbacActions.ATTACH_FILES],
+              deny: [],
+            },
+          ],
+        })
+        .expect(403);
+      expect((res.body as { message: string }).message).toBe(
+        "You can't change permissions you don't have: ATTACH_FILES",
+      );
+    });
+  });
+
   describe('migration backfill', () => {
     it('grants the new actions to roles that had the equivalent before', async () => {
       const sql = readFileSync(
