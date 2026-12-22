@@ -234,6 +234,32 @@ describe('useVoiceForegroundResync', () => {
       expect(actions.joinVoiceChannel).not.toHaveBeenCalled();
     });
 
+    it('keeps a DM call muted across the rejoin, and hands that to the Retry after giving up', async () => {
+      const room = { ...deadRoom(), localParticipant: { isMicrophoneEnabled: false } };
+      const actions = createActions();
+      actions.joinDmVoice.mockRejectedValue(new Error('offline'));
+      renderHook(() =>
+        useVoiceForegroundResync({
+          room: room as unknown as Room,
+          state: createVoiceState({
+            contextType: VoiceSessionType.Dm,
+            currentChannelId: null,
+            channelName: null,
+            communityId: null,
+            currentDmGroupId: 'dm-1',
+            dmGroupName: 'Alice & Bob',
+          }),
+          actions,
+        })
+      );
+
+      await fireVisibilityChange();
+      await advance(10 * 60_000);
+
+      expect(actions.joinDmVoice).toHaveBeenLastCalledWith('dm-1', 'Alice & Bob', { startMuted: true, quiet: true });
+      expect(actions.endVoiceSession).toHaveBeenCalledWith(VoiceEndReason.ReconnectFailed, 'offline', true);
+    });
+
     it('dispatches SetDisconnected when context state is too incomplete to rejoin', async () => {
       const actions = createActions();
       renderHook(() =>

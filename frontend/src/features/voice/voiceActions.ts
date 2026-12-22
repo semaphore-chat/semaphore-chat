@@ -724,7 +724,8 @@ export async function joinVoiceChannel(
     attemptFailed(
       attempt,
       error,
-      { type: 'channel', channelId, channelName, communityId, isPrivate, createdAt },
+      // Retry keeps a muted join muted
+      { type: 'channel', channelId, channelName, communityId, isPrivate, createdAt, ...(startMuted && { startMuted }) },
       dispatch,
     );
     setRoom(null);
@@ -831,6 +832,8 @@ export async function endVoiceSession(
   reason: VoiceEndReason,
   deps: VoiceActionDeps,
   error: string | null = null,
+  /** The mic was off: a Retry of this call must join muted. */
+  startMuted = false,
 ) {
   const { dispatch, getRoom, setRoom } = deps;
   const room = getRoom();
@@ -839,7 +842,7 @@ export async function endVoiceSession(
   logger.warn('[Voice] Voice session ended:', reason, error ?? '');
 
   setRoom(null);
-  dispatch({ type: VoiceActionType.SetDisconnected, payload: { reason, error } });
+  dispatch({ type: VoiceActionType.SetDisconnected, payload: { reason, error, ...(startMuted && { startMuted }) } });
   // Don't let a page refresh rejoin (it would kick the other device).
   clearConnectionState();
   setUpdateDeferred(false);
@@ -932,6 +935,7 @@ export async function joinDmVoice(
       contextType: VoiceSessionType.Dm,
       dmGroupId,
       dmGroupName,
+      micMuted: !room.localParticipant.isMicrophoneEnabled,
     });
 
     if (!quiet) playSound(Sounds.connected);
@@ -946,7 +950,7 @@ export async function joinDmVoice(
     logger.error("Failed to join DM voice call:", error);
     const message = error instanceof Error ? error.message : "Failed to join DM voice call";
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
-    attemptFailed(attempt, error, { type: 'dm', dmGroupId, dmGroupName }, dispatch);
+    attemptFailed(attempt, error, { type: 'dm', dmGroupId, dmGroupName, ...(startMuted && { startMuted }) }, dispatch);
     setRoom(null);
     throw error;
   } finally {

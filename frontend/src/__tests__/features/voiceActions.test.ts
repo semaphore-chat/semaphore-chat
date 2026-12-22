@@ -322,6 +322,23 @@ describe('voiceActions', () => {
         expect(savedCall()).toMatchObject({ channelId: 'ch-1', micMuted: false });
       });
 
+      it('a DM join that starts muted saves micMuted', async () => {
+        mockRoomInstance.localParticipant.isMicrophoneEnabled = false;
+        await joinDmVoice(
+          { dmGroupId: 'dm-1', dmGroupName: 'DM', user: params.user, connectionInfo: params.connectionInfo, startMuted: true },
+          createMockDeps(),
+        );
+        expect(savedCall()).toMatchObject({ dmGroupId: 'dm-1', micMuted: true });
+      });
+
+      it('a DM join with the mic on saves micMuted false', async () => {
+        await joinDmVoice(
+          { dmGroupId: 'dm-1', dmGroupName: 'DM', user: params.user, connectionInfo: params.connectionInfo },
+          createMockDeps(),
+        );
+        expect(savedCall()).toMatchObject({ dmGroupId: 'dm-1', micMuted: false });
+      });
+
       it('updates the saved micMuted when the local mic is muted later', async () => {
         await joinVoiceChannel(params, createMockDeps());
         vi.mocked(getCachedItem).mockImplementation((key: string) =>
@@ -1595,6 +1612,30 @@ describe('voiceActions resilience (#309)', () => {
       });
     });
 
+    it('a failed muted join is retried muted (channel and DM)', async () => {
+      const { livekitControllerGenerateDmToken } = await import('../../api-client/sdk.gen');
+      vi.mocked(livekitControllerGenerateToken).mockRejectedValueOnce({ statusCode: 500, message: 'boom' });
+      vi.mocked(livekitControllerGenerateDmToken).mockRejectedValueOnce({ statusCode: 500, message: 'boom' });
+      const deps = createMockDeps();
+
+      await expect(joinVoiceChannel({ ...params, startMuted: true }, deps)).rejects.toBeDefined();
+      await expect(
+        joinDmVoice(
+          { dmGroupId: 'dm-1', dmGroupName: 'Alice', user: params.user, connectionInfo: params.connectionInfo, startMuted: true },
+          deps,
+        ),
+      ).rejects.toBeDefined();
+
+      const targets = deps.dispatch.mock.calls
+        .map(([a]) => a)
+        .filter((a) => a.type === VoiceActionType.SetJoinFailure)
+        .map((a) => a.payload.target);
+      expect(targets).toEqual([
+        expect.objectContaining({ type: 'channel', startMuted: true }),
+        expect.objectContaining({ type: 'dm', startMuted: true }),
+      ]);
+    });
+
     it('a successful join is logged, then gets its ICE summary', async () => {
       vi.useFakeTimers();
       try {
@@ -1697,6 +1738,19 @@ describe('voiceActions resilience (#309)', () => {
       expect(deps.setRoom).toHaveBeenCalledWith(null);
       expect(mockRoomInstance.disconnect).toHaveBeenCalled();
       expect(voicePresenceControllerLeavePresence).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('endVoiceSession with the mic off', () => {
+    it('passes that on, for a Retry', async () => {
+      const deps = createMockDeps();
+
+      await endVoiceSession(VoiceEndReason.ReconnectFailed, deps, null, true);
+
+      expect(deps.dispatch).toHaveBeenCalledWith({
+        type: VoiceActionType.SetDisconnected,
+        payload: { reason: VoiceEndReason.ReconnectFailed, error: null, startMuted: true },
+      });
     });
   });
 

@@ -1,6 +1,7 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 import { logger } from '../utils/logger';
-import { computeVoiceLevel } from '../utils/audioLevel';
+import { useMicTest } from '../data/micTest';
+import { useCameraPreview } from '../data/cameraPreview';
 import type { MediaDeviceInfo as DeviceInfo } from './useDeviceSettings';
 
 interface UseDeviceTestOptions {
@@ -15,8 +16,8 @@ interface UseDeviceTestReturn {
   audioLevel: number;
   /** Un-doubled audio level (0-100) matching the VAD threshold scale */
   rawAudioLevel: number;
-  testAudioInput: () => Promise<void>;
-  testVideoInput: () => Promise<void>;
+  testAudioInput: () => void;
+  testVideoInput: () => void;
   stopAudioTest: () => void;
   stopVideoTest: () => void;
 }
@@ -35,11 +36,9 @@ export function getDeviceLabel(device: DeviceInfo): string {
 /**
  * useDeviceTest Hook
  *
- * Encapsulates all audio/video device testing logic including stream
- * acquisition, audio-level analysis via AnalyserNode, and cleanup.
- *
- * Both DeviceSettingsDialog and VoiceSettings use this hook to avoid
- * duplicating the same ~80 lines of test plumbing.
+ * The classic settings panel's two tests, on top of the capture hooks the new
+ * settings page uses: each test owns its own stream, and a stream that only
+ * arrives after its test was stopped (or the panel closed) is stopped at once.
  */
 export function useDeviceTest({
   videoRef,
@@ -48,140 +47,41 @@ export function useDeviceTest({
 }: UseDeviceTestOptions): UseDeviceTestReturn {
   const [testingAudio, setTestingAudio] = useState(false);
   const [testingVideo, setTestingVideo] = useState(false);
-  const [audioLevel, setAudioLevel] = useState(0);
-  const [rawAudioLevel, setRawAudioLevel] = useState(0);
 
-  const testStreamRef = useRef<MediaStream | null>(null);
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const analyserRef = useRef<AnalyserNode | null>(null);
-  const animationFrameRef = useRef<number | null>(null);
+  // Stable per chosen device: a new identity reopens the capture
+  const audio = useMemo(() => getAudioConstraints?.() ?? true, [getAudioConstraints]);
+  const video = useMemo(() => {
+    const constraints = getVideoConstraints?.();
+    return typeof constraints === 'object' ? constraints : null;
+  }, [getVideoConstraints]);
 
-  const stopAudioTest = useCallback(() => {
-    if (animationFrameRef.current) {
-      cancelAnimationFrame(animationFrameRef.current);
-      animationFrameRef.current = null;
-    }
+  const mic = useMicTest(testingAudio, audio);
+  const camera = useCameraPreview(testingVideo, video);
 
-    if (audioContextRef.current) {
-      audioContextRef.current.close();
-      audioContextRef.current = null;
-    }
-
-    if (testStreamRef.current) {
-      testStreamRef.current.getAudioTracks().forEach((track) => track.stop());
-      // Only null out the stream if there are no remaining video tracks
-      if (testStreamRef.current.getVideoTracks().length === 0) {
-        testStreamRef.current = null;
-      }
-    }
-
-    analyserRef.current = null;
-    setAudioLevel(0);
-    setRawAudioLevel(0);
-    setTestingAudio(false);
-  }, []);
-
-  const stopVideoTest = useCallback(() => {
-    if (testStreamRef.current) {
-      testStreamRef.current.getVideoTracks().forEach((track) => track.stop());
-      // Only null out the stream if there are no remaining audio tracks
-      if (testStreamRef.current.getAudioTracks().length === 0) {
-        testStreamRef.current = null;
-      }
-    }
-    if (videoRef.current) {
-      videoRef.current.srcObject = null;
-    }
-    setTestingVideo(false);
-  }, [videoRef]);
-
-  const testAudioInput = useCallback(async () => {
-    if (testingAudio) {
-      stopAudioTest();
-      return;
-    }
-
-    setTestingAudio(true);
-    try {
-      const audioConstraints = getAudioConstraints ? getAudioConstraints() : true;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: audioConstraints,
-        video: false,
-      });
-
-      const audioContext = new AudioContext();
-      const analyser = audioContext.createAnalyser();
-      const microphone = audioContext.createMediaStreamSource(stream);
-
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.5;
-      microphone.connect(analyser);
-
-      audioContextRef.current = audioContext;
-      analyserRef.current = analyser;
-      testStreamRef.current = stream;
-
-      const dataArray = new Uint8Array(analyser.frequencyBinCount);
-
-      const updateLevel = (): void => {
-        if (!analyserRef.current) return;
-
-        const raw = computeVoiceLevel(analyser, dataArray);
-        const level = Math.min(100, raw * 2);
-        setRawAudioLevel(raw);
-        setAudioLevel(level);
-
-        animationFrameRef.current = requestAnimationFrame(updateLevel);
-      };
-
-      updateLevel();
-    } catch (error) {
-      logger.error('Failed to test audio:', error);
-      setTestingAudio(false);
-    }
-  }, [testingAudio, stopAudioTest, getAudioConstraints]);
-
-  const testVideoInput = useCallback(async () => {
-    if (testingVideo) {
-      stopVideoTest();
-      return;
-    }
-
-    setTestingVideo(true);
-    try {
-      const videoConstraints = getVideoConstraints ? getVideoConstraints() : true;
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: false,
-        video: videoConstraints,
-      });
-
-      testStreamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-      }
-    } catch (error) {
-      logger.error('Failed to test video:', error);
-      setTestingVideo(false);
-    }
-  }, [testingVideo, stopVideoTest, getVideoConstraints, videoRef]);
-
-  // Clean up all tests on unmount
   useEffect(() => {
-    return () => {
-      stopAudioTest();
-      stopVideoTest();
-    };
-  }, [stopAudioTest, stopVideoTest]);
+    if (!mic.failed) return;
+    logger.error('Failed to test audio');
+    setTestingAudio(false);
+  }, [mic.failed]);
+
+  useEffect(() => {
+    if (!camera.failed) return;
+    logger.error('Failed to test video');
+    setTestingVideo(false);
+  }, [camera.failed]);
+
+  useEffect(() => {
+    if (videoRef.current) videoRef.current.srcObject = camera.stream;
+  }, [camera.stream, videoRef]);
 
   return {
     testingAudio,
     testingVideo,
-    audioLevel,
-    rawAudioLevel,
-    testAudioInput,
-    testVideoInput,
-    stopAudioTest,
-    stopVideoTest,
+    audioLevel: Math.min(100, mic.level * 2),
+    rawAudioLevel: mic.level,
+    testAudioInput: useCallback(() => setTestingAudio((on) => !on), []),
+    testVideoInput: useCallback(() => setTestingVideo((on) => !on), []),
+    stopAudioTest: useCallback(() => setTestingAudio(false), []),
+    stopVideoTest: useCallback(() => setTestingVideo(false), []),
   };
 }

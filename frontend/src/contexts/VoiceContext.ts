@@ -35,7 +35,10 @@ export enum VoiceEndReason {
 }
 
 /** What a voice join was for, so a notice can offer Retry. */
-export type VoiceJoinTarget =
+export type VoiceJoinTarget = {
+  /** Retry joins with the mic off: it was off, or the join asked for it. */
+  startMuted?: boolean;
+} & (
   | {
       type: 'channel';
       channelId: string;
@@ -44,7 +47,8 @@ export type VoiceJoinTarget =
       isPrivate: boolean;
       createdAt: string;
     }
-  | { type: 'dm'; dmGroupId: string; dmGroupName: string };
+  | { type: 'dm'; dmGroupId: string; dmGroupName: string }
+);
 
 export interface VoiceEnded {
   reason: VoiceEndReason;
@@ -169,7 +173,7 @@ export type VoiceAction =
   | { type: VoiceActionType.SetConnecting; payload: boolean; channelId?: string; dmGroupId?: string }
   | { type: VoiceActionType.SetConnected; payload: { channelId: string; channelName: string; communityId: string; isPrivate: boolean; createdAt: string } }
   | { type: VoiceActionType.SetDmConnected; payload: { dmGroupId: string; dmGroupName: string } }
-  | { type: VoiceActionType.SetDisconnected; payload?: { reason: VoiceEndReason; error?: string | null } }
+  | { type: VoiceActionType.SetDisconnected; payload?: { reason: VoiceEndReason; error?: string | null; startMuted?: boolean } }
   | { type: VoiceActionType.SetConnectionError; payload: string }
   | { type: VoiceActionType.SetDeafened; payload: boolean }
   | { type: VoiceActionType.SetShowVideoTiles; payload: boolean }

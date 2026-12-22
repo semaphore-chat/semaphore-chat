@@ -43,7 +43,7 @@ interface ResyncActions {
     options?: ResyncJoinOptions,
   ) => Promise<DmVoiceJoinOutcome>;
   /** End the call without a hang-up and record why (no REST leave). */
-  endVoiceSession: (reason: VoiceEndReason, error?: string | null) => Promise<void>;
+  endVoiceSession: (reason: VoiceEndReason, error?: string | null, startMuted?: boolean) => Promise<void>;
 }
 
 interface UseVoiceForegroundResyncOptions {
@@ -298,7 +298,12 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
 
       logger.error('[Voice] Giving up rejoining after', maxAttempts, 'attempts');
       const message = errorMessageOf(lastError);
-      await latestRef.current.actions.endVoiceSession(VoiceEndReason.ReconnectFailed, message);
+      await latestRef.current.actions.endVoiceSession(
+        VoiceEndReason.ReconnectFailed,
+        message,
+        // The notice offers Retry, which must not turn the mic on
+        ...(startMuted ? [true] : []),
+      );
     } catch (error) {
       if (!(error instanceof LoopAborted)) {
         logger.error('[Voice] Rejoin loop failed:', error);
