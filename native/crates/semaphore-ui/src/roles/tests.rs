@@ -138,6 +138,7 @@ fn an_edit_sends_only_what_changed() {
             RolePatch {
                 name: Some("Hosts!".into()),
                 actions: None,
+                base_actions: None,
             },
         ),
         (
@@ -146,6 +147,7 @@ fn an_edit_sends_only_what_changed() {
             RolePatch {
                 name: Some("Crew".into()),
                 actions: None,
+                base_actions: None,
             },
         ),
         (
@@ -154,6 +156,7 @@ fn an_edit_sends_only_what_changed() {
             RolePatch {
                 name: None,
                 actions: Some(strings(&["SPEAK"])),
+                base_actions: Some(strings(&["READ_MESSAGE", "SPEAK"])),
             },
         ),
         (
@@ -162,6 +165,7 @@ fn an_edit_sends_only_what_changed() {
             RolePatch {
                 name: Some("hosts".into()),
                 actions: Some(strings(&["READ_MESSAGE", "SPEAK", "VIDEO"])),
+                base_actions: Some(strings(&["READ_MESSAGE", "SPEAK"])),
             },
         ),
     ];
@@ -780,6 +784,7 @@ fn the_editor_sends_only_the_changed_actions_and_closes_when_saved(cx: &mut Test
             patch: RolePatch {
                 name: None,
                 actions: Some(strings(&["SPEAK", "VIDEO", "X_UNKNOWN"])),
+                base_actions: Some(strings(&["SPEAK", "X_UNKNOWN"])),
             },
         }]
     );
@@ -943,6 +948,7 @@ fn overrides_view(editable: bool, actions: Vec<AdminActionState>) -> ChannelOver
         }],
         default_post_role_ids: strings(&["mods"]),
         op: op(actions),
+        revision: None,
     }
 }
 
@@ -984,6 +990,7 @@ fn presets_preview_then_save_the_choice(cx: &mut TestAppContext) {
             ChannelOverridesEvent::Save {
                 channel_id: "ch".into(),
                 choice,
+                expected_revision: None,
             },
         ],
         "read-only lacks an action, mods only isn't offered, a locked role isn't pressable"
@@ -1030,6 +1037,62 @@ fn a_saved_choice_follows_the_new_stored_set(cx: &mut TestAppContext) {
     assert!(rig.events().is_empty(), "nothing left to save");
 }
 
+fn revised(revision: &str) -> ChannelOverwritesView {
+    ChannelOverwritesView {
+        revision: Some(revision.into()),
+        ..overrides_view(true, vec![])
+    }
+}
+
+/// The `expected_revision` of every save sent so far.
+fn expected_revisions(events: &[ChannelOverridesEvent]) -> Vec<Option<String>> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ChannelOverridesEvent::Save {
+                expected_revision, ..
+            } => Some(expected_revision.clone()),
+            ChannelOverridesEvent::Preview { .. } => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_save_expects_the_set_the_choice_started_from(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    // Someone else saves while the choice is unsaved.
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.set_overwrites(revised("two"), cx))
+    });
+    rig.click(cx, "overrides-save");
+    assert_eq!(expected_revisions(&rig.events()), [Some("one".to_owned())]);
+
+    // Refused: the choice stays, and the next save is made on the set now shown.
+    let mut refused = revised("two");
+    refused.op = with_ends(
+        op(vec![state(
+            AdminActionKind::ReplaceOverwrites,
+            Some("ch"),
+            false,
+            true,
+        )]),
+        &[(AdminActionKind::ReplaceOverwrites, Some("ch"), 1, true)],
+    );
+    if let Some(error) = refused.op.finished[0].error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    if let Some(error) = refused.op.actions[0].error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.set_overwrites(refused, cx))
+    });
+    rig.clear();
+    rig.click(cx, "overrides-save");
+    assert_eq!(expected_revisions(&rig.events()), [Some("two".to_owned())]);
+}
+
 /// `op` with these ends recorded, as (kind, target, seq, failed).
 fn with_ends(mut op: AdminOp, ends: &[(AdminActionKind, Option<&str>, u64, bool)]) -> AdminOp {
     op.finished = ends
@@ -1047,6 +1110,7 @@ fn with_ends(mut op: AdminOp, ends: &[(AdminActionKind, Option<&str>, u64, bool)
                     retryable: false,
                     retry_after_ms: None,
                 }),
+                merged: false,
             },
         )
         .collect();

@@ -34,10 +34,12 @@ pub enum ChannelOverridesEvent {
         choice: PresetChoice,
     },
     /// "Save permissions": `Core::build_preset(channel, choice)`, then
-    /// `Core::replace_channel_overwrites(channel, OverwritesDraft { preset, overwrites })`.
+    /// `Core::replace_channel_overwrites` with its set and `expected_revision`.
     Save {
         channel_id: String,
         choice: PresetChoice,
+        /// `OverwritesDraft::expected_revision`: the stored set the choice was made on.
+        expected_revision: Option<String>,
     },
 }
 
@@ -47,6 +49,9 @@ pub struct ChannelOverrides {
     kept: Option<Vec<String>>,
     choice: Option<PresetChoice>,
     pending: Option<Pending>,
+    /// The stored set's revision when the choice first differed from it. `None` (and after a
+    /// refusal because the set changed): the one shown when saving.
+    based_on: Option<String>,
 }
 
 impl EventEmitter<ChannelOverridesEvent> for ChannelOverrides {}
@@ -59,6 +64,7 @@ impl ChannelOverrides {
             kept: None,
             choice: None,
             pending: None,
+            based_on: None,
         }
     }
 
@@ -71,9 +77,19 @@ impl ChannelOverrides {
         if let Some(pending) = self.pending.as_mut() {
             match pending.observe(&view.op) {
                 Outcome::Waiting => {}
-                Outcome::Failed => self.pending = None,
+                Outcome::Failed => {
+                    // Refused as changed: the set is read again, and the next save is made on
+                    // what that shows.
+                    if failure(&view.op, &pending.action)
+                        .is_some_and(|error| error.code == "CONFLICT")
+                    {
+                        self.based_on = None;
+                    }
+                    self.pending = None;
+                }
                 Outcome::Succeeded => {
                     self.pending = None;
+                    self.based_on = None;
                     self.choice = None;
                     self.kept = None;
                 }
@@ -90,6 +106,11 @@ impl ChannelOverrides {
             self.choice = Some(now);
         }
         cx.notify();
+    }
+
+    /// The choice on screen; `None` before the set is read.
+    pub fn choice(&self) -> Option<&PresetChoice> {
+        self.choice.as_ref()
     }
 
     /// `BuiltPreset::auto_allowed_role_ids` for the current choice, from `Preview`.
@@ -113,6 +134,10 @@ impl ChannelOverrides {
     fn set_choice(&mut self, choice: PresetChoice, cx: &mut Context<Self>) {
         if self.choice.as_ref() == Some(&choice) {
             return;
+        }
+        let stored = self.stored();
+        if !preset_dirty(self.choice.as_ref().unwrap_or(&stored), &stored) {
+            self.based_on = self.view.revision.clone();
         }
         self.choice = Some(choice.clone());
         self.kept = None;
@@ -183,6 +208,7 @@ impl ChannelOverrides {
         cx.emit(ChannelOverridesEvent::Save {
             channel_id: self.channel_id.clone(),
             choice,
+            expected_revision: self.based_on.clone().or_else(|| self.view.revision.clone()),
         });
         cx.notify();
     }

@@ -15,6 +15,7 @@ use super::rules::{
     needs, permissions_count, role_action, running,
 };
 use crate::community_settings::common::settings_page;
+use crate::community_settings::rules::ROLE_MERGED_NOTICE;
 use crate::kit::IconButtonVariant;
 use crate::kit::{Alert, Button, Dialog, Pill, Severity, Spinner, Variant, spacing, text};
 use crate::theme::SemTheme;
@@ -59,6 +60,8 @@ pub struct RolesPanel {
     confirming: Option<Confirming>,
     pub(super) editor: Option<EditorState>,
     pending: Vec<Pending>,
+    /// The last save kept someone else's changes: said above the list until the next change.
+    merged: bool,
     /// The zone and clock dates are written in: the app's, unless a story fixes them.
     time: crate::messages::TimeFormat,
 }
@@ -87,6 +90,7 @@ impl RolesPanel {
             confirming: None,
             editor: None,
             pending: Vec::new(),
+            merged: false,
             time: crate::messages::TimeFormat::default(),
         }
     }
@@ -110,6 +114,7 @@ impl RolesPanel {
                 Outcome::Waiting => true,
                 Outcome::Failed => false,
                 Outcome::Succeeded => {
+                    self.merged |= pending.merged(&view.op);
                     done.push(pending.action.clone());
                     false
                 }
@@ -147,6 +152,7 @@ impl RolesPanel {
         }
         self.pending.retain(|pending| pending.action != action);
         self.pending.push(Pending::new(action, &self.view.op));
+        self.merged = false;
         cx.emit(event);
         cx.notify();
     }
@@ -156,6 +162,7 @@ impl RolesPanel {
             return;
         }
         self.editor = Some(EditorState::new(None, None, window, cx));
+        self.merged = false;
         cx.notify();
     }
 
@@ -165,6 +172,7 @@ impl RolesPanel {
         };
         let read_only = edit_block(&role);
         self.editor = Some(EditorState::new(Some(&role), read_only, window, cx));
+        self.merged = false;
         cx.notify();
     }
 
@@ -666,7 +674,20 @@ impl Render for RolesPanel {
             } else {
                 Vec::new()
             };
-            let body = self.list_body(narrow, cx);
+            let mut body = self.list_body(narrow, cx);
+            if self.merged {
+                body = div()
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(1.5))
+                    .child(Alert::new(
+                        "roles-merged",
+                        Severity::Success,
+                        ROLE_MERGED_NOTICE,
+                    ))
+                    .child(body)
+                    .into_any_element();
+            }
             settings_page(
                 "community-roles",
                 "Roles",

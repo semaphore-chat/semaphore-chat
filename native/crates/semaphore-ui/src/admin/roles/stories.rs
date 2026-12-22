@@ -422,6 +422,27 @@ pub(super) fn stories() -> Vec<Story> {
                 |_, _, _| {},
             )
         }),
+        ("admin-roles-merged", |_, w, cx| {
+            build(ready(), caps(), w, cx, |page, _, cx| {
+                let action = super::update_action("r-support");
+                page.send(
+                    action.clone(),
+                    super::InstanceRolesEvent::Update {
+                        role_id: "r-support".into(),
+                        draft: Default::default(),
+                    },
+                    cx,
+                );
+                let mut saved = ready();
+                saved.op.finished = vec![semaphore_core::model::AdminActionOutcome {
+                    action,
+                    seq: 1,
+                    error: None,
+                    merged: true,
+                }];
+                page.set_view(saved, cx);
+            })
+        }),
         // ---- The editor. ----
         ("admin-roles-editor-new", |_, w, cx| {
             // Some permissions aren't mine to grant: they are off with the reason.

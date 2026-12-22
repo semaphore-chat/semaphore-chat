@@ -16,8 +16,8 @@ use semaphore_core::model::{OverwritesDraft, UserView, ViewKey};
 use semaphore_core::{Core, CoreError, CoreEvent};
 use semaphore_ui::roles::rules::stored_choice;
 use semaphore_ui::roles::{
-    ChannelOverrides, ChannelOverridesEvent, PresetChoice, RoleAssignmentDialog,
-    RoleAssignmentEvent, RolesEvent, RolesPanel,
+    ChannelOverrides, ChannelOverridesEvent, RoleAssignmentDialog, RoleAssignmentEvent, RolesEvent,
+    RolesPanel,
 };
 use std::future::Future;
 use std::sync::Arc;
@@ -53,9 +53,6 @@ pub(super) struct Overrides {
     community_id: String,
     channel_id: String,
     view: Entity<ChannelOverrides>,
-    /// The choice last previewed, until it's saved: what the locked chips are worked out for.
-    /// `None`: the stored set.
-    choice: Option<PresetChoice>,
     _events: Subscription,
 }
 
@@ -365,21 +362,21 @@ impl AppRoot {
         };
         let view = core.channel_overwrites(overrides.channel_id.clone());
         let ready = view.state == semaphore_core::model::LoadState::Ready;
-        let choice = overrides
-            .choice
-            .clone()
-            .unwrap_or_else(|| stored_choice(&view.detected));
-        let kept = ready.then(|| {
-            core.build_preset(
-                overrides.channel_id.clone(),
-                choice.card.preset(),
-                choice.post_role_ids.clone(),
-                choice.members_can_attach,
-            )
-            .auto_allowed_role_ids
-        });
+        let stored = stored_choice(&view.detected);
+        let channel_id = overrides.channel_id.clone();
         overrides.view.update(cx, |o, cx| {
             o.set_overwrites(view, cx);
+            // The view's own choice: it keeps an edit until its save succeeds.
+            let choice = o.choice().cloned().unwrap_or(stored);
+            let kept = ready.then(|| {
+                core.build_preset(
+                    channel_id,
+                    choice.card.preset(),
+                    choice.post_role_ids,
+                    choice.members_can_attach,
+                )
+                .auto_allowed_role_ids
+            });
             o.set_kept(kept, cx);
         });
     }
@@ -444,7 +441,7 @@ impl AppRoot {
                 core.create_role(id, draft).await.map(|_| ())
             }),
             RolesEvent::Update { role_id, patch } => self.w5_fire("saving a role", async move {
-                core.update_role(id, role_id, patch).await
+                core.update_role(id, role_id, patch).await.map(|_| ())
             }),
             RolesEvent::Delete { role_id } => self.w5_fire("deleting a role", async move {
                 core.delete_role(id, role_id).await
@@ -491,7 +488,6 @@ impl AppRoot {
             community_id: community_id.to_owned(),
             channel_id: channel_id.to_owned(),
             view: view.clone(),
-            choice: None,
             _events: events,
         });
         self.feed_overrides(&core, cx);
@@ -514,30 +510,22 @@ impl AppRoot {
             return;
         };
         match event.clone() {
-            ChannelOverridesEvent::Preview { channel_id, choice } => {
-                if let Some(overrides) = &mut self.roles.overrides
-                    && overrides.channel_id == channel_id
-                {
-                    overrides.choice = Some(choice);
-                }
-                self.feed_overrides(&core, cx);
-            }
-            ChannelOverridesEvent::Save { channel_id, choice } => {
+            ChannelOverridesEvent::Preview { .. } => self.feed_overrides(&core, cx),
+            ChannelOverridesEvent::Save {
+                channel_id,
+                choice,
+                expected_revision,
+            } => {
                 let built = core.build_preset(
                     channel_id.clone(),
                     choice.card.preset(),
                     choice.post_role_ids,
                     choice.members_can_attach,
                 );
-                // Saved, the stored set is the choice: the chips follow it from now on.
-                if let Some(overrides) = &mut self.roles.overrides
-                    && overrides.channel_id == channel_id
-                {
-                    overrides.choice = None;
-                }
                 let draft = OverwritesDraft {
                     preset: built.preset,
                     overwrites: built.overwrites,
+                    expected_revision,
                 };
                 self.w5_fire("saving channel permissions", async move {
                     core.replace_channel_overwrites(channel_id, draft).await

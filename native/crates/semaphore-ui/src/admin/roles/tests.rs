@@ -166,6 +166,8 @@ fn roles_editor_sends_the_draft(cx: &mut TestAppContext) {
         [InstanceRolesEvent::Create(InstanceRoleDraft {
             name: "Support Team".into(),
             actions: strings(&["READ_USER"]),
+            base_name: None,
+            base_actions: None,
         })]
     );
 }
@@ -195,6 +197,8 @@ fn roles_editor_checks_name_and_actions(cx: &mut TestAppContext) {
         [InstanceRolesEvent::Create(InstanceRoleDraft {
             name: "Bots".into(),
             actions: strings(&["READ_USER"]),
+            base_name: None,
+            base_actions: None,
         })]
     );
 }
@@ -218,6 +222,8 @@ fn a_default_role_keeps_its_name(cx: &mut TestAppContext) {
             draft: InstanceRoleDraft {
                 name: "Instance Admin".into(),
                 actions: expected,
+                base_name: Some("Instance Admin".into()),
+                base_actions: Some(sorted(action_order())),
             },
         }]
     );
@@ -245,6 +251,8 @@ fn ungrantable_actions_stay_off(cx: &mut TestAppContext) {
         [InstanceRolesEvent::Create(InstanceRoleDraft {
             name: "Bots".into(),
             actions: strings(&["READ_USER"]),
+            base_name: None,
+            base_actions: None,
         })]
     );
 }
@@ -328,4 +336,9 @@ fn controls_follow_the_caps(cx: &mut TestAppContext) {
         page
     });
     assert!(!allowed.has(cx, "admin-storage-locked"));
+}
+
+fn sorted(mut actions: Vec<String>) -> Vec<String> {
+    actions.sort();
+    actions
 }

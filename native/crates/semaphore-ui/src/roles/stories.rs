@@ -13,10 +13,10 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView, ChannelPreset,
-    DetectedPreset, ErrorView, LoadState, MemberRolesView, NotAllowed, OverwriteRoleOption,
-    OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleMembersView,
-    RoleRow, RolesView, UserView,
+    AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp,
+    ChannelOverwritesView, ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView,
+    NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess,
+    RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
 };
 use semaphore_design::lounge::RADIUS_CARD;
 
@@ -611,6 +611,7 @@ fn overwrites(
             .collect(),
         detected: found,
         preset_access,
+        revision: Some("revision-1".into()),
         op: op(actions),
     }
 }
@@ -725,6 +726,28 @@ pub(super) fn all() -> Vec<Story> {
         }),
         ("roles-member", |_, w, cx| {
             panel(roles_for(Viewer::Member, base_roles()), w, cx, |_, _, _| {})
+        }),
+        ("roles-merged", |_, w, cx| {
+            let view = roles_for(Viewer::Owner, base_roles());
+            panel(view.clone(), w, cx, |panel, _, cx| {
+                let action = super::rules::role_action(K::UpdateRole, Some("r-hosts"));
+                panel.send(
+                    action.clone(),
+                    super::RolesEvent::Update {
+                        role_id: "r-hosts".into(),
+                        patch: Default::default(),
+                    },
+                    cx,
+                );
+                let mut saved = view;
+                saved.op.finished = vec![AdminActionOutcome {
+                    action,
+                    seq: 1,
+                    error: None,
+                    merged: true,
+                }];
+                panel.set_roles(saved, cx);
+            })
         }),
         ("roles-reorder-busy", |_, w, cx| {
             let view = with_op(
@@ -1261,6 +1284,29 @@ pub(super) fn all() -> Vec<Story> {
                     detected(ChannelPreset::Normal, &[], true),
                     true,
                     vec![running(K::ReplaceOverwrites, Some("ch-1"))],
+                ),
+                cx,
+                |editor, cx| editor.choose(super::Card::ReadOnly, cx),
+            )
+        }),
+        ("overrides-conflict", |_, _, cx| {
+            // Someone else saved first: the choice stays, to check and save again.
+            let mut refused = failed(
+                K::ReplaceOverwrites,
+                Some("ch-1"),
+                "Someone else changed this channel's permissions. Check them, then save again.",
+            );
+            if let Some(error) = refused.error.as_mut() {
+                error.code = "CONFLICT".into();
+            }
+            overrides(
+                overwrites(
+                    Viewer::Owner,
+                    LoadState::Ready,
+                    Vec::new(),
+                    detected(ChannelPreset::Normal, &[], true),
+                    true,
+                    vec![refused],
                 ),
                 cx,
                 |editor, cx| editor.choose(super::Card::ReadOnly, cx),
