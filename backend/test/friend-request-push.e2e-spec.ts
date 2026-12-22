@@ -198,4 +198,47 @@ describe('Friend request pushes (e2e)', () => {
     await send('alice', 'frank');
     await silent();
   });
+
+  it('keeps the switch off when an older client saves without it', async () => {
+    await f
+      .http()
+      .put('/api/notifications/settings')
+      .set('Authorization', f.bearer('frank'))
+      .send({ doNotDisturb: false, desktopEnabled: true })
+      .expect(200)
+      .expect(({ body }: { body: Record<string, unknown> }) =>
+        expect(body.friendRequestNotifications).toBe(false),
+      );
+  });
+
+  it('alerts nobody for a sender the receiver blocked', async () => {
+    await f
+      .http()
+      .post(`/api/users/block/${f.id.frank}`)
+      .set('Authorization', f.bearer('dave'))
+      .expect(201);
+    await f
+      .http()
+      .post(`/api/friends/request/${f.id.dave}`)
+      .set('Authorization', f.bearer('frank'))
+      .expect(403);
+    await silent();
+  });
+
+  it("withdraws the alert when the sender's account is deleted", async () => {
+    const id = await send('carol', 'dave');
+    await alerted('dave');
+    sendNotification.mockClear();
+
+    await f
+      .http()
+      .delete(`/api/users/admin/${f.id.carol}`)
+      .set('Authorization', f.bearer('owner'))
+      .expect(200);
+
+    await withdrawn('dave');
+    expect(
+      sentTo('dave', 'android', 'FRIEND_REQUEST_WITHDRAWN')[0].payload.data,
+    ).toMatchObject({ friendshipId: id });
+  });
 });

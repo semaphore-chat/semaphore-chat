@@ -1463,6 +1463,7 @@ describe('UserService', () => {
       const target = UserFactory.build({ role: InstanceRole.USER });
       mockDatabase.user.findUnique.mockResolvedValue(target);
       mockDatabase.user.delete.mockResolvedValue(target);
+      mockDatabase.friendship.findMany.mockResolvedValue([]);
 
       await service.deleteUser(target.id, 'admin-id');
 
@@ -1472,6 +1473,62 @@ describe('UserService', () => {
       expect(sessionRevocationService.endAllUserSockets).toHaveBeenCalledWith(
         target.id,
         'ACCOUNT_DELETED',
+      );
+    });
+
+    it('ends the pending requests in both directions, after the delete', async () => {
+      const { unit, unitRef } = await TestBed.solitary(UserService)
+        .mock(DatabaseService)
+        .final(mockDatabase)
+        .compile();
+      const eventEmitter: Mocked<EventEmitter2> = unitRef.get(EventEmitter2);
+      const target = UserFactory.build({ role: InstanceRole.USER });
+      mockDatabase.user.findUnique.mockResolvedValue(target);
+      mockDatabase.friendship.findMany.mockResolvedValue([
+        { id: 'f-sent', userAId: target.id, userBId: 'bob' },
+        { id: 'f-received', userAId: 'carol', userBId: target.id },
+      ]);
+      const order: string[] = [];
+      mockDatabase.user.delete.mockImplementation(() => {
+        order.push('delete');
+        return Promise.resolve(target);
+      });
+      eventEmitter.emit.mockImplementation((event) => {
+        order.push(String(event));
+        return true;
+      });
+
+      await unit.deleteUser(target.id, 'admin-id');
+
+      expect(mockDatabase.friendship.findMany).toHaveBeenCalledWith({
+        where: {
+          status: 'PENDING',
+          OR: [{ userAId: target.id }, { userBId: target.id }],
+        },
+        select: { id: true, userAId: true, userBId: true, status: true },
+      });
+      expect(order).toEqual([
+        'delete',
+        RoomEvents.FRIEND_REQUEST_CANCELLED,
+        RoomEvents.FRIEND_REQUEST_DECLINED,
+      ]);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.FRIEND_REQUEST_CANCELLED,
+        {
+          friendshipId: 'f-sent',
+          userAId: target.id,
+          userBId: 'bob',
+          actorId: target.id,
+        },
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.FRIEND_REQUEST_DECLINED,
+        {
+          friendshipId: 'f-received',
+          userAId: 'carol',
+          userBId: target.id,
+          actorId: target.id,
+        },
       );
     });
   });

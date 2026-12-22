@@ -31,6 +31,11 @@ export const FRIEND_REQUESTS_PER_SENDER = 10;
 export const FRIEND_REQUEST_SENDER_WINDOW_SECONDS = 60 * 60;
 /** How long a push (and its withdrawal) waits for an offline device. */
 export const FRIEND_REQUEST_PUSH_TTL_SECONDS = 24 * 60 * 60;
+/**
+ * How long a push is remembered, so its end can withdraw it. Far longer than
+ * the push TTL: a delivered alert stays on the phone until it is taken down.
+ */
+export const FRIEND_REQUEST_PUSHED_TTL_SECONDS = 30 * 24 * 60 * 60;
 
 /**
  * Decides whether an incoming friend request deserves an alert. If so, sends
@@ -104,9 +109,7 @@ export class FriendRequestNotifyService {
 
     const sender = request.userA;
     const username = stripBidiControls(sender.username);
-    const displayName = sender.displayName
-      ? stripBidiControls(sender.displayName)
-      : null;
+    const displayName = stripBidiControls(sender.displayName ?? '') || null;
     this.websocketService.sendToRoom(
       RoomName.user(receiverId),
       ServerEvents.FRIEND_REQUEST_NOTIFY,
@@ -144,7 +147,7 @@ export class FriendRequestNotifyService {
       this.pushedKey(friendshipId),
       '1',
       'EX',
-      FRIEND_REQUEST_PUSH_TTL_SECONDS,
+      FRIEND_REQUEST_PUSHED_TTL_SECONDS,
     );
     await this.pushNotificationsService.sendToUser(receiverId, payload, {
       urgency: 'normal',
@@ -206,7 +209,10 @@ export class FriendRequestNotifyService {
     return typeof results?.[0]?.[1] === 'string';
   }
 
-  /** Android only: a push that shows nothing makes a browser show its own notice. */
+  /**
+   * Android only: a push that shows nothing makes a browser show its own
+   * notice. A failure is retried once: the record of the push is already gone.
+   */
   private async sendWithdrawal(
     receiverId: string,
     friendshipId: string,
@@ -221,11 +227,17 @@ export class FriendRequestNotifyService {
         friendshipId,
       },
     };
-    await this.pushNotificationsService.sendToUser(receiverId, payload, {
-      urgency: 'normal',
-      ttlSeconds: FRIEND_REQUEST_PUSH_TTL_SECONDS,
-      userAgentPrefix: NOTIFICATION_READ_PUSH_USER_AGENT_PREFIX,
-    });
+    const send = () =>
+      this.pushNotificationsService.sendToUser(receiverId, payload, {
+        urgency: 'normal',
+        ttlSeconds: FRIEND_REQUEST_PUSH_TTL_SECONDS,
+        userAgentPrefix: NOTIFICATION_READ_PUSH_USER_AGENT_PREFIX,
+      });
+    const failed = await send().then(
+      (result) => result.failed > 0,
+      () => true,
+    );
+    if (failed) await send();
   }
 
   private pushedKey(friendshipId: string): string {

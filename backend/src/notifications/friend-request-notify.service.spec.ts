@@ -158,7 +158,8 @@ describe('FriendRequestNotifyService', () => {
     ]);
     expect(redis.ttls.get('friendreq:notified:alice:bob')).toBe(86_400);
     expect(redis.ttls.get('friendreq:sender:alice')).toBe(3600);
-    expect(redis.ttls.get('friendreq:pushed:f-1')).toBe(86_400);
+    // The record outlives the push: a delivered alert stays on the phone
+    expect(redis.ttls.get('friendreq:pushed:f-1')).toBe(30 * 86_400);
   });
 
   it('sends no sensitive fields and strips bidi controls from names', async () => {
@@ -337,5 +338,47 @@ describe('FriendRequestNotifyService', () => {
       'FRIEND_REQUEST_WITHDRAWN',
     );
     expect(redis.strings.has('friendreq:pushed:f-1')).toBe(false);
+  });
+
+  it.each([null, '', '\u202E\u2066'])(
+    'names the sender by username when the display name is %j',
+    async (displayName) => {
+      db.friendship.findUnique.mockResolvedValue(
+        pending({ ...sender, displayName }),
+      );
+
+      await service.onRequestSent(event());
+
+      const payload = alerts()[0][2] as { sender: { displayName: unknown } };
+      expect(payload.sender.displayName).toBeNull();
+      const [[, pushed]] = pushes('FRIEND_REQUEST');
+      expect(pushed.title).toBe('alice');
+      expect(pushed.data).toMatchObject({ senderName: 'alice' });
+    },
+  );
+
+  describe('a withdrawal that fails', () => {
+    beforeEach(async () => {
+      await service.onRequestSent(event());
+    });
+
+    it.each([
+      ['a device refuses it', () => Promise.resolve({ sent: 0, failed: 1 })],
+      ['sending throws', () => Promise.reject(new Error('db down'))],
+    ])('is retried once when %s', async (_, failure) => {
+      push.sendToUser.mockImplementationOnce(failure);
+
+      await service.onRequestEnded(event());
+
+      expect(pushes('FRIEND_REQUEST_WITHDRAWN')).toHaveLength(2);
+    });
+
+    it('is not retried a second time, and does not throw', async () => {
+      push.sendToUser.mockRejectedValue(new Error('db down'));
+
+      await expect(service.onRequestEnded(event())).resolves.toBeUndefined();
+
+      expect(pushes('FRIEND_REQUEST_WITHDRAWN')).toHaveLength(2);
+    });
   });
 });
