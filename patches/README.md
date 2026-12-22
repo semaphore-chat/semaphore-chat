@@ -8,9 +8,9 @@ Every Dockerfile copies this directory before `pnpm install`.
 
 ### `livekit-client@2.22.3`
 
-One file, three independent hunks. On a livekit-client bump, check each and
+One file, four independent hunks. On a livekit-client bump, check each and
 keep only the ones upstream has not fixed.
-`frontend/src/__tests__/features/livekitClientPatch.test.ts` covers all three.
+`frontend/src/__tests__/features/livekitClientPatch.test.ts` covers all four.
 
 #### No lost room events after a full reconnect
 
@@ -74,6 +74,18 @@ the publish it is called from.
 
 Drop it when upstream `handleLocalTrackUnpublished` keeps an unpublish for a
 publish still in flight.
+
+#### A caller's ICE transport policy beats a forced relay (#309)
+
+After a failed media connection LiveKit remembers for 5 minutes, per room and
+user, that it forced that user onto TURN, and `RTCEngine` overwrote the
+caller's `rtcConfig.iceTransportPolicy` with `relay`. With a broken relay every
+join failed. The patch applies the forced relay only when the caller set no
+policy; `voiceActions.ts` passes `'all'` after a `media_unreachable` join to the
+same target.
+
+Drop it when upstream lets `rtcConfig.iceTransportPolicy` win over
+`clientConfiguration.forceRelay`.
 
 ## Rules for adding one
 

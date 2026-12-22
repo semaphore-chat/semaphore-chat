@@ -200,3 +200,22 @@ describe('livekit-client patch: publishing a track', () => {
     expect(p.participant.trackPublications.size).toBe(1);
   });
 });
+
+describe('livekit-client patch: a forced relay (#309)', () => {
+  const policyFor = (rtcConfig: RTCConfiguration) => {
+    const engine = (new Room() as unknown as {
+      engine: { rtcConfig: RTCConfiguration; makeRTCConfiguration: (response: unknown) => RTCConfiguration };
+    }).engine;
+    engine.rtcConfig = rtcConfig;
+    // ClientConfigSetting.ENABLED = 2
+    return engine.makeRTCConfiguration({ clientConfiguration: { forceRelay: 2 }, iceServers: [] }).iceTransportPolicy;
+  };
+
+  it('is obeyed when the caller chose no policy', () => {
+    expect(policyFor({})).toBe('relay');
+  });
+
+  it('gives way to a policy the caller set', () => {
+    expect(policyFor({ iceTransportPolicy: 'all' })).toBe('all');
+  });
+});

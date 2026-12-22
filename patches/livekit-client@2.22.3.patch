@@ -16,7 +16,17 @@ index 0bdf98540d93d7deb581737dca7afb299308d307..6d5d72dca5fac1e4e9c686dca405145f
            resolve();
          }
          const onRestarted = () => {
-@@ -31207,6 +31212,8 @@ class Participant extends eventsExports.EventEmitter {
+@@ -25084,7 +25089,8 @@ class RTCEngine extends eventsExports.EventEmitter {
+       });
+       rtcConfig.iceServers = rtcIceServers;
+     }
+-    if (serverResponse.clientConfiguration && serverResponse.clientConfiguration.forceRelay === ClientConfigSetting.ENABLED) {
++    // semaphore-chat patch (patches/README.md): a policy the caller set wins over a forced relay.
++    if (!rtcConfig.iceTransportPolicy && serverResponse.clientConfiguration && serverResponse.clientConfiguration.forceRelay === ClientConfigSetting.ENABLED) {
+       rtcConfig.iceTransportPolicy = 'relay';
+     }
+     return rtcConfig;
+@@ -31207,6 +31213,8 @@ class Participant extends eventsExports.EventEmitter {
      });
      this.pendingPublishing = new Set();
      this.pendingPublishPromises = new Map();
@@ -25,7 +35,7 @@ index 0bdf98540d93d7deb581737dca7afb299308d307..6d5d72dca5fac1e4e9c686dca405145f
      this.participantTrackPermissions = [];
      this.allParticipantsAllowedToSubscribe = true;
      this.encryptionType = Encryption_Type.NONE;
-@@ -31378,6 +31385,8 @@ class Participant extends eventsExports.EventEmitter {
+@@ -31378,6 +31386,8 @@ class Participant extends eventsExports.EventEmitter {
          this.log.warn('received unpublished event for unknown track', {
            trackSid: unpublished.trackSid
          });
@@ -34,7 +44,7 @@ index 0bdf98540d93d7deb581737dca7afb299308d307..6d5d72dca5fac1e4e9c686dca405145f
          return;
        }
        this.unpublishTrack(track.track);
-@@ -31485,7 +31494,8 @@ class Participant extends eventsExports.EventEmitter {
+@@ -31485,7 +31495,8 @@ class Participant extends eventsExports.EventEmitter {
      if ((_a = this.signalConnectedFuture) === null || _a === void 0 ? void 0 : _a.isResolved) {
        this.signalConnectedFuture = undefined;
      }
@@ -44,7 +54,7 @@ index 0bdf98540d93d7deb581737dca7afb299308d307..6d5d72dca5fac1e4e9c686dca405145f
    }
    /**
     * Sets and updates the metadata of the local participant.
-@@ -32293,32 +32303,30 @@ class Participant extends eventsExports.EventEmitter {
+@@ -32293,32 +32304,30 @@ class Participant extends eventsExports.EventEmitter {
            reject(err);
          }
        }));
@@ -99,7 +109,7 @@ index 0bdf98540d93d7deb581737dca7afb299308d307..6d5d72dca5fac1e4e9c686dca405145f
        const publication = new LocalTrackPublication(track.kind, ti, track, {
          loggerName: this.roomOptions.loggerName,
          loggerContextCb: () => this.logContext
-@@ -32350,6 +32358,13 @@ class Participant extends eventsExports.EventEmitter {
+@@ -32350,6 +32359,13 @@ class Participant extends eventsExports.EventEmitter {
          track.startMonitor();
        }
        this.addTrackPublication(publication);
@@ -117,7 +127,17 @@ diff --git a/src/room/RTCEngine.ts b/src/room/RTCEngine.ts
 index b640f4316a53b4c4f4211849b78457f425f8849c..abe32563cee6dbdc80fa5b0178492f0286670e97 100644
 --- a/src/room/RTCEngine.ts
 +++ b/src/room/RTCEngine.ts
-@@ -1554,7 +1554,9 @@ export default class RTCEngine extends (EventEmitter as new () => TypedEventEmit
+@@ -828,7 +828,9 @@ export default class RTCEngine extends (EventEmitter as new () => TypedEventEmit
+       rtcConfig.iceServers = rtcIceServers;
+     }
+ 
++    // semaphore-chat patch: a policy the caller set wins over a forced relay.
+     if (
++      !rtcConfig.iceTransportPolicy &&
+       serverResponse.clientConfiguration &&
+       serverResponse.clientConfiguration.forceRelay === ClientConfigSetting.ENABLED
+     ) {
+@@ -1554,7 +1556,9 @@ export default class RTCEngine extends (EventEmitter as new () => TypedEventEmit
  
    waitForRestarted = () => {
      return new Promise<void>((resolve, reject) => {

@@ -32,7 +32,7 @@ import { setUpdateDeferred } from "../../utils/swUpdate";
 import { cancelVoiceReconnect } from "./reconnectControl";
 import { chooseCallMicMuted, getCallMicChoice, isCallMicMuted, resetCallMicChoice, setCallMicMuted } from "./callMic";
 import { classifyJoinFailure, joinErrorMessage } from "./joinFailure";
-import { recordJoinAttempt, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
+import { recordJoinAttempt, recentlyMediaUnreachable, setJoinAttemptIce, type JoinAttempt } from "./joinAttemptLog";
 import { reportJoinFailure } from "./joinFailureReport";
 import { getIceSummary } from "./iceSummary";
 import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
@@ -51,6 +51,10 @@ export const LEAVE_REST_TIMEOUT_MS = 3000;
 export const JOIN_PRESENCE_TIMEOUT_MS = 5000;
 /** How long a join waits for the microphone before joining muted. */
 export const MIC_ENABLE_TIMEOUT_MS = 5000;
+/** How long a join waits for the LiveKit token before failing. */
+export const TOKEN_REQUEST_TIMEOUT_MS = 15_000;
+/** When to read the ICE path during a connect: LiveKit closes the peer connections at 15 s. */
+export const ICE_DURING_CONNECT_MS = [5_000, 12_000];
 
 // =============================================================================
 // PENDING JOIN (one join at a time; a hang-up cancels it)
@@ -69,6 +73,8 @@ export interface PendingJoin {
   cancelled: boolean;
   /** The Room being connected, once constructed. */
   room: Room | null;
+  /** Aborted with the join, to stop a request it is waiting on. */
+  abort: AbortController;
 }
 
 let pendingJoin: PendingJoin | null = null;
@@ -90,7 +96,7 @@ export function getPendingJoin(): PendingJoin | null {
  * (the caller should do nothing), except that a user join takes over from an
  * automatic rejoin (cancelling it): the user picked where they want to be.
  */
-export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room'>): PendingJoin | null {
+export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room' | 'abort'>): PendingJoin | null {
   if (pendingJoin) {
     if (target.kind === 'user' && pendingJoin.kind === 'rejoin') {
       cancelPendingJoin();
@@ -99,7 +105,7 @@ export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room'>): Pend
       return null;
     }
   }
-  pendingJoin = { ...target, cancelled: false, room: null };
+  pendingJoin = { ...target, cancelled: false, room: null, abort: new AbortController() };
   return pendingJoin;
 }
 
@@ -115,6 +121,7 @@ export function cancelPendingJoin(): PendingJoin | null {
   if (!join) return null;
   pendingJoin = null;
   join.cancelled = true;
+  join.abort.abort();
   if (join.room) {
     logger.info('[Voice] Cancelling the pending join');
     void join.room.disconnect().catch(() => {});
@@ -125,6 +132,28 @@ export function cancelPendingJoin(): PendingJoin | null {
 function throwIfCancelled(join: PendingJoin | undefined): void {
   if (join?.cancelled) {
     throw new JoinCancelledError();
+  }
+}
+
+/**
+ * A LiveKit token request with a time limit (and stopped with its join): on a dead network it would otherwise
+ * hold the only join slot until a hang-up. The timeout is a TypeError like any other unreachable API, so it
+ * classifies as ServerUnreachable and an automatic rejoin goes on. Rejects even if `request` ignores the signal.
+ */
+async function requestVoiceToken<T>(join: PendingJoin, request: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, TOKEN_REQUEST_TIMEOUT_MS);
+  join.abort.signal.addEventListener('abort', abort);
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener('abort', () => reject(new TypeError('The voice token request timed out')));
+  });
+  try {
+    // `aborted` listens first, so it wins over the request's own abort error.
+    return await Promise.race([request(controller.signal), aborted]);
+  } finally {
+    clearTimeout(timer);
+    join.abort.signal.removeEventListener('abort', abort);
   }
 }
 
@@ -379,7 +408,7 @@ async function connectToLiveKitRoom(
   token: string,
   setRoom: (room: Room | null) => void,
   dispatch: React.Dispatch<VoiceAction>,
-  options: { startMuted?: boolean; pending?: PendingJoin } = {},
+  options: { startMuted?: boolean; pending?: PendingJoin; attempt?: AttemptStart } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
   // Dynamically import livekit-client (and its Web Worker timer shim) here —
@@ -447,7 +476,26 @@ async function connectToLiveKitRoom(
     // manual subscription layer (useTrackSubscription) owns every subscription
     // decision — mic subscribed immediately, camera/screen-share opt-in per the
     // watch/placeholder UX.
-    await room.connect(url, token, { autoSubscribe: false });
+    //
+    // LiveKit remembers for 5 minutes that it forced a user onto the relay, per room. If the relay is what
+    // is broken every join fails, so after a failed one ignore the forced relay and try every route.
+    const tryEveryRoute = !!options.attempt && recentlyMediaUnreachable(options.attempt.target);
+    // A failed connect closes its peer connections, so read the ICE path while it is still running.
+    const iceTimers = ICE_DURING_CONNECT_MS.map((ms) =>
+      setTimeout(() => {
+        void getIceSummary(room).then((ice) => {
+          if (ice && options.attempt) options.attempt.ice = ice;
+        });
+      }, ms),
+    );
+    try {
+      await room.connect(url, token, {
+        autoSubscribe: false,
+        ...(tryEveryRoute && { rtcConfig: { iceTransportPolicy: 'all' as const } }),
+      });
+    } finally {
+      iceTimers.forEach(clearTimeout);
+    }
     logger.info('[Voice] Connected to LiveKit room, state:', room.state);
     throwIfCancelled(options.pending);
     setRoom(room);
@@ -591,7 +639,7 @@ interface JoinVoiceChannelParams {
 /** When to read the ICE path after a successful connect (the publisher connects with the first track). */
 export const ICE_SUMMARY_DELAY_MS = 2000;
 
-type AttemptStart = Pick<JoinAttempt, 'startedAt' | 'target' | 'quiet'>;
+type AttemptStart = Pick<JoinAttempt, 'startedAt' | 'target' | 'quiet' | 'ice'>;
 
 function startAttempt(target: JoinAttempt['target'], quiet: boolean | undefined): AttemptStart {
   resetCallMicChoice();
@@ -665,16 +713,19 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Requesting LiveKit token...');
     // A 401 is handled by the API client's response interceptor, which
     // refreshes the session and retries the request (api-client-config.ts).
-    const { data: tokenResponse } = await livekitControllerGenerateToken({
-      body: { roomId: channelId, identity: user.id, name: user.displayName || user.username },
-      throwOnError: true,
-    });
+    const { data: tokenResponse } = await requestVoiceToken(join, (signal) =>
+      livekitControllerGenerateToken({
+        body: { roomId: channelId, identity: user.id, name: user.displayName || user.username },
+        throwOnError: true,
+        signal,
+      }),
+    );
     logger.info('[Voice] Got LiveKit token');
 
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join });
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt });
     throwIfCancelled(join);
 
     dispatch({
@@ -933,15 +984,19 @@ export async function joinDmVoice(
 
     // A 401 is handled by the API client's response interceptor, which
     // refreshes the session and retries the request (api-client-config.ts).
-    const { data: tokenResponse } = await livekitControllerGenerateDmToken({
-      body: { roomId: dmGroupId, identity: user.id, name: user.displayName || user.username },
-      throwOnError: true,
-    });
+    const { data: tokenResponse } = await requestVoiceToken(join, (signal) =>
+      livekitControllerGenerateDmToken({
+        body: { roomId: dmGroupId, identity: user.id, name: user.displayName || user.username },
+        throwOnError: true,
+        signal,
+      }),
+    );
 
     throwIfCancelled(join);
     const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, {
       startMuted,
       pending: join,
+      attempt,
     });
     throwIfCancelled(join);
 

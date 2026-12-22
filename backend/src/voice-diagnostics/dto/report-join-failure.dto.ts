@@ -74,6 +74,13 @@ export class ReportJoinFailureDto {
   @IsIn(ICE_CANDIDATE_TYPES, { each: true })
   candidateTypes?: (typeof ICE_CANDIDATE_TYPES)[number][];
 
+  @ApiPropertyOptional({
+    description: 'The voice server told the client to use TURN only',
+  })
+  @IsOptional()
+  @IsBoolean()
+  forcedRelay?: boolean;
+
   @ApiProperty({
     enum: VOICE_CLIENT_PLATFORMS,
     enumName: 'VoiceClientPlatform',

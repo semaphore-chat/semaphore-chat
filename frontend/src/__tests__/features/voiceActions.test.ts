@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 // Mock all external dependencies before imports
 const mockLocalParticipant = {
@@ -38,6 +38,8 @@ vi.mock('livekit-client', () => {
     localParticipant = mockRoomInstance.localParticipant;
     switchActiveDevice = mockRoomInstance.switchActiveDevice;
     getActiveDevice = mockRoomInstance.getActiveDevice;
+    engine = (mockRoomInstance as { engine?: unknown }).engine;
+    get connectionState() { return this.state; }
     on = vi.fn((event: string, handler: (...args: unknown[]) => unknown) => {
       roomEventHandlers[event] = handler;
       return this;
@@ -142,7 +144,11 @@ import {
   toggleScreenShareUnified,
   getRoomOptions,
   canPublishMicrophone,
+  TOKEN_REQUEST_TIMEOUT_MS,
 } from '../../features/voice/voiceActions';
+import { definitiveRejoinFailure } from '../../features/voice/voiceEndReason';
+import { FORCED_RELAY_MEMORY_MS } from '../../features/voice/joinAttemptLog';
+import { livekitControllerGenerateDmToken } from '../../api-client/sdk.gen';
 import { VoiceActionType, VoiceEndReason, VoiceFailureKind, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { playSound } from '../../hooks/useSound';
 import { setVoiceReconnectCanceller } from '../../features/voice/reconnectControl';
@@ -369,6 +375,7 @@ describe('voiceActions', () => {
       expect(livekitControllerGenerateToken).toHaveBeenCalledWith({
         body: { roomId: 'ch-1', identity: 'user-1', name: 'Test User' },
         throwOnError: true,
+        signal: expect.any(AbortSignal),
       });
       // autoSubscribe: false must be passed to connect() (RoomConnectOptions),
       // NOT the Room constructor — passing it to the constructor was a silent
@@ -1853,5 +1860,146 @@ describe('canPublishMicrophone', () => {
     [{ canPublish: true, canPublishSources: [1] }, false],
   ])('%o → %s', (permissions, expected) => {
     expect(canPublishMicrophone(permissions)).toBe(expected);
+  });
+});
+
+const channelParams = {
+  channelId: 'ch-1',
+  channelName: 'General',
+  communityId: 'c1',
+  isPrivate: false,
+  createdAt: '2025-01-01',
+  user: { id: 'user-1', username: 'testuser' },
+  connectionInfo: { url: 'ws://localhost:7880' },
+};
+
+const dmParams = {
+  dmGroupId: 'dm-1',
+  dmGroupName: 'Pals',
+  user: { id: 'user-1', username: 'testuser' },
+  connectionInfo: { url: 'ws://localhost:7880' },
+};
+
+/** What LiveKit throws when the media connection does not come up. */
+function pcTimeout(): Error {
+  return new Error('could not establish pc connection');
+}
+
+describe('getting back into a call (#309)', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers();
+    resetJoinAttempts();
+    resetJoinFailureReporting();
+    mockRoomInstance.connect.mockReset().mockResolvedValue(undefined);
+    vi.mocked(getCachedItem).mockReturnValue(null);
+    vi.mocked(livekitControllerGenerateToken)
+      .mockReset()
+      .mockResolvedValue({ data: { token: 'mock-token' } } as never);
+    vi.mocked(livekitControllerGenerateDmToken)
+      .mockReset()
+      .mockResolvedValue({ data: { token: 'mock-dm-token' } } as never);
+  });
+
+  afterEach(() => {
+    delete (mockRoomInstance as { engine?: unknown }).engine;
+    vi.useRealTimers();
+  });
+
+  it.each([
+    ['channel', livekitControllerGenerateToken, () => joinVoiceChannel(channelParams, createMockDeps())],
+    ['DM', livekitControllerGenerateDmToken, () => joinDmVoice(dmParams, createMockDeps())],
+  ])('a %s token request that never answers fails the join and frees the join slot', async (_name, request, join) => {
+    vi.mocked(request).mockReturnValueOnce(new Promise(() => {}) as never);
+    const failed = expect(join()).rejects.toThrow('timed out');
+    await vi.advanceTimersByTimeAsync(TOKEN_REQUEST_TIMEOUT_MS);
+    await failed;
+
+    expect(getPendingJoin()).toBeNull();
+    expect(getJoinAttempts()[getJoinAttempts().length - 1]?.errorKind).toBe(VoiceFailureKind.ServerUnreachable);
+    const signal = vi.mocked(request).mock.calls[0][0]!.signal!;
+    expect(signal.aborted).toBe(true);
+    await join();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves a timed-out token request retryable for the rejoin loop', async () => {
+    vi.mocked(livekitControllerGenerateToken).mockReturnValueOnce(new Promise(() => {}) as never);
+    const error = joinVoiceChannel({ ...channelParams, quiet: true }, createMockDeps()).catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(TOKEN_REQUEST_TIMEOUT_MS);
+    expect(definitiveRejoinFailure(await error)).toBeNull();
+  });
+
+  it('a hang-up stops the token request', async () => {
+    vi.mocked(livekitControllerGenerateToken).mockReturnValueOnce(new Promise(() => {}) as never);
+    const deps = createMockDeps({ room: null });
+    const join = joinVoiceChannel(channelParams, deps);
+    await vi.advanceTimersByTimeAsync(0);
+    await leaveVoiceChannel(deps);
+    await join;
+
+    expect(vi.mocked(livekitControllerGenerateToken).mock.calls[0][0]!.signal!.aborted).toBe(true);
+    expect(mockRoomInstance.connect).not.toHaveBeenCalled();
+  });
+
+  describe('forced relay', () => {
+    const connectOptions = (call: number) => mockRoomInstance.connect.mock.calls[call][2];
+    const failOnce = async () => {
+      mockRoomInstance.connect.mockRejectedValueOnce(pcTimeout());
+      await expect(joinVoiceChannel(channelParams, createMockDeps())).rejects.toThrow();
+    };
+
+    it('tries every route after media could not get through to the same channel', async () => {
+      await failOnce();
+      await joinVoiceChannel(channelParams, createMockDeps());
+
+      expect(connectOptions(0)).toEqual({ autoSubscribe: false });
+      expect(connectOptions(1)).toEqual({ autoSubscribe: false, rtcConfig: { iceTransportPolicy: 'all' } });
+    });
+
+    it('leaves another target alone', async () => {
+      await failOnce();
+      await joinDmVoice(dmParams, createMockDeps());
+      expect(connectOptions(1)).toEqual({ autoSubscribe: false });
+    });
+
+    it('obeys the server again once LiveKit has forgotten', async () => {
+      await failOnce();
+      await vi.advanceTimersByTimeAsync(FORCED_RELAY_MEMORY_MS);
+      await joinVoiceChannel(channelParams, createMockDeps());
+      expect(connectOptions(1)).toEqual({ autoSubscribe: false });
+    });
+  });
+
+  it('reports candidate types and the forced relay of a failed connect, and no addresses or credentials', async () => {
+    const stats = new Map<string, Record<string, unknown>>([
+      ['L1', { id: 'L1', type: 'local-candidate', candidateType: 'relay', protocol: 'udp', address: '203.0.113.7' }],
+      ['L2', { id: 'L2', type: 'local-candidate', candidateType: 'host', protocol: 'udp', address: '192.168.1.20' }],
+    ]);
+    let open = true;
+    (mockRoomInstance as { engine?: unknown }).engine = {
+      clientConfiguration: { forceRelay: 2 },
+      rtcConfig: { iceServers: [{ urls: 'turn:turn.example', username: 'turn-user', credential: 'turn-secret' }] },
+      // A failed connect closes the peer connections: nothing to read afterwards.
+      pcManager: { publisher: { getStats: async () => (open ? stats : new Map()) } },
+    };
+    mockRoomInstance.connect.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) =>
+          setTimeout(() => {
+            open = false;
+            reject(pcTimeout());
+          }, 15_000),
+        ),
+    );
+
+    const failed = expect(joinVoiceChannel(channelParams, createMockDeps())).rejects.toThrow();
+    await vi.advanceTimersByTimeAsync(15_000);
+    await failed;
+
+    const body = vi.mocked(voiceDiagnosticsControllerReportJoinFailure).mock.calls[0][0].body;
+    expect(body.candidateTypes).toEqual(['relay', 'host']);
+    expect(body.forcedRelay).toBe(true);
+    expect(JSON.stringify(body)).not.toMatch(/203\.0\.113\.7|192\.168|turn-user|turn-secret/);
   });
 });

@@ -16733,6 +16733,10 @@
               "$ref": "#/components/schemas/IceCandidateType"
             }
           },
+          "forcedRelay": {
+            "type": "boolean",
+            "description": "The voice server told the client to use TURN only"
+          },
           "platform": {
             "allOf": [
               {
