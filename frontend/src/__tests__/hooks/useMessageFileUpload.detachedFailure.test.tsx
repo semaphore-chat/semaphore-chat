@@ -20,6 +20,7 @@ vi.mock('../../hooks/useCurrentUser', () => ({
 }));
 
 import { useMessageFileUpload } from '../../hooks/useMessageFileUpload';
+import { useReplyAndEdit } from '../../data/chat/useReplyAndEdit';
 import { useComposerDraft } from '../../hooks/useComposerDraft';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { FileCacheProvider } from '../../contexts/AvatarCacheContext';
@@ -179,5 +180,54 @@ describe('useMessageFileUpload — failed text-only send in a detached list', ()
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({ sendStatus: 'failed', clientId: expect.stringMatching(/^pending-/) });
     expect(result.current.text).toBe('');
+  });
+});
+
+describe('useMessageFileUpload — a failed reply in a detached list (#1420)', () => {
+  const target = createMessage({ id: 'm-target', channelId: 'ch-1' });
+  const other = createMessage({ id: 'm-other', channelId: 'ch-1' });
+  const refused = { ok: false, error: { errorCode: 'INTERNAL', message: 'Server down' } };
+
+  function renderReplying() {
+    let ack!: (answer: unknown) => void;
+    mockSocket.emit.mockImplementation((_event, _payload, ackFn) => {
+      ack = ackFn as (answer: unknown) => void;
+    });
+    seedDetached();
+    const view = renderHook(
+      () => {
+        const { handleSendMessage } = useMessageFileUpload({
+          contextType: VoiceSessionType.Channel,
+          contextId: 'ch-1',
+          authorId: 'me',
+          onError: onErrorSpy,
+        });
+        return useReplyAndEdit({
+          contextType: VoiceSessionType.Channel,
+          contextId: 'ch-1',
+          authorId: 'me',
+          messages: [],
+          onSendMessage: handleSendMessage,
+        });
+      },
+      { wrapper },
+    );
+    act(() => view.result.current.handleQuoteReply(target));
+    act(() => view.result.current.wrappedOnSendMessage('hello', spans));
+    expect(view.result.current.replyToMessage).toBeNull();
+    return { ...view, refuse: () => act(async () => ack(refused)) };
+  }
+
+  it('brings the reply target back', async () => {
+    const { result, refuse } = renderReplying();
+    await refuse();
+    expect(result.current.replyToMessage).toBe(target);
+  });
+
+  it('leaves a reply target picked meanwhile', async () => {
+    const { result, refuse } = renderReplying();
+    act(() => result.current.handleQuoteReply(other));
+    await refuse();
+    expect(result.current.replyToMessage).toBe(other);
   });
 });

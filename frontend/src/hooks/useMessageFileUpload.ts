@@ -88,7 +88,7 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
         send: rawSendMessage,
       });
       if (detached && !result.success && !isDeletedWhileSending(result.error)) {
-        restore(messageContent, files);
+        restore(messageContent, files, replyToId);
       }
       return;
     }
@@ -99,7 +99,7 @@ export const useMessageFileUpload = ({ contextType, contextId, authorId, onError
     // An ack can time out for a message the server did save.
     if (clientNonce && findSavedByNonce(queryClient.getQueryData<MessagesInfiniteData>(queryKey), clientNonce)) return;
     onError(describeError(result.error, "Failed to send message"));
-    restore(messageContent);
+    restore(messageContent, [], replyToId);
   };
 
   return { handleSendMessage };

@@ -1,8 +1,9 @@
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import type { EditRequest, EditRequestContextValue } from "../../contexts/EditRequestContext";
 import { findLastEditableMessage } from "./lastEditable";
+import { useComposerReplyRestore } from "../../hooks/useComposerDraft";
 import type { Message, Span } from "../../types/message.type";
-import type { VoiceSessionType } from "../../contexts/VoiceContext";
+import { VoiceSessionType } from "../../contexts/VoiceContext";
 
 export interface UseReplyAndEditOptions {
   contextType: VoiceSessionType;
@@ -43,12 +44,20 @@ export function useReplyAndEdit({
   useEffect(() => {
     setReplyToMessage(null);
   }, [contextId, contextType]);
+  // Every message replied to, so a failed send can bring its target back (#1420).
+  const quotedRef = useRef(new Map<string, Message>());
   const handleQuoteReply = useCallback((message: Message) => {
+    quotedRef.current.set(message.id, message);
     setReplyToMessage(message);
   }, []);
   const handleCancelReply = useCallback(() => {
     setReplyToMessage(null);
   }, []);
+  // A target picked since the send stays.
+  const restoreReply = useCallback((replyToId: string) => {
+    setReplyToMessage((current) => current ?? quotedRef.current.get(replyToId) ?? null);
+  }, []);
+  useComposerReplyRestore(`${contextType === VoiceSessionType.Channel ? "channel" : "dm"}:${contextId}`, restoreReply);
 
   const wrappedOnSendMessage = useCallback(
     (messageContent: string, spans: Span[], files?: File[]) => {
