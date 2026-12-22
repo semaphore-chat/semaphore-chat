@@ -145,6 +145,13 @@ class LiveKitMediaEngine(
     /** The byte totals of the last [diagnostics], for its bitrates; a new call starts again. */
     private var statsTotals: StatsTotals? = null
 
+    /**
+     * The join under way, first or rejoin; null between them. The mic waits for it ([syncMic]): the
+     * room's permissions arrive before its transport, and a mic published in between is registered
+     * by the server without sound, with the next attempt queued behind it until it times out.
+     */
+    private var joining: Any? = null
+
     /** Set while [disconnect] runs: a disconnect of our own is not one to rejoin. */
     private var leaving = false
 
@@ -205,7 +212,7 @@ class LiveKitMediaEngine(
         videoDemands = emptyList()
         watched = emptyList()
         try {
-            gateway.connect(url, token)
+            join(url, token)
         } catch (cancelled: CancellationException) {
             // A cancelled connect can still be half in the room: leave it, uncancellably.
             withContext(NonCancellable) { runCatching { gateway.disconnect() } }
@@ -626,7 +633,7 @@ class LiveKitMediaEngine(
                     null
                 }
                 val connected = token != null && try {
-                    gateway.connect(url, token)
+                    join(url, token)
                     true
                 } catch (cancelled: CancellationException) {
                     throw cancelled
@@ -644,9 +651,21 @@ class LiveKitMediaEngine(
         }
     }
 
+    /** Connects the room; [restore] follows and sets the mic, whatever changed during the join. */
+    private suspend fun join(url: String, token: String) {
+        val mine = Any()
+        joining = mine
+        try {
+            gateway.connect(url, token)
+        } finally {
+            // A cancelled rejoin can end after the next call's join began.
+            if (joining === mine) joining = null
+        }
+    }
+
     /** What this call sends: on unless the user muted, deafened, or the room won't allow it. */
     private suspend fun syncMic() {
-        if (call == null) return
+        if (call == null || joining != null) return
         val maySpeak = gateway.snapshot().permissions.canPublishMicrophone
         // Only while connected: the gateway answers "no permission" until a room is joined again
         // (every rejoin), and that is not a loss.

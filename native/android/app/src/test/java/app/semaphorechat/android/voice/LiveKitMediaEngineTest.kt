@@ -840,6 +840,99 @@ class LiveKitMediaEngineTest {
         assertTrue(log.errors.all { it is IllegalStateException && it.message == "the mic refused" })
     }
 
+    /**
+     * The room's permissions arrive while the join is still setting up its transport. A mic
+     * published then has no sound and blocks the one the join publishes (#1424).
+     */
+    @Test
+    fun permissionsDuringTheJoinPublishTheMicOnceTheRoomIsUp() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        gateway.duringConnect = { held.await() }
+        val joining = launch { engine.connect("wss://livekit.example", "first", 1u) }
+        runCurrent()
+        gateway.emit(RoomGateway.Event.Connected)
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions(true)))
+        runCurrent()
+        assertEquals("no mic before the room is up", emptyList<Boolean>(), gateway.mic)
+
+        held.complete(Unit)
+        joining.join()
+        runCurrent()
+        assertEquals("and one after", listOf(true), gateway.mic)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+    }
+
+    @Test
+    fun aMuteDuringTheJoinHoldsOnceTheRoomIsUp() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        gateway.duringConnect = { held.await() }
+        val joining = launch { engine.connect("wss://livekit.example", "first", 1u) }
+        runCurrent()
+        engine.setMuted(true)
+        runCurrent()
+        held.complete(Unit)
+        joining.join()
+        runCurrent()
+        assertEquals("the mic never opens", listOf(false), gateway.mic)
+
+        engine.setMuted(false)
+        runCurrent()
+        assertEquals("and unmutes as usual", listOf(false, true), gateway.mic)
+    }
+
+    @Test
+    fun permissionsDuringARejoinPublishTheMicOnceTheRoomIsBack() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "first", 1u)
+        val held = CompletableDeferred<Unit>()
+        gateway.duringConnect = { held.await() }
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals("in the rejoin's connect", 2, gateway.connects.size)
+        gateway.mic.clear()
+        gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions(true)))
+        runCurrent()
+        assertEquals("no mic before the room is back", emptyList<Boolean>(), gateway.mic)
+
+        held.complete(Unit)
+        runCurrent()
+        assertEquals("and one after", listOf(true), gateway.mic)
+    }
+
+    /** A join that failed or was cancelled doesn't hold the next call's mic back. */
+    @Test
+    fun theMicFollowsAgainAfterAJoinThatFailedAndOneThatWasCancelled() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        gateway.failConnects = 1
+        runCatching { engine.connect("wss://livekit.example", "refused", 1u) }
+        gateway.duringConnect = { CompletableDeferred<Unit>().await() }
+        val cancelled = launch { engine.connect("wss://livekit.example", "cancelled", 2u) }
+        runCurrent()
+        cancelled.cancel()
+        cancelled.join()
+        gateway.duringConnect = null
+        engine.connect("wss://livekit.example", "third", 3u)
+        gateway.mic.clear()
+
+        engine.setMuted(true)
+        engine.setMuted(false)
+        runCurrent()
+        assertEquals(listOf(false, true), gateway.mic)
+    }
+
     @Test
     fun cancelledConnectLeavesTheRoom() = runTest {
         val gateway = FakeRoomGateway()
