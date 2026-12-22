@@ -6588,6 +6588,62 @@
         ]
       }
     },
+    "/api/membership/channel/{channelId}/viewers": {
+      "get": {
+        "operationId": "MembershipController_findViewersForChannel",
+        "parameters": [
+          {
+            "name": "channelId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "continuationToken",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedMembershipsResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Membership"
+        ]
+      }
+    },
     "/api/membership/user/{userId}": {
       "get": {
         "operationId": "MembershipController_findAllForUser",
@@ -16335,6 +16391,10 @@
           "seeRemoved": {
             "type": "boolean",
             "description": "Keep seeing the text of messages removed by a moderator here."
+          },
+          "restricted": {
+            "type": "boolean",
+            "description": "Not every community member sees the channel: list its viewers\n(GET /membership/channel/:channelId/viewers), not the community."
           }
         },
         "required": [
@@ -16353,7 +16413,8 @@
           "managePermissions",
           "pin",
           "deleteAny",
-          "seeRemoved"
+          "seeRemoved",
+          "restricted"
         ]
       },
       "CommunityChannelCapabilitiesDto": {

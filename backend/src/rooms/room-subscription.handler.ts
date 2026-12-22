@@ -704,6 +704,7 @@ export class RoomSubscriptionHandler {
       ServerEvents.PRIVATE_CHANNEL_ADDED,
       { communityId, channelId },
     );
+    this.announceViewersChanged(channelId, communityId);
     this.logger.debug(
       `User ${userId} joined private channel room ${channelId}`,
     );
@@ -724,6 +725,7 @@ export class RoomSubscriptionHandler {
       ServerEvents.PRIVATE_CHANNEL_REMOVED,
       { communityId, channelId },
     );
+    this.announceViewersChanged(channelId, communityId);
     this.logger.debug(`User ${userId} left private channel room ${channelId}`);
     // Off the list doesn't always mean out of sight (e.g. a role allow of
     // READ_CHANNEL): only someone who really lost view leaves the call. If
@@ -739,6 +741,15 @@ export class RoomSubscriptionHandler {
       );
     }
     await this.removeFromVoiceChannel(channelId, [userId]);
+  }
+
+  /** Tells the channel's viewers to refetch who else can see it. */
+  private announceViewersChanged(channelId: string, communityId: string): void {
+    this.websocketService.sendToRoom(
+      RoomName.channel(channelId),
+      ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+      { communityId, channelId },
+    );
   }
 
   // =========================================================================

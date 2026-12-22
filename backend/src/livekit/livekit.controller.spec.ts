@@ -68,6 +68,7 @@ describe('LivekitController', () => {
     seeRemoved: false,
     timedOutUntil: null,
     postingRoleNames: [],
+    restricted: false,
   };
 
   const mockUser = UserFactory.build();

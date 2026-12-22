@@ -41,6 +41,11 @@ export class ChannelCapabilitiesDto {
    */
   @ApiProperty({ type: [String] })
   postingRoleNames: string[];
+  /**
+   * Not every community member sees the channel: list its viewers
+   * (GET /membership/channel/:channelId/viewers), not the community.
+   */
+  restricted: boolean;
 }
 
 export class CommunityChannelCapabilitiesDto {

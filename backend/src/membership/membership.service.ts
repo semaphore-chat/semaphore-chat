@@ -11,7 +11,7 @@ import {
   MembershipResponseDto,
   PaginatedMembershipsResponseDto,
 } from './dto/membership-response.dto';
-import { InstanceRole, ModerationAction } from '@prisma/client';
+import { InstanceRole, ModerationAction, Prisma } from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { CommunityService } from '@/community/community.service';
@@ -25,6 +25,7 @@ import {
   PermissionsCacheService,
 } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
+import { ChannelAccessService } from '@/roles/channel-access.service';
 import { RoleDto } from '@/roles/dto/user-roles-response.dto';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { InviteService } from '@/invite/invite.service';
@@ -56,6 +57,7 @@ export class MembershipService {
     private readonly permissionsService: PermissionsService,
     private readonly websocketService: WebsocketService,
     private readonly inviteService: InviteService,
+    private readonly channelAccessService: ChannelAccessService,
   ) {}
 
   /**
@@ -322,9 +324,15 @@ export class MembershipService {
     communityId: string,
     limit = 100,
     continuationToken?: string,
+    where: Prisma.MembershipWhereInput = { communityId },
   ): Promise<PaginatedMembershipsResponseDto> {
     const memberships = await this.databaseService.membership.findMany({
-      where: { communityId },
+      // The cursor is inclusive and its row is left out by id, not by
+      // `skip: 1`: a row that stopped matching `where` since the last page
+      // would make the skip drop the next one.
+      where: continuationToken
+        ? { AND: [where, { id: { not: continuationToken } }] }
+        : where,
       include: {
         user: { select: PUBLIC_USER_SELECT },
       },
@@ -333,9 +341,7 @@ export class MembershipService {
       // cursor below relies on a stable, deterministic sort order.
       orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
       take: limit,
-      ...(continuationToken
-        ? { cursor: { id: continuationToken }, skip: 1 }
-        : {}),
+      ...(continuationToken ? { cursor: { id: continuationToken } } : {}),
     });
 
     // Mirrors the messages cursor pattern: the token is the id of the last
@@ -361,6 +367,22 @@ export class MembershipService {
       ),
       continuationToken: nextToken,
     };
+  }
+
+  /** The community members who can see a channel, paged like the community. */
+  async findViewersForChannel(
+    channelId: string,
+    limit = 100,
+    continuationToken?: string,
+  ): Promise<PaginatedMembershipsResponseDto> {
+    const viewers = await this.channelAccessService.viewersFilter(channelId);
+    if (!viewers) throw new NotFoundException('Channel not found');
+    return this.findAllForCommunity(
+      viewers.communityId,
+      limit,
+      continuationToken,
+      viewers.where,
+    );
   }
 
   async findAllForUser(userId: string): Promise<MembershipResponseDto[]> {

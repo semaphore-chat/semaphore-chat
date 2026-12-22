@@ -28,6 +28,7 @@ import {
 } from '@/test-utils';
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { RoomEvents } from '@/rooms/room-subscription.events';
+import { ChannelAccessService } from '@/roles/channel-access.service';
 import { RoomName } from '@/common/utils/room-name.util';
 
 describe('MembershipService', () => {
@@ -39,6 +40,7 @@ describe('MembershipService', () => {
   let permissionsCacheService: Mocked<PermissionsCacheService>;
   let inviteService: Mocked<InviteService>;
   let websocketServiceMock: Mocked<WebsocketService>;
+  let channelAccessService: Mocked<ChannelAccessService>;
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
@@ -57,6 +59,7 @@ describe('MembershipService', () => {
     permissionsCacheService = unitRef.get(PermissionsCacheService);
     inviteService = unitRef.get(InviteService);
     websocketServiceMock = unitRef.get(WebsocketService);
+    channelAccessService = unitRef.get(ChannelAccessService);
   });
 
   afterEach(() => {
@@ -854,12 +857,13 @@ describe('MembershipService', () => {
       expect(page2.members).toHaveLength(1);
       expect(page2.continuationToken).toBeUndefined();
       expect(mockDatabase.membership.findMany).toHaveBeenLastCalledWith({
-        where: { communityId: community.id },
+        where: {
+          AND: [{ communityId: community.id }, { id: { not: 'membership-1' } }],
+        },
         include: { user: { select: PUBLIC_USER_SELECT } },
         orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
         take: 2,
         cursor: { id: 'membership-1' },
-        skip: 1,
       });
 
       // No overlap and no gaps across the two pages
@@ -868,6 +872,44 @@ describe('MembershipService', () => {
       expect(page1Ids).toEqual(users.slice(0, 2).map((u) => u.id));
       expect(page2Ids).toEqual(users.slice(2, 3).map((u) => u.id));
       expect(page1Ids.filter((id) => page2Ids.includes(id))).toHaveLength(0);
+    });
+  });
+
+  describe('findViewersForChannel', () => {
+    it('refuses a channel that does not exist', async () => {
+      channelAccessService.viewersFilter.mockResolvedValue(null);
+
+      await expect(service.findViewersForChannel('gone')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockDatabase.membership.findMany).not.toHaveBeenCalled();
+    });
+
+    it('pages only the members the viewer filter matches, without sensitive fields', async () => {
+      const where = { communityId: 'community-1', OR: [{ userId: 'in' }] };
+      channelAccessService.viewersFilter.mockResolvedValue({
+        communityId: 'community-1',
+        where,
+      });
+      const user = UserFactory.buildComplete();
+      mockDatabase.membership.findMany.mockResolvedValue([
+        {
+          ...MembershipFactory.build({
+            userId: user.id,
+            communityId: 'community-1',
+          }),
+          user,
+        },
+      ]);
+      mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
+      const page = await service.findViewersForChannel('channel-1', 10);
+
+      expect(mockDatabase.membership.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where, take: 10 }),
+      );
+      expect(page.members).toHaveLength(1);
+      expectNoSensitiveUserFields(page.members[0].user!);
     });
   });
 

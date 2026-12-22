@@ -3,7 +3,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InstanceRole, RbacActions } from '@prisma/client';
+import {
+  InstanceRole,
+  OverwriteTarget,
+  Prisma,
+  RbacActions,
+} from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { RoomName } from '@/common/utils/room-name.util';
@@ -29,6 +34,8 @@ export interface ChannelCapabilitiesResult extends ChannelCapabilities {
   timedOutUntil: Date | null;
   /** Roles whose holders can post here (names only; [] if not viewable). */
   postingRoleNames: string[];
+  /** Not every community member sees the channel. */
+  restricted: boolean;
 }
 
 /** What one user's bulk evaluation across communities needs, loaded once. */
@@ -40,6 +47,69 @@ interface UserContext {
   roleIdsByCommunity: Map<string, string[]>;
   channelMemberships: Set<string>;
   timeoutsByCommunity: Map<string, Date>;
+}
+
+/**
+ * canViewChannel (plus the instance owner bypass) as a filter over the
+ * channel's community memberships. The same rule written twice:
+ * test/channel-viewers.e2e-spec.ts compares them on a real database, so
+ * change both together.
+ */
+export function viewerWhere(
+  channel: ChannelPermissionRow,
+): Prisma.MembershipWhereInput {
+  const { communityId, isPrivate, overwrites } = channel;
+  const view = RbacActions.READ_CHANNEL;
+  const everyone = overwrites.find(
+    (o) => o.targetType === OverwriteTarget.EVERYONE,
+  );
+  const hiddenFromEveryone =
+    !!everyone?.deny.includes(view) && !everyone.allow.includes(view);
+  const rows = (target: OverwriteTarget, side: 'allow' | 'deny') =>
+    overwrites.filter((o) => o.targetType === target && o[side].includes(view));
+  const roleIds = (side: 'allow' | 'deny') =>
+    rows(OverwriteTarget.ROLE, side).flatMap((o) => o.roleId ?? []);
+  const userIds = (side: 'allow' | 'deny') =>
+    rows(OverwriteTarget.MEMBER, side).flatMap((o) => o.userId ?? []);
+  const holds = (ids: string[]) => ({
+    communityId,
+    isInstanceRole: false,
+    roleId: { in: ids },
+  });
+
+  const [allowRoles, denyRoles] = [roleIds('allow'), roleIds('deny')];
+  const [allowUsers, denyUsers] = [userIds('allow'), userIds('deny')];
+
+  // What the overwrites say, as conditions that must all hold
+  const conditions: Prisma.MembershipWhereInput[] = [];
+  if (hiddenFromEveryone || denyRoles.length > 0 || denyUsers.length > 0) {
+    // EVERYONE and ROLE layers: any role's allow beats any role's deny
+    const byRole: Prisma.MembershipWhereInput[] = [
+      { user: { UserRoles: { some: holds(allowRoles) } } },
+    ];
+    if (!hiddenFromEveryone) {
+      byRole.push({ user: { UserRoles: { none: holds(denyRoles) } } });
+    }
+    // MEMBER layer, last: its allow wins, then its deny
+    conditions.push({
+      OR: [
+        { userId: { in: allowUsers } },
+        { AND: [{ userId: { notIn: denyUsers } }, { OR: byRole }] },
+      ],
+    });
+  }
+  // Privacy: overwrites never open a private channel to someone not listed
+  if (isPrivate) {
+    conditions.push({
+      user: { ChannelMembership: { some: { channelId: channel.id } } },
+    });
+  }
+
+  if (conditions.length === 0) return { communityId };
+  return {
+    communityId,
+    OR: [{ user: { role: InstanceRole.OWNER } }, { AND: conditions }],
+  };
 }
 
 /**
@@ -227,80 +297,32 @@ export class ChannelAccessService {
    * plus instance owners among them. For notifications and room sync.
    */
   async viewerUserIds(channelId: string): Promise<string[]> {
+    const viewers = await this.viewersFilter(channelId);
+    if (!viewers) return [];
+    const members = await this.databaseService.membership.findMany({
+      where: viewers.where,
+      select: { userId: true },
+    });
+    return members.map((m) => m.userId);
+  }
+
+  /**
+   * The channel's viewers as a membership filter, for listing them in pages
+   * without loading the community. Null if the channel doesn't exist.
+   */
+  async viewersFilter(channelId: string): Promise<{
+    communityId: string;
+    where: Prisma.MembershipWhereInput;
+  } | null> {
     const channel = await this.databaseService.channel.findUnique({
       where: { id: channelId },
       select: CHANNEL_PERMISSION_SELECT,
     });
-    if (!channel) return [];
-
-    // Fast path for a plain private channel: its ChannelMembership rows (still
-    // community members) plus the instance owners, without loading everyone.
-    if (channel.isPrivate && channel.overwrites.length === 0) {
-      const viewers = await this.databaseService.membership.findMany({
-        where: {
-          communityId: channel.communityId,
-          OR: [
-            { user: { ChannelMembership: { some: { channelId } } } },
-            { user: { role: InstanceRole.OWNER } },
-          ],
-        },
-        select: { userId: true },
-      });
-      return viewers.map((m) => m.userId);
-    }
-
-    const [members, channelMembers, userRoles] = await Promise.all([
-      this.databaseService.membership.findMany({
-        where: { communityId: channel.communityId },
-        select: { userId: true, user: { select: { role: true } } },
-      }),
-      channel.isPrivate
-        ? this.databaseService.channelMembership.findMany({
-            where: { channelId },
-            select: { userId: true },
-          })
-        : Promise.resolve([] as { userId: string }[]),
-      channel.overwrites.length > 0
-        ? this.databaseService.userRoles.findMany({
-            where: { communityId: channel.communityId, isInstanceRole: false },
-            select: {
-              userId: true,
-              roleId: true,
-              role: { select: { actions: true } },
-            },
-          })
-        : [],
-    ]);
-
-    const inChannel = new Set(channelMembers.map((m) => m.userId));
-    const rolesByUser = new Map<
-      string,
-      { ids: string[]; actions: RbacActions[] }
-    >();
-    for (const ur of userRoles) {
-      const entry = rolesByUser.get(ur.userId) ?? { ids: [], actions: [] };
-      entry.ids.push(ur.roleId);
-      entry.actions.push(...ur.role.actions);
-      rolesByUser.set(ur.userId, entry);
-    }
-
-    return members
-      .filter((m) => {
-        if (m.user.role === InstanceRole.OWNER) return true;
-        const roles = rolesByUser.get(m.userId);
-        return canViewChannel({
-          userId: m.userId,
-          // Without overwrites only the membership gate matters.
-          baseActions: roles?.actions ?? [],
-          roleIds: roles?.ids ?? [],
-          isCommunityMember: true,
-          isPrivate: channel.isPrivate,
-          hasChannelMembership: inChannel.has(m.userId),
-          overwrites: channel.overwrites,
-          timedOut: false,
-        });
-      })
-      .map((m) => m.userId);
+    if (!channel) return null;
+    return {
+      communityId: channel.communityId,
+      where: viewerWhere(channel),
+    };
   }
 
   /**
@@ -467,6 +489,7 @@ export class ChannelAccessService {
         ...ALL_CAPABILITIES,
         timedOutUntil: null,
         postingRoleNames: posting(),
+        restricted: !isVisibleToWholeCommunity(channel),
       };
     }
     const caps = toCapabilities(this.inputFor(ctx, channel));
@@ -476,6 +499,7 @@ export class ChannelAccessService {
       timedOutUntil: ctx.timeoutsByCommunity.get(channel.communityId) ?? null,
       // Nothing about a channel the user can't see
       postingRoleNames: caps.view ? posting() : [],
+      restricted: !isVisibleToWholeCommunity(channel),
     };
   }
 
