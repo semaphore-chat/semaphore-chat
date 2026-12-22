@@ -115,11 +115,9 @@ export function channelNameError(name: string): string | null {
   return null;
 }
 
-/** Pure: a 409 for a taken name. The server's other 409 is a channel that changed during the save. */
+/** Pure: a 409 for a taken name. The server's other 409 says the channel "just changed" during the save. */
 export function channelNameTaken(error: unknown): boolean {
-  if (getHttpStatus(error) !== 409) return false;
-  const message = getErrorMessage(error, '');
-  return message === '' || message.includes('already exists');
+  return getHttpStatus(error) === 409 && !getErrorMessage(error, '').includes('just changed');
 }
 
 /** Pure: words for a failed create or rename. */
