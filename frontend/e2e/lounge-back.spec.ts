@@ -310,7 +310,7 @@ test.describe('Leaving a community on a touch device (412 px)', () => {
       const dialog = page.getByRole('dialog', { name: `Leave ${world.c1.name}?` });
       await dialog.getByRole('button', { name: 'Leave community' }).tap();
 
-      await expect(page.getByText(`Left ${world.c1.name}`)).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('region', { name: 'Notifications' }).getByText(`Left ${world.c1.name}`)).toBeVisible(EVENTUAL);
       await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
       await expect(page.getByRole('heading', { name: 'Inbox', level: 2 })).toBeVisible(EVENTUAL);
       await expect(dialog).toHaveCount(0);
