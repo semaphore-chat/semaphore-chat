@@ -104,10 +104,10 @@ sealed interface Route {
 class Navigator(
     initial: Route = Route.Start,
     /**
-     * A thread stopped being the screen: its route is no longer on top, and nothing else of the
-     * thread's is either. The caller closes what the thread opened around it in core.
+     * These routes left the stack (popped, replaced, reset): nothing Back returns to shows them any
+     * more, so the caller tells core their conversations are left (#1415).
      */
-    private val onLeftThread: ((Route.Thread) -> Unit)? = null,
+    private val onGone: ((List<Route>) -> Unit)? = null,
 ) {
     private val routes = MutableStateFlow(listOf(initial))
 
@@ -132,8 +132,8 @@ class Navigator(
      * The one place the stack changes, atomically: [next] gets the stack as it is when the change
      * lands (it runs again if another thread changed it in between), so two changes at once never
      * lose one. AppModel's collectors run on several threads at once: a kick's notice closing the
-     * community's settings and the list moving on from the community land together. Reports a
-     * thread left by any route, after the change.
+     * community's settings and the list moving on from the community land together. Reports the
+     * routes that left the stack, after the change.
      */
     private inline fun change(next: (List<Route>) -> List<Route>) {
         while (true) {
@@ -142,8 +142,8 @@ class Navigator(
             if (routes.compareAndSet(before, after)) {
                 // After the stack, so a collector woken by this reads the stack with the change.
                 if (after != before) changes.update { it + 1 }
-                val previous = before.lastOrNull()
-                if (previous is Route.Thread && after.lastOrNull() != previous) onLeftThread?.invoke(previous)
+                val gone = before.filterNot { it in after }
+                if (gone.isNotEmpty()) onGone?.invoke(gone)
                 return
             }
         }

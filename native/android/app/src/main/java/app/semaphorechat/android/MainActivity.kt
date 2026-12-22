@@ -703,21 +703,25 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             is Route.Community, Route.Inbox, Route.Friends, is Route.Dm, is Route.Search, is Route.DmCall,
             is Route.Channel, is Route.Thread, is Route.Voice -> (frame as? Frame.Lounge)?.let { loungeFrame ->
-                LoungeHost(
-                    model = model,
-                    frame = loungeFrame,
-                    stack = stack,
-                    inboxCount = inboxCounts.total,
-                    links = links,
-                    calls = loungeCalls,
-                    callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
-                    onNewMessage = { composing = true },
-                    onOpenDmDetails = { dmSheet = DmSheet.Details },
-                    onOpenMembers = { membersOpen = true },
-                    onOpenChannelMenu = { channelMenuFor = it },
-                    onOpenProfile = openProfile,
-                    onAddFriend = { addingFriend = true },
-                )
+                // A sheet that can fill the screen covers the chat under it (#1415).
+                val chatCovered = membersOpen || pinsFor != null || profileUser != null || dmSheet != DmSheet.None
+                CompositionLocalProvider(LocalChatCovered provides chatCovered) {
+                    LoungeHost(
+                        model = model,
+                        frame = loungeFrame,
+                        stack = stack,
+                        inboxCount = inboxCounts.total,
+                        links = links,
+                        calls = loungeCalls,
+                        callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
+                        onNewMessage = { composing = true },
+                        onOpenDmDetails = { dmSheet = DmSheet.Details },
+                        onOpenMembers = { membersOpen = true },
+                        onOpenChannelMenu = { channelMenuFor = it },
+                        onOpenProfile = openProfile,
+                        onAddFriend = { addingFriend = true },
+                    )
+                }
             }
             is Route.Settings, is Route.CommunitySettings, is Route.InstanceAdmin, is Route.ChannelSettings,
             is Route.MentionGroupSettings, is Route.RoleSettings, is Route.RoleMembers, is Route.MemberRoles,

@@ -18,16 +18,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipe
 import androidx.compose.ui.geometry.Offset
+import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.kit.chat.UNREAD_BAR_MARK_READ
 import app.semaphorechat.android.screens.ChatText
+import app.semaphorechat.android.screens.Route
+import app.semaphorechat.android.screens.ThreadText
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
 import kotlinx.coroutines.runBlocking
+import uniffi.semaphore.SearchScope
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
@@ -39,7 +43,9 @@ import org.junit.runner.RunWith
  * The unread divider on the emulator (#1173), through the real activity against the fake server
  * native/scripts/android-device-test.sh runs: #lfg with 40 unread opens at the "New" divider,
  * reading on below it brings the "new messages" bar, whose tap goes back to the divider, and its
- * "Mark as read" takes the bar and the divider away.
+ * "Mark as read" takes the bar and the divider away. The place read at then stays through a
+ * recreated activity, the app in the background, and a thread or settings over the channel (#1415);
+ * after another visit to the channel list it lands at the new first unread.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -75,7 +81,7 @@ class DeviceUnreadTest {
     private fun none(matcher: SemanticsMatcher) = compose.onAllNodes(matcher).fetchSemanticsNodes().isEmpty()
 
     /** The fake server's control API, over a plain socket (Android's cleartext policy is the platform stacks'). */
-    private fun control(server: String, name: String, json: String) {
+    private fun control(server: String, name: String, json: String): String {
         val url = URI(server)
         val body = json.toByteArray(Charsets.UTF_8)
         Socket().use { socket ->
@@ -89,7 +95,25 @@ class DeviceUnreadTest {
             }
             val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
             assertTrue("the fake server refused $name: $response", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
+            return response.substringAfter("\r\n\r\n")
         }
+    }
+
+    /** The first "device unread N" on screen: where the reader is. */
+    private fun rowOnScreen(): String = checkNotNull(
+        (0 until 45).map { "device unread $it" }.firstOrNull { text ->
+            compose.onAllNodes(hasText(text)).fetchSemanticsNodes().isNotEmpty() && runCatching { compose.onNode(hasText(text)).assertIsDisplayed() }.isSuccess
+        },
+    ) { "no row on screen" }
+
+    private fun assertStillAt(row: String, after: String) {
+        waitFor(hasText(row))
+        compose.waitForIdle()
+        assertTrue("the place moved after $after: $row", runCatching { compose.onNode(hasText(row)).assertIsDisplayed() }.isSuccess)
+    }
+
+    private fun toNewest() {
+        repeat(12) { readOn() }
     }
 
     /** A slow swipe of a third of the list toward the newest rows, so no fling skips past. */
@@ -147,6 +171,59 @@ class DeviceUnreadTest {
             }
             compose.onNode(hasText(UNREAD_BAR_MARK_READ) and hasClickAction()).whenStill(compose).performClick()
             compose.waitUntil(DeviceSignIn.timeoutMs) { none(bar) && none(divider) }
+
+            // Reading older rows: the place stays through everything Back or the app returns from.
+            repeat(3) {
+                compose.onNode(hasTestTag(ChatText.LIST_TAG)).whenStill(compose).performTouchInput {
+                    swipe(Offset(centerX, centerY - height / 6f), Offset(centerX, centerY + height / 6f), durationMillis = 400)
+                }
+                compose.waitForIdle()
+            }
+            val row = rowOnScreen()
+            scenario.recreate()
+            assertStillAt(row, "a recreated activity")
+            scenario.moveToState(Lifecycle.State.CREATED)
+            scenario.moveToState(Lifecycle.State.RESUMED)
+            assertStillAt(row, "the background")
+
+            val session = checkNotNull(SemaphoreHost.current())
+            val community = checkNotNull((session.model.navigator.top as? Route.Channel)?.communityId)
+            session.model.openSettings()
+            waitFor(hasText("Settings"))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            assertStillAt(row, "settings")
+            val parent = runBlocking { session.host.core().searchMessages(SearchScope.Channel(channel), "device unread 2", 1u) }
+            session.model.openThread(community, channel, checkNotNull(parent.first().row.id))
+            waitFor(hasText(ThreadText.TITLE))
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            assertStillAt(row, "a thread")
+
+            // At the newest, then settings, or friends, over the channel: what arrives is not read.
+            fun readMarks() = Regex("\"event\":\"markAsRead\"[^{}]*\"payload\":\\{[^{}]*\"$channel\"")
+                .findAll(control(server, "requests", "{}")).count()
+            fun unreadNow() = session.host.core().let { core -> core.communities().flatMap { core.channels(it.id) } }
+                .firstOrNull { it.id == channel }?.unreadCount ?: 0u
+            fun arrivesUnread(cover: () -> Unit, uncover: () -> Unit) {
+                toNewest()
+                compose.waitUntil(DeviceSignIn.timeoutMs) { unreadNow() == 0u }
+                cover()
+                compose.waitForIdle()
+                val marks = readMarks()
+                control(server, "advance_clock", """{"ms":1}""")
+                control(server, "post_as", """{"channelId":"$channel","authorId":"$author","text":"device covered","broadcast":true}""")
+                compose.waitUntil(DeviceSignIn.timeoutMs) { unreadNow() >= 1u }
+                assertTrue("read while covered", readMarks() == marks)
+                uncover()
+                compose.waitUntil(DeviceSignIn.timeoutMs) { readMarks() > marks && unreadNow() == 0u }
+            }
+            fun back() = scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            arrivesUnread({ session.model.openSettings() }, ::back)
+            // Friends is a place of its own: the channel is left, and coming back is another visit.
+            arrivesUnread({ session.model.openFriends() }) {
+                session.model.openCommunity(community)
+                waitFor(hasText("lfg") and hasClickAction())
+                compose.onNode(hasText("lfg") and hasClickAction()).whenStill(compose).performClick()
+            }
 
             // Back to the channels; 30 more arrive meanwhile. Opened again, the list lands at the
             // first of them, not at the last visit's divider.

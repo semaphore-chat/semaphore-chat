@@ -28,6 +28,7 @@ import app.semaphorechat.android.screens.ChatFace
 import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.JumpLabel
+import app.semaphorechat.android.screens.LandingAt
 import app.semaphorechat.android.screens.MessageState
 import app.semaphorechat.android.screens.MessageActionText
 import app.semaphorechat.android.screens.MessageRights
@@ -51,6 +52,7 @@ import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.EmojiHit
+import uniffi.semaphore.Landing
 import uniffi.semaphore.ListOp
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MessagePiece
@@ -310,8 +312,9 @@ class RowMapper(
  * latest" around them, as one [state]. Commands run on [scope]; every state change is under one
  * lock and ends in one publish, so the screen sees a burst of changes as one frame.
  *
- * Kept while the app runs (CoreStore holds it), so the rows, the scroll position ([listState]) and
- * the reader's place survive leaving the channel and a rotation.
+ * Kept while the app runs (CoreStore holds it): the rows, the scroll position ([listState]) and the
+ * reader's place survive a rotation and a screen over the chat, and are forgotten once the
+ * conversation leaves the stack (#1415).
  */
 class ConversationStore(
     val conversation: Conversation,
@@ -347,23 +350,20 @@ class ConversationStore(
     /** The emoji picker's data for this conversation's community (built-ins only in a DM). */
     val emoji: EmojiData by lazy { emojiData(core, communityId, emojiVersion, recentEmoji) }
     private var face: ChatFace = ChatFace.Loading
-    private var opening = false
+    /** The open or jump asked for last: only its failure says anything. */
+    private var openSeq = 0
     private var loadingOlder = false
     private var olderFailed: String? = null
     private var away = false
     private var newCount = 0
     private var connection = ConnectionState.CONNECTED
-    private var marked: String? = null
-    /**
-     * The screen has placed the list since the conversation opened (at the first unread, or the
-     * newest) and seen the newest row: until then coming back to the app marks nothing read.
-     */
-    private var screenSawNewest = false
-    /** [ChatModel.landing]: 0 while an open or a jump is on its way, else the last one's number. */
-    private var landing = 0
-    private var landings = 0
-    /** On screen with the app in front: only then is anything marked read. */
-    private var shown = false
+    /** [ChatModel.landing] and [ChatModel.landingAt]: core's newest landing, 0 before a visit's first. */
+    private var landing = 0L
+    private var landingAt = LandingAt.Unread
+    /** [ChatModel.visit]. */
+    private var visit = 0
+    /** A screen shows this conversation: between [open] and [cover] or [leave]. */
+    private var displayed = false
     /** The edge as last published: rows landing at the end count as new only from the live edge. */
     private var wasAtLiveEdge = true
     private var typingCheck: Job? = null
@@ -483,38 +483,64 @@ class ConversationStore(
         }
     }
 
-    /** Opens the conversation (core sends its rows as a reset), or opens it again on return. */
+    /**
+     * Opens the conversation, or comes back to it: core decides whether that is a new visit (at the
+     * first unread, else the newest) or a return that moves nothing, and says so ([landed]).
+     */
     fun open() {
-        val target = synchronized(lock) {
-            if (opening) return
-            opening = true
-            screenSawNewest = false
-            // Until this open lands, the rows and the divider are the last visit's: not placed from.
-            landing = 0
+        var target: String? = null
+        val seq = synchronized(lock) {
+            target = wanted
+            displayed = true
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
-            wanted?.takeIf { id -> rows.none { it.id == id } }
+            ++openSeq
         }
+        run(seq) {
+            val at = target
+            if (at != null) core.openConversationAt(conversation, at) else core.openConversationUnread(conversation)
+        }
+    }
+
+    /**
+     * Runs an open or a jump. Success changes nothing here: [landed] does. A failure may still come
+     * with rows (the ones shown, or the newest page after a failed jump): then the chat stays.
+     */
+    private fun run(seq: Int, command: suspend () -> Unit) {
         scope.launch {
             val failure = try {
-                // With many unread, core reads the rows around the first of them (Discord's open).
-                if (target != null) core.openConversationAt(conversation, target) else core.openConversationUnread(conversation)
+                command()
                 null
             } catch (error: CoreException) {
                 errorText("", error.message.orEmpty())
             }
+            // Core counts an opened conversation as the one on screen. With no screen showing it (a
+            // thread's channel opened around its parent, a jump the reader has moved on from), its
+            // messages would never count as unread or notify.
+            synchronized(lock) { if (!displayed) core.coverConversation(conversation) }
+            if (failure == null) return@launch
             onCollector {
                 synchronized(lock) {
-                    opening = false
-                    landing = ++landings
-                    face = when {
-                        failure == null || rows.isNotEmpty() -> ChatFace.Ready
-                        else -> ChatFace.Failed(failure)
-                    }
+                    if (seq != openSeq) return@synchronized
+                    wanted = null
+                    face = if (rows.isEmpty()) ChatFace.Failed(failure) else ChatFace.Ready
                     publish()
                 }
             }
         }
+    }
+
+    /** Core landed (`CoreEvent.Landed`), after the rows it is about. On CoreStore's collector. */
+    fun landed(id: Long, at: Landing) = synchronized(lock) {
+        landing = id
+        landingAt = when (at) {
+            is Landing.Kept -> LandingAt.Kept
+            is Landing.Newest -> LandingAt.Newest
+            is Landing.Unread -> LandingAt.Unread
+            is Landing.Message -> LandingAt.Message
+        }
+        face = ChatFace.Ready
+        publish()
     }
 
     /**
@@ -527,7 +553,7 @@ class ConversationStore(
             wanted = messageId
             val held = rows.any { it.id == messageId }
             publish()
-            !held && !opening
+            !held
         }
         if (fetch) openAround(messageId)
     }
@@ -539,34 +565,13 @@ class ConversationStore(
     }
 
     /** Reads the window around [messageId] (the mention jump, the parent a thread needs). */
-    private fun openAround(messageId: String): Boolean {
-        synchronized(lock) {
-            if (opening) return false
-            opening = true
-            landing = 0
+    private fun openAround(messageId: String) {
+        val seq = synchronized(lock) {
             if (face is ChatFace.Failed) face = ChatFace.Loading
             publish()
+            ++openSeq
         }
-        scope.launch {
-            val failure = try {
-                core.openConversationAt(conversation, messageId)
-                null
-            } catch (error: CoreException) {
-                errorText("", error.message.orEmpty())
-            }
-            onCollector {
-                synchronized(lock) {
-                    opening = false
-                    landing = ++landings
-                    face = when {
-                        failure == null || rows.isNotEmpty() -> ChatFace.Ready
-                        else -> ChatFace.Failed(failure)
-                    }
-                    publish()
-                }
-            }
-        }
-        return true
+        run(seq) { core.openConversationAt(conversation, messageId) }
     }
 
     /**
@@ -649,54 +654,52 @@ class ConversationStore(
 
     /**
      * The chat is on screen with the app resumed ([shown]), or not. Core is told whether a chat is
-     * being looked at, so it bumps unread counts while none is; coming back marks the newest row
-     * read if the reader is at it.
+     * being looked at, so it bumps unread counts while none is.
      */
-    fun setShown(shown: Boolean) {
-        val saw = synchronized(lock) {
-            this.shown = shown
-            screenSawNewest
-        }
-        core.setFocused(shown)
-        if (shown && saw) markNewest()
-    }
+    fun setShown(shown: Boolean) = core.setFocused(shown)
 
     /**
-     * The chat left the screen: core no longer treats the conversation as open (its messages
-     * count as unread again, its notifications stay unread) until it is opened again.
+     * Something Back returns from is on top (a thread, search, settings, a call, the viewer): core
+     * keeps the place and counts what arrives as unread until [open].
      */
+    fun cover() {
+        setShown(false)
+        core.coverConversation(conversation)
+        // The list composed again places nothing until core lands it again.
+        synchronized(lock) {
+            displayed = false
+            landingAt = LandingAt.Kept
+            publish()
+        }
+    }
+
+    /** The chat left the stack: choosing it again is a new visit. */
     fun leave() {
         setShown(false)
         core.closeConversation(conversation)
+        forget()
     }
 
-    /** The screen saw the newest row (its list placed, at the bottom): it may be marked read. */
-    fun markSeen() {
-        synchronized(lock) { screenSawNewest = true }
-        markNewest()
+    /** Forgets the visit that ended: its rows, its place and its "N new". */
+    fun forget() = synchronized(lock) {
+        rows.clear()
+        mapped = emptyList()
+        newCount = 0
+        away = false
+        olderFailed = null
+        wanted = null
+        displayed = false
+        landing = 0
+        face = ChatFace.Loading
+        // A failure of an open from that visit says nothing now.
+        openSeq++
+        visit++
+        listState.requestScrollToItem(0)
+        publish()
     }
 
-    /**
-     * The newest row may be marked read: only while [shown], at the bottom (not away) and with the
-     * rows reaching the newest there is (a list opened into history doesn't hold it), once per
-     * row. A mark that fails is sent again the next time.
-     */
-    private fun markNewest() {
-        val newest = synchronized(lock) {
-            if (!shown || away || !core.atLiveEdge(conversation)) return
-            val id = rows.lastOrNull { it.id != null && it.sendState == SendState.Sent }?.id
-            if (id == null || id == marked) return
-            marked = id
-            id
-        }
-        scope.launch {
-            try {
-                core.markRead(conversation, newest)
-            } catch (error: CoreException) {
-                synchronized(lock) { if (marked == newest) marked = null }
-            }
-        }
-    }
+    /** The screen's word on whether the newest row is in view, for the landing numbered [landing]. */
+    fun atNewest(landing: Long, at: Boolean) = core.setAtNewest(conversation, landing.toULong(), at)
 
     /** The unread divider goes until the conversation next opens. Under [lock] or not. */
     private fun clearUnreadMarker() {
@@ -706,15 +709,8 @@ class ConversationStore(
     /** The unread bar was tapped with the first unread not loaded: read the rows around it. */
     fun jumpToUnread() {
         val after = core.unreadMarker(conversation)?.afterMessageId
-        val fetching = after != null && synchronized(lock) { rows.none { it.id == after } } && openAround(after)
-        // Nothing to fetch (the row is held, or rows are on their way already): a landing all the
-        // same, so the list doesn't wait for a divider that may come later and move it unasked.
-        if (!fetching) {
-            synchronized(lock) {
-                if (!opening) landing = ++landings
-                publish()
-            }
-        }
+        // With the row held the list scrolls itself.
+        if (after != null && synchronized(lock) { rows.none { it.id == after } }) openAround(after)
     }
 
     /**
@@ -946,7 +942,7 @@ class ConversationStore(
     /** Core's unread divider for a channel or DM, as the list draws it. Under [lock]. */
     private fun readUnread(): UnreadModel? {
         // Before this visit's open lands, core still holds the last visit's divider.
-        if (conversation is Conversation.Thread || (landing == 0 && opening)) return null
+        if (conversation is Conversation.Thread || landing == 0L) return null
         val marker = core.unreadMarker(conversation) ?: return null
         return UnreadModel(afterKey = marker.afterSeq, count = marker.unreadCount.toInt())
     }
@@ -1030,6 +1026,8 @@ class ConversationStore(
             focusKey = wanted?.let { id -> rows.firstOrNull { it.id == id }?.seq },
             unread = readUnread(),
             landing = landing,
+            landingAt = landingAt,
+            visit = visit,
             seen = readSeen(atLiveEdge),
         )
         // Core drops a name once its typing goes quiet, without an event: look again soon.

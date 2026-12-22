@@ -42,8 +42,12 @@ class ChatScreenUnreadTest {
 
     private class Log {
         val lines = mutableListOf<String>()
+        val reports = mutableListOf<Pair<Long, Boolean>>()
         val actions = ChatActions(
-            onSeenNewest = { lines += "seenNewest" },
+            onAtNewest = { landing, at ->
+                lines += if (at) "seenNewest" else "notAtNewest"
+                reports += landing to at
+            },
             onJumpToUnread = { lines += "jumpToUnread" },
             onMarkAllRead = { lines += "markAllRead" },
         )
@@ -93,7 +97,7 @@ class ChatScreenUnreadTest {
         rule.onNodeWithText("80 new messages").performClick()
         rule.onNodeWithText(UNREAD_BAR_MARK_READ).performClick()
         rule.waitForIdle()
-        assertEquals(listOf("jumpToUnread", "markAllRead"), log.lines)
+        assertEquals(listOf("jumpToUnread", "markAllRead"), log.lines.filter { it != "notAtNewest" })
     }
 
     @Test
@@ -168,22 +172,100 @@ class ChatScreenUnreadTest {
     }
 
     @Test
-    fun aJumpThatFetchedNothingDoesNotPlaceADividerThatComesLater() {
+    fun aDividerThatComesAfterItsLandingMovesNothing() {
         val list = LazyListState()
         val log = Log()
         val rows = messages(60)
         // Opened short of the newest, the divider's row not loaded: the bar.
-        val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = null, count = 80), landing = 1))
+        val model = ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = null, count = 80), landing = 1)
+        val publish = showInTurn(list, log, model)
         rule.runOnUiThread { runBlocking { list.scrollToItem(8) } }
         rule.waitForIdle()
         rule.onNodeWithText("80 new messages").performClick()
-        // The app had nothing to fetch: a landing with no divider.
-        publish(ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = null, count = 80), landing = 2))
-        assertEquals(8, list.firstVisibleItemIndex)
         // Later the divider's row arrives (rows read toward the newest): the list stays where it is.
-        publish(ChatModel(ChatFace.Ready, rows, atLiveEdge = false, unread = UnreadModel(afterKey = 5, count = 80), landing = 2))
+        publish(model.copy(unread = UnreadModel(afterKey = 5, count = 80)))
         assertEquals("not moved unasked", 8, list.firstVisibleItemIndex)
-        assertEquals(listOf("jumpToUnread"), log.lines)
+        assertEquals(listOf("jumpToUnread"), log.lines.filter { it != "notAtNewest" })
+    }
+
+    @Test
+    fun aLandingThatKeepsThePlaceMovesNothingAndIsStillAnswered() {
+        val list = LazyListState()
+        val log = Log()
+        val rows = messages(60)
+        val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, rows, landing = 1, landingAt = LandingAt.Newest))
+        rule.runOnUiThread { runBlocking { list.scrollToItem(8) } }
+        rule.waitForIdle()
+        publish(ChatModel(ChatFace.Ready, rows, landing = 2, landingAt = LandingAt.Kept, unread = UnreadModel(afterKey = 19, count = 40)))
+        assertEquals("kept", 8, list.firstVisibleItemIndex)
+        assertEquals("core waits for a word on every landing", 2L to false, log.reports.last())
+
+        // Back at the newest, a kept landing is answered with it.
+        rule.runOnUiThread { runBlocking { list.scrollToItem(0) } }
+        rule.waitForIdle()
+        publish(ChatModel(ChatFace.Ready, rows, landing = 3, landingAt = LandingAt.Kept))
+        assertEquals(3L to true, log.reports.last())
+    }
+
+    @Test
+    fun aLandingAtTheNewestLeavesAKeptPositionForTheNewest() {
+        val list = LazyListState()
+        val log = Log()
+        val rows = messages(60)
+        val publish = showInTurn(list, log, ChatModel(ChatFace.Ready, rows, landing = 1, landingAt = LandingAt.Newest))
+        rule.runOnUiThread { runBlocking { list.scrollToItem(20) } }
+        rule.waitForIdle()
+        publish(ChatModel(ChatFace.Ready, rows, landing = 2, landingAt = LandingAt.Newest))
+        assertEquals(0, list.firstVisibleItemIndex)
+        assertEquals(2L to true, log.reports.last())
+    }
+
+    @Test
+    fun aLandingOnAMessageScrollsToItAndPlacesNoDivider() {
+        val list = LazyListState()
+        val rows = messages(60)
+        val publish = showInTurn(list, Log(), ChatModel(ChatFace.Ready, rows, landing = 0))
+        publish(ChatModel(ChatFace.Ready, rows, landing = 1, landingAt = LandingAt.Message, focusKey = 50, unread = UnreadModel(afterKey = 5, count = 54)))
+        val entries = chatEntries(rows, format, 5L).asReversed()
+        assertTrue("the message is on screen: ${shownIndices(list)}", entries.indexOfFirst { it.key == "m-50" } in shownIndices(list))
+        assertFalse(entries.indexOfFirst { it is ChatEntry.Unread } in shownIndices(list))
+    }
+
+    /**
+     * 200 messages with 100 unread on a tablet: core loads the rows around the first unread, fewer
+     * below it than the screen holds, so the list is at the end of what is loaded. Newer pages must
+     * not pull it on, and nothing is at the newest until the newest itself is on screen.
+     */
+    @Test
+    @Config(qualifiers = "w800dp-h1280dp-xhdpi")
+    fun newerPagesNeverPullAListThatIsAtTheEndOfAPageOfHistory() {
+        val list = LazyListState()
+        val log = Log()
+        val all = messages(200)
+        val unread = UnreadModel(afterKey = 99, count = 100)
+        fun model(until: Int) = ChatModel(ChatFace.Ready, all.subList(75, until), atLiveEdge = until == 200, unread = unread, landing = 1)
+        val publish = showInTurn(list, log, model(106))
+        assertEquals("the few rows below the divider all fit", 0, list.firstVisibleItemIndex)
+        // The row at the list's bottom edge (the padding under it may show a sliver of the next).
+        fun newestShown() = list.layoutInfo.visibleItemsInfo.first { it.index == list.firstVisibleItemIndex }.key
+        val end = newestShown()
+
+        publish(model(150))
+        assertEquals("the page arrived below", end, newestShown())
+        // Scrolled to the last row loaded, then the last page arrives: it is not followed.
+        rule.runOnUiThread { runBlocking { list.scrollToItem(0) } }
+        rule.waitForIdle()
+        val last = newestShown()
+        publish(model(200))
+        assertEquals(last, newestShown())
+        assertTrue(list.firstVisibleItemIndex > 0)
+        assertFalse(log.lines.toString(), "seenNewest" in log.lines)
+
+        // At the newest itself, a new message is followed as ever.
+        rule.runOnUiThread { runBlocking { list.scrollToItem(0) } }
+        rule.waitForIdle()
+        publish(model(200).copy(messages = all.subList(75, 200) + ChatMessage(200, "m200", "u-sam", "Sam", now, listOf(ChatPiece("message 200")))))
+        assertEquals(0, list.firstVisibleItemIndex)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.onAllNodesWithTextCount(text: String) =

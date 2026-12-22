@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -537,6 +538,9 @@ private fun chatStateOrEmpty(chat: ConversationStore?): ChatModel {
     return state
 }
 
+/** A sheet that can fill the screen is over the frame (pinned messages, members, a profile). */
+internal val LocalChatCovered = compositionLocalOf { false }
+
 /**
  * A conversation's chat (a channel's or a DM's), or a thread's, over its [ConversationStore]: its
  * list, composer, pickers and lifecycle. A [thread] draws [ThreadScreen] in place of [ChatScreen].
@@ -654,22 +658,32 @@ private fun ConversationChat(
     // Joining a call takes the sound: a row that plays would speak over the people in it.
     val voiceCall by session.voice.call.collectOnMain()
     LaunchedEffect(voiceCall != null, audioPlayer) { if (voiceCall != null) audioPlayer.stop() }
-    LaunchedEffect(chat) { chat.open() }
+    val state by chat.state.collectOnMain()
+    // The viewer, or a sheet over the frame, covers the chat: what arrives under it is not read.
+    val covered = viewerState.open != null || LocalChatCovered.current
+    // `visit`: a conversation left and chosen again before a frame was drawn opens again.
+    LaunchedEffect(chat, state.visit, covered) {
+        if (covered) {
+            chat.cover()
+        } else if (model.holds(chat.conversation)) {
+            chat.open()
+        }
+    }
     // A thread's parent is drawn from its channel's list: the thread keeps the channel's copy for
     // its reactions ("who reacted" on the parent).
     LaunchedEffect(chat, thread?.parent) { if (thread != null) chat.setParentMessage(thread.parent) }
-    val state by chat.state.collectOnMain()
     val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
     val resumed = lifecycle.currentStateFlow.collectOnMain().value.isAtLeast(Lifecycle.State.RESUMED)
-    // Shown while the app is resumed: core counts unread and the newest row is marked read only
-    // then. Leaving closes the conversation in core, so it counts as unread again.
-    LaunchedEffect(chat, resumed) {
-        chat.setShown(resumed)
+    // Shown while the app is resumed: core counts unread and marks read only then.
+    LaunchedEffect(chat, resumed, covered) {
+        chat.setShown(resumed && !covered)
         composer.setShown(resumed)
     }
     DisposableEffect(chat) {
         onDispose {
-            chat.leave()
+            // Still in the stack (a thread, search or settings over it): Back returns to it as it
+            // was. Otherwise it is left, and choosing it again is a new visit (#1415).
+            if (model.holds(chat.conversation)) chat.cover() else chat.leave()
             composer.setShown(false)
         }
     }
@@ -694,8 +708,7 @@ private fun ConversationChat(
             onJumpToUnread = chat::jumpToUnread,
             onMarkAllRead = chat::markAllRead,
             onAwayChanged = chat::setAway,
-            // The store marks only while shown (resumed) and at the bottom.
-            onSeenNewest = chat::markSeen,
+            onAtNewest = chat::atNewest,
             onOpenLink = { links.open(it) },
             onOpenChannel = model::openMentionedChannel,
             onOpenProfile = { openProfile(it) },

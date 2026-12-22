@@ -26,6 +26,7 @@ import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
+import uniffi.semaphore.Landing
 import uniffi.semaphore.ListOp
 import uniffi.semaphore.MessageRow
 import uniffi.semaphore.SegKind
@@ -101,6 +102,7 @@ class CoreStoreCommandOrderJvmTest {
         val watching = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         var opened = CompletableDeferred<Unit>()
         var marker: UnreadMarker? = null
+        var landings = 0uL
 
         val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
             override fun session(): SessionState = SessionState.SignedIn(me = UserView("u-me", "me", "Me", null))
@@ -121,26 +123,27 @@ class CoreStoreCommandOrderJvmTest {
                 chat.open()
                 until("the open on its way") { scope.coroutineContext.job.children.count { it.isActive } == idle + 1 }
                 events.onEmpty = {
-                    // Core's order: the rows (and the divider with them), then the command returns.
+                    // Core's order: the rows (and the divider with them), the landing, then the return.
                     marker = UnreadMarker("$name-2", 2L, 1u, 0u)
                     pipe.onEvent(CoreEvent.MessagesChanged(channel, listOf(ListOp.Reset((1L..3L).map { row(it, name) }))))
+                    pipe.onEvent(CoreEvent.Landed(channel, ++landings, Landing.Unread(2L)))
                     opened.complete(Unit)
                     // Its result is queued for the collector once its coroutine has ended.
                     until("the open's result queued") { scope.coroutineContext.job.children.count { it.isActive } == idle }
                 }
                 // Any event: the collector takes it, then looks for more.
                 pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Rail))
-                until("$name landed") { chat.state.value.landing != 0 && chat.state.value.messages.firstOrNull()?.id == "$name-1" }
+                until("$name landed") { chat.state.value.landing == landings.toLong() && chat.state.value.messages.firstOrNull()?.id == "$name-1" }
             }
 
             visit("first")
             visit("second")
 
             // From the first open on (before it, the state is the store's empty one).
-            val states = seen.toList().dropWhile { it.landing != 0 }
+            val states = seen.toList().dropWhile { it.landing != 0L }
             assertTrue("a ready chat with no rows was shown", states.none { it.face == ChatFace.Ready && it.messages.isEmpty() })
             // The list places itself once per landing: the first state of each must hold its rows.
-            val landed = states.filter { it.landing != 0 }.distinctBy { it.landing }.map { it.messages.firstOrNull()?.id }
+            val landed = states.filter { it.landing != 0L }.distinctBy { it.landing }.map { it.messages.firstOrNull()?.id }
             assertEquals(listOf("first-1", "second-1"), landed)
         } finally {
             pipe.close()

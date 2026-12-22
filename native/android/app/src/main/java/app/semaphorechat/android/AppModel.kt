@@ -144,7 +144,7 @@ class AppModel(
     /** Whether the app is on screen: a failed restore retries by itself only while it is. */
     private val inForeground: () -> Boolean = { true },
 ) {
-    val navigator = Navigator(Route.Start, onLeftThread = ::leftThread)
+    val navigator = Navigator(Route.Start, onGone = ::gone)
 
     private val widthRangeState = MutableStateFlow(WidthRange.Phone)
 
@@ -926,26 +926,37 @@ class AppModel(
 
     private val people: PeopleDirectory = CorePeople(core)
 
+    /** The conversation [route] is the screen of, if it is one. */
+    private fun conversationOf(route: Route): Conversation? = when (route) {
+        is Route.Channel -> Conversation.Channel(route.channelId)
+        is Route.Dm -> Conversation.DirectMessage(route.id)
+        is Route.Thread -> Conversation.Thread(route.parentMessageId)
+        else -> null
+    }
+
+    /** Whether [conversation] is still in the stack: Back returns to it, or it is on top. */
+    fun holds(conversation: Conversation): Boolean = navigator.stack.value.any { conversationOf(it) == conversation }
+
     /**
-     * A thread left by any route (Back, the dock, another screen): the channel (or DM) it opened
-     * around its parent is closed in core, unless that is the screen now shown (it opens itself).
-     * Otherwise core would keep it on screen, skip its notifications and mark it read unseen.
+     * Routes that left the stack: their conversations are left for good, so choosing one again is a
+     * new visit (#1415). A thread also takes the channel (or DM) it opened around its parent,
+     * unless that is in the stack itself: otherwise core would keep it on screen, skip its
+     * notifications and count nothing in it as unread.
      */
-    private fun leftThread(thread: Route.Thread) {
-        // Locals: the route lives in the screens module, so its properties don't smart cast here.
-        val channelId = thread.channelId
-        val dmId = thread.dmId
-        val conversation = when {
-            channelId != null -> Conversation.Channel(channelId)
-            dmId != null -> Conversation.DirectMessage(dmId)
-            else -> return
+    private fun gone(routes: List<Route>) {
+        routes.forEach { route ->
+            val context = (route as? Route.Thread)?.let { thread ->
+                // Locals: the route lives in the screens module, so its properties don't smart cast here.
+                val channelId = thread.channelId
+                val dmId = thread.dmId
+                when {
+                    channelId != null -> Conversation.Channel(channelId)
+                    dmId != null -> Conversation.DirectMessage(dmId)
+                    else -> null
+                }
+            }
+            listOfNotNull(conversationOf(route), context).forEach { if (!holds(it)) store.leave(it) }
         }
-        val shown = when (val top = navigator.top) {
-            is Route.Channel -> top.channelId == channelId
-            is Route.Dm -> top.id == dmId
-            else -> false
-        }
-        if (!shown) store.closeConversation(conversation)
     }
 
     /** The New message picker, fresh: its search and picks last until [PeoplePickerStore.close]. */
