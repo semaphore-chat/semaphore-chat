@@ -110,12 +110,6 @@ async fn an_upload_reports_the_size_of_a_large_image_and_makes_a_thumbnail() {
     assert_eq!(record["width"], 600);
     assert_eq!(record["height"], 1200);
     assert_eq!(record["hasThumbnail"], true);
-    assert!(
-        record["thumbnailPath"]
-            .as_str()
-            .is_some_and(|path| !path.is_empty()),
-        "{record}"
-    );
     assert_eq!(record["fileType"], "IMAGE");
 }
 
@@ -137,7 +131,7 @@ async fn a_small_image_reports_its_size_and_has_no_thumbnail() {
     assert_eq!(record["width"], 64);
     assert_eq!(record["height"], 64);
     assert_eq!(record["hasThumbnail"], false);
-    assert!(record["thumbnailPath"].is_null(), "{record}");
+    assert!(record.get("thumbnailPath").is_none(), "{record}");
 }
 
 #[tokio::test]
@@ -157,7 +151,7 @@ async fn a_non_image_has_no_dimensions_and_no_thumbnail() {
     assert!(record["width"].is_null(), "{record}");
     assert!(record["height"].is_null(), "{record}");
     assert_eq!(record["hasThumbnail"], false);
-    assert!(record["thumbnailPath"].is_null(), "{record}");
+    assert!(record.get("thumbnailPath").is_none(), "{record}");
 }
 
 #[tokio::test]
