@@ -171,6 +171,7 @@ async fn channel_permissions(
         .iter()
         .map(|channel| {
             let mut caps = ChannelCapabilitiesDto {
+                restricted: Some(channel.is_private),
                 attach: true,
                 channel_id: channel.id.clone(),
                 connect: true,

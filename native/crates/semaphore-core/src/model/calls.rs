@@ -147,6 +147,16 @@ pub enum PushPayload {
         tag: Option<String>,
         read_up_to_ms: Option<i64>,
     },
+    /// Someone sent this user a friend request (`FRIEND_REQUEST`). The payload has no settings:
+    /// the server has checked them. A host drops it for an id it has seen withdrawn.
+    FriendRequest {
+        request: super::FriendRequestAlert,
+    },
+    /// A pushed request was answered or withdrawn: take down `tag`.
+    FriendRequestWithdrawn {
+        friendship_id: String,
+        tag: String,
+    },
 }
 
 /// What `POST /api/push/test` did: how many of the user's subscriptions the server sent the test

@@ -338,6 +338,38 @@ pub(super) fn dm_call_control(inner: &Arc<Inner>, request: &Value) -> Response {
     encrypt_and_keep(inner, &user_id, field("endpoint"), &payload, extra)
 }
 
+/// `POST /__control/push_friend_request`: a friend request's push or its withdrawal, shaped as
+/// the backend's (`push-payloads.ts`, #1251), encrypted to `userId`'s subscription like
+/// `push_message`. `friendshipId` is required; `kind` is `"request"` (default) or `"withdrawn"`;
+/// a request takes `senderId`, `senderName` and `sentAt` (epoch ms). `v` (default 1) overrides
+/// the schema version.
+pub(super) fn friend_request_control(inner: &Arc<Inner>, request: &Value) -> Response {
+    let field = |name: &str| request.get(name).and_then(Value::as_str);
+    let Some(friendship) = field("friendshipId") else {
+        return invalid("friendshipId is required");
+    };
+    let user_id = field("userId").unwrap_or(&inner.scenario.me.id).to_owned();
+    let v = request.get("v").cloned().unwrap_or(json!(1));
+    let tag = format!("friend-request:{friendship}");
+    let payload = if field("kind") == Some("withdrawn") {
+        json!({
+            "title": "", "body": "", "tag": tag,
+            "data": { "type": "FRIEND_REQUEST_WITHDRAWN", "v": v, "friendshipId": friendship },
+        })
+    } else {
+        let name = field("senderName").unwrap_or("Someone");
+        json!({
+            "title": name, "body": "Sent you a friend request", "tag": tag,
+            "data": {
+                "type": "FRIEND_REQUEST", "v": v, "friendshipId": friendship,
+                "senderId": field("senderId").unwrap_or("sender"), "senderName": name,
+                "sentAt": request.get("sentAt").and_then(Value::as_u64).unwrap_or(0),
+            },
+        })
+    };
+    encrypt_and_keep(inner, &user_id, field("endpoint"), &payload, json!({}))
+}
+
 /// `POST /api/voice-presence/push/decline`: public (the token is the authorization), `200` and
 /// `SuccessMessageDto`. A token the `push_dm_call` control didn't hand out is `401`, as the
 /// backend answers an invalid or expired one; a call that no longer rings is `401` too. Otherwise

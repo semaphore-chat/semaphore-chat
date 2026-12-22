@@ -86,6 +86,9 @@ pub struct NotificationSettings {
     pub default_level: NotifyLevel,
     /// Notify for DMs and groups.
     pub dm_notifications: bool,
+    /// Alert on an incoming friend request. `None`: the server has no such setting (older than
+    /// it), so no switch is shown.
+    pub friend_requests: Option<bool>,
 }
 
 impl Default for NotificationSettings {
@@ -101,6 +104,7 @@ impl Default for NotificationSettings {
             dnd_timezone: None,
             default_level: NotifyLevel::Mentions,
             dm_notifications: true,
+            friend_requests: None,
         }
     }
 }
@@ -118,6 +122,7 @@ pub struct NotificationSettingsPatch {
     pub dnd_timezone: Option<String>,
     pub default_level: Option<NotifyLevel>,
     pub dm_notifications: Option<bool>,
+    pub friend_requests: Option<bool>,
 }
 
 /// `ViewKey::NotificationSettings` says when to read again. A change shows at once and goes back
@@ -167,4 +172,18 @@ pub struct OsNotification {
     /// When the server created it. `None`: a push from a server that doesn't say. A read push's
     /// `read_up_to_ms` is compared with it.
     pub sent_at_ms: Option<i64>,
+}
+
+/// An incoming friend request to alert about (`CoreEvent::FriendRequestNotify`, or a push). Not a
+/// row of the centre and it opens no conversation: a click opens Friends > Pending.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FriendRequestAlert {
+    pub friendship_id: String,
+    /// `friend-request:<friendshipId>`, what `CoreEvent::WithdrawNotifications` names.
+    pub tag: String,
+    /// The sender's display name, else username. Nothing else about them is in the text.
+    pub title: String,
+    pub body: String,
+    pub sender: UserView,
+    pub sent_at_ms: i64,
 }

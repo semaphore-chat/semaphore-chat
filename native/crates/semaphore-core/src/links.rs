@@ -573,7 +573,7 @@ pub struct CheckedLink {
 
 /// Bidi controls: embeddings, overrides, isolates and marks (`semaphore_design::chat::strip_bidi`,
 /// which core does not depend on).
-fn strip_bidi(text: &str) -> String {
+pub(crate) fn strip_bidi(text: &str) -> String {
     text.chars()
         .filter(|c| {
             !matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')

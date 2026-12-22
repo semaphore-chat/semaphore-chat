@@ -9,7 +9,7 @@
 //! Block and unblock each send `userBlocksChanged` to my own sockets, never to the other user.
 
 use super::dms::bad_id;
-use super::json_response;
+use super::{invalid, json_response};
 use crate::social::valid_id;
 use crate::{Data, Inner, lock};
 use axum::Router;
@@ -234,8 +234,94 @@ async fn send_request(State(inner): State<Arc<Inner>>, Path(user_id): Path<Strin
         user_b_id: user_id,
     };
     let body = to_value(&friendship_dto(&row));
-    data.social.friendships.push(row);
+    data.social.friendships.push(row.clone());
+    drop(data);
+    notify_friend_request(&inner, &row);
     json_response(StatusCode::CREATED, body)
+}
+
+/// A friendship event, to both people, as the backend's room subscription handler sends it.
+fn friendship_changed(inner: &Inner, event: &str, row: &FriendshipWithUsersDto) {
+    inner.emit_to_users(
+        &[row.user_a_id.clone(), row.user_b_id.clone()],
+        event,
+        json!({
+            "friendshipId": row.id, "userAId": row.user_a_id, "userBId": row.user_b_id,
+        }),
+    );
+}
+
+/// `friendRequestNotify` to the receiver unless they turned friend request notifications off
+/// (the backend's repeat limits are not modelled).
+fn notify_friend_request(inner: &Inner, row: &FriendshipWithUsersDto) {
+    let wanted = lock(&inner.data)
+        .social
+        .settings
+        .get(&row.user_b_id)
+        .is_none_or(|settings| settings.friend_request_notifications != Some(false));
+    if !wanted {
+        return;
+    }
+    let sender = &row.user_a;
+    inner.emit_to_user(
+        &row.user_b_id,
+        "friendRequestNotify",
+        json!({
+            "friendshipId": row.id,
+            "sender": {
+                "id": sender.id, "username": sender.username,
+                "displayName": sender.display_name, "avatarUrl": sender.avatar_url,
+            },
+            "sentAt": row.created_at.to_string(),
+        }),
+    );
+}
+
+/// `POST /__control/friend_request`: someone else's side of a request to `me`, which no REST call
+/// of `me`'s can make. `senderId` sends one (the answer has its `friendshipId`), or with
+/// `kind: "cancel"` takes their pending one back.
+pub(super) fn request_control(inner: &Arc<Inner>, request: &Value) -> Response {
+    let Some(sender_id) = request.get("senderId").and_then(Value::as_str) else {
+        return invalid("senderId is required");
+    };
+    let me = inner.scenario.me.clone();
+    let Some(sender) = inner.scenario.user(sender_id).cloned() else {
+        return invalid("senderId is not a user of the scenario");
+    };
+    let now = inner.now();
+    let mut data = lock(&inner.data);
+    let between = |row: &FriendshipWithUsersDto| {
+        (row.user_a_id == sender.id && row.user_b_id == me.id)
+            || (row.user_a_id == me.id && row.user_b_id == sender.id)
+    };
+    if request.get("kind").and_then(Value::as_str) == Some("cancel") {
+        let Some(index) = data.social.friendships.iter().position(|row| {
+            between(row) && row.user_a_id == sender.id && row.status == FriendshipStatus::Pending
+        }) else {
+            return invalid("they have no pending request");
+        };
+        let row = data.social.friendships.remove(index);
+        drop(data);
+        friendship_changed(inner, "friendRequestCancelled", &row);
+        return json_response(StatusCode::OK, json!({ "friendshipId": row.id }));
+    }
+    if data.social.friendships.iter().any(between) {
+        return invalid("there is already a friendship or request between the two");
+    }
+    let row = FriendshipWithUsersDto {
+        created_at: now,
+        id: data.social.new_id("friendship"),
+        status: FriendshipStatus::Pending,
+        user_a_id: sender.id.clone(),
+        user_a: sender,
+        user_b_id: me.id.clone(),
+        user_b: me,
+    };
+    data.social.friendships.push(row.clone());
+    drop(data);
+    friendship_changed(inner, "friendRequestSent", &row);
+    notify_friend_request(inner, &row);
+    json_response(StatusCode::OK, json!({ "friendshipId": row.id }))
 }
 
 enum Who {

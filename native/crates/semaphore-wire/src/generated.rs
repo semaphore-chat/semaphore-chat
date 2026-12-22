@@ -1472,6 +1472,11 @@ pub mod types {
         pub posting_role_names: ::std::vec::Vec<::std::string::String>,
         ///Add reactions.
         pub react: bool,
+        /**The channel is private or hidden from everyone by an overwrite (denies of
+        READ_CHANNEL on a role or member are not counted): list its viewers
+        (GET /membership/channel/:channelId/viewers), not the community. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub restricted: ::std::option::Option<bool>,
         ///Keep seeing the text of messages removed by a moderator here. Missing on a server older than this field (below the contract's floor): None.
         #[serde(
             rename = "seeRemoved",
@@ -3657,6 +3662,16 @@ pub mod types {
         pub status: ::std::option::Option<::std::string::String>,
         pub username: ::std::string::String,
     }
+    ///`FriendRequestNotifyPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct FriendRequestNotifyPayloadDto {
+        #[serde(rename = "friendshipId")]
+        pub friendship_id: ::std::string::String,
+        pub sender: NotificationAuthorDto,
+        ///ISO 8601
+        #[serde(rename = "sentAt")]
+        pub sent_at: ::std::string::String,
+    }
     ///`FriendshipDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct FriendshipDto {
@@ -5714,6 +5729,13 @@ pub mod types {
         pub duration_ms: i64,
         #[serde(rename = "errorClass")]
         pub error_class: semaphore_wire::enums::VoiceJoinErrorClass,
+        ///The voice server told the client to use TURN only
+        #[serde(
+            rename = "forcedRelay",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub forced_relay: ::std::option::Option<bool>,
         ///A DM call (no channel id is sent for DMs)
         #[serde(rename = "isDm")]
         pub is_dm: bool,
@@ -7653,6 +7675,12 @@ pub mod types {
         )]
         pub do_not_disturb: ::std::option::Option<bool>,
         #[serde(
+            rename = "friendRequestNotifications",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub friend_request_notifications: ::std::option::Option<bool>,
+        #[serde(
             rename = "playSound",
             skip_serializing_if = "::std::option::Option::is_none",
             default
@@ -8235,6 +8263,13 @@ pub mod types {
         pub dnd_timezone: ::std::option::Option<::std::string::String>,
         #[serde(rename = "doNotDisturb")]
         pub do_not_disturb: bool,
+        ///Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "friendRequestNotifications",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub friend_request_notifications: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "playSound")]
         pub play_sound: bool,

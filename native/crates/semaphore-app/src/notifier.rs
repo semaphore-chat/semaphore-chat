@@ -8,7 +8,7 @@
 //! on Linux, with no activation token: Windows brings the app forward itself.
 
 use gpui_kit::{App, SharedString, SystemNotification};
-use semaphore_core::model::OsNotification;
+use semaphore_core::model::{FriendRequestAlert, OsNotification};
 use semaphore_core::platform::{CoreError, Notifier};
 use semaphore_platform_desktop::notify::plain_tag;
 use semaphore_platform_desktop::{DesktopEvent, DesktopEventSink};
@@ -97,6 +97,14 @@ impl Notifier for ToastNotifier {
             tag: notification.tag,
             title: notification.title,
             body: notification.body,
+        })
+    }
+
+    fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
+        self.send(Toast::Show {
+            tag: request.tag,
+            title: request.title,
+            body: request.body,
         })
     }
 

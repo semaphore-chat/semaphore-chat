@@ -69,6 +69,8 @@ pub enum ServerEvent {
     FriendRequestCancelled(types::FriendshipPayloadDto),
     /// `friendRequestDeclined`
     FriendRequestDeclined(types::FriendshipPayloadDto),
+    /// `friendRequestNotify`
+    FriendRequestNotify(types::FriendRequestNotifyPayloadDto),
     /// `friendRequestSent`
     FriendRequestSent(types::FriendshipPayloadDto),
     /// `instanceRolesUpdated`
@@ -222,6 +224,9 @@ impl ServerEvent {
             }
             "friendRequestDeclined" => {
                 decode_payload(name, payload, ServerEvent::FriendRequestDeclined)
+            }
+            "friendRequestNotify" => {
+                decode_payload(name, payload, ServerEvent::FriendRequestNotify)
             }
             "friendRequestSent" => decode_payload(name, payload, ServerEvent::FriendRequestSent),
             "instanceRolesUpdated" => {

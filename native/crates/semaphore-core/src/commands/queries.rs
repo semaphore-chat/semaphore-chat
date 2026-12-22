@@ -77,6 +77,10 @@ impl Core {
                     }
                 }
                 Err(error) => {
+                    // Alerts waiting for the settings stay quiet: a retry would be too late.
+                    if key.op() == keys::NOTIFY_SETTINGS {
+                        state.w2.friend_waiting.clear();
+                    }
                     let shown = State::shows_failure(&key);
                     let retry_at = state.failed_queries.record(
                         key.clone(),

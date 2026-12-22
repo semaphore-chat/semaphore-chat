@@ -789,6 +789,9 @@ class SemaphorePushService : PushService() {
                 AppLog.d(TAG, "push received kind=read tag=${payload.tag ?: "all"}")
                 notifier.withdrawRead(payload.tag, payload.readUpToMs)
             }
+            // Friend request alerts are not shown on Android yet (#1251).
+            is PushPayload.FriendRequest, is PushPayload.FriendRequestWithdrawn ->
+                AppLog.d(TAG, "push received kind=friend-request")
         }
     }
 

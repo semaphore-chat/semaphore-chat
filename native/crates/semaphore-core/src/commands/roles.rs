@@ -483,6 +483,7 @@ impl Core {
                 None => Vec::new(),
             };
             Ok(wire::UpdateRoleDto {
+                base_actions: Default::default(),
                 actions,
                 base_actions: Vec::new(),
                 name,

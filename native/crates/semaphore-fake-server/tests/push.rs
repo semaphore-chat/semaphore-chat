@@ -456,3 +456,41 @@ async fn the_test_push_answers_as_the_backend_and_is_kept_for_each_subscription(
         kept[0].3
     );
 }
+
+#[tokio::test]
+async fn the_friend_request_control_builds_payloads_core_reads() {
+    use semaphore_core::model::PushPayload;
+    let server = start("showcase").await;
+    let base = server.base_url();
+    let client = http();
+    let (status, body) = post(
+        &client,
+        &base,
+        "/api/push/subscribe",
+        subscribe_body(ENDPOINT, None),
+    )
+    .await;
+    assert_eq!(status, 201, "{body}");
+    let id = "00000000-0000-4000-8000-0000000000f7";
+    for (kind, withdrawn) in [("request", false), ("withdrawn", true)] {
+        let request = json!({
+            "friendshipId": id, "kind": kind, "senderId": id, "senderName": "Priya",
+        });
+        let (status, body) = post(&client, &base, "/__control/push_friend_request", request).await;
+        assert_eq!(status, 200, "{body}");
+        let plaintext = URL_SAFE_NO_PAD
+            .decode(body["plaintext"].as_str().expect("plaintext"))
+            .expect("base64url");
+        match semaphore_core::notify::parse_push(&plaintext).expect("core reads it") {
+            PushPayload::FriendRequest { request } => {
+                assert!(!withdrawn);
+                assert_eq!(request.title, "Priya");
+            }
+            PushPayload::FriendRequestWithdrawn { friendship_id, .. } => {
+                assert!(withdrawn);
+                assert_eq!(friendship_id, id);
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

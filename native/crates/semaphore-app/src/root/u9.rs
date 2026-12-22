@@ -40,7 +40,7 @@ use semaphore_ui::dms::names::dm_title;
 use semaphore_ui::dms::picker::{SEARCH_LIMIT, UserPicker, UserPickerEvent};
 use semaphore_ui::dms::{DmHeader, DmHeaderEvent};
 use semaphore_ui::friends::{
-    AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel, failure_message,
+    AddFriendEvent, AddOutcome, FriendsEvent, FriendsPanel, FriendsTab, failure_message,
 };
 use semaphore_ui::kit::{Alert, Button, Dialog, Severity, Speaker, ToastRequest, spacing};
 use semaphore_ui::nav::Route;
@@ -104,6 +104,8 @@ enum Plan {
 #[derive(Default)]
 pub struct U9Area {
     friends: Option<Page<FriendsPanel>>,
+    /// A friend request alert was clicked: the page opens on Pending.
+    pending_requests: bool,
     add_people: Option<AddPeople>,
     sheet: Option<Page<ShortcutSheet>>,
     /// The window's key bindings and global action handlers are registered once.
@@ -411,7 +413,27 @@ impl AppRoot {
                 _subscription: subscription,
             });
         }
+        if std::mem::take(&mut self.u9.pending_requests) {
+            self.u9_show_pending_requests(cx);
+        }
         self.u9_feed_friends(cx);
+    }
+
+    /// Friends on its Pending tab, now or as the page opens.
+    pub(super) fn u9_show_pending_requests(&mut self, cx: &mut Context<Self>) {
+        match self.u9.friends.as_ref().map(|page| page.view.clone()) {
+            Some(panel) => panel.update(cx, |panel, cx| panel.set_tab(FriendsTab::Pending, cx)),
+            None => self.u9.pending_requests = true,
+        }
+    }
+
+    /// Whether the page is on Pending, or will be when it opens. For the rig.
+    #[cfg(test)]
+    pub(super) fn u9_opens_on_pending(&self, cx: &App) -> bool {
+        match &self.u9.friends {
+            Some(page) => page.view.read(cx).tab() == FriendsTab::Pending,
+            None => self.u9.pending_requests,
+        }
     }
 
     fn u9_feed_friends(&mut self, cx: &mut Context<Self>) {
@@ -851,6 +873,7 @@ impl AppRoot {
     /// Signing out: nothing of this session's stays here.
     fn u9_forget(&mut self, cx: &mut Context<Self>) {
         self.u9.friends = None;
+        self.u9.pending_requests = false;
         self.u9.add_people = None;
         self.u9.sheet = None;
         cx.notify();

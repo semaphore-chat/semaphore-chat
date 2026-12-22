@@ -983,10 +983,14 @@ impl State {
             | ServerEvent::DmGroupMemberLeft(_) => {}
             // A friendship changed, here or by the other person: the friends list (and with it a
             // pending-request badge) is read again at once, not only when next shown (#1174).
+            ServerEvent::FriendRequestNotify(event) => self.w2_on_friend_request(event, now),
+            ServerEvent::FriendRequestAccepted(event)
+            | ServerEvent::FriendRequestCancelled(event)
+            | ServerEvent::FriendRequestDeclined(event) => {
+                self.w2_friend_request_ended(&event.friendship_id);
+                self.invalidate(&keys::op(keys::FRIENDS));
+            }
             ServerEvent::FriendRemoved(_)
-            | ServerEvent::FriendRequestAccepted(_)
-            | ServerEvent::FriendRequestCancelled(_)
-            | ServerEvent::FriendRequestDeclined(_)
             | ServerEvent::FriendRequestSent(_)
             // This user blocked or unblocked someone, maybe on another device: the block list
             // (with the friends) is read again, and with it an open DM's composer notice (#1259).

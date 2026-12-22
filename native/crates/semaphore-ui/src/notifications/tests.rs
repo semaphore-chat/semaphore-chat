@@ -920,3 +920,24 @@ fn the_badge_on_an_avatar_says_its_kind(cx: &mut TestAppContext) {
     });
     assert_eq!(tip.as_deref(), Some("Replied in a thread"));
 }
+
+#[test]
+fn the_friend_request_switch_is_saved_only_where_the_server_has_it() {
+    let mut old = SettingsForm::new(NotificationSettings::default());
+    assert_eq!(old.draft.friend_requests, None, "no switch to flip");
+    old.draft.play_sound = false;
+    assert_eq!(old.patch(None).unwrap().friend_requests, None);
+
+    let mut form = SettingsForm::new(NotificationSettings {
+        friend_requests: Some(true),
+        ..NotificationSettings::default()
+    });
+    form.draft.friend_requests = Some(false);
+    assert_eq!(
+        form.patch(None),
+        Ok(NotificationSettingsPatch {
+            friend_requests: Some(false),
+            ..NotificationSettingsPatch::default()
+        })
+    );
+}
