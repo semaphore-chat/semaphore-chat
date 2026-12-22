@@ -16,6 +16,7 @@ import {
 import { ApiOkResponse, ApiCreatedResponse } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
+import { SessionId } from '@/auth/session-id.decorator';
 import { AuthenticatedRequest } from '@/types';
 import { SuccessMessageDto } from '@/common/dto/common-response.dto';
 import { PushNotificationsService } from './push-notifications.service';
@@ -59,6 +60,7 @@ export class PushNotificationsController {
   async subscribe(
     @Req() req: AuthenticatedRequest,
     @Body() dto: SubscribePushDto,
+    @SessionId() sessionId: string | undefined,
   ): Promise<SuccessMessageDto> {
     if (!this.pushNotificationsService.isEnabled()) {
       throw new NotFoundException(
@@ -66,7 +68,7 @@ export class PushNotificationsController {
       );
     }
 
-    await this.pushNotificationsService.subscribe(req.user.id, dto);
+    await this.pushNotificationsService.subscribe(req.user.id, dto, sessionId);
     return {
       success: true,
       message: 'Successfully subscribed to push notifications',

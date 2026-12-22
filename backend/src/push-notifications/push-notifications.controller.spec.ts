@@ -77,18 +77,22 @@ describe('PushNotificationsController', () => {
         endpoint: 'https://push.example.com',
         keys: { p256dh: 'key', auth: 'auth' },
       };
-      const result = await controller.subscribe(makeReq(), dto);
+      const result = await controller.subscribe(makeReq(), dto, 'session-1');
 
-      expect(service.subscribe).toHaveBeenCalledWith('user-1', dto);
+      expect(service.subscribe).toHaveBeenCalledWith(
+        'user-1',
+        dto,
+        'session-1',
+      );
       expect(result.success).toBe(true);
     });
 
     it('throws NotFoundException when push notifications are not enabled', async () => {
       service.isEnabled = jest.fn().mockReturnValue(false);
 
-      await expect(controller.subscribe(makeReq(), {} as any)).rejects.toThrow(
-        NotFoundException,
-      );
+      await expect(
+        controller.subscribe(makeReq(), {} as any, undefined),
+      ).rejects.toThrow(NotFoundException);
     });
   });
 

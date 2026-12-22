@@ -5,7 +5,9 @@ import {
   Logger,
   NotFoundException,
   OnModuleInit,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { lockUserForTokenRotation } from '@/auth/session-lock.util';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { createHmac, timingSafeEqual } from 'node:crypto';
@@ -343,10 +345,13 @@ export class PushNotificationsService implements OnModuleInit {
 
   /**
    * Subscribe a user to push notifications
+   * @param sessionId - The caller's session: the subscription ends with it.
+   *   Subscribing again moves the subscription to the caller's session.
    */
   async subscribe(
     userId: string,
     dto: SubscribePushDto,
+    sessionId?: string,
   ): Promise<PushSubscription> {
     await this.assertValidEndpoint(dto.endpoint);
 
@@ -367,21 +372,35 @@ export class PushNotificationsService implements OnModuleInit {
       auth: dto.keys.auth,
     };
 
-    // Upsert - update if endpoint exists, create if not
-    return this.databaseService.pushSubscription.upsert({
-      where: { endpoint: dto.endpoint },
-      update: {
-        userId,
-        keys: keysJson,
-        userAgent: dto.userAgent,
-        updatedAt: new Date(),
-      },
-      create: {
-        userId,
-        endpoint: dto.endpoint,
-        keys: keysJson,
-        userAgent: dto.userAgent,
-      },
+    const data = {
+      userId,
+      keys: keysJson,
+      userAgent: dto.userAgent,
+      sessionId: sessionId ?? null,
+    };
+
+    return this.databaseService.$transaction(async (tx) => {
+      // Serialized with the end of sessions (see session-lock.util): either it
+      // waits and then deletes this row, or it came first and is seen here
+      const user = await lockUserForTokenRotation(tx, userId);
+      const ended =
+        !user ||
+        user.banned ||
+        (sessionId !== undefined &&
+          !(await tx.refreshToken.findFirst({
+            where: { userId, familyId: sessionId },
+            select: { id: true },
+          })));
+      if (ended) {
+        throw new UnauthorizedException('Your session has ended');
+      }
+
+      // Upsert - update if endpoint exists, create if not
+      return tx.pushSubscription.upsert({
+        where: { endpoint: dto.endpoint },
+        update: { ...data, updatedAt: new Date() },
+        create: { ...data, endpoint: dto.endpoint },
+      });
     });
   }
 

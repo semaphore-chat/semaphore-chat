@@ -34,6 +34,7 @@ import {
   LOGIN_FAILURE_WINDOW_SECONDS,
   loginFailureGroup,
   loginFailureKey,
+  passwordCheckFailureKey,
 } from './auth-attempt-limiter.service';
 
 /**
@@ -172,10 +173,35 @@ export class AuthService {
     return null;
   }
 
-  /** Whether this is the password of a user who is already signed in. */
+  /**
+   * Whether this is the password of a user who is already signed in. Wrong
+   * ones are limited per user, like failed sign-ins: only the user's own
+   * sessions get here, so nobody else can use the limit against them.
+   * @throws HttpException (429) once the limit is reached
+   */
   async checkPassword(userId: string, password: string): Promise<boolean> {
+    const failures = passwordCheckFailureKey(userId);
+    if (await this.attemptLimiter.isLimited(failures, LOGIN_FAILURE_LIMIT)) {
+      throw new HttpException(
+        'Too many wrong passwords. Try again later.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
     const user = await this.userService.findById(userId);
-    return user ? bcrypt.compare(password, user.hashedPassword) : false;
+    if (!user) return false;
+    if (await bcrypt.compare(password, user.hashedPassword)) {
+      await this.attemptLimiter.clear(failures);
+      return true;
+    }
+
+    // In the sign-in group: a password reset lifts this limit too
+    await this.attemptLimiter.recordAttempt(
+      failures,
+      LOGIN_FAILURE_WINDOW_SECONDS,
+      loginFailureGroup(user.username),
+    );
+    return false;
   }
 
   /**
@@ -362,6 +388,9 @@ export class AuthService {
       // session in progress completes first and its new token goes too
       await lockUserForSessionRevocation(tx, userId);
       await tx.refreshToken.deleteMany({ where: { familyId, userId } });
+      await tx.pushSubscription.deleteMany({
+        where: { userId, sessionId: familyId },
+      });
     });
     await this.sessionRevocationService.revokeSessions(
       userId,
@@ -493,6 +522,9 @@ export class AuthService {
         await client.refreshToken.deleteMany({
           where: { userId, familyId: { in: replacedSessionIds } },
         });
+        await client.pushSubscription.deleteMany({
+          where: { userId, sessionId: { in: replacedSessionIds } },
+        });
       }
     }
 
@@ -619,6 +651,9 @@ export class AuthService {
           familyId: token.familyId,
         },
       });
+      await tx.pushSubscription.deleteMany({
+        where: { userId: token.userId, sessionId: token.familyId },
+      });
     } else {
       await tx.refreshToken.delete({ where: { id: token.id } });
     }
@@ -686,6 +721,9 @@ export class AuthService {
     const result = await client.refreshToken.deleteMany({
       where: { familyId },
     });
+    await client.pushSubscription.deleteMany({
+      where: { sessionId: familyId },
+    });
     return result.count;
   }
 
@@ -722,6 +760,14 @@ export class AuthService {
       }),
     ]);
 
+    // Subscriptions of sessions with no token left. After the deletes above,
+    // and one statement, so a session and its subscription are seen together.
+    const subscriptions = await this.databaseService.$executeRaw`
+      DELETE FROM "PushSubscription" p
+      WHERE p."sessionId" IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM "RefreshToken" t WHERE t."familyId" = p."sessionId")`;
+
+    this.logger.log(`Cleaned up ${subscriptions} ended push subscriptions.`);
     this.logger.log(
       `Cleaned up ${expired.count} expired and ${consumed.count} consumed refresh tokens.`,
     );
@@ -872,6 +918,11 @@ export class AuthService {
           ? { familyId: token.familyId, userId }
           : { id: token.id, userId },
       });
+      if (token.familyId) {
+        await tx.pushSubscription.deleteMany({
+          where: { userId, sessionId: token.familyId },
+        });
+      }
       return token.familyId;
     });
     if (familyId === undefined) return false;
@@ -924,10 +975,11 @@ export class AuthService {
             OR: [{ familyId: { in: familyIds } }, { familyId: null }],
           },
         });
-        // Subscriptions aren't tied to a session, and "sign out everywhere
-        // else" is what you do when a device isn't yours any more. This
-        // device gives its own back afterwards (SessionsSettings, and
-        // usePushNotifications on mount): the others have no session to do so.
+        // All of them, including those from before subscriptions were tied
+        // to a session: "sign out everywhere else" is what you do when a
+        // device isn't yours any more. This device gives its own back
+        // afterwards (SessionsSettings, and usePushNotifications on mount):
+        // the others have no session to do so.
         await tx.pushSubscription.deleteMany({ where: { userId } });
         return { count: result.count, otherFamilyIds: familyIds };
       },

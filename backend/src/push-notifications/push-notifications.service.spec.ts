@@ -1,6 +1,6 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHmac } from 'node:crypto';
 import * as dns from 'node:dns';
@@ -348,6 +348,34 @@ describe('PushNotificationsService', () => {
       userAgent: 'Mozilla/5.0 Test',
     };
 
+    beforeEach(() => {
+      // The user row lock
+      mockDatabase.$queryRaw.mockResolvedValue([{ banned: false }]);
+      mockDatabase.refreshToken.findFirst.mockResolvedValue({ id: 'token-1' });
+    });
+
+    it('stores the session the subscription belongs to', async () => {
+      await service.subscribe(userId, subscribeDto, 'session-1');
+
+      expect(mockDatabase.refreshToken.findFirst).toHaveBeenCalledWith({
+        where: { userId, familyId: 'session-1' },
+        select: { id: true },
+      });
+      const [{ create, update }] =
+        mockDatabase.pushSubscription.upsert.mock.calls[0];
+      expect(create.sessionId).toBe('session-1');
+      expect(update.sessionId).toBe('session-1');
+    });
+
+    it('refuses a subscription for a session that has ended', async () => {
+      mockDatabase.refreshToken.findFirst.mockResolvedValue(null);
+
+      await expect(
+        service.subscribe(userId, subscribeDto, 'session-1'),
+      ).rejects.toThrow(UnauthorizedException);
+      expect(mockDatabase.pushSubscription.upsert).not.toHaveBeenCalled();
+    });
+
     it('should upsert subscription in database', async () => {
       const mockSubscription = {
         id: 'sub-1',
@@ -370,6 +398,7 @@ describe('PushNotificationsService', () => {
           userId,
           keys: subscribeDto.keys,
           userAgent: subscribeDto.userAgent,
+          sessionId: null,
           updatedAt: expect.any(Date),
         },
         create: {
@@ -377,6 +406,7 @@ describe('PushNotificationsService', () => {
           endpoint: subscribeDto.endpoint,
           keys: subscribeDto.keys,
           userAgent: subscribeDto.userAgent,
+          sessionId: null,
         },
       });
     });
@@ -428,6 +458,7 @@ describe('PushNotificationsService', () => {
     beforeEach(() => {
       mockDatabase.pushSubscription.count.mockResolvedValue(0);
       mockDatabase.pushSubscription.upsert.mockResolvedValue({});
+      mockDatabase.$queryRaw.mockResolvedValue([{ banned: false }]);
     });
 
     it('checks an unlisted host with the public-only rule', async () => {
