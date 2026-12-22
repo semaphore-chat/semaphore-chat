@@ -7,6 +7,8 @@
  */
 import { edgeScreen } from '../../fixtures/edge/states';
 import { onDevice } from '../../fixtures/device';
+import { defineComponent } from '../../fixtures/componentStory';
+import NativeAppSettings from '../../../components/Settings/NativeAppSettings';
 import { defaultSettings } from '../../../theme/constants';
 import { withLongNames, withOpenedContextRead, withUnread } from '../../fixtures/modifiers';
 import {
@@ -136,5 +138,8 @@ export const NativeAppAndroid = onDevice(edgeScreen(s, chatPath, { theme: minima
 
 export const NativeAppLinuxLight = onDevice(edgeScreen(s, chatPath, { theme: minimalLight }), 'linux');
 
-/** The classic settings page with its permanent download card. */
-export const NativeAppInSettings = onDevice(edgeScreen(s, '/settings/app', { theme: minimalDark }), 'linux');
+/** The classic settings page's permanent download card. */
+export const NativeAppSettingsCardLinux = onDevice(defineComponent(s, () => <NativeAppSettings />), 'linux');
+
+/** The same on Windows, with the unsigned installer's warning. */
+export const NativeAppSettingsCardWindows = onDevice(defineComponent(s, () => <NativeAppSettings />), 'windows');
