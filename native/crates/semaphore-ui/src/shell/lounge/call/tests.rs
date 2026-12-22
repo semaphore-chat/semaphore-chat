@@ -1321,9 +1321,11 @@ fn said_on_hover(
     })
 }
 
+type Edit = fn(&mut CallBarModel);
+
 #[gpui_kit::test]
 fn the_mic_and_deafen_tooltips_say_what_a_press_does(cx: &mut TestAppContext) {
-    let cases: [(fn(&mut CallBarModel), &str, &str); 6] = [
+    let cases: [(Edit, &str, &str); 6] = [
         (|_| {}, "call-bar-mic", "Mute"),
         (|m| m.muted = true, "call-bar-mic", "Unmute"),
         (
