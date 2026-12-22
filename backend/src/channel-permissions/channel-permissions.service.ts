@@ -1,11 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { EventEmitter2 } from '@nestjs/event-emitter';
-import { InstanceRole, OverwriteTarget, RbacActions } from '@prisma/client';
+import {
+  InstanceRole,
+  OverwriteTarget,
+  Prisma,
+  RbacActions,
+} from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
 import { WebsocketService } from '@/websocket/websocket.service';
@@ -26,6 +32,7 @@ import {
   ChannelCapabilitiesDto,
   CommunityChannelCapabilitiesDto,
 } from './dto/channel-capabilities.dto';
+import { overwritesRevision } from './overwrites-revision.util';
 
 const OVERWRITE_SELECT = {
   targetType: true,
@@ -36,6 +43,13 @@ const OVERWRITE_SELECT = {
 
 /** Targets the API manages; MEMBER rows (data model only) are left alone. */
 const API_TARGETS = [OverwriteTarget.EVERYONE, OverwriteTarget.ROLE];
+
+/** How often a save starts over because the channel changed under it. */
+const MAX_RETRIES = 3;
+
+type OverwriteRow = Prisma.ChannelPermissionOverwriteGetPayload<{
+  select: typeof OVERWRITE_SELECT;
+}>;
 
 @Injectable()
 export class ChannelPermissionsService {
@@ -65,6 +79,7 @@ export class ChannelPermissionsService {
       channelId: channel.id,
       preset: channel.preset,
       overwrites: channel.overwrites,
+      revision: overwritesRevision(channel.preset, channel.overwrites),
     };
   }
 
@@ -100,6 +115,7 @@ export class ChannelPermissionsService {
       position: c.position,
       preset: c.preset,
       overwrites: c.overwrites,
+      revision: overwritesRevision(c.preset, c.overwrites),
     }));
   }
 
@@ -124,23 +140,72 @@ export class ChannelPermissionsService {
       }))
       // An overwrite that changes nothing is not stored.
       .filter((o) => o.allow.length > 0 || o.deny.length > 0);
+    const targetRoleIds = [
+      ...new Set(rows.flatMap((r) => (r.roleId ? [r.roleId] : []))),
+    ];
 
-    await this.validate(channelId, channel.communityId, rows, actor);
-
-    await this.databaseService.$transaction(async (tx) => {
-      await tx.channelPermissionOverwrite.deleteMany({
-        where: { channelId, targetType: { in: API_TARGETS } },
-      });
-      if (rows.length > 0) {
-        await tx.channelPermissionOverwrite.createMany({
-          data: rows.map((r) => ({ ...r, channelId })),
-        });
+    // Validation compares against what is stored, so the write only happens
+    // if that is still stored: otherwise start over against the new state.
+    let written = false;
+    for (let attempt = 0; !written && attempt <= MAX_RETRIES; attempt++) {
+      const stored = await this.readStored(this.databaseService, channelId);
+      if (
+        dto.expectedRevision != null &&
+        dto.expectedRevision !== stored.revision
+      ) {
+        break;
       }
-      await tx.channel.update({
-        where: { id: channelId },
-        data: { preset: dto.preset },
+      const positions = await this.validate(
+        channel.communityId,
+        rows,
+        actor,
+        stored.overwrites,
+      );
+
+      written = await this.databaseService.$transaction(async (tx) => {
+        // Serializes saves of this channel until commit
+        await tx.$queryRaw`SELECT "id" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`;
+        // A role delete locks the role, then its overwrite rows: take the
+        // roles first too. One deleted meanwhile is for validation to report.
+        if (targetRoleIds.length > 0) {
+          const locked = await tx.$queryRaw<{ id: string }[]>`
+            SELECT "id" FROM "Role"
+            WHERE "id" IN (${Prisma.join(targetRoleIds)})
+              AND "communityId" = ${channel.communityId}
+            ORDER BY "id"
+            FOR KEY SHARE`;
+          if (locked.length !== targetRoleIds.length) return false;
+        }
+        const now = await this.readStored(tx, channelId);
+        if (now.revision !== stored.revision) return false;
+        // Nor may the ranks the check relied on have moved
+        if (
+          positions &&
+          (await this.positionsMoved(tx, channel.communityId, positions))
+        ) {
+          return false;
+        }
+
+        await tx.channelPermissionOverwrite.deleteMany({
+          where: { channelId, targetType: { in: API_TARGETS } },
+        });
+        if (rows.length > 0) {
+          await tx.channelPermissionOverwrite.createMany({
+            data: rows.map((r) => ({ ...r, channelId })),
+          });
+        }
+        await tx.channel.update({
+          where: { id: channelId },
+          data: { preset: dto.preset },
+        });
+        return true;
       });
-    });
+    }
+    if (!written) {
+      throw new ConflictException(
+        "The channel's permissions changed, reload and try again",
+      );
+    }
 
     // Visibility may have changed (phase 3, when READ_CHANNEL is accepted):
     // resync the channel's socket room before telling clients.
@@ -184,8 +249,44 @@ export class ChannelPermissionsService {
     return caps;
   }
 
-  private async validate(
+  /** The preset and overwrites a save replaces, with their content hash. */
+  private async readStored(
+    database: Prisma.TransactionClient,
     channelId: string,
+  ): Promise<{ overwrites: OverwriteRow[]; revision: string }> {
+    const channel = await database.channel.findUnique({
+      where: { id: channelId },
+      select: { preset: true },
+    });
+    if (!channel) throw new NotFoundException('Channel not found');
+    const overwrites = await database.channelPermissionOverwrite.findMany({
+      where: { channelId, targetType: { in: API_TARGETS } },
+      select: OVERWRITE_SELECT,
+    });
+    return {
+      overwrites,
+      revision: overwritesRevision(channel.preset, overwrites),
+    };
+  }
+
+  private async positionsMoved(
+    database: Prisma.TransactionClient,
+    communityId: string,
+    seen: Map<string, number>,
+  ): Promise<boolean> {
+    const roles = await database.role.findMany({
+      where: { communityId },
+      select: { id: true, position: true },
+    });
+    const now = new Map(roles.map((r) => [r.id, r.position]));
+    return [...seen].some(([id, position]) => now.get(id) !== position);
+  }
+
+  /**
+   * Refuses a save the actor may not make. Returns the role positions the
+   * decision relied on, if it relied on any.
+   */
+  private async validate(
     communityId: string,
     rows: {
       targetType: OverwriteTarget;
@@ -194,7 +295,8 @@ export class ChannelPermissionsService {
       deny: RbacActions[];
     }[],
     actor: UserEntity,
-  ): Promise<void> {
+    existing: OverwriteRow[],
+  ): Promise<Map<string, number> | undefined> {
     let everyoneCount = 0;
     const roleIds = new Set<string>();
 
@@ -254,11 +356,6 @@ export class ChannelPermissionsService {
     // Anti-escalation, on the DIFF against what is stored: any entry the
     // actor adds, changes or removes counts, so removing someone else's
     // overwrite needs the same standing as writing it.
-    const existing =
-      await this.databaseService.channelPermissionOverwrite.findMany({
-        where: { channelId, targetType: { in: API_TARGETS } },
-        select: OVERWRITE_SELECT,
-      });
     const key = (o: { targetType: OverwriteTarget; roleId: string | null }) =>
       o.targetType === OverwriteTarget.EVERYONE
         ? 'EVERYONE'
@@ -311,13 +408,17 @@ export class ChannelPermissionsService {
     const everyoneChanged = changed.some((c) => c.roleId === null);
     if (changedRoleIds.size === 0 && !everyoneChanged) return;
 
-    const [{ best: actorBest, isTop }, communityRoles] = await Promise.all([
-      this.permissionsService.getRank(actor.id, communityId),
-      this.databaseService.role.findMany({
-        where: { communityId },
-        select: { id: true, name: true, position: true },
-      }),
-    ]);
+    // Positions are read before the rank, so a reorder in between shows up
+    // as a change at write time.
+    const communityRoles = await this.databaseService.role.findMany({
+      where: { communityId },
+      select: { id: true, name: true, position: true },
+    });
+    const positions = new Map(communityRoles.map((r) => [r.id, r.position]));
+    const { best: actorBest, isTop } = await this.permissionsService.getRank(
+      actor.id,
+      communityId,
+    );
 
     // 2a. No deny may be written on (or removed from) a role ranked at or
     // above the actor.
@@ -340,7 +441,7 @@ export class ChannelPermissionsService {
     // this channel, computed from the role set each of them actually holds
     // (a deny on a lower role they also hold counts). Holders of the
     // community's top-ranked role are exempt.
-    if (isTop) return;
+    if (isTop) return positions;
     const asInput = (m: Map<string, (typeof existing)[number]>) =>
       [...m.values()].map((o) => ({ ...o, userId: null }));
     const beforeSet = asInput(before);
@@ -361,5 +462,6 @@ export class ChannelPermissionsService {
         `This would remove ${[...stripped].join(', ')} from roles above yours; add allows for them or ask an admin`,
       );
     }
+    return positions;
   }
 }

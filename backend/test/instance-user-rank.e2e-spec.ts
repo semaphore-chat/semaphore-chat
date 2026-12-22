@@ -1,5 +1,7 @@
 import { RbacActions } from '@prisma/client';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
+import { holdAfter } from './helpers/hold';
+import { InstanceRolesService } from '@/roles/instance-roles.service';
 
 /**
  * Instance user management can't reach past the actor's own standing: below
@@ -147,6 +149,44 @@ describe('Instance user management rank (e2e)', () => {
     it('an owner may act on anyone below', async () => {
       await ban('owner', 'admin', true).expect(200);
       await ban('owner', 'admin', false).expect(200);
+    });
+  });
+
+  describe('two admins editing at the same time', () => {
+    it('keeps both changes to an instance role', async () => {
+      const base = [RbacActions.READ_USER, RbacActions.BAN_USER];
+      const role = await f.db.role.create({
+        data: { name: unique('edited'), communityId: null, actions: base },
+      });
+      const save = (who: Who, actions: RbacActions[]) =>
+        f
+          .http()
+          .put(`/api/roles/instance/${role.id}`)
+          .set('Authorization', f.bearer(who))
+          .send({ baseActions: base, actions })
+          .then((res) => res);
+      const hold = holdAfter(
+        f.app.get(InstanceRolesService),
+        'assertMayHandle',
+        f.id.admin,
+      );
+      try {
+        const first = save('admin', [...base, RbacActions.UPDATE_USER]);
+        await hold.reached;
+        const second = await save('owner', [RbacActions.READ_USER]);
+        expect(second.status).toBe(200);
+        hold.release();
+        expect((await first).status).toBe(200);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      const stored = await f.db.role.findUniqueOrThrow({
+        where: { id: role.id },
+      });
+      expect(stored.actions.sort()).toEqual(
+        [RbacActions.READ_USER, RbacActions.UPDATE_USER].sort(),
+      );
     });
   });
 });

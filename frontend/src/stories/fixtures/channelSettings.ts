@@ -145,7 +145,7 @@ export function channelSettingsFixture(options: ChannelSettingsFixture = {}): {
         ? http.get(overwritesPath, () =>
             HttpResponse.json({ statusCode: 500, message: 'Internal server error' }, { status: 500 }))
         : http.get(overwritesPath, () =>
-            HttpResponse.json({ channelId: settingsChannel.id, preset, overwrites } satisfies ChannelOverwritesDto)),
+            HttpResponse.json({ channelId: settingsChannel.id, preset, overwrites, revision: 'story' } satisfies ChannelOverwritesDto)),
     channelPermissionsHandler(scenario, cid, () => ({ ...ALL_CAPS, managePermissions: canManage })),
   ];
   return { scenario, handlers };

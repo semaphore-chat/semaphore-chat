@@ -2,6 +2,7 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   NotFoundException,
 } from '@nestjs/common';
@@ -22,6 +23,7 @@ import { RoomEvents } from '@/rooms/room-subscription.events';
 import { createMockDatabase, UserFactory } from '@/test-utils';
 import { DEFAULT_ADMIN_ROLE } from '@/roles/default-roles.config';
 import { ReplaceChannelOverwritesDto } from './dto/channel-overwrite.dto';
+import { overwritesRevision } from './overwrites-revision.util';
 
 const CHANNEL = 'channel-1';
 const COMMUNITY = 'community-1';
@@ -73,6 +75,8 @@ describe('ChannelPermissionsService', () => {
       ),
     );
     db.role.count.mockResolvedValue(1);
+    // Both row locks; the role lock needs to find the role written for
+    db.$queryRaw.mockResolvedValue([{ id: MOD_ROLE }]);
     // Nothing stored yet; the actor is a Community Admin (position 10)
     // writing for the Moderator role (position 20)
     db.channelPermissionOverwrite.findMany.mockResolvedValue([]);
@@ -122,6 +126,115 @@ describe('ChannelPermissionsService', () => {
         where: { id: CHANNEL },
         data: { preset: ChannelPreset.ANNOUNCEMENT },
       });
+    });
+
+    const concurrentDeny = {
+      targetType: OverwriteTarget.ROLE,
+      roleId: MOD_ROLE,
+      allow: [],
+      deny: [A.ATTACH_FILES],
+    };
+
+    it('starts over when the channel changes between the check and the write', async () => {
+      db.channelPermissionOverwrite.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValue([concurrentDeny]);
+
+      await service.replaceOverwrites(CHANNEL, announcement(), admin);
+
+      // First try abandoned before writing, second one written
+      expect(db.$transaction).toHaveBeenCalledTimes(2);
+      expect(db.channelPermissionOverwrite.deleteMany).toHaveBeenCalledTimes(1);
+    });
+
+    it('409s without writing when the channel keeps changing', async () => {
+      let reads = 0;
+      db.channelPermissionOverwrite.findMany.mockImplementation(() =>
+        Promise.resolve(reads++ % 2 ? [concurrentDeny] : []),
+      );
+
+      await expect(
+        service.replaceOverwrites(CHANNEL, announcement(), admin),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.$transaction).toHaveBeenCalledTimes(4);
+      expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+    });
+
+    const denyForModerator = (): ReplaceChannelOverwritesDto => ({
+      preset: ChannelPreset.CUSTOM,
+      overwrites: [concurrentDeny],
+    });
+
+    it('locks the roles written for, and reports one deleted meanwhile', async () => {
+      db.$queryRaw.mockResolvedValue([]);
+      db.role.count.mockResolvedValueOnce(1).mockResolvedValue(0);
+
+      await expect(
+        service.replaceOverwrites(CHANNEL, denyForModerator(), admin),
+      ).rejects.toThrow(BadRequestException);
+
+      const sql = db.$queryRaw.mock.calls.map((c) =>
+        (c[0] as string[]).join('?'),
+      );
+      expect(sql[1]).toContain('FROM "Role"');
+      expect(sql[1]).toContain('FOR KEY SHARE');
+      expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('takes no role lock when no role is written for', async () => {
+      await service.replaceOverwrites(
+        CHANNEL,
+        { preset: ChannelPreset.NORMAL, overwrites: [] },
+        admin,
+      );
+      expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    });
+
+    it('checks again when a role moves between the check and the write', async () => {
+      const moderator = { id: MOD_ROLE, name: 'Moderator', actions: [] };
+      db.role.findMany
+        .mockResolvedValueOnce([{ ...moderator, position: 20 }])
+        // Now above the actor, who may no longer deny anything on it
+        .mockResolvedValue([{ ...moderator, position: 5 }]);
+
+      await expect(
+        service.replaceOverwrites(CHANNEL, denyForModerator(), admin),
+      ).rejects.toThrow(ForbiddenException);
+      expect(db.channelPermissionOverwrite.deleteMany).not.toHaveBeenCalled();
+    });
+
+    it('saves when expectedRevision matches what is stored', async () => {
+      await service.replaceOverwrites(
+        CHANNEL,
+        {
+          ...announcement(),
+          expectedRevision: overwritesRevision(ChannelPreset.ANNOUNCEMENT, []),
+        },
+        admin,
+      );
+      expect(db.channelPermissionOverwrite.createMany).toHaveBeenCalled();
+    });
+
+    it('409s on a stale expectedRevision without writing or retrying', async () => {
+      db.channelPermissionOverwrite.findMany.mockResolvedValue([
+        concurrentDeny,
+      ]);
+
+      await expect(
+        service.replaceOverwrites(
+          CHANNEL,
+          {
+            ...announcement(),
+            expectedRevision: overwritesRevision(
+              ChannelPreset.ANNOUNCEMENT,
+              [],
+            ),
+          },
+          admin,
+        ),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(db.channelPermissionOverwrite.findMany).toHaveBeenCalledTimes(1);
+      expect(db.$transaction).not.toHaveBeenCalled();
     });
 
     it("resyncs the socket room, then tells the channel's audience", async () => {
@@ -720,6 +833,7 @@ describe('ChannelPermissionsService', () => {
         channelId: CHANNEL,
         preset: ChannelPreset.ANNOUNCEMENT,
         overwrites: [],
+        revision: overwritesRevision(ChannelPreset.ANNOUNCEMENT, []),
       });
       expect(db.channel.findUnique).toHaveBeenCalledWith(
         expect.objectContaining({

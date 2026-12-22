@@ -1,6 +1,11 @@
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { DatabaseService } from '@/database/database.service';
 import { isPrismaError } from '@/common/utils/prisma.utils';
+import {
+  actionsToStore,
+  retryRoleEdit,
+  RoleChangedException,
+} from './merge-actions.util';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import {
   EpochBump,
@@ -325,6 +330,15 @@ export class InstanceRolesService implements OnModuleInit {
     dto: UpdateRoleDto,
     actor?: { id: string; role: string },
   ): Promise<RoleDto> {
+    return retryRoleEdit(dto, () => this.applyRoleEdit(roleId, dto, actor));
+  }
+
+  /** One read, check and write of an instance role edit. */
+  private async applyRoleEdit(
+    roleId: string,
+    dto: UpdateRoleDto,
+    actor?: { id: string; role: string },
+  ): Promise<RoleDto> {
     const role = await this.databaseService.role.findUnique({
       where: { id: roleId },
     });
@@ -356,12 +370,11 @@ export class InstanceRolesService implements OnModuleInit {
       }
     }
 
+    const actions = actionsToStore(role.actions, dto);
+
     // Editing a role takes the standing to hold what it has and what it gets
     if (actor) {
-      await this.assertMayHandle(actor, [
-        ...role.actions,
-        ...(dto.actions ?? []),
-      ]);
+      await this.assertMayHandle(actor, [...role.actions, ...(actions ?? [])]);
     }
 
     // Check for name conflicts if renaming (scoped to instance roles only)
@@ -381,13 +394,27 @@ export class InstanceRolesService implements OnModuleInit {
       }
     }
 
-    const updated = await this.databaseService.role.update({
-      where: { id: roleId },
-      data: {
-        name: dto.name || role.name,
-        actions: dto.actions || role.actions,
-      },
-    });
+    // Only write what was sent. The checks above compared against the role as
+    // read; when the edit sets actions, only write if they are still what was
+    // read, or two admins editing at once lose one change.
+    let updated: Awaited<ReturnType<typeof this.databaseService.role.update>>;
+    try {
+      updated = await this.databaseService.role.update({
+        where: {
+          id: roleId,
+          ...(actions && { actions: { equals: role.actions } }),
+        },
+        data: {
+          name: dto.name || undefined,
+          actions: actions || undefined,
+        },
+      });
+    } catch (error) {
+      if (isPrismaError(error, 'P2025')) {
+        throw new RoleChangedException();
+      }
+      throw error;
+    }
 
     await this.permissionsCacheService.bumpInstanceEpoch();
 

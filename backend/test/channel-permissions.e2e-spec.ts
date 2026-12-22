@@ -11,6 +11,8 @@ import {
   loginUser,
   E2eApp,
 } from './helpers/e2e-app';
+import { holdAfter } from './helpers/hold';
+import { ChannelPermissionsService } from '@/channel-permissions/channel-permissions.service';
 
 /**
  * Channel permissions phase 1 against real Postgres + Redis through the real
@@ -1069,6 +1071,129 @@ describe('Channel permissions (e2e)', () => {
       await post('manager', generalId, 'admin still posts').expect(201);
       await post('mod', generalId, 'mod still posts').expect(201);
       await post('member', generalId, 'member cannot').expect(403);
+    });
+  });
+
+  describe('two admins editing at the same time', () => {
+    const deny = (roleId: string | null, ...actions: RbacActions[]) => ({
+      targetType: roleId ? 'ROLE' : 'EVERYONE',
+      roleId,
+      allow: [],
+      deny: actions,
+    });
+    const stored = (channelId: string) =>
+      db.channelPermissionOverwrite.findMany({ where: { channelId } });
+
+    it('checks a save against what was stored while it was in flight', async () => {
+      const channelId = await createChannel('cp-overlap', false);
+      const adminRoleId = (
+        await db.role.findFirstOrThrow({
+          where: { communityId, name: 'Community Admin' },
+        })
+      ).id;
+      const hold = holdAfter(
+        app.get(ChannelPermissionsService),
+        'validate',
+        id.manager,
+      );
+      try {
+        const first = as('manager')
+          .put(`/api/channels/${channelId}/overwrites`, {
+            preset: 'NORMAL',
+            overwrites: [deny(null, RbacActions.CREATE_MESSAGE)],
+          })
+          .then((res) => res);
+        await hold.reached;
+        // A deny on the manager's own rank, which they may not remove
+        await as('owner')
+          .put(`/api/channels/${channelId}/overwrites`, {
+            preset: 'NORMAL',
+            overwrites: [deny(adminRoleId, RbacActions.ATTACH_FILES)],
+          })
+          .expect(200);
+        hold.release();
+        expect((await first).status).toBe(403);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect(await stored(channelId)).toEqual([
+        expect.objectContaining({
+          roleId: adminRoleId,
+          deny: [RbacActions.ATTACH_FILES],
+        }),
+      ]);
+    });
+
+    it('refuses a save for a role deleted while it was in flight', async () => {
+      const channelId = await createChannel('cp-deleted-role', false);
+      const role = await db.role.create({
+        data: { name: 'Short lived', communityId, position: 90 },
+      });
+      const hold = holdAfter(
+        app.get(ChannelPermissionsService),
+        'validate',
+        id.manager,
+      );
+      try {
+        const save = as('manager')
+          .put(`/api/channels/${channelId}/overwrites`, {
+            preset: 'CUSTOM',
+            overwrites: [
+              {
+                targetType: 'ROLE',
+                roleId: role.id,
+                allow: [RbacActions.CREATE_MESSAGE],
+                deny: [],
+              },
+            ],
+          })
+          .then((res) => res);
+        await hold.reached;
+        await db.role.delete({ where: { id: role.id } });
+        hold.release();
+        expect((await save).status).toBe(400);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect(await stored(channelId)).toEqual([]);
+    });
+
+    it('refuses the second of two saves made from the same revision', async () => {
+      const channelId = await createChannel('cp-revision', false);
+      const url = `/api/channels/${channelId}/overwrites`;
+      const { revision } = (await as('owner').get(url).expect(200)).body as {
+        revision: string;
+      };
+      const save = (who: 'owner' | 'manager', action: RbacActions) =>
+        as(who)
+          .put(url, {
+            preset: 'NORMAL',
+            overwrites: [deny(null, action)],
+            expectedRevision: revision,
+          })
+          .then((res) => res);
+      const hold = holdAfter(
+        app.get(ChannelPermissionsService),
+        'validate',
+        id.manager,
+      );
+      try {
+        const first = save('manager', RbacActions.CREATE_MESSAGE);
+        await hold.reached;
+        expect((await save('owner', RbacActions.ATTACH_FILES)).status).toBe(
+          200,
+        );
+        hold.release();
+        expect((await first).status).toBe(409);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect(await stored(channelId)).toEqual([
+        expect.objectContaining({ deny: [RbacActions.ATTACH_FILES] }),
+      ]);
     });
   });
 });

@@ -6,6 +6,11 @@ import {
   PermissionsCacheService,
 } from './permissions-cache.service';
 import {
+  actionsToStore,
+  retryRoleEdit,
+  RoleChangedException,
+} from './merge-actions.util';
+import {
   Injectable,
   Logger,
   BadRequestException,
@@ -341,27 +346,21 @@ export class CommunityRolesService {
     communityId: string,
   ): Promise<CommunityRolesResponseDto> {
     const st = await this.standing(actor, communityId);
-    if (!st.isOwner) {
-      const roles = await this.databaseService.role.findMany({
-        where: { communityId },
-      });
-      for (const target of getDefaultCommunityRoles()) {
-        const existing = roles.find((r) => r.name === target.name);
-        const granted = target.actions.filter(
-          (a) => !existing?.actions.includes(a),
-        );
-        const changes =
-          !existing ||
-          granted.length > 0 ||
-          existing.actions.length !== target.actions.length ||
-          existing.position !== target.position;
-        if (!changes) continue;
-        if (existing) this.assertRoleBelowActor(st, existing.position);
-        this.assertRoleBelowActor(st, target.position);
-        this.assertHolds(st, granted);
-      }
-    }
-    return this.resetDefaultCommunityRoles(communityId);
+    return this.resetDefaultCommunityRoles(communityId, (target, existing) => {
+      if (st.isOwner) return;
+      const granted = target.actions.filter(
+        (a) => !existing?.actions.includes(a),
+      );
+      const changes =
+        !existing ||
+        granted.length > 0 ||
+        existing.actions.length !== target.actions.length ||
+        existing.position !== target.position;
+      if (!changes) return;
+      if (existing) this.assertRoleBelowActor(st, existing.position);
+      this.assertRoleBelowActor(st, target.position);
+      this.assertHolds(st, granted);
+    });
   }
 
   async getUserRolesForCommunity(
@@ -640,17 +639,27 @@ export class CommunityRolesService {
    * Reset default community roles to their default permissions.
    * Creates missing default roles and resets permissions on existing ones.
    * Preserves user assignments and custom roles.
+   *
+   * `check` sees each default role as stored, locked, right before it is
+   * written; throwing from it rolls the whole reset back.
    */
   async resetDefaultCommunityRoles(
     communityId: string,
+    check?: (
+      target: ReturnType<typeof getDefaultCommunityRoles>[number],
+      existing: { actions: RbacActions[]; position: number } | null,
+    ) => void,
   ): Promise<CommunityRolesResponseDto> {
     const defaultRoles = getDefaultCommunityRoles();
 
     await this.databaseService.$transaction(async (tx) => {
+      await this.lockRoles(tx, communityId);
+
       for (const defaultRole of defaultRoles) {
         const existing = await tx.role.findFirst({
           where: { name: defaultRole.name, communityId },
         });
+        check?.(defaultRole, existing);
 
         if (existing) {
           await tx.role.update({
@@ -708,6 +717,21 @@ export class CommunityRolesService {
       communityId,
       roles: roleDtos,
     };
+  }
+
+  /**
+   * Holds off other edits and deletes of a community's roles until commit.
+   * Always in id order, so two writers of many roles never block each other.
+   */
+  private async lockRoles(
+    tx: Prisma.TransactionClient,
+    communityId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id" FROM "Role"
+      WHERE "communityId" = ${communityId}
+      ORDER BY "id"
+      FOR NO KEY UPDATE`;
   }
 
   /**
@@ -776,6 +800,7 @@ export class CommunityRolesService {
     );
 
     await this.databaseService.$transaction(async (tx) => {
+      await this.lockRoles(tx, communityId);
       for (let i = 0; i < reorderableIds.length; i++) {
         await tx.role.update({
           where: { id: reorderableIds[i] },
@@ -934,6 +959,29 @@ export class CommunityRolesService {
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
   ): Promise<RoleDto> {
+    return retryRoleEdit(updateRoleDto, () =>
+      this.applyRoleEdit(
+        roleId,
+        communityId,
+        updateRoleDto,
+        userId,
+        userInstanceRole,
+        tx,
+        pendingBumps,
+      ),
+    );
+  }
+
+  /** One read, check and write of a role edit. */
+  private async applyRoleEdit(
+    roleId: string,
+    communityId: string,
+    updateRoleDto: UpdateRoleDto,
+    userId?: string,
+    userInstanceRole?: string,
+    tx?: Prisma.TransactionClient,
+    pendingBumps?: EpochBump[],
+  ): Promise<RoleDto> {
     const database = tx || this.databaseService;
 
     // Check if role exists
@@ -977,6 +1025,8 @@ export class CommunityRolesService {
       );
     }
 
+    const actions = actionsToStore(existingRole.actions, updateRoleDto);
+
     // Validate actions if provided
     if (updateRoleDto.actions) {
       const validActions = Object.values(RbacActions);
@@ -993,8 +1043,8 @@ export class CommunityRolesService {
       // Privilege escalation prevention: only what you hold, and only for
       // what this edit adds — a role holding something you lack can still be
       // renamed or have that action removed (#690).
-      if (st) {
-        const added = updateRoleDto.actions.filter(
+      if (st && actions) {
+        const added = actions.filter(
           (action) => !existingRole.actions.includes(action),
         );
         this.assertHolds(st, added);
@@ -1021,22 +1071,20 @@ export class CommunityRolesService {
       }
     }
 
-    // The escalation check above compared against the role as read; when the
-    // edit sets actions, only write if they are still what was read, or a
-    // concurrent edit that removed an action could be overwritten by someone
-    // who lacks it.
+    // The checks above compared against the role as read. Only write if what
+    // they relied on is still stored: its position for the actor's rank, and
+    // its actions when the edit sets them.
     let updatedRole: Awaited<ReturnType<typeof database.role.update>>;
     try {
       updatedRole = await database.role.update({
         where: {
           id: roleId,
-          ...(updateRoleDto.actions && {
-            actions: { equals: existingRole.actions },
-          }),
+          ...(st && { position: existingRole.position }),
+          ...(actions && { actions: { equals: existingRole.actions } }),
         },
         data: {
-          name: newName,
-          actions: updateRoleDto.actions,
+          name: updateRoleDto.name ? newName : undefined,
+          actions,
           ...(updateRoleDto.position !== undefined && {
             position: updateRoleDto.position,
           }),
@@ -1047,7 +1095,7 @@ export class CommunityRolesService {
         error instanceof Prisma.PrismaClientKnownRequestError &&
         error.code === 'P2025'
       ) {
-        throw new ConflictException('The role changed, reload and try again');
+        throw new RoleChangedException();
       }
       throw error;
     }

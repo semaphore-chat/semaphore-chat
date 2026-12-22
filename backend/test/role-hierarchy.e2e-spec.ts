@@ -1,6 +1,9 @@
 import { RbacActions } from '@prisma/client';
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
+import { holdAfter } from './helpers/hold';
+import { InstanceRolesService } from '@/roles/instance-roles.service';
+import { CommunityRolesService } from '@/roles/community-roles.service';
 
 /**
  * Who may assign, remove, edit, reorder and delete roles, community and
@@ -415,6 +418,39 @@ describe('Role hierarchy (e2e)', () => {
       ]);
     });
 
+    it('keeps both changes when two admins edit a role at the same time', async () => {
+      const c = await scene();
+      const base = [RbacActions.READ_COMMUNITY, RbacActions.CREATE_MESSAGE];
+      const role = await f.customRole(c.id, 50, base);
+      const save = (who: Who, actions: RbacActions[]) =>
+        f
+          .http()
+          .put(`/api/roles/community/${c.id}/${role}`)
+          .set('Authorization', f.bearer(who))
+          .send({ baseActions: base, actions })
+          .then((res) => res);
+      const hold = holdAfter(
+        f.app.get(CommunityRolesService),
+        'standing',
+        f.id.admin,
+      );
+      try {
+        // Adds one action while the other admin removes another
+        const first = save('admin', [...base, RbacActions.READ_MESSAGE]);
+        await hold.reached;
+        const second = await save('owner', [RbacActions.READ_COMMUNITY]);
+        expect(second.status).toBe(200);
+        hold.release();
+        expect((await first).status).toBe(200);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect((await roleRow(role)).actions.sort()).toEqual(
+        [RbacActions.READ_COMMUNITY, RbacActions.READ_MESSAGE].sort(),
+      );
+    });
+
     it('still allows the legitimate flows', async () => {
       const { c, helperRole } = await withHelper();
       const low = await f.customRole(c.id, 60, [RbacActions.READ_COMMUNITY]);
@@ -557,6 +593,43 @@ describe('Role hierarchy (e2e)', () => {
         .set('Authorization', f.bearer('helper'))
         .send({ name: unique('new'), actions: [RbacActions.DELETE_USER] })
         .expect(403);
+    });
+
+    it('a rename in flight does not bring back an action removed meanwhile', async () => {
+      const role = await f.db.role.create({
+        data: {
+          name: unique('renamed'),
+          communityId: null,
+          actions: [RbacActions.READ_USER, RbacActions.BAN_USER],
+        },
+      });
+      await f.giveInstance('admin', await f.instanceRole('Instance Admin'));
+      const hold = holdAfter(
+        f.app.get(InstanceRolesService),
+        'assertMayHandle',
+        f.id.admin,
+      );
+      try {
+        const rename = f
+          .http()
+          .put(`/api/roles/instance/${role.id}`)
+          .set('Authorization', f.bearer('admin'))
+          .send({ name: unique('new-name') })
+          .then((res) => res);
+        await hold.reached;
+        await f
+          .http()
+          .put(`/api/roles/instance/${role.id}`)
+          .set('Authorization', f.bearer('owner'))
+          .send({ actions: [RbacActions.READ_USER] })
+          .expect(200);
+        hold.release();
+        expect((await rename).status).toBe(200);
+      } finally {
+        hold.release();
+        hold.restore();
+      }
+      expect((await roleRow(role.id)).actions).toEqual([RbacActions.READ_USER]);
     });
 
     it('still allows the legitimate flows', async () => {

@@ -9,7 +9,7 @@ import {
   PermissionsCacheService,
   type EpochBump,
 } from './permissions-cache.service';
-import { RbacActions, InstanceRole } from '@prisma/client';
+import { Prisma, RbacActions, InstanceRole } from '@prisma/client';
 import { createMockDatabase, UserFactory, RoleFactory } from '@/test-utils';
 import {
   BadRequestException,
@@ -386,6 +386,133 @@ describe('InstanceRolesService', () => {
         });
 
         expect(result.actions).toContain(RbacActions.READ_USER);
+      });
+
+      it('writes actions only if they are still the ones that were read', async () => {
+        const role = RoleFactory.build({ communityId: null, isDefault: false });
+        mockDatabase.role.findUnique.mockResolvedValue(role);
+        mockDatabase.role.update.mockRejectedValue(
+          new Prisma.PrismaClientKnownRequestError('not found', {
+            code: 'P2025',
+            clientVersion: 'test',
+          }),
+        );
+
+        await expect(
+          service.updateInstanceRole(role.id, {
+            actions: [RbacActions.READ_USER],
+          }),
+        ).rejects.toThrow(ConflictException);
+        expect(mockDatabase.role.update).toHaveBeenCalledWith({
+          where: { id: role.id, actions: { equals: role.actions } },
+          data: { name: undefined, actions: [RbacActions.READ_USER] },
+        });
+      });
+
+      it('merges again from a fresh read when baseActions is sent', async () => {
+        const role = RoleFactory.build({
+          communityId: null,
+          isDefault: false,
+          actions: [RbacActions.READ_USER, RbacActions.BAN_USER],
+        });
+        const moved = { ...role, actions: [RbacActions.READ_USER] };
+        mockDatabase.role.findUnique
+          .mockResolvedValueOnce(role)
+          .mockResolvedValue(moved);
+        mockDatabase.role.update
+          .mockRejectedValueOnce(
+            new Prisma.PrismaClientKnownRequestError('not found', {
+              code: 'P2025',
+              clientVersion: 'test',
+            }),
+          )
+          .mockResolvedValue(moved);
+        mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
+        await service.updateInstanceRole(role.id, {
+          baseActions: role.actions,
+          actions: [...role.actions, RbacActions.UPDATE_USER],
+        });
+
+        expect(mockDatabase.role.update).toHaveBeenLastCalledWith({
+          where: { id: role.id, actions: { equals: moved.actions } },
+          data: {
+            name: undefined,
+            actions: [RbacActions.READ_USER, RbacActions.UPDATE_USER],
+          },
+        });
+      });
+
+      describe('merged edit by someone who lacks an action', () => {
+        const actor = { id: 'actor', role: 'USER' };
+        const role = (actions: RbacActions[]) =>
+          RoleFactory.build({
+            id: 'role-123',
+            communityId: null,
+            isDefault: false,
+            actions,
+          });
+        const addUpdate = {
+          baseActions: [],
+          actions: [RbacActions.UPDATE_USER],
+        };
+
+        beforeEach(() => {
+          // The actor holds READ_USER only
+          mockDatabase.userRoles.findMany.mockResolvedValue([
+            { role: role([RbacActions.READ_USER]) },
+          ]);
+        });
+
+        it.each([
+          ['without it', [RbacActions.READ_USER]],
+          ['that holds it', [RbacActions.READ_USER, RbacActions.UPDATE_USER]],
+        ])('refuses to add it to a role %s', async (_name, actions) => {
+          mockDatabase.role.findUnique.mockResolvedValue(role(actions));
+
+          await expect(
+            service.updateInstanceRole('role-123', addUpdate, actor),
+          ).rejects.toThrow(ForbiddenException);
+          expect(mockDatabase.role.update).not.toHaveBeenCalled();
+        });
+
+        it('checks again on a retry', async () => {
+          mockDatabase.role.findUnique
+            .mockResolvedValueOnce(role([RbacActions.READ_USER]))
+            .mockResolvedValue(
+              role([RbacActions.READ_USER, RbacActions.UPDATE_USER]),
+            );
+          mockDatabase.role.update.mockRejectedValue(
+            new Prisma.PrismaClientKnownRequestError('not found', {
+              code: 'P2025',
+              clientVersion: 'test',
+            }),
+          );
+
+          await expect(
+            service.updateInstanceRole(
+              'role-123',
+              { baseActions: [], actions: [RbacActions.READ_USER] },
+              actor,
+            ),
+          ).rejects.toThrow(ForbiddenException);
+          expect(mockDatabase.role.update).toHaveBeenCalledTimes(1);
+        });
+      });
+
+      it('leaves actions alone on a name-only edit', async () => {
+        const role = RoleFactory.build({ communityId: null, isDefault: false });
+        mockDatabase.role.findUnique.mockResolvedValue(role);
+        mockDatabase.role.findFirst.mockResolvedValue(null);
+        mockDatabase.role.update.mockResolvedValue(role);
+        mockDatabase.userRoles.findMany.mockResolvedValue([]);
+
+        await service.updateInstanceRole(role.id, { name: 'Renamed' });
+
+        expect(mockDatabase.role.update).toHaveBeenCalledWith({
+          where: { id: role.id },
+          data: { name: 'Renamed', actions: undefined },
+        });
       });
 
       it('should throw NotFoundException when role not found', async () => {
