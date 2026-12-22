@@ -52,6 +52,7 @@ const notificationRow = (overrides: Record<string, unknown> = {}) => ({
   dndTimezone: 'Europe/Berlin',
   defaultChannelLevel: 'mentions',
   dmNotifications: true,
+  friendRequestNotifications: true,
   createdAt: '2025-01-01T00:00:00Z',
   updatedAt: '2025-01-01T00:00:00Z',
   ...overrides,
@@ -240,6 +241,21 @@ export const NotificationsAllOff = settingsStory('notifications', {
     http.get('/api/notifications/settings', () =>
       HttpResponse.json(notificationRow({ desktopEnabled: false, playSound: false, doNotDisturb: false, dmNotifications: false, defaultChannelLevel: 'none' })),
     ),
+  ],
+});
+
+/** Notifications with friend request alerts turned off. */
+export const NotificationsFriendRequestsOff = settingsStory('notifications', {
+  handlers: [
+    http.get('/api/notifications/settings', () => HttpResponse.json(notificationRow({ friendRequestNotifications: false }))),
+  ],
+});
+
+/** Notifications on a server without the friend request setting: no switch for it. */
+export const NotificationsOldServer = settingsStory('notifications', {
+  handlers: [
+    http.get('/api/notifications/settings', () =>
+      HttpResponse.json(notificationRow({ friendRequestNotifications: undefined }))),
   ],
 });
 

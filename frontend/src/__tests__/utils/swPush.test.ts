@@ -10,6 +10,8 @@ import {
   getMarkReadRequest,
   classifyPush,
   shouldShowRing,
+  shouldShowFriendRequest,
+  buildFriendRequestOptions,
   buildCallRingOptions,
   buildMissedCallNotification,
   getDeclineRequest,
@@ -343,5 +345,38 @@ describe('swPush', () => {
         expect(getDeclineRequest({ declineToken: 5 })).toBeNull();
       });
     });
+  });
+});
+
+describe('friend request push', () => {
+  const push = {
+    title: 'Mira',
+    body: 'Sent you a friend request',
+    tag: 'friend-request:f-1',
+    data: { type: 'FRIEND_REQUEST', v: 1, friendshipId: 'f-1', senderId: 'u-2', senderName: 'Mira', sentAt: 1 },
+  };
+  const classified = classifyPush(push);
+  if (classified?.kind !== 'friendRequest') throw new Error('not classified as a friend request');
+  const { payload } = classified;
+
+  it('shows silently under the request tag, without vibration', () => {
+    const options = buildFriendRequestOptions(payload);
+    expect(options).toMatchObject({ body: 'Sent you a friend request', tag: 'friend-request:f-1', silent: true });
+    expect(options).not.toHaveProperty('vibrate');
+  });
+
+  it('opens the pending requests on a click', () => {
+    expect(getNavigationHash(payload.data)).toBe('#/friends?tab=pending');
+  });
+
+  it('is skipped with a visible window, or once the request has ended', () => {
+    expect(shouldShowFriendRequest(payload, false, null)).toBe(true);
+    expect(shouldShowFriendRequest(payload, false, ['f-9'])).toBe(true);
+    expect(shouldShowFriendRequest(payload, true, null)).toBe(false);
+    expect(shouldShowFriendRequest(payload, false, ['f-1'])).toBe(false);
+  });
+
+  it('shows a newer payload version as a plain notification', () => {
+    expect(classifyPush({ ...push, data: { ...push.data, v: 2 } })?.kind).toBe('notification');
   });
 });

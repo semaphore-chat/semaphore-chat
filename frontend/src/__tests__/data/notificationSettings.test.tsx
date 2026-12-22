@@ -96,6 +96,7 @@ describe('useNotificationSettingsForm', () => {
       dndEndTime: '07:30',
       defaultChannelLevel: 'all',
       dmNotifications: false,
+      friendRequestNotifications: true,
     });
     expect(result.current.dirty).toBe(false);
   });
@@ -244,5 +245,32 @@ describe('useTestPush', () => {
       answer = await result.current.send();
     });
     expect(answer).toEqual({ success: false, message: 'Failed to send test push notification' });
+  });
+});
+
+describe('the friend request setting', () => {
+  it('is offered when the server has it, and saved', async () => {
+    const state = serve({ initial: row({ friendRequestNotifications: true }) });
+    const { result } = renderForm();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.hasFriendRequests).toBe(true);
+
+    act(() => result.current.change('friendRequestNotifications', false));
+    expect(result.current.dirty).toBe(true);
+    await act(() => result.current.save());
+
+    expect(state.puts[0]).toMatchObject({ friendRequestNotifications: false });
+  });
+
+  it('is neither offered nor sent to a server without it', async () => {
+    const state = serve();
+    const { result } = renderForm();
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    expect(result.current.hasFriendRequests).toBe(false);
+
+    act(() => result.current.change('playSound', false));
+    await act(() => result.current.save());
+
+    expect(state.puts[0]).not.toHaveProperty('friendRequestNotifications');
   });
 });

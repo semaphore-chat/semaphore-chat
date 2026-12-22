@@ -55,6 +55,8 @@ export interface UserNotificationSettings {
   dndEndTime: string | null; // "08:00"
   defaultChannelLevel: 'all' | 'mentions' | 'none';
   dmNotifications: boolean;
+  /** Absent on a server without the setting. */
+  friendRequestNotifications?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -89,6 +91,7 @@ export interface UpdateNotificationSettingsDto {
   dndEndTime?: string; // HH:mm format
   defaultChannelLevel?: 'all' | 'mentions' | 'none';
   dmNotifications?: boolean;
+  friendRequestNotifications?: boolean;
 }
 
 export interface UpdateChannelOverrideDto {

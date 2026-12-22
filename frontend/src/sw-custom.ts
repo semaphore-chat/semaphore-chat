@@ -11,11 +11,13 @@ import { ExpirationPlugin } from 'workbox-expiration';
 import { swDbGet, swDbSet, SW_DB_KEYS } from './utils/swDb';
 import {
   buildCallRingOptions,
+  buildFriendRequestOptions,
   buildMissedCallNotification,
   buildNotificationOptions,
   classifyPush,
   getDeclineRequest,
   getMarkReadRequest,
+  shouldShowFriendRequest,
   shouldShowRing,
   getNavigationHash,
   supportsNotificationActions,
@@ -178,6 +180,26 @@ self.addEventListener('push', (event: PushEvent) => {
             missed.options,
           );
         }),
+    );
+    return;
+  }
+
+  if (classified.kind === 'friendRequest') {
+    const request = classified.payload;
+    event.waitUntil(
+      Promise.all([
+        hasVisibleClient(),
+        swDbGet<string[]>(SW_DB_KEYS.endedFriendRequests),
+      ]).then(([visible, ended]) => {
+        if (!shouldShowFriendRequest(request, visible, ended)) return;
+        return Promise.all([
+          self.registration.showNotification(
+            request.title,
+            buildFriendRequestOptions(request),
+          ),
+          setBadgeFlag(true),
+        ]);
+      }),
     );
     return;
   }

@@ -80,4 +80,6 @@ export const SW_DB_KEYS = {
   lastSyncedUserId: 'push:lastSyncedUserId',
   /** Ids of the users who have push turned on in this browser. */
   wantedUserIds: 'push:wantedUserIds',
+  /** Friend requests that ended, so a late push for one is not shown (see friendRequestEnded.ts). */
+  endedFriendRequests: 'push:endedFriendRequests',
 } as const;

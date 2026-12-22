@@ -28,6 +28,8 @@ import { isNotificationShown, markNotificationAsShown } from '../utils/notificat
 import { getActiveDmGroupId } from '../utils/activeDmTracking';
 import { useElectronAPI } from '../contexts/ElectronContext';
 import { useWindowFocus } from './useWindowFocus';
+import { FRIEND_REQUEST_TAG_PREFIX } from './useFriendRequestAlerts';
+import { friendsTabPath } from '../data/friends';
 import { logger } from '../utils/logger';
 import { playSound as playSoundEffect, Sounds, type SoundName } from './useSound';
 
@@ -85,13 +87,18 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
 
   const handleNotificationClicked = useCallback(
     (notificationId: string) => {
+      // Electron reports a click by tag, so a friend request alert (useFriendRequestAlerts) arrives here too
+      if (notificationId.startsWith(FRIEND_REQUEST_TAG_PREFIX)) {
+        navigate(friendsTabPath('pending'));
+        return;
+      }
       const notification = notificationsRef.current.get(notificationId);
       if (notification) {
         navigateToNotification(notification);
       }
       onNotificationClick?.(notificationId);
     },
-    [navigateToNotification, onNotificationClick],
+    [navigate, navigateToNotification, onNotificationClick],
   );
 
   // Subscribe to NEW_NOTIFICATION for side effects
