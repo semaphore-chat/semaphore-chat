@@ -78,7 +78,7 @@ class AttachmentLimitJvmTest {
             // refuse the 20 MB video.
             assertEquals(ComposerCaps.MAX_FILE_BYTES, uploadLimitNow(core))
             assertThrows(UnreadableFile::class.java) {
-                readCapped(ByteArrayInputStream(video), attachmentReadLimit(core), "video.mov", video.size.toLong())
+                readCapped(ByteArrayInputStream(video), uploadLimitNow(core), "video.mov", video.size.toLong())
             }
 
             // The probe lands with 25 MB. A pick now reads the limit at pick time and sends the
@@ -98,7 +98,7 @@ class AttachmentLimitJvmTest {
             )
             val serverLimit = uploadLimitNow(core)
             assertEquals(25 * mb, serverLimit)
-            val bytes = readCapped(ByteArrayInputStream(video), attachmentReadLimit(core), "video.mov", video.size.toLong())
+            val bytes = readCapped(ByteArrayInputStream(video), uploadLimitNow(core), "video.mov", video.size.toLong())
             composer.attach(
                 listOf(PickedFile("video.mov", bytes.size.toLong(), "video/mp4") { bytes }),
                 serverLimit,

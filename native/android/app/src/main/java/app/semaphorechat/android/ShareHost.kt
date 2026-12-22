@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.Load
@@ -42,6 +43,7 @@ fun ShareHost(model: AppModel, shares: ShareStore, route: Route, maxFileBytes: (
     val pending by shares.pending.collectOnMain()
     val share = pending ?: return
     if (!signedInRoute(route)) return
+    val context = LocalContext.current
     var query by rememberSaveable(share.id) { mutableStateOf("") }
     var notice by remember(share.id) { mutableStateOf<String?>(null) }
     // The lists the picker reads: the DMs (core reads them once watched) and each community's channels.
@@ -64,8 +66,8 @@ fun ShareHost(model: AppModel, shares: ShareStore, route: Route, maxFileBytes: (
         }
         val taken = shares.take() ?: return@deliver
         val limit = maxFileBytes()
-        val readLimit = androidAttachmentLimit(limit)
-        model.openShared(target, taken.text, taken.files.map { it.picked(readLimit) }, limit, taken.problem)
+        val outgoing = outgoingDir(context)
+        model.openShared(target, taken.text, taken.files.map { it.picked(outgoing) }, limit, taken.problem)
     }
     val dms = (inbox.dms as? Load.Ready)?.value
     // Every list a shortcut's conversation can be in has loaded (on a cold start they come after the share).

@@ -384,7 +384,29 @@ data class ComposerModel(
     val counter: Int? = null,
     /** The draft is over the server's limit: Send (or Save) stays off. */
     val overLimit: Boolean = false,
+    /** Picked files still being copied in; Send waits for them. */
+    val preparing: PreparingModel? = null,
 )
+
+/**
+ * The file being copied in, [number] of [total]: [copiedBytes] of [sizeBytes] (null when the
+ * picker didn't say). [name] is null until the picks have said what they are.
+ */
+data class PreparingModel(val name: String?, val number: Int, val total: Int, val copiedBytes: Long, val sizeBytes: Long?)
+
+object PreparingText {
+    const val CANCEL = "Cancel adding files"
+
+    fun title(model: PreparingModel): String {
+        val what = model.name?.let { "Preparing $it" } ?: if (model.total == 1) "Preparing the file" else "Preparing files"
+        return if (model.total == 1) what else "$what (${model.number} of ${model.total})"
+    }
+
+    fun detail(model: PreparingModel): String {
+        val size = model.sizeBytes?.takeIf { it > 0 }
+        return if (size == null) fileSizeText(model.copiedBytes) else "${fileSizeText(model.copiedBytes)} of ${fileSizeText(size)}"
+    }
+}
 
 /** The suggestion list's heading (`MentionDropdown`): what all of them are, or "Suggestions". */
 fun suggestionHeading(suggestions: List<MentionSuggestion>): String {

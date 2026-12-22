@@ -78,7 +78,7 @@ class ShareCopierTest {
         val result = copier().copy(listOf(bytes(10, "a"), bytes(20, "b", said = null)))
         assertEquals(listOf("a", "b"), result.files.map { it.name })
         assertEquals(listOf(10L, 20L), result.files.map { it.file.length() })
-        assertEquals(20, result.files[1].picked(1_000).read().size)
+        assertEquals(20, result.files[1].picked().read().size)
         assertTrue(result.failures.isEmpty())
         assertTrue(result.files.all { it.file.parentFile == dir })
     }

@@ -315,7 +315,7 @@ class ShareRobolectricTest {
         val file = taken.files.single().file
         assertTrue(file.exists())
         // The composer owns it now: sent or removed, the copy goes.
-        taken.files.single().picked(1_000).discard()
+        taken.files.single().picked().discard()
         assertFalse(file.exists())
     }
 

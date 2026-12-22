@@ -155,7 +155,9 @@ class MainActivity : ComponentActivity() {
         // Another app's share, from ShareActivity (#1178): checked again, then copied in at once
         // (this activity holds the read grant), signed in or not. The picker waits for the sign-in.
         readForwardedShare(intent, packageName, ::providerOwner)?.let { request ->
-            val limit = SemaphoreHost.current()?.let { attachmentReadLimit(it.host.core()) } ?: ANDROID_MAX_ATTACHMENT_BYTES
+            // Before the server has said its limit, take what any server could: attaching checks again.
+            val limit = SemaphoreHost.current()?.host?.core()?.takeIf { it.serverInfo() != null }?.let(::uploadLimitNow)
+                ?: SHARE_TOTAL_BYTES
             ShareStore.get(this).receive(request, limit)
         }
     }

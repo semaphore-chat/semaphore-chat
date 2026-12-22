@@ -69,6 +69,8 @@ class ShareStore(
     private val copierFor: (perFileLimit: Long, dir: File) -> ShareCopier = { limit, into -> ShareCopier(into, limit) },
     /** Camera captures (cache/capture): swept with the share's copies when the session ends. */
     private val captureDir: File? = null,
+    /** The composers' copies ([outgoingDir]): all the ending session's. */
+    private val outgoing: File? = null,
     /** A provider's query that takes longer is given up on (it can't be interrupted: left behind). */
     private val resolveTimeoutMs: Long = SHARE_STALL_MS,
     /** The whole share, queries and copies: a provider that trickles never holds it longer. */
@@ -176,6 +178,7 @@ class ShareStore(
         cancel()
         ShareCopier.sweep(dir)
         captureDir?.let(ShareCopier::sweep)
+        outgoing?.let(ShareCopier::sweep)
     }
 
     private fun discard(share: PendingShare?) {
@@ -196,10 +199,14 @@ class ShareStore(
 
         private const val TAG = "SemaphoreShare"
 
+        /** A new process's state, for the sweep's test. */
+        internal fun forgetForTest() = store.clear()
+
         /**
          * The process's store, its cache folders wiped the first time: what's there is an older
          * process's, a share's copies and a capture whose result can't come back to its
-         * conversation (the screens it was taken from are gone).
+         * conversation (the screens it was taken from are gone), and the composers' copies. No
+         * composer of this process exists before the first call ([SemaphoreHost] makes it).
          */
         fun get(context: Context): ShareStore = store.get {
             val app = context.applicationContext
@@ -207,7 +214,15 @@ class ShareStore(
             val captures = captureDir(app)
             ShareCopier.sweep(dir)
             ShareCopier.sweep(captures)
-            ShareStore(CoroutineScope(SupervisorJob() + Dispatchers.IO), dir, contentSource(app.contentResolver), captureDir = captures)
+            val outgoing = outgoingDir(app)
+            ShareCopier.sweep(outgoing)
+            ShareStore(
+                CoroutineScope(SupervisorJob() + Dispatchers.IO),
+                dir,
+                contentSource(app.contentResolver),
+                captureDir = captures,
+                outgoing = outgoing,
+            )
         }
     }
 }
@@ -217,7 +232,15 @@ private class AtomicReferenceHolder {
 
     @Synchronized
     fun get(create: () -> ShareStore): ShareStore = value ?: create().also { value = it }
+
+    @Synchronized
+    fun clear() {
+        value = null
+    }
 }
+
+/** The private copies of picked, shared and captured files, until sent or dropped. */
+fun outgoingDir(context: Context): File = File(context.cacheDir, "outgoing")
 
 /** The whole share (queries and copies) is given up on after this long. */
 const val SHARE_DEADLINE_MS = 10L * 60 * 1000

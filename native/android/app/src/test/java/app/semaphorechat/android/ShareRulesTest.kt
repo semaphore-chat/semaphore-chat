@@ -183,7 +183,7 @@ class ShareRulesTest {
         val shared = assertNotNullAndGet(capturedFile(true, good, CaptureKind.Video, 0))
         assertEquals("video/mp4", shared.mimeType)
         assertTrue(shared.name.startsWith("VID_19700101_") && shared.name.endsWith(".mp4"))
-        val picked = shared.picked(10)
+        val picked = shared.picked()
         assertEquals(3L, picked.sizeBytes)
         assertEquals(listOf<Byte>(1, 2, 3), picked.read().toList())
         picked.discard()

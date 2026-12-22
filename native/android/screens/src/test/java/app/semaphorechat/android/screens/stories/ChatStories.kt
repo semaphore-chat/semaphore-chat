@@ -7,22 +7,20 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
-import app.semaphorechat.android.screens.BlockedKind
-import app.semaphorechat.android.screens.ComposerAccess
-import app.semaphorechat.android.screens.ComposerModel
-import app.semaphorechat.android.screens.ComposerMode
-import app.semaphorechat.android.screens.MentionSuggestion
-import app.semaphorechat.android.screens.SuggestionKind
-import app.semaphorechat.android.kit.chat.ChatPiece
+import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.kit.chat.AudioPhase
 import app.semaphorechat.android.kit.chat.AudioPlayback
+import app.semaphorechat.android.kit.chat.ChatPiece
 import app.semaphorechat.android.kit.chat.MentionTarget
 import app.semaphorechat.android.kit.chat.PieceKind
 import app.semaphorechat.android.kit.chat.PieceStyle
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithImages
+import app.semaphorechat.android.screens.AttachmentLook
+import app.semaphorechat.android.screens.AttachmentModel
+import app.semaphorechat.android.screens.BlockedKind
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatConnection
@@ -32,23 +30,26 @@ import app.semaphorechat.android.screens.ChatHeaderModel
 import app.semaphorechat.android.screens.ChatMessage
 import app.semaphorechat.android.screens.ChatModel
 import app.semaphorechat.android.screens.ChatScreen
-import app.semaphorechat.android.screens.JumpLabel
-import app.semaphorechat.android.screens.UnreadModel
-import app.semaphorechat.android.screens.SeenByModel
-import app.semaphorechat.android.screens.SeenBySheet
-import app.semaphorechat.android.screens.ReactionModel
-import app.semaphorechat.android.screens.ReactionPerson
+import app.semaphorechat.android.screens.ComposerAccess
+import app.semaphorechat.android.screens.ComposerMode
+import app.semaphorechat.android.screens.ComposerModel
 import app.semaphorechat.android.screens.DmHeaderModel
 import app.semaphorechat.android.screens.DmPerson
+import app.semaphorechat.android.screens.JumpLabel
+import app.semaphorechat.android.screens.MentionSuggestion
 import app.semaphorechat.android.screens.MessageState
+import app.semaphorechat.android.screens.PickedFileModel
+import app.semaphorechat.android.screens.PreparingModel
 import app.semaphorechat.android.screens.QuoteItem
+import app.semaphorechat.android.screens.ReactionModel
+import app.semaphorechat.android.screens.ReactionPerson
+import app.semaphorechat.android.screens.SeenByModel
+import app.semaphorechat.android.screens.SeenBySheet
+import app.semaphorechat.android.screens.SuggestionKind
 import app.semaphorechat.android.screens.ThreadHeaderModel
 import app.semaphorechat.android.screens.ThreadScreen
-import app.semaphorechat.android.screens.AttachmentLook
-import app.semaphorechat.android.screens.AttachmentModel
-import app.semaphorechat.android.screens.PickedFileModel
+import app.semaphorechat.android.screens.UnreadModel
 import app.semaphorechat.android.screens.UploadModel
-import app.semaphorechat.android.kit.stories.WithImages
 
 /** Friday 18 September 2026, 20:30 UTC: "now" in every chat story. */
 private const val NOW = 1_789_763_400_000L
@@ -246,6 +247,22 @@ val CHAT_STORIES: List<Story> = listOf(
                     message(20, "You", "u-me", 1, text("This one is on its way"), MessageState.Pending).copy(clientNonce = "n20"),
                     message(21, "You", "u-me", 0, text("This one didn't make it"), MessageState.Failed("You are sending messages too quickly.")).copy(clientNonce = "n21"),
                 ),
+            ),
+        )
+    },
+    // Picked files being copied in: Send waits. One file of unknown size, and several with a long name.
+    Story("screen-chat-preparing") {
+        Chat(
+            ready(CONVERSATION.take(3)),
+            draft = TextFieldValue("Here they are"),
+            composer = ComposerModel(files = PICKED.take(1), preparing = PreparingModel("walkthrough.mp4", 1, 1, 84L * 1024 * 1024, 300L * 1024 * 1024)),
+        )
+    },
+    Story("screen-chat-preparing-many") {
+        Chat(
+            ready(CONVERSATION.take(3)),
+            composer = ComposerModel(
+                preparing = PreparingModel("a file name long enough that it cannot fit on one phone line at all.tar.gz", 2, 10, 1_200_000, null),
             ),
         )
     },
