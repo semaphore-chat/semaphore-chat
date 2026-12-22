@@ -1,8 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { anchorsOf, mergeResync, serverIdsOf } from '../../utils/mergeResync';
+import { anchorsOf, mergeResync, mergeThreadResync, serverIdsOf } from '../../utils/mergeResync';
 import type { MessagesInfiniteData, MessagesPage } from '../../utils/messageCacheUpdaters';
 import { MESSAGE_MAX_PAGES } from '../../utils/messageQueryKeys';
 import type { Message } from '../../types/message.type';
+import type { ThreadRepliesResponseDto } from '../../api-client';
 import { createMessage } from '../test-utils';
 
 /** Message `n`; a higher number is newer. */
@@ -147,5 +148,19 @@ describe('mergeResync', () => {
     expect(resync(data(page([])), [page([])])).toEqual(data(page([])));
     expect(ids(resync(data(page([])), [page([msg(1)])]))).toEqual(['m1']);
     expect(resync(data(page([msg(2), msg(1)])), [page([])])).toEqual(data(page([])));
+  });
+});
+
+describe('mergeThreadResync', () => {
+  const replies = (...ns: number[]) => ns.map((n) => msg(n)) as unknown as ThreadRepliesResponseDto['replies'];
+
+  it('of a fully loaded thread, when the answer stopped short, keeps the replies past it and its token', () => {
+    const merged = mergeThreadResync({ replies: replies(1, 2, 5, 6) }, [
+      { replies: replies(1), continuationToken: 'm1' },
+      { replies: replies(3, 4), continuationToken: 'm4' },
+    ]);
+    // m2 is within what was read and not in it: deleted. m5 and m6 are past it: kept.
+    expect(merged.replies.map((m) => m.id)).toEqual(['m1', 'm3', 'm4', 'm5', 'm6']);
+    expect(merged.continuationToken).toBe('m4');
   });
 });

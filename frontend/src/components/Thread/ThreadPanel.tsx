@@ -68,6 +68,8 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
   const scrollRef = useRef<HTMLDivElement>(null);
   // Whether new replies scroll into view: the reader is at the end, or asked for more (sent a reply, loaded a page).
   const atEndRef = useRef(true);
+  // The sends and page loads still on their way: new replies are followed meanwhile.
+  const asksRef = useRef(new Set<object>());
   const lastScrollTopRef = useRef(0);
   const parentMessageId = parentMessage.id;
   const { closeThread } = useThreadPanel();
@@ -95,6 +97,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     if (openedThreadRef.current !== parentMessageId) {
       if (isLoading || error) return;
       openedThreadRef.current = parentMessageId;
+      asksRef.current.clear();
       seenReplyCountRef.current = replies.length;
       const scroller = scrollRef.current;
       atEndRef.current =
@@ -105,7 +108,7 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     }
     seenReplyCountRef.current = replies.length;
     // A reader who scrolled up is not moved, e.g. by replies missed during a disconnect (#839).
-    if (!atEndRef.current) return;
+    if (!atEndRef.current && asksRef.current.size === 0) return;
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [replies.length, isLoading, error, parentMessageId, fullScreen]);
 
@@ -113,20 +116,30 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
     closeThread();
   };
 
-  const handleLoadMore = useCallback(() => {
-    atEndRef.current = true;
-    void loadMore();
-  }, [loadMore]);
-
+  // Follows the end while what the reader asked for is on its way (a sent reply can arrive before its ack). The
+  // returned function settles it: a success leaves them following, a failure leaves them where they were.
   const followNext = useCallback(() => {
-    atEndRef.current = true;
+    const ask = {};
+    asksRef.current.add(ask);
+    return (succeeded: boolean) => {
+      // Gone already if the reader scrolled up meanwhile: their scroll wins.
+      if (asksRef.current.delete(ask) && succeeded) atEndRef.current = true;
+    };
   }, []);
+
+  const handleLoadMore = useCallback(() => {
+    const done = followNext();
+    void loadMore().then(done);
+  }, [loadMore, followNext]);
 
   // Only scrolling up leaves the end: a smooth scroll on its way down has not.
   const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
     const { scrollTop, scrollHeight, clientHeight } = event.currentTarget;
     if (scrollHeight - scrollTop - clientHeight < AT_END_PX) atEndRef.current = true;
-    else if (scrollTop < lastScrollTopRef.current) atEndRef.current = false;
+    else if (scrollTop < lastScrollTopRef.current) {
+      atEndRef.current = false;
+      asksRef.current.clear();
+    }
     lastScrollTopRef.current = scrollTop;
   };
 

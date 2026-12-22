@@ -37,6 +37,7 @@ import {
 } from '../../utils/messageCacheUpdaters';
 import type { SocketEventHandler } from './types';
 import { writeFromEvent } from '../messageSync';
+import { threadFromKey } from '../../utils/messagePages';
 import type { ServerEvents } from '@semaphore-chat/shared';
 
 // TODO: WS handlers only update the normal message query cache. Anchored mode
@@ -159,7 +160,25 @@ export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_
   queryClient.removeQueries({
     queryKey: [{ _id: 'threadsControllerGetReplies', path: { parentMessageId: messageId } }],
   });
+
+  await removeThreadReply(queryClient, messageId);
 };
+
+/**
+ * Takes a deleted message out of every cached thread: the payload does not say whether it was a reply, or to what.
+ * A thread being read is written to even without it, so that the answer cannot bring it back.
+ */
+async function removeThreadReply(queryClient: QueryClient, messageId: string): Promise<void> {
+  const queries = queryClient.getQueryCache().findAll({ queryKey: [{ _id: 'threadsControllerGetReplies' }] });
+  for (const { queryKey, state } of queries) {
+    // Not a later page's entry. A failed first load has nothing to take it out of.
+    if (!threadFromKey(queryKey) || (state.data === undefined && state.fetchStatus === 'idle')) continue;
+    await writeFromEvent<ThreadRepliesResponseDto>(queryClient, queryKey, (old) => {
+      if (!old?.replies.some((reply) => reply.id === messageId)) return old;
+      return { ...old, replies: old.replies.filter((reply) => reply.id !== messageId) };
+    });
+  }
+}
 
 export const handleReactionAdded: SocketEventHandler<typeof ServerEvents.REACTION_ADDED> = async (
   { messageId, reaction, channelId, directMessageGroupId, parentMessageId }: ReactionAddedPayload,

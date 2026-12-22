@@ -229,6 +229,9 @@ export async function writeFromEvent<T>(
       else (sync.fetchJournal ??= []).push(update);
     }
   }
+  // A write that changes nothing is skipped: it would still make the data look freshly fetched.
+  const current = queryClient.getQueryData<T>(queryKey);
+  if (current !== undefined && update(current) === current) return;
   queryClient.setQueryData<T>(queryKey, update);
 }
 

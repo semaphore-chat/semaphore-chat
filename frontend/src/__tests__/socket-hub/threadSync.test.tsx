@@ -8,7 +8,7 @@ import { act, renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useThreadConversation } from '../../data/chat/useThreadConversation';
 import { handleNewThreadReply } from '../../socket-hub/handlers/threadHandlers';
-import { handleReactionAdded } from '../../socket-hub/handlers/messageHandlers';
+import { handleDeleteMessage, handleReactionAdded } from '../../socket-hub/handlers/messageHandlers';
 import { handleReconnect } from '../../socket-hub/handlers/reconnectHandlers';
 import { retryFailedQueries } from '../../socket-hub/messageSync';
 import type { Message } from '../../types/message.type';
@@ -97,6 +97,8 @@ const react = (messageId: string) =>
       queryClient,
     ),
   );
+const remove = (messageId: string) =>
+  emit(() => handleDeleteMessage({ messageId, channelId: 'c1', directMessageGroupId: null } as never, queryClient));
 const loadMore = async (hook: Hook) => {
   act(() => void hook.result.current.loadMore());
   await advance();
@@ -132,6 +134,51 @@ describe('thread resync after a reconnect (#839)', () => {
     await reconnect();
     await calls[1].answer([reply(1)]);
     expect(ids(hook)).toEqual(['r1']);
+  });
+
+  it('a live delete takes the reply out of an open thread', async () => {
+    const hook = await openLoaded([reply(1), reply(2)]);
+    await remove('r2');
+    expect(ids(hook)).toEqual(['r1']);
+  });
+
+  it('a delete of something else leaves a thread untouched, age included', async () => {
+    const hook = await openLoaded([reply(1)]);
+    hook.unmount();
+    await advance(31_000);
+    await remove('elsewhere');
+    open();
+    await advance();
+    expect(calls).toHaveLength(2);
+  });
+
+  it('does not bring back a reply deleted during the read', async () => {
+    const hook = await openLoaded([reply(1), reply(2)]);
+    await reconnect();
+    await remove('r2'); // cached
+    await remove('r3'); // only the answer has it
+    await calls[1].answer([reply(1), reply(2), reply(3), reply(4)]);
+    expect(ids(hook)).toEqual(['r1', 'r4']);
+  });
+
+  it('stops reading a thread at 20 pages', async () => {
+    const hook = await openLoaded([reply(1)]);
+    await reconnect();
+    for (let n = 1; n <= 20; n++) await calls[n].answer([reply(n)], `r${n}`);
+    expect(calls).toHaveLength(21);
+    expect(ids(hook)).toHaveLength(20);
+    expect(hook.result.current.continuationToken).toBe('r20');
+  });
+
+  it('ignores a next page that lands after the read moved the token on', async () => {
+    const hook = await openLoaded([reply(1), reply(2)], 'r2');
+    await reconnect(); // calls[1]
+    await loadMore(hook); // calls[2]
+    await calls[1].answer([reply(1)], 'r1'); // r2 is gone: read on to where it was
+    await calls[3].answer([reply(3), reply(4)], 'r4');
+    await calls[2].answer([reply(3)], 'r3');
+    expect(ids(hook)).toEqual(['r1', 'r3', 'r4']);
+    expect(hook.result.current.continuationToken).toBe('r4');
   });
 
   it('15: a second reconnect restarts the read, and the second read fills both gaps', async () => {
