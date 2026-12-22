@@ -35,7 +35,7 @@ export const LoungePhone = () => <Tiles width={320} />;
 
 const participant = { identity: 'badge-user', name: 'Aiko', metadata: '' };
 
-function ClassicTile(): JSX.Element {
+function ClassicTile({ unwatched }: { unwatched?: 'camera' | 'screen' }): JSX.Element {
   useEffect(() => {
     void soundEvents.played(
       {
@@ -55,10 +55,22 @@ function ClassicTile(): JSX.Element {
   }, []);
   return (
     <div style={{ aspectRatio: '16 / 9', maxWidth: '30rem' }}>
-      <VideoTile participant={participant as never} />
+      <VideoTile
+        participant={participant as never}
+        isPlaceholder={unwatched !== undefined}
+        placeholderType={unwatched}
+        onWatch={unwatched === undefined ? undefined : () => undefined}
+      />
     </div>
   );
 }
 
 /** The classic call's tile with the longest name. */
 export const Classic = defineComponent(bigCommunityScenario, () => <ClassicTile />, { maxWidth: false });
+/** On a tile offering their camera, and on one offering a screen share that is their only tile. */
+export const ClassicUnwatchedCamera = defineComponent(bigCommunityScenario, () => <ClassicTile unwatched="camera" />, {
+  maxWidth: false,
+});
+export const ClassicUnwatchedScreen = defineComponent(bigCommunityScenario, () => <ClassicTile unwatched="screen" />, {
+  maxWidth: false,
+});
