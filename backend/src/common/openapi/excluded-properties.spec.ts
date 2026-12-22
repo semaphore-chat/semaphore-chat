@@ -28,7 +28,7 @@ describe('excluded properties and openapi.json', () => {
     ).components;
 
     const classes = dtoFiles(resolve(__dirname, '../..'))
-      .flatMap((file) => Object.values(require(file) as object))
+      .flatMap((file) => Object.values(jest.requireActual<object>(file)))
       .filter((value): value is new () => unknown => {
         return typeof value === 'function';
       });
@@ -36,9 +36,9 @@ describe('excluded properties and openapi.json', () => {
     let excluded = 0;
     const offenders = new Set<string>();
     for (const target of classes) {
-      for (const { propertyName } of defaultMetadataStorage.getExcludedMetadatas(
-        target,
-      )) {
+      for (const {
+        propertyName,
+      } of defaultMetadataStorage.getExcludedMetadatas(target)) {
         excluded++;
         if (propertyName && schemas[target.name]?.properties?.[propertyName]) {
           offenders.add(`${target.name}.${propertyName}`);
