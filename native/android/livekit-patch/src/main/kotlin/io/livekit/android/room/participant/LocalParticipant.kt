@@ -487,9 +487,7 @@ internal constructor(
 
                             val track =
                                 createScreencastTrack(mediaProjectionPermissionResultData = screenCaptureParams.mediaProjectionPermissionResultData) {
-                                    unpublishTrack(it)
-                                    // During a reconnect it is saved, not published (#1426).
-                                    muteSavedShare(it)
+                                    endShare(it)
                                     notifyStopped()
                                 }
                             try {
@@ -551,23 +549,41 @@ internal constructor(
      * A screen share's capture ends too, as when it is unpublished. Returns the gate to wait on when
      * it is being republished at this moment, so that a publication of it may still appear.
      */
-    private fun dropSavedPublication(source: Track.Source): CompletableDeferred<Boolean>? =
-        synchronized(republishLock) {
+    private fun dropSavedPublication(source: Track.Source): CompletableDeferred<Boolean>? {
+        val toStop = mutableListOf<LocalVideoTrack>()
+        val gate = synchronized(republishLock) {
             (republishes ?: republishing)?.filter { it.source == source }?.forEach { publication ->
                 publication.muted = true
-                val track = publication.track as? LocalVideoTrack
-                if (track == null || track.isDisposed) return@forEach
-                // One being published is stopped by the unpublish that follows.
-                if (source != Track.Source.SCREEN_SHARE) {
-                    track.stopCapture()
-                } else if (publication !== republishingNow) {
-                    track.stop()
+                // A share being published is stopped by the unpublish that follows.
+                if (source != Track.Source.SCREEN_SHARE || publication !== republishingNow) {
+                    (publication.track as? LocalVideoTrack)?.let(toStop::add)
                 }
             }
             republishGate?.takeIf { republishingNow?.source == source }
         }
+        // Not under the lock: stopping a capture waits for its thread, and the projection's onStop,
+        // on that thread, may be waiting for the lock (muteSavedShare).
+        for (track in toStop) {
+            if (track.isDisposed) continue
+            try {
+                if (source == Track.Source.SCREEN_SHARE) track.stop() else track.stopCapture()
+            } catch (e: Exception) {
+                // The room's cleanup can dispose it meanwhile, which stops it too.
+                LKLog.d(e) { "Exception stopping a track saved for republishing:" }
+            }
+        }
+        return gate
+    }
 
-    /** The system ended the screen share [track]: a reconnect that saved it must not republish it. */
+    /** The system ended the screen share [track], which a reconnect may have saved (#1426). */
+    private fun endShare(track: Track) {
+        // First, so that a republish of it that ends just now takes it down itself.
+        muteSavedShare(track)
+        unpublishTrack(track)
+        // Again: a reconnect may have saved it since the first look.
+        muteSavedShare(track)
+    }
+
     private fun muteSavedShare(track: Track) {
         synchronized(republishLock) {
             (republishes ?: republishing)?.firstOrNull { it.track === track }?.muted = true

@@ -394,6 +394,10 @@ source with no publication:
   camera's or the share's capture. It waits only if that publication is being republished at that
   moment: nothing more is sent on it, and it ends muted, or for a share unpublished.
 
+A share the system ends (the projection's `onStop`, on the capture's thread) is dropped the same way,
+before and after its unpublish. Captures are only ever stopped with `republishLock` released: a stop
+waits for the capture's thread, which may be waiting for the lock.
+
 `cleanup()` marks the participant closed until the next connect and takes the saved list before it
 disposes any track, so an off can't touch a disposed one; it opens the gate last, so an on that was
 waiting finds the room closed. It also ends the tracks the reconnect had not republished yet. Not
@@ -448,7 +452,8 @@ How the patch is built:
   `aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed` guards the patch's own code.
   `DeviceVoiceTest.anUnmuteDuringAFullReconnectIsHeard` does one case against a real LiveKit
   server, which it makes forget us (`NODE_FAILURE`): the open-source server ignores the SDK's
-  `SERVER_LEAVE_FULL_RECONNECT` scenario.
+  `SERVER_LEAVE_FULL_RECONNECT` scenario; `aCameraOnThroughAFullReconnectStaysOnAndTurnsOffWithOnePress`
+  does the same with the camera on.
 - They run without the patch with:
 
   ```

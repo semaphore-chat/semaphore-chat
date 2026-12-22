@@ -23,6 +23,8 @@ import io.livekit.android.test.mock.MockVideoSource
 import io.livekit.android.test.mock.MockVideoStreamTrack
 import io.livekit.android.test.mock.TestData
 import io.livekit.android.webrtc.peerconnection.overrideExecutorAndDispatcher
+import io.livekit.android.util.LKLog
+import io.livekit.android.util.LoggingLevel
 import java.io.IOException
 import java.util.concurrent.Executors
 import kotlinx.coroutines.Deferred
@@ -54,8 +56,10 @@ import org.robolectric.annotation.Config
  * The LiveKit patch's republish gate (#1426): while the SDK reconnects from scratch, a mic or
  * camera change waits until our tracks have been republished, and one turned off stays off, as
  * does a screen share.
- * Unpatched (livekit-android 2.31.0) every case fails:
- * `-Psemaphore.livekitPatch=off --tests '*ReconnectPublishTest'`.
+ * Without the patch (livekit-android 2.31.0, `-Psemaphore.livekitPatch=off --tests
+ * '*ReconnectPublishTest'`) every case fails but two: [aScreenShareLeftOnIsRepublished] guards what
+ * already worked, and [aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed] guards the
+ * patch's own code.
  *
  * A case drops the connection ([drop]), lets the SDK reconnect ([rejoin], [subscriberUp],
  * [publisherUp]) and watches which tracks it asks the server to add.
@@ -477,16 +481,92 @@ class ReconnectPublishTest : MockE2ETest() {
         assertEquals("a disposed capture was stopped", 0, capturer.stopsAfterDispose)
     }
 
+    /**
+     * Stopping a capture waits for its thread, where the projection's onStop may be asking for the
+     * same lock at that moment: the stop must not hold it.
+     */
+    @Test
+    fun aScreenShareStoppedDuringTheDropDoesNotHoldTheLockItsCaptureThreadNeeds() = runTest {
+        connect()
+        val capturer = CountingCapturer()
+        publishShare(capturer)
+        drop()
+        var captureThreadGotThrough: Boolean? = null
+        capturer.onStop = {
+            capturer.onStop = {}
+            // Any change to our tracks takes the lock.
+            val captureThread = Thread { runBlocking { local.setCameraEnabled(false) } }.apply {
+                isDaemon = true
+                start()
+                join(5_000)
+            }
+            captureThreadGotThrough = !captureThread.isAlive
+        }
+
+        val stop = change { local.setScreenShareEnabled(false) }
+        settle()
+
+        assertEquals("the capture thread waits for the stop, which waits for it", true, captureThreadGotThrough)
+        assertDone(stop, true)
+    }
+
+    /**
+     * The system ends the share while it is being republished, and the republish finishes in the
+     * middle of handling that.
+     */
+    @Test
+    fun aScreenShareTheSystemEndsAsItsRepublishFinishesIsNotLeftPublished() = runTest {
+        connect()
+        val track = publishShare(CountingCapturer())
+        assertTrue(local.setMicrophoneEnabled(false))
+        drop()
+        holdAdds = true
+        reconnect()
+        val republish = added.single()
+        assertNull("not back yet", share)
+
+        // The unpublish finds nothing to take down, and says so in the log.
+        val logger = LKLog.logger
+        LKLog.logger = object : LKLog.Logger {
+            override fun log(level: LoggingLevel, throwable: Throwable?, message: String) {
+                if ("never published" !in message) return
+                LKLog.logger = logger
+                answer(republish)
+            }
+        }
+        try {
+            systemEnds(track)
+        } finally {
+            LKLog.logger = logger
+        }
+        settle()
+
+        assertNull("a share that ended is still published", share)
+    }
+
+    /**
+     * What a share's onStop does, on the capture's thread. A real projection needs EGL, so this calls
+     * the patch's handler; the plain SDK only unpublishes.
+     */
+    private fun systemEnds(track: Track) {
+        val handler = runCatching { LocalParticipant::class.java.getDeclaredMethod("endShare", Track::class.java) }.getOrNull()
+            ?: return local.unpublishTrack(track)
+        handler.isAccessible = true
+        handler.invoke(local, track)
+    }
+
     /** A capture that counts its stops, and says whether one came after its dispose. */
     private class CountingCapturer : VideoCapturer by MockVideoCapturer() {
         var stops = 0
         var stopsAfterDispose = 0
         var disposed = false
         var onDispose: () -> Unit = {}
+        var onStop: () -> Unit = {}
 
         override fun stopCapture() {
             stops++
             if (disposed) stopsAfterDispose++
+            onStop()
         }
 
         override fun dispose() {
@@ -513,17 +593,19 @@ class ReconnectPublishTest : MockE2ETest() {
         context = context,
         eglBase = MockEglBase(),
         defaultsManager = DefaultsManager(),
-        // Makes new tracks only when the capture format changes, which no case here does.
-        trackFactory = object : LocalVideoTrack.Factory {
-            override fun create(
-                capturer: VideoCapturer,
-                source: VideoSource,
-                name: String,
-                options: LocalVideoTrackOptions,
-                rtcTrack: livekit.org.webrtc.VideoTrack,
-                dispatchObserver: CaptureDispatchObserver?,
-            ): LocalVideoTrack = error("no new track is made here")
-        },
+        trackFactory = noNewTracks,
         rtcThreadToken = MockRTCThreadToken(),
     )
+
+    /** A track makes new tracks only when its capture format changes, which no case here does. */
+    private val noNewTracks = object : LocalVideoTrack.Factory {
+        override fun create(
+            capturer: VideoCapturer,
+            source: VideoSource,
+            name: String,
+            options: LocalVideoTrackOptions,
+            rtcTrack: livekit.org.webrtc.VideoTrack,
+            dispatchObserver: CaptureDispatchObserver?,
+        ): LocalVideoTrack = error("no new track is made here")
+    }
 }

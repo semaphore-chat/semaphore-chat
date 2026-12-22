@@ -736,6 +736,62 @@ class DeviceVoiceTest {
         }
     }
 
+    /**
+     * A full reconnect with the camera on, on the real server (#1426): the camera comes back
+     * published, the button never says it is off, and one press turns it off.
+     */
+    @Test
+    fun aCameraOnThroughAFullReconnectStaysOnAndTurnsOffWithOnePress() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+        val cameras = context.getSystemService(CameraManager::class.java)?.cameraIdList.orEmpty()
+        assumeTrue("this device has no camera (CameraManager lists none)", cameras.isNotEmpty())
+
+        val scenario = joinSquadUp(server)
+        try {
+            val session = checkNotNull(SemaphoreHost.current())
+            val core = session.host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn on camera")).whenStill(compose).performClick()
+            val before = checkNotNull(awaitPublishedCamera()) { "no camera reached LiveKit: ${engineErrors()}" }
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.camera == LocalShare.On }
+
+            session.forceFullReconnectForTest()
+            // The camera's new publication, on the new connection.
+            var after: JSONObject? = null
+            val shown = mutableSetOf<LocalShare>()
+            val deadline = System.currentTimeMillis() + CAMERA_WAIT_MS
+            while (System.currentTimeMillis() < deadline && after == null) {
+                shown += core.voice().local.camera
+                after = LiveKitAdmin.cameraTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
+                    ?.takeIf { it.optString("sid") != before.optString("sid") }
+                if (after == null) Thread.sleep(100)
+            }
+            assertNotNull("the camera came back. LiveKit lists: ${liveKit.describe(room)}. ${engineErrors()}", after)
+            assertFalse("and it is live", after!!.optBoolean("muted", false))
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+                shown += core.voice().local.camera
+                core.voice().status == VoiceStatus.CONNECTED && core.voice().participants.any { it.isSelf && it.camera != null }
+            }
+            assertEquals("the camera never showed as off", setOf<LocalShare>(LocalShare.On), shown)
+            compose.onNode(hasContentDescription("Turn off camera")).whenStill(compose).performClick()
+
+            val offDeadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
+            var off = false
+            while (System.currentTimeMillis() < offDeadline && !off) {
+                val track = LiveKitAdmin.cameraTrack(waitForServerParticipant(identity))
+                off = track == null || track.optBoolean("muted", false)
+                if (!off) Thread.sleep(250)
+            }
+            assertTrue("one press turns it off. LiveKit lists: ${liveKit.describe(room)}", off)
+            assertEquals(LocalShare.Off, core.voice().local.camera)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+        } finally {
+            leaveAndClose(scenario)
+        }
+    }
+
     @Test
     fun muteVisibleToServer() {
         val server = requireArgument("server")
