@@ -64,9 +64,12 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
     const room = getRoom();
     if (!room) return false;
 
-    // Block transmit when server-muted — mirrors the guard in toggleMicrophone.
-    if (stateRef.current.isServerMuted) {
-      logger.dev('[PTT] Press while server muted, ignoring');
+    // Block transmit when server-muted (as toggleMicrophone does) or deafened
+    // (deafen mutes the mic, and in PTT mode the key is the only unmute; the
+    // native client's key is dead while deafened too).
+    const mayNotTransmit = () => stateRef.current.isServerMuted || stateRef.current.isDeafened;
+    if (mayNotTransmit()) {
+      logger.dev('[PTT] Press while server muted or deafened, ignoring');
       return false;
     }
 
@@ -75,6 +78,10 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
       setIsKeyHeld(true);
       await room.localParticipant.setMicrophoneEnabled(true);
       logger.dev('[PTT] Pressed, microphone enabled');
+      // Deafened or server-muted while the mic was opening: close it again.
+      if (mayNotTransmit()) {
+        await room.localParticipant.setMicrophoneEnabled(false);
+      }
     } catch (error) {
       logger.error('[PTT] Failed to enable microphone:', error);
     }
@@ -176,8 +183,9 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
   // one-dimensional — there is no separate "user clicked mute" flag, so a
   // manual mute while in PTT mode is indistinguishable from the PTT-idle
   // mute. The pragmatic rule: unmute so voice activity transmits immediately
-  // (that is what choosing VA means), unless the user is server-muted or
-  // deafened — those states must never be overridden from here.
+  // (that is what choosing VA means). A user who is server-muted, deafened or
+  // without SPEAK gets the mic turned off instead: they may have switched while
+  // holding the talk key, whose release no longer mutes.
   //
   // Voice activity -> PTT: the resting state must be muted until the PTT key
   // is held. The activation effect above only attaches listeners and never
@@ -198,13 +206,14 @@ export function usePushToTalk(options: { canSpeak?: boolean } = {}) {
       room.localParticipant.setMicrophoneEnabled(false)
         .then(() => logger.dev('[PTT] Switched to push to talk, microphone muted until key held'))
         .catch((error) => logger.error('[PTT] Failed to mute microphone on mode switch:', error));
-    } else if (!voiceState.isServerMuted && !voiceState.isDeafened) {
-      // PTT -> VA: unmute so voice activity works (see comment above)
-      room.localParticipant.setMicrophoneEnabled(true)
-        .then(() => logger.dev('[PTT] Switched to voice activity, microphone enabled'))
-        .catch((error) => logger.error('[PTT] Failed to enable microphone on mode switch:', error));
+    } else {
+      // PTT -> VA: open the mic only if the user may speak (see comment above)
+      const open = canSpeak && !voiceState.isServerMuted && !voiceState.isDeafened;
+      room.localParticipant.setMicrophoneEnabled(open)
+        .then(() => logger.dev('[PTT] Switched to voice activity, microphone enabled:', open))
+        .catch((error) => logger.error('[PTT] Failed to set microphone on mode switch:', error));
     }
-  }, [isPushToTalk, voiceState.isConnected, voiceState.isServerMuted, voiceState.isDeafened, getRoom]);
+  }, [isPushToTalk, canSpeak, voiceState.isConnected, voiceState.isServerMuted, voiceState.isDeafened, getRoom]);
 
   // Share the held state and the transmit controls with the UI.
   useEffect(() => {
