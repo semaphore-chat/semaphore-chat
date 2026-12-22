@@ -24,6 +24,7 @@ describe('handleReconnect', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: channelMessagesQueryKey('chan-1'),
       exact: true,
+      refetchType: 'none',
     });
   });
 
@@ -36,6 +37,7 @@ describe('handleReconnect', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({
       queryKey: dmMessagesQueryKey('dm-1'),
       exact: true,
+      refetchType: 'none',
     });
   });
 

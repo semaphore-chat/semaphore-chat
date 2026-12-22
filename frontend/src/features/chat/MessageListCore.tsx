@@ -813,7 +813,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       // re-positions even when the new context has the same message count.
     }, [len, resetKey, mode, onAtBottomChange, startAt]);
 
-    // Stick-to-bottom: a newer message appended while pinned (not a prepend).
+    // Stick-to-bottom: a newer message appended while pinned (not a prepend), or rows added above the newest one
+    // with the first row unchanged (messages missed during a disconnect, #839).
     // Normal mode ONLY: in anchored mode a newest-id change means a newer page
     // was appended below the viewport (loaded via onLoadNewer) — it needs no
     // correction, and forcing the scroll to the bottom would teleport the
@@ -823,14 +824,21 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     // query layer never appends to a detached window, so newestId cannot
     // change there until a reset.)
     useEffect(() => {
+      // An optimistic row keeps its `clientId` when it gets the server's id: not a new row.
+      const rowId = (m: (typeof orderedMessages)[number]) => m.clientId ?? m.id;
+      const addedAbove = () => {
+        if (oldestId !== prevOldestIdRef.current) return false;
+        const before = new Set(prevMessagesRef.current.map(rowId));
+        return orderedMessages.some((m) => !before.has(rowId(m)));
+      };
       if (
         mode === 'normal' &&
         // Opened at the start with a newer page still to load: the loaded end is not the live edge.
         !(startAt === 'start' && hasNewer) &&
         prevNewestIdRef.current !== undefined &&
-        newestId !== prevNewestIdRef.current &&
         pinnedRef.current &&
-        !isPrepend
+        !isPrepend &&
+        (newestId !== prevNewestIdRef.current || addedAbove())
       ) {
         // Defer to let virtua measure the new row before scrolling to it.
         requestAnimationFrame(() => scrollToBottom());
@@ -838,7 +846,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       prevNewestIdRef.current = newestId;
       // isPrepend is derived from the same inputs; intentionally not a dep.
       // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [newestId, scrollToBottom, mode, startAt]);
+    }, [orderedMessages, newestId, scrollToBottom, mode, startAt]);
 
     // Record prepend baselines AFTER the render that consumed them.
     useEffect(() => {

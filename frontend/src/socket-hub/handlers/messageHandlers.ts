@@ -36,7 +36,7 @@ import {
   isDetachedFromLiveEdge,
 } from '../../utils/messageCacheUpdaters';
 import type { SocketEventHandler } from './types';
-import { cancelBeforeWrite } from './cancelBeforeWrite';
+import { writeFromEvent } from '../messageSync';
 import type { ServerEvents } from '@semaphore-chat/shared';
 
 // TODO: WS handlers only update the normal message query cache. Anchored mode
@@ -62,11 +62,10 @@ export const handleNewMessage: SocketEventHandler<
   const detached = isDetachedFromLiveEdge(existing);
 
   if (!detached) {
-    await cancelBeforeWrite(queryClient, queryKey);
     // Reconciles in place with a matching optimistic (pending/failed) row
     // from the same author if the echo beats the sender's own ack — see
     // prependOrReconcileOptimistic (PR-13).
-    queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
+    await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) =>
       prependOrReconcileOptimistic(old, message),
     );
   }
@@ -140,8 +139,7 @@ export const handleUpdateMessage: SocketEventHandler<typeof ServerEvents.UPDATE_
 ) => {
   const queryKey = messageQueryKeyForContext(message);
   if (!queryKey) return;
-  await cancelBeforeWrite(queryClient, queryKey);
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
+  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) =>
     updateMessageInInfinite(old, message),
   );
 };
@@ -152,8 +150,7 @@ export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_
 ) => {
   const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
   if (!queryKey) return;
-  await cancelBeforeWrite(queryClient, queryKey);
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
+  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) =>
     deleteMessageFromInfinite(old, messageId),
   );
 
@@ -171,8 +168,7 @@ export const handleReactionAdded: SocketEventHandler<typeof ServerEvents.REACTIO
   // Update channel/DM message cache
   const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
   if (queryKey) {
-    await cancelBeforeWrite(queryClient, queryKey);
-    queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) => {
+    await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
       const msg = findMessageInInfinite(old, messageId);
       if (!msg) return old;
 
@@ -197,8 +193,7 @@ export const handleReactionAdded: SocketEventHandler<typeof ServerEvents.REACTIO
       path: { parentMessageId },
       query: { limit: 50, continuationToken: '' },
     });
-    await cancelBeforeWrite(queryClient, threadQueryKey);
-    queryClient.setQueryData(threadQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
+    await writeFromEvent(queryClient, threadQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
       if (!old) return old;
       return {
         ...old,
@@ -225,8 +220,7 @@ export const handleReactionRemoved: SocketEventHandler<typeof ServerEvents.REACT
   // Update channel/DM message cache
   const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
   if (queryKey) {
-    await cancelBeforeWrite(queryClient, queryKey);
-    queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) => {
+    await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
       const msg = findMessageInInfinite(old, messageId);
       if (!msg) return old;
       return updateMessageInInfinite(old, {
@@ -242,8 +236,7 @@ export const handleReactionRemoved: SocketEventHandler<typeof ServerEvents.REACT
       path: { parentMessageId },
       query: { limit: 50, continuationToken: '' },
     });
-    await cancelBeforeWrite(queryClient, threadQueryKey);
-    queryClient.setQueryData(threadQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
+    await writeFromEvent(queryClient, threadQueryKey, (old: ThreadRepliesResponseDto | undefined) => {
       if (!old) return old;
       return {
         ...old,
@@ -261,8 +254,7 @@ export const handleMessagePinned: SocketEventHandler<typeof ServerEvents.MESSAGE
   queryClient: QueryClient,
 ) => {
   const queryKey = channelMessagesQueryKey(channelId);
-  await cancelBeforeWrite(queryClient, queryKey);
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) => {
+  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
     const msg = findMessageInInfinite(old, messageId);
     if (!msg) return old;
     return updateMessageInInfinite(old, {
@@ -282,8 +274,7 @@ export const handleMessageUnpinned: SocketEventHandler<typeof ServerEvents.MESSA
   queryClient: QueryClient,
 ) => {
   const queryKey = channelMessagesQueryKey(channelId);
-  await cancelBeforeWrite(queryClient, queryKey);
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) => {
+  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
     const msg = findMessageInInfinite(old, messageId);
     if (!msg) return old;
     return updateMessageInInfinite(old, {
@@ -305,8 +296,7 @@ export const handleThreadReplyCountUpdated: SocketEventHandler<typeof ServerEven
   const queryKey = messageQueryKeyForContext({ channelId, directMessageGroupId });
   if (!queryKey) return;
 
-  await cancelBeforeWrite(queryClient, queryKey);
-  queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) => {
+  await writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, (old) => {
     const msg = findMessageInInfinite(old, parentMessageId);
     if (!msg) return old;
     return updateMessageInInfinite(old, {

@@ -1,8 +1,9 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
-import { messagesControllerFindAllForChannel, messagesControllerFindAllForGroup } from "../api-client/sdk.gen";
-import { channelMessagesQueryKey, dmMessagesQueryKey, MESSAGE_STALE_TIME, MESSAGE_MAX_PAGES } from "../utils/messageQueryKeys";
-import { isDetachedFromLiveEdge } from "../utils/messageCacheUpdaters";
+import { fetchMessagesPage } from "../utils/messagePages";
+import { resyncIfStale } from "../socket-hub/messageSync";
+import { channelMessagesQueryKey, dmMessagesQueryKey, MESSAGE_MAX_PAGES } from "../utils/messageQueryKeys";
+import { isDetachedFromLiveEdge, type MessagesInfiniteData } from "../utils/messageCacheUpdaters";
 import type { Message } from "../types/message.type";
 
 export const useMessages = (type: 'channel' | 'dm', id: string | undefined) => {
@@ -19,28 +20,12 @@ export const useMessages = (type: 'channel' | 'dm', id: string | undefined) => {
     isFetchingNextPage,
   } = useInfiniteQuery({
     queryKey,
-    queryFn: async ({ pageParam, signal }) => {
-      if (type === 'channel') {
-        const { data } = await messagesControllerFindAllForChannel({
-          path: { channelId: id! },
-          query: { limit: 25, continuationToken: pageParam },
-          throwOnError: true,
-          signal,
-        });
-        return data;
-      } else {
-        const { data } = await messagesControllerFindAllForGroup({
-          path: { groupId: id! },
-          query: { limit: 25, continuationToken: pageParam },
-          throwOnError: true,
-          signal,
-        });
-        return data;
-      }
-    },
+    queryFn: ({ pageParam, signal }) => fetchMessagesPage({ type, id: id!, pageParam, signal }),
     initialPageParam: '',
     getNextPageParam: (lastPage) => lastPage.continuationToken || undefined,
-    staleTime: MESSAGE_STALE_TIME,
+    // TanStack never refetches a loaded list, so `invalidateQueries` on one does nothing: to refresh it, use
+    // `startResync` (socket-hub/messageSync.ts). Not a plain 'static': `resetQueries` would then never reload.
+    staleTime: (query) => (query.state.data === undefined ? Infinity : 'static'),
     maxPages: MESSAGE_MAX_PAGES,
     enabled: !!id,
   });
@@ -52,11 +37,35 @@ export const useMessages = (type: 'channel' | 'dm', id: string | undefined) => {
     [data],
   );
 
+  // A list that went stale while nobody viewed it is resynced as it opens.
+  useEffect(() => {
+    if (id) resyncIfStale(queryClient, type === 'channel' ? channelMessagesQueryKey(id) : dmMessagesQueryKey(id));
+  }, [queryClient, type, id]);
+
+  const shownId = useRef(id);
+  useEffect(() => {
+    shownId.current = id;
+    // Leaving cancels a page load, which must not be sent again.
+    return () => {
+      shownId.current = undefined;
+    };
+  }, [id]);
+
   const handleLoadMore = useCallback(async () => {
-    if (!isFetchingNextPage && hasNextPage) {
-      await fetchNextPage();
-    }
-  }, [isFetchingNextPage, hasNextPage, fetchNextPage]);
+    if (isFetchingNextPage || !hasNextPage || !id) return;
+    const key = type === 'channel' ? channelMessagesQueryKey(id) : dmMessagesQueryKey(id);
+    const lastToken = () => {
+      const pages = queryClient.getQueryData<MessagesInfiniteData>(key)?.pages;
+      return pages?.[pages.length - 1]?.continuationToken;
+    };
+    const token = lastToken();
+    const result = await fetchNextPage();
+    // Whoever cancelled it writes a few microtasks later. Loading again before that would capture the old pages and
+    // write them back over that write.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    // Cancelled by an event or a resync, so that it could not write old pages back: load again, once.
+    if (!result.isError && shownId.current === id && lastToken() === token) await fetchNextPage();
+  }, [queryClient, type, id, isFetchingNextPage, hasNextPage, fetchNextPage]);
 
   const continuationToken = data?.pages[data.pages.length - 1]?.continuationToken;
 

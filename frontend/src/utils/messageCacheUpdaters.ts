@@ -175,14 +175,17 @@ export function prependOrReconcileOptimistic(
   const firstPage = old.pages[0];
   if (!firstPage) return old;
 
-  const existingIdIndex = firstPage.messages.findIndex(m => m.id === message.id);
-  if (existingIdIndex >= 0) {
-    const existing = firstPage.messages[existingIdIndex];
+  // Any page: an event replayed after a resync can name a row further down.
+  const existing = findMessageInInfinite(old, message.id);
+  if (existing) {
     const merged = { ...existing, ...message, clientId: existing.clientId };
-    const messages = firstPage.messages.map((m, i) => (i === existingIdIndex ? merged : m));
     return {
       ...old,
-      pages: [{ ...firstPage, messages }, ...old.pages.slice(1)],
+      pages: old.pages.map(page =>
+        page.messages.includes(existing)
+          ? { ...page, messages: page.messages.map(m => (m === existing ? merged : m)) }
+          : page,
+      ),
     };
   }
 

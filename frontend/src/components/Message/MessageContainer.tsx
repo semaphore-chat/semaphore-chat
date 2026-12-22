@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { retryFailedQueries } from "../../socket-hub/messageSync";
 import { refreshFloatDockRegion, useFloatRegionRef } from "../../hooks/useFloatDockRegion";
 import { Box, Fab, Tooltip } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
@@ -141,10 +142,7 @@ const MessageContainer: React.FC<MessageContainerProps> = ({
   // refetch through every container, "Try again" refetches whatever active
   // query is in an error state (i.e. the one that produced `error`).
   const handleRetry = useCallback(() => {
-    void queryClient.refetchQueries({
-      type: "active",
-      predicate: (query) => query.state.status === "error",
-    });
+    retryFailedQueries(queryClient);
   }, [queryClient]);
 
   // Context identity (channel or DM group) — used for read receipts and to
