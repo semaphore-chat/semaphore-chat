@@ -60,6 +60,9 @@ describe('LivekitReplayService', () => {
     unitRef = compiled.unitRef;
     db = unitRef.get(DatabaseService);
     passthrough = unitRef.get(ReplayPassthroughService);
+    passthrough.withStartLock.mockImplementation(
+      (_user: string, make: () => Promise<unknown>) => make(),
+    );
     unitRef
       .get(PermissionsService)
       .userHasChannelActions.mockResolvedValue(true);
@@ -428,7 +431,7 @@ describe('LivekitReplayService', () => {
     storage.ensureDirectory.mockResolvedValue(undefined);
     jest
       .spyOn(service as any, 'finalizeClip')
-      .mockResolvedValue({ clipId: 'clip-1' });
+      .mockResolvedValue({ clip: { clipId: 'clip-1' } });
     // The service's clips folder points at a temporary one: CI runs on the
     // runner host, where /app (the image's default) can't be created.
     const clipsRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'replay-clips-'));

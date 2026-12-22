@@ -7,6 +7,9 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { promises as fs } from 'fs';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { ForbiddenException } from '@nestjs/common';
+import { FfmpegService } from './ffmpeg.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { LivekitReplayService } from './livekit-replay.service';
@@ -52,6 +55,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
     unitRef = compiled.unitRef;
     db = unitRef.get(DatabaseService);
     passthrough = unitRef.get(ReplayPassthroughService);
+    passthrough.withStartLock.mockImplementation(
+      (_user: string, make: () => Promise<unknown>) => make(),
+    );
     unitRef
       .get(PermissionsService)
       .userHasChannelActions.mockResolvedValue(true);
@@ -84,6 +90,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
 
     expect(order).toEqual(['row', 'recorder', 'files']);
+    expect(db.replayChunk.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1' },
+    });
     expect(db.egressSession.updateMany).toHaveBeenCalledWith({
       where: { id: 'session-1', status: 'active' },
       data: expect.objectContaining({ status: 'stopped_by_user' }),
@@ -113,6 +122,9 @@ describe('LivekitReplayService (passthrough recording)', () => {
       data: expect.objectContaining({ status: 'failed', error: 'no track' }),
     });
     expect(passthrough.stopRecording).toHaveBeenCalledWith('session-1');
+    expect(db.replayChunk.deleteMany).toHaveBeenCalledWith({
+      where: { sessionId: 'session-1' },
+    });
     expect(unitRef.get(WebsocketService).sendToRoom).toHaveBeenCalledWith(
       expect.anything(),
       ServerEvents.REPLAY_BUFFER_FAILED,
@@ -163,6 +175,78 @@ describe('LivekitReplayService (passthrough recording)', () => {
     );
   });
 
+  it('a download writes no preview and discards its snapshot', async () => {
+    db.egressSession.findFirst.mockResolvedValue({
+      ...session,
+      videoCodec: 'h264',
+    });
+    const snapshot = { snapshotId: 'snap-1' };
+    passthrough.createSnapshot.mockResolvedValue(snapshot);
+    passthrough.copyClipNow.mockResolvedValue('/work/clips/x.mp4');
+
+    await service.streamReplay('user-1', { durationMinutes: 1 });
+
+    expect(passthrough.createSnapshot).toHaveBeenCalledWith(
+      'user-1',
+      expect.anything(),
+      { preview: false },
+    );
+    expect(passthrough.discardSnapshot).toHaveBeenCalledWith(snapshot);
+  });
+
+  describe('a finished clip', () => {
+    const data = {
+      userId: 'user-1',
+      sessionId: 'session-1',
+      channelId: 'channel-1',
+      destination: 'channel' as const,
+      targetChannelId: 'channel-2',
+      requestedDurationSeconds: 60,
+      estimatedDurationSeconds: 60,
+    };
+    beforeEach(() => {
+      jest.spyOn(fs, 'rename').mockResolvedValue(undefined);
+      jest.spyOn(service as any, 'generateChecksum').mockResolvedValue('sum');
+      db.channel.findUnique.mockResolvedValue({ id: 'channel-2' });
+      unitRef.get(FfmpegService).getVideoDuration.mockResolvedValue(60);
+      unitRef.get(StorageService).getFileStats.mockResolvedValue({ size: 10 });
+      db.file.create.mockResolvedValue({ id: 'file-1' });
+      db.replayClip.create.mockResolvedValue({ id: 'clip-1' });
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    it('that cannot be posted (slow mode) is ready, with notPosted', async () => {
+      unitRef
+        .get(EventEmitter2)
+        .emitAsync.mockRejectedValue(
+          new ForbiddenException('Slowmode is enabled.'),
+        );
+
+      await expect(
+        service.finalizePassthroughClip(data, '/work/clips/job-1.mp4'),
+      ).resolves.toEqual({
+        clip: expect.objectContaining({
+          clipId: 'clip-1',
+          messageId: undefined,
+        }),
+        notPosted: 'Slowmode is enabled.',
+      });
+    });
+
+    it('in the same millisecond as another gets its own file', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+      const library = { ...data, destination: 'library' as const };
+
+      await service.finalizePassthroughClip(library, '/work/clips/job-1.mp4');
+      await service.finalizePassthroughClip(library, '/work/clips/job-2.mp4');
+
+      const [a, b] = db.file.create.mock.calls.map(
+        (call: any) => call[0].data.storagePath,
+      );
+      expect(a).not.toBe(b);
+    });
+  });
+
   describe('finalizePassthroughClip', () => {
     const data = {
       userId: 'user-1',
@@ -179,7 +263,7 @@ describe('LivekitReplayService (passthrough recording)', () => {
       jest.spyOn(fs, 'rename').mockResolvedValue(undefined);
       finalizeClip = jest
         .spyOn(service as any, 'finalizeClip')
-        .mockResolvedValue(clip);
+        .mockResolvedValue({ clip });
       db.channel.findUnique.mockResolvedValue({ id: 'channel-2' });
     });
     afterEach(() => jest.restoreAllMocks());
@@ -371,7 +455,8 @@ describe('LivekitReplayService (passthrough recording)', () => {
     it('starts anyway: the first chunk tells the codec', async () => {
       roomService.getParticipant.mockResolvedValue(tracks(''));
       await start();
-      expect(roomService.getParticipant).toHaveBeenCalledTimes(1);
+      // Before the lock and again inside it: no retries in either
+      expect(roomService.getParticipant).toHaveBeenCalledTimes(2);
       expect(passthrough.start).toHaveBeenCalledWith(
         expect.objectContaining({ videoCodec: '' }),
       );
@@ -403,6 +488,31 @@ describe('LivekitReplayService (passthrough recording)', () => {
       });
       expect(passthrough.start).not.toHaveBeenCalled();
     });
+  });
+
+  it('start that waited for another is refused when its track is gone by then', async () => {
+    passthrough.withStartLock.mockImplementation(
+      (_user: string, make: () => Promise<unknown>) => {
+        roomService.getParticipant.mockResolvedValue({ tracks: [] });
+        return make();
+      },
+    );
+    db.egressSession.findFirst.mockResolvedValue(session);
+    roomService.getParticipant.mockResolvedValue({
+      tracks: [{ sid: 'TR_v', type: TrackType.VIDEO, mimeType: 'video/h264' }],
+    });
+
+    await expect(
+      service.startReplayBuffer({
+        userId: 'user-1',
+        channelId: 'channel-1',
+        videoTrackId: 'TR_v',
+      }),
+    ).rejects.toThrow('You can only record your own tracks');
+
+    // The newer recording is left running
+    expect(db.egressSession.updateMany).not.toHaveBeenCalled();
+    expect(passthrough.start).not.toHaveBeenCalled();
   });
 
   it('start records the codec the share is published in', async () => {

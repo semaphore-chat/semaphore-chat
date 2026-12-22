@@ -198,6 +198,7 @@ export class ClipLibraryService {
             id: true,
             size: true,
             storagePath: true,
+            thumbnailPath: true,
           },
         },
       },
@@ -219,17 +220,18 @@ export class ClipLibraryService {
 
     await this.storageQuotaService.decrementUserStorage(userId, clip.file.size);
 
-    // Delete actual file from storage
-    try {
-      if (clip.file.storagePath) {
-        await this.storageService.deleteFile(clip.file.storagePath);
-        this.logger.log(`Deleted file from storage: ${clip.file.storagePath}`);
+    // Delete the file and its thumbnail (a frame of the clip) from storage
+    for (const stored of [clip.file.storagePath, clip.file.thumbnailPath]) {
+      if (!stored) continue;
+      try {
+        await this.storageService.deleteFile(stored);
+        this.logger.log(`Deleted file from storage: ${stored}`);
+      } catch (error) {
+        this.logger.warn(
+          `Failed to delete file from storage: ${getErrorMessage(error)}`,
+        );
+        // Don't throw - DB records are already deleted
       }
-    } catch (error) {
-      this.logger.warn(
-        `Failed to delete file from storage: ${getErrorMessage(error)}`,
-      );
-      // Don't throw - DB records are already deleted
     }
 
     this.logger.log(`Successfully deleted clip ${clipId}`);
