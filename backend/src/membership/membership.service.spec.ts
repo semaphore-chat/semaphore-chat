@@ -42,6 +42,8 @@ describe('MembershipService', () => {
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    // The row locks find their rows
+    mockDatabase.$queryRaw.mockResolvedValue([{ id: 'row-1' }]);
 
     const { unit, unitRef } = await TestBed.solitary(MembershipService)
       .mock(DatabaseService)
@@ -114,6 +116,7 @@ describe('MembershipService', () => {
         memberRole.id,
         mockDatabase,
         [],
+        { skipExisting: true },
       );
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         RoomEvents.MEMBERSHIP_CREATED,
@@ -287,6 +290,33 @@ describe('MembershipService', () => {
 
       loggerErrorSpy.mockRestore();
     });
+
+    it.each(['looking up', 'creating'])(
+      'should fail the join when %s the Member role fails',
+      async (step) => {
+        const user = UserFactory.build();
+        const community = CommunityFactory.build();
+        mockDatabase.community.findUniqueOrThrow.mockResolvedValue(community);
+        mockDatabase.user.findUniqueOrThrow.mockResolvedValue(user);
+        mockDatabase.membership.findUnique.mockResolvedValue(null);
+        const failure = new Error('database unavailable');
+        communityRolesService.getCommunityMemberRole.mockResolvedValue(null);
+        if (step === 'looking up') {
+          communityRolesService.getCommunityMemberRole.mockRejectedValue(
+            failure,
+          );
+        } else {
+          communityRolesService.createMemberRoleForCommunity.mockRejectedValue(
+            failure,
+          );
+        }
+
+        await expect(
+          service.create({ userId: user.id, communityId: community.id }),
+        ).rejects.toThrow(failure);
+        expect(mockDatabase.membership.create).not.toHaveBeenCalled();
+      },
+    );
 
     it('should fail the join when role assignment fails', async () => {
       const user = UserFactory.build();

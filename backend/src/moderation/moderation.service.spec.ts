@@ -46,6 +46,8 @@ describe('ModerationService', () => {
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    // The row locks find their rows
+    mockDatabase.$queryRaw.mockResolvedValue([{ id: 'row-1' }]);
 
     const { unit, unitRef } = await TestBed.solitary(ModerationService)
       .mock(DatabaseService)
@@ -113,11 +115,14 @@ describe('ModerationService', () => {
   /** The transaction kick and ban run their membership removal in. */
   const mockRemovalTransaction = () => {
     const mockTx = {
-      $queryRaw: jest.fn().mockResolvedValue([]),
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'membership-1' }]),
       threadSubscriber: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
-      communityBan: { upsert: jest.fn().mockResolvedValue({}) },
+      communityBan: {
+        findUnique: jest.fn().mockResolvedValue(null),
+        upsert: jest.fn().mockResolvedValue({}),
+      },
       channelMembership: {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
@@ -154,11 +159,14 @@ describe('ModerationService', () => {
       membershipService.isMember.mockResolvedValue(true);
       mockDatabase.communityBan.findUnique.mockResolvedValue(null);
       const mockTx = {
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'membership-1' }]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
-        communityBan: { upsert: jest.fn().mockResolvedValue({}) },
+        communityBan: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          upsert: jest.fn().mockResolvedValue({}),
+        },
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -487,11 +495,14 @@ describe('ModerationService', () => {
 
     it('should ban a user successfully', async () => {
       const mockTx = {
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'membership-1' }]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
-        communityBan: { upsert: jest.fn().mockResolvedValue({}) },
+        communityBan: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          upsert: jest.fn().mockResolvedValue({}),
+        },
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -602,12 +613,31 @@ describe('ModerationService', () => {
     });
 
     it('should ban a user who is not a member, removing nothing', async () => {
-      mockDatabase.membership.findUnique.mockResolvedValue(null);
+      // Every row lock finds its row but the membership's
+      mockDatabase.$queryRaw.mockImplementation(((sql: TemplateStringsArray) =>
+        Promise.resolve(
+          sql.join('').includes('"Membership"') ? [] : [{ id: 'row-1' }],
+        )) as any);
 
       await service.banUser(communityId, userId, moderatorId, 'spam');
 
       expect(mockDatabase.communityBan.upsert).toHaveBeenCalled();
       expect(mockDatabase.membership.delete).not.toHaveBeenCalled();
+      // No removal, so no event (and no reason text) to that user
+      expect(
+        websocketService.sendToRoom.mock.calls.map((call) => call[0]),
+      ).toEqual([RoomName.community(communityId)]);
+    });
+
+    it('should ban again once a temporary ban has run out', async () => {
+      mockDatabase.communityBan.findUnique.mockResolvedValue({
+        active: true,
+        expiresAt: new Date(Date.now() - 1000),
+      } as any);
+
+      await service.banUser(communityId, userId, moderatorId, 'spam');
+
+      expect(mockDatabase.communityBan.upsert).toHaveBeenCalled();
     });
 
     it('should throw NotFoundException when the user does not exist', async () => {
@@ -633,11 +663,14 @@ describe('ModerationService', () => {
     it('should allow temporary bans with expiry date', async () => {
       const expiresAt = new Date(Date.now() + 86400000); // 1 day from now
       const mockTx = {
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'membership-1' }]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
-        communityBan: { upsert: jest.fn().mockResolvedValue({}) },
+        communityBan: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          upsert: jest.fn().mockResolvedValue({}),
+        },
         channelMembership: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -836,13 +869,13 @@ describe('ModerationService', () => {
         active: true,
         expiresAt: expiredDate,
       } as any);
-      mockDatabase.communityBan.update.mockResolvedValue({} as any);
+      mockDatabase.communityBan.updateMany.mockResolvedValue({ count: 1 });
 
       const result = await service.isUserBanned(communityId, userId);
 
       expect(result).toBe(false);
-      expect(mockDatabase.communityBan.update).toHaveBeenCalledWith({
-        where: { id: 'ban-1' },
+      expect(mockDatabase.communityBan.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ban-1', expiresAt: { lt: expect.any(Date) } },
         data: { active: false },
       });
     });
@@ -860,7 +893,7 @@ describe('ModerationService', () => {
 
     it('should kick a user successfully', async () => {
       const mockTx = {
-        $queryRaw: jest.fn().mockResolvedValue([]),
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'membership-1' }]),
         threadSubscriber: {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
@@ -1625,13 +1658,13 @@ describe('ModerationService', () => {
         { id: 'ban-2', active: true, expiresAt: expiredDate },
       ];
       mockDatabase.communityBan.findMany.mockResolvedValue(bans as any);
-      mockDatabase.communityBan.update.mockResolvedValue({} as any);
+      mockDatabase.communityBan.updateMany.mockResolvedValue({ count: 1 });
 
       const result = await service.getBanList(communityId);
 
       expect(result).toHaveLength(1);
-      expect(mockDatabase.communityBan.update).toHaveBeenCalledWith({
-        where: { id: 'ban-2' },
+      expect(mockDatabase.communityBan.updateMany).toHaveBeenCalledWith({
+        where: { id: 'ban-2', expiresAt: { lt: expect.any(Date) } },
         data: { active: false },
       });
     });

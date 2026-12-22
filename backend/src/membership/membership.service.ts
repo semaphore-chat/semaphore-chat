@@ -36,7 +36,10 @@ import {
 import { RoomName } from '@/common/utils/room-name.util';
 import { clampLimit } from '@/common/utils/clamp-limit.util';
 import { removeCommunityMemberData } from './member-removal.util';
-import { lockUserForMembership } from '@/channels/channel-lock.util';
+import {
+  lockCommunityShared,
+  lockUserForMembership,
+} from '@/channels/channel-lock.util';
 
 @Injectable()
 export class MembershipService {
@@ -115,47 +118,41 @@ export class MembershipService {
           throw new ForbiddenException('You are banned from this community');
         }
         // Auto-expire the ban if it has expired
-        await this.databaseService.communityBan.update({
-          where: { id: ban.id },
+        // Only if still expired: the ban may have been renewed meanwhile
+        await this.databaseService.communityBan.updateMany({
+          where: { id: ban.id, expiresAt: { lt: new Date() } },
           data: { active: false },
         });
       }
 
-      let memberRole: RoleDto | null = null;
-      try {
+      // A failed lookup or creation fails the join, as at sign-up
+      let memberRole =
+        await this.communityRolesService.getCommunityMemberRole(communityId);
+
+      // If Member role doesn't exist for this community, create it
+      if (!memberRole) {
+        this.logger.log(
+          `Member role not found for community ${communityId}, creating it...`,
+        );
+        await this.communityRolesService.createMemberRoleForCommunity(
+          communityId,
+        );
         memberRole =
           await this.communityRolesService.getCommunityMemberRole(communityId);
-
-        // If Member role doesn't exist for this community, create it
-        if (!memberRole) {
-          this.logger.log(
-            `Member role not found for community ${communityId}, creating it...`,
-          );
-          await this.communityRolesService.createMemberRoleForCommunity(
-            communityId,
-          );
-          memberRole =
-            await this.communityRolesService.getCommunityMemberRole(
-              communityId,
-            );
-        }
-        if (!memberRole) {
-          this.logger.error(
-            `Failed to create or find member role for community ${communityId}`,
-          );
-        }
-      } catch (error) {
-        this.logger.warn(
-          `Failed to get the member role for community ${communityId}`,
-          error,
+      }
+      if (!memberRole) {
+        this.logger.error(
+          `Failed to create or find member role for community ${communityId}`,
         );
-        // Don't fail the membership creation for this
       }
 
       // The membership and its role commit together. A failed assignment fails
       // the join: Postgres has aborted the transaction by then.
       const pendingBumps: EpochBump[] = [];
       const membership = await this.databaseService.$transaction(async (tx) => {
+        if (!(await lockCommunityShared(tx, communityId))) {
+          throw new NotFoundException('User or community not found');
+        }
         // Check the ban again, under the lock a ban takes: one committed since
         // the check above must still keep the user out
         await lockUserForMembership(tx, userId);
@@ -180,6 +177,8 @@ export class MembershipService {
             memberRole.id,
             tx,
             pendingBumps,
+            // A role row left over from an earlier membership is kept
+            { skipExisting: true },
           );
         }
         return created;
@@ -455,6 +454,7 @@ export class MembershipService {
       });
 
       await this.databaseService.$transaction(async (tx) => {
+        await lockCommunityShared(tx, communityId);
         if (!allowLastTopHolder) {
           await this.communityRolesService.assertKeepsTopHolder(
             tx,

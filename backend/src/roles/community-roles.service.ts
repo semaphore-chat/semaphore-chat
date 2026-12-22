@@ -1,5 +1,8 @@
 import { DatabaseService } from '@/database/database.service';
-import { lockMembershipShared } from '@/channels/channel-lock.util';
+import {
+  lockCommunityShared,
+  lockMembershipShared,
+} from '@/channels/channel-lock.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import {
@@ -501,8 +504,10 @@ export class CommunityRolesService {
     roleId: string,
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
+    options: { skipExisting?: boolean } = {},
   ): Promise<void> {
     const insert = async (database: Prisma.TransactionClient) => {
+      await lockCommunityShared(database, communityId);
       if (!(await lockMembershipShared(database, userId, communityId))) {
         throw new BadRequestException('User is not a member of this community');
       }
@@ -513,14 +518,15 @@ export class CommunityRolesService {
         throw new NotFoundException('Role not found in this community');
       }
 
-      await database.userRoles.create({
-        data: {
-          userId,
-          communityId,
-          roleId,
-          isInstanceRole: false,
-        },
-      });
+      const data = { userId, communityId, roleId, isInstanceRole: false };
+      if (options.skipExisting) {
+        await database.userRoles.createMany({
+          data: [data],
+          skipDuplicates: true,
+        });
+      } else {
+        await database.userRoles.create({ data });
+      }
       return role;
     };
 

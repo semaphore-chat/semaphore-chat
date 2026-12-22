@@ -4,6 +4,9 @@ import * as request from 'supertest';
 import { Prisma } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
 import { ModerationService } from '@/moderation/moderation.service';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { RoomName } from '@/common/utils/room-name.util';
+import { ServerEvents } from '@semaphore-chat/shared';
 import {
   createE2eApp,
   resetDatabase,
@@ -646,5 +649,244 @@ describe('Sign-up and member-list races (e2e)', () => {
         1,
       );
     });
+  });
+
+  describe('overlapping removals, bans and community deletion', () => {
+    /** A community, and a user who joined it through an invite. */
+    async function joined(name: string) {
+      const target = await newCommunity(name);
+      const who = await newUser('member');
+      await as(who)
+        .post(`/api/invite/${await inviteTo(target)}/accept`)
+        .expect(200);
+      return { target, who };
+    }
+    const accept = async (who: string, target: string) =>
+      start(as(who).post(`/api/invite/${await inviteTo(target)}/accept`));
+    const banOf = (who: string, target: string) =>
+      db.communityBan.findFirst({
+        where: { userId: id[who], communityId: target },
+      });
+    const rowsOf = async (who: string, target: string) => ({
+      memberships: await db.membership.count({
+        where: { userId: id[who], communityId: target },
+      }),
+      roles: await db.userRoles.count({
+        where: { userId: id[who], communityId: target },
+      }),
+    });
+    /** The `userBanned` events sent to `who`'s own room while `run` ran. */
+    const banEventsTo = async (who: string, run: () => Promise<unknown>) => {
+      const spy = jest.spyOn(app.get(WebsocketService), 'sendToRoom');
+      try {
+        await run();
+        return spy.mock.calls.filter(
+          (call) =>
+            String(call[1]) === String(ServerEvents.USER_BANNED) &&
+            String(call[0]) === RoomName.user(id[who]),
+        );
+      } finally {
+        spy.mockRestore();
+      }
+    };
+
+    it.each(['leaving', 'a kick'])(
+      'a ban overlapping %s still stands',
+      async (how) => {
+        const { target, who } = await joined(`Ban and ${how}`);
+        const role = await db.userRoles.findFirstOrThrow({
+          where: { userId: id[who], communityId: target },
+        });
+        // The removal takes the membership lock, then parks on its role row
+        const gate = hold(
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "id" = ${role.id} FOR UPDATE`,
+        );
+        await gate.locked;
+
+        const events = await banEventsTo(who, async () => {
+          const removal = start(
+            how === 'leaving'
+              ? as(who).del(`/api/membership/leave/${target}`)
+              : as('owner').post(`/api/moderation/kick/${target}/${id[who]}`),
+          );
+          await waitBlocked(1);
+          const ban = start(
+            as('owner').post(`/api/moderation/ban/${target}/${id[who]}`),
+          );
+          await waitBlocked(2);
+          await gate.release();
+          expect((await removal).status).toBeLessThan(300);
+          expect((await ban).status).toBe(200);
+        });
+
+        // The removal got there first, so the ban removed nobody
+        expect(events).toEqual([]);
+        expect((await banOf(who, target))?.active).toBe(true);
+        await accept(who, target);
+        expect(await rowsOf(who, target)).toEqual({
+          memberships: 0,
+          roles: 0,
+        });
+      },
+    );
+
+    it('a community admin banning a non-member sends that user nothing', async () => {
+      const admin = await newAdmin();
+      const stranger = await newUser('stranger');
+
+      const events = await banEventsTo(stranger, () =>
+        as(admin)
+          .post(`/api/moderation/ban/${communityId}/${id[stranger]}`, {
+            reason: 'any text',
+          })
+          .expect(200),
+      );
+
+      expect(events).toEqual([]);
+      expect((await banOf(stranger, communityId))?.active).toBe(true);
+    });
+
+    it('a temporary ban that ran out can be replaced', async () => {
+      const { target, who } = await joined('Ban again');
+      const url = `/api/moderation/ban/${target}/${id[who]}`;
+      await as('owner').post(url).expect(200);
+      await db.communityBan.updateMany({
+        where: { communityId: target },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+
+      await as('owner').post(url).expect(200);
+      await accept(who, target);
+
+      expect(await banOf(who, target)).toMatchObject({
+        active: true,
+        expiresAt: null,
+      });
+      expect((await rowsOf(who, target)).memberships).toBe(0);
+    });
+
+    it('expiring a ban does not clear one renewed meanwhile', async () => {
+      const { target, who } = await joined('Renewed ban');
+      await as('owner')
+        .post(`/api/moderation/ban/${target}/${id[who]}`)
+        .expect(200);
+      await db.communityBan.updateMany({
+        where: { communityId: target },
+        data: { expiresAt: new Date(Date.now() - 60_000) },
+      });
+      const ban = await banOf(who, target);
+      // The join reads the expired ban, then waits to deactivate it
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "CommunityBan" WHERE "id" = ${ban!.id} FOR UPDATE`,
+      );
+      await gate.locked;
+
+      const join = accept(who, target);
+      await waitBlocked(1);
+      await gate.release((tx) =>
+        tx.communityBan.update({
+          where: { id: ban!.id },
+          data: { expiresAt: null },
+        }),
+      );
+      await join;
+
+      expect((await banOf(who, target))?.active).toBe(true);
+      expect((await rowsOf(who, target)).memberships).toBe(0);
+    });
+
+    it('a role row left over does not block joining', async () => {
+      const target = await newCommunity('Leftover role');
+      const who = await newUser('returning');
+      const role = await db.role.findFirstOrThrow({
+        where: { communityId: target, name: 'Member' },
+      });
+      await db.userRoles.create({
+        data: { userId: id[who], communityId: target, roleId: role.id },
+      });
+
+      const join = await accept(who, target);
+
+      expect(join.body).toMatchObject({ joined: [{ id: target }] });
+      expect(await rowsOf(who, target)).toEqual({ memberships: 1, roles: 1 });
+    });
+
+    /**
+     * The deletion parks on `park`'s row, holding what it locked so far; then
+     * `other` starts.
+     */
+    async function duringDeletion(
+      target: string,
+      park: (tx: Prisma.TransactionClient) => Promise<unknown>,
+      other: () => request.Test,
+    ) {
+      const gate = hold(park);
+      await gate.locked;
+      const deletion = start(as('owner').del(`/api/community/${target}`));
+      await waitBlocked(1);
+      const overlapping = start(other());
+      await waitBlocked(2);
+      await gate.release();
+      const [deleted, result] = [await deletion, await overlapping];
+      expect(deleted.status).toBeLessThan(300);
+      expect(result.status).toBeGreaterThanOrEqual(400);
+      expect(result.status).toBeLessThan(500);
+      expect(await db.community.count({ where: { id: target } })).toBe(0);
+    }
+
+    it('joining overlapping a community deletion answers cleanly', async () => {
+      const target = await newCommunity('Delete and join');
+      const code = await inviteTo(target);
+      const who = await newUser('late');
+
+      await duringDeletion(
+        target,
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Membership" WHERE "communityId" = ${target} FOR UPDATE`,
+        () => as(who).post(`/api/invite/${code}/accept`),
+      );
+    });
+
+    it('assigning a role overlapping a community deletion answers cleanly', async () => {
+      const { target, who } = await joined('Delete and assign');
+      const role = await db.role.findFirstOrThrow({
+        where: { communityId: target, name: 'Moderator' },
+      });
+
+      await duringDeletion(
+        target,
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "communityId" = ${target} AND "userId" = ${id.owner} FOR UPDATE`,
+        () =>
+          as('owner').post(`/api/roles/community/${target}/assign`, {
+            userId: id[who],
+            roleId: role.id,
+          }),
+      );
+    });
+
+    it.each(['ban', 'kick'])(
+      'a %s overlapping a community deletion answers cleanly',
+      async (action) => {
+        const { target, who } = await joined(`Delete and ${action}`);
+        const log = await db.moderationLog.create({
+          data: {
+            communityId: target,
+            moderatorId: id.owner,
+            action: 'UNBAN_USER',
+          },
+        });
+
+        await duringDeletion(
+          target,
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "ModerationLog" WHERE "id" = ${log.id} FOR UPDATE`,
+          () =>
+            as('owner').post(`/api/moderation/${action}/${target}/${id[who]}`),
+        );
+      },
+    );
   });
 });
