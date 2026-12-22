@@ -6,8 +6,19 @@ import { Prisma } from '@prisma/client';
  * user's community membership).
  *
  * Lock order everywhere: the Community row, then the channel row, then the
- * User row, then the community Membership row. A path that takes only some of
- * them keeps to that order, so these paths can't deadlock each other.
+ * User row, then the community Membership row, then the ChannelMembership
+ * row, then UserRoles rows, then Role rows. A path that takes only some of
+ * them keeps to that order, so these paths can't deadlock each other. Two
+ * users' memberships are taken in user id order.
+ *
+ * UserRoles rows: rights rechecks share-lock one user's rows of one community
+ * (lockUserRoles, in id order) after that user's membership. Leaving and
+ * taking a role lock every top-role holder's row (assertKeepsTopHolder), so
+ * they first lock the membership of the person losing the role, exclusively:
+ * nobody can then be holding that person's rows while they are deleted.
+ * Turning a channel private deletes other people's ChannelMembership rows
+ * after the actor's role lock; removals of those people don't wait for the
+ * actor's membership or channel list.
  *
  * Deleting a community locks its row FOR UPDATE first. Joining, sign-up,
  * assigning a role, leaving, kicking and banning take it FOR KEY SHARE before

@@ -224,7 +224,11 @@ export class ChannelPermissionsService {
         // A kick of the saver waits (users and memberships before roles)
         if (judgesView) {
           await lockMembershipShared(tx, actor.id, channel.communityId);
-          await this.channelAccessService.lockUserRoles(tx, actor.id);
+          await this.channelAccessService.lockUserRoles(
+            tx,
+            actor.id,
+            channel.communityId,
+          );
         }
         // A role delete locks the role, then its overwrite rows: take the
         // roles first too. One deleted meanwhile is for validation to report.

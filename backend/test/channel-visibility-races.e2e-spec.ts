@@ -240,6 +240,133 @@ describe('Channel visibility races (e2e)', () => {
     expect(await rows(channelId, admin)).toBe(0);
   });
 
+  /** A private channel with `who` on its list, so they may add to it. */
+  async function channelManagedBy(who: string) {
+    const channelId = await newChannel(true);
+    await as('owner')
+      .post('/api/channel-membership', { userId: id[who], channelId })
+      .expect(201);
+    return channelId;
+  }
+
+  async function newMember() {
+    const who = await newUser('member');
+    await as('owner')
+      .post('/api/membership', { userId: id[who], communityId })
+      .expect(201);
+    return who;
+  }
+
+  it('adding someone while they leave: both finish', async () => {
+    const admin = await newAdmin();
+    const leaver = await newMember();
+    const channelId = await channelManagedBy(admin);
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "Membership" WHERE "userId" = ${id[leaver]} AND "communityId" = ${communityId} FOR SHARE`,
+    );
+    await gate.locked;
+
+    const leaving = start(
+      as(leaver).del(`/api/membership/leave/${communityId}`),
+    );
+    await waitBlocked(1);
+    const adding = start(
+      as(admin).post('/api/channel-membership', {
+        userId: id[leaver],
+        channelId,
+      }),
+    );
+    await Promise.race([adding, waitBlocked(2)]);
+    await gate.release();
+
+    expect((await leaving).status).toBe(204);
+    expect([201, 403]).toContain((await adding).status);
+    expect(await rows(channelId, leaver)).toBe(0);
+    expect(
+      await db.membership.count({
+        where: { userId: id[leaver], communityId },
+      }),
+    ).toBe(0);
+  });
+
+  it('taking a role from an admin while they add someone: both finish', async () => {
+    const remover = await newAdmin();
+    const adder = await newAdmin();
+    const member = await newMember();
+    const channelId = await channelManagedBy(adder);
+    const extra = await db.role.create({
+      data: { communityId, name: 'crv-extra', position: 500, actions: [] },
+    });
+    // The lowest id, so it is locked before the adder's admin role
+    const assignment = await db.userRoles.create({
+      data: {
+        id: '00000000-0000-0000-0000-000000000000',
+        userId: id[adder],
+        communityId,
+        roleId: extra.id,
+        isInstanceRole: false,
+      },
+    });
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "id" = ${assignment.id} FOR SHARE`,
+    );
+    await gate.locked;
+
+    const taking = start(
+      as(remover).del(
+        `/api/roles/community/${communityId}/users/${id[adder]}/roles/${extra.id}`,
+      ),
+    );
+    await waitBlocked(1);
+    const adding = start(
+      as(adder).post('/api/channel-membership', {
+        userId: id[member],
+        channelId,
+      }),
+    );
+    await waitBlocked(2);
+    await gate.release();
+
+    expect((await taking).status).toBe(204);
+    expect((await adding).status).toBe(201);
+  });
+
+  it("adding someone does not wait for the adder's roles in another community", async () => {
+    const admin = await newAdmin();
+    const member = await newMember();
+    const channelId = await channelManagedBy(admin);
+    const other = await as('owner')
+      .post('/api/community', { name: 'Races elsewhere', description: 'e2e' })
+      .expect(201);
+    const otherId = (other.body as { id: string }).id;
+    await as('owner')
+      .post('/api/membership', { userId: id[admin], communityId: otherId })
+      .expect(201);
+    // As a role removal in the other community holds them
+    const gate = hold(
+      (tx) =>
+        tx.$queryRaw`SELECT 1 FROM "UserRoles" WHERE "userId" = ${id[admin]} AND "communityId" = ${otherId} FOR UPDATE`,
+    );
+    await gate.locked;
+
+    const adding = start(
+      as(admin).post('/api/channel-membership', {
+        userId: id[member],
+        channelId,
+      }),
+    );
+    const first = await Promise.race([
+      adding.then((res) => res.status),
+      waitBlocked(1).then(() => 'blocked'),
+    ]);
+    await gate.release();
+    await adding;
+
+    expect(first).toBe(201);
+  });
+
   describe('invite sign-ups and the general channel', () => {
     async function inviteTo(targetCommunityId: string) {
       const code = `crv-invite-${++counter}`;

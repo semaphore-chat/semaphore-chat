@@ -2,6 +2,7 @@ import { DatabaseService } from '@/database/database.service';
 import {
   lockCommunityShared,
   lockMembershipShared,
+  lockMembershipForRemoval,
 } from '@/channels/channel-lock.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
@@ -299,16 +300,23 @@ export class CommunityRolesService {
       actor.role === InstanceRole.OWNER && userId !== actor.id;
     const pendingBumps: EpochBump[] = [];
     await this.databaseService.$transaction(async (tx) => {
-      let closed: string[] = [];
-      if (checkView) {
-        await lockCommunityShared(tx, communityId);
-        closed = await this.channelAccessService.lockRoleViewChannels(
-          tx,
-          roleId,
-          'deny',
-        );
-        if (closed.length > 0) {
-          await lockMembershipShared(tx, actor.id, communityId);
+      await lockCommunityShared(tx, communityId);
+      const closed = checkView
+        ? await this.channelAccessService.lockRoleViewChannels(
+            tx,
+            roleId,
+            'deny',
+          )
+        : [];
+      // Memberships before role rows, users in id order. Whoever share-locks
+      // the target's roles holds their membership first, so locking it keeps
+      // them out while those rows change.
+      const users = closed.length ? [userId, actor.id] : [userId];
+      for (const id of [...new Set(users)].sort()) {
+        if (id === userId && !ownerOnOther) {
+          await lockMembershipForRemoval(tx, id, communityId);
+        } else if (closed.length) {
+          await lockMembershipShared(tx, id, communityId);
         }
       }
       // Before the actor's roles are share-locked: it takes them exclusively
@@ -319,6 +327,7 @@ export class CommunityRolesService {
         !(await this.channelAccessService.stillSeesChannels(
           tx,
           actor.id,
+          communityId,
           closed,
         ))
       ) {
@@ -593,6 +602,7 @@ export class CommunityRolesService {
         !(await this.channelAccessService.stillSeesChannels(
           database,
           seenBy.actorId,
+          communityId,
           opened,
         ))
       ) {

@@ -438,10 +438,11 @@ export class ChannelAccessService {
   async stillSeesChannels(
     tx: Prisma.TransactionClient,
     userId: string,
+    communityId: string,
     channelIds: string[],
   ): Promise<boolean> {
     if (channelIds.length === 0) return true;
-    await this.lockUserRoles(tx, userId);
+    await this.lockUserRoles(tx, userId, communityId);
     for (const channelId of channelIds) {
       const seen = await this.viewersAmong(channelId, [userId], {}, tx);
       if (!seen.has(userId)) return false;
@@ -470,13 +471,19 @@ export class ChannelAccessService {
     await tx.$queryRaw`
       SELECT "id" FROM "ChannelMembership"
       WHERE "userId" = ${userId} AND "channelId" = ${channelId} FOR SHARE`;
-    await this.lockUserRoles(tx, userId);
+    const scope = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: { communityId: true },
+    });
+    if (!scope) return false;
+    const { communityId } = scope;
+    await this.lockUserRoles(tx, userId, communityId);
+    // Read after the lock, which may have waited
     const channel = await tx.channel.findUnique({
       where: { id: channelId },
       select: CHANNEL_PERMISSION_SELECT,
     });
     if (!channel) return false;
-    const { communityId } = channel;
     const membership = await tx.membership.findUnique({
       where: { userId_communityId: { userId, communityId } },
       select: { id: true },
@@ -508,13 +515,22 @@ export class ChannelAccessService {
     );
   }
 
-  /** Makes taking a role from this user wait for the transaction. */
+  /**
+   * Makes taking a community role from this user wait for the transaction.
+   * Only this community's rows, so admins of two communities can't block each
+   * other; instance roles play no part in channel access.
+   */
   async lockUserRoles(
     tx: Prisma.TransactionClient,
     userId: string,
+    communityId: string,
   ): Promise<void> {
     await tx.$queryRaw`
-      SELECT "id" FROM "UserRoles" WHERE "userId" = ${userId} FOR SHARE`;
+      SELECT "id" FROM "UserRoles"
+      WHERE "userId" = ${userId} AND "communityId" = ${communityId}
+        AND "isInstanceRole" = false
+      ORDER BY "id"
+      FOR SHARE`;
   }
 
   /**
