@@ -1,37 +1,80 @@
-# Desktop App
+# Desktop and Android apps
 
-Semaphore Chat provides an Electron-based desktop app for Windows and Linux with native features like system tray integration, auto-updates, and enhanced screen sharing.
+Semaphore Chat has native apps for Windows, Linux and Android. These links always download the newest version:
 
-## Download
+| Platform | Download |
+|----------|----------|
+| **Windows** 10/11 x64 | [Semaphore-Chat-Windows.exe](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Windows.exe) |
+| **Linux**, any distribution (x86_64) | [Semaphore-Chat-Linux.AppImage](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.AppImage) |
+| **Linux**, Debian/Ubuntu | [Semaphore-Chat-Linux.deb](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.deb) |
+| **Linux**, Fedora/openSUSE | [Semaphore-Chat-Linux.rpm](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Linux.rpm) |
+| **Android** 8.0 or later (arm64) | [Semaphore-Chat-Android.apk](https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Android.apk) |
 
-Download the latest release for your platform from **[GitHub Releases](https://github.com/semaphore-chat/semaphore-chat/releases)**.
+Every file, with its version in the name, is on the [latest release page](https://github.com/semaphore-chat/semaphore-chat/releases/latest).
 
-| Platform | Format | File |
-|----------|--------|------|
-| **Windows** | NSIS installer | `SemaphoreChat-Setup-X.X.X.exe` |
-| **Linux** | Universal binary | `SemaphoreChat-X.X.X.AppImage` |
-| **Linux** | Debian/Ubuntu | `semaphore-chat_X.X.X_amd64.deb` |
-| **Linux** | Fedora/RHEL | `semaphore-chat-X.X.X.x86_64.rpm` |
+!!! note "macOS and iOS"
+    There is no macOS or iOS app yet. Use the web app, which you can add to the home screen on iPhone and iPad.
 
-!!! note "macOS"
-    macOS builds are not yet available. macOS support is planned for a future release.
-
-## Install
+## Install the native app
 
 === "Windows"
 
-    1. Download `SemaphoreChat-Setup-X.X.X.exe` from [Releases](https://github.com/semaphore-chat/semaphore-chat/releases)
-    2. Run the installer — you can choose the install directory
-    3. Launch Semaphore Chat from the Start Menu or desktop shortcut
+    Run `Semaphore-Chat-Windows.exe`. The installer is not code-signed yet, so Windows may warn you before it starts.
 
 === "Linux (AppImage)"
 
-    1. Download `SemaphoreChat-X.X.X.AppImage` from [Releases](https://github.com/semaphore-chat/semaphore-chat/releases)
-    2. Make it executable and run:
-        ```bash
-        chmod +x SemaphoreChat-*.AppImage
-        ./SemaphoreChat-*.AppImage
-        ```
+    ```bash
+    chmod +x Semaphore-Chat-Linux.AppImage
+    ./Semaphore-Chat-Linux.AppImage
+    ```
+
+    The AppImage updates itself.
+
+=== "Linux (Debian/Ubuntu)"
+
+    ```bash
+    sudo apt install ./Semaphore-Chat-Linux.deb
+    ```
+
+    When there is an update, the app downloads the new package and shows the command that installs it.
+
+=== "Linux (Fedora/openSUSE)"
+
+    ```bash
+    sudo dnf install ./Semaphore-Chat-Linux.rpm      # openSUSE: sudo zypper install
+    ```
+
+    When there is an update, the app downloads the new package and shows the command that installs it.
+
+=== "Android"
+
+    Open `Semaphore-Chat-Android.apk` on your phone and allow the install when Android asks. The app updates itself
+    from then on. There is no Play Store or F-Droid listing.
+
+On first launch, enter your server's address (e.g. `https://semaphore-chat.example.com`).
+
+## Electron desktop app
+
+The older Electron desktop app for Windows and Linux is still published. Download it from the
+[latest release page](https://github.com/semaphore-chat/semaphore-chat/releases/latest):
+
+| Platform | File |
+|----------|------|
+| **Windows** | `Semaphore-Chat-Setup-X.X.X.exe` |
+| **Linux** | `Semaphore-Chat-X.X.X.AppImage`, `semaphore-chat_X.X.X_amd64.deb`, `semaphore-chat-X.X.X.x86_64.rpm` |
+
+The rest of this page is about the Electron app.
+
+=== "Windows"
+
+    Run the installer. You can choose the install directory.
+
+=== "Linux (AppImage)"
+
+    ```bash
+    chmod +x Semaphore-Chat-*.AppImage
+    ./Semaphore-Chat-*.AppImage
+    ```
 
 === "Linux (Debian/Ubuntu)"
 
@@ -76,7 +119,7 @@ If you were signed in while the token was stored unencrypted, you stay signed in
     To override the automatic choice (for example if the warning still appears while a keyring is running, or to use KWallet), launch the app with Chromium's `--password-store` switch:
 
     ```bash
-    ./SemaphoreChat-*.AppImage --password-store=gnome-libsecret   # Secret Service (GNOME Keyring, KeePassXC, ...)
+    ./Semaphore-Chat-*.AppImage --password-store=gnome-libsecret   # Secret Service (GNOME Keyring, KeePassXC, ...)
     semaphore-chat --password-store=kwallet6                       # KWallet on Plasma 6 (kwallet5 on Plasma 5)
     ```
 
