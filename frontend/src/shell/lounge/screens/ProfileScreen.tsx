@@ -8,7 +8,8 @@ import { Button, Icon, SingleColumn, Stack } from '../../../kit';
 import { useProfile } from '../../../data/profile';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { INBOX_PATH } from '../../loungeRoutes';
-import { noteReplacing, previousPathname } from '../../routeMemory';
+import { noteReplacing } from '../../routeMemory';
+import { useHistoryBack } from '../historyBack';
 import { ProfileBody } from '../pieces/profile/ProfileSheet';
 import { ProfileSkeleton } from '../pieces/profile/ProfileView';
 import type { BareScreen, LoungeParams, LoungeScreenProps } from '../screen';
@@ -30,11 +31,7 @@ export function ProfileScreenBody({ params }: LoungeScreenProps): JSX.Element {
     void navigate(userSettingsPath('profile'), { replace: true });
   }, [own, navigate]);
 
-  const back = () => {
-    // A screen of this app came before (the route memory): back to it. A link opened on its own goes to the inbox.
-    if (previousPathname() !== null) void navigate(-1);
-    else void navigate(INBOX_PATH, { replace: true });
-  };
+  const back = useHistoryBack(INBOX_PATH);
 
   return (
     <SingleColumn title={TITLE} width="wide">

@@ -36,7 +36,7 @@ export function CommunityEditBody({ params }: LoungeScreenProps): JSX.Element {
   return <Redirect to={communityEditTarget(params.communityId ?? '', new URLSearchParams(search).get('tab'))} />;
 }
 
-const redirectScreen = (Body: BareScreen['Body']): BareScreen => ({ template: 'bare', Body, useTitle: () => null });
+const redirectScreen = (Body: BareScreen['Body']): BareScreen => ({ template: 'bare', blank: true, Body, useTitle: () => null });
 
 export const ownProfileScreen = redirectScreen(() => <Redirect to={userSettingsPath('profile')} />);
 

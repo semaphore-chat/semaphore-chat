@@ -1,9 +1,9 @@
 /** A person's profile by address (`/profile/:userId`, #848 C5): its states, its way back, and your own id. */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useLayoutEffect } from 'react';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { server } from '../../msw/server';
 import { createUser, renderWithProviders } from '../../test-utils';
 import { KitProvider } from '../../../kit';
@@ -25,6 +25,7 @@ let broken: boolean;
 
 beforeEach(() => {
   forgetRouteMemory();
+  window.history.replaceState(null, '', '#/');
   broken = true;
   server.use(
     http.get(`${API}/users/profile`, () => HttpResponse.json(createUser({ id: 'current-user-1', username: 'testuser' }))),
@@ -40,25 +41,32 @@ beforeEach(() => {
   );
 });
 
+let navigate: NavigateFunction;
+
 function Where() {
+  navigate = useNavigate();
   const location = useLocation();
   useLayoutEffect(() => notePathname(location.pathname), [location.pathname]);
   return <output data-testid="where">{location.pathname}</output>;
 }
 
-function show(userId: string, entries: string[] = [`/profile/${userId}`]) {
+/** On the hash router, as the app: its Back reads the router's index in `history.state`. */
+function show(userId: string, from = `/profile/${userId}`) {
+  window.history.replaceState(null, '', `#${from}`);
   return renderWithProviders(
-    <FileCacheProvider>
-      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
-        <Routes>
-          <Route path="/profile/:userId" element={<ProfileScreenBody params={{ userId }} />} />
-          <Route path="*" element={null} />
-        </Routes>
-        <ToastRegion />
-        <Where />
-      </KitProvider>
-    </FileCacheProvider>,
-    { routerProps: { initialEntries: entries, initialIndex: entries.length - 1 } },
+    <HashRouter>
+      <FileCacheProvider>
+        <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+          <Routes>
+            <Route path="/profile/:userId" element={<ProfileScreenBody params={{ userId }} />} />
+            <Route path="*" element={null} />
+          </Routes>
+          <ToastRegion />
+          <Where />
+        </KitProvider>
+      </FileCacheProvider>
+    </HashRouter>,
+    { withRouter: false },
   );
 }
 
@@ -100,10 +108,20 @@ describe('the profile screen', () => {
   });
 
   it('Back after another screen returns to it', async () => {
-    notePathname('/friends');
-    const { user } = show('u-aiko', ['/friends', '/profile/u-aiko']);
+    const { user } = show('u-aiko', '/friends');
+    await act(() => navigate('/profile/u-aiko'));
     await user.click(screen.getByRole('button', { name: 'Back' }));
-    expect(where()).toBe('/friends');
+    await waitFor(() => expect(where()).toBe('/friends'));
+  });
+
+  it("Back on the first entry, after the browser's Back, goes to the inbox", async () => {
+    const { user } = show('u-aiko');
+    await user.click(await screen.findByRole('button', { name: 'Message' }));
+    await waitFor(() => expect(where()).toBe('/direct-messages/dm-7'));
+    act(() => window.history.back());
+    await waitFor(() => expect(where()).toBe('/profile/u-aiko'));
+    await user.click(screen.getByRole('button', { name: 'Back' }));
+    await waitFor(() => expect(where()).toBe('/direct-messages'));
   });
 
   it('your own id is Settings > Profile', async () => {

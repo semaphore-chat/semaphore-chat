@@ -20,7 +20,15 @@ function Body({ onRetry }: { onRetry: () => void }): JSX.Element {
         <Button variant="primary" onClick={onRetry}>
           Try again
         </Button>{' '}
-        <Button onClick={() => navigate('/')}>Back to the app</Button>
+        <Button
+          onClick={() => {
+            // Forget the failed load first: the home may be the screen that failed (the inbox).
+            onRetry();
+            void navigate('/');
+          }}
+        >
+          Back to the app
+        </Button>
       </div>
     </>
   );

@@ -137,6 +137,7 @@ export { SettingsLayout } from './layout/SettingsLayout';
 export type { SettingsLayoutProps } from './layout/SettingsLayout';
 export { StageLayout } from './layout/StageLayout';
 export type { StageLayoutProps } from './layout/StageLayout';
+export { CallFooter } from './layout/CallFooter';
 export { SingleColumn } from './layout/SingleColumn';
 export type { SingleColumnProps } from './layout/SingleColumn';
 export { MessageRow } from './chat/MessageRow';

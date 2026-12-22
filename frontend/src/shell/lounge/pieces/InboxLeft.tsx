@@ -12,7 +12,7 @@
  * read. Above the tabs, the Friends entry (I3) opens the Friends page (`/friends`): how many friends are online and
  * how many requests wait on you, and the current row while that page is open.
  */
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type JSX, type ReactNode } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Badge,
@@ -49,6 +49,7 @@ import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { LOUNGE_ROW_ATTRIBUTE, rememberActivatedRow } from '../../routeMemory';
 import { DmRow, MentionRow } from './inbox/InboxRows';
 import { NewDmSheetConnected } from './inbox/NewDmSheet';
+import { FirstStep, useFirstStep } from './inbox/firstStep';
 import { combineLoads, EMPTY, INBOX_TABS, inboxRowHref, TAB_LABEL } from './inbox/inboxModel';
 
 function InboxSkeleton(): JSX.Element {
@@ -99,6 +100,8 @@ export interface InboxLeftViewProps {
   markAll?: { onClick(): void; disabled: boolean; loading: boolean };
   /** The Friends entry above the tabs; absent: none (a story of the list alone). */
   friends?: FriendsEntryProps;
+  /** A new user's first step, above the rows in place of the empty state (a phone, which shows only this list). */
+  firstStep?: ReactNode;
 }
 
 export interface FriendsEntryProps {
@@ -134,7 +137,7 @@ export function FriendsEntry({ online, incoming, current }: FriendsEntryProps): 
   );
 }
 
-export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll, friends }: InboxLeftViewProps): JSX.Element {
+export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll, friends, firstStep }: InboxLeftViewProps): JSX.Element {
   const tabsId = useId();
   const range = useWidthRange();
   const panelId = `${tabsId}-panel`;
@@ -173,19 +176,22 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
               </Button>
             </div>
           )}
+          {firstStep}
           <LoadState
             state={state}
             label={TAB_LABEL[tab]}
             skeleton={<InboxSkeleton />}
             empty={
-              <Stack gap="xs">
-                <Text variant="section" as="h3">
-                  {empty.title}
-                </Text>
-                <Text variant="meta" tone="secondary" as="p">
-                  {empty.body}
-                </Text>
-              </Stack>
+              firstStep !== undefined ? null : (
+                <Stack gap="xs">
+                  <Text variant="section" as="h3">
+                    {empty.title}
+                  </Text>
+                  <Text variant="meta" tone="secondary" as="p">
+                    {empty.body}
+                  </Text>
+                </Stack>
+              )
             }
             errorTitle={tab === 'mentions' ? "Couldn't load mentions" : "Couldn't load your messages"}
           >
@@ -288,6 +294,9 @@ export function InboxLeft(): JSX.Element {
     return () => window.removeEventListener('hashchange', onHashChange);
   }, [busyKey, byKey]);
 
+  const newUser = useFirstStep();
+  const phone = useWidthRange() === 'phone';
+
   const [composing, setComposing] = useState(false);
   const closeComposer = useCallback(() => setComposing(false), []);
   const onTab = useCallback((next: InboxTab) => navigate(inboxTabPath(next), { replace: true }), [navigate]);
@@ -304,6 +313,7 @@ export function InboxLeft(): JSX.Element {
       now={now}
       onActivate={onActivate}
       busyKey={busyKey}
+      firstStep={phone && newUser.show ? <FirstStep canCreate={newUser.canCreate} as="h3" /> : undefined}
       currentDmId={groupFromPath}
       friends={{ ...friendsSummary, current: pathname.replace(/\/+$/, '') === FRIENDS_PATH }}
       markAll={

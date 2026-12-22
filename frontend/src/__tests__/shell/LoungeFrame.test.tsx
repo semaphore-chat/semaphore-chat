@@ -182,9 +182,9 @@ function Handles() {
 }
 
 /** AppShell's switch, reduced: the new shell for a registered path, a stand-in for the old shell otherwise. */
-function Switch() {
+function Switch({ routes }: { routes: LoungeRoute[] }) {
   const { pathname } = useLocation();
-  const choice = useMemo(() => chooseShell({ pathname, enabled: true, width: 'wide', routes: ROUTES }), [pathname]);
+  const choice = useMemo(() => chooseShell({ pathname, enabled: true, width: 'wide', routes }), [pathname, routes]);
   return choice.kind === 'lounge' ? <LoungeRoot choice={choice} /> : <div data-testid="classic-shell" />;
 }
 
@@ -205,6 +205,7 @@ function renderFrame(
     strict?: boolean;
     /** The history before `path` (the entries under it). */
     before?: string[];
+    routes?: LoungeRoute[];
   } = {},
 ) {
   const wrap = (node: ReactNode) => (options.strict ? <StrictMode>{node}</StrictMode> : <>{node}</>);
@@ -218,7 +219,7 @@ function renderFrame(
             {/* AuthGate's old-look chip, above AppShell in the app. */}
             <ConnectionStatusBanner />
             {options.extra}
-            <Switch />
+            <Switch routes={options.routes ?? ROUTES} />
           </IncomingCallProvider>
         </RoomContext.Provider>
       </VoiceProvider>
@@ -589,7 +590,7 @@ describe('the shown shell', () => {
         <VoiceProvider>
           <IncomingCallProvider>
             <Handles />
-            <Switch />
+            <Switch routes={ROUTES} />
             <Watch />
           </IncomingCallProvider>
         </VoiceProvider>
@@ -835,5 +836,27 @@ describe('the call across the templates (the real LoungeRoot)', () => {
       if (path.endsWith('/vc-2')) expect(screen.getByText(/Joining moves you from/)).toBeInTheDocument();
     }
     expect(consoleError).not.toHaveBeenCalled();
+  });
+});
+
+describe('the crash screen after a screen failed to load', () => {
+  it('"Back to the app" loads it again: the inbox chunk failing once is not a dead end', async () => {
+    consoleError.mockImplementation(() => {});
+    const InboxStandIn = () => <h1>Inbox stand-in</h1>;
+    const inbox = vi
+      .fn<LoungeRoute['load']>()
+      .mockRejectedValueOnce(new Error('chunk failed'))
+      .mockResolvedValue({ default: { template: 'bare', Body: InboxStandIn, useTitle: () => null } });
+    const { user } = renderFrame('/direct-messages', {
+      routes: [
+        { path: '/', widths: ALL, load: () => import('../../shell/lounge/screens/RedirectScreens') },
+        { path: '/direct-messages', widths: ALL, load: inbox },
+      ],
+    });
+    await user.click(await screen.findByRole('button', { name: 'Back to the app' }));
+    expect(await screen.findByRole('heading', { name: 'Inbox stand-in' })).toBeInTheDocument();
+    expect(inbox).toHaveBeenCalledTimes(2);
+    // The crash itself was logged, as it should be.
+    consoleError.mockClear();
   });
 });

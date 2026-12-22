@@ -40,6 +40,13 @@ export const List = defineScreen(bigCommunityScenario, PATH, { extraHandlers: [d
 
 export const ListLight = edgeScreen(bigCommunityScenario, PATH, { extraHandlers: [discover], theme: LIGHT });
 
+/** In a call: the call bar under the screen; the column above it scrolls, nothing is covered. */
+export const InCallLight = edgeScreen(bigCommunityScenario, PATH, {
+  extraHandlers: [discover],
+  theme: LIGHT,
+  voice: true,
+});
+
 /** A brand-new user in no community. */
 export const Empty = defineScreen(emptyUserScenario, PATH);
 

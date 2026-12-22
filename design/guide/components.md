@@ -15,12 +15,12 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-eight components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Fifty-nine components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
-Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, PanelPane, and the chat pieces
+Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
 UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
@@ -1418,6 +1418,31 @@ stories: `kit-call-stack-bounded`, `kit-call-stack-bounded-light`,
 
 Stories: `kit-call-stack--bounded`, `kit-call-stack--bounded-light`,
 `kit-call-stack--keyboard`, `kit-call-stack--bar-only`.
+
+## CallFooter
+
+The call slot under a screen that has no islands.
+
+**Use it when** a screen on [Single column](layouts.md#single-column), or any
+screen with no left column, must keep the call bar during a call. Put it after
+the screen, inside the `AppFrame`, and give it what the call slot holds.
+
+**Do not use it when** the template has a `callBar` slot
+([Three islands](layouts.md#three-islands), settings): use that slot. Do not put
+it inside the screen's own card, and do not use it for anything but the call.
+
+It takes its own height, so the screen above shrinks and scrolls and is never
+covered. It is centred and no wider than the `wide` single column. Layout only:
+no surface colour, no padding, no landmark.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`children`|content|none (required)|The call slot's content (the call bar, its video, the voice notice).|
+
+Web kit only so far; the native kit has not caught up (see
+[Extending the system](extending.md#the-native-kit-is-catching-up)).
+
+Stories: `kit-call-footer--bar`, `kit-call-footer--bar-light`.
 
 ## Chat pieces
 

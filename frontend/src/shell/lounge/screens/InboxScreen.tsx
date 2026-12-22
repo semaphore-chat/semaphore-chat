@@ -10,10 +10,11 @@
  */
 import { useCallback, useEffect, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Button, ChatPane, Icon, Stack, Text } from '../../../kit';
+import { Button, ChatPane, Icon, Stack, Text, useWidthRange } from '../../../kit';
 import { legacyGroupRedirect } from '../../../data/inbox';
 import { noteReplacing } from '../../routeMemory';
 import { NewDmSheetConnected } from '../pieces/inbox/NewDmSheet';
+import { FirstStep, useFirstStep } from '../pieces/inbox/firstStep';
 import type { ThreeIslandsScreen } from '../screen';
 
 export function InboxHome(): JSX.Element | null {
@@ -22,6 +23,9 @@ export function InboxHome(): JSX.Element | null {
   const target = legacyGroupRedirect(search);
   const [composing, setComposing] = useState(false);
   const closeComposer = useCallback(() => setComposing(false), []);
+  // A phone shows the list, not this centre: the list has the first step there.
+  const firstStep = useFirstStep();
+  const showFirstStep = useWidthRange() !== 'phone' && firstStep.show;
 
   useEffect(() => {
     if (target === null) return;
@@ -30,17 +34,28 @@ export function InboxHome(): JSX.Element | null {
   }, [target, navigate]);
 
   if (target !== null) return null;
+  const newMessage = (
+    <Button variant={showFirstStep ? 'ghost' : 'soft'} startIcon={<Icon name="Pencil" />} onClick={() => setComposing(true)}>
+      New message
+    </Button>
+  );
   return (
     <ChatPane
       state={
         <Stack gap="xs" align="start">
-          <Text variant="title" as="h1">
-            Your inbox
-          </Text>
-          <Text tone="secondary">Pick a conversation or a mention from the list.</Text>
-          <Button variant="soft" startIcon={<Icon name="Pencil" />} onClick={() => setComposing(true)}>
-            New message
-          </Button>
+          {showFirstStep ? (
+            <FirstStep canCreate={firstStep.canCreate} as="h1">
+              {newMessage}
+            </FirstStep>
+          ) : (
+            <>
+              <Text variant="title" as="h1">
+                Your inbox
+              </Text>
+              <Text tone="secondary">Pick a conversation or a mention from the list.</Text>
+              {newMessage}
+            </>
+          )}
           <NewDmSheetConnected open={composing} onClose={closeComposer} />
         </Stack>
       }

@@ -5,6 +5,7 @@
  */
 import { delay, http, HttpResponse } from 'msw';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
+import { channelVoiceState } from '../fixtures/edge/voice';
 import { defineScreen } from '../fixtures/screenStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 
@@ -20,8 +21,9 @@ const person = (id: string, fields: Record<string, unknown>) => ({
   ...fields,
 });
 
-const show = (id: string, answer: () => Response | Promise<Response>) =>
+const show = (id: string, answer: () => Response | Promise<Response>, voiceState?: ReturnType<typeof channelVoiceState>) =>
   defineScreen(bigCommunityScenario, `/profile/${id}?design=lounge`, {
+    voiceState,
     extraHandlers: [
       http.get(`/api/users/${id}`, answer),
       http.get('/api/presence/user/:id', ({ params }) => HttpResponse.json({ userId: params.id, isOnline: true })),
@@ -29,7 +31,7 @@ const show = (id: string, answer: () => Response | Promise<Response>) =>
     ],
   });
 
-export const Loaded = show('u-aiko', () =>
+const aiko = () =>
   HttpResponse.json(
     person('u-aiko', {
       username: 'aiko',
@@ -39,8 +41,12 @@ export const Loaded = show('u-aiko', () =>
       status: 'Mixing the new single 🎧',
       bio: 'Bass, synths and too many cables.\nAsk me about modular.',
     }),
-  ),
-);
+  );
+
+export const Loaded = show('u-aiko', aiko);
+
+/** In a call: the call bar stays under the screen, at every width. */
+export const InCall = show('u-aiko', aiko, channelVoiceState({ id: 'vc-squad', name: 'Squad Up', communityId: 'community-1' }, {}));
 
 /** A long name, handle, status and bio: they wrap, and the column scrolls. */
 export const LongContent = show('u-long', () =>

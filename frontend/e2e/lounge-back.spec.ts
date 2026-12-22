@@ -294,3 +294,33 @@ test.describe('Android Back on a tablet (820 px, touch)', () => {
     }
   });
 });
+
+test.describe('Leaving a community on a touch device (412 px)', () => {
+  // The confirmation dialog holds a history entry of its own while the leave replaces the community's page twice
+  // (`/`, then the inbox): the address bar must end right and Back must work.
+  test('ends on the inbox, with a right address bar and a working Back', async ({ browser, request }) => {
+    const world = await loungeWorld(request);
+    const { context, page } = await openTouchSession(browser, world.member);
+    try {
+      await page.goto('/#/communities?design=lounge');
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
+      await page.getByRole('link', { name: world.c1.name }).tap();
+      await page.getByRole('button', { name: `${world.c1.name}, community menu` }).tap();
+      await page.getByRole('menuitem', { name: 'Leave community' }).tap();
+      const dialog = page.getByRole('dialog', { name: `Leave ${world.c1.name}?` });
+      await dialog.getByRole('button', { name: 'Leave community' }).tap();
+
+      await expect(page.getByText(`Left ${world.c1.name}`)).toBeVisible(EVENTUAL);
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      await expect(page.getByRole('heading', { name: 'Inbox', level: 2 })).toBeVisible(EVENTUAL);
+      await expect(dialog).toHaveCount(0);
+
+      await page.goBack();
+      await expect(page).toHaveURL(/#\/communities(\?design=lounge)?$/, EVENTUAL);
+      await expect(page.getByRole('heading', { name: 'Communities', level: 1 })).toBeVisible(EVENTUAL);
+      await expect(page.getByRole('link', { name: world.c1.name })).toHaveCount(0);
+    } finally {
+      await context.close();
+    }
+  });
+});

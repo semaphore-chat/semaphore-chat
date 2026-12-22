@@ -4,9 +4,9 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
-import { Route, Routes, useLocation } from 'react-router-dom';
+import { HashRouter, Route, Routes, useLocation, useNavigate, type NavigateFunction } from 'react-router-dom';
 import { server } from '../../msw/server';
 import { renderWithProviders } from '../../test-utils';
 import { KitProvider } from '../../../kit';
@@ -47,7 +47,10 @@ beforeEach(() => {
   );
 });
 
+let navigate: NavigateFunction;
+
 function Where(): React.JSX.Element {
+  navigate = useNavigate();
   return <p data-testid="where">{useLocation().pathname}</p>;
 }
 
@@ -96,17 +99,47 @@ describe('Create a community', () => {
     expect(screen.getByTestId('where')).toHaveTextContent('/community/create');
   });
 
-  it('Cancel goes back to the screen before; opened on its own it goes home', async () => {
-    notePathname('/community/c-1');
+  /** On the hash router, as the app: Cancel reads the router's index in `history.state`. */
+  function renderOnHash(from: string) {
+    window.history.replaceState(null, '', `#${from}`);
+    return renderWithProviders(
+      <HashRouter>
+        <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+          <Routes>
+            <Route path="/community/create" element={<Body params={{}} />} />
+            <Route path="*" element={null} />
+          </Routes>
+          <Where />
+        </KitProvider>
+      </HashRouter>,
+      { withRouter: false },
+    );
+  }
+  const where = () => screen.getByTestId('where').textContent;
+
+  it('Cancel goes back to the screen before', async () => {
+    const { user } = renderOnHash('/community/c-1');
+    await act(() => navigate('/community/create'));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(where()).toBe('/community/c-1'));
+  });
+
+  it('Cancel on a link opened on its own goes home', async () => {
+    const { user } = renderOnHash('/community/create');
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(where()).toBe('/'));
+  });
+
+  it("Cancel on the first entry, after the browser's Back, goes home", async () => {
+    const { user } = renderOnHash('/community/create');
+    await act(() => navigate('/friends'));
+    act(() => window.history.back());
+    await waitFor(() => expect(where()).toBe('/community/create'));
+    // The frame's memory says another screen was shown before: it is ahead in history, not below.
+    notePathname('/friends');
     notePathname('/community/create');
-    const first = renderCreate(['/community/c-1', '/community/create']);
-    await first.user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/community/c-1'));
-    first.unmount();
-    forgetRouteMemory();
-    const second = renderCreate();
-    await second.user.click(await screen.findByRole('button', { name: 'Cancel' }));
-    await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/$/));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(where()).toBe('/'));
   });
 
   it('without CREATE_COMMUNITY it says so instead of the form', async () => {

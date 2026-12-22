@@ -108,6 +108,41 @@ describe('LoungeRoot', () => {
   });
 });
 
+describe('a bare screen during a call', () => {
+  const inCall: Partial<VoiceState> = {
+    isConnected: true,
+    currentChannelId: 'vc-1',
+    channelName: 'Squad Up',
+    communityId: 'c-1',
+    contextType: VoiceSessionType.Channel,
+  };
+  const bare = (blank?: boolean): LoungeRoute => ({
+    path: '/x',
+    widths: ['wide'],
+    load: async () => ({ default: { template: 'bare', blank, Body: () => <p>bare screen</p>, useTitle: () => null } }),
+  });
+
+  it('has the call bar under it: Mute, Deafen and Leave', async () => {
+    renderLounge({ kind: 'lounge', route: bare(), params: {} }, inCall);
+    expect(await screen.findByRole('button', { name: 'Leave call' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^(Mute|Unmute)/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^(Deafen|Undeafen)/ })).toBeInTheDocument();
+    expect(screen.getByText('bare screen')).toBeInTheDocument();
+  });
+
+  it('out of a call there is none', async () => {
+    renderLounge({ kind: 'lounge', route: bare(), params: {} });
+    await screen.findByText('bare screen');
+    expect(screen.queryByRole('button', { name: 'Leave call' })).toBeNull();
+  });
+
+  it('a redirect (it shows nothing) has none', async () => {
+    renderLounge({ kind: 'lounge', route: bare(true), params: {} }, inCall);
+    await screen.findByText('bare screen');
+    expect(screen.queryByRole('button', { name: 'Leave call' })).toBeNull();
+  });
+});
+
 describe('the marker screen', () => {
   it('shows the display name, "Not in a call" and the way back', async () => {
     const { user: events } = renderLounge({ kind: 'lounge', route: marker, params: {} });
