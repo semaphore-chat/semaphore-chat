@@ -328,9 +328,10 @@ export class ChannelAccessService {
       overwrites?: Omit<OverwriteInput, 'userId'>[];
       private?: boolean;
     } = {},
+    db: Prisma.TransactionClient = this.databaseService,
   ): Promise<Set<string>> {
     if (userIds.length === 0) return new Set();
-    const channel = await this.databaseService.channel.findUnique({
+    const channel = await db.channel.findUnique({
       where: { id: channelId },
       select: CHANNEL_PERMISSION_SELECT,
     });
@@ -351,7 +352,7 @@ export class ChannelAccessService {
     const viewers = new Set<string>();
     // Bounded statements: the list can be a whole community
     for (let i = 0; i < userIds.length; i += ID_CHUNK) {
-      const members = await this.databaseService.membership.findMany({
+      const members = await db.membership.findMany({
         where: {
           AND: [where, { userId: { in: userIds.slice(i, i + ID_CHUNK) } }],
         },
@@ -381,6 +382,104 @@ export class ChannelAccessService {
     if (rows.length === 0) return true;
     const visible = new Set(await this.visibleChannelIds(userId, communityId));
     return rows.every((r) => visible.has(r.channelId));
+  }
+
+  /**
+   * For a public channel about to turn private, inside that transaction and
+   * with the channel locked: drops the member-list rows of everyone who can't
+   * see it now. Public channels collect rows nobody chose (general lists
+   * everyone who joined), and a row would give the channel back to someone
+   * whose role is denied View.
+   */
+  async dropHiddenListRows(
+    tx: Prisma.TransactionClient,
+    channelId: string,
+  ): Promise<void> {
+    const channel = await tx.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel) return;
+    await tx.channelMembership.deleteMany({
+      where: {
+        channelId,
+        user: { memberships: { none: viewerWhere(channel) } },
+      },
+    });
+  }
+
+  /**
+   * seesRoleViewChannels again, inside the transaction that hands the role
+   * out or takes it away. Call this first: it locks the channels concerned
+   * (against overwrite saves, privacy changes and member-list removals, not
+   * against messages) and returns their ids. Then lock the users, then call
+   * stillSeesChannels.
+   */
+  async lockRoleViewChannels(
+    tx: Prisma.TransactionClient,
+    roleId: string,
+    side: 'allow' | 'deny',
+  ): Promise<string[]> {
+    const rows = await tx.channelPermissionOverwrite.findMany({
+      where: { roleId, [side]: { has: RbacActions.READ_CHANNEL } },
+      select: { channelId: true },
+    });
+    const ids = rows.map((r) => r.channelId).sort();
+    if (ids.length > 0) {
+      await tx.$queryRaw`
+        SELECT "id" FROM "Channel" WHERE "id" IN (${Prisma.join(ids)})
+        ORDER BY "id" FOR NO KEY UPDATE`;
+    }
+    return ids;
+  }
+
+  /** Whether the user sees all of them, keeping their own roles locked. */
+  async stillSeesChannels(
+    tx: Prisma.TransactionClient,
+    userId: string,
+    channelIds: string[],
+  ): Promise<boolean> {
+    if (channelIds.length === 0) return true;
+    await this.lockUserRoles(tx, userId);
+    for (const channelId of channelIds) {
+      const seen = await this.viewersAmong(channelId, [userId], {}, tx);
+      if (!seen.has(userId)) return false;
+    }
+    return true;
+  }
+
+  /** Makes taking a role from this user wait for the transaction. */
+  async lockUserRoles(
+    tx: Prisma.TransactionClient,
+    userId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id" FROM "UserRoles" WHERE "userId" = ${userId} FOR SHARE`;
+  }
+
+  /**
+   * The channels the user sees, or saw, with `roleId` held or not: what a role
+   * assignment or removal that is already stored changed.
+   */
+  async visibleChannelIdsWithRole(
+    userId: string,
+    communityId: string,
+    roleId: string,
+    held: boolean,
+  ): Promise<Set<string>> {
+    const [channels, ctx] = await Promise.all([
+      this.loadChannels([communityId]),
+      this.loadUserContext(userId, [communityId]),
+    ]);
+    const roleIds = new Set(ctx.roleIdsByCommunity.get(communityId) ?? []);
+    if (held) roleIds.add(roleId);
+    else roleIds.delete(roleId);
+    ctx.roleIdsByCommunity.set(communityId, [...roleIds]);
+    return new Set(
+      channels
+        .filter((c) => ctx.isOwner || canViewChannel(this.inputFor(ctx, c)))
+        .map((c) => c.id),
+    );
   }
 
   /**

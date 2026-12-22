@@ -24,6 +24,7 @@ import { WebsocketService } from '@/websocket/websocket.service';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { RoomName } from '@/common/utils/room-name.util';
 import { PermissionsService } from '@/roles/permissions.service';
+import { lockMembershipShared } from '@/channels/channel-lock.util';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import {
   effectiveForRoleSet,
@@ -219,6 +220,12 @@ export class ChannelPermissionsService {
       written = await this.databaseService.$transaction(async (tx) => {
         // Serializes saves of this channel until commit
         await tx.$queryRaw`SELECT "id" FROM "Channel" WHERE "id" = ${channelId} FOR UPDATE`;
+        const judgesView = viewChanged && actor.role !== InstanceRole.OWNER;
+        // A kick of the saver waits (users and memberships before roles)
+        if (judgesView) {
+          await lockMembershipShared(tx, actor.id, channel.communityId);
+          await this.channelAccessService.lockUserRoles(tx, actor.id);
+        }
         // A role delete locks the role, then its overwrite rows: take the
         // roles first too. One deleted meanwhile is for validation to report.
         if (targetRoleIds.length > 0) {
@@ -244,6 +251,11 @@ export class ChannelPermissionsService {
           (await this.positionsMoved(tx, channel.communityId, positions))
         ) {
           return false;
+        }
+
+        // Again under the lock: the saver may have lost the channel meanwhile
+        if (judgesView) {
+          await this.assertKeepsView(channelId, actor.id, rows, tx);
         }
 
         await tx.channelPermissionOverwrite.deleteMany({
@@ -310,6 +322,33 @@ export class ChannelPermissionsService {
     );
     if (!caps) throw new NotFoundException('Channel not found');
     return caps;
+  }
+
+  /** The saver sees the channel now, and still would with `rows`. */
+  private async assertKeepsView(
+    channelId: string,
+    actorId: string,
+    rows: OverwriteRow[],
+    database?: Prisma.TransactionClient,
+  ): Promise<void> {
+    const sees = (change: { overwrites?: typeof rows }) =>
+      this.channelAccessService.viewersAmong(
+        channelId,
+        [actorId],
+        change,
+        database,
+      );
+    // One after the other: a transaction has one connection
+    if (!(await sees({})).has(actorId)) {
+      throw new ForbiddenException(
+        'Only people who can see this channel can change who sees it',
+      );
+    }
+    if (!(await sees({ overwrites: rows })).has(actorId)) {
+      throw new ForbiddenException(
+        'This would hide the channel from you; keep a role of yours allowed',
+      );
+    }
   }
 
   /** The preset and overwrites a save replaces, with their content hash. */
@@ -464,20 +503,7 @@ export class ChannelPermissionsService {
     );
     const proposed = { overwrites: rows };
     if (viewChanged) {
-      const [now, then] = await Promise.all([
-        this.channelAccessService.viewersAmong(channelId, [actor.id]),
-        this.channelAccessService.viewersAmong(channelId, [actor.id], proposed),
-      ]);
-      if (!now.has(actor.id)) {
-        throw new ForbiddenException(
-          'Only people who can see this channel can change who sees it',
-        );
-      }
-      if (!then.has(actor.id)) {
-        throw new ForbiddenException(
-          'This would hide the channel from you; keep a role of yours allowed',
-        );
-      }
+      await this.assertKeepsView(channelId, actor.id, rows);
     }
 
     // 2. Role hierarchy (as moderation; lower position = higher rank).

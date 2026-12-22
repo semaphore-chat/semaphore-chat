@@ -1098,8 +1098,30 @@ describe('RoomSubscriptionHandler', () => {
       );
     });
 
-    it('tells only that user their channel list changed', async () => {
+    it('does not tell someone who still sees it that it was removed', async () => {
       channelAccessService.canViewChannel.mockResolvedValue(true);
+
+      await handler.onChannelMembershipRemoved({
+        userId: 'user-123',
+        channelId: 'channel-456',
+        communityId: 'community-789',
+      });
+
+      expect(websocketService.sendToRoom).not.toHaveBeenCalledWith(
+        expect.anything(),
+        ServerEvents.PRIVATE_CHANNEL_REMOVED,
+        expect.anything(),
+      );
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'user:user-123',
+        ServerEvents.CHANNEL_PERMISSIONS_UPDATED,
+        { communityId: 'community-789', channelId: 'channel-456' },
+      );
+    });
+
+    it('tells only that user their channel list changed', async () => {
+      channelAccessService.canViewChannel.mockResolvedValue(false);
+      mockDatabase.channel.findUnique.mockResolvedValue({ type: 'TEXT' });
 
       await handler.onChannelMembershipRemoved({
         userId: 'user-123',
@@ -2077,6 +2099,10 @@ describe('RoomSubscriptionHandler', () => {
         communityIds: new Set(['community-456']),
         channelIds: new Set(['ch-1']),
       });
+      // Before the change the user saw ch-2 and not ch-1
+      channelAccessService.visibleChannelIdsWithRole.mockResolvedValue(
+        new Set(['ch-2']),
+      );
     });
 
     it('joins what the user now sees, leaves the rest and tells them', async () => {
@@ -2120,6 +2146,112 @@ describe('RoomSubscriptionHandler', () => {
         'user:user-1',
         ['ch-2'],
       );
+    });
+
+    const channelEvents = () =>
+      websocketService.sendToRoom.mock.calls.filter(([, type]) =>
+        [
+          ServerEvents.PRIVATE_CHANNEL_ADDED,
+          ServerEvents.PRIVATE_CHANNEL_REMOVED,
+        ].includes(type as never),
+      );
+
+    it('says nothing about channels whose visibility did not change', async () => {
+      channelAccessService.visibleChannelIdsWithRole.mockResolvedValue(
+        new Set(['ch-1']),
+      );
+
+      await handler.onRoleUnassigned(event);
+
+      // ch-2 was never seen: telling them would give away its id
+      expect(channelEvents()).toEqual([]);
+      expect(
+        channelAccessService.visibleChannelIdsWithRole,
+      ).toHaveBeenCalledWith('user-1', 'community-456', 'role-1', true);
+    });
+
+    it('sends no channel events for the role given on joining', async () => {
+      await handler.onRoleAssigned({ ...event, roleName: 'r', joined: true });
+
+      expect(channelEvents()).toEqual([]);
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'community:community-456',
+        ServerEvents.ROLE_ASSIGNED,
+        { ...event, roleName: 'r' },
+      );
+    });
+
+    describe('when access cannot be read', () => {
+      beforeEach(() => {
+        jest.useFakeTimers();
+        mockDatabase.channel.findMany.mockImplementation((args: any) =>
+          Promise.resolve(
+            args?.where?.type
+              ? []
+              : [{ id: 'ch-1' }, { id: 'ch-2' }, { id: 'open' }],
+          ),
+        );
+        channelAccessService.publicChannelIds.mockResolvedValue(
+          new Set(['open']),
+        );
+        channelAccessService.currentAccess.mockRejectedValueOnce(
+          new Error('db'),
+        );
+      });
+
+      afterEach(() => {
+        jest.useRealTimers();
+      });
+
+      it('takes the sockets out of every channel not everyone sees, then retries', async () => {
+        await handler.onRoleUnassigned(event);
+
+        expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          ['ch-1', 'ch-2'],
+        );
+        expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+
+        await jest.advanceTimersByTimeAsync(1000);
+
+        expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          ['ch-1'],
+        );
+      });
+
+      it('takes them out of every channel when the restricted ones are unknown', async () => {
+        channelAccessService.publicChannelIds.mockRejectedValue(
+          new Error('db'),
+        );
+
+        await handler.onRoleUnassigned(event);
+
+        expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          ['ch-1', 'ch-2', 'open'],
+        );
+      });
+
+      it('disconnects them when not even the channel ids can be read', async () => {
+        mockDatabase.channel.findMany.mockRejectedValue(new Error('db'));
+
+        await handler.onRoleUnassigned(event);
+
+        expect(websocketService.disconnectSockets).toHaveBeenCalledWith(
+          'user:user-1',
+        );
+      });
+
+      it('stops retrying after a bounded number of attempts', async () => {
+        channelAccessService.currentAccess.mockRejectedValue(new Error('db'));
+
+        await handler.onRoleUnassigned(event);
+        await jest.advanceTimersByTimeAsync(10 * 60_000);
+
+        expect(channelAccessService.currentAccess).toHaveBeenCalledTimes(4);
+        expect(websocketService.joinSocketsToRoom).not.toHaveBeenCalled();
+      });
     });
   });
 

@@ -408,5 +408,44 @@ describe('Channel viewers (e2e)', () => {
       }
       expect(mismatches).toEqual([]);
     }, 300000);
+
+    const publicCombos = combos.filter((c) => !c.isPrivate);
+    it(`turning private shows nobody a channel they couldn't see, in all ${publicCombos.length} setups`, async () => {
+      const gained: string[] = [];
+      for (const combo of publicCombos) {
+        // Everyone is on the member list, as after joining general
+        const id = await channel(false, [...WHO]);
+        const rows = [
+          { targetType: OverwriteTarget.EVERYONE, ...data(combo.everyone) },
+          { targetType: OverwriteTarget.ROLE, roleId: roleA, ...data(combo.a) },
+          { targetType: OverwriteTarget.ROLE, roleId: roleB, ...data(combo.b) },
+          ...(['ab', 'plain'] as const).map((who) => ({
+            targetType: OverwriteTarget.MEMBER,
+            userId: f.id[who],
+            ...data(combo.member),
+          })),
+        ].filter((r) => r.allow.length + r.deny.length > 0);
+        await f.db.channelPermissionOverwrite.createMany({
+          data: rows.map((r) => ({ channelId: id, ...r })),
+        });
+
+        const before = new Set(await access.viewerUserIds(id));
+        await f
+          .http()
+          .patch(`/api/channels/${id}`)
+          .set('Authorization', f.bearer('owner'))
+          .send({ isPrivate: true })
+          .expect(200);
+        const after = await access.viewerUserIds(id);
+        for (const userId of after) {
+          if (!before.has(userId)) {
+            const who = WHO.find((w) => f.id[w] === userId);
+            gained.push(`${JSON.stringify(combo)} ${who}`);
+          }
+        }
+        await f.db.channel.delete({ where: { id } });
+      }
+      expect(gained).toEqual([]);
+    }, 300000);
   });
 });

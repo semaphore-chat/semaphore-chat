@@ -54,6 +54,9 @@ import {
 /** How often a channel room is re-synced while its access keeps changing. */
 const MAX_SYNC_ROUNDS = 5;
 
+/** Waits between retries of a failed role-change room sync. */
+const SYNC_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
+
 /** How many users one room call or delete covers. */
 const ROOM_CHUNK = 500;
 
@@ -451,78 +454,172 @@ export class RoomSubscriptionHandler {
   }
 
   /**
-   * One person was given or lost a role: put their sockets in (or out of) the
-   * channels where that role decides View, and tell their clients. Their calls
-   * are handled by resyncVoiceGrants. Errors are logged, never thrown.
+   * One person was given (`held`) or lost a role: put their sockets in (or out
+   * of) the channels where that role decides View, and tell their clients
+   * about those whose visibility changed. Their calls are handled by
+   * resyncVoiceGrants. Never throws. If access can't be read, their sockets
+   * leave every channel that may be hidden from them, and it is tried again.
    */
   private async syncUserChannelRooms(
     communityId: string,
     userId: string,
     roleId: string,
+    held: boolean,
   ): Promise<void> {
+    const sync = (affected?: string[]) =>
+      this.applyUserChannelRooms(communityId, userId, roleId, held, affected);
     try {
-      const affected = await this.channelAccessService.channelsAffectedByRole(
-        communityId,
-        roleId,
-      );
-      if (affected.length === 0) return;
-      const visibleNow = async () => {
-        const { channelIds } = await this.channelAccessService.currentAccess(
-          userId,
-          [communityId],
-        );
-        return affected.filter((id) => channelIds.has(id));
-      };
-
-      let visible = await visibleNow();
-      for (let round = 1; ; round++) {
-        const lost = affected.filter((id) => !visible.includes(id));
-        if (lost.length > 0) {
-          this.websocketService.removeSocketsFromRoom(
-            RoomName.user(userId),
-            lost.map((id) => RoomName.channel(id)),
-          );
-        }
-        if (visible.length > 0) {
-          this.websocketService.joinSocketsToRoom(
-            RoomName.user(userId),
-            visible.map((id) => RoomName.channel(id)),
-          );
-        }
-        // Read again, as in syncChannelRoom: a change that committed meanwhile
-        // may have run its own resync before these joins
-        const next = await visibleNow();
-        if (sameIds(visible, next)) break;
-        visible = next;
-        if (round >= MAX_SYNC_ROUNDS) {
-          this.logger.error(
-            `Rooms of ${userId} did not settle after ${MAX_SYNC_ROUNDS} rounds`,
-          );
-          break;
-        }
-      }
-
-      const lost = affected.filter((id) => !visible.includes(id));
-      if (lost.length > 0) {
-        await this.databaseService.threadSubscriber.deleteMany({
-          where: { userId, parentMessage: { channelId: { in: lost } } },
-        });
-      }
-      for (const channelId of affected) {
-        this.websocketService.sendToRoom(
-          RoomName.user(userId),
-          visible.includes(channelId)
-            ? ServerEvents.PRIVATE_CHANNEL_ADDED
-            : ServerEvents.PRIVATE_CHANNEL_REMOVED,
-          { communityId, channelId },
-        );
-      }
+      await sync();
+      return;
     } catch (error) {
       this.logger.error(
         `Failed to sync the channel rooms of ${userId} after a role change`,
         error,
       );
     }
+    const closed = await this.closeChannelRooms(communityId, userId);
+    if (closed) this.retrySync(userId, () => sync(closed), 0);
+  }
+
+  private async applyUserChannelRooms(
+    communityId: string,
+    userId: string,
+    roleId: string,
+    held: boolean,
+    channelIds?: string[],
+  ): Promise<void> {
+    const affected =
+      channelIds ??
+      (await this.channelAccessService.channelsAffectedByRole(
+        communityId,
+        roleId,
+      ));
+    if (affected.length === 0) return;
+    const visibleNow = async () => {
+      const { channelIds } = await this.channelAccessService.currentAccess(
+        userId,
+        [communityId],
+      );
+      return affected.filter((id) => channelIds.has(id));
+    };
+
+    let visible = await visibleNow();
+    for (let round = 1; ; round++) {
+      const lost = affected.filter((id) => !visible.includes(id));
+      if (lost.length > 0) {
+        this.websocketService.removeSocketsFromRoom(
+          RoomName.user(userId),
+          lost.map((id) => RoomName.channel(id)),
+        );
+      }
+      if (visible.length > 0) {
+        this.websocketService.joinSocketsToRoom(
+          RoomName.user(userId),
+          visible.map((id) => RoomName.channel(id)),
+        );
+      }
+      // Read again, as in syncChannelRoom: a change that committed meanwhile
+      // may have run its own resync before these joins
+      const next = await visibleNow();
+      if (sameIds(visible, next)) break;
+      visible = next;
+      if (round >= MAX_SYNC_ROUNDS) {
+        this.logger.error(
+          `Rooms of ${userId} did not settle after ${MAX_SYNC_ROUNDS} rounds`,
+        );
+        break;
+      }
+    }
+
+    const lost = affected.filter((id) => !visible.includes(id));
+    if (lost.length > 0) {
+      await this.databaseService.threadSubscriber.deleteMany({
+        where: { userId, parentMessage: { channelId: { in: lost } } },
+      });
+    }
+    // Only real changes: an event for a channel they never saw would give
+    // away its id
+    const before = await this.channelAccessService.visibleChannelIdsWithRole(
+      userId,
+      communityId,
+      roleId,
+      !held,
+    );
+    for (const channelId of affected) {
+      const sees = visible.includes(channelId);
+      if (sees === before.has(channelId)) continue;
+      this.websocketService.sendToRoom(
+        RoomName.user(userId),
+        sees
+          ? ServerEvents.PRIVATE_CHANNEL_ADDED
+          : ServerEvents.PRIVATE_CHANNEL_REMOVED,
+        { communityId, channelId },
+      );
+    }
+  }
+
+  /**
+   * Takes the user's sockets out of every channel of the community that not
+   * everyone sees, or out of all of them if that can't be told. Returns those
+   * ids, or null if not even they can be read: then the sockets are
+   * disconnected, and join afresh when they reconnect.
+   */
+  private async closeChannelRooms(
+    communityId: string,
+    userId: string,
+  ): Promise<string[] | null> {
+    let ids: string[];
+    try {
+      const channels = await this.databaseService.channel.findMany({
+        where: { communityId },
+        select: { id: true },
+      });
+      ids = channels.map((c) => c.id);
+    } catch (error) {
+      this.logger.error(
+        `Failed to read the channels of ${communityId}, disconnecting ${userId}`,
+        error,
+      );
+      this.websocketService.disconnectSockets(RoomName.user(userId));
+      return null;
+    }
+    try {
+      const open =
+        await this.channelAccessService.publicChannelIds(communityId);
+      ids = ids.filter((id) => !open.has(id));
+    } catch (error) {
+      this.logger.error(
+        `Failed to read the open channels of ${communityId}`,
+        error,
+      );
+    }
+    if (ids.length > 0) {
+      this.websocketService.removeSocketsFromRoom(
+        RoomName.user(userId),
+        ids.map((id) => RoomName.channel(id)),
+      );
+    }
+    return ids;
+  }
+
+  /** Gives the channels back once access can be read again. */
+  private retrySync(
+    userId: string,
+    sync: () => Promise<void>,
+    attempt: number,
+  ): void {
+    if (attempt >= SYNC_RETRY_DELAYS_MS.length) {
+      this.logger.error(
+        `Gave up syncing the channel rooms of ${userId}; reconnecting restores them`,
+      );
+      return;
+    }
+    setTimeout(() => {
+      sync().catch((error) => {
+        this.logger.error(`Retry of the room sync of ${userId} failed`, error);
+        this.retrySync(userId, sync, attempt + 1);
+      });
+    }, SYNC_RETRY_DELAYS_MS[attempt]).unref();
   }
 
   /**
@@ -825,9 +922,12 @@ export class RoomSubscriptionHandler {
         RoomName.channel(channelId),
       );
     }
+    // Someone who still sees it must keep it (and a call in it)
     this.websocketService.sendToRoom(
       RoomName.user(userId),
-      ServerEvents.PRIVATE_CHANNEL_REMOVED,
+      canView
+        ? ServerEvents.CHANNEL_PERMISSIONS_UPDATED
+        : ServerEvents.PRIVATE_CHANNEL_REMOVED,
       { communityId, channelId },
     );
     this.announceViewersChanged(channelId, communityId);
@@ -1274,7 +1374,7 @@ export class RoomSubscriptionHandler {
   }
 
   @OnEvent(RoomEvents.ROLE_ASSIGNED)
-  async onRoleAssigned(event: RoleAssignedEvent): Promise<void> {
+  async onRoleAssigned({ joined, ...event }: RoleAssignedEvent): Promise<void> {
     this.websocketService.sendToRoom(
       RoomName.community(event.communityId),
       ServerEvents.ROLE_ASSIGNED,
@@ -1283,11 +1383,15 @@ export class RoomSubscriptionHandler {
     this.logger.debug(
       `User ${event.userId} assigned role ${event.roleId} in community ${event.communityId}`,
     );
-    await this.syncUserChannelRooms(
-      event.communityId,
-      event.userId,
-      event.roleId,
-    );
+    // Joining syncs the rooms itself, and changed nothing the person saw
+    if (!joined) {
+      await this.syncUserChannelRooms(
+        event.communityId,
+        event.userId,
+        event.roleId,
+        true,
+      );
+    }
     // What they may publish in calls, or whether they may stay
     await this.resyncVoiceGrants(event.communityId, {
       userIds: [event.userId],
@@ -1308,6 +1412,7 @@ export class RoomSubscriptionHandler {
       event.communityId,
       event.userId,
       event.roleId,
+      false,
     );
     // What they may publish in calls, or whether they may stay
     await this.resyncVoiceGrants(event.communityId, {

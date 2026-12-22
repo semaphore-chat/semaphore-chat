@@ -196,6 +196,25 @@ export class WebsocketService {
   }
 
   /**
+   * Drop the connection of every socket in `room`. The session stays: clients
+   * reconnect and join their rooms afresh from the database.
+   */
+  disconnectSockets(room: string): void {
+    if (!this.server) {
+      this.logger.error(
+        'Attempted to disconnect sockets before server was initialized',
+      );
+      return;
+    }
+
+    try {
+      this.server.in(room).disconnectSockets(true);
+    } catch (error) {
+      this.logger.error(`Failed to disconnect sockets in "${room}"`, error);
+    }
+  }
+
+  /**
    * End the session of every socket in `room`, on every instance: tell the
    * client why (SESSION_TERMINATED), then disconnect it. The event is written
    * before the close, so the client receives it first.

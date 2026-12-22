@@ -470,6 +470,26 @@ describe('ChannelsService', () => {
         });
       });
 
+      it('drops the member-list rows of those who cannot see it, before the flip', async () => {
+        await service.update(channelId, { isPrivate: true }, owner);
+
+        expect(channelAccessService.dropHiddenListRows).toHaveBeenCalledWith(
+          mockDatabase,
+          channelId,
+        );
+        expect(
+          channelAccessService.dropHiddenListRows.mock.invocationCallOrder[0],
+        ).toBeLessThan(mockDatabase.channel.update.mock.invocationCallOrder[0]);
+      });
+
+      it('does not put an actor who cannot see it on the member list', async () => {
+        channelAccessService.viewersAmong.mockResolvedValue(new Set());
+
+        await service.update(channelId, { isPrivate: true }, owner);
+
+        expect(mockDatabase.channelMembership.upsert).not.toHaveBeenCalled();
+      });
+
       it('adds no row for an owner outside the community', async () => {
         mockLocks(false, false);
 

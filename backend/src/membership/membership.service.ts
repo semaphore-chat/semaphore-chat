@@ -197,6 +197,7 @@ export class MembershipService {
           userId,
           roleId: memberRole.id,
           roleName: memberRole.name,
+          joined: true,
         });
       }
 

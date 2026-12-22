@@ -10,6 +10,7 @@ import { RoomsService } from '@/rooms/rooms.service';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
 import { loginUser } from './helpers/e2e-app';
+import { lockHarness } from './helpers/lock-harness';
 
 /**
  * Roles allowed or denied View on a channel (#1306): what the person loses or
@@ -33,6 +34,9 @@ describe('Channel role visibility (e2e)', () => {
   let memberRole: string;
   let subject: string;
   let managerRole: string;
+  let generalChannel: string;
+
+  const { hold, waitBlocked } = lockHarness(() => f.db);
 
   const events: { who: Who; event: string; payload: unknown }[] = [];
   const sockets: Socket[] = [];
@@ -213,6 +217,7 @@ describe('Channel role visibility (e2e)', () => {
     const community = await f.community();
     communityId = community.id;
     memberRole = community.memberRole;
+    generalChannel = community.generalChannel;
     await f.join(communityId, 'boss', 'manager', 'member');
     await f.give(communityId, 'boss', community.adminRole);
     managerRole = await f.customRole(
@@ -499,5 +504,126 @@ describe('Channel role visibility (e2e)', () => {
     await save('owner', id, [
       { targetType: 'EVERYONE', allow: [], deny: [VIEW] },
     ]).expect(400);
+  });
+
+  // Turning a channel private must not show it to anyone who couldn't see it
+  const hiddenStaysHidden = async (id: string) => {
+    await as('member').get(`/messages/channel/${id}`).expect(403);
+    expect(await receives('member', id)).toBe(false);
+    await as('owner').patch(`/channels/${id}`, { isPrivate: true }).expect(200);
+    await as('member').get(`/messages/channel/${id}`).expect(403);
+    expect(await receives('member', id)).toBe(false);
+    expect((await listedIn('member', id))[0]).toBe(false);
+  };
+
+  it('turning general private does not give it back to a denied role', async () => {
+    // Everyone who joined is on general's member list
+    expect(
+      await f.db.channelMembership.count({
+        where: { channelId: generalChannel, userId: f.id.member },
+      }),
+    ).toBe(1);
+    await save('owner', generalChannel, [denyView(subject)]).expect(200);
+    await hiddenStaysHidden(generalChannel);
+    // Those who saw it keep their place on the list
+    await as('boss').get(`/messages/channel/${generalChannel}`).expect(200);
+  });
+
+  it('private, public, denied, private again: the old list row does not come back', async () => {
+    const id = await createChannel(true);
+    await as('owner')
+      .post('/channel-membership', { userId: f.id.member, channelId: id })
+      .expect(201);
+    await as('owner')
+      .patch(`/channels/${id}`, { isPrivate: false })
+      .expect(200);
+    await save('owner', id, [denyView(subject)]).expect(200);
+    await hiddenStaysHidden(id);
+  });
+
+  describe('a save overtaken by the saver losing the channel', () => {
+    const listManager = async (channelId: string) =>
+      as('owner')
+        .post('/channel-membership', { userId: f.id.manager, channelId })
+        .expect(201);
+
+    /** As channel-membership remove(): channel lock, then the row goes. */
+    const removing = (channelId: string) =>
+      hold(async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${channelId} FOR SHARE`;
+        await tx.channelMembership.delete({
+          where: {
+            userId_channelId: { userId: f.id.manager, channelId },
+          },
+        });
+      });
+
+    /** Send now; wait until it has answered or is waiting for the lock. */
+    const startAndSettle = async (req: PromiseLike<{ status: number }>) => {
+      let answered = false;
+      const res = Promise.resolve(req).then((r) => {
+        answered = true;
+        return r.status;
+      });
+      await Promise.race([res, waitBlocked(1).catch(() => undefined)]);
+      return { res, answered: () => answered };
+    };
+
+    it('an overwrite save is refused', async () => {
+      const id = await createChannel(true);
+      await listManager(id);
+      const removal = removing(id);
+      await removal.locked;
+      const saving = await startAndSettle(
+        save('manager', id, [allowView(managerRole)]),
+      );
+      await removal.release();
+      expect(await saving.res).toBe(403);
+      await as('manager').get(`/messages/channel/${id}`).expect(403);
+    });
+
+    it('handing out a role that opens it is refused', async () => {
+      const opener = await f.customRole(communityId, 611, [], unique('o'));
+      const id = await createChannel(true);
+      await save('owner', id, [allowView(opener)]).expect(200);
+      await listManager(id);
+      const removal = removing(id);
+      await removal.locked;
+      const give = await startAndSettle(assign('manager', 'manager', opener));
+      await removal.release();
+      expect(await give.res).toBe(403);
+      await as('manager').get(`/messages/channel/${id}`).expect(403);
+    });
+
+    it('taking a role that hides it is refused', async () => {
+      const closer = await f.customRole(communityId, 612, [], unique('c'));
+      const id = await createChannel(true);
+      await save('owner', id, [denyView(closer)]).expect(200);
+      await assign('owner', 'member', closer).expect(204);
+      await listManager(id);
+      const removal = removing(id);
+      await removal.locked;
+      const take = await startAndSettle(unassign('manager', 'member', closer));
+      await removal.release();
+      expect(await take.res).toBe(403);
+    });
+
+    it('removing someone from the member list takes the channel lock', async () => {
+      const id = await createChannel(true);
+      await listManager(id);
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${id} FOR UPDATE`,
+      );
+      await gate.locked;
+      const removal = await startAndSettle(
+        as('owner').delete(
+          `/channel-membership/channel/${id}/user/${f.id.manager}`,
+        ),
+      );
+      expect(removal.answered()).toBe(false);
+      await gate.release();
+      expect(await removal.res).toBeLessThan(300);
+    });
   });
 });

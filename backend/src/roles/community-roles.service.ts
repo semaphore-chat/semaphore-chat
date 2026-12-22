@@ -191,6 +191,7 @@ export class CommunityRolesService {
     ]);
     await this.assertCanChangeRolesOf(actor, st, userId, communityId);
     // Nobody lets someone (themselves included) into a channel they can't see
+    const hidden = 'This role gives access to channels you can’t see';
     if (
       !st.isOwner &&
       !(await this.channelAccessService.seesRoleViewChannels(
@@ -200,12 +201,17 @@ export class CommunityRolesService {
         'allow',
       ))
     ) {
-      throw new ForbiddenException(
-        'This role gives access to channels you can’t see',
-      );
+      throw new ForbiddenException(hidden);
     }
 
-    await this.assignUserToCommunityRole(userId, communityId, roleId);
+    await this.assignUserToCommunityRole(
+      userId,
+      communityId,
+      roleId,
+      undefined,
+      undefined,
+      st.isOwner ? {} : { seenBy: { actorId: actor.id, message: hidden } },
+    );
   }
 
   /**
@@ -253,8 +259,12 @@ export class CommunityRolesService {
       where: { id: roleId },
       select: { communityId: true, position: true },
     });
+    const hides =
+      'This role hides channels you can’t see; only someone who sees them can remove it';
+    let checkView = false;
     if (role?.communityId === communityId) {
       const st = await this.standing(actor, communityId);
+      checkView = !st.isOwner;
       this.assertRoleBelowActor(st, role.position);
       await this.assertCanChangeRolesOf(actor, st, userId, communityId);
       if (
@@ -266,9 +276,7 @@ export class CommunityRolesService {
           'deny',
         ))
       ) {
-        throw new ForbiddenException(
-          'This role hides channels you can’t see; only someone who sees them can remove it',
-        );
+        throw new ForbiddenException(hides);
       }
       if (userId === actor.id && !st.isTop) {
         // A role that denies something in a channel is a restriction: the
@@ -291,8 +299,30 @@ export class CommunityRolesService {
       actor.role === InstanceRole.OWNER && userId !== actor.id;
     const pendingBumps: EpochBump[] = [];
     await this.databaseService.$transaction(async (tx) => {
+      let closed: string[] = [];
+      if (checkView) {
+        await lockCommunityShared(tx, communityId);
+        closed = await this.channelAccessService.lockRoleViewChannels(
+          tx,
+          roleId,
+          'deny',
+        );
+        if (closed.length > 0) {
+          await lockMembershipShared(tx, actor.id, communityId);
+        }
+      }
+      // Before the actor's roles are share-locked: it takes them exclusively
       if (!ownerOnOther) {
         await this.assertKeepsTopHolder(tx, userId, communityId, [roleId]);
+      }
+      if (
+        !(await this.channelAccessService.stillSeesChannels(
+          tx,
+          actor.id,
+          closed,
+        ))
+      ) {
+        throw new ForbiddenException(hides);
       }
       await this.removeUserFromCommunityRole(
         userId,
@@ -533,12 +563,40 @@ export class CommunityRolesService {
     roleId: string,
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
-    options: { skipExisting?: boolean } = {},
+    options: {
+      skipExisting?: boolean;
+      /** Refuse unless the actor still sees every channel the role opens. */
+      seenBy?: { actorId: string; message: string };
+    } = {},
   ): Promise<void> {
     const insert = async (database: Prisma.TransactionClient) => {
       await lockCommunityShared(database, communityId);
-      if (!(await lockMembershipShared(database, userId, communityId))) {
+      const { seenBy } = options;
+      const opened = seenBy
+        ? await this.channelAccessService.lockRoleViewChannels(
+            database,
+            roleId,
+            'allow',
+          )
+        : [];
+      // Users in id order; a gone actor membership fails the check below
+      const lock = new Map<string, boolean>();
+      const users = opened.length ? [userId, seenBy!.actorId] : [userId];
+      for (const id of [...new Set(users)].sort()) {
+        lock.set(id, await lockMembershipShared(database, id, communityId));
+      }
+      if (!lock.get(userId)) {
         throw new BadRequestException('User is not a member of this community');
+      }
+      if (
+        seenBy &&
+        !(await this.channelAccessService.stillSeesChannels(
+          database,
+          seenBy.actorId,
+          opened,
+        ))
+      ) {
+        throw new ForbiddenException(seenBy.message);
       }
 
       // Verify the role belongs to this community

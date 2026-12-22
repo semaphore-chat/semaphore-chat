@@ -44,6 +44,8 @@ describe('CommunityRolesService', () => {
     service = unit;
     channelAccess = unitRef.get(ChannelAccessService);
     channelAccess.seesRoleViewChannels.mockResolvedValue(true);
+    channelAccess.lockRoleViewChannels.mockResolvedValue([]);
+    channelAccess.stillSeesChannels.mockResolvedValue(true);
     permissionsCacheService = unitRef.get(PermissionsCacheService);
     // Rank is covered end to end in test/role-hierarchy.e2e-spec.ts
     unitRef
@@ -1096,6 +1098,8 @@ describe('CommunityRolesService', () => {
       permissionsService.instanceOwnerIds.mockResolvedValue(new Set());
       channelAccess = unitRef.get(ChannelAccessService);
       channelAccess.seesRoleViewChannels.mockResolvedValue(true);
+      channelAccess.lockRoleViewChannels.mockResolvedValue([]);
+      channelAccess.stillSeesChannels.mockResolvedValue(true);
       mockDatabase.role.findUnique.mockResolvedValue({
         communityId,
         position: 60,

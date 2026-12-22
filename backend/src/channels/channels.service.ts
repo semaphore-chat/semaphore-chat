@@ -326,12 +326,30 @@ export class ChannelsService {
             throw new ConflictException('The channel just changed. Try again.');
           }
 
+          const hiding =
+            // channel-visibility: public -> private
+            !!locked && !locked.isPrivate && !!updateChannelDto.isPrivate;
+          // Judged while still public: whoever can't see it now must not be on
+          // the list that decides who sees it from here on
+          let actorSees = false;
+          if (hiding) {
+            await this.channelAccessService.dropHiddenListRows(tx, id);
+            actorSees = (
+              await this.channelAccessService.viewersAmong(
+                id,
+                [actor.id],
+                {},
+                tx,
+              )
+            ).has(actor.id);
+          }
+
           const channel = await tx.channel.update({
             where: { id },
             data: updateChannelDto,
           });
           // channel-visibility: keeps the actor on the member list after hiding it
-          if (locked && !locked.isPrivate && updateChannelDto.isPrivate) {
+          if (actorSees) {
             if (await lockMembershipShared(tx, actor.id, channel.communityId)) {
               // channel-visibility: writes the actor's own membership row
               await tx.channelMembership.upsert({

@@ -146,6 +146,22 @@ describe('ChannelAccessService', () => {
     });
   });
 
+  describe('channelsAffectedByRole', () => {
+    it('is every private channel once the role and its rows are deleted', async () => {
+      db.channelPermissionOverwrite.findMany.mockResolvedValue([]);
+      db.role.findUnique.mockResolvedValue(null);
+      db.channel.findMany.mockResolvedValue([{ id: 'private-1' }]);
+
+      await expect(
+        service.channelsAffectedByRole(COMMUNITY, 'gone'),
+      ).resolves.toEqual(['private-1']);
+      expect(db.channel.findMany).toHaveBeenCalledWith({
+        where: { communityId: COMMUNITY, isPrivate: true },
+        select: { id: true },
+      });
+    });
+  });
+
   describe('viewerUserIds', () => {
     const role = (roleId: string, allow: A[], deny: A[]) => ({
       targetType: OverwriteTarget.ROLE,

@@ -276,6 +276,9 @@ export class ChannelMembershipService {
     // Remove the membership, and the thread subscriptions in the channel
     // (no reply notifications once access is gone)
     await this.databaseService.$transaction(async (tx) => {
+      // A permission save or role change checking who can see the channel
+      // waits for this removal, or this waits for it
+      await lockChannel(tx, channelId, 'SHARE');
       await tx.channelMembership.delete({
         where: {
           userId_channelId: {
