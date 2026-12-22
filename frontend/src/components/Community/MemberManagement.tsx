@@ -10,6 +10,7 @@ import {
   Chip,
   Divider,
   IconButton,
+  TextField,
 } from "@mui/material";
 import { useTheme } from "@mui/material/styles";
 import { Delete as DeleteIcon, PersonAdd as PersonAddIcon, Settings as SettingsIcon } from "@mui/icons-material";
@@ -20,12 +21,13 @@ import {
 } from "../../api-client/@tanstack/react-query.gen";
 import { useAllCommunityMembers } from "../../hooks/useAllCommunityMembers";
 import { useUserPermissions } from "../../features/roles/useUserPermissions";
-import { userControllerFindAllUsersOptions } from "../../api-client/@tanstack/react-query.gen";
-import type { UserControllerFindAllUsersData } from "../../api-client/types.gen";
+import { userControllerSearchUsersOptions } from "../../api-client/@tanstack/react-query.gen";
+import { useDebounce } from "../../hooks/useDebounce";
 import UserAvatar from "../Common/UserAvatar";
 import RoleAssignmentDialog from "./RoleAssignmentDialog";
 import ConfirmDialog from "../Common/ConfirmDialog";
 import { invalidateMemberQueries } from "../../utils/queryInvalidation";
+import { getErrorMessage } from "../../utils/format";
 import { logger } from "../../utils/logger";
 
 /** From this card width (the wide community settings column) each row shows when the member joined. */
@@ -40,7 +42,10 @@ interface MemberManagementProps {
 
 const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
   const theme = useTheme();
-  const usersPerPage = 10;
+  const [userSearch, setUserSearch] = useState("");
+  const searchText = userSearch.trim();
+  const debouncedSearch = useDebounce(searchText, 300);
+  const [addFailure, setAddFailure] = useState<string | null>(null);
   const [confirmRemoveOpen, setConfirmRemoveOpen] = useState(false);
   const [userToRemove, setUserToRemove] = useState<{id: string, name: string} | null>(null);
   const [roleAssignmentOpen, setRoleAssignmentOpen] = useState(false);
@@ -53,18 +58,6 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
     isLoading: loadingMembers,
     error: membersError,
   } = useAllCommunityMembers(communityId);
-
-  const {
-    data: usersData,
-    isLoading: loadingUsers,
-    error: usersError,
-  } = useQuery(
-    userControllerFindAllUsersOptions({
-      // The generated spec marks `continuationToken` as required, but the backend
-      // controller treats it as an optional query param (first page when omitted).
-      query: { limit: usersPerPage } as UserControllerFindAllUsersData['query'],
-    }),
-  );
 
   const { mutateAsync: createMembership, isPending: addingMember } = useMutation({
     ...membershipControllerCreateMutation(),
@@ -93,15 +86,30 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
     actions: ["UPDATE_MEMBER"],
   });
 
+  // Not GET /user: that needs the instance's READ_USER, which a community admin lacks.
+  const {
+    data: foundUsers,
+    isLoading: loadingUsers,
+    error: usersError,
+  } = useQuery({
+    ...userControllerSearchUsersOptions({
+      query: { q: debouncedSearch, communityId, limit: 25 },
+    }),
+    enabled: !!canCreateMembers,
+  });
+  const searching = searchText !== debouncedSearch || loadingUsers;
+
   const memberUserIds = useMemo(() => new Set(members?.map(member => member.userId || null) || []), [members]);
 
   const handleAddMember = async (userId: string) => {
+    setAddFailure(null);
     try {
       await createMembership({
         body: { userId, communityId },
       });
     } catch (error) {
       logger.error("Failed to add member:", error);
+      setAddFailure(getErrorMessage(error, "Couldn't add them. Try again."));
     }
   };
 
@@ -268,8 +276,26 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
               Add New Members
             </Typography>
             <Divider sx={{ mb: 2 }} />
-            
-            {loadingUsers ? (
+
+            <TextField
+              type="search"
+              label="Search users"
+              placeholder="Name or username"
+              value={userSearch}
+              onChange={(event) => {
+                setUserSearch(event.target.value);
+                setAddFailure(null);
+              }}
+              size="small"
+              fullWidth
+              sx={{ mb: 2 }}
+            />
+            {addFailure !== null && (
+              <Alert severity="error" sx={{ mb: 2 }}>
+                {addFailure}
+              </Alert>
+            )}
+            {searching ? (
               <Box display="flex" justifyContent="center" p={2}>
                 <CircularProgress />
               </Box>
@@ -280,7 +306,7 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
             ) : (
               <>
                 <Box display="flex" flexDirection="column" gap={1}>
-                  {usersData?.users?.map((user) => {
+                  {foundUsers?.map((user) => {
                     const isAlreadyMember = memberUserIds.has(user.id);
                     
                     return (
@@ -349,7 +375,7 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                   })}
                 </Box>
                 
-                {usersData?.users && usersData.users.length === 0 && (
+                {foundUsers && foundUsers.length === 0 && (
                   <Box 
                     display="flex" 
                     justifyContent="center" 
@@ -357,7 +383,9 @@ const MemberManagement: React.FC<MemberManagementProps> = ({ communityId }) => {
                     py={4}
                   >
                     <Typography variant="body2" color="text.secondary">
-                      No users found
+                      {searchText === ""
+                        ? "Search by name or username to find people to add."
+                        : "No users found. People already in this community aren’t listed."}
                     </Typography>
                   </Box>
                 )}

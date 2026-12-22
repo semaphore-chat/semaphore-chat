@@ -30,17 +30,17 @@ import {
   rolesControllerReorderRolesMutation,
   rolesControllerResetDefaultCommunityRolesMutation,
   rolesControllerUpdateRoleMutation,
-  userControllerFindAllUsersOptions,
+  userControllerSearchUsersOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import type {
   CreateRoleDto,
   MembershipResponseDto,
   RoleDto,
   UpdateRoleDto,
-  UserControllerFindAllUsersData,
 } from '../api-client/types.gen';
 import { ACTION_DESCRIPTIONS, ACTION_LABELS, PERMISSION_GROUPS, RBAC_ACTIONS, type RbacAction } from '../constants/rbacActions';
 import { useAllCommunityMembers } from '../hooks/useAllCommunityMembers';
+import { useDebounce } from '../hooks/useDebounce';
 import { invalidateAllRoleQueries, invalidateMemberQueries, invalidateModerationQueries, invalidateTimeoutQueries } from '../utils/queryInvalidation';
 import { getErrorMessage } from '../utils/format';
 import { getHttpStatus } from '../utils/httpError';
@@ -411,20 +411,29 @@ export function useCommunityMembers(communityId: string, { enabled = true }: { e
   return { members: query.data ?? NO_MEMBERS, query };
 }
 
-/** The instance's accounts not in the community yet, for Add member (as the classic tab lists the first page). */
+const ADD_SEARCH_DELAY_MS = 300;
+const ADD_SEARCH_LIMIT = 25;
+
+/**
+ * People matching the search who are not in the community yet, for Add member. The server lets a community admin
+ * search (the instance's user list needs READ_USER), and answers an empty search with nobody unless you may read it.
+ */
 export function useAddableUsers(
   communityId: string,
   memberUserIds: ReadonlySet<string>,
+  search: string,
   { enabled = true }: { enabled?: boolean } = {},
 ): { people: CommunityPerson[]; status: 'pending' | 'error' | 'success'; retry(): void } {
+  const text = search.trim();
+  const debounced = useDebounce(text, ADD_SEARCH_DELAY_MS);
   const query = useQuery({
-    ...userControllerFindAllUsersOptions({ query: { limit: 10 } as UserControllerFindAllUsersData['query'] }),
+    ...userControllerSearchUsersOptions({ query: { q: debounced, communityId, limit: ADD_SEARCH_LIMIT } }),
     enabled: enabled && !!communityId,
   });
   const { data, refetch } = query;
   const people = useMemo(
     () =>
-      (data?.users ?? [])
+      (data ?? [])
         .filter((user) => !memberUserIds.has(user.id))
         .map((user) => ({
           userId: user.id,
@@ -436,7 +445,7 @@ export function useAddableUsers(
     [data, memberUserIds],
   );
   const retry = useCallback(() => void refetch(), [refetch]);
-  return { people, status: query.status, retry };
+  return { people, status: text !== debounced ? 'pending' : query.status, retry };
 }
 
 /** The timeout length the classic dialog starts with: ten minutes. */

@@ -784,7 +784,8 @@ export class ModerationService {
       include: { channel: true },
     });
 
-    if (!message) {
+    // A message a moderator deleted keeps its row
+    if (!message || message.deletedAt) {
       throw new NotFoundException('Message not found');
     }
 
@@ -796,27 +797,20 @@ export class ModerationService {
       throw new ConflictException('Message is already pinned');
     }
 
-    await this.databaseService.message.update({
-      where: { id: messageId },
+    // Conditional, so two requests can't both pass the check above
+    const { count } = await this.databaseService.message.updateMany({
+      where: { id: messageId, pinned: false, deletedAt: null },
       data: {
         pinned: true,
         pinnedAt: new Date(),
         pinnedBy: moderatorId,
       },
     });
+    if (count === 0) {
+      throw new ConflictException('Message is already pinned');
+    }
 
-    // Log the action
-    await this.createModerationLog({
-      communityId: message.channel.communityId,
-      moderatorId,
-      action: ModerationAction.PIN_MESSAGE,
-      targetMessageId: messageId,
-      reason,
-    });
-
-    this.logger.log(`Message ${messageId} pinned by ${moderatorId}`);
-
-    // Emit WebSocket event to channel
+    // Sent before the log is written, so events keep the order of the updates
     this.websocketService.sendToRoom(
       message.channelId!,
       ServerEvents.MESSAGE_PINNED,
@@ -829,6 +823,17 @@ export class ModerationService {
         pinnedAt: new Date().toISOString(),
       },
     );
+
+    // Log the action
+    await this.createModerationLog({
+      communityId: message.channel.communityId,
+      moderatorId,
+      action: ModerationAction.PIN_MESSAGE,
+      targetMessageId: messageId,
+      reason,
+    });
+
+    this.logger.log(`Message ${messageId} pinned by ${moderatorId}`);
   }
 
   async unpinMessage(
@@ -853,27 +858,20 @@ export class ModerationService {
       throw new ConflictException('Message is not pinned');
     }
 
-    await this.databaseService.message.update({
-      where: { id: messageId },
+    // Conditional, so two requests can't both pass the check above
+    const { count } = await this.databaseService.message.updateMany({
+      where: { id: messageId, pinned: true },
       data: {
         pinned: false,
         pinnedAt: null,
         pinnedBy: null,
       },
     });
+    if (count === 0) {
+      throw new ConflictException('Message is not pinned');
+    }
 
-    // Log the action
-    await this.createModerationLog({
-      communityId: message.channel.communityId,
-      moderatorId,
-      action: ModerationAction.UNPIN_MESSAGE,
-      targetMessageId: messageId,
-      reason,
-    });
-
-    this.logger.log(`Message ${messageId} unpinned by ${moderatorId}`);
-
-    // Emit WebSocket event to channel
+    // Sent before the log is written, so events keep the order of the updates
     this.websocketService.sendToRoom(
       message.channelId!,
       ServerEvents.MESSAGE_UNPINNED,
@@ -885,6 +883,17 @@ export class ModerationService {
         unpinnedBy: moderatorId,
       },
     );
+
+    // Log the action
+    await this.createModerationLog({
+      communityId: message.channel.communityId,
+      moderatorId,
+      action: ModerationAction.UNPIN_MESSAGE,
+      targetMessageId: messageId,
+      reason,
+    });
+
+    this.logger.log(`Message ${messageId} unpinned by ${moderatorId}`);
   }
 
   async getPinnedMessages(channelId: string): Promise<PinnedMessageDto[]> {

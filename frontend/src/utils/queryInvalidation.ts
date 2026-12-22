@@ -31,6 +31,8 @@ export function invalidateMemberQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindMyMemberships' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerSearchCommunityMembers' }] });
+  // Add member searches the people not in the community
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'userControllerSearchUsers' }] });
 }
 
 export function invalidateCommunityQueries(queryClient: QueryClient) {

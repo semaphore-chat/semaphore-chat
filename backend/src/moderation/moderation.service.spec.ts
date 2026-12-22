@@ -1166,13 +1166,13 @@ describe('ModerationService', () => {
         ...message,
         channel,
       } as any);
-      mockDatabase.message.update.mockResolvedValue({} as any);
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
       mockDatabase.moderationLog.create.mockResolvedValue({} as any);
 
       await service.pinMessage(message.id, moderatorId);
 
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: message.id },
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: message.id, pinned: false, deletedAt: null },
         data: expect.objectContaining({
           pinned: true,
           pinnedBy: moderatorId,
@@ -1204,6 +1204,24 @@ describe('ModerationService', () => {
       );
     });
 
+    it('should not pin a message a moderator deleted', async () => {
+      const channel = ChannelFactory.build({ communityId });
+      const message = MessageFactory.build({
+        channelId: channel.id,
+        pinned: false,
+        deletedAt: new Date(),
+      });
+      mockDatabase.message.findUnique.mockResolvedValue({
+        ...message,
+        channel,
+      } as any);
+
+      await expect(service.pinMessage(message.id, moderatorId)).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
+    });
+
     it('should throw ConflictException when message is already pinned', async () => {
       const channel = ChannelFactory.build({ communityId });
       const message = MessageFactory.build({
@@ -1232,13 +1250,13 @@ describe('ModerationService', () => {
         ...message,
         channel,
       } as any);
-      mockDatabase.message.update.mockResolvedValue({} as any);
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
       mockDatabase.moderationLog.create.mockResolvedValue({} as any);
 
       await service.unpinMessage(message.id, moderatorId);
 
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: message.id },
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: message.id, pinned: true },
         data: expect.objectContaining({
           pinned: false,
           pinnedAt: null,
@@ -1262,6 +1280,63 @@ describe('ModerationService', () => {
       await expect(
         service.unpinMessage(message.id, moderatorId),
       ).rejects.toThrow(ConflictException);
+    });
+  });
+
+  // #1401: events must go out in the order of the updates
+  describe.each([
+    [
+      'pinMessage',
+      false,
+      ServerEvents.MESSAGE_PINNED,
+      'Message is already pinned',
+    ],
+    [
+      'unpinMessage',
+      true,
+      ServerEvents.MESSAGE_UNPINNED,
+      'Message is not pinned',
+    ],
+  ] as const)('%s ordering', (method, pinned, event, conflict) => {
+    let id: string;
+
+    beforeEach(() => {
+      const channel = ChannelFactory.build({ communityId });
+      const message = MessageFactory.build({ channelId: channel.id, pinned });
+      id = message.id;
+      mockDatabase.message.findUnique.mockResolvedValue({
+        ...message,
+        channel,
+      } as any);
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 1 });
+      mockDatabase.message.update.mockResolvedValue({} as any);
+      mockDatabase.moderationLog.create.mockResolvedValue({} as any);
+    });
+
+    it('sends the event before writing the log, and still writes it', async () => {
+      await service[method](id, moderatorId);
+
+      expect(
+        websocketService.sendToRoom.mock.invocationCallOrder[0],
+      ).toBeLessThan(
+        mockDatabase.moderationLog.create.mock.invocationCallOrder[0],
+      );
+      expect(mockDatabase.moderationLog.create).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        expect.any(String),
+        event,
+        expect.objectContaining({ messageId: id }),
+      );
+    });
+
+    it('conflicts without event or log when another request changed it first', async () => {
+      mockDatabase.message.updateMany.mockResolvedValue({ count: 0 });
+
+      await expect(service[method](id, moderatorId)).rejects.toThrow(
+        new ConflictException(conflict),
+      );
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+      expect(mockDatabase.moderationLog.create).not.toHaveBeenCalled();
     });
   });
 

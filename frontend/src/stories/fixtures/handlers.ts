@@ -161,7 +161,7 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
     }),
 
     http.get('/api/users/search', ({ request }) => {
-      const q = new URL(request.url).searchParams.get('query')?.toLowerCase() ?? '';
+      const q = new URL(request.url).searchParams.get('q')?.toLowerCase() ?? '';
       const results = allScenarioUsers(scenario).filter(
         (u) => u.username.toLowerCase().includes(q) || (u.displayName ?? '').toLowerCase().includes(q),
       );
