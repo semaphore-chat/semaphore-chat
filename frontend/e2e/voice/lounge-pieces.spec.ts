@@ -1347,7 +1347,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const controls = roomControls(a.page);
     await controls.getByRole('button', { name: 'Open soundboard' }).click();
     const board = a.page.getByRole('dialog', { name: 'Soundboard' });
-    const sound = board.getByRole('button', { name: soundName });
+    const sound = board.getByRole('button', { name: soundName, exact: true });
     await expect(sound).toBeVisible({ timeout: 20_000 });
     await expectSoundHeard(b, () => sound.click());
     // Picking leaves the board open (a second clip is one press away).
@@ -1374,7 +1374,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expect(more).toBeVisible({ timeout: 20_000 });
     await more.getByRole('button', { name: 'Soundboard' }).click();
     const board = a.page.getByRole('dialog', { name: 'Soundboard' });
-    const sound = board.getByRole('button', { name: soundName });
+    const sound = board.getByRole('button', { name: soundName, exact: true });
     await expect(sound).toBeVisible({ timeout: 20_000 });
 
     await expectSoundHeard(b, () => sound.click());

@@ -30,7 +30,8 @@ const CH = 'voice-soundboard';
 
 /** The sound's button in the classic board, opening the board if needed. */
 async function soundButton(p: Participant, name: string) {
-  const button = p.page.getByRole('button', { name });
+  // Exact: while the sound plays, the board also has a "Stop <name>" button.
+  const button = p.page.getByRole('button', { name, exact: true });
   if (!(await button.isVisible().catch(() => false))) {
     await p.page.getByRole('button', { name: 'Open soundboard' }).click();
   }
@@ -90,6 +91,8 @@ test.describe('Soundboard', () => {
     await moderatorMute(a, b.identity, false, a.channelId);
     await expect(button).toBeEnabled({ timeout: 15_000 });
     await setMicEnabled(b, true);
+    // The mute and its lift can take under a second, and B's last press was the test before.
+    await afterCooldown(b);
     await expectSoundHeard(a, () => button.click());
   });
 
