@@ -140,6 +140,8 @@ pub struct AppRoot {
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
     last_channel_save: Option<Task<()>>,
     call_memory: rejoin::CallMemory,
+    /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
+    call_refresh: Option<Task<()>>,
     /// This session's conversation pane (`build_pane`), and what it asks of the shell.
     pane: Option<Entity<ConversationPane>>,
     pane_subscription: Option<Subscription>,
@@ -351,6 +353,7 @@ impl AppRoot {
             shell: None,
             last_channel_save: None,
             call_memory: Default::default(),
+            call_refresh: None,
             pane: None,
             pane_subscription: None,
             shown: None,
@@ -1044,7 +1047,7 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
             } => {
-                self.remember_call();
+                self.remember_call(cx);
                 self.refresh_stage(cx);
             }
             // A rejoin waits for its community's channels (`reconcile`).

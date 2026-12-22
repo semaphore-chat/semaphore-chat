@@ -277,8 +277,9 @@ pub struct SavedCall {
     pub dm: bool,
     pub muted: bool,
     pub deafened: bool,
-    /// Unix time of the join.
-    pub joined_at_ms: u64,
+    /// Unix time the app was last in the call, refreshed about once a minute while connected.
+    #[serde(default)]
+    pub seen_at_ms: u64,
 }
 
 /// A record that doesn't read is no call, and never costs the rest of the settings.
