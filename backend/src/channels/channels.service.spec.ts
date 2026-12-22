@@ -366,6 +366,16 @@ describe('ChannelsService', () => {
       permissionsService.getRank.mockResolvedValue({ best: 20, isTop: false });
       permissionsService.usersRankedAtOrAbove.mockResolvedValue(new Map());
       channelAccessService.channelMemberIds.mockResolvedValue([]);
+      // Public: everyone sees it. Private: the member list does.
+      channelAccessService.viewersAmong.mockImplementation(
+        async (channelId, ids, change) =>
+          new Set(
+            change?.private
+              ? await channelAccessService.channelMemberIds(channelId, ids)
+              : ids,
+          ),
+      );
+      permissionsService.instanceOwnerIds.mockResolvedValue(new Set());
     });
 
     describe('public -> private (an @everyone view deny)', () => {
@@ -505,6 +515,40 @@ describe('ChannelsService', () => {
         expect(mockDatabase.channel.update).toHaveBeenCalled();
         expect(permissionsService.getRank).not.toHaveBeenCalled();
       });
+
+      it.each([
+        ['through a role', new Set(['admin']), new Set<string>(), true],
+        [
+          'only as the instance owner',
+          new Set(['admin']),
+          new Set(['admin']),
+          false,
+        ],
+      ])(
+        'private -> public over someone higher who sees it %s',
+        async (_name, sees, owners, refused) => {
+          mockDatabase.channel.findUnique.mockResolvedValue({
+            isPrivate: true,
+            communityId: 'community-1',
+          });
+          permissionsService.usersRankedAtOrAbove.mockResolvedValue(
+            new Map([['admin', []]]),
+          );
+          channelAccessService.viewersAmong.mockResolvedValue(sees);
+          permissionsService.instanceOwnerIds.mockResolvedValue(owners);
+          mockDatabase.channel.update.mockResolvedValue(
+            ChannelFactory.build({ id: channelId, isPrivate: false }),
+          );
+
+          const update = service.update(
+            channelId,
+            { isPrivate: false },
+            manager,
+          );
+          if (refused) await expect(update).rejects.toThrow(ForbiddenException);
+          else await update;
+        },
+      );
 
       it('private -> public is refused over someone ranked at or above', async () => {
         mockDatabase.channel.findUnique.mockResolvedValue({

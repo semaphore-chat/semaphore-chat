@@ -24,6 +24,7 @@ import {
 } from '@nestjs/common';
 import { InstanceRole, RbacActions, Prisma } from '@prisma/client';
 import { PermissionsService } from './permissions.service';
+import { ChannelAccessService } from './channel-access.service';
 import { UserRolesResponseDto, RoleDto } from './dto/user-roles-response.dto';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
@@ -68,6 +69,7 @@ export class CommunityRolesService {
     private readonly eventEmitter: EventEmitter2,
     private readonly permissionsCacheService: PermissionsCacheService,
     private readonly permissionsService: PermissionsService,
+    private readonly channelAccessService: ChannelAccessService,
   ) {}
 
   private async standing(
@@ -188,6 +190,20 @@ export class CommunityRolesService {
       ...new Set([...role.actions, ...overwrites.flatMap((o) => o.allow)]),
     ]);
     await this.assertCanChangeRolesOf(actor, st, userId, communityId);
+    // Nobody lets someone (themselves included) into a channel they can't see
+    if (
+      !st.isOwner &&
+      !(await this.channelAccessService.seesRoleViewChannels(
+        actor.id,
+        communityId,
+        roleId,
+        'allow',
+      ))
+    ) {
+      throw new ForbiddenException(
+        'This role gives access to channels you can’t see',
+      );
+    }
 
     await this.assignUserToCommunityRole(userId, communityId, roleId);
   }
@@ -241,6 +257,19 @@ export class CommunityRolesService {
       const st = await this.standing(actor, communityId);
       this.assertRoleBelowActor(st, role.position);
       await this.assertCanChangeRolesOf(actor, st, userId, communityId);
+      if (
+        !st.isOwner &&
+        !(await this.channelAccessService.seesRoleViewChannels(
+          actor.id,
+          communityId,
+          roleId,
+          'deny',
+        ))
+      ) {
+        throw new ForbiddenException(
+          'This role hides channels you can’t see; only someone who sees them can remove it',
+        );
+      }
       if (userId === actor.id && !st.isTop) {
         // A role that denies something in a channel is a restriction: the
         // restricted member can't lift it themselves.

@@ -229,7 +229,8 @@ describe('channel permission resolution', () => {
       expect(channelActionsGranted(i, [A.MANAGE_CHANNEL_PERMISSIONS])).toBe(
         true,
       );
-      expect(channelActionsGranted(i, [A.UPDATE_CHANNEL])).toBe(true);
+      // Hidden from them: like a private channel they are not in
+      expect(channelActionsGranted(i, [A.UPDATE_CHANNEL])).toBe(false);
       expect(toCapabilities(i).managePermissions).toBe(true);
     });
 
@@ -457,11 +458,87 @@ describe('channel permission resolution', () => {
     });
   });
 
-  describe('phase 1 limits', () => {
-    it('READ_CHANNEL and READ_MESSAGE are not overwritable until phase 3', () => {
+  describe('View', () => {
+    type Entry = 'allow' | 'deny' | 'both' | 'none';
+    // [private, listed, what the user's roles say, visible]
+    const table: [boolean, boolean, Entry, boolean][] = [
+      [false, false, 'none', true],
+      [false, false, 'allow', true],
+      [false, false, 'deny', false],
+      [false, false, 'both', true],
+      // Member rows only count on private channels
+      [false, true, 'deny', false],
+      [true, false, 'none', false],
+      [true, false, 'allow', true],
+      [true, false, 'deny', false],
+      [true, false, 'both', true],
+      [true, true, 'none', true],
+      [true, true, 'allow', true],
+      // Added by name beats a role's deny
+      [true, true, 'deny', true],
+      [true, true, 'both', true],
+    ];
+
+    it.each(table)(
+      'private %s, listed %s, roles %s -> %s',
+      (isPrivate, listed, entry, visible) => {
+        const overwrites = [
+          ...(entry === 'allow' || entry === 'both'
+            ? [role(MOD_ROLE, [A.READ_CHANNEL])]
+            : []),
+          ...(entry === 'deny' || entry === 'both'
+            ? [role('other-role', [], [A.READ_CHANNEL])]
+            : []),
+        ];
+        const who = input({
+          isPrivate,
+          hasChannelMembership: listed,
+          roleIds: [MOD_ROLE, 'other-role'],
+          overwrites,
+        });
+        expect(canViewChannel(who)).toBe(visible);
+        // Seeing it and being able to open it agree
+        expect(channelActionsGranted(who, [A.READ_CHANNEL])).toBe(visible);
+        expect(computeChannelActions(who).has(A.CREATE_MESSAGE)).toBe(visible);
+      },
+    );
+
+    it.each([
+      ['role', role('nobody-holds', [], [A.READ_CHANNEL])],
+      [
+        'member',
+        {
+          targetType: OverwriteTarget.MEMBER,
+          roleId: null,
+          userId: 'someone',
+          allow: [],
+          deny: [A.READ_CHANNEL],
+        },
+      ],
+    ])('a %s deny restricts the channel', (_name, row) => {
+      expect(
+        isVisibleToWholeCommunity({ isPrivate: false, overwrites: [row] }),
+      ).toBe(false);
+    });
+
+    it('a role that is denied View is not named as able to post', () => {
+      const roles = ['seen', 'hidden'].map((id, position) => ({
+        id,
+        name: id,
+        position,
+        actions: [A.CREATE_MESSAGE],
+      }));
+      expect(
+        postingRoleNames(roles, [role('hidden', [], [A.READ_CHANNEL])]),
+      ).toEqual(['seen']);
+    });
+  });
+
+  describe('overwritable actions', () => {
+    it('takes View but not READ_MESSAGE', () => {
       // Search, attachments, notifications and live delivery only check view,
       // so a read-history deny would not hide anything yet.
-      expect(OVERWRITABLE_ACTIONS.has(A.READ_CHANNEL)).toBe(false);
+      expect(OVERWRITABLE_ACTIONS.has(A.READ_CHANNEL)).toBe(true);
       expect(OVERWRITABLE_ACTIONS.has(A.READ_MESSAGE)).toBe(false);
       expect(OVERWRITABLE_ACTIONS.has(A.CREATE_MESSAGE)).toBe(true);
     });

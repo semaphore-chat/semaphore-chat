@@ -727,4 +727,15 @@ describe('WebsocketService', () => {
       expect(original.message.spans[0].channelId).toBe('hidden');
     });
   });
+
+  it('does nothing for an empty list of source rooms (it would mean every socket)', () => {
+    const inRooms = jest.fn();
+    const socketService = new WebsocketService();
+    socketService.setServer({ in: inRooms } as never);
+
+    socketService.joinSocketsToRoom([], 'room');
+    socketService.removeSocketsFromRoom([], 'room');
+
+    expect(inRooms).not.toHaveBeenCalled();
+  });
 });

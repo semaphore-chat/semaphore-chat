@@ -26,18 +26,30 @@ export const CHANNEL_SCOPED_ACTIONS: ReadonlySet<RbacActions> = new Set([
 ]);
 
 /**
- * Actions the overwrite API accepts in phase 1. READ_CHANNEL (visibility)
- * waits for phase 3, when every visibility query goes through one service.
+ * Actions the overwrite API accepts. READ_CHANNEL ("View") is accepted on
+ * ROLE rows only: the private switch is EVERYONE's View.
  */
 export const OVERWRITABLE_ACTIONS: ReadonlySet<RbacActions> = new Set(
   [...CHANNEL_SCOPED_ACTIONS].filter(
-    (a) =>
-      // Visibility and history reads wait for phase 3: search, attachment
-      // downloads, notifications and live message delivery check only view,
-      // so a READ_MESSAGE deny would not actually hide anything yet.
-      a !== RbacActions.READ_CHANNEL && a !== RbacActions.READ_MESSAGE,
+    // Search, attachment downloads, notifications and live message delivery
+    // check only view, so a READ_MESSAGE deny would not hide anything yet.
+    (a) => a !== RbacActions.READ_MESSAGE,
   ),
 );
+
+/**
+ * The product choices about who sees a channel. Read by canViewChannel and by
+ * its query form (viewerWhere), so changing one here changes both.
+ */
+export const VIEW_RULES: {
+  /** A role allowed View sees a private channel, history included. */
+  roleAllowOpensPrivate: boolean;
+  /** Someone on a private channel's member list sees it despite a role deny. */
+  memberListBeatsRoleDeny: boolean;
+} = {
+  roleAllowOpensPrivate: true,
+  memberListBeatsRoleDeny: true,
+};
 
 /**
  * What a community timeout takes away (anti-spam). Connecting to voice and
@@ -92,55 +104,66 @@ function removeChannelScoped(set: Set<RbacActions>): void {
   for (const action of CHANNEL_SCOPED_ACTIONS) set.delete(action);
 }
 
-/** Membership part of the view gate (overwrites are checked separately). */
-function passesViewGate(input: ChannelPermissionInput): boolean {
-  return (
-    input.isCommunityMember && !(input.isPrivate && !input.hasChannelMembership)
-  );
-}
-
 /**
  * Whether the user can see the channel at all: its name, id, metadata and
  * content. THE visibility rule; every listing, search, room join and
  * notification goes through it (via ChannelAccessService).
  *
- * A user whose roles never had READ_CHANNEL still sees channels that pass the
- * membership gate (as before overwrites existed); an overwrite that removes
- * READ_CHANNEL hides the channel.
+ * A channel that isn't private starts visible, whether or not the user's
+ * roles list READ_CHANNEL. Then, each step overriding the one before:
+ * EVERYONE deny hides it; among the user's roles, any allow shows it, else any
+ * deny hides it; being on a private channel's member list shows it; the
+ * MEMBER row has the last word.
  */
 export function canViewChannel(input: ChannelPermissionInput): boolean {
-  return passesViewGate(input) && overwritesAllowView(input);
+  if (!input.isCommunityMember) return false;
+  const view = RbacActions.READ_CHANNEL;
+  const roleIds = new Set(input.roleIds);
+  const mine = input.overwrites.filter(
+    (o) =>
+      o.targetType === OverwriteTarget.ROLE &&
+      o.roleId !== null &&
+      roleIds.has(o.roleId),
+  );
+  const allowed = mine.some((o) => o.allow.includes(view));
+  const denied = !allowed && mine.some((o) => o.deny.includes(view));
+
+  // The API refuses an EVERYONE View row; one from elsewhere fails closed
+  let visible =
+    !input.isPrivate &&
+    !input.overwrites.some(
+      (o) =>
+        o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
+    );
+  if (allowed) {
+    visible = !input.isPrivate || VIEW_RULES.roleAllowOpensPrivate;
+  } else if (denied) {
+    visible = false;
+  }
+  if (input.isPrivate && input.hasChannelMembership) {
+    visible = VIEW_RULES.memberListBeatsRoleDeny || !denied;
+  }
+
+  const member = input.overwrites.find(
+    (o) => o.targetType === OverwriteTarget.MEMBER && o.userId === input.userId,
+  );
+  if (member?.deny.includes(view)) visible = false;
+  if (member?.allow.includes(view)) visible = true;
+  return visible;
 }
 
 /**
- * READ_CHANNEL run through the overwrite layers, starting from "visible":
- * a member always saw the channels passing the membership gate (whether or
- * not their roles list READ_CHANNEL), so only an overwrite that ends up
- * denying READ_CHANNEL hides it. Starting from the roles' READ_CHANNEL
- * instead would let users whose roles lack it see channels an EVERYONE deny
- * hides.
- */
-function overwritesAllowView(input: ChannelPermissionInput): boolean {
-  return computeOverwrites(
-    new Set([...input.baseActions, RbacActions.READ_CHANNEL]),
-    input,
-  ).has(RbacActions.READ_CHANNEL);
-}
-
-/**
- * Whether every community member with READ_CHANNEL sees this channel, i.e.
- * its events can go to the community room. False for private channels and
- * channels whose EVERYONE overwrite denies READ_CHANNEL.
+ * Whether every community member sees this channel, i.e. its events can go to
+ * the community room. False for private channels and channels with any View
+ * deny, whoever it is on.
  */
 export function isVisibleToWholeCommunity(channel: {
   isPrivate: boolean;
   overwrites: OverwriteInput[];
 }): boolean {
   if (channel.isPrivate) return false;
-  return !channel.overwrites.some(
-    (o) =>
-      o.targetType === OverwriteTarget.EVERYONE &&
-      o.deny.includes(RbacActions.READ_CHANNEL),
+  return !channel.overwrites.some((o) =>
+    o.deny.includes(RbacActions.READ_CHANNEL),
   );
 }
 
@@ -217,9 +240,9 @@ export function toCapabilities(
  *  3. ROLE overwrites of all the user's roles: (base - union deny) + union allow
  *     (any role's allow beats any role's deny)
  *  4. MEMBER overwrite: (base - deny) + allow   (data model only for now)
- *  5. view gate: a private channel without ChannelMembership, a non-member
- *     of the community, or an overwrite that removed READ_CHANNEL leaves no
- *     channel-scoped action at all
+ *  5. view gate (canViewChannel): someone who can't see the channel has no
+ *     channel-scoped action at all; someone who can keeps their roles'
+ *     READ_CHANNEL
  *  6. timeout mask: TIMEOUT_BLOCKED_ACTIONS removed
  *
  * The instance OWNER bypass is applied by callers, before this runs.
@@ -231,6 +254,9 @@ export function computeChannelActions(
 
   if (!canViewChannel(input)) {
     removeChannelScoped(effective);
+  } else if (new Set(input.baseActions).has(RbacActions.READ_CHANNEL)) {
+    // A listed member sees the channel despite a role deny: they can open it
+    effective.add(RbacActions.READ_CHANNEL);
   }
 
   if (input.timedOut) {
@@ -263,6 +289,14 @@ export function postingRoleNames(
   );
   return [...roles]
     .sort((a, b) => a.position - b.position || a.name.localeCompare(b.name))
+    .filter((role) => {
+      const own = roleLevel.find((o) => o.roleId === role.id);
+      // A role that can't see the channel can't post in it
+      return !(
+        own?.deny.includes(RbacActions.READ_CHANNEL) &&
+        !own.allow.includes(RbacActions.READ_CHANNEL)
+      );
+    })
     .filter((role) =>
       computeOverwrites(new Set(role.actions), {
         userId: '',
@@ -352,17 +386,16 @@ function computeOverwrites(
 }
 
 /**
- * Whether `required` is granted on a channel. Adds the private-channel gate
- * for community-scoped actions (today's behaviour: non-members of a private
- * channel can't act on it at all) and its one exception, the lockout
- * safeguard for channel managers.
+ * Whether `required` is granted on a channel. Adds the view gate for
+ * community-scoped actions (someone who can't see a channel can't act on it
+ * at all) and its one exception, the lockout safeguard for channel managers.
  */
 export function channelActionsGranted(
   input: ChannelPermissionInput,
   required: RbacActions[],
 ): boolean {
   const base = new Set(input.baseActions);
-  if (input.isPrivate && !input.hasChannelMembership) {
+  if (!canViewChannel(input)) {
     const managing =
       base.has(RbacActions.MANAGE_CHANNEL_PERMISSIONS) &&
       required.every((a) => CHANNEL_MANAGEMENT_ACTIONS.has(a));

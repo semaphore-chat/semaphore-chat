@@ -10,8 +10,8 @@ import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
  *
  * GET /membership/channel/:id/viewers, and above all the agreement between
  * the viewer query (viewerWhere) and the per-user permission check over every
- * mix of privacy, member list and READ_CHANNEL overwrites. The API refuses
- * READ_CHANNEL overwrites today, so those rows are written directly.
+ * mix of privacy, member list and READ_CHANNEL overwrites, including rows the
+ * API never writes (EVERYONE, MEMBER), so they are written directly.
  *
  * owner     instance owner, in the community
  * boss      community owner (Community Admin)
@@ -352,7 +352,7 @@ describe('Channel viewers (e2e)', () => {
     it(`viewerUserIds equals the per-user checks in all ${combos.length} setups`, async () => {
       const members: Who[] = WHO.filter((w) => w !== 'outsider');
       const mismatches: string[] = [];
-      for (const combo of combos) {
+      for (const [index, combo] of combos.entries()) {
         const id = await channel(combo.isPrivate, ['listed', 'ab', 'outsider']);
         const rows = [
           { targetType: OverwriteTarget.EVERYONE, ...data(combo.everyone) },
@@ -379,6 +379,13 @@ describe('Channel viewers (e2e)', () => {
 
         const listed = new Set(await access.viewerUserIds(id));
         expect(listed.has(f.id.outsider)).toBe(false);
+        // The paged endpoint too, over every fifth setup
+        if (index % 5 === 0) {
+          const paged = await allPages('owner', id, 3);
+          if (paged.sort().join() !== [...listed].sort().join()) {
+            mismatches.push(`${JSON.stringify(combo)}: paged`);
+          }
+        }
         for (const who of members) {
           const viaAccess = await access.canViewChannel(f.id[who], id);
           if (listed.has(f.id[who]) !== viaAccess) {

@@ -1122,14 +1122,14 @@ describe('Channel permissions (e2e)', () => {
         .expect(403);
     });
 
-    it('takes `includesView` from a client without accepting View yet', async () => {
+    it('takes `includesView` from older and newer clients', async () => {
       const channelId = await createChannel('cp-includes-view', false);
       const url = `/api/channels/${channelId}/overwrites`;
       const read = (await as('manager').get(url).expect(200)).body as {
         overridableActions: string[];
       };
       expect(read.overridableActions).toContain('CREATE_MESSAGE');
-      expect(read.overridableActions).not.toContain('READ_CHANNEL');
+      expect(read.overridableActions).toContain('READ_CHANNEL');
       const listed = (
         await as('manager')
           .get(`/api/channels/community/${communityId}/permissions`)

@@ -15,6 +15,7 @@ import {
   Logger,
   NotFoundException,
   ParseUUIDPipe,
+  ForbiddenException,
 } from '@nestjs/common';
 import {
   ApiOkResponse,
@@ -148,6 +149,10 @@ export class LivekitController {
     // everyone else), and a DM id is what dm-token and its membership check
     // are for.
     if (!caps) throw new NotFoundException('Channel not found');
+    // Access can be taken away between the guard's check and this read
+    if (!caps.connect) {
+      throw new ForbiddenException('You may not join this channel');
+    }
     return this.livekitService.generateToken(
       tokenDto,
       this.sessionIdOf(req),

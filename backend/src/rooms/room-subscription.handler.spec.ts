@@ -82,14 +82,15 @@ describe('RoomSubscriptionHandler', () => {
       joined = new Set();
       const userOf = (room: string) => room.replace('user:', '');
       websocketService.joinSocketsToRoom.mockImplementation(
-        (source: string, rooms: string | string[]) => {
-          for (const r of [rooms].flat()) joined.add(`${userOf(source)}|${r}`);
+        (source: string | string[], rooms: string | string[]) => {
+          for (const s of [source].flat())
+            for (const r of [rooms].flat()) joined.add(`${userOf(s)}|${r}`);
         },
       );
       websocketService.removeSocketsFromRoom.mockImplementation(
-        (source: string, rooms: string | string[]) => {
-          for (const r of [rooms].flat())
-            joined.delete(`${userOf(source)}|${r}`);
+        (source: string | string[], rooms: string | string[]) => {
+          for (const s of [source].flat())
+            for (const r of [rooms].flat()) joined.delete(`${userOf(s)}|${r}`);
         },
       );
     });
@@ -236,7 +237,7 @@ describe('RoomSubscriptionHandler', () => {
 
         expect(channelAccessService.roomPlan).toHaveBeenCalledTimes(2);
         expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
-          'user:u2',
+          ['user:u2'],
           'ch',
         );
       });
@@ -554,11 +555,11 @@ describe('RoomSubscriptionHandler', () => {
 
       expect(websocketService.joinSocketsToRoom).toHaveBeenCalledTimes(1);
       expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
-        'user:creator',
+        ['user:creator'],
         'channel-123',
       );
       expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
-        'user:other',
+        ['user:other'],
         'channel-123',
       );
     });
@@ -579,11 +580,11 @@ describe('RoomSubscriptionHandler', () => {
       });
 
       expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
-        'user:outsider',
+        ['user:outsider'],
         'channel-123',
       );
       expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
-        'user:member',
+        ['user:member'],
         'channel-123',
       );
       // ...and their thread subscriptions in that channel
@@ -706,7 +707,7 @@ describe('RoomSubscriptionHandler', () => {
         expect(livekitService.removeParticipant).not.toHaveBeenCalled();
         // The socket room was still synced
         expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
-          'user:outsider',
+          expect.arrayContaining(['user:outsider']),
           'channel-123',
         );
       });
@@ -2056,6 +2057,98 @@ describe('RoomSubscriptionHandler', () => {
         ServerEvents.INSTANCE_ROLES_UPDATED,
         { userId: 'user-1', roleId: 'role-1' },
       );
+    });
+  });
+
+  describe('role given or taken: channel rooms', () => {
+    const event = {
+      communityId: 'community-456',
+      userId: 'user-1',
+      roleId: 'role-1',
+    };
+
+    beforeEach(() => {
+      mockDatabase.channel.findMany.mockResolvedValue([]);
+      channelAccessService.channelsAffectedByRole.mockResolvedValue([
+        'ch-1',
+        'ch-2',
+      ]);
+      channelAccessService.currentAccess.mockResolvedValue({
+        communityIds: new Set(['community-456']),
+        channelIds: new Set(['ch-1']),
+      });
+    });
+
+    it('joins what the user now sees, leaves the rest and tells them', async () => {
+      await handler.onRoleUnassigned(event);
+
+      expect(websocketService.removeSocketsFromRoom).toHaveBeenCalledWith(
+        'user:user-1',
+        ['ch-2'],
+      );
+      expect(websocketService.joinSocketsToRoom).toHaveBeenCalledWith(
+        'user:user-1',
+        ['ch-1'],
+      );
+      expect(mockDatabase.threadSubscriber.deleteMany).toHaveBeenCalledWith({
+        where: {
+          userId: 'user-1',
+          parentMessage: { channelId: { in: ['ch-2'] } },
+        },
+      });
+      for (const [type, channelId] of [
+        [ServerEvents.PRIVATE_CHANNEL_ADDED, 'ch-1'],
+        [ServerEvents.PRIVATE_CHANNEL_REMOVED, 'ch-2'],
+      ]) {
+        expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+          'user:user-1',
+          type,
+          { communityId: 'community-456', channelId },
+        );
+      }
+    });
+
+    it('takes the sockets out again when access goes while they join', async () => {
+      channelAccessService.currentAccess.mockResolvedValueOnce({
+        communityIds: new Set(['community-456']),
+        channelIds: new Set(['ch-1', 'ch-2']),
+      });
+
+      await handler.onRoleAssigned({ ...event, roleName: 'r' });
+
+      expect(websocketService.removeSocketsFromRoom).toHaveBeenLastCalledWith(
+        'user:user-1',
+        ['ch-2'],
+      );
+    });
+  });
+
+  describe('channel room sync in a big community', () => {
+    it('covers 500 users per room call and delete', async () => {
+      const ids = (prefix: string) =>
+        Array.from({ length: 1201 }, (_, i) => `${prefix}${i}`);
+      channelAccessService.roomPlan.mockResolvedValue({
+        everyone: false,
+        communityId: 'community-456',
+        viewers: ids('v'),
+        nonViewers: ids('n'),
+      });
+      mockDatabase.channel.findUnique.mockResolvedValue({ type: 'TEXT' });
+
+      await handler.onChannelCreated({
+        channelId: 'ch-1',
+        communityId: 'community-456',
+      });
+
+      const sizes = (mock: jest.Mock) =>
+        mock.mock.calls.map((c) => (c[0] as string[]).length);
+      expect(sizes(websocketService.joinSocketsToRoom)).toEqual([
+        500, 500, 201,
+      ]);
+      expect(sizes(websocketService.removeSocketsFromRoom)).toEqual([
+        500, 500, 201,
+      ]);
+      expect(mockDatabase.threadSubscriber.deleteMany).toHaveBeenCalledTimes(3);
     });
   });
 });

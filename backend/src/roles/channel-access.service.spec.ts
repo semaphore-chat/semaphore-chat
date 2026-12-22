@@ -191,7 +191,7 @@ describe('ChannelAccessService', () => {
       expect(db.membership.findMany).toHaveBeenCalledWith({
         where: {
           communityId: COMMUNITY,
-          OR: [owners, { AND: [listed('private')] }],
+          OR: [owners, listed('private')],
         },
         select: { userId: true },
       });
@@ -219,38 +219,24 @@ describe('ChannelAccessService', () => {
         communityId: COMMUNITY,
         OR: [
           owners,
-          {
-            AND: [
-              {
-                OR: [
-                  { userId: { in: [] } },
-                  {
-                    AND: [
-                      { userId: { notIn: [] } },
-                      {
-                        OR: [
-                          { user: { UserRoles: { some: holds(['yes']) } } },
-                          { user: { UserRoles: { none: holds(['no']) } } },
-                        ],
-                      },
-                    ],
-                  },
-                ],
-              },
-            ],
-          },
+          { user: { UserRoles: { some: holds(['yes']) } } },
+          { user: { UserRoles: { none: holds(['no']) } } },
         ],
       });
     });
 
-    it('a role allow never opens a private channel to someone not listed', () => {
+    it('a role allow opens a private channel next to the member list', () => {
       expect(
         viewerWhere(
           channel('private', true, [role('yes', [A.READ_CHANNEL], [])]),
         ),
       ).toEqual({
         communityId: COMMUNITY,
-        OR: [owners, { AND: [listed('private')] }],
+        OR: [
+          owners,
+          { user: { UserRoles: { some: holds(['yes']) } } },
+          listed('private'),
+        ],
       });
     });
 

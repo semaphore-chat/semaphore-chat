@@ -17,7 +17,9 @@ import {
   canViewChannel,
   ChannelCapabilities,
   ChannelPermissionInput,
+  OverwriteInput,
   isVisibleToWholeCommunity,
+  VIEW_RULES,
   toCapabilities,
   postingRoleNames,
   PostingRole,
@@ -49,6 +51,9 @@ interface UserContext {
   timeoutsByCommunity: Map<string, Date>;
 }
 
+/** How many user ids one viewer query takes. */
+const ID_CHUNK = 10_000;
+
 /**
  * canViewChannel (plus the instance owner bypass) as a filter over the
  * channel's community memberships. The same rule written twice:
@@ -60,55 +65,64 @@ export function viewerWhere(
 ): Prisma.MembershipWhereInput {
   const { communityId, isPrivate, overwrites } = channel;
   const view = RbacActions.READ_CHANNEL;
-  const everyone = overwrites.find(
-    (o) => o.targetType === OverwriteTarget.EVERYONE,
-  );
-  const hiddenFromEveryone =
-    !!everyone?.deny.includes(view) && !everyone.allow.includes(view);
+  const hiddenByDefault =
+    isPrivate ||
+    overwrites.some(
+      (o) =>
+        o.targetType === OverwriteTarget.EVERYONE && o.deny.includes(view),
+    );
   const rows = (target: OverwriteTarget, side: 'allow' | 'deny') =>
     overwrites.filter((o) => o.targetType === target && o[side].includes(view));
   const roleIds = (side: 'allow' | 'deny') =>
     rows(OverwriteTarget.ROLE, side).flatMap((o) => o.roleId ?? []);
   const userIds = (side: 'allow' | 'deny') =>
     rows(OverwriteTarget.MEMBER, side).flatMap((o) => o.userId ?? []);
+  const [allowRoles, denyRoles] = [roleIds('allow'), roleIds('deny')];
+  const [allowUsers, denyUsers] = [userIds('allow'), userIds('deny')];
+  if (!hiddenByDefault && !denyRoles.length && !denyUsers.length) {
+    return { communityId };
+  }
+
   const holds = (ids: string[]) => ({
     communityId,
     isInstanceRole: false,
     roleId: { in: ids },
   });
+  const allowed = { user: { UserRoles: { some: holds(allowRoles) } } };
+  const notDenied = { user: { UserRoles: { none: holds(denyRoles) } } };
 
-  const [allowRoles, denyRoles] = [roleIds('allow'), roleIds('deny')];
-  const [allowUsers, denyUsers] = [userIds('allow'), userIds('deny')];
-
-  // What the overwrites say, as conditions that must all hold
-  const conditions: Prisma.MembershipWhereInput[] = [];
-  if (hiddenFromEveryone || denyRoles.length > 0 || denyUsers.length > 0) {
-    // EVERYONE and ROLE layers: any role's allow beats any role's deny
-    const byRole: Prisma.MembershipWhereInput[] = [
-      { user: { UserRoles: { some: holds(allowRoles) } } },
-    ];
-    if (!hiddenFromEveryone) {
-      byRole.push({ user: { UserRoles: { none: holds(denyRoles) } } });
-    }
-    // MEMBER layer, last: its allow wins, then its deny
-    conditions.push({
-      OR: [
-        { userId: { in: allowUsers } },
-        { AND: [{ userId: { notIn: denyUsers } }, { OR: byRole }] },
-      ],
-    });
+  // EVERYONE, ROLE and member list layers: any one of these shows the channel
+  const byRole: Prisma.MembershipWhereInput[] = [];
+  if (
+    allowRoles.length &&
+    (!isPrivate || VIEW_RULES.roleAllowOpensPrivate)
+  ) {
+    byRole.push(allowed);
   }
-  // Privacy: overwrites never open a private channel to someone not listed
+  if (!hiddenByDefault) byRole.push(notDenied);
   if (isPrivate) {
-    conditions.push({
+    const listed = {
       user: { ChannelMembership: { some: { channelId: channel.id } } },
-    });
+    };
+    byRole.push(
+      VIEW_RULES.memberListBeatsRoleDeny
+        ? listed
+        : { AND: [listed, { OR: [allowed, notDenied] }] },
+    );
   }
 
-  if (conditions.length === 0) return { communityId };
   return {
     communityId,
-    OR: [{ user: { role: InstanceRole.OWNER } }, { AND: conditions }],
+    OR: [
+      { user: { role: InstanceRole.OWNER } },
+      // MEMBER layer, last: its allow wins, then its deny
+      ...(allowUsers.length ? [{ userId: { in: allowUsers } }] : []),
+      // With no layer left to show it, no clause: an empty nested OR would not
+      // match nothing
+      ...(denyUsers.length && byRole.length
+        ? [{ AND: [{ userId: { notIn: denyUsers } }, { OR: byRole }] }]
+        : byRole),
+    ],
   };
 }
 
@@ -307,6 +321,106 @@ export class ChannelAccessService {
   }
 
   /**
+   * The subset of `userIds` who see the channel, as it is stored or as it
+   * would be: `overwrites` replaces its EVERYONE and ROLE rows, `private` its
+   * privacy. For judging a change before it is saved.
+   */
+  async viewersAmong(
+    channelId: string,
+    userIds: string[],
+    change: {
+      overwrites?: Omit<OverwriteInput, 'userId'>[];
+      private?: boolean;
+    } = {},
+  ): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const channel = await this.databaseService.channel.findUnique({
+      where: { id: channelId },
+      select: CHANNEL_PERMISSION_SELECT,
+    });
+    if (!channel) return new Set();
+    const proposed: ChannelPermissionRow = {
+      ...channel,
+      isPrivate: change.private ?? channel.isPrivate,
+      overwrites: change.overwrites
+        ? [
+            ...change.overwrites.map((o) => ({ ...o, userId: null })),
+            ...channel.overwrites.filter(
+              (o) => o.targetType === OverwriteTarget.MEMBER,
+            ),
+          ]
+        : channel.overwrites,
+    };
+    const where = viewerWhere(proposed);
+    const viewers = new Set<string>();
+    // Bounded statements: the list can be a whole community
+    for (let i = 0; i < userIds.length; i += ID_CHUNK) {
+      const members = await this.databaseService.membership.findMany({
+        where: {
+          AND: [where, { userId: { in: userIds.slice(i, i + ID_CHUNK) } }],
+        },
+        select: { userId: true },
+      });
+      for (const { userId } of members) viewers.add(userId);
+    }
+    return viewers;
+  }
+
+  /**
+   * Whether the user sees every channel where the role is allowed (or denied)
+   * View, i.e. may hand the role out (or take it away).
+   */
+  async seesRoleViewChannels(
+    userId: string,
+    communityId: string,
+    roleId: string,
+    side: 'allow' | 'deny',
+  ): Promise<boolean> {
+    const rows =
+      await this.databaseService.channelPermissionOverwrite.findMany({
+        where: { roleId, [side]: { has: RbacActions.READ_CHANNEL } },
+        select: { channelId: true },
+      });
+    if (rows.length === 0) return true;
+    const visible = new Set(await this.visibleChannelIds(userId, communityId));
+    return rows.every((r) => visible.has(r.channelId));
+  }
+
+  /**
+   * The channels whose audience can change when `roleId` is given to or taken
+   * from someone: those where it has a View entry. If the role is already
+   * deleted (its rows with it), every private channel, so a removal handled
+   * after the delete still takes them out.
+   */
+  async channelsAffectedByRole(
+    communityId: string,
+    roleId: string,
+  ): Promise<string[]> {
+    const rows =
+      await this.databaseService.channelPermissionOverwrite.findMany({
+        where: {
+          roleId,
+          OR: [
+            { allow: { has: RbacActions.READ_CHANNEL } },
+            { deny: { has: RbacActions.READ_CHANNEL } },
+          ],
+        },
+        select: { channelId: true },
+      });
+    if (rows.length > 0) return rows.map((r) => r.channelId);
+    const role = await this.databaseService.role.findUnique({
+      where: { id: roleId },
+      select: { id: true },
+    });
+    if (role) return [];
+    const channels = await this.databaseService.channel.findMany({
+      where: { communityId, isPrivate: true },
+      select: { id: true },
+    });
+    return channels.map((c) => c.id);
+  }
+
+  /**
    * The channel's viewers as a membership filter, for listing them in pages
    * without loading the community. Null if the channel doesn't exist.
    */
@@ -413,7 +527,7 @@ export class ChannelAccessService {
       const memberSet = new Set(members.map((m) => m.userId));
       return candidateIds.filter((id) => memberSet.has(id));
     }
-    const viewers = new Set(await this.viewerUserIds(channelId));
+    const viewers = await this.viewersAmong(channelId, candidateIds);
     return candidateIds.filter((id) => viewers.has(id));
   }
 
@@ -480,7 +594,6 @@ export class ChannelAccessService {
 
   // ---------------------------------------------------------------------
 
-  // `restricted` ignores role and member denies of READ_CHANNEL (the API can't store them yet)
   private capabilitiesFor(
     ctx: UserContext,
     channel: ChannelPermissionRow,

@@ -166,11 +166,15 @@ export class ChannelsService {
       actorId,
     );
     const userIds = [...higher.keys()];
-    if (userIds.length === 0) return;
-    const inChannel = new Set(
-      await this.channelAccessService.channelMemberIds(channelId, userIds),
-    );
-    if (userIds.some((u) => !inChannel.has(u))) {
+    // Who sees it now and would not once private (the member list and roles
+    // allowed View keep it)
+    const [before, after] = await Promise.all([
+      this.channelAccessService.viewersAmong(channelId, userIds),
+      this.channelAccessService.viewersAmong(channelId, userIds, {
+        private: true,
+      }),
+    ]);
+    if ([...before].some((u) => !after.has(u))) {
       throw new ForbiddenException(
         'Making this channel private would hide it from members ranked at or above you. Ask an admin to do it.',
       );
@@ -197,10 +201,15 @@ export class ChannelsService {
       best,
       actorId,
     );
-    const onList = await this.channelAccessService.channelMemberIds(channelId, [
-      ...higher.keys(),
+    const userIds = [...higher.keys()];
+    // On the member list, or seeing it through a role. An instance owner sees
+    // every channel anyway, so only their listing counts.
+    const [onList, viewers, owners] = await Promise.all([
+      this.channelAccessService.channelMemberIds(channelId, userIds),
+      this.channelAccessService.viewersAmong(channelId, userIds),
+      this.permissionsService.instanceOwnerIds(userIds),
     ]);
-    if (onList.length > 0) {
+    if (onList.length > 0 || [...viewers].some((u) => !owners.has(u))) {
       throw new ForbiddenException(
         'Making this channel public would expose it over members ranked at or above you; ask an admin',
       );
