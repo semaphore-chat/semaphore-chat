@@ -63,6 +63,7 @@ nav:
   - Operations:
       - Release Process: operations/release-process.md
       - WebSocket Troubleshooting: operations/websocket-troubleshooting.md
+      - Orphaned Files: operations/orphaned-files.md
   - Contributing:
       - Overview: contributing/index.md
       - Development Setup: contributing/development-setup.md
