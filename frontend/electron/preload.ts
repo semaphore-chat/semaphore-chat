@@ -12,6 +12,7 @@ import type { SecureStorageAvailability, SecureStorageStoreResult } from './secu
 import type { DeepLinkRoute } from './deep-link-parser';
 import type { BrowserLoginResult } from './browser-login';
 import type { NativeHandover } from './native-handover';
+import type { NativeMoveStatus } from './native-move';
 
 /**
  * Update information passed from main process
@@ -198,6 +199,15 @@ const electronAPI = {
   // main, see native-handover.ts). Never anything of the session.
   saveNativeHandover: (handover: NativeHandover): Promise<void> => {
     return ipcRenderer.invoke('handover:save', handover);
+  },
+
+  // Moving to the native desktop app (see native-move.ts). Neither takes anything.
+  getNativeMove: (): Promise<NativeMoveStatus> => {
+    return ipcRenderer.invoke('native-move:status');
+  },
+
+  openNativeAppDownload: (): Promise<void> => {
+    return ipcRenderer.invoke('native-move:download');
   },
 
   // Secure token storage (OS keychain via safeStorage)

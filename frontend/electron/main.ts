@@ -23,6 +23,10 @@ import log from 'electron-log/main';
 import { formatVoiceLogEntry } from './voiceLog';
 import { withNativeBlock } from './native-handover';
 import { writeSettingsFile } from './settings-file';
+import {
+  NATIVE_DOWNLOAD_URLS, createGlibcReader, nativeMoveStatus, shouldClaimLinks,
+  type Machine, type NativeMoveStatus,
+} from './native-move';
 import { createAppUrlPolicy, type AppUrlPolicy } from './navigation-policy';
 
 // The app's log file (electron-log's default location: Linux
@@ -320,6 +324,33 @@ function saveWindowState(): void {
   } catch (err) {
     console.error('Failed to save window state:', err);
   }
+}
+
+// ─── Moving to the native app (see native-move.ts) ──────────────────────────
+
+const readGlibcVersion = createGlibcReader(process.platform === 'linux' ? process.report : undefined);
+
+function nativeMachine(): Machine {
+  return {
+    platform: process.platform,
+    arch: process.arch,
+    env: process.env,
+    resourcesPath: process.resourcesPath,
+    homeDir: app.getPath('home'),
+    glibcVersion: readGlibcVersion(),
+    readFile: (file) => fs.readFileSync(file, 'utf-8'),
+    mtimeMs: (file) => {
+      try {
+        return fs.statSync(file).mtimeMs;
+      } catch {
+        return null;
+      }
+    },
+  };
+}
+
+function readNativeMove(): NativeMoveStatus {
+  return nativeMoveStatus(nativeMachine(), Date.now());
 }
 
 // ─── System Tray ────────────────────────────────────────────────────────────
@@ -734,6 +765,14 @@ function setupIpcHandlers() {
     saveSettings(withNativeBlock(loadSettings(), input));
   });
 
+  handleTrusted('native-move:status', () => readNativeMove());
+
+  // Takes no address: only this install's own file on our releases page is opened.
+  handleTrusted('native-move:download', async () => {
+    const { package: pkg } = readNativeMove();
+    if (pkg) await shell.openExternal(NATIVE_DOWNLOAD_URLS[pkg]);
+  });
+
   // Secure storage handlers — encrypt refresh token via OS keychain
   const secureStoragePath = path.join(app.getPath('userData'), 'secure-tokens');
 
@@ -1088,7 +1127,10 @@ function flushPendingDeepLinks(): void {
 // Windows/Linux.
 if (!app.isPackaged && process.argv[1]) {
   app.setAsDefaultProtocolClient(DEEP_LINK_PROTOCOL, process.execPath, [path.resolve(process.argv[1])]);
-} else {
+} else if (shouldClaimLinks(nativeMachine(), readNativeMove().moved, () => ({
+  isDefault: app.isDefaultProtocolClient(DEEP_LINK_PROTOCOL),
+  handler: app.getApplicationNameForProtocol(`${DEEP_LINK_PROTOCOL}://`),
+}))) {
   app.setAsDefaultProtocolClient(DEEP_LINK_PROTOCOL);
 }
 
