@@ -1,5 +1,5 @@
 import React from "react";
-import { Alert, AlertTitle, Button, IconButton } from "@mui/material";
+import { Alert, AlertTitle, Button, IconButton, Tooltip } from "@mui/material";
 import { Close } from "@mui/icons-material";
 import { TOUCH_TARGETS } from "../../utils/breakpoints";
 import { useVoiceNotice } from "../../data/voiceNotice";
@@ -39,9 +39,11 @@ export const VoiceNotice: React.FC = () => {
               Retry
             </Button>
           )}
-          <IconButton aria-label="Close" color="inherit" size="small" onClick={dismiss} sx={touchTarget}>
-            <Close fontSize="small" />
-          </IconButton>
+          <Tooltip title="Close">
+            <IconButton aria-label="Close" color="inherit" size="small" onClick={dismiss} sx={touchTarget}>
+              <Close fontSize="small" />
+            </IconButton>
+          </Tooltip>
         </>
       }
       sx={{

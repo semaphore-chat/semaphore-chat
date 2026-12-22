@@ -20,6 +20,7 @@ import {
   Divider,
   IconButton,
   Skeleton,
+  Tooltip,
 } from '@mui/material';
 import {
   Add as AddIcon,
@@ -185,9 +186,11 @@ const MobileCommunityDrawer: React.FC = () => {
           <Typography variant="h6" fontWeight={600}>
             Communities
           </Typography>
-          <IconButton onClick={handleSettings} size="small">
-            <SettingsIcon />
-          </IconButton>
+          <Tooltip title="Settings">
+            <IconButton onClick={handleSettings} size="small" aria-label="Settings">
+              <SettingsIcon />
+            </IconButton>
+          </Tooltip>
         </Box>
 
         <Divider />

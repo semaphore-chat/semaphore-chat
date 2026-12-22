@@ -6,6 +6,7 @@ import {
   Box,
   Typography,
   CircularProgress,
+  Tooltip,
 } from '@mui/material';
 import {
   Close as CloseIcon,
@@ -121,9 +122,11 @@ export const PWAInstallPrompt: React.FC = () => {
           >
             {isInstalling ? 'Installing...' : 'Install'}
           </Button>
-          <IconButton size="small" onClick={dismiss} aria-label="dismiss">
-            <CloseIcon fontSize="small" />
-          </IconButton>
+          <Tooltip title="Dismiss">
+            <IconButton size="small" onClick={dismiss} aria-label="dismiss">
+              <CloseIcon fontSize="small" />
+            </IconButton>
+          </Tooltip>
           </Box>
         </Box>
       </Snackbar>
@@ -151,15 +154,18 @@ export const PWAInstallPrompt: React.FC = () => {
             <Typography variant="subtitle1" fontWeight={600}>
               Install on iOS
             </Typography>
-            <IconButton
-              size="small"
-              onClick={() => {
-                setShowIOSInstructions(false);
-                dismiss();
-              }}
-            >
-              <CloseIcon fontSize="small" />
-            </IconButton>
+            <Tooltip title="Close">
+              <IconButton
+                size="small"
+                aria-label="Close"
+                onClick={() => {
+                  setShowIOSInstructions(false);
+                  dismiss();
+                }}
+              >
+                <CloseIcon fontSize="small" />
+              </IconButton>
+            </Tooltip>
           </Box>
           <Typography variant="body2" paragraph>
             1. Tap the <strong>Share</strong> button in Safari

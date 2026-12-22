@@ -7,6 +7,7 @@ import {
   IconButton,
   CircularProgress,
   Typography,
+  Tooltip,
 } from "@mui/material";
 import { Search as SearchIcon, Clear as ClearIcon } from "@mui/icons-material";
 import { useResponsive } from "../../hooks/useResponsive";
@@ -95,13 +96,16 @@ const GifPickerContent: React.FC<{
             ),
             endAdornment: searchQuery && (
               <InputAdornment position="end">
-                <IconButton
-                  size="small"
-                  onClick={() => setSearchQuery("")}
-                  sx={{ p: 0.5 }}
-                >
-                  <ClearIcon sx={{ fontSize: 'icon.sm' }} />
-                </IconButton>
+                <Tooltip title="Clear search">
+                  <IconButton
+                    size="small"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    sx={{ p: 0.5 }}
+                  >
+                    <ClearIcon sx={{ fontSize: 'icon.sm' }} />
+                  </IconButton>
+                </Tooltip>
               </InputAdornment>
             ),
           }}

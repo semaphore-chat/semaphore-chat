@@ -10,7 +10,7 @@
  */
 
 import React from "react";
-import { Box, IconButton, Chip } from "@mui/material";
+import { Box, IconButton, Chip, Tooltip } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
 import InsertDriveFileOutlinedIcon from "@mui/icons-material/InsertDriveFileOutlined";
 import { TOUCH_TARGETS } from "../../utils/breakpoints";
@@ -65,6 +65,7 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
       {files.map((file, index) => {
         const preview = previews.get(index);
         const isImage = file.type.startsWith('image/');
+        const removeLabel = `remove ${file.name}`;
 
         if (isImage && preview) {
           return (
@@ -95,38 +96,40 @@ export const FilePreview: React.FC<FilePreviewProps> = ({
                   borderRadius: 'inherit',
                 }}
               />
-              <IconButton
-                onClick={() => onRemoveFile(index)}
-                size="small"
-                aria-label={`remove ${file.name}`}
-                sx={{
-                  position: 'absolute',
-                  top: 2,
-                  right: 2,
-                  backgroundColor: 'rgba(0, 0, 0, 0.6)',
-                  color: 'white',
-                  '&:hover': {
-                    backgroundColor: 'rgba(0, 0, 0, 0.8)',
-                  },
-                  width: 22,
-                  height: 22,
-                  // Touch: a bigger button in the corner plus an invisible
-                  // outset so the tap target is 44px (TOUCH_TARGETS.MINIMUM).
-                  '@media (pointer: coarse)': {
-                    top: 0,
-                    right: 0,
-                    width: TOUCH_REMOVE_SIZE,
-                    height: TOUCH_REMOVE_SIZE,
-                    '&::after': {
-                      content: '""',
-                      position: 'absolute',
-                      inset: -TOUCH_REMOVE_OUTSET,
+              <Tooltip title={removeLabel}>
+                <IconButton
+                  onClick={() => onRemoveFile(index)}
+                  size="small"
+                  aria-label={removeLabel}
+                  sx={{
+                    position: 'absolute',
+                    top: 2,
+                    right: 2,
+                    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+                    color: 'white',
+                    '&:hover': {
+                      backgroundColor: 'rgba(0, 0, 0, 0.8)',
                     },
-                  },
-                }}
-              >
-                <CloseIcon sx={{ fontSize: 'icon.sm' }} />
-              </IconButton>
+                    width: 22,
+                    height: 22,
+                    // Touch: a bigger button in the corner plus an invisible
+                    // outset so the tap target is 44px (TOUCH_TARGETS.MINIMUM).
+                    '@media (pointer: coarse)': {
+                      top: 0,
+                      right: 0,
+                      width: TOUCH_REMOVE_SIZE,
+                      height: TOUCH_REMOVE_SIZE,
+                      '&::after': {
+                        content: '""',
+                        position: 'absolute',
+                        inset: -TOUCH_REMOVE_OUTSET,
+                      },
+                    },
+                  }}
+                >
+                  <CloseIcon sx={{ fontSize: 'icon.sm' }} />
+                </IconButton>
+              </Tooltip>
             </Box>
           );
         }

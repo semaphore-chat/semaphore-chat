@@ -18,6 +18,7 @@ import {
   Slider,
   Switch,
   FormControlLabel,
+  Tooltip,
 } from '@mui/material';
 import {
   Mic,
@@ -190,9 +191,18 @@ const AudioVideoSettingsPanel: React.FC<AudioVideoSettingsPanelProps> = ({
             <Typography variant="h6" sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
               <VolumeUp /> Voice & Video
             </Typography>
-            <IconButton onClick={handleRefreshDevices} disabled={isLoading} size="small">
-              <Refresh />
-            </IconButton>
+            <Tooltip title="Refresh devices" describeChild>
+              <span>
+                <IconButton
+                  onClick={handleRefreshDevices}
+                  disabled={isLoading}
+                  size="small"
+                  aria-label="Refresh devices"
+                >
+                  <Refresh />
+                </IconButton>
+              </span>
+            </Tooltip>
           </Box>
           <Divider sx={{ mb: 3 }} />
         </>

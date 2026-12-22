@@ -123,14 +123,16 @@ const PinnedMessagesPanel: React.FC<PinnedMessagesPanelProps> = ({
           <Typography variant="h6">Pinned Messages</Typography>
         </Box>
         {onClose && (
-          <IconButton
-            size="small"
-            onClick={onClose}
-            aria-label="Close pinned messages"
-            sx={shouldUseTouchUI ? { ...touchTargetSx, mr: -1 } : undefined}
-          >
-            <CloseIcon />
-          </IconButton>
+          <Tooltip title="Close pinned messages">
+            <IconButton
+              size="small"
+              onClick={onClose}
+              aria-label="Close pinned messages"
+              sx={shouldUseTouchUI ? { ...touchTargetSx, mr: -1 } : undefined}
+            >
+              <CloseIcon />
+            </IconButton>
+          </Tooltip>
         )}
       </Box>
 

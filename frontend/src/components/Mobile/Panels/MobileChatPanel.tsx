@@ -16,6 +16,7 @@ import {
   IconButton,
   Typography,
   Badge,
+  Tooltip,
 } from '@mui/material';
 import {
   People as PeopleIcon,
@@ -414,14 +415,16 @@ export const MobileChatPanel: React.FC<MobileChatPanelProps> = ({
             <Typography variant="h6" sx={{ fontSize: 'scale.lg', fontWeight: 600 }}>
               Members
             </Typography>
-            <IconButton
-              onClick={() => setShowMemberDrawer(false)}
-              size="small"
-              aria-label="Close members"
-              sx={{ minWidth: TOUCH_TARGETS.MINIMUM, minHeight: TOUCH_TARGETS.MINIMUM, mr: -1 }}
-            >
-              <CloseIcon />
-            </IconButton>
+            <Tooltip title="Close members">
+              <IconButton
+                onClick={() => setShowMemberDrawer(false)}
+                size="small"
+                aria-label="Close members"
+                sx={{ minWidth: TOUCH_TARGETS.MINIMUM, minHeight: TOUCH_TARGETS.MINIMUM, mr: -1 }}
+              >
+                <CloseIcon />
+              </IconButton>
+            </Tooltip>
           </Box>
 
           {/* Member list */}

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
-import { Box, Typography, IconButton, Tabs, Tab, Badge } from "@mui/material";
+import { Box, Typography, IconButton, Tabs, Tab, Badge, Tooltip } from "@mui/material";
 import { Add as AddIcon, People as PeopleIcon, Chat as ChatIcon } from "@mui/icons-material";
 import DirectMessageList from "../components/DirectMessages/DirectMessageList";
 import DirectMessageContainer from "../components/DirectMessages/DirectMessageContainer";
@@ -130,9 +130,15 @@ const DirectMessagesPage: React.FC = () => {
                 {sidebarTab === "messages" ? "Direct Messages" : "Friends"}
               </Typography>
               {sidebarTab === "messages" && (
-                <IconButton onClick={() => setShowCreateDialog(true)} size="small">
-                  <AddIcon />
-                </IconButton>
+                <Tooltip title="New direct message">
+                  <IconButton
+                    onClick={() => setShowCreateDialog(true)}
+                    size="small"
+                    aria-label="New direct message"
+                  >
+                    <AddIcon />
+                  </IconButton>
+                </Tooltip>
               )}
             </DMHeader>
             <SidebarTabs
@@ -186,9 +192,15 @@ const DirectMessagesPage: React.FC = () => {
               {sidebarTab === "messages" ? "Direct Messages" : "Friends"}
             </Typography>
             {sidebarTab === "messages" && (
-              <IconButton onClick={() => setShowCreateDialog(true)} size="small">
-                <AddIcon />
-              </IconButton>
+              <Tooltip title="New direct message">
+                <IconButton
+                  onClick={() => setShowCreateDialog(true)}
+                  size="small"
+                  aria-label="New direct message"
+                >
+                  <AddIcon />
+                </IconButton>
+              </Tooltip>
             )}
           </DMHeader>
           <SidebarTabs

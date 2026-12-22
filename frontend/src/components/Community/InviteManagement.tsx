@@ -200,6 +200,7 @@ const InviteManagement: React.FC<InviteManagementProps> = ({ communityId }) => {
                 const expired = isInviteExpired(invite);
                 const maxedOut = isInviteMaxedOut(invite);
                 const disabled = invite.disabled || expired || maxedOut;
+                const copyLabel = copiedInvite === invite.code ? "Copied!" : "Copy invite link";
                 
                 return (
                   <Box
@@ -230,14 +231,17 @@ const InviteManagement: React.FC<InviteManagementProps> = ({ communityId }) => {
                           >
                             {invite.code}
                           </Typography>
-                          <Tooltip title={copiedInvite === invite.code ? "Copied!" : "Copy invite link"}>
-                            <IconButton
-                              size="small"
-                              onClick={() => handleCopyInvite(invite.code)}
-                              disabled={disabled}
-                            >
-                              <CopyIcon fontSize="small" />
-                            </IconButton>
+                          <Tooltip title={copyLabel} describeChild>
+                            <span>
+                              <IconButton
+                                size="small"
+                                onClick={() => handleCopyInvite(invite.code)}
+                                disabled={disabled}
+                                aria-label={copyLabel}
+                              >
+                                <CopyIcon fontSize="small" />
+                              </IconButton>
+                            </span>
                           </Tooltip>
                         </Box>
                         <Box display="flex" gap={1} alignItems="center" flexWrap="wrap">
@@ -278,14 +282,18 @@ const InviteManagement: React.FC<InviteManagementProps> = ({ communityId }) => {
                       </Box>
                     </Box>
                     {canDeleteInvites && (
-                      <IconButton
-                        color="error"
-                        onClick={() => handleDeleteInvite(invite)}
-                        disabled={deletingInvite}
-                        sx={{ ml: 1 }}
-                      >
-                        <DeleteIcon />
-                      </IconButton>
+                      <Tooltip title="Delete invite" describeChild>
+                        <Box component="span" sx={{ display: "inline-flex", ml: 1 }}>
+                          <IconButton
+                            color="error"
+                            onClick={() => handleDeleteInvite(invite)}
+                            disabled={deletingInvite}
+                            aria-label="Delete invite"
+                          >
+                            <DeleteIcon />
+                          </IconButton>
+                        </Box>
+                      </Tooltip>
                     )}
                   </Box>
                 );

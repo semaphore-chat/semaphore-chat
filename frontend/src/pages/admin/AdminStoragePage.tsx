@@ -250,14 +250,17 @@ const AdminStoragePage: React.FC = () => {
                         </Typography>
                       </TableCell>
                       <TableCell align="center">
-                        <Tooltip title="Recalculate storage">
-                          <IconButton
-                            size="small"
-                            onClick={() => handleRecalculate(user.userId)}
-                            disabled={isRecalculating}
-                          >
-                            <RefreshIcon fontSize="small" />
-                          </IconButton>
+                        <Tooltip title="Recalculate storage" describeChild>
+                          <span>
+                            <IconButton
+                              size="small"
+                              onClick={() => handleRecalculate(user.userId)}
+                              disabled={isRecalculating}
+                              aria-label="Recalculate storage"
+                            >
+                              <RefreshIcon fontSize="small" />
+                            </IconButton>
+                          </span>
                         </Tooltip>
                       </TableCell>
                     </TableRow>

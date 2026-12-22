@@ -112,6 +112,7 @@ const ScreenShareVolumeControl: React.FC<ScreenShareVolumeControlProps> = ({ par
   };
 
   const isMuted = volume === 0;
+  const muteLabel = isMuted ? 'Unmute screenshare' : 'Mute screenshare';
 
   const handleMuteToggle = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.stopPropagation();
@@ -238,14 +239,18 @@ const ScreenShareVolumeControl: React.FC<ScreenShareVolumeControlProps> = ({ par
               minWidth: 220,
             }}
           >
-            <IconButton
-              aria-label={isMuted ? 'Unmute screenshare' : 'Mute screenshare'}
-              size="medium"
-              disabled={isDeafened}
-              onClick={handleMuteToggle}
-            >
-              <VolumeIcon />
-            </IconButton>
+            <Tooltip title={muteLabel} describeChild>
+              <span>
+                <IconButton
+                  aria-label={muteLabel}
+                  size="medium"
+                  disabled={isDeafened}
+                  onClick={handleMuteToggle}
+                >
+                  <VolumeIcon />
+                </IconButton>
+              </span>
+            </Tooltip>
             <Slider
               value={volume}
               onChange={handleVolumeChange}

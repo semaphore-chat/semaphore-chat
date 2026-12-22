@@ -11,6 +11,7 @@ import {
   Typography,
   Divider,
   IconButton,
+  Tooltip,
   useTheme,
 } from "@mui/material";
 import { APPBAR_HEIGHT, PAGE_WIDE_MAX_WIDTH } from "../../constants/layout";
@@ -160,13 +161,15 @@ const AdminLayout: React.FC = () => {
       >
         {isMobile && (
           <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 2 }}>
-            <IconButton
-              edge="start"
-              onClick={() => setMobileOpen(true)}
-              aria-label="open admin navigation"
-            >
-              <MenuIcon />
-            </IconButton>
+            <Tooltip title="Open admin navigation">
+              <IconButton
+                edge="start"
+                onClick={() => setMobileOpen(true)}
+                aria-label="open admin navigation"
+              >
+                <MenuIcon />
+              </IconButton>
+            </Tooltip>
             <Typography variant="h6" fontWeight="bold">
               Instance Admin
             </Typography>

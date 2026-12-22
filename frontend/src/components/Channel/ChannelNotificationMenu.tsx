@@ -134,17 +134,19 @@ export const ChannelNotificationMenu: React.FC<ChannelNotificationMenuProps> = (
 
   return (
     <>
-      <Tooltip title={getTooltipText()}>
-        <IconButton
-          onClick={handleClick}
-          size="small"
-          disabled={overrideLoading || isLoading}
-          aria-label={getTooltipText()}
-          aria-haspopup="menu"
-          aria-expanded={open}
-        >
-          {overrideLoading ? <CircularProgress size={20} /> : getIcon()}
-        </IconButton>
+      <Tooltip title={getTooltipText()} describeChild>
+        <span>
+          <IconButton
+            onClick={handleClick}
+            size="small"
+            disabled={overrideLoading || isLoading}
+            aria-label={getTooltipText()}
+            aria-haspopup="menu"
+            aria-expanded={open}
+          >
+            {overrideLoading ? <CircularProgress size={20} /> : getIcon()}
+          </IconButton>
+        </span>
       </Tooltip>
 
       <Menu

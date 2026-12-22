@@ -15,6 +15,7 @@ import {
   CircularProgress,
   Alert,
   Skeleton,
+  Tooltip,
 } from '@mui/material';
 import {
   Devices as DevicesIcon,
@@ -60,15 +61,19 @@ const SessionItem: React.FC<{
       }}
       secondaryAction={
         !session.isCurrent && (
-          <IconButton
-            edge="end"
-            onClick={() => onRevoke(session.id)}
-            disabled={isRevoking}
-            color="error"
-            title="Revoke session"
-          >
-            {isRevoking ? <CircularProgress size={20} /> : <DeleteIcon />}
-          </IconButton>
+          <Tooltip title="Revoke session" describeChild>
+            <span>
+              <IconButton
+                edge="end"
+                onClick={() => onRevoke(session.id)}
+                disabled={isRevoking}
+                color="error"
+                aria-label="Revoke session"
+              >
+                {isRevoking ? <CircularProgress size={20} /> : <DeleteIcon />}
+              </IconButton>
+            </span>
+          </Tooltip>
         )
       }
     >

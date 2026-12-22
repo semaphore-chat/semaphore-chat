@@ -248,9 +248,11 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
             backgroundColor: theme.palette.background.paper,
           }}
         >
-          <IconButton onClick={handleClose} aria-label="Back" sx={touchTarget}>
-            <ArrowBackIcon />
-          </IconButton>
+          <Tooltip title="Back">
+            <IconButton onClick={handleClose} aria-label="Back" sx={touchTarget}>
+              <ArrowBackIcon />
+            </IconButton>
+          </Tooltip>
           <Typography variant="h6" noWrap sx={{ flex: 1, minWidth: 0, fontWeight: 600 }}>
             Thread
           </Typography>
@@ -275,14 +277,16 @@ export const ThreadPanel: React.FC<ThreadPanelProps> = ({
           </Box>
           <Box sx={{ display: "flex", alignItems: "center", gap: 0.5 }}>
             {subscriptionButton}
-            <IconButton
-              size={touchHeader ? "medium" : "small"}
-              onClick={handleClose}
-              aria-label="Close thread"
-              sx={touchHeader ? touchTarget : undefined}
-            >
-              <CloseIcon />
-            </IconButton>
+            <Tooltip title="Close thread">
+              <IconButton
+                size={touchHeader ? "medium" : "small"}
+                onClick={handleClose}
+                aria-label="Close thread"
+                sx={touchHeader ? touchTarget : undefined}
+              >
+                <CloseIcon />
+              </IconButton>
+            </Tooltip>
           </Box>
         </Box>
       )}

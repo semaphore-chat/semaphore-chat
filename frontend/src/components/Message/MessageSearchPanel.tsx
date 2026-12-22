@@ -4,7 +4,7 @@
  * the panel open, so you can step through several results.
  */
 import React from "react";
-import { Box, IconButton, Typography } from "@mui/material";
+import { Box, IconButton, Tooltip, Typography } from "@mui/material";
 import SearchIcon from "@mui/icons-material/Search";
 import CloseIcon from "@mui/icons-material/Close";
 import { MessageSearchBody } from "./MessageSearch";
@@ -32,9 +32,11 @@ export const MessageSearchPanel: React.FC<MessageSearchPanelProps> = ({ channelI
         <SearchIcon sx={{ color: "primary.main" }} />
         <Typography variant="h6">Search</Typography>
       </Box>
-      <IconButton size="small" onClick={onClose} aria-label="Close search">
-        <CloseIcon />
-      </IconButton>
+      <Tooltip title="Close search">
+        <IconButton size="small" onClick={onClose} aria-label="Close search">
+          <CloseIcon />
+        </IconButton>
+      </Tooltip>
     </Box>
     <MessageSearchBody channelId={channelId} communityId={communityId} active onClose={onClose} fillHeight />
   </Box>

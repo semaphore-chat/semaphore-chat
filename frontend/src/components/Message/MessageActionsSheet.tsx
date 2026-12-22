@@ -15,6 +15,7 @@ import {
   ListItemText,
   IconButton,
   Divider,
+  Tooltip,
 } from '@mui/material';
 import AddIcon from '@mui/icons-material/Add';
 import { MobileSheet } from '../Mobile/common/MobileSheet';
@@ -109,29 +110,32 @@ const MessageActionsSheet: React.FC<MessageActionsSheetProps> = ({
             }}
           >
             {QUICK_REACTIONS.map((emoji) => (
+              <Tooltip key={emoji} title={`React with ${emoji}`}>
+                <IconButton
+                  aria-label={`React with ${emoji}`}
+                  onClick={() => handleQuickReaction(emoji)}
+                  sx={{
+                    minWidth: TOUCH_TARGETS.MINIMUM,
+                    minHeight: TOUCH_TARGETS.MINIMUM,
+                    fontSize: 'icon.2xl',
+                  }}
+                >
+                  {emoji}
+                </IconButton>
+              </Tooltip>
+            ))}
+            <Tooltip title="More reactions">
               <IconButton
-                key={emoji}
-                aria-label={`React with ${emoji}`}
-                onClick={() => handleQuickReaction(emoji)}
+                aria-label="More reactions"
+                onClick={handleOpenPicker}
                 sx={{
                   minWidth: TOUCH_TARGETS.MINIMUM,
                   minHeight: TOUCH_TARGETS.MINIMUM,
-                  fontSize: 'icon.2xl',
                 }}
               >
-                {emoji}
+                <AddIcon />
               </IconButton>
-            ))}
-            <IconButton
-              aria-label="More reactions"
-              onClick={handleOpenPicker}
-              sx={{
-                minWidth: TOUCH_TARGETS.MINIMUM,
-                minHeight: TOUCH_TARGETS.MINIMUM,
-              }}
-            >
-              <AddIcon />
-            </IconButton>
+            </Tooltip>
           </Box>
           <Divider />
         </>

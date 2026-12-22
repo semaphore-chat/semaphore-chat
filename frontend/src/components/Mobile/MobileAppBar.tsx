@@ -14,6 +14,7 @@ import {
   Box,
   Avatar,
   Skeleton,
+  Tooltip,
 } from '@mui/material';
 import {
   ArrowBack as BackIcon,
@@ -106,23 +107,27 @@ const MobileAppBar: React.FC<MobileAppBarProps> = ({
       >
         {/* Left action: Back or Menu */}
         {showBack ? (
-          <IconButton
-            edge="start"
-            onClick={handleBackClick}
-            sx={{ mr: 0.5 }}
-            aria-label="Go back"
-          >
-            <BackIcon />
-          </IconButton>
+          <Tooltip title="Go back">
+            <IconButton
+              edge="start"
+              onClick={handleBackClick}
+              sx={{ mr: 0.5 }}
+              aria-label="Go back"
+            >
+              <BackIcon />
+            </IconButton>
+          </Tooltip>
         ) : showDrawerTrigger ? (
-          <IconButton
-            edge="start"
-            onClick={handleDrawerClick}
-            sx={{ mr: 0.5 }}
-            aria-label="Open community menu"
-          >
-            <MenuIcon />
-          </IconButton>
+          <Tooltip title="Open community menu">
+            <IconButton
+              edge="start"
+              onClick={handleDrawerClick}
+              sx={{ mr: 0.5 }}
+              aria-label="Open community menu"
+            >
+              <MenuIcon />
+            </IconButton>
+          </Tooltip>
         ) : null}
 
         {/* Avatar (optional) */}
@@ -178,19 +183,25 @@ const MobileAppBar: React.FC<MobileAppBarProps> = ({
         {/* Right actions */}
         <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.5 }}>
           {showSearch && (
-            <IconButton onClick={onSearchClick} aria-label="Search">
-              <SearchIcon />
-            </IconButton>
+            <Tooltip title="Search">
+              <IconButton onClick={onSearchClick} aria-label="Search">
+                <SearchIcon />
+              </IconButton>
+            </Tooltip>
           )}
           {showMembers && (
-            <IconButton onClick={onMembersClick} aria-label="Show members">
-              <MembersIcon />
-            </IconButton>
+            <Tooltip title="Show members">
+              <IconButton onClick={onMembersClick} aria-label="Show members">
+                <MembersIcon />
+              </IconButton>
+            </Tooltip>
           )}
           {showMore && (
-            <IconButton onClick={onMoreClick} aria-label="More options">
-              <MoreIcon />
-            </IconButton>
+            <Tooltip title="More options">
+              <IconButton onClick={onMoreClick} aria-label="More options">
+                <MoreIcon />
+              </IconButton>
+            </Tooltip>
           )}
           {actions}
         </Box>

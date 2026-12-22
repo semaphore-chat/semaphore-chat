@@ -1,5 +1,5 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
-import { IconButton, Popover, Box, Typography, TextField, InputAdornment } from '@mui/material';
+import { IconButton, Popover, Box, Typography, TextField, InputAdornment, Tooltip } from '@mui/material';
 import { AddReaction as AddReactionIcon, Search as SearchIcon, Clear as ClearIcon } from '@mui/icons-material';
 import { useResponsive } from '../../hooks/useResponsive';
 import { MobileSheet } from '../Mobile/common/MobileSheet';
@@ -170,13 +170,16 @@ const EmojiPickerContent: React.FC<{
             ),
             endAdornment: searchQuery && (
               <InputAdornment position="end">
-                <IconButton
-                  size="small"
-                  onClick={() => setSearchQuery('')}
-                  sx={{ p: 0.5 }}
-                >
-                  <ClearIcon sx={{ fontSize: 'icon.sm' }} />
-                </IconButton>
+                <Tooltip title="Clear search">
+                  <IconButton
+                    size="small"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear search"
+                    sx={{ p: 0.5 }}
+                  >
+                    <ClearIcon sx={{ fontSize: 'icon.sm' }} />
+                  </IconButton>
+                </Tooltip>
               </InputAdornment>
             ),
           }}
@@ -235,39 +238,39 @@ const EmojiPickerContent: React.FC<{
               }}
             >
               {filteredCustomEmojis.map((emoji, cellIndex) => (
-                <IconButton
-                  key={emoji.id}
-                  ref={setCellRef(CUSTOM_SECTION_KEY, cellIndex)}
-                  tabIndex={isActiveCell(CUSTOM_SECTION_KEY, cellIndex) ? 0 : -1}
-                  onFocus={handleCellFocus(CUSTOM_SECTION_KEY, cellIndex)}
-                  size="small"
-                  title={`:${emoji.name}:`}
-                  aria-label={`:${emoji.name}:`}
-                  onClick={() => onCustomEmojiClick?.(emoji)}
-                  sx={{
-                    padding: touch ? '8px' : '4px',
-                    borderRadius: '4px',
-                    aspectRatio: '1',
-                    minWidth: 'unset',
-                    width: '100%',
-                    height: 'auto',
-                    transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
-                    '&:hover': {
-                      backgroundColor: 'rgba(88, 101, 242, 0.12)',
-                      transform: 'scale(1.1)',
-                    },
-                  }}
-                >
-                  <img
-                    src={getFileUrl(emoji.fileId) ?? undefined}
-                    alt={`:${emoji.name}:`}
-                    style={{
-                      width: touch ? '24px' : '18px',
-                      height: touch ? '24px' : '18px',
-                      objectFit: 'contain',
+                <Tooltip key={emoji.id} title={`:${emoji.name}:`}>
+                  <IconButton
+                    ref={setCellRef(CUSTOM_SECTION_KEY, cellIndex)}
+                    tabIndex={isActiveCell(CUSTOM_SECTION_KEY, cellIndex) ? 0 : -1}
+                    onFocus={handleCellFocus(CUSTOM_SECTION_KEY, cellIndex)}
+                    size="small"
+                    aria-label={`:${emoji.name}:`}
+                    onClick={() => onCustomEmojiClick?.(emoji)}
+                    sx={{
+                      padding: touch ? '8px' : '4px',
+                      borderRadius: '4px',
+                      aspectRatio: '1',
+                      minWidth: 'unset',
+                      width: '100%',
+                      height: 'auto',
+                      transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
+                      '&:hover': {
+                        backgroundColor: 'rgba(88, 101, 242, 0.12)',
+                        transform: 'scale(1.1)',
+                      },
                     }}
-                  />
-                </IconButton>
+                  >
+                    <img
+                      src={getFileUrl(emoji.fileId) ?? undefined}
+                      alt={`:${emoji.name}:`}
+                      style={{
+                        width: touch ? '24px' : '18px',
+                        height: touch ? '24px' : '18px',
+                        objectFit: 'contain',
+                      }}
+                    />
+                  </IconButton>
+                </Tooltip>
               ))}
             </Box>
           </Box>
@@ -302,35 +305,36 @@ const EmojiPickerContent: React.FC<{
                 }}
               >
                 {emojis.map((emoji, cellIndex) => (
-                  <IconButton
-                    key={`${categoryName}-${emoji}`}
-                    ref={setCellRef(categoryName, cellIndex)}
-                    tabIndex={isActiveCell(categoryName, cellIndex) ? 0 : -1}
-                    onFocus={handleCellFocus(categoryName, cellIndex)}
-                    size="small"
-                    aria-label={emojiName(emoji)}
-                    onClick={() => onEmojiClick(emoji)}
-                    sx={{
-                      fontSize: touch ? 'icon.2xl' : 'icon.md',
-                      padding: touch ? '8px' : '4px',
-                      borderRadius: '4px',
-                      aspectRatio: '1',
-                      minWidth: 'unset',
-                      width: '100%',
-                      height: 'auto',
-                      transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
-                      '&:hover': {
-                        backgroundColor: 'rgba(88, 101, 242, 0.12)',
-                        transform: 'scale(1.1)',
-                      },
-                      '&:active': {
-                        transform: 'scale(0.95)',
-                        transition: 'all 0.05s ease',
-                      }
-                    }}
-                  >
-                    {emoji}
-                  </IconButton>
+                  <Tooltip key={`${categoryName}-${emoji}`} title={emojiName(emoji)}>
+                    <IconButton
+                      ref={setCellRef(categoryName, cellIndex)}
+                      tabIndex={isActiveCell(categoryName, cellIndex) ? 0 : -1}
+                      onFocus={handleCellFocus(categoryName, cellIndex)}
+                      size="small"
+                      aria-label={emojiName(emoji)}
+                      onClick={() => onEmojiClick(emoji)}
+                      sx={{
+                        fontSize: touch ? 'icon.2xl' : 'icon.md',
+                        padding: touch ? '8px' : '4px',
+                        borderRadius: '4px',
+                        aspectRatio: '1',
+                        minWidth: 'unset',
+                        width: '100%',
+                        height: 'auto',
+                        transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
+                        '&:hover': {
+                          backgroundColor: 'rgba(88, 101, 242, 0.12)',
+                          transform: 'scale(1.1)',
+                        },
+                        '&:active': {
+                          transform: 'scale(0.95)',
+                          transition: 'all 0.05s ease',
+                        }
+                      }}
+                    >
+                      {emoji}
+                    </IconButton>
+                  </Tooltip>
                 ))}
               </Box>
             </Box>
@@ -505,15 +509,17 @@ export const EmojiPicker: React.FC<EmojiPickerProps> = ({
 
   return (
     <>
-      <IconButton
-        size="small"
-        onClick={handleClick}
-        aria-label="Add reaction"
-        aria-haspopup="true"
-        aria-expanded={open}
-      >
-        <AddReactionIcon fontSize="small" />
-      </IconButton>
+      <Tooltip title="Add reaction">
+        <IconButton
+          size="small"
+          onClick={handleClick}
+          aria-label="Add reaction"
+          aria-haspopup="true"
+          aria-expanded={open}
+        >
+          <AddReactionIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
       <Popover
         open={open}
         anchorEl={anchorEl}

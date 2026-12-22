@@ -1,5 +1,5 @@
 import React from "react";
-import { Box, Card, Typography, IconButton, CircularProgress, Alert } from "@mui/material";
+import { Box, Card, Typography, IconButton, CircularProgress, Alert, Tooltip } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import { useAuthenticatedFile } from "../../hooks/useAuthenticatedFile";
@@ -94,17 +94,21 @@ export const DownloadLink: React.FC<DownloadLinkProps> = ({ metadata }) => {
           {formatFileSize(metadata.size)}
         </Typography>
       </FileInfo>
-      <IconButton
-        onClick={(e) => {
-          e.stopPropagation();
-          handleDownload();
-        }}
-        disabled={!blobUrl}
-        color="primary"
-        aria-label="download file"
-      >
-        <DownloadIcon />
-      </IconButton>
+      <Tooltip title="Download file" describeChild>
+        <span>
+          <IconButton
+            onClick={(e) => {
+              e.stopPropagation();
+              handleDownload();
+            }}
+            disabled={!blobUrl}
+            color="primary"
+            aria-label="download file"
+          >
+            <DownloadIcon />
+          </IconButton>
+        </span>
+      </Tooltip>
     </DownloadCard>
   );
 };

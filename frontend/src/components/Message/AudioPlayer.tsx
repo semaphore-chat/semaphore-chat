@@ -1,6 +1,6 @@
 import { stripBidi } from "../../utils/bidi";
 import React from "react";
-import { Box, Card, Typography, IconButton, CircularProgress, Alert } from "@mui/material";
+import { Box, Card, Typography, IconButton, CircularProgress, Alert, Tooltip } from "@mui/material";
 import { styled } from "@mui/material/styles";
 import DownloadIcon from "@mui/icons-material/Download";
 import AudioFileIcon from "@mui/icons-material/AudioFile";
@@ -107,14 +107,16 @@ export const AudioPlayer: React.FC<AudioPlayerProps> = ({ metadata }) => {
             {formatFileSize(metadata.size)}
           </Typography>
         </AudioInfo>
-        <IconButton
-          onClick={handleDownload}
-          size="small"
-          color="primary"
-          aria-label="download audio"
-        >
-          <DownloadIcon fontSize="small" />
-        </IconButton>
+        <Tooltip title="Download audio">
+          <IconButton
+            onClick={handleDownload}
+            size="small"
+            color="primary"
+            aria-label="download audio"
+          >
+            <DownloadIcon fontSize="small" />
+          </IconButton>
+        </Tooltip>
       </AudioHeader>
       <StyledAudio controls src={blobUrl}>
         Your browser does not support the audio element.
