@@ -8,7 +8,8 @@
  *
  * The query lives in `?q=` (updated with `replace`), so going back from a
  * result to this screen restores the search. Tapping a result pushes the chat
- * with `?highlight=<messageId>`, which the chat scrolls to and highlights.
+ * with `?highlight=<messageId>`, which the chat scrolls to and highlights (for a
+ * thread reply: its parent, plus `?thread=` to open the thread).
  */
 import React, { useEffect, useRef, useState } from 'react';
 import {
@@ -25,6 +26,8 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { channelsControllerFindOneOptions } from '../../../api-client/@tanstack/react-query.gen';
 import { useDebounce } from '../../../hooks/useDebounce';
+import { pinnedJumpTarget } from '../../../data/chat/usePinnedList';
+import { searchWith, THREAD_PARAM } from '../../../data/chat/threadParam';
 import { LAYOUT_CONSTANTS, TOUCH_TARGETS } from '../../../utils/breakpoints';
 import EmptyState from '../../Common/EmptyState';
 import { SearchScope, useMessageSearch, type SearchResult } from '../../../hooks/useMessageSearch';
@@ -83,7 +86,10 @@ export const MobileSearchScreen: React.FC<MobileSearchScreenProps> = ({ communit
   const handleSelect = (result: SearchResult) => {
     if (!result.channelId) return;
     inputRef.current?.blur();
-    navigate(`/community/${communityId}/channel/${result.channelId}?highlight=${result.id}`);
+    // A thread reply isn't in the channel's list: its parent, then its thread opens (as a pin).
+    const { highlight, thread } = pinnedJumpTarget(result);
+    const search = searchWith(new URLSearchParams({ highlight }), THREAD_PARAM, thread ?? null);
+    navigate(`/community/${communityId}/channel/${result.channelId}${search}`);
   };
 
   // Until the channel loads, name it generically rather than mislabel the scope.
