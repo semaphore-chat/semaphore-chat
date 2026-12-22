@@ -54,6 +54,15 @@ class FakeRoomGateway : RoomGateway {
     var localCamera: FakeVideo? = null
         private set
 
+    /** What a reconnect took down and puts back, live, before the first camera call after it. */
+    private var savedCamera: FakeVideo? = null
+
+    /** The SDK's room state: up, and not reconnecting. */
+    private var connected = false
+
+    /** The SDK's republish of the camera after the next reconnect fails. */
+    var failCameraRepublish = false
+
     /** Whether a consent from the system's dialog is waiting, as [screenShareUnavailable] reads it. */
     var shareConsent = true
 
@@ -84,12 +93,36 @@ class FakeRoomGateway : RoomGateway {
     var failConnects = 0
     /** How many [setMicrophoneEnabled] calls to refuse. */
     var failMic = 0
+    /** How many [setCameraEnabled] calls to refuse. */
+    var failCamera = 0
     /** Runs inside [connect] once it is recorded, for a test that cancels a connect mid-flight. */
     var duringConnect: (suspend () -> Unit)? = null
     var canPublish = true
 
+    /**
+     * While set, a mic or camera call waits on it, as the SDK holds them until a reconnect has
+     * republished our tracks. Each source's calls go one at a time, as under the SDK's lock: a
+     * call is recorded when its turn comes.
+     */
+    var micHold: CompletableDeferred<Unit>? = null
+    var cameraHold: CompletableDeferred<Unit>? = null
+    private val micLock = Mutex()
+    private val cameraLock = Mutex()
+
     /** Null: follows [canPublish]. False: a server mute that keeps video (no MICROPHONE source). */
     var canPublishMicrophone: Boolean? = null
+
+    /** Null: follow [canPublish]. False: only that source is taken out of the allowed ones. */
+    var canPublishCamera: Boolean? = null
+    var canPublishScreen: Boolean? = null
+
+    private val permissions
+        get() = RoomGateway.Permissions(
+            canPublish,
+            canPublishMicrophone ?: canPublish,
+            canPublishCamera ?: canPublish,
+            canPublishScreen ?: canPublish,
+        )
     var localIdentity = "me"
     var localName = "Me"
 
@@ -296,8 +329,50 @@ class FakeRoomGateway : RoomGateway {
         emit(RoomGateway.Event.ActiveSpeakersChanged(speaking.toSet()))
     }
 
+    /**
+     * Tells the engine [event]. A reconnect does to our camera what the SDK's does: it is not
+     * published from [RoomGateway.Event.Reconnecting] on, and comes back, as it was saved, some
+     * time after [RoomGateway.Event.Reconnected] ([republishCamera]).
+     */
     fun emit(event: RoomGateway.Event) {
+        when (event) {
+            is RoomGateway.Event.Reconnecting -> beginReconnect()
+            is RoomGateway.Event.Reconnected -> connected = true
+            else -> {}
+        }
         channel.trySend(event)
+    }
+
+    /** The SDK starts a full reconnect, which the engine has not heard of yet. */
+    fun beginReconnect() {
+        connected = false
+        if (savedCamera == null) savedCamera = localCamera
+        localCamera = null
+    }
+
+    /** The SDK puts back the camera it saved; a camera call after the reconnect waits for this. */
+    fun republishCamera() {
+        val saved = savedCamera ?: return
+        savedCamera = null
+        if (failCameraRepublish) {
+            failCameraRepublish = false
+        } else if (!saved.muted && permissions.canPublishCamera) {
+            localCamera = FakeVideo("local-camera-again", desired = true)
+        }
+    }
+
+    /** The server takes our camera down, without a word about why. */
+    fun serverUnpublishesCamera() {
+        val sid = localCamera?.sid ?: return
+        localCamera = null
+        emit(RoomGateway.Event.VideoUnpublished(localIdentity, sid))
+    }
+
+    /** Our rights change, as the server does it: what we may no longer publish is taken down. */
+    fun changeRights(change: FakeRoomGateway.() -> Unit) {
+        change()
+        if (!permissions.canPublishCamera) serverUnpublishesCamera()
+        emit(RoomGateway.Event.LocalPermissionsChanged(permissions))
     }
 
     /**
@@ -319,6 +394,9 @@ class FakeRoomGateway : RoomGateway {
     /** What the room said about who is in it does not outlive the room. */
     private fun forgetRoom() {
         inRoom = false
+        connected = false
+        localCamera = null
+        savedCamera = null
         speaking.clear()
         // The room's cleanup stops our tracks, which ends the share's projection.
         endShare()
@@ -341,6 +419,7 @@ class FakeRoomGateway : RoomGateway {
             throw IllegalStateException("the room refused")
         }
         inRoom = true
+        connected = true
     }
 
     override fun disconnect() {
@@ -364,9 +443,17 @@ class FakeRoomGateway : RoomGateway {
         return switchCameraSucceeds
     }
 
-    override suspend fun setCameraEnabled(on: Boolean) {
+    override suspend fun setCameraEnabled(on: Boolean) = cameraLock.withLock {
         cameras += on
-        val camera = localCamera ?: FakeVideo("local-camera", desired = true).also { localCamera = it }
+        if (!on) savedCamera?.muted = true
+        cameraHold?.await()
+        if (failCamera > 0) {
+            failCamera--
+            throw IllegalStateException("the camera refused")
+        }
+        if (connected) republishCamera()
+        if (on && (!connected || !permissions.canPublishCamera)) throw IllegalStateException("the camera was not published")
+        val camera = localCamera ?: if (on) FakeVideo("local-camera", desired = true).also { localCamera = it } else return@withLock
         camera.muted = !on
         emit(RoomGateway.Event.MutedChanged(localIdentity, !on))
     }
@@ -426,13 +513,15 @@ class FakeRoomGateway : RoomGateway {
         onStop?.invoke()
     }
 
-    override suspend fun setMicrophoneEnabled(on: Boolean) {
+    override suspend fun setMicrophoneEnabled(on: Boolean) = micLock.withLock {
         if (failMic > 0) {
             failMic--
             throw IllegalStateException("the mic refused")
         }
         mic += on
         calls += if (on) "mic on" else "mic off"
+        micHold?.await()
+        Unit
     }
 
     override fun micState(): MicState? = micStateNow
@@ -443,7 +532,7 @@ class FakeRoomGateway : RoomGateway {
         localSpeaking = localIdentity in speaking,
         localQuality = ConnectionQuality.GOOD,
         permissions = if (inRoom) {
-            RoomGateway.Permissions(canPublish, canPublishMicrophone ?: canPublish)
+            permissions
         } else {
             RoomGateway.Permissions(false)
         },
@@ -459,6 +548,7 @@ class FakeRoomGateway : RoomGateway {
                 publications = participant.audio + participant.video,
             )
         },
+        connected = connected,
         localCamera = localCamera?.takeIf { !it.muted },
         localScreen = localScreen,
     )

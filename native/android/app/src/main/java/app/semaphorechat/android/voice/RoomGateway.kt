@@ -111,18 +111,29 @@ interface RoomGateway {
     /**
      * What the room lets us publish. A server mute keeps [canPublish] for a member who may still
      * share video, and takes only the microphone out of the allowed sources: [canPublishMicrophone]
-     * says whether the mic (and with it the soundboard, mixed into it) may go out.
+     * says whether the mic (and with it the soundboard, mixed into it) may go out. In the same way
+     * [canPublishCamera] and [canPublishScreen] can go while the mic stays.
      */
-    data class Permissions(val canPublish: Boolean, val canPublishMicrophone: Boolean = canPublish) {
+    data class Permissions(
+        val canPublish: Boolean,
+        val canPublishMicrophone: Boolean = canPublish,
+        val canPublishCamera: Boolean = canPublish,
+        val canPublishScreen: Boolean = canPublish,
+    ) {
         companion object {
             /**
              * From LiveKit's grant, its sources by name (`Track.Source.name`): no listed sources
              * means every source.
              */
-            fun of(canPublish: Boolean, sources: Collection<String>?) = Permissions(
-                canPublish = canPublish,
-                canPublishMicrophone = canPublish && (sources.isNullOrEmpty() || "MICROPHONE" in sources),
-            )
+            fun of(canPublish: Boolean, sources: Collection<String>?): Permissions {
+                fun may(source: String) = canPublish && (sources.isNullOrEmpty() || source in sources)
+                return Permissions(
+                    canPublish = canPublish,
+                    canPublishMicrophone = may("MICROPHONE"),
+                    canPublishCamera = may("CAMERA"),
+                    canPublishScreen = may("SCREEN_SHARE"),
+                )
+            }
         }
     }
 
@@ -194,6 +205,11 @@ interface RoomGateway {
         val localQuality: ConnectionQuality,
         val permissions: Permissions,
         val participants: List<Participant>,
+        /**
+         * The room is up and not reconnecting. Otherwise [localCamera] and [localScreen] say
+         * nothing: a reconnect takes our publications down and puts them back later.
+         */
+        val connected: Boolean,
         /** Our own published camera, if it is on. */
         val localCamera: VideoPublication? = null,
         /** Our own published screen share, while one runs. */
@@ -215,7 +231,10 @@ interface RoomGateway {
     /** The push-to-talk button's gate, on the audio thread's side of the processor. */
     fun setPushToTalk(held: Boolean)
 
-    /** Publishes or stops the camera. */
+    /**
+     * Publishes or stops the camera. Throws when it could not be turned on. An on that a later off
+     * overtook returns, with the camera off.
+     */
     suspend fun setCameraEnabled(on: Boolean)
 
     /**

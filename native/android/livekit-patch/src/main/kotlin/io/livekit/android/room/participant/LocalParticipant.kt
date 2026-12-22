@@ -16,9 +16,11 @@
 
 // Modified by the Semaphore Chat authors: the v2.31.0 file trimmed to the LocalParticipant class
 // and the file's top-level functions, values and typealias (its top-level classes stay the SDK's
-// own), and a track's id read on the RTC thread wherever the file publishes or reports a track
-// (native/android/livekit-patch/livekit-local-participant.patch, #1296). See
-// native/android/README.md, "LiveKit patch".
+// own), a track's id read on the RTC thread wherever the file publishes or reports a track
+// (#1296), and setTrackEnabled held until a full reconnect has republished our tracks, so that a
+// mic, camera or screen share turned off meanwhile stays off (#1426). The diff is
+// native/android/livekit-patch/livekit-local-participant.patch. See native/android/README.md,
+// "LiveKit patch".
 
 package io.livekit.android.room.participant
 
@@ -75,6 +77,7 @@ import io.livekit.android.util.LKLog
 import io.livekit.android.util.flow
 import io.livekit.android.util.rethrowIfCancellationSignal
 import io.livekit.android.webrtc.sortVideoCodecPreferences
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -82,6 +85,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -106,6 +110,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import javax.inject.Named
 import kotlin.coroutines.coroutineContext
 import kotlin.math.max
@@ -145,6 +150,24 @@ internal constructor(
     var screenShareTrackPublishDefaults: VideoTrackPublishDefaults by defaultsManager::screenShareTrackPublishDefaults
 
     private var republishes: List<LocalTrackPublication>? = null
+
+    // #1426: a full reconnect takes our publications down and republishes them later, and nothing
+    // public says when that is over. [republishGate] is pending from the reconnect's start until
+    // republishTracks() returns (true) or the room is cleaned up (false); [republishing] is the
+    // list republishTracks() is working through, and [republishingNow] the one it is publishing.
+    // [closed] is set from cleanup() until the next connect, and [closes] counts the cleanups, so
+    // that a change waiting when its room closed never acts on that room or the next. All of them,
+    // and [republishes], are guarded by [republishLock].
+    private val republishLock = Any()
+    private var republishGate: CompletableDeferred<Boolean>? = null
+    private var republishing: List<LocalTrackPublication>? = null
+    private var republishingNow: LocalTrackPublication? = null
+    private var closed = false
+    private var closes = 0
+
+    /** How often each source was turned off: an enable held by the gate gives way to a later one. */
+    private val disableCounts = Track.Source.entries.associateWith { AtomicInteger() }
+
     private val localTrackPublications
         get() = trackPublications.values
             .mapNotNull { it as? LocalTrackPublication }
@@ -163,6 +186,7 @@ internal constructor(
     private var defaultVideoTrack: LocalVideoTrack? = null
 
     internal fun reinitialize(connectOptions: ConnectOptions) {
+        synchronized(republishLock) { closed = false }
         reinitialize()
         clientProtocol = connectOptions.clientProtocol.value
     }
@@ -369,8 +393,38 @@ internal constructor(
     ): Boolean {
         var success = false
         val pubLock = sourcePubLocks[source]!!
+        val disables = disableCounts[source]!!
+        val session = openSession()
+        val reconnecting = isAwaitingRepublish()
+        // Before the lock, which an enable waiting out a reconnect holds: what the reconnect saved
+        // is muted at once, so it cannot be republished live ahead of this disable's turn.
+        if (!enabled) {
+            disables.incrementAndGet()
+            dropSavedPublication(source)
+        }
+        val disablesBefore = disables.get()
+        // What an enable that a later disable overtook returns: a mic or camera is as last asked
+        // for, but a screen share that was to start did not, and its caller must know.
+        val overtaken = source != Track.Source.SCREEN_SHARE
         pubLock.withLock {
-            val pub = getTrackPublication(source)
+            // The room this enable was for is gone (or was never there): start nothing on it.
+            if (enabled && !isOpen(session)) return false
+            var pub = getTrackPublication(source)
+            if (pub == null && enabled) {
+                fun turnedOffSince() = disables.get() != disablesBefore
+                val gate = gateForEnable()
+                if ((gate != null || reconnecting) && turnedOffSince()) return overtaken
+                if (gate != null) {
+                    if (!gate.await() || !isOpen(session)) return false
+                    if (turnedOffSince()) return overtaken
+                    pub = getTrackPublication(source)
+                }
+            } else if (pub == null) {
+                // Again under the lock: the reconnect may have saved it since. Only one being
+                // republished right now has to be waited for.
+                dropSavedPublication(source)?.await()
+                pub = getTrackPublication(source)
+            }
             if (enabled) {
                 if (pub != null) {
                     // Publication exists, just unmute the existing track.
@@ -433,7 +487,7 @@ internal constructor(
 
                             val track =
                                 createScreencastTrack(mediaProjectionPermissionResultData = screenCaptureParams.mediaProjectionPermissionResultData) {
-                                    unpublishTrack(it)
+                                    endShare(it)
                                     notifyStopped()
                                 }
                             try {
@@ -461,6 +515,8 @@ internal constructor(
                     // screenshare cannot be muted, unpublish instead
                     if (pub.source == Track.Source.SCREEN_SHARE) {
                         unpublishTrack(track)
+                        // A reconnect that began meanwhile may have saved it first (#1426).
+                        dropSavedPublication(source)
                     } else {
                         pub.muted = true
 
@@ -476,6 +532,80 @@ internal constructor(
         }
 
         return success
+    }
+
+    /** The room's current life, for [isOpen]; null once it is cleaned up. */
+    private fun openSession(): Int? = synchronized(republishLock) { closes.takeUnless { closed } }
+
+    /** Whether the room is still the one [session] was taken from. */
+    private fun isOpen(session: Int?): Boolean = session != null && openSession() == session
+
+    private fun isAwaitingRepublish(): Boolean = synchronized(republishLock) {
+        republishGate != null || engine.connectionState == ConnectionState.RECONNECTING
+    }
+
+    /**
+     * Mutes what a full reconnect saved for [source], so that it is not republished live (#1426).
+     * A screen share's capture ends too, as when it is unpublished. Returns the gate to wait on when
+     * it is being republished at this moment, so that a publication of it may still appear.
+     */
+    private fun dropSavedPublication(source: Track.Source): CompletableDeferred<Boolean>? {
+        val toStop = mutableListOf<LocalVideoTrack>()
+        val gate = synchronized(republishLock) {
+            (republishes ?: republishing)?.filter { it.source == source }?.forEach { publication ->
+                publication.muted = true
+                // A share being published is stopped by the unpublish that follows.
+                if (source != Track.Source.SCREEN_SHARE || publication !== republishingNow) {
+                    (publication.track as? LocalVideoTrack)?.let(toStop::add)
+                }
+            }
+            republishGate?.takeIf { republishingNow?.source == source }
+        }
+        // Not under the lock: stopping a capture waits for its thread, and the projection's onStop,
+        // on that thread, may be waiting for the lock (muteSavedShare).
+        for (track in toStop) {
+            if (track.isDisposed) continue
+            try {
+                if (source == Track.Source.SCREEN_SHARE) track.stop() else track.stopCapture()
+            } catch (e: Exception) {
+                // The room's cleanup can dispose it meanwhile, which stops it too.
+                LKLog.d(e) { "Exception stopping a track saved for republishing:" }
+            }
+        }
+        return gate
+    }
+
+    /** The system ended the screen share [track], which a reconnect may have saved (#1426). */
+    private fun endShare(track: Track) {
+        // First, so that a republish of it that ends just now takes it down itself.
+        muteSavedShare(track)
+        unpublishTrack(track)
+        // Again: a reconnect may have saved it since the first look.
+        muteSavedShare(track)
+    }
+
+    private fun muteSavedShare(track: Track) {
+        synchronized(republishLock) {
+            (republishes ?: republishing)?.firstOrNull { it.track === track }?.muted = true
+        }
+    }
+
+    /** The gate an enable of a source with no publication waits on, or null to go ahead (#1426). */
+    private fun gateForEnable(): CompletableDeferred<Boolean>? = synchronized(republishLock) {
+        // Without one, the reconnect may have begun but not yet taken our publications down.
+        republishGate ?: CompletableDeferred<Boolean>()
+            .takeIf { engine.connectionState == ConnectionState.RECONNECTING }
+            ?.also { republishGate = it }
+    }
+
+    /** Releases whoever waits on the republish; [republished] is false if there is no room left. */
+    private fun openRepublishGate(republished: Boolean) {
+        val gate = synchronized(republishLock) {
+            republishing = null
+            republishingNow = null
+            republishGate.also { republishGate = null }
+        }
+        gate?.complete(republished)
     }
 
     /**
@@ -1527,14 +1657,20 @@ internal constructor(
     }
 
     internal fun prepareForFullReconnect() {
-        val pubs = localTrackPublications.toList() // creates a copy, so is safe from the following removal.
+        // Saved and removed in one step, so that a disable finds a publication in one place or the other.
+        val pubs = synchronized(republishLock) {
+            val pubs = localTrackPublications.toList() // creates a copy, so is safe from the following removal.
 
-        // Only set the first time we start a full reconnect.
-        if (republishes == null) {
-            republishes = pubs
+            // Only set the first time we start a full reconnect.
+            if (republishes == null) {
+                republishes = pubs
+            }
+            if (republishGate == null) {
+                republishGate = CompletableDeferred()
+            }
+            trackPublications = trackPublications.toMutableMap().apply { clear() }
+            pubs
         }
-
-        trackPublications = trackPublications.toMutableMap().apply { clear() }
 
         for (publication in pubs) {
             internalListener?.onTrackUnpublished(publication, this)
@@ -1543,14 +1679,34 @@ internal constructor(
     }
 
     internal suspend fun republishTracks() {
-        val publish = republishes?.toList() ?: emptyList()
-        republishes = null
+        val publish = synchronized(republishLock) {
+            val saved = republishes?.toList() ?: emptyList()
+            republishes = null
+            republishing = saved
+            saved
+        }
 
+        try {
+            republish(publish)
+        } finally {
+            openRepublishGate(coroutineContext.isActive)
+        }
+    }
+
+    private suspend fun republish(publish: List<LocalTrackPublication>) {
         for (pub in publish) {
             val track = pub.track ?: continue
+            // A screen share the system ended meanwhile is disposed.
+            if (track.isDisposed) continue
             unpublishTrack(track, false)
             // Cannot publish muted tracks.
-            if (!pub.muted) {
+            val live = synchronized(republishLock) {
+                // A closed room's list is gone, and its tracks with it.
+                val live = republishing != null && !pub.muted
+                republishingNow = if (live) pub else null
+                live
+            }
+            if (live) {
                 val success = when (track) {
                     is LocalAudioTrack -> publishAudioTrack(track, pub.options as AudioTrackPublishOptions, null)
                     is LocalVideoTrack -> publishVideoTrack(track, pub.options as VideoTrackPublishOptions, null)
@@ -1558,6 +1714,9 @@ internal constructor(
                 }
                 if (!success) {
                     track.stop()
+                } else if (pub.source == Track.Source.SCREEN_SHARE && pub.muted) {
+                    // Ended while it was being published: a share is unpublished, never muted.
+                    unpublishTrack(track)
                 }
             }
         }
@@ -1590,6 +1749,21 @@ internal constructor(
      * @suppress
      */
     fun cleanup() {
+        // First of all (#1426): from here no enable starts anything on this room, and no disable
+        // touches a saved track, which is about to be disposed. The gate opens at the very end.
+        val (republishesToDispose, publishing) = synchronized(republishLock) {
+            closed = true
+            closes++
+            val now = republishingNow
+            // Those already published again are disposed with the published ones.
+            val saved = (republishes.orEmpty() + republishing.orEmpty())
+                .filter { pub -> pub !== now && localTrackPublications.none { it.track === pub.track } }
+            republishes = null
+            republishing = null
+            republishingNow = null
+            saved to now
+        }
+
         for (pub in trackPublications.values) {
             val track = pub.track
 
@@ -1613,10 +1787,9 @@ internal constructor(
 
         // Dispose tracks that were saved for republishing but never got republished.
         // This happens when reconnection fails after prepareForFullReconnect() was called.
-        val republishesToDispose = republishes?.toList() ?: emptyList()
         for (pub in republishesToDispose) {
             val track = pub.track
-            if (track != null) {
+            if (track != null && !track.isDisposed) {
                 try {
                     track.stop()
                 } catch (e: Exception) {
@@ -1630,7 +1803,12 @@ internal constructor(
                 }
             }
         }
-        republishes = null
+        // One whose republish is still running is only stopped: that publish is using it.
+        try {
+            publishing?.track?.takeUnless { it.isDisposed }?.stop()
+        } catch (e: Exception) {
+            LKLog.d(e) { "Exception stopping the track being republished:" }
+        }
 
         try {
             defaultAudioTrack?.dispose()
@@ -1644,6 +1822,7 @@ internal constructor(
         }
         defaultAudioTrack = null
         defaultVideoTrack = null
+        openRepublishGate(false)
     }
 
     /**

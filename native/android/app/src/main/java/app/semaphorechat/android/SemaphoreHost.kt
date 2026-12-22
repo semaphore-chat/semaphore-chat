@@ -115,6 +115,9 @@ object SemaphoreHost {
          */
         internal fun disconnectRoomForTest() = gateway.disconnect()
 
+        /** Makes the room reconnect from scratch (DeviceVoiceTest, #1426). */
+        internal fun forceFullReconnectForTest() = gateway.forceFullReconnectForTest()
+
         /** Whether the gateway's LiveKit room was released (for the device tests). */
         internal val gatewayReleased: Boolean get() = gateway.released
 
