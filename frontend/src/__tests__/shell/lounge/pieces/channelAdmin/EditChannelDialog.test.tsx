@@ -40,7 +40,7 @@ vi.mock('../../../../../data/channelAdmin', async (importOriginal) => {
       status: 'success',
       roles: [],
       actor: { bestPosition: null, held: 'all' },
-      stored: { preset: 'NORMAL', postRoleIds: [], membersCanAttach: true },
+      stored: stored.preset,
       overwrites: [],
       revision: stored.revision,
       refetch: () => {},
@@ -49,7 +49,11 @@ vi.mock('../../../../../data/channelAdmin', async (importOriginal) => {
   };
 });
 
-const stored = vi.hoisted(() => ({ revision: undefined as string | undefined, reload: vi.fn() }));
+const stored = vi.hoisted(() => ({
+  revision: undefined as string | undefined,
+  reload: vi.fn(),
+  preset: { preset: 'NORMAL' as const, postRoleIds: [] as string[], membersCanAttach: true },
+}));
 
 const BASE = 'http://localhost:3000';
 const channel = createChannel({ id: 'ch-1', name: 'general', communityId: 'community-1' });
@@ -187,7 +191,7 @@ describe('EditChannelDialog, two admins editing at once', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Someone else changed this channel's permissions. Check them, then save again.",
+      "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
     );
     expect(stored.reload).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('tab', { name: 'Permissions' })).toHaveAttribute('aria-selected', 'true');

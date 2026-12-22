@@ -44,6 +44,7 @@ import {
 } from "../../api-client/@tanstack/react-query.gen";
 import type { CreateRoleDto, RoleDto, UpdateRoleDto } from "../../api-client/types.gen";
 import { MERGED_ROLE_MESSAGE, keptOtherChanges } from "../../utils/concurrentEdits";
+import { getErrorMessage } from "../../utils/format";
 import { invalidateRoleQueries, invalidateAllRoleQueries } from "../../utils/queryInvalidation";
 import ConfirmDialog from "../Common/ConfirmDialog";
 import RoleEditor from "./RoleEditor";
@@ -267,9 +268,9 @@ const RoleManagement: React.FC<RoleManagementProps> = ({ communityId }) => {
         isLoading={creatingRoleLoading || updatingRoleLoading}
         error={
           createRoleError
-            ? `Failed to create role: ${(createRoleError as { data?: { message?: string } })?.data?.message || 'Unknown error'}`
+            ? `Failed to create role: ${getErrorMessage(createRoleError, 'Unknown error')}`
             : updateRoleError
-            ? `Failed to update role: ${(updateRoleError as { data?: { message?: string } })?.data?.message || 'Unknown error'}`
+            ? `Failed to update role: ${getErrorMessage(updateRoleError, 'Unknown error')}`
             : undefined
         }
       />

@@ -5,11 +5,14 @@
  */
 
 /** The server merged someone else's change into a role this user saved. */
-export const MERGED_ROLE_MESSAGE = "Saved. Another admin's changes were kept.";
+export const MERGED_ROLE_MESSAGE = "Saved. Changes made in the meantime were kept.";
 
-/** A channel permissions save was refused; the stored set has been reloaded under the user's draft. */
+/**
+ * A channel permissions save was refused; the stored set has been reloaded under the user's draft. The editors show
+ * it under this ("Now saved:"), with "Use theirs" to take it.
+ */
 export const OVERWRITES_CHANGED_MESSAGE =
-  "Someone else changed this channel's permissions. Check them, then save again.";
+  "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
 
 /** The body of a role edit: what the editor opened with (`opened`) against what it holds now. */
 export function roleUpdateBody<A extends string>(

@@ -9,6 +9,7 @@ import { defineComponent } from '../fixtures/componentStory';
 import { ClickOnMount } from '../fixtures/interactions';
 import { useDriver, wait, type DriverStep } from '../fixtures/edge/chat';
 import { http, HttpResponse } from 'msw';
+import type { ChannelOverwriteDto, RoleDto } from '../../api-client/types.gen';
 import {
   MANY_ROLES,
   announcementOverwrites,
@@ -95,9 +96,10 @@ const press = (find: () => HTMLElement | null | undefined): DriverStep => () => 
   return !!element;
 };
 
-/** Someone else saved first: the draft stays, the stored set reloads, and the tab says so. */
-export const SaveConflict = (() => {
-  const { scenario, handlers } = channelSettingsFixture({ actor: 'owner' });
+/** Someone else saved first (`theirs`): the draft stays, and the tab says what is saved now, with "Use theirs". */
+function conflictStory(theirs: ChannelOverwriteDto[], roles?: RoleDto[]) {
+  const { scenario, handlers } = channelSettingsFixture({ actor: 'owner', roles });
+  let moved = false;
   return defineComponent(
     scenario,
     () => (
@@ -114,13 +116,34 @@ export const SaveConflict = (() => {
     ),
     {
       extraHandlers: [
-        http.put('/api/channels/:id/overwrites', () => HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 })),
+        http.get('/api/channels/:id/overwrites', () =>
+          HttpResponse.json({
+            channelId: settingsChannel.id,
+            preset: moved ? 'CUSTOM' : 'NORMAL',
+            overwrites: moved ? theirs : [],
+            revision: moved ? 'r2' : 'r1',
+          }),
+        ),
+        http.put('/api/channels/:id/overwrites', () => {
+          moved = true;
+          return HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 });
+        }),
         ...handlers,
       ],
       maxWidth: 600,
     },
   );
-})();
+}
+
+/** The other admin made the channel read-only. */
+export const SaveConflict = conflictStory(readOnlyOverwrites);
+
+/** A long stored set on a phone: the message is in view after the refused save. */
+export const SaveConflictLongSet = conflictStory(
+  MANY_ROLES.map((role) => ({ targetType: 'ROLE', roleId: role.id, allow: ['CREATE_MESSAGE'], deny: ['ATTACH_FILES', 'CREATE_REACTION'] })),
+  MANY_ROLES,
+);
+SaveConflictLongSet.meta = { viewports: ['phone'] };
 
 /** The edit dialog opened on its Permissions tab (full-screen sheet on phones). */
 export const DialogPermissionsTab = dialogStory(

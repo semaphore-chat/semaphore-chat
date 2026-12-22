@@ -316,12 +316,30 @@ describe('Roles', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Edit Event host' });
     await user.click(within(sheet).getByRole('switch', { name: 'Kick users' }));
     await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText("Saved. Another admin's changes were kept.")).toBeInTheDocument();
+    expect(await screen.findByText("Saved. Changes made in the meantime were kept.")).toBeInTheDocument();
     expect(requests).toContainEqual({
       method: 'PUT',
       path: 'roles/r-host',
       body: { actions: ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER'], baseActions: ['CREATE_MESSAGE', 'CREATE_REACTION'] },
     });
+  });
+
+  it('sends the actions the editor opened with, not the ones a reload brought', async () => {
+    const { user, queryClient } = renderAt('/community/c-1/settings/roles');
+    await user.click(await screen.findByRole('button', { name: 'Edit Event host' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit Event host' });
+    await user.click(within(sheet).getByRole('switch', { name: 'Kick users' }));
+    roles = roles.map((r) => (r.id === HOST.id ? { ...r, actions: [...r.actions, 'BAN_USER'] } : r));
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(requests).toContainEqual({
+        method: 'PUT',
+        path: 'roles/r-host',
+        body: { actions: ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER'], baseActions: ['CREATE_MESSAGE', 'CREATE_REACTION'] },
+      }),
+    );
   });
 
   it('a refused rename keeps the editor open with the server’s reason; a failed delete keeps its question open', async () => {

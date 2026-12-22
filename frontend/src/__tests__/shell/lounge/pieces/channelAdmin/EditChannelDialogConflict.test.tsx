@@ -1,0 +1,160 @@
+/**
+ * The Lounge's channel editor when two admins edit a channel's permissions, with the real preset data and
+ * `presetChanged` (EditChannelDialog.test.tsx fakes both).
+ */
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import type { QueryClient } from '@tanstack/react-query';
+import { server } from '../../../../msw/server';
+import { renderWithProviders } from '../../../../test-utils';
+import { createChannel } from '../../../../test-utils/factories';
+import { KitProvider } from '../../../../../kit';
+import { useChannelDialogs } from '../../../../../shell/lounge/pieces/channelAdmin/useChannelDialogs';
+import { invalidateChannelPermissionQueries } from '../../../../../socket-hub/handlers/communityHandlers';
+
+vi.mock('../../../../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../../../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
+vi.mock('../../../../../hooks/useChannelPermissions', () => ({
+  useChannelPermissions: () => ({ caps: { managePermissions: true }, isLoading: false, can: () => true, timedOutUntil: undefined, postingRoleNames: [] }),
+}));
+
+const BASE = 'http://localhost:3000';
+const channel = createChannel({ id: 'ch-1', name: 'news', communityId: 'c-1', isPrivate: false });
+const POSTING = ['CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION'];
+const role = (id: string, name: string, position: number) => ({ id, name, position, actions: POSTING, createdAt: '2025-01-01T00:00:00Z', isDefault: false });
+const ROLES = [role('r-x', 'Xray', 50), role('r-y', 'Yankee', 60)];
+const readOnly = (...ids: string[]) => ({
+  preset: 'READ_ONLY',
+  overwrites: [
+    { targetType: 'EVERYONE', roleId: null, allow: [], deny: POSTING },
+    ...ids.map((roleId) => ({ targetType: 'ROLE', roleId, allow: POSTING, deny: [] })),
+  ],
+});
+const NORMAL = { preset: 'NORMAL', overwrites: [] };
+
+/** A stored set another admin can move (`db.stored`); a PUT with an old revision is a 409. */
+function serve(first: object) {
+  const db = { stored: { ...first, revision: 'r1' } as Record<string, unknown>, puts: [] as Record<string, unknown>[] };
+  server.use(
+    http.get(`${BASE}/api/users/profile`, () => HttpResponse.json({ id: 'current-user-1', username: 'me', role: 'OWNER' })),
+    http.get(`${BASE}/api/roles/community/:c`, () => HttpResponse.json({ communityId: 'c-1', roles: ROLES })),
+    http.get(`${BASE}/api/roles/my/community/:c`, () =>
+      HttpResponse.json({ resourceType: 'COMMUNITY', userId: 'current-user-1', resourceId: 'c-1', roles: [] })),
+    http.get(`${BASE}/api/channels/:id/overwrites`, () => HttpResponse.json({ channelId: 'ch-1', ...db.stored })),
+    http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
+      const body = (await request.json()) as Record<string, unknown>;
+      db.puts.push(body);
+      if (body.expectedRevision !== db.stored.revision) return HttpResponse.json({ statusCode: 409, message: 'changed' }, { status: 409 });
+      return HttpResponse.json({ channelId: 'ch-1', ...db.stored });
+    }),
+  );
+  return db;
+}
+
+function Harness() {
+  const dialogs = useChannelDialogs('c-1', { webhooks: false });
+  const [label] = useState('open');
+  return (
+    <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+      <button onClick={() => dialogs.openEdit(channel)}>{label}</button>
+      {dialogs.dialogs}
+    </KitProvider>
+  );
+}
+
+async function openPermissions(user: ReturnType<typeof renderWithProviders>['user']) {
+  await user.click(screen.getByText('open', { selector: 'button' }));
+  await user.click(await screen.findByRole('tab', { name: 'Permissions' }));
+  await screen.findByRole('radio', { name: /Normal/ });
+}
+
+async function reload(queryClient: QueryClient) {
+  await act(async () => invalidateChannelPermissionQueries(queryClient));
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+}
+
+const save = () => screen.getByRole('button', { name: 'Save changes' });
+const allowed = (body: Record<string, unknown>) => (body.overwrites as { roleId: string | null }[]).map((o) => o.roleId);
+
+describe('EditChannelDialog permissions, two admins', () => {
+  it('an untouched draft follows the reload of an old cached set', async () => {
+    const db = serve(NORMAL);
+    const { user, queryClient } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    db.stored = { ...readOnly('r-x'), revision: 'r2' };
+    await reload(queryClient);
+    await openPermissions(user);
+    await waitFor(() => expect(screen.getByRole('radio', { name: /Read-only/ })).toBeChecked());
+    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    await user.click(save());
+    await waitFor(() => expect(db.puts).toHaveLength(1));
+    expect(db.puts[0].expectedRevision).toBe('r2');
+  });
+
+  it('a touched draft sends the revision it was filled from, not the one a reload brought', async () => {
+    const db = serve(NORMAL);
+    const { user, queryClient } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    db.stored = { ...readOnly('r-x'), revision: 'r2' };
+    await reload(queryClient);
+    expect(screen.getByRole('radio', { name: /Announcement/ })).toBeChecked();
+    await user.click(save());
+    await waitFor(() => expect(db.puts).toHaveLength(1));
+    expect(db.puts[0].expectedRevision).toBe('r1');
+  });
+
+  it('after a 409 keeps the draft, says what is saved now, and saving again replaces it', async () => {
+    const db = serve(readOnly('r-y'));
+    const { user } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(await screen.findByRole('checkbox', { name: 'Xray' }));
+    db.stored = { ...readOnly(), revision: 'r2' };
+    await user.click(save());
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Saving again replaces their changes with yours.');
+    expect(alert).toHaveTextContent("Now saved:Read-only@everyone: can't send messages");
+    expect(screen.getByRole('checkbox', { name: 'Yankee' })).toBeChecked();
+    await user.click(save());
+    await waitFor(() => expect(db.puts).toHaveLength(2));
+    expect(allowed(db.puts[1])).toEqual([null, 'r-x', 'r-y']);
+    expect(db.puts[1].expectedRevision).toBe('r2');
+  });
+
+  it('"Use theirs" fills the form from the stored set and clears the message', async () => {
+    const db = serve(NORMAL);
+    const { user } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    db.stored = { ...readOnly('r-x'), revision: 'r2' };
+    await user.click(save());
+    await user.click(within(await screen.findByRole('alert')).getByRole('button', { name: 'Use theirs' }));
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: /Read-only/ })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Xray' })).toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Yankee' })).not.toBeChecked();
+    expect(save()).toBeDisabled();
+  });
+
+  it("shows the server's words for a channel that changed during the save, not a taken name", async () => {
+    serve(NORMAL);
+    server.use(
+      http.patch(`${BASE}/api/channels/:id`, () =>
+        HttpResponse.json({ statusCode: 409, message: 'The channel just changed. Try again.' }, { status: 409 })),
+    );
+    const { user } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('switch', { name: /Private channel/ }));
+    await user.click(save());
+    expect(await screen.findByRole('alert')).toHaveTextContent('The channel just changed. Try again.');
+    expect(screen.queryByText(/already exists/)).not.toBeInTheDocument();
+  });
+});

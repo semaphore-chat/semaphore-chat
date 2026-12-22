@@ -115,9 +115,17 @@ export function channelNameError(name: string): string | null {
   return null;
 }
 
-/** Pure: words for a failed create or rename (the server's 409 is a name already taken). */
+/** Pure: a 409 for a taken name. The server's other 409 is a channel that changed during the save. */
+export function channelNameTaken(error: unknown): boolean {
+  if (getHttpStatus(error) !== 409) return false;
+  const message = getErrorMessage(error, '');
+  return message === '' || message.includes('already exists');
+}
+
+/** Pure: words for a failed create or rename. */
 export function channelSaveMessage(error: unknown, verb: 'create' | 'save'): string {
-  if (getHttpStatus(error) === 409) return 'A channel with that name already exists. Pick another name.';
+  if (channelNameTaken(error)) return 'A channel with that name already exists. Pick another name.';
+  if (getHttpStatus(error) === 409) return getErrorMessage(error, '');
   if (getHttpStatus(error) === 403) {
     return verb === 'create' ? "You can't create channels here any more." : getErrorMessage(error, "You can't change this channel any more.");
   }
@@ -282,6 +290,16 @@ export function summarizeOverwrites(
     ].filter(Boolean);
     return `${who}: ${parts.join('; ')}`;
   });
+}
+
+const PRESET_NAMES: Record<PresetId, string> = { NORMAL: 'Normal', READ_ONLY: 'Read-only', ANNOUNCEMENT: 'Announcement' };
+
+/** Pure: the stored set in words, for a refused save: the preset's name where it is one, then each overwrite. */
+export function storedSetLines(overwrites: readonly ChannelOverwriteDto[], roles: readonly Pick<PresetRole, 'id' | 'name'>[]): string[] {
+  if (overwrites.length === 0) return ['Normal: everyone can talk'];
+  const { preset } = detectPreset([...overwrites]);
+  const lines = summarizeOverwrites(overwrites, roles);
+  return preset === 'CUSTOM' ? lines : [PRESET_NAMES[preset], ...lines];
 }
 
 export interface ChannelPresetData {

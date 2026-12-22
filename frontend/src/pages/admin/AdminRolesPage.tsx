@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { MERGED_ROLE_MESSAGE, keptOtherChanges, roleUpdateBody } from "../../utils/concurrentEdits";
 import { logger } from "../../utils/logger";
+import { getErrorMessage } from "../../utils/format";
 import {
   Box,
   Typography,
@@ -159,10 +160,10 @@ const AdminRolesPage: React.FC = () => {
       }
       closeDialog();
       refetch();
-    } catch {
+    } catch (error) {
       setSnackbar({
         open: true,
-        message: `Failed to ${editingRole ? "update" : "create"} role`,
+        message: `Failed to ${editingRole ? "update" : "create"} role: ${getErrorMessage(error, "Unknown error")}`,
         severity: "error",
       });
     }
