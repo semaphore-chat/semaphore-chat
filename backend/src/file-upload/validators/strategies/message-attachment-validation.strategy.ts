@@ -1,3 +1,4 @@
+import { attachmentCapFor } from '@/common/constants/storage-limits.constant';
 import { IFileValidationStrategy } from './file-validation-strategy.interface';
 
 /**
@@ -5,11 +6,6 @@ import { IFileValidationStrategy } from './file-validation-strategy.interface';
  * Supports images, videos, documents, and audio with generous limits
  */
 export class MessageAttachmentValidationStrategy implements IFileValidationStrategy {
-  private readonly MAX_VIDEO_SIZE = 500 * 1024 * 1024; // 500MB
-  private readonly MAX_IMAGE_SIZE = 25 * 1024 * 1024; // 25MB
-  private readonly MAX_DOCUMENT_SIZE = 100 * 1024 * 1024; // 100MB
-  private readonly MAX_AUDIO_SIZE = 50 * 1024 * 1024; // 50MB
-
   private readonly allowedMimeTypes = [
     // Images
     'image/jpeg',
@@ -61,18 +57,7 @@ export class MessageAttachmentValidationStrategy implements IFileValidationStrat
   }
 
   getMaxFileSize(mimeType: string): number {
-    // Validate size based on mimetype
-    if (mimeType.startsWith('video/')) {
-      return this.MAX_VIDEO_SIZE;
-    }
-    if (mimeType.startsWith('image/')) {
-      return this.MAX_IMAGE_SIZE;
-    }
-    if (mimeType.startsWith('audio/')) {
-      return this.MAX_AUDIO_SIZE;
-    }
-    // Documents (application/* and text/*)
-    return this.MAX_DOCUMENT_SIZE;
+    return attachmentCapFor(mimeType);
   }
 
   getValidationDescription(): string {
