@@ -382,7 +382,7 @@ class ComposerStore(
     /** A save was refused: the reason in words fit to show, or null for the generic line. */
     private val onEditFailed: (String?) -> Unit = {},
     /** Copies a picked file in, given its limit and the folder; a test's fakes the disk. */
-    private val copierFor: (limit: Long, dir: File) -> ShareCopier = { limit, dir -> ShareCopier(dir, limit, totalLimit = limit) },
+    private val copierFor: (limit: Long, dir: File) -> ShareCopier = { limit, dir -> pickCopier(limit, dir) },
     /** Last, so a test's trailing lambda is the clock. */
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -395,6 +395,8 @@ class ComposerStore(
     /** Files picked for the next message, in the tray's order. */
     private val files = mutableListOf<PickedFile>()
     private var fileProblem: String? = null
+    /** Something joined the problem line while the composer wasn't on screen: the next pick keeps it. */
+    private var problemUnseen = false
     /** The picks being copied in, and what the one in turn has come to. Under [lock]. */
     private val preparing = LinkedHashSet<Job>()
     private var preparingNow: PreparingModel? = null
@@ -443,7 +445,7 @@ class ComposerStore(
         val draft: TextFieldValue,
         val picked: List<MentionSuggestion>,
         val files: List<PickedFile>,
-        val fileProblem: String?,
+        var fileProblem: String?,
         val reply: ComposerMode.Replying?,
     )
 
@@ -564,6 +566,7 @@ class ComposerStore(
                 discard(picks)
                 return
             }
+            newPick()
             add(picks, maxFileBytes ?: uploadLimitNow(core))
         }
     }
@@ -580,12 +583,29 @@ class ComposerStore(
         if (refused != null) discard(picks)
         val added = if (refused == null) picks else emptyList()
         if (held != null) {
-            stash = Stash(held.draft, held.picked, held.files + added, refused ?: problem, held.reply)
+            stash = Stash(held.draft, held.picked, held.files + added, held.fileProblem, held.reply)
         } else {
             files += added
-            fileProblem = refused ?: problem
         }
+        note(refused ?: problem)
         publish()
+    }
+
+    /**
+     * [problem] on the tray's line (the one put aside, while an edit is open), after what is there:
+     * only the reader's own pick, removal or send clears it. Under [lock].
+     */
+    private fun note(problem: String?) {
+        if (problem == null) return
+        fun joined(old: String?) = (old?.lines().orEmpty() + problem.lines()).distinct().joinToString("\n")
+        val held = stash.takeIf { mode is ComposerMode.Editing }
+        if (held != null) held.fileProblem = joined(held.fileProblem) else fileProblem = joined(fileProblem)
+        if (!shown) problemUnseen = true
+    }
+
+    /** A new pick: a line the reader has seen goes; one that arrived while they were away stays. Under [lock]. */
+    private fun newPick() {
+        if (!problemUnseen) fileProblem = null
     }
 
     private fun discard(picks: List<PickedFile>) = picks.forEach { runCatching { it.discard() } }
@@ -608,7 +628,7 @@ class ComposerStore(
             }
             preparing += job
             if (preparingNow == null) preparingNow = PreparingModel(null, 1, picks.size, 0, null)
-            fileProblem = null
+            newPick()
             publish()
         }
         job.invokeOnCompletion {
@@ -641,7 +661,7 @@ class ComposerStore(
             val claimed = sources.map { source -> PickedFile(source.name, source.sizeBytes, source.mimeType) { ByteArray(0) } }
             val refused = attachProblem(queued, claimed, canAttach, channelName, limit) { typeLimitNow(core, it.mimeType, limit) }
             if (refused != null) {
-                fileProblem = refused
+                note(refused)
                 publish()
                 return
             }
@@ -702,11 +722,10 @@ class ComposerStore(
             setField(TextFieldValue(joined, TextRange(joined.length)), signal = false, suggest = false)
         }
         attach(picks, maxFileBytes)
-        // Why some of the share didn't come along (a file too large, unreadable), unless the tray
-        // already says something about this pick.
+        // Why some of the share didn't come along (a file too large, unreadable).
         if (problem != null) {
             synchronized(lock) {
-                if (fileProblem == null) fileProblem = problem
+                note(problem)
                 publish()
             }
         }
@@ -716,6 +735,7 @@ class ComposerStore(
     fun removeFile(index: Int): Unit = synchronized(lock) {
         if (index in files.indices) runCatching { files.removeAt(index).discard() }
         fileProblem = null
+        problemUnseen = false
         publish()
     }
 
@@ -725,7 +745,7 @@ class ComposerStore(
      */
     fun unreadable(name: String) {
         synchronized(lock) {
-            fileProblem = "Couldn't read \"$name\""
+            note("Couldn't read \"$name\"")
             publish()
         }
     }
@@ -753,6 +773,7 @@ class ComposerStore(
             if (preparing.isNotEmpty()) return
             if (text.isEmpty() && files.isEmpty()) return
             fileProblem = null
+            problemUnseen = false
             // The reply goes with this send; the bar closes at once, with the field.
             if (reply != null && mode == reply) mode = ComposerMode.Normal
             (picked.toList().also { picked.clear() }) to files.toList().also { files.clear() }
@@ -794,7 +815,7 @@ class ComposerStore(
         val reply = synchronized(lock) {
             val current = mode
             if (current is ComposerMode.Editing) return
-            if (fileProblem == GIF_NOT_SENT) fileProblem = null
+            fileProblem = fileProblem?.lines()?.filter { it != GIF_NOT_SENT }?.joinToString("\n")?.ifEmpty { null }
             (current as? ComposerMode.Replying)?.also {
                 mode = ComposerMode.Normal
             }.also { publish() }
@@ -808,7 +829,7 @@ class ComposerStore(
             } catch (_: Exception) {
                 synchronized(lock) {
                     if (reply != null && mode == ComposerMode.Normal) mode = reply
-                    fileProblem = GIF_NOT_SENT
+                    note(GIF_NOT_SENT)
                     publish()
                 }
             }
@@ -847,6 +868,7 @@ class ComposerStore(
                     held.fileProblem,
                     held.reply ?: reply,
                 )
+                note(problem)
                 publish()
                 return
             }
@@ -855,7 +877,7 @@ class ComposerStore(
             picks.filter { it !in picked }.forEach { picked += it }
             // The session ended under the send: no tray will show them again.
             if (closed) discard(sent) else files.addAll(0, sent)
-            fileProblem = problem
+            note(problem)
             publish()
         }
         // Snapshot state may be written from any thread; the field picks it up next frame.
@@ -931,6 +953,7 @@ class ComposerStore(
         }
         fileProblem = held?.fileProblem
         mode = held?.reply ?: ComposerMode.Normal
+        if (shown) problemUnseen = false
         return held?.draft ?: TextFieldValue()
     }
 
@@ -983,7 +1006,11 @@ class ComposerStore(
 
     /** On screen with the app resumed, or not: a timeout's countdown runs only while shown. */
     fun setShown(shown: Boolean) {
-        synchronized(lock) { this.shown = shown }
+        synchronized(lock) {
+            this.shown = shown
+            // While an edit is open the line put aside isn't drawn: it is seen when the edit ends.
+            if (shown && mode !is ComposerMode.Editing) problemUnseen = false
+        }
         if (shown) {
             refresh()
         } else {

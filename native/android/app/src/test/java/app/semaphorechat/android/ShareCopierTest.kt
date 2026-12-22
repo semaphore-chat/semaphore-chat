@@ -195,4 +195,31 @@ class ShareCopierTest {
         assertEquals(listOf(fresh.name), dir.listFiles()!!.map { it.name })
         ShareCopier.sweep(File(dir, "missing"))
     }
+
+    /** A cloud provider may download the whole file before its open returns: a pick waits for it. */
+    @Test
+    fun aPickWaitsMinutesForItsProvider() = kotlinx.coroutines.runBlocking {
+        val into = java.nio.file.Files.createTempDirectory("pick").toFile()
+        val clock = java.util.concurrent.atomic.AtomicLong()
+        val opening = java.util.concurrent.CountDownLatch(1)
+        val downloaded = java.util.concurrent.CountDownLatch(1)
+        val source = ShareSource("cloud.bin", null, "application/octet-stream") {
+            opening.countDown()
+            downloaded.await(30, java.util.concurrent.TimeUnit.SECONDS)
+            java.io.ByteArrayInputStream(ByteArray(10))
+        }
+        val result = kotlinx.coroutines.coroutineScope {
+            val copy = async(kotlinx.coroutines.Dispatchers.IO) {
+                pickCopier(1_000, into, now = clock::get, pollMs = 5).copy(listOf(source))
+            }
+            opening.await()
+            clock.addAndGet(5L * 60 * 1000)
+            kotlinx.coroutines.delay(100)
+            downloaded.countDown()
+            copy.await()
+        }
+        into.deleteRecursively()
+        assertEquals(emptyList<Pair<String, ShareFailure>>(), result.failures)
+        assertEquals(1, result.files.size)
+    }
 }

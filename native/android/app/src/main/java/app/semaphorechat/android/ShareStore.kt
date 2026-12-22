@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import kotlinx.coroutines.delay
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
@@ -245,6 +246,10 @@ fun outgoingDir(context: Context): File = File(context.cacheDir, "outgoing")
 /** The whole share (queries and copies) is given up on after this long. */
 const val SHARE_DEADLINE_MS = 10L * 60 * 1000
 
+/** What the picker says while a large share waits for the server's limit, and when it gave up. */
+const val SHARE_CONNECTING = "Connecting to the server\u2026"
+const val SHARE_NOT_CONNECTED = "Couldn't reach the server. Try again in a moment."
+
 /** What the picker says when the share ran out of time. */
 const val SHARE_TIMED_OUT = "Couldn't read the shared files in time"
 
@@ -378,3 +383,26 @@ fun shareSections(
     }
     return sections
 }
+
+/** How long a picked conversation waits for the server to say its upload limit. */
+const val SERVER_LIMIT_WAIT_MS = 15_000L
+
+/**
+ * The limit to attach a share's [files] under: the server's once [known] says it, or the fallback
+ * when that takes them all. A larger file waits up to [waitMs] for the server (a cold start: the
+ * share arrives before the probe answers); null when it still hasn't said, and the share stays.
+ */
+suspend fun shareLimit(files: List<SharedFile>, known: () -> Long?, waitMs: Long = SERVER_LIMIT_WAIT_MS, pollMs: Long = 200L): Long? =
+    known()
+        ?: if (files.all { it.file.length() <= ComposerCaps.MAX_FILE_BYTES }) {
+            ComposerCaps.MAX_FILE_BYTES
+        } else {
+            withTimeoutOrNull(waitMs) {
+                var limit = known()
+                while (limit == null) {
+                    delay(pollMs)
+                    limit = known()
+                }
+                limit
+            }
+        }

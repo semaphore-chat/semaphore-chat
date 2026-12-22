@@ -32,6 +32,16 @@ const val SHARE_FREE_MARGIN_BYTES = 50L * 1024 * 1024
 const val SHARE_STALL_MS = 30_000L
 
 /**
+ * A picked file's open or stream may be silent this long: a cloud provider may download the whole
+ * file first. The reader sees the progress and can cancel.
+ */
+const val PICK_STALL_MS = 10L * 60 * 1000
+
+/** The copier for the composer's own picks. */
+fun pickCopier(limit: Long, dir: File, now: () -> Long = { System.nanoTime() / 1_000_000 }, pollMs: Long = 250L): ShareCopier =
+    ShareCopier(dir, limit, totalLimit = limit, stallMs = PICK_STALL_MS, now = now, pollMs = pollMs)
+
+/**
  * One shared file before it is copied: what its provider said ([name] and [mimeType] already made
  * safe, [sizeBytes] when known) and how to open it. [open] throws or returns null when it can't.
  */
@@ -70,8 +80,9 @@ class ShareCopyResult(val files: List<SharedFile>, val failures: List<Pair<Strin
  * at most [perFileLimit] bytes, all of them at most [totalLimit], never leaving the phone with less
  * than [SHARE_FREE_MARGIN_BYTES] free ([freeBytes]), and a stream that delivers nothing for
  * [stallMs] is given up on, as is an open that takes that long. A blocked call can't be
- * interrupted: its stream is closed and the call left behind on [readers]. A stream that trickles
- * is stopped by the share's overall deadline ([ShareStore]).
+ * interrupted: its stream is closed and the call left behind on [readers]. Nothing here stops a
+ * stream that trickles: a share has an overall deadline ([ShareStore]); a pick has none, only the
+ * reader's Cancel.
  */
 class ShareCopier(
     private val dir: File,

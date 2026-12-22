@@ -48,6 +48,13 @@ import uniffi.semaphore.attachmentLimit
 fun uploadLimitNow(core: SemaphoreCoreInterface): Long =
     ComposerCaps.maxFileBytes(core.serverInfo()?.maxFileBytes?.toLong())
 
+/** The server's upload limit, or null while it hasn't said (no core yet, or the probe is still out). */
+fun knownUploadLimit(core: SemaphoreCoreInterface?): Long? =
+    core?.takeIf { it.serverInfo() != null }?.let(::uploadLimitNow)
+
+/** The most one shared file may be while it is copied in: before the server has said, what any server could take. */
+fun shareReceiveLimit(core: SemaphoreCoreInterface?): Long = knownUploadLimit(core) ?: SHARE_TOTAL_BYTES
+
 /**
  * The server's cap for a file of [mimeType] as it is now (the smaller of its limit and the type's
  * own), no more than [maxFileBytes]; [maxFileBytes] itself from a server that sends no caps.

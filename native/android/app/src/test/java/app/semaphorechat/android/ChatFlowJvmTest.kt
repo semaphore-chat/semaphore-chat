@@ -211,6 +211,8 @@ class ChatFlowJvmTest {
             until("the file-only message") { last()?.attachments?.singleOrNull()?.name == "alone.txt" }
 
             // Past the limits: the whole pick is refused and the tray says why.
+            // On screen: a line the reader has seen is replaced by the next pick's.
+            composer.setShown(true)
             composer.attach(List(11) { MemoryFile("f$it", ByteArray(1)).picked })
             assertTrue(composer.state.value.files.isEmpty())
             assertEquals("Maximum 10 files per message", composer.state.value.fileProblem)

@@ -568,17 +568,17 @@ private fun ConversationChat(
             // The limit current at this pick, not when the screen opened: a cold start from a
             // notification opens the conversation before the server probe answers. The composer
             // asks each URI about itself and copies it, so a rotation doesn't stop that.
-            val resolve = contentSource(context.contentResolver)
-            composer.prepare(uris.map { uri -> { resolve(uri, null) } }, outgoingDir(context), uploadLimitNow(session.host.core()))
+            val owner = { authority: String ->
+                runCatching { context.packageManager.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+            }
+            val sources = pickSources(uris, context.packageName, owner, contentSource(context.contentResolver))
+            composer.prepare(sources, outgoingDir(context), uploadLimitNow(session.host.core()))
         }
     }
     val pickMedia = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(ComposerCaps.MAX_FILES), picked)
     val pickFiles = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments(), picked)
     // Take a photo or record a video with the camera app (#1178): into the tray like a pick.
-    val camera = rememberCamera(composer.conversation.toString(), readLimit = {
-        val core = session.host.core()
-        typeLimitNow(core, CaptureKind.Video.mimeType, uploadLimitNow(core))
-    }) { captured ->
+    val camera = rememberCamera(composer.conversation.toString(), readLimit = { captureLimit(session.host.core()) }) { captured ->
         val serverLimit = uploadLimitNow(session.host.core())
         composer.attach(listOf(captured.picked(outgoingDir(context))), serverLimit)
     }

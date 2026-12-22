@@ -59,13 +59,26 @@ fun ShareHost(model: AppModel, shares: ShareStore, route: Route, maxFileBytes: (
             channels[community.id] = (load as? Load.Ready)?.value
         }
     }
+    // The conversation picked, until the share is handed to it.
+    var chosen by remember(share.id) { mutableStateOf<ShareTarget?>(null) }
     val deliver: (ShareTarget) -> Unit = deliver@{ target ->
         if (!model.canShareTo(target)) {
             notice = "You can't share there any more"
             return@deliver
         }
-        val taken = shares.take() ?: return@deliver
-        val limit = maxFileBytes()
+        if (!share.copying) chosen = target
+    }
+    LaunchedEffect(share.id, chosen) {
+        val target = chosen ?: return@LaunchedEffect
+        if (maxFileBytes() == null) notice = SHARE_CONNECTING
+        // A cold start: a large share waits for the server's limit rather than meet the fallback.
+        val limit = shareLimit(share.files, maxFileBytes)
+        chosen = null
+        if (limit == null) {
+            notice = SHARE_NOT_CONNECTED
+            return@LaunchedEffect
+        }
+        val taken = shares.take() ?: return@LaunchedEffect
         val outgoing = outgoingDir(context)
         model.openShared(target, taken.text, taken.files.map { it.picked(outgoing) }, limit, taken.problem)
     }

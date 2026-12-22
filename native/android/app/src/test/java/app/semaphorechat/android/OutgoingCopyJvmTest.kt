@@ -57,6 +57,9 @@ class OutgoingCopyJvmTest {
     @Volatile
     private var refuse = false
 
+    @Volatile
+    private var holdSend: CountDownLatch? = null
+
     /** A server taking 1 MB at most, and pictures of 100 KB. */
     private val info = ServerInfo(
         url = "https://chat.example",
@@ -79,7 +82,9 @@ class OutgoingCopyJvmTest {
     private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
         override fun serverInfo(): ServerInfo = info
         override fun atLiveEdge(conversation: Conversation): Boolean = true
+        override fun editDraft(messageId: String): MessageDraft = MessageDraft("old words", emptyList(), null, emptyList())
         override suspend fun sendMessageWithRow(conversation: Conversation, draft: MessageDraft): String {
+            holdSend?.await(60, TimeUnit.SECONDS)
             if (refuse) error("refused")
             sent += draft
             return "m1"
@@ -210,6 +215,7 @@ class OutgoingCopyJvmTest {
     @Test
     fun theLimitsHoldBeforeAndAfterCopying() {
         val composer = composer()
+        composer.setShown(true)
         // Said too large: refused before it is even opened.
         composer.prepare(listOf({ ShareSource("big.bin", 2_000 * kb, "application/octet-stream") { error("opened") } }), dir)
         composer.settled()
@@ -280,5 +286,102 @@ class OutgoingCopyJvmTest {
         assertTrue(picked.file!!.exists())
         store.dropAll()
         assertTrue(copied().isEmpty())
+    }
+
+    private fun gone(name: String): () -> ShareSource = { ShareSource(name, 3, "text/plain") { throw SecurityException("no grant") } }
+
+    /** A provider that answers about its file only once [answer] opens. */
+    private fun late(answer: CountDownLatch, pick: () -> ShareSource): () -> ShareSource = {
+        answer.await(20, TimeUnit.SECONDS)
+        pick()
+    }
+
+    @Test
+    fun aLaterPickDoesNotEraseAFailure() {
+        val composer = composer()
+        composer.setShown(true)
+        val answer = CountDownLatch(1)
+        // The second pick is made while the first is still copying, which then fails.
+        composer.prepare(listOf(late(answer, gone("a.txt"))), dir)
+        composer.prepare(listOf(once("b.txt", 3, 3)), dir)
+        answer.countDown()
+        until("both") { composer.state.value.preparing == null && composer.names() == listOf("b.txt") }
+        assertEquals("Couldn't read \"a.txt\"", composer.state.value.fileProblem)
+        // Seen: the next pick, or a removal, clears it.
+        composer.prepare(listOf(once("c.txt", 3, 3)), dir)
+        composer.settled()
+        assertNull(composer.state.value.fileProblem)
+    }
+
+    @Test
+    fun aFailureNotYetSeenOutlivesTheNextPick() {
+        val composer = composer()
+        // Off the screen (the picker is up) when it fails.
+        composer.prepare(listOf(gone("a.txt")), dir)
+        composer.settled()
+        composer.prepare(listOf(once("b.txt", 3, 3)), dir)
+        composer.settled()
+        assertEquals("Couldn't read \"a.txt\"", composer.state.value.fileProblem)
+        // A second failure is said too.
+        composer.prepare(listOf(gone("c.txt")), dir)
+        composer.settled()
+        assertEquals("Couldn't read \"a.txt\"\nCouldn't read \"c.txt\"", composer.state.value.fileProblem)
+        composer.removeFile(0)
+        assertNull(composer.state.value.fileProblem)
+    }
+
+    @Test
+    fun aRefusedShareOrCameraFileMidCopyStaysSaid() {
+        val composer = composer()
+        composer.setShown(true)
+        val answer = CountDownLatch(1)
+        composer.prepare(listOf(late(answer, once("slow.txt", 3, 3))), dir)
+        composer.attach(listOf(PickedFile("VID.mp4", 2_000 * kb, "video/mp4") { ByteArray(0) }))
+        composer.share(null, emptyList(), problem = "1 file can't be shared from there")
+        answer.countDown()
+        composer.settled()
+        assertEquals(listOf("slow.txt"), composer.names())
+        assertEquals(
+            "File \"VID.mp4\" exceeds the 1 MB size limit\n1 file can't be shared from there",
+            composer.state.value.fileProblem,
+        )
+    }
+
+    @Test
+    fun aPickThatLandsDuringAnEditWaitsForTheDraft() {
+        for ((pick, problem, names) in listOf(
+            Triple(once("big.txt", 1, 2_000 * kb), "File \"big.txt\" exceeds the 1 MB size limit", emptyList<String>()),
+            Triple(gone("a.txt"), "Couldn't read \"a.txt\"", emptyList<String>()),
+            Triple(once("ok.txt", 3, 3), null, listOf("ok.txt")),
+        )) {
+            val composer = composer()
+            composer.setShown(true)
+            val answer = CountDownLatch(1)
+            composer.prepare(listOf(late(answer, pick)), dir)
+            assertTrue(composer.startEdit("m1", hasAttachments = false))
+            answer.countDown()
+            composer.settled()
+            assertNull("not on the edit", composer.state.value.fileProblem)
+            assertTrue(composer.names().isEmpty())
+            composer.cancelMode()
+            assertEquals(problem, composer.state.value.fileProblem)
+            assertEquals(names, composer.names())
+            composer.close()
+        }
+    }
+
+    @Test
+    fun aSendRefusedAfterTheSessionEndedDeletesItsCopy() {
+        val composer = composer()
+        composer.prepare(listOf(once("a.txt", 10, 10)), dir)
+        composer.settled()
+        val hold = CountDownLatch(1)
+        holdSend = hold
+        refuse = true
+        composer.sendAndDraw()
+        composer.close()
+        assertEquals("the send still has it", 1, copied().size)
+        hold.countDown()
+        until("the copy gone") { copied().isEmpty() }
     }
 }

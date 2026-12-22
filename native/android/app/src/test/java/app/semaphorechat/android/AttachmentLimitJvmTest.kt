@@ -153,4 +153,58 @@ class AttachmentLimitJvmTest {
             scope.cancel()
         }
     }
+
+    private fun serverInfo(max: Long, caps: AttachmentTypeCaps? = null) = ServerInfo(
+        url = "https://chat.example",
+        name = "Example",
+        maxFileBytes = max.toULong(),
+        attachmentTypeCaps = caps,
+        maxMessageLength = 4000u,
+        passwordReset = false,
+        registration = RegistrationMode.INVITE_ONLY,
+        browserSignIn = false,
+        appBrowserSignIn = false,
+        gifSearch = false,
+        needsSetup = false,
+    )
+
+    private fun coreWith(info: () -> ServerInfo?): SemaphoreCoreInterface =
+        object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun serverInfo(): ServerInfo? = info()
+        }
+
+    /** A share arriving before the server has answered is copied up to what any server could take. */
+    @Test
+    fun aShareIsCopiedUnderTheLargestLimitUntilTheServerSays() {
+        assertEquals(SHARE_TOTAL_BYTES, shareReceiveLimit(null))
+        assertEquals(SHARE_TOTAL_BYTES, shareReceiveLimit(coreWith { null }))
+        assertEquals(50L shl 20, shareReceiveLimit(coreWith { serverInfo(50L shl 20) }))
+    }
+
+    /** A recording stops at the video cap, not the instance's limit. */
+    @Test
+    fun aRecordingIsCappedAtTheVideoLimit() {
+        val mb = 1024uL * 1024u
+        val caps = AttachmentTypeCaps(imageBytes = 25u * mb, videoBytes = 200u * mb, audioBytes = 50u * mb, documentBytes = 100u * mb)
+        assertEquals(200L shl 20, captureLimit(coreWith { serverInfo(500L shl 20, caps) }))
+        assertEquals(100L shl 20, captureLimit(coreWith { serverInfo(100L shl 20, caps) }))
+    }
+
+    private fun sharedOf(bytes: Long): List<SharedFile> {
+        val file = java.io.File.createTempFile("shared", null).apply { deleteOnExit() }
+        java.io.RandomAccessFile(file, "rw").use { it.setLength(bytes) }
+        return listOf(SharedFile("a.bin", "application/octet-stream", file))
+    }
+
+    /** On a cold start the server's limit isn't known: a large share waits for it, not refused at 10 MB. */
+    @Test
+    fun aLargeShareWaitsForTheServersLimit() = kotlinx.coroutines.runBlocking {
+        val large = sharedOf(50L shl 20)
+        var asked = 0
+        assertEquals(100L shl 20, shareLimit(large, { if (++asked > 3) 100L shl 20 else null }, waitMs = 10_000, pollMs = 1))
+        assertNull(shareLimit(large, { null }, waitMs = 20, pollMs = 1))
+        // What the fallback takes needs no wait, nor does a share with no files.
+        assertEquals(ComposerCaps.MAX_FILE_BYTES, shareLimit(sharedOf(5), { null }, waitMs = 0, pollMs = 1))
+        assertEquals(ComposerCaps.MAX_FILE_BYTES, shareLimit(emptyList(), { null }, waitMs = 0, pollMs = 1))
+    }
 }

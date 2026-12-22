@@ -39,7 +39,11 @@ class ShareRulesTest {
         assertEquals("evil.txt", safeFileName("..\\..\\evil.txt", "text/plain", extensionOf))
         assertEquals("invoicefdp.exe", safeFileName("invoice‮fdp.exe", "application/octet-stream", extensionOf))
         assertEquals("ab.pdf", safeFileName("a\u0000b\n.pdf", "application/pdf", extensionOf))
-        assertEquals("hidden", safeFileName("..hidden..", "text/plain", extensionOf))
+        assertEquals("..hidden", safeFileName("..hidden..", "text/plain", extensionOf))
+        assertEquals(".gitignore", safeFileName("/sdcard/.gitignore", "text/plain", extensionOf))
+        assertTrue(safeFileName(" . . ", "text/plain", extensionOf).startsWith("shared-file"))
+        // A lone surrogate can't cross to core: replaced, so the message can still be sent.
+        assertEquals("a\uFFFD.txt", safeFileName("a\uD800.txt", "text/plain", extensionOf))
         assertEquals("shared-file.jpg", safeFileName(null, "image/jpeg", extensionOf))
         assertEquals("shared-file.jpg", safeFileName("  ../  ", "image/jpeg", extensionOf))
         assertEquals("shared-file", safeFileName("‮", "application/x-unknown", extensionOf))

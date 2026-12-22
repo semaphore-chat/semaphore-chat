@@ -287,6 +287,16 @@ val CHAT_STORIES: List<Story> = listOf(
     Story("screen-composer-files-refused") {
         Chat(ready(CONVERSATION), composer = ComposerModel(files = PICKED.take(1), fileProblem = "Maximum 10 files per message"))
     },
+    // Two failures that arrived before the reader could clear the first: each on its own line.
+    Story("screen-composer-files-problems") {
+        Chat(
+            ready(CONVERSATION),
+            composer = ComposerModel(
+                files = PICKED.take(1),
+                fileProblem = "Couldn't read \"holiday.mov\"\nFile \"a file name long enough that it cannot fit on one phone line at all.tar.gz\" exceeds the 100 MB size limit",
+            ),
+        )
+    },
     Story("screen-composer-attach-off") { Chat(ready(CONVERSATION), composer = ComposerModel(canAttach = false)) },
     Story("screen-chat-typing-jump") {
         Chat(ready(CONVERSATION).copy(typing = "Priya and Sam are typing…", jump = JumpLabel("3 new", "Jump to latest, 3 new messages", true)))
