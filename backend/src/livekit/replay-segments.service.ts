@@ -103,6 +103,8 @@ export class ReplaySegmentsService {
 
     const dir = this.storageService.resolveSegmentPath(session.segmentPath);
     const removed: string[] = [];
+    let failed = 0;
+    let firstError = '';
     for (const row of old) {
       // Never outside the session's own directory
       if (path.basename(row.filename) === row.filename) {
@@ -110,9 +112,8 @@ export class ReplaySegmentsService {
           await fs.rm(path.join(dir, row.filename), { force: true });
         } catch (error) {
           // The row stays, so the next run tries again
-          this.logger.warn(
-            `Failed to delete replay chunk ${row.filename} of ${session.id}: ${getErrorMessage(error)}`,
-          );
+          failed++;
+          firstError ||= getErrorMessage(error);
           continue;
         }
       }
@@ -121,6 +122,12 @@ export class ReplaySegmentsService {
     await this.databaseService.replayChunk.deleteMany({
       where: { id: { in: removed } },
     });
+    // One line however many files failed, or a read-only disk floods the log
+    if (failed > 0) {
+      this.logger.warn(
+        `Failed to delete ${failed} replay chunks of ${session.id}: ${firstError}`,
+      );
+    }
     this.logger.debug(
       `Trimmed ${removed.length} replay chunks of ${session.id}`,
     );

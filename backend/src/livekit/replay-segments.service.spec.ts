@@ -1,5 +1,6 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { promises as fs } from 'fs';
 import * as os from 'os';
@@ -344,6 +345,16 @@ describe('ReplaySegmentsService', () => {
 
     afterEach(() => fs.rm(root, { recursive: true, force: true }));
 
+    it('is scheduled every 5 minutes', () => {
+      expect(
+        Reflect.getMetadata(
+          // What @Cron sets; the package does not export the key
+          'SCHEDULE_CRON_OPTIONS',
+          ReplaySegmentsService.prototype.trimActiveSessions,
+        ),
+      ).toMatchObject({ cronTime: '*/5 * * * *' });
+    });
+
     it('keeps about the newest 25 of 60 chunks of 30 s, files and rows', async () => {
       await chunks(60);
       // The chunk being written, and one not reported yet
@@ -402,6 +413,23 @@ describe('ReplaySegmentsService', () => {
       await service.trimActiveSessions();
 
       expect(deletedIds()).toEqual(['chunk-1']);
+    });
+
+    it('warns once per session however many files fail', async () => {
+      await chunks(27);
+      for (const seq of [0, 1]) {
+        await fs.rm(path.join(sessionDir, name(seq)));
+        await fs.mkdir(path.join(sessionDir, name(seq)));
+      }
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+
+      await service.trimActiveSessions();
+
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(warn.mock.calls[0][0]).toMatch(
+        /^Failed to delete 2 replay chunks of session-1: .+/,
+      );
+      warn.mockRestore();
     });
   });
 });
