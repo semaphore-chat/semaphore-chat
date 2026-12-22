@@ -15,11 +15,12 @@
 use crate::cache::{CacheValue, NotificationPages, QueryKey, keys};
 use crate::client::{Core, Effect, State};
 use crate::model::{
-    ChannelNotifyLevelView, Conversation, LoadState, MessageLink, NotificationKind,
-    NotificationList, NotificationRow, NotificationSettings, NotificationSettingsPatch,
-    NotificationSettingsView, NotifyLevel, NotifySound, OsNotification, UserView, ViewKey,
+    ChannelNotifyLevelView, Conversation, FriendRequestAlert, LoadState, MessageLink,
+    NotificationKind, NotificationList, NotificationRow, NotificationSettings,
+    NotificationSettingsPatch, NotificationSettingsView, NotifyLevel, NotifySound, OsNotification,
+    UserView, ViewKey,
 };
-use crate::notify::{NotifyInput, Verdict, decide};
+use crate::notify::{NotifyInput, Verdict, decide, friend_request_skip};
 use crate::platform::{CoreError, CoreEvent, ReadMark};
 use crate::resync::unavailable;
 use crate::store::{channel_ref, span_input};
@@ -37,6 +38,9 @@ const MAX_PAGE: u64 = 100;
 const RAISED_KEPT: usize = 256;
 /// How long an OS notification's body gets.
 const BODY_CHARS: usize = 200;
+/// How much of a sender's name a friend request alert shows.
+const NAME_CHARS: usize = 64;
+const FRIEND_REQUEST_BODY: &str = "Sent you a friend request";
 
 /// What W2's commands keep between calls. Forgotten at sign-out.
 #[derive(Debug, Default)]
@@ -62,6 +66,13 @@ pub(crate) struct W2State {
     more_loading: bool,
     /// Notification ids raised lately, oldest first.
     raised: VecDeque<String>,
+    /// Friend requests with an alert raised here, by friendship id (`raised` keeps them to one
+    /// each).
+    pub(crate) friend_alerts: HashSet<String>,
+    /// Friend requests seen answered or withdrawn lately: a late alert for one is dropped.
+    friend_ended: VecDeque<String>,
+    /// Alerts that arrived before the settings had.
+    pub(crate) friend_waiting: Vec<wire::FriendRequestNotifyPayloadDto>,
     /// Tags with a notification up, so a read takes them down.
     pub(crate) raised_tags: HashSet<String>,
     /// What was last told to the server about idleness.
@@ -153,6 +164,7 @@ fn settings_from_wire(dto: &wire::UserNotificationSettingsDto) -> NotificationSe
         dnd_timezone: dto.dnd_timezone.clone(),
         default_level: level_from_wire(&dto.default_channel_level),
         dm_notifications: dto.dm_notifications,
+        friend_requests: dto.friend_request_notifications,
     }
 }
 
@@ -190,6 +202,11 @@ fn apply_patch(settings: &mut NotificationSettings, patch: &NotificationSettings
     }
     if let Some(value) = patch.dm_notifications {
         settings.dm_notifications = value;
+    }
+    // A server without the setting keeps none.
+    if let (Some(current), Some(value)) = (settings.friend_requests.as_mut(), patch.friend_requests)
+    {
+        *current = value;
     }
 }
 
@@ -234,6 +251,9 @@ fn patch_body(patch: &NotificationSettingsPatch) -> Result<Value, CoreError> {
     }
     if let Some(value) = patch.dm_notifications {
         put("dmNotifications", json!(value));
+    }
+    if let Some(value) = patch.friend_requests {
+        put("friendRequestNotifications", json!(value));
     }
     Ok(Value::Object(body))
 }
@@ -286,6 +306,40 @@ fn truncate(text: &str, graphemes: usize) -> String {
         out.push('…');
     }
     out
+}
+
+/// The tag one friend request's alert is shown and taken down under, the server's
+/// `friendRequestPushTag`.
+pub(crate) fn friend_request_tag(friendship_id: &str) -> String {
+    format!("friend-request:{friendship_id}")
+}
+
+/// A name as an alert shows it: no bidi controls, and no longer than `NAME_CHARS`.
+fn alert_name(name: &str) -> String {
+    truncate(crate::links::strip_bidi(name).trim(), NAME_CHARS)
+}
+
+/// The alert for a request, from the socket event or a push: the display name, else the
+/// username, is all it says about the sender. `None` when neither is left to show.
+pub(crate) fn friend_request_alert(
+    friendship_id: &str,
+    sender: UserView,
+    sent_at_ms: i64,
+) -> Option<FriendRequestAlert> {
+    let title = sender
+        .display_name
+        .as_deref()
+        .map(alert_name)
+        .filter(|name| !name.is_empty())
+        .or_else(|| Some(alert_name(&sender.username)).filter(|name| !name.is_empty()))?;
+    Some(FriendRequestAlert {
+        friendship_id: friendship_id.to_owned(),
+        tag: friend_request_tag(friendship_id),
+        title,
+        body: FRIEND_REQUEST_BODY.to_owned(),
+        sender,
+        sent_at_ms,
+    })
 }
 
 /// A push endpoint's host, for logs. Its path is the subscription's secret, so the endpoint is
@@ -639,6 +693,122 @@ impl State {
                 sent_at_ms: Some(event.created_at.as_millisecond()),
             },
         });
+    }
+
+    /// `friendRequestNotify`: the server has decided the request deserves an alert; this applies
+    /// the reader's side. It waits for the settings rather than assume their defaults.
+    pub(crate) fn w2_on_friend_request(
+        &mut self,
+        event: wire::FriendRequestNotifyPayloadDto,
+        now: u64,
+    ) {
+        // A read of the friends already on its way may not hold this request yet.
+        self.mark_fetches_dirty(&keys::op(keys::FRIENDS));
+        if self.focused {
+            return;
+        }
+        let key = keys::op(keys::NOTIFY_SETTINGS);
+        if self.cache.notify_settings(&key).is_none() {
+            self.ensure_query(key.clone());
+            // Twice failed and backing off: stay quiet rather than alert late.
+            if self.fetching.contains_key(&key) || self.failed_queries.attempts(&key) < 2 {
+                self.w2.friend_waiting.push(event);
+            }
+            return;
+        }
+        self.raise_friend_request(&event, now);
+    }
+
+    /// The settings arrived.
+    pub(crate) fn w2_raise_waiting_friend_requests(&mut self) {
+        let now = self.w4_platform.now_ms;
+        for event in std::mem::take(&mut self.w2.friend_waiting) {
+            self.raise_friend_request(&event, now);
+        }
+    }
+
+    fn raise_friend_request(&mut self, event: &wire::FriendRequestNotifyPayloadDto, now: u64) {
+        let id = &event.friendship_id;
+        if self.w2.friend_ended.contains(id) || self.w2.raised.contains(id) {
+            return;
+        }
+        if let Some(skip) = friend_request_skip(&self.effective_settings(), self.focused, now) {
+            log::debug!("not raising friend request {id}: {skip:?}");
+            return;
+        }
+        let sender = author_view(Some(&event.sender), &event.sender.id);
+        let sent_at_ms = event
+            .sent_at
+            .parse::<jiff::Timestamp>()
+            .map_or(now as i64, |at| at.as_millisecond());
+        let Some(request) = friend_request_alert(id, sender, sent_at_ms) else {
+            return;
+        };
+        self.w2.raised.push_back(id.clone());
+        if self.w2.raised.len() > RAISED_KEPT {
+            self.w2.raised.pop_front();
+        }
+        self.w2.friend_alerts.insert(id.clone());
+        self.push_event(CoreEvent::FriendRequestNotify { request });
+    }
+
+    /// The request was accepted, declined or withdrawn, here or elsewhere. Its alert goes, also
+    /// one this process didn't raise (a push).
+    pub(crate) fn w2_friend_request_ended(&mut self, friendship_id: &str) {
+        if !self.w2.friend_ended.iter().any(|id| id == friendship_id) {
+            self.w2.friend_ended.push_back(friendship_id.to_owned());
+            if self.w2.friend_ended.len() > RAISED_KEPT {
+                self.w2.friend_ended.pop_front();
+            }
+        }
+        self.w2
+            .friend_waiting
+            .retain(|event| event.friendship_id != friendship_id);
+        self.w2.friend_alerts.remove(friendship_id);
+        self.push_event(CoreEvent::WithdrawNotifications {
+            tag: friend_request_tag(friendship_id),
+            read: None,
+        });
+    }
+
+    /// A list of friends that is current: an alert whose request it no longer holds ended
+    /// unheard (while the socket was down).
+    pub(crate) fn w2_reconcile_friend_alerts(&mut self) {
+        let Some(data) = self.cache.friends(&keys::op(keys::FRIENDS)) else {
+            return;
+        };
+        let pending: HashSet<&str> = data
+            .requests
+            .received
+            .iter()
+            .map(|request| request.id.as_str())
+            .collect();
+        let ended: Vec<String> = self
+            .w2
+            .friend_alerts
+            .iter()
+            .chain(
+                self.w2
+                    .friend_waiting
+                    .iter()
+                    .map(|event| &event.friendship_id),
+            )
+            .filter(|id| !pending.contains(id.as_str()))
+            .cloned()
+            .collect();
+        for id in ended {
+            self.w2_friend_request_ended(&id);
+        }
+    }
+
+    /// The account is leaving: its requests' alerts go with it.
+    pub(crate) fn w2_withdraw_friend_alerts(&mut self) {
+        for id in std::mem::take(&mut self.w2.friend_alerts) {
+            self.push_event(CoreEvent::WithdrawNotifications {
+                tag: friend_request_tag(&id),
+                read: None,
+            });
+        }
     }
 
     /// `notificationRead`, from any device: the row is read, and no rollback may undo it.

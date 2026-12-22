@@ -181,7 +181,9 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
     });
     // The sound of the notification's type
     const soundName = NOTIFICATION_SOUND_MAP[payload.type] || Sounds.channelMessage;
-    const desktop = showDesktopNotifications && !isNotificationShown(payload.notificationId);
+    const desktop =
+      showDesktopNotifications && settings?.desktopEnabled !== false && !isNotificationShown(payload.notificationId);
+    const withSound = playSound && !!settings?.playSound;
     if (desktop) markNotificationAsShown(payload.notificationId);
 
     await raiseMessageAlert({
@@ -190,9 +192,9 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
       icon: payload.author?.avatarUrl ?? undefined,
       data,
       desktop,
-      playSound: playSound ? () => playSoundEffect(soundName) : undefined,
+      playSound: () => playSoundEffect(soundName),
       stopSound: () => stopSound(soundName),
-      quiet: !settings,
+      quiet: !withSound,
       onClick: () => {
         window.focus();
         handleNotificationClicked(payload.notificationId);

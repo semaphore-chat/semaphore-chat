@@ -10,7 +10,7 @@
 //!
 //! 1. once per notification id (a reconnect can replay one);
 //! 2. not when already read, nor for this user's own message;
-//! 3. not shown when desktop notifications are off (`desktopEnabled`, which the web ignores), but
+//! 3. not shown when desktop notifications are off (`desktopEnabled`), but
 //!    its sound still plays when `playSound` is on (`Verdict::SoundOnly`);
 //! 4. DMs only with `dmNotifications`; a channel's level (its own, else the default): `Muted`
 //!    stops everything, `Mentions` stops channel messages; thread replies ignore the level;
@@ -22,11 +22,11 @@
 //! (a DM its own, a mention or thread reply the mention sound, a channel message the default);
 //! `mention` or `dm` is the user's choice for every kind.
 
-use crate::commands::notify::tag_for;
+use crate::commands::notify::{friend_request_alert, friend_request_tag, tag_for};
 use crate::model::{
-    CallCancelReason, Conversation, MessageLink, NotificationKind, NotificationSettings,
-    NotifyLevel, NotifySound, OsNotification, PushPayload, PushedCallCancel, PushedCallRing,
-    UserView,
+    CallCancelReason, Conversation, FriendRequestAlert, MessageLink, NotificationKind,
+    NotificationSettings, NotifyLevel, NotifySound, OsNotification, PushPayload, PushedCallCancel,
+    PushedCallRing, UserView,
 };
 use serde_json::Value;
 
@@ -152,6 +152,9 @@ pub const DM_CALL_PUSH_VERSION: u64 = 1;
 ///
 /// and becomes [`PushPayload::Read`] with the conversation's tag, or `None` for all.
 ///
+/// Friend requests (#1251, see the wire contract) are `data.type` `FRIEND_REQUEST`, which becomes
+/// [`PushPayload::FriendRequest`], and `FRIEND_REQUEST_WITHDRAWN`; both `v` 1, ids UUIDs.
+///
 /// Compatibility: a call payload with a `v` above [`DM_CALL_PUSH_VERSION`] (or none) is dropped,
 /// and a read payload with a `v` above 1 or a scope missing its id; as is an unknown `type` with
 /// no notification id. An unknown cancel `reason` still stops the ring. The same
@@ -168,6 +171,10 @@ pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
             call_cancel(data).map(|cancel| PushPayload::CallCancel { cancel })
         }
         Some("NOTIFICATIONS_READ") => read_push(data),
+        Some("FRIEND_REQUEST") => {
+            friend_request_push(data).map(|request| PushPayload::FriendRequest { request })
+        }
+        Some("FRIEND_REQUEST_WITHDRAWN") => friend_request_withdrawn(data),
         Some("TEST") => Some(PushPayload::Test {
             title: payload.get("title").and_then(Value::as_str)?.to_owned(),
             body: payload
@@ -178,6 +185,52 @@ pub fn parse_push(bytes: &[u8]) -> Option<PushPayload> {
         }),
         _ => from_push_payload(bytes).map(|notification| PushPayload::Message { notification }),
     }
+}
+
+/// The friend request payloads' schema version this build reads (`FRIEND_REQUEST_PUSH_VERSION`).
+pub const FRIEND_REQUEST_PUSH_VERSION: u64 = 1;
+
+fn friend_request_version_ok(data: &Value) -> bool {
+    data.get("v")
+        .and_then(Value::as_u64)
+        .is_some_and(|v| (1..=FRIEND_REQUEST_PUSH_VERSION).contains(&v))
+}
+
+/// A field that is a hyphenated UUID, as the backend's ids are.
+fn pushed_id<'a>(data: &'a Value, key: &str) -> Option<&'a str> {
+    pushed_str(data, key).filter(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
+}
+
+/// The title and body are core's own, from the sender's name alone: the payload's are not read.
+fn friend_request_push(data: &Value) -> Option<FriendRequestAlert> {
+    if !friend_request_version_ok(data) {
+        return None;
+    }
+    let name = pushed_str(data, "senderName")?;
+    let sender = UserView {
+        id: pushed_id(data, "senderId")?.to_owned(),
+        username: name.to_owned(),
+        display_name: Some(name.to_owned()),
+        avatar_file_id: pushed_id(data, "senderAvatarFileId").map(str::to_owned),
+    };
+    friend_request_alert(
+        pushed_id(data, "friendshipId")?,
+        sender,
+        data.get("sentAt")
+            .and_then(Value::as_i64)
+            .unwrap_or_default(),
+    )
+}
+
+fn friend_request_withdrawn(data: &Value) -> Option<PushPayload> {
+    if !friend_request_version_ok(data) {
+        return None;
+    }
+    let friendship_id = pushed_id(data, "friendshipId")?;
+    Some(PushPayload::FriendRequestWithdrawn {
+        friendship_id: friendship_id.to_owned(),
+        tag: friend_request_tag(friendship_id),
+    })
 }
 
 /// The read push's schema version this build reads.
@@ -309,6 +362,27 @@ pub enum Skip {
     ChannelLevel,
     Focused,
     DoNotDisturb,
+    FriendRequestsOff,
+}
+
+/// Why a friend request the server sent an alert for raises none here. The server has checked the
+/// setting and the repeat limits; the setting is checked again as for messages.
+pub fn friend_request_skip(
+    settings: &NotificationSettings,
+    window_focused: bool,
+    now_ms: u64,
+) -> Option<Skip> {
+    if !settings.desktop_enabled {
+        Some(Skip::DesktopOff)
+    } else if settings.friend_requests == Some(false) {
+        Some(Skip::FriendRequestsOff)
+    } else if window_focused {
+        Some(Skip::Focused)
+    } else if dnd_active(settings, now_ms) {
+        Some(Skip::DoNotDisturb)
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -444,6 +518,7 @@ fn local_minutes(timezone: Option<&str>, now_ms: u64) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     const ME: &str = "00000000-0000-4000-8000-0000000000aa";
     const THEM: &str = "00000000-0000-4000-8000-0000000000bb";
@@ -1357,5 +1432,73 @@ mod tests {
         let mut over = at_cap;
         over.push(b' ');
         assert!(from_push_payload(&over).is_none());
+    }
+
+    const FRIENDSHIP: &str = "00000000-0000-4000-8000-0000000000f7";
+
+    fn friend_push(data: Value) -> Option<PushPayload> {
+        parse_push(
+            &serde_json::to_vec(&json!({
+                "title": "not read", "body": "not read either", "data": data,
+            }))
+            .unwrap(),
+        )
+    }
+
+    fn friend_data(over: Value) -> Value {
+        let mut data = json!({
+            "type": "FRIEND_REQUEST", "v": 1, "friendshipId": FRIENDSHIP, "senderId": THEM,
+            "senderName": "Ada", "sentAt": 9,
+        });
+        for (key, value) in over.as_object().cloned().unwrap_or_default() {
+            data[key] = value;
+        }
+        data
+    }
+
+    #[test]
+    fn a_friend_request_push_shows_the_sender_name_alone() {
+        let long = format!("\u{202E}{}", "a".repeat(100));
+        let Some(PushPayload::FriendRequest { request }) =
+            friend_push(friend_data(json!({ "senderName": long })))
+        else {
+            panic!("a friend request");
+        };
+        assert_eq!(request.title, format!("{}\u{2026}", "a".repeat(64)));
+        assert_eq!(request.body, "Sent you a friend request");
+        assert_eq!(request.tag, format!("friend-request:{FRIENDSHIP}"));
+        assert_eq!(request.sent_at_ms, 9);
+    }
+
+    #[test]
+    fn a_friend_request_push_that_does_not_check_out_is_dropped() {
+        for bad in [
+            json!({ "v": 2 }),
+            json!({ "v": null }),
+            json!({ "friendshipId": "not-a-uuid" }),
+            json!({ "senderId": "../x" }),
+            json!({ "senderName": "" }),
+            json!({ "senderName": "\u{202E}" }),
+        ] {
+            assert_eq!(friend_push(friend_data(bad.clone())), None, "{bad}");
+        }
+        let withdrawn = |over: Value| {
+            let mut data = json!({
+                "type": "FRIEND_REQUEST_WITHDRAWN", "v": 1, "friendshipId": FRIENDSHIP,
+            });
+            for (key, value) in over.as_object().cloned().unwrap_or_default() {
+                data[key] = value;
+            }
+            friend_push(data)
+        };
+        assert_eq!(
+            withdrawn(json!({})),
+            Some(PushPayload::FriendRequestWithdrawn {
+                friendship_id: FRIENDSHIP.into(),
+                tag: format!("friend-request:{FRIENDSHIP}"),
+            })
+        );
+        assert_eq!(withdrawn(json!({ "v": 2 })), None);
+        assert_eq!(withdrawn(json!({ "friendshipId": "x" })), None);
     }
 }

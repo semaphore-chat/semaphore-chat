@@ -255,6 +255,9 @@ pub mod enums {
             InviteDisabled = "INVITE_DISABLED",
             AccountBanned = "ACCOUNT_BANNED",
             AccountDeleted = "ACCOUNT_DELETED",
+            SoundboardNotInCall = "SOUNDBOARD_NOT_IN_CALL",
+            SoundboardServerMuted = "SOUNDBOARD_SERVER_MUTED",
+            SoundboardDeafened = "SOUNDBOARD_DEAFENED",
         }
     }
 
@@ -1472,6 +1475,11 @@ pub mod types {
         pub posting_role_names: ::std::vec::Vec<::std::string::String>,
         ///Add reactions.
         pub react: bool,
+        /**The channel is private or hidden from everyone by an overwrite (denies of
+        READ_CHANNEL on a role or member are not counted): list its viewers
+        (GET /membership/channel/:channelId/viewers), not the community. Missing on a server older than this field (below the contract's floor): None.*/
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub restricted: ::std::option::Option<bool>,
         ///Keep seeing the text of messages removed by a moderator here. Missing on a server older than this field (below the contract's floor): None.
         #[serde(
             rename = "seeRemoved",
@@ -1584,6 +1592,13 @@ pub mod types {
     pub struct ChannelOverwritesDto {
         #[serde(rename = "channelId")]
         pub channel_id: ::std::string::String,
+        ///The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says.
+        #[serde(
+            rename = "overridableActions",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub overridable_actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
         pub overwrites: ::std::vec::Vec<ChannelOverwriteDto>,
         pub preset: semaphore_wire::enums::ChannelPreset,
         ///Changes whenever the preset or overwrites do; see `expectedRevision`. Missing on a server older than this field (below the contract's floor): None.
@@ -2746,6 +2761,15 @@ pub mod types {
         pub name: ::std::option::Option<::std::string::String>,
         #[serde(rename = "roomId")]
         pub room_id: ::std::string::String,
+        /**This client plays soundboard sounds from the `soundboardSoundPlayed`
+        event. Send true only then: others in the call keep using a LiveKit
+        track while anyone lacks it.*/
+        #[serde(
+            rename = "soundEvents",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub sound_events: ::std::option::Option<bool>,
         /**Token TTL in seconds. Capped at 3600 (1 hour, the default) so that a
         user removed from a channel/DM keeps lingering room access only until
         their current token expires — an unbounded client-supplied TTL would
@@ -3657,6 +3681,16 @@ pub mod types {
         pub status: ::std::option::Option<::std::string::String>,
         pub username: ::std::string::String,
     }
+    ///`FriendRequestNotifyPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct FriendRequestNotifyPayloadDto {
+        #[serde(rename = "friendshipId")]
+        pub friendship_id: ::std::string::String,
+        pub sender: NotificationAuthorDto,
+        ///ISO 8601
+        #[serde(rename = "sentAt")]
+        pub sent_at: ::std::string::String,
+    }
     ///`FriendshipDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct FriendshipDto {
@@ -4379,6 +4413,13 @@ pub mod types {
         #[serde(rename = "isPrivate")]
         pub is_private: bool,
         pub name: ::std::string::String,
+        ///The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says.
+        #[serde(
+            rename = "overridableActions",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub overridable_actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
         pub overwrites: ::std::vec::Vec<ChannelOverwriteDto>,
         pub position: i64,
         pub preset: semaphore_wire::enums::ChannelPreset,
@@ -5099,6 +5140,20 @@ pub mod types {
         #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
         pub webhook: ::std::option::Option<WebhookInfoDto>,
     }
+    ///`PlaySoundboardSoundDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct PlaySoundboardSoundDto {
+        /**The sender can publish the sound as a LiveKit track right now, for people
+        on clients that can't play it from the event. Missing means no.*/
+        #[serde(
+            rename = "canSendTrack",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub can_send_track: ::std::option::Option<bool>,
+        #[serde(rename = "soundId")]
+        pub sound_id: ::uuid::Uuid,
+    }
     ///`PresenceOnlineDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
     pub struct PresenceOnlineDto {
@@ -5589,6 +5644,13 @@ pub mod types {
             default
         )]
         pub expected_revision: ::std::option::Option<::std::string::String>,
+        ///Set by editors whose `overwrites` are the whole set including View (READ_CHANNEL) entries. It has no effect unless `overridableActions` lists READ_CHANNEL.
+        #[serde(
+            rename = "includesView",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub includes_view: ::std::option::Option<bool>,
         pub overwrites: ::std::vec::Vec<ReplaceOverwriteInputDto>,
         pub preset: semaphore_wire::enums::ChannelPreset,
     }
@@ -5714,6 +5776,13 @@ pub mod types {
         pub duration_ms: i64,
         #[serde(rename = "errorClass")]
         pub error_class: semaphore_wire::enums::VoiceJoinErrorClass,
+        ///The voice server told the client to use TURN only
+        #[serde(
+            rename = "forcedRelay",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub forced_relay: ::std::option::Option<bool>,
         ///A DM call (no channel id is sent for DMs)
         #[serde(rename = "isDm")]
         pub is_dm: bool,
@@ -6735,6 +6804,87 @@ pub mod types {
         pub id: ::std::string::String,
         pub name: ::std::string::String,
     }
+    ///`SoundboardSoundPlayedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SoundboardSoundPlayedPayloadDto {
+        pub carrier: SoundboardSoundPlayedPayloadDtoCarrier,
+        #[serde(rename = "channelId")]
+        pub channel_id: ::std::string::String,
+        #[serde(rename = "communityId")]
+        pub community_id: ::std::string::String,
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub emoji: ::std::option::Option<::std::string::String>,
+        #[serde(rename = "fileId")]
+        pub file_id: ::std::string::String,
+        pub name: ::std::string::String,
+        #[serde(rename = "playId")]
+        pub play_id: ::std::string::String,
+        #[serde(rename = "soundId")]
+        pub sound_id: ::std::string::String,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`SoundboardSoundPlayedPayloadDtoCarrier`
+    #[derive(
+        ::serde::Deserialize,
+        ::serde::Serialize,
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        Hash,
+        Ord,
+        PartialEq,
+        PartialOrd,
+    )]
+    pub enum SoundboardSoundPlayedPayloadDtoCarrier {
+        #[serde(rename = "event")]
+        Event,
+        #[serde(rename = "track")]
+        Track,
+    }
+    impl ::std::fmt::Display for SoundboardSoundPlayedPayloadDtoCarrier {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            match *self {
+                Self::Event => f.write_str("event"),
+                Self::Track => f.write_str("track"),
+            }
+        }
+    }
+    impl ::std::str::FromStr for SoundboardSoundPlayedPayloadDtoCarrier {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            match value {
+                "event" => Ok(Self::Event),
+                "track" => Ok(Self::Track),
+                _ => Err("invalid value".into()),
+            }
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for SoundboardSoundPlayedPayloadDtoCarrier {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for SoundboardSoundPlayedPayloadDtoCarrier {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    ///`SoundboardSoundStoppedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct SoundboardSoundStoppedPayloadDto {
+        #[serde(rename = "channelId")]
+        pub channel_id: ::std::string::String,
+        #[serde(rename = "playId")]
+        pub play_id: ::std::string::String,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
     ///`SpanDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct SpanDto {
@@ -6833,6 +6983,12 @@ pub mod types {
         #[serde(rename = "sessionId")]
         pub session_id: ::std::string::String,
         pub status: ::std::string::String,
+    }
+    ///`StopSoundboardSoundDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct StopSoundboardSoundDto {
+        #[serde(rename = "playId")]
+        pub play_id: ::uuid::Uuid,
     }
     ///`StorageByTypeDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -7007,6 +7163,14 @@ pub mod types {
         pub identity: ::std::string::String,
         #[serde(rename = "roomId")]
         pub room_id: ::std::string::String,
+        /**The server has the soundboard play endpoint and events. Always true;
+        missing means an older server.*/
+        #[serde(
+            rename = "soundEvents",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub sound_events: ::std::option::Option<bool>,
         pub token: ::std::string::String,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub url: ::std::option::Option<::std::string::String>,
@@ -7653,6 +7817,12 @@ pub mod types {
         )]
         pub do_not_disturb: ::std::option::Option<bool>,
         #[serde(
+            rename = "friendRequestNotifications",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub friend_request_notifications: ::std::option::Option<bool>,
+        #[serde(
             rename = "playSound",
             skip_serializing_if = "::std::option::Option::is_none",
             default
@@ -8235,6 +8405,13 @@ pub mod types {
         pub dnd_timezone: ::std::option::Option<::std::string::String>,
         #[serde(rename = "doNotDisturb")]
         pub do_not_disturb: bool,
+        ///Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "friendRequestNotifications",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub friend_request_notifications: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "playSound")]
         pub play_sound: bool,

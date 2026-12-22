@@ -25,8 +25,8 @@ use semaphore_core::CoreEvent;
 #[cfg(test)]
 use semaphore_core::model::ErrorView;
 use semaphore_core::model::{
-    Conversation, LoadState, MessageLink, NotificationKind, NotifySound, OsNotification,
-    SessionState, ViewKey,
+    Conversation, FriendRequestAlert, LoadState, MessageLink, NotificationKind, NotifySound,
+    OsNotification, SessionState, ViewKey,
 };
 use semaphore_core::platform::{CoreError, Tray as _};
 use semaphore_ui::dms::names::dm_placeholder;
@@ -59,10 +59,14 @@ const TEST_BODY: &str = "This is a test notification from Semaphore Chat";
 
 /// An OS notification core raised, kept by its tag for a click.
 #[derive(Debug, Clone)]
-pub struct Raised {
-    pub id: String,
-    pub link: MessageLink,
-    pub parent_message_id: Option<String>,
+pub enum Raised {
+    Message {
+        id: String,
+        link: MessageLink,
+        parent_message_id: Option<String>,
+    },
+    /// An incoming friend request: a click opens Friends > Pending.
+    FriendRequest,
 }
 
 #[derive(Default)]
@@ -430,6 +434,7 @@ impl AppRoot {
                 view: ViewKey::Badge,
             } => self.refresh_badge(cx),
             CoreEvent::Notify { notification } => self.raise(notification),
+            CoreEvent::FriendRequestNotify { request } => self.raise_friend_request(request),
             CoreEvent::NotificationSound { sound } => self.play(*sound),
             CoreEvent::WithdrawNotifications { tag, .. } => {
                 for key in [tag.clone(), mention_tag(tag)] {
@@ -447,7 +452,7 @@ impl AppRoot {
         let tag = popup_tag(notification);
         self.inbox.raised.insert(
             tag.clone(),
-            Raised {
+            Raised::Message {
                 id: notification.id.clone(),
                 link: notification.link.clone(),
                 parent_message_id: notification.parent_message_id.clone(),
@@ -462,6 +467,18 @@ impl AppRoot {
             if let Err(error) = notifier.show(shown) {
                 log::info!("notification not shown: {error}");
             }
+        }
+    }
+
+    /// Silent, as on every client.
+    fn raise_friend_request(&mut self, request: &FriendRequestAlert) {
+        self.inbox
+            .raised
+            .insert(request.tag.clone(), Raised::FriendRequest);
+        if let Some(notifier) = &self.config.notifier
+            && let Err(error) = notifier.show_friend_request(request.clone())
+        {
+            log::info!("notification not shown: {error}");
         }
     }
 
@@ -816,15 +833,24 @@ impl AppRoot {
             log::info!("a click on a notification no longer known: {tag}");
             return;
         };
+        let Raised::Message {
+            id,
+            link,
+            parent_message_id,
+        } = raised
+        else {
+            self.navigate(Route::Friends, cx);
+            self.u9_show_pending_requests(cx);
+            return;
+        };
         if let (Some(core), Some(services)) = (self.core(), &self.services) {
-            let id = raised.id.clone();
             services.exec.fire(async move {
                 if let Err(error) = core.mark_notification_read(id).await {
                     log::warn!("marking a clicked notification read: {error}");
                 }
             });
         }
-        self.open_message_link(raised.link, raised.parent_message_id, window, cx);
+        self.open_message_link(link, parent_message_id, window, cx);
     }
 
     /// Opens what a notification is about: its message (in its thread for a reply), or its
@@ -1420,6 +1446,7 @@ pub(super) mod tests {
     #[derive(Default)]
     struct RecordingNotifier {
         shown: Mutex<Vec<OsNotification>>,
+        friend_requests: Mutex<Vec<String>>,
         withdrawn: Mutex<Vec<String>>,
     }
 
@@ -1445,6 +1472,11 @@ pub(super) mod tests {
 
         fn show(&self, notification: OsNotification) -> Result<(), CoreError> {
             self.shown.lock().unwrap().push(notification);
+            Ok(())
+        }
+
+        fn show_friend_request(&self, request: FriendRequestAlert) -> Result<(), CoreError> {
+            self.friend_requests.lock().unwrap().push(request.tag);
             Ok(())
         }
 
@@ -1807,6 +1839,63 @@ pub(super) mod tests {
                 channel_id: "ch".into(),
             }
         );
+    }
+
+    fn friend_request() -> FriendRequestAlert {
+        FriendRequestAlert {
+            friendship_id: "f".into(),
+            tag: "friend-request:f".into(),
+            title: "Ada".into(),
+            body: "Sent you a friend request".into(),
+            sender: Default::default(),
+            sent_at_ms: 0,
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_friend_request_alert_opens_pending_on_a_click_and_is_withdrawn(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, true);
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::FriendRequestNotify {
+                request: friend_request(),
+            },
+        );
+        assert_eq!(
+            *rig.notifier.friend_requests.lock().unwrap(),
+            ["friend-request:f"]
+        );
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.root.update(cx, |root, cx| {
+                root.notification_clicked("friend-request:f", window, cx)
+            });
+        })
+        .expect("window");
+        cx.run_until_parked();
+        rig.root.read_with(cx, |root, cx| {
+            let shell = root.shell.as_ref().expect("the shell");
+            assert_eq!(shell.read(cx).nav().current(), &Route::Friends);
+        });
+        // The rig has no core, so no page is built: the tab is applied when one is.
+        assert!(
+            rig.root
+                .read_with(cx, |root, cx| { root.u9_opens_on_pending(cx) })
+        );
+        deliver(
+            cx,
+            &rig,
+            CoreEvent::WithdrawNotifications {
+                tag: "friend-request:f".into(),
+                read: None,
+            },
+        );
+        assert!(
+            rig.notifier
+                .withdrawn()
+                .contains(&"friend-request:f".to_owned())
+        );
+        assert!(rig.root.read_with(cx, |root, _| root.raised().is_empty()));
     }
 
     #[gpui_kit::test]

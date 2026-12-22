@@ -1011,6 +1011,8 @@ impl Core {
         }
         let body = wire::ReplaceChannelOverwritesDto {
             expected_revision: draft.expected_revision,
+            // This editor doesn't show View (#1306): the server keeps what is stored.
+            includes_view: None,
             overwrites: rows,
             preset: wire_preset(draft.preset),
         };

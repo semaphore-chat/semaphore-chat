@@ -155,6 +155,8 @@ async fn generate_token(State(inner): State<Arc<Inner>>, body: Bytes) -> Respons
             url: Some(url),
             identity: dto.identity,
             room_id: dto.room_id,
+            // No soundboard play endpoint here, as on an older server (#1309).
+            sound_events: None,
         })
         .expect("a token serializes"),
     )
@@ -242,6 +244,8 @@ async fn generate_dm_token(State(inner): State<Arc<Inner>>, body: Bytes) -> Resp
             url: Some(url),
             identity: me.id.clone(),
             room_id: dto.room_id,
+            // No soundboard play endpoint here, as on an older server (#1309).
+            sound_events: None,
         })
         .expect("a token serializes"),
     )

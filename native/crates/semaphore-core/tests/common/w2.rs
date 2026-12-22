@@ -23,6 +23,8 @@ pub struct W2Fakes {
     pub always_errors: Mutex<HashMap<&'static str, BackendError>>,
     /// The next call of an operation waits for this.
     pub gates: Mutex<HashMap<&'static str, oneshot::Receiver<()>>>,
+    /// The next call of an operation takes its answer at once, and waits for this to give it.
+    pub answer_gates: Mutex<HashMap<&'static str, oneshot::Receiver<()>>>,
     /// Every call, as `operation argument...`.
     pub calls: Mutex<Vec<String>>,
 }
@@ -48,6 +50,13 @@ impl W2Fakes {
         send
     }
 
+    /// Holds the answer of the next call of `op`, taken as it is called, until the sender fires.
+    pub fn hold_answer(&self, op: &'static str) -> oneshot::Sender<()> {
+        let (send, receive) = oneshot::channel();
+        self.answer_gates.lock().unwrap().insert(op, receive);
+        send
+    }
+
     pub fn calls(&self) -> Vec<String> {
         self.calls.lock().unwrap().clone()
     }
@@ -70,6 +79,16 @@ impl W2Fakes {
             call.push_str(arg);
         }
         self.calls.lock().unwrap().push(call);
+        let answered = || self.answers.lock().unwrap().get(op).cloned();
+        let held = self.answer_gates.lock().unwrap().remove(op);
+        let taken = match held {
+            Some(held) => {
+                let taken = answered();
+                let _ = held.await;
+                Some(taken)
+            }
+            None => None,
+        };
         let gate = self.gates.lock().unwrap().remove(op);
         if let Some(gate) = gate {
             let _ = gate.await;
@@ -80,7 +99,7 @@ impl W2Fakes {
         if let Some(error) = self.always_errors.lock().unwrap().get(op).cloned() {
             return Err(error);
         }
-        let answer = self.answers.lock().unwrap().get(op).cloned();
+        let answer = taken.unwrap_or_else(answered);
         match answer {
             Some(value) => decoded(value),
             None => Err(not_found()),

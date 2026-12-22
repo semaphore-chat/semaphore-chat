@@ -211,10 +211,10 @@ wait core withdrawn dm:$ID(dm-grace)
 wait idle
 shot 12-notification-clicked
 
-# 7. The centre lists them. The badge is the unread DM messages (3 in Launch crew) and one mention,
-# each counted once; mark all read leaves the DMs.
+# 7. The centre lists them. The badge is the unread DM messages (3 in Launch crew), one mention and
+# one incoming friend request, each counted once; mark all read leaves the DMs and the request.
 wait core mentions 1
-wait core badge 4
+wait core badge 5
 click dock-all
 wait core element sheet-notifications
 click sheet-notifications
@@ -224,7 +224,7 @@ wait idle
 shot 13-centre
 click notifications-mark-all
 wait core mentions 0
-wait core badge 3
+wait core badge 4
 wait core requests NotificationsController_markAllAsRead >= 1
 # Core shows 0 before the window is told: wait for the button to go.
 wait core no-element notifications-mark-all

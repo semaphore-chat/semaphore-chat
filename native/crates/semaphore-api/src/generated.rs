@@ -5755,6 +5755,52 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Sends a `GET` request to `/api/membership/channel/{channelId}/viewers`
+
+    */
+    pub async fn membership_controller_find_viewers_for_channel<'a>(
+        &'a self,
+        channel_id: &'a str,
+        continuation_token: Option<&'a str>,
+        limit: Option<i64>,
+    ) -> Result<ResponseValue<types::PaginatedMembershipsResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/membership/channel/{}/viewers",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .query(&progenitor_client::QueryParam::new(
+                "continuationToken",
+                &continuation_token,
+            ))
+            .query(&progenitor_client::QueryParam::new("limit", &limit))
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "membership_controller_find_viewers_for_channel",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Sends a `GET` request to `/api/membership/user/{userId}`
 
     */
@@ -9603,6 +9649,90 @@ impl Client {
         let mut request = self.client.delete(url).headers(header_map).build()?;
         let info = OperationInfo {
             operation_id: "custom_emoji_controller_delete_emoji",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            204u16 => Ok(ResponseValue::empty(response)),
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Play a sound to everyone in the voice channel's call. The caller must be
+    in it, not server-muted and not deafened
+
+    Sends a `POST` request to `/api/soundboard/channel/{channelId}/play`
+
+    */
+    pub async fn soundboard_controller_play_sound<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::PlaySoundboardSoundDto,
+    ) -> Result<ResponseValue<types::SoundboardSoundPlayedPayloadDto>, Error<()>> {
+        let url = format!(
+            "{}/api/soundboard/channel/{}/play",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "soundboard_controller_play_sound",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            201u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Stop a sound the caller played, for everyone. Does nothing when the caller
+    isn't in the call
+
+    Sends a `POST` request to `/api/soundboard/channel/{channelId}/stop`
+
+    */
+    pub async fn soundboard_controller_stop_sound<'a>(
+        &'a self,
+        channel_id: &'a str,
+        body: &'a types::StopSoundboardSoundDto,
+    ) -> Result<ResponseValue<()>, Error<()>> {
+        let url = format!(
+            "{}/api/soundboard/channel/{}/stop",
+            self.baseurl,
+            encode_path(&channel_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .post(url)
+            .json(&body)
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "soundboard_controller_stop_sound",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
