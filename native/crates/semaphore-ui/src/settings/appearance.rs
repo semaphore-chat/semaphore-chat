@@ -130,7 +130,7 @@ impl AppearanceSettings {
 
     fn zoom_section(&self, cx: &mut Context<Self>) -> Div {
         section("Zoom", cx)
-            .child(SelectField::new("appearance-zoom", &self.zoom, "Zoom"))
+            .child(SelectField::new("appearance-zoom", &self.zoom, "Zoom").label_hidden())
             .child(caption(
                 "Makes everything in the app bigger or smaller, on this device. Ctrl + and Ctrl - \
                  do the same; Ctrl 0 goes back to 100%.",
