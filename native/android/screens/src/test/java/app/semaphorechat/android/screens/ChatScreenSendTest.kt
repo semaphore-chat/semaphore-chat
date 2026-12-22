@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.text.input.TextFieldValue
 import app.semaphorechat.android.kit.KitRoot
@@ -62,5 +63,39 @@ class ChatScreenSendTest {
         send.assertIsEnabled()
         send.performClick()
         assertEquals(1, sends)
+    }
+
+    @Test
+    fun sendWaitsWhileFilesAreCopiedAndTheCopyCanBeCancelled() {
+        var sends = 0
+        var cancels = 0
+        val preparing = PreparingModel("clip.mp4", 1, 2, 1024L * 1024, 4L * 1024 * 1024)
+        var composer by mutableStateOf(ComposerModel(preparing = preparing))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    ChatScreen(
+                        ChatHeaderModel("general"),
+                        ChatModel(ChatFace.Ready),
+                        ChatFormat.fixed(1_789_763_400_000L),
+                        ChatActions(onSend = { sends++ }, onCancelPreparing = { cancels++ }),
+                        draft = TextFieldValue("hello"),
+                        composer = composer,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("Preparing clip.mp4 (1 of 2)", substring = true, useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("1 MB of 4 MB", substring = true, useUnmergedTree = true).assertExists()
+        val send = rule.onNodeWithContentDescription(ComposerText.SEND)
+        send.assertIsNotEnabled()
+        send.performClick()
+        assertEquals(0, sends)
+        rule.onNodeWithContentDescription(PreparingText.CANCEL).performClick()
+        assertEquals(1, cancels)
+
+        composer = ComposerModel()
+        rule.waitForIdle()
+        send.assertIsEnabled()
     }
 }
