@@ -1,0 +1,25 @@
+{
+  "closeToTray": false,
+  "native": {
+    "version": 1,
+    "server": {
+      "url": "https://chat.example.org:8443",
+      "name": "Home"
+    },
+    "userVolumes": {
+      "3f2b8a52-9a0e-4c39-8d2b-1c5a7e0f9b11": 0,
+      "9d1c0e44-52b7-4f0a-a1f3-6b8e2d9c4a70": 165
+    },
+    "screenShareVolumes": {
+      "3f2b8a52-9a0e-4c39-8d2b-1c5a7e0f9b11": 40
+    },
+    "voice": {
+      "echoCancellation": true,
+      "noiseSuppression": false,
+      "autoGainControl": false,
+      "inputMode": "push_to_talk",
+      "voiceActivityThreshold": 22,
+      "pushToTalkKey": "KeyV"
+    }
+  }
+}

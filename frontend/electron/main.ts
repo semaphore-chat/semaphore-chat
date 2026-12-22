@@ -21,6 +21,7 @@ import { BrowserLoginSessions, type BrowserLoginAttempt, type BrowserLoginResult
 import { choosePasswordStore, probeSecretService } from './passwordStore';
 import log from 'electron-log/main';
 import { formatVoiceLogEntry } from './voiceLog';
+import { withNativeBlock } from './native-handover';
 import { createAppUrlPolicy, type AppUrlPolicy } from './navigation-policy';
 
 // The app's log file (electron-log's default location: Linux
@@ -711,13 +712,19 @@ function setupIpcHandlers() {
   });
 
   handleTrusted('settings:set', (_event, key: string, value: unknown) => {
-    const current = loadSettings();
-    if (!Object.prototype.hasOwnProperty.call(current, key)) {
+    // The known settings only: the file also holds the `native` block, which
+    // only `handover:save` writes.
+    if (!Object.prototype.hasOwnProperty.call(settingsDefaults, key)) {
       throw new Error(`Invalid settings key: ${key}`);
     }
     setSetting(key as keyof AppSettings, value as AppSettings[keyof AppSettings]);
     rebuildMenus();
     return loadSettings();
+  });
+
+  // What the native desktop app reads on its first run (see native-handover.ts)
+  handleTrusted('handover:save', (_event, input: unknown) => {
+    fs.writeFileSync(getSettingsPath(), JSON.stringify(withNativeBlock(loadSettings(), input), null, 2));
   });
 
   // Secure storage handlers — encrypt refresh token via OS keychain

@@ -74,6 +74,28 @@ export interface VoiceLogEntry {
   data?: Record<string, unknown>;
 }
 
+/**
+ * What the native desktop app takes over from this one on its first run
+ * (electron/native-handover.ts validates it, and mirrors this type). Never
+ * anything of the session.
+ */
+export interface NativeHandover {
+  server?: { url: string; name?: string };
+  /** Percent (0-200) by user id. */
+  userVolumes?: Record<string, number>;
+  screenShareVolumes?: Record<string, number>;
+  voice?: {
+    echoCancellation?: boolean;
+    noiseSuppression?: boolean;
+    autoGainControl?: boolean;
+    inputMode?: 'voice_activity' | 'push_to_talk';
+    /** 0-100. */
+    voiceActivityThreshold?: number;
+    /** A `KeyboardEvent.code`. */
+    pushToTalkKey?: string;
+  };
+}
+
 export interface ElectronAPI {
   platform?: string;
   isElectron?: boolean;
@@ -98,6 +120,8 @@ export interface ElectronAPI {
   ) => (() => void);
   getSettings?: () => Promise<Record<string, unknown>>;
   setSetting?: (key: string, value: unknown) => Promise<unknown>;
+  /** Missing on older desktop builds. */
+  saveNativeHandover?: (handover: NativeHandover) => Promise<void>;
   storeRefreshToken?: (token: string) => Promise<SecureStorageStoreResult>;
   getRefreshToken?: () => Promise<string | null>;
   deleteRefreshToken?: () => Promise<void>;
