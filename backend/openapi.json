@@ -12295,6 +12295,33 @@
           "CLOSED"
         ]
       },
+      "AttachmentTypeCapsDto": {
+        "type": "object",
+        "properties": {
+          "imageBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "videoBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "audioBytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "documentBytes": {
+            "type": "integer",
+            "format": "int64"
+          }
+        },
+        "required": [
+          "imageBytes",
+          "videoBytes",
+          "audioBytes",
+          "documentBytes"
+        ]
+      },
       "PublicSettingsResponseDto": {
         "type": "object",
         "properties": {
@@ -12311,6 +12338,14 @@
           "maxFileSizeBytes": {
             "type": "integer",
             "format": "int64"
+          },
+          "attachmentTypeCaps": {
+            "description": "Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/AttachmentTypeCapsDto"
+              }
+            ]
           },
           "maxMessageLength": {
             "type": "integer",
@@ -12337,6 +12372,7 @@
           "name",
           "registrationMode",
           "maxFileSizeBytes",
+          "attachmentTypeCaps",
           "maxMessageLength",
           "gifSearchEnabled",
           "passwordResetEnabled",

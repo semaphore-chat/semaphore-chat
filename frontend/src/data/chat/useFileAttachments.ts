@@ -11,6 +11,24 @@ import { instanceControllerGetPublicSettingsOptions } from "../../api-client/@ta
 import { MAX_FILE_SIZE, MAX_FILES_PER_MESSAGE } from "../../constants/messages";
 import { formatFileSize } from "../../utils/format";
 
+interface AttachmentTypeCaps {
+  imageBytes: number;
+  videoBytes: number;
+  audioBytes: number;
+  documentBytes: number;
+}
+
+/** Mirrors the server's prefix rule; an empty type counts as a document. */
+function capForAttachmentType(
+  caps: AttachmentTypeCaps,
+  mimeType: string,
+): number {
+  if (mimeType.startsWith('video/')) return caps.videoBytes;
+  if (mimeType.startsWith('image/')) return caps.imageBytes;
+  if (mimeType.startsWith('audio/')) return caps.audioBytes;
+  return caps.documentBytes;
+}
+
 export interface UseFileAttachmentsReturn {
   selectedFiles: File[];
   filePreviews: Map<number, string>;
@@ -34,6 +52,7 @@ export interface UseFileAttachmentsReturn {
 export function useFileAttachments(): UseFileAttachmentsReturn {
   const { data: publicSettings } = useQuery(instanceControllerGetPublicSettingsOptions());
   const maxFileSize = publicSettings?.maxFileSizeBytes ?? MAX_FILE_SIZE;
+  const attachmentTypeCaps = publicSettings?.attachmentTypeCaps;
 
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   // Each preview belongs to its file, not to a position: removing a middle file (or adding one later) must not
@@ -73,15 +92,27 @@ export function useFileAttachments(): UseFileAttachmentsReturn {
   const addFiles = useCallback((files: File[]): boolean => {
     if (files.length === 0) return false;
 
-    // Validate file sizes
-    const oversizedFile = files.find(file => file.size > maxFileSize);
-    if (oversizedFile) {
-      setValidationError(`File "${oversizedFile.name}" exceeds the ${formatFileSize(maxFileSize)} size limit`);
-      return false;
+    // Validate file sizes: the effective cap is the smaller of the instance
+    // limit and the file type's cap. Files that fit in the same pick are kept.
+    const accepted: File[] = [];
+    let sizeError: string | null = null;
+    for (const file of files) {
+      const typeCap = attachmentTypeCaps
+        ? capForAttachmentType(attachmentTypeCaps, file.type)
+        : undefined;
+      const limit = typeCap === undefined ? maxFileSize : Math.min(maxFileSize, typeCap);
+      if (file.size > limit) {
+        sizeError ??= `File "${file.name}" exceeds the ${formatFileSize(limit)} size limit`;
+        continue;
+      }
+      accepted.push(file);
     }
+    if (sizeError !== null) setValidationError(sizeError);
+
+    if (accepted.length === 0) return false;
 
     // Validate total file count
-    if (fileCountRef.current + files.length > MAX_FILES_PER_MESSAGE) {
+    if (fileCountRef.current + accepted.length > MAX_FILES_PER_MESSAGE) {
       setValidationError(`Maximum ${MAX_FILES_PER_MESSAGE} files per message`);
       return false;
     }
@@ -89,16 +120,16 @@ export function useFileAttachments(): UseFileAttachmentsReturn {
     // Previews for image files: object URLs of the local files (made at once, so none can arrive late).
     if (typeof URL.createObjectURL === 'function') {
       const next = new Map(previewsRef.current);
-      files.forEach((file) => {
+      accepted.forEach((file) => {
         if (file.type.startsWith('image/') && !next.has(file)) next.set(file, URL.createObjectURL(file));
       });
       if (next.size !== previewsRef.current.size) setPreviews(next);
     }
 
-    fileCountRef.current += files.length;
-    setSelected([...selectedRef.current, ...files]);
+    fileCountRef.current += accepted.length;
+    setSelected([...selectedRef.current, ...accepted]);
     return true;
-  }, [maxFileSize, setPreviews, setSelected]);
+  }, [attachmentTypeCaps, maxFileSize, setPreviews, setSelected]);
 
   const handleFileSelect = useCallback((event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;

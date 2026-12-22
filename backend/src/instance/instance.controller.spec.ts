@@ -6,6 +6,12 @@ import { InstanceService } from './instance.service';
 import { MailerService } from '@/mailer/mailer.service';
 import { RegistrationMode } from '@prisma/client';
 import { MAX_MESSAGE_LENGTH } from '@semaphore-chat/shared';
+import {
+  MAX_AUDIO_ATTACHMENT_BYTES,
+  MAX_DOCUMENT_ATTACHMENT_BYTES,
+  MAX_IMAGE_ATTACHMENT_BYTES,
+  MAX_VIDEO_ATTACHMENT_BYTES,
+} from '@/common/constants/storage-limits.constant';
 
 describe('InstanceController', () => {
   let controller: InstanceController;
@@ -62,11 +68,40 @@ describe('InstanceController', () => {
         name: 'Test Instance',
         registrationMode: RegistrationMode.OPEN,
         maxFileSizeBytes: 524288000,
+        attachmentTypeCaps: {
+          imageBytes: MAX_IMAGE_ATTACHMENT_BYTES,
+          videoBytes: MAX_VIDEO_ATTACHMENT_BYTES,
+          audioBytes: MAX_AUDIO_ATTACHMENT_BYTES,
+          documentBytes: MAX_DOCUMENT_ATTACHMENT_BYTES,
+        },
         maxMessageLength: MAX_MESSAGE_LENGTH,
         gifSearchEnabled: false,
         passwordResetEnabled: false,
         desktopBrowserLogin: true,
         appBrowserLogin: true,
+      });
+    });
+
+    it('should return the four attachment type caps', async () => {
+      const mockSettings = {
+        id: 'settings-1',
+        name: 'Test Instance',
+        description: null,
+        registrationMode: RegistrationMode.INVITE_ONLY,
+        maxFileSizeBytes: BigInt(524288000),
+        defaultStorageQuotaBytes: BigInt(53687091200),
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+      service.getSettings.mockResolvedValue(mockSettings as any);
+
+      const result = await controller.getPublicSettings();
+
+      expect(result.attachmentTypeCaps).toEqual({
+        imageBytes: 25 * 1024 * 1024,
+        videoBytes: 500 * 1024 * 1024,
+        audioBytes: 50 * 1024 * 1024,
+        documentBytes: 100 * 1024 * 1024,
       });
     });
 
