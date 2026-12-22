@@ -70,6 +70,8 @@ import app.semaphorechat.android.kit.LocalAvatarImages
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.KitRoot
+import app.semaphorechat.android.kit.LocalSheetWatch
+import app.semaphorechat.android.kit.SheetWatch
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
@@ -336,7 +338,9 @@ private fun AppRoot() {
     CoreTheme(appearance) {
         // Avatars and community icons everywhere in the app, from the session's own loader.
         KitRoot {
-            CompositionLocalProvider(LocalAvatarImages provides loaded.avatars) {
+            // Every sheet, wherever it is drawn, covers the chat (#1415).
+            val sheets = remember { SheetWatch() }
+            CompositionLocalProvider(LocalAvatarImages provides loaded.avatars, LocalSheetWatch provides sheets) {
                 Screens(model, LinkOpener(launch = { openInTab(context, it) }, inApp = model::openAppLink)) { openWeb(context, it) }
             }
         }

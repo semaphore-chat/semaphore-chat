@@ -534,18 +534,21 @@ class ChatFlowJvmTest {
             fun newestId() = chat.state.value.messages.last().id!!
             val earlier = readMarks().size
             fun marks() = readMarks().drop(earlier)
-            chat.markSeen()
+            // What the screen says once it has placed the list: whether the newest row is in view.
+            fun seen(at: Boolean = true) = chat.atNewest(chat.state.value.landing, at)
+            chat.setShown(false)
+            seen()
             assertEquals("not shown: no read mark", emptyList<String>(), marks())
             chat.setShown(true)
             until("the read mark") { marks() == listOf(newestId()) }
-            chat.markSeen()
+            seen()
             chat.setAway(true)
+            seen(false)
             postAs("read later")
             until("the next live message") { chat.state.value.messages.last().pieces.joinToString("") { it.text } == "read later" }
-            chat.markSeen()
             chat.setAway(false)
             chat.setShown(false)
-            chat.markSeen()
+            seen()
             assertEquals("once, and nothing while away or not shown", 1, marks().size)
             chat.setShown(true)
             until("the mark on resume") { marks().lastOrNull() == newestId() }
@@ -587,13 +590,17 @@ class ChatFlowJvmTest {
             postAs("after leaving")
             until("the unread count") { unread() > 0u }
             // And opening it again reads it.
+            assertTrue("leaving forgot the visit's rows", chat.state.value.messages.isEmpty())
             chat.open()
             chat.setShown(true)
-            until("the reopened list") { chat.state.value.messages.last().pieces.joinToString("") { it.text } == "after leaving" }
-            chat.markSeen()
+            until("the reopened list") {
+                chat.state.value.let { it.landing != 0L && it.messages.lastOrNull()?.pieces?.joinToString("") { p -> p.text } == "after leaving" }
+            }
+            seen()
             until("read again") { unread() == 0u }
 
-            // Only the lists of the conversations opened last are kept.
+            // Only the lists of the conversations opened last are kept, beside those in the stack.
+            chat.leave()
             (1..KEPT_CONVERSATIONS + 2).forEach { store.conversation(Conversation.Channel("elsewhere-$it")) }
             assertEquals(KEPT_CONVERSATIONS, store.keptConversations)
             assertTrue(store.conversation(Conversation.Channel(channelId)) !== chat)

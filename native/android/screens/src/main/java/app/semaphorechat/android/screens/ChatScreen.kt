@@ -36,6 +36,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.gestures.scrollBy
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -263,8 +265,11 @@ class ChatActions(
     val onMarkAllRead: () -> Unit = {},
     /** The reader scrolled away from the newest row (`true`), or back to it. */
     val onAwayChanged: (Boolean) -> Unit = {},
-    /** The newest row is on screen, at the live edge: it may be marked read. */
-    val onSeenNewest: () -> Unit = {},
+    /**
+     * For the landing numbered `landing`, now that the list is placed: whether the newest row is in
+     * view. Said again when that changes, and for every new landing. Core marks messages read by it.
+     */
+    val onAtNewest: (landing: Long, at: Boolean) -> Unit = { _, _ -> },
     /** A link was tapped: its checked address (`check_link`'s, never the text it was written as). */
     val onOpenLink: (String) -> Unit = {},
     /** A #channel mention was tapped: the channel and the community core says it is in. */
@@ -1031,9 +1036,15 @@ private fun ChatList(
 
     // Read at composition, before the new rows are laid out: was the newest row on screen?
     val newest = chat.messages.lastOrNull()?.key
-    val pinned = remember(newest, listState) { listState.firstVisibleItemIndex == 0 }
+    // Whether the rows drawn before these reached the newest there is. A plain holder: only the
+    // next change reads it.
+    val reachedNewest = remember(listState) { BooleanArray(1) { chat.atLiveEdge } }
+    val pinned = remember(newest, listState) { listState.firstVisibleItemIndex == 0 && reachedNewest[0] }
+    SideEffect { reachedNewest[0] = chat.atLiveEdge }
     LaunchedEffect(newest) {
-        // A new row below one the reader was at: follow it. Scrolled up, the row they read stays put.
+        // A new row below one the reader was at: follow it. Scrolled up, the row they read stays
+        // put, and so does the last row loaded while newer ones weren't: following a page of
+        // history would pull the list on to the newest and read it all unseen.
         if (pinned && chat.atLiveEdge) listState.scrollToItem(0)
     }
     // A mention's or a thread parent's message: shown where it is.
@@ -1046,19 +1057,30 @@ private fun ChatList(
         }
     }
 
-    // Opening where the unread start (Discord's): once this visit's open has landed
-    // ([ChatModel.landing]), a divider above the screen is brought to its top, once per landing.
-    // Rows and a divider shown before it are the last visit's and are never placed from. Until
-    // it's placed nothing is marked read, so the open doesn't read what the reader hasn't seen.
-    var placedLanding by remember(listState) { mutableStateOf(-1) }
-    val placed = chat.landing != 0 && placedLanding == chat.landing
-    LaunchedEffect(chat.landing, dividerIndex, chat.messages.isEmpty(), chat.focusKey) {
+    // The list is put where core says ([ChatModel.landingAt]), once per landing. Until it's placed
+    // nothing is said about the newest row, so an open doesn't read what the reader hasn't seen.
+    var placedLanding by remember(listState) { mutableStateOf(-1L) }
+    val placed = chat.landing != 0L && placedLanding == chat.landing
+    LaunchedEffect(chat.landing, chat.landingAt, dividerIndex, chat.messages.isEmpty(), chat.focusKey) {
         val landing = chat.landing
-        if (landing == 0 || placedLanding == landing || chat.messages.isEmpty()) return@LaunchedEffect
-        // Nothing to place (nothing unread, a mention's jump, or the divider's row isn't loaded):
-        // this landing is done all the same, so a divider that comes later doesn't move the list.
-        if (dividerIndex >= 0 && chat.focusKey == null && !dividerShown(listState, dividerIndex)) {
-            placeAtTop(listState, dividerIndex)
+        if (landing == 0L || placedLanding == landing || chat.messages.isEmpty()) return@LaunchedEffect
+        // A message to show wins over every landing. A divider whose row isn't loaded has nowhere
+        // to go: this landing is done all the same, so a divider that comes later moves nothing.
+        if (chat.focusKey == null) {
+            when (chat.landingAt) {
+                LandingAt.Kept, LandingAt.Message -> Unit
+                LandingAt.Newest -> listState.scrollToItem(0)
+                // Straight to the divider, never by way of the newest end: standing there even for a
+                // moment asks for the next page, which pulls a list in history along. With less
+                // below the divider than the screen holds, the scroll stops at that end by itself.
+                LandingAt.Unread -> if (dividerIndex >= 0) {
+                    // The rows with the divider among them, once laid out.
+                    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > dividerIndex }
+                    placeAtTop(listState, dividerIndex)
+                } else {
+                    listState.scrollToItem(0)
+                }
+            }
         }
         placedLanding = landing
     }
@@ -1080,11 +1102,15 @@ private fun ChatList(
     // Everything read from the list is keyed on it, and every effect on the actions: one call site
     // shows one channel, then another (a #mention, then Back), each with its own list and actions.
     LaunchedEffect(away, actions) { actions.onAwayChanged(away) }
-    LaunchedEffect(newest, away, chat.atLiveEdge, placed, actions) {
-        if (placed && !away && chat.atLiveEdge) {
-            readToNewest = true
-            actions.onSeenNewest()
-        }
+    // Keyed on the landing: core waits for a word on each one, also one that moved nothing.
+    LaunchedEffect(chat.landing, newest, away, chat.atLiveEdge, placed, actions) {
+        if (!placed) return@LaunchedEffect
+        // After the frame that lays these rows out: before it the list still sits at the end of
+        // the last ones, and a page just arrived below would read as the newest being in view.
+        withFrameNanos {}
+        val atNewest = listState.firstVisibleItemIndex == 0 && chat.atLiveEdge
+        if (atNewest) readToNewest = true
+        actions.onAtNewest(chat.landing, atNewest)
     }
 
     val nearTop by remember(listState) {
@@ -1098,8 +1124,10 @@ private fun ChatList(
         if (nearTop && !chat.atStart && !chat.loadingOlder && chat.olderFailed == null) actions.onLoadOlder()
     }
     val nearBottom by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex < PAGE_AHEAD } }
-    LaunchedEffect(nearBottom, chat.messages.size, chat.atLiveEdge, actions) {
-        if (nearBottom && !chat.atLiveEdge) actions.onLoadNewer()
+    // Not before the list is placed: until then it stands at the newest end of whatever rows came,
+    // and a page asked for from there arrives under a reader who is about to be somewhere else.
+    LaunchedEffect(nearBottom, chat.messages.size, chat.atLiveEdge, placed, actions) {
+        if (placed && nearBottom && !chat.atLiveEdge) actions.onLoadNewer()
     }
 
     Box(Modifier.fillMaxSize()) {
@@ -1155,24 +1183,17 @@ private fun ChatList(
     SeenBySheet(chat.seen?.takeIf { seenOpen }, onClose = { seenOpen = false })
 }
 
-/** Whether the list's [index] is drawn whole. Waits for a layout that has the item. */
-private suspend fun dividerShown(listState: LazyListState, index: Int): Boolean {
-    snapshotFlow { listState.layoutInfo.totalItemsCount }.first { it > index }
-    val info = listState.layoutInfo
-    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return false
-    return item.offset >= info.viewportStartOffset && item.offset + item.size <= info.viewportEndOffset
-}
-
 /**
  * Brings the list's [index] to the top of the screen, the newer rows below it. The list is
  * reversed, so the item is first brought to the bottom, then the list scrolls toward the newest
- * by the rest of the screen.
+ * by what is left above it. With less than a screen of older rows the first step stops short of
+ * the bottom, so the distance is measured from where the item is.
  */
 private suspend fun placeAtTop(listState: LazyListState, index: Int) {
     listState.scrollToItem(index)
     val info = listState.layoutInfo
-    val size = info.visibleItemsInfo.firstOrNull { it.index == index }?.size ?: 0
-    val rest = info.viewportEndOffset - info.viewportStartOffset - size
+    val item = info.visibleItemsInfo.firstOrNull { it.index == index } ?: return
+    val rest = info.viewportEndOffset - item.offset - item.size
     if (rest > 0) listState.scrollBy(-rest.toFloat())
 }
 

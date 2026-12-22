@@ -14,7 +14,7 @@ use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey};
 use crate::platform::ReadMark;
 use crate::realtime::RealtimeEvent;
-use crate::store::Window;
+use crate::store::{LoadTarget, Presence, Window};
 use semaphore_wire::enums::{NotificationType, NotificationsReadScope, PresenceStatus};
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types::{self as wire, MessageDto, ReauthenticateResultDto};
@@ -306,7 +306,7 @@ impl State {
     }
 
     /// Adds to a context's unread entry, or starts one. Nothing to change if the list isn't loaded.
-    fn bump_unread(
+    pub(crate) fn bump_unread(
         &mut self,
         conversation: &Conversation,
         context_id: &str,
@@ -379,13 +379,23 @@ impl State {
         if is_mine {
             // Own message while detached: sending implies "take me to the present".
             if detached {
-                self.request_reset(&conversation);
+                self.request_reset(&conversation, LoadTarget::Newest);
             }
             return;
         }
         // It would be cleared moments later by the read mark, as a badge flash. Not while detached:
         // the message isn't visible, so the bump is the only sign one arrived.
         if !detached && self.focused && self.is_on_screen(&conversation) {
+            // Scrolled up, or with rows on their way, the reader hasn't seen it: it counts if
+            // they leave before they do. A client that never reports counts nothing.
+            if let Some(window) = self.windows.get_mut(&conversation)
+                && let Some(at_newest) = window.at_newest
+                && (!at_newest || window.load.is_some() || window.stale)
+            {
+                window.unseen += 1;
+                // A counts read on its way may predate it, and would drop it.
+                self.note_direct_update(&keys::op(keys::UNREAD));
+            }
             return;
         }
         self.bump_unread(&conversation, &context_id, 1, 0);
@@ -456,8 +466,12 @@ impl State {
         let thread = Conversation::Thread {
             parent_message_id: payload.message_id.clone(),
         };
-        // A thread on screen empties, so a UI hears of it. Otherwise it's just forgotten.
-        if self.is_on_screen(&thread) {
+        // A thread on screen, or covered, empties, so a UI hears of it. Otherwise it's forgotten.
+        let held = self
+            .windows
+            .get(&thread)
+            .is_some_and(|window| window.place == Presence::Covered);
+        if self.is_on_screen(&thread) || held {
             if let Some(window) = self.windows.get_mut(&thread) {
                 window.apply_thread(Vec::new());
             }
@@ -515,6 +529,9 @@ impl State {
         else {
             return;
         };
+        if let Some(window) = self.windows.get_mut(&conversation) {
+            window.unseen = 0;
+        }
         let mark = ReadMark {
             message_id: payload.last_read_message_id.clone(),
             at_ms: payload.last_read_at.as_millisecond(),

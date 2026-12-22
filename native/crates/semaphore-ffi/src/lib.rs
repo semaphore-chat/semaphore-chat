@@ -34,7 +34,7 @@ use semaphore_core::cache::QueryKey;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ChannelKind, ChannelModeration, ChannelModerationView,
     ChannelPermissions, ChannelRow, CommunityRow, ConnectionQuality, Conversation, DisplayRole,
-    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange,
+    DraftFile, DraftLength, DraftMention, EmojiView, ErrorView, FileBody, FileRange, Landing,
     LinkPreviewView, ListOp, LoadState, LocalMediaView, LocalShare, MemberList, MemberView,
     MentionCandidate, MentionKind, MessageDraft, MessageLink, MessageRow, OutgoingFile,
     ParticipantView, PinnedList, PinnedRow, RailCounts, ReactionUsers, ReactionView, ReplyToView,
@@ -811,6 +811,14 @@ pub struct UnreadMarker {
     pub mention_count: u32,
 }
 
+#[uniffi::remote(Enum)]
+pub enum Landing {
+    Kept,
+    Newest,
+    Unread { after_seq: i64 },
+    Message { message_id: String },
+}
+
 #[uniffi::remote(Record)]
 pub struct MessageLink {
     pub community_id: Option<String>,
@@ -890,6 +898,11 @@ pub enum CoreEvent {
     MessagesChanged {
         conversation: Conversation,
         ops: Vec<ListOp>,
+    },
+    Landed {
+        conversation: Conversation,
+        id: u64,
+        at: Landing,
     },
     Notify {
         notification: semaphore_core::model::OsNotification,
@@ -1212,6 +1225,16 @@ impl SemaphoreCore {
     /// The conversation left the screen: no longer read as messages arrive, until opened again.
     pub fn close_conversation(&self, conversation: Conversation) {
         self.sync(move |core| core.close_conversation(conversation))
+    }
+
+    /// Something Back returns from is on top of the conversation: the next open moves nothing.
+    pub fn cover_conversation(&self, conversation: Conversation) {
+        self.sync(move |core| core.cover_conversation(conversation))
+    }
+
+    /// Whether the newest row is in view, for the `Landed` numbered `landing`.
+    pub fn set_at_newest(&self, conversation: Conversation, landing: u64, at: bool) {
+        self.sync(move |core| core.set_at_newest(conversation, landing, at))
     }
 
     pub fn at_history_start(&self, conversation: Conversation) -> bool {
@@ -1589,7 +1612,7 @@ mod tests {
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
         assert_eq!(asyncs, 151, "async exports found");
-        assert_eq!(syncs, 123, "sync exports found");
+        assert_eq!(syncs, 125, "sync exports found");
     }
 
     #[test]

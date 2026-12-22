@@ -1120,9 +1120,10 @@ pub(crate) mod tests {
         pub(crate) window: AnyWindowHandle,
         pub(crate) pane: Entity<ConversationPane>,
         /// The runtime `Exec` commands are queued on, kept alive for the test. It is a
-        /// current-thread runtime and nothing polls it, so no command ever runs and no other
-        /// thread ever wakes the test scheduler (a real one made the GPUI test nondeterministic).
-        _runtime: tokio::runtime::Runtime,
+        /// current-thread runtime, so no command runs unless the test polls it (`reopen_tests`),
+        /// and no other thread ever wakes the test scheduler (a real one made the GPUI test
+        /// nondeterministic).
+        pub(crate) runtime: tokio::runtime::Runtime,
         /// The other end of the media fetcher's wake-up channel.
         _arrived: async_channel::Receiver<()>,
     }
@@ -1137,6 +1138,28 @@ pub(crate) mod tests {
         width: f32,
         open_attachment: super::super::OpenAttachment,
     ) -> PaneRig {
+        let core = Arc::new(Core::new(Arc::new(FixedClock), Arc::new(NoEvents)));
+        pane_rig_on(cx, width, core, open_attachment)
+    }
+
+    /// The pane over a core the test made: one with a fake server behind it.
+    pub(crate) fn pane_rig_on(
+        cx: &mut TestAppContext,
+        width: f32,
+        core: Arc<Core>,
+        open_attachment: super::super::OpenAttachment,
+    ) -> PaneRig {
+        pane_rig_sized(cx, size(px(width), px(800.)), true, core, open_attachment)
+    }
+
+    /// [`pane_rig_on`] at any size, in a window that has focus or not.
+    pub(crate) fn pane_rig_sized(
+        cx: &mut TestAppContext,
+        window_size: Size<Pixels>,
+        focused: bool,
+        core: Arc<Core>,
+        open_attachment: super::super::OpenAttachment,
+    ) -> PaneRig {
         cx.update(|cx| {
             gpui_kit::init(cx);
             semaphore_ui::theme::init(cx);
@@ -1146,7 +1169,6 @@ pub(crate) mod tests {
             .enable_all()
             .build()
             .expect("the exec runtime");
-        let core = Arc::new(Core::new(Arc::new(FixedClock), Arc::new(NoEvents)));
         let exec = Exec::new(runtime.handle().clone(), Arc::new(Activity::default()));
         let (arrived, arrived_rx) = async_channel::unbounded();
         let media = Rc::new(AppMedia {
@@ -1165,8 +1187,9 @@ pub(crate) mod tests {
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(Bounds {
                         origin: Point::default(),
-                        size: size(px(width), px(800.)),
+                        size: window_size,
                     })),
+                    focus: focused,
                     ..Default::default()
                 },
                 cx,
@@ -1195,22 +1218,12 @@ pub(crate) mod tests {
         PaneRig {
             window,
             pane,
-            _runtime: runtime,
+            runtime,
             _arrived: arrived_rx,
         }
     }
 
     impl PaneRig {
-        /// Runs the commands queued on `Exec`, and delivers their results.
-        pub(crate) fn run_commands(&self, cx: &mut TestAppContext) {
-            self._runtime.block_on(async {
-                for _ in 0..10 {
-                    tokio::task::yield_now().await;
-                }
-            });
-            cx.run_until_parked();
-        }
-
         pub(crate) fn draw(&self, cx: &mut TestAppContext) {
             cx.update_window(self.window, |_, window, cx| {
                 window.render_frame(cx);
