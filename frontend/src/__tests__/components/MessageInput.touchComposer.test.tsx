@@ -103,6 +103,26 @@ describe('MessageInput — touch composer', () => {
     vi.restoreAllMocks();
   });
 
+  it('keeps the "+" and send buttons themselves at the touch size, not only the tooltip span around them', async () => {
+    const { user, input } = setup();
+    await user.type(input, 'hi');
+    for (const button of [
+      screen.getByRole('button', { name: /add attachment, gif or emoji/i }),
+      screen.getByRole('button', { name: 'send' }),
+    ]) {
+      expect(button).toHaveStyle({ width: '44px', height: '44px' });
+    }
+  });
+
+  it('desktop: says what the paperclip does on hover, and lets the pointer through the label', async () => {
+    mockResponsive.mockReturnValue(DESKTOP);
+    const { user } = setup();
+    await user.hover(screen.getByRole('button', { name: 'attach file' }).parentElement!);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent('Attach file');
+    expect(tooltip).toHaveStyle({ pointerEvents: 'none' });
+  });
+
   it('shows a single "+" button instead of inline attach / GIF / emoji buttons', async () => {
     setup();
     expect(screen.getByRole('button', { name: /add attachment, gif or emoji/i })).toBeInTheDocument();

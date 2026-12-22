@@ -195,7 +195,7 @@ export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
     <Tooltip title="Add emoji" describeChild>
       <Box
         component="span"
-        sx={{ display: "inline-flex", width: actionButtonSize, height: actionButtonSize }}
+        sx={{ display: "inline-flex" }}
       >
         <IconButton
           ref={emojiButtonRef}
@@ -204,6 +204,7 @@ export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
           aria-label="add emoji"
           aria-haspopup="true"
           aria-expanded={emojiPickerOpen}
+          sx={{ width: actionButtonSize, height: actionButtonSize }}
         >
           <EmojiEmotionsOutlinedIcon />
         </IconButton>
@@ -214,13 +215,14 @@ export const ThreadMessageInput: React.FC<ThreadMessageInputProps> = ({
     <Tooltip title="Send" describeChild>
       <Box
         component="span"
-        sx={{ display: "inline-flex", width: actionButtonSize, height: actionButtonSize }}
+        sx={{ display: "inline-flex" }}
       >
         <IconButton
           color="primary"
           onClick={handleSend}
           disabled={!content.trim() || isSending}
           aria-label="send"
+          sx={{ width: actionButtonSize, height: actionButtonSize }}
         >
           {isSending ? (
             <CircularProgress size={20} />

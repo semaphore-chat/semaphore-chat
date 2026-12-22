@@ -635,7 +635,7 @@ export default function MessageInput({
             <Tooltip title={composerActionsLabel} describeChild>
               <Box
                 component="span"
-                sx={{ display: "inline-flex", width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }}
+                sx={{ display: "inline-flex", flexShrink: 0 }}
               >
                 <IconButton
                   ref={plusButtonRef}
@@ -644,6 +644,7 @@ export default function MessageInput({
                   aria-label={composerActionsLabel}
                   aria-haspopup="dialog"
                   aria-expanded={actionsSheetOpen}
+                  sx={{ width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }}
                 >
                   <AddIcon />
                 </IconButton>
@@ -742,7 +743,7 @@ export default function MessageInput({
                   </span>
                 </Tooltip>
               )}
-              <Tooltip title={canAttach ? "" : attachDisabledHint} describeChild>
+              <Tooltip title={canAttach ? "Attach file" : attachDisabledHint} describeChild>
                 <span>
                   <IconButton
                     onClick={handleFileButtonClick}
@@ -759,17 +760,14 @@ export default function MessageInput({
             <Tooltip title="Send" describeChild>
               <Box
                 component="span"
-                sx={
-                  compactComposer
-                    ? { display: "inline-flex", width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 }
-                    : { display: "inline-flex" }
-                }
+                sx={{ display: "inline-flex", flexShrink: 0 }}
               >
                 <IconButton
                   color="primary"
                   type="submit"
                   disabled={sending || !hasContent}
                   aria-label="send"
+                  sx={compactComposer ? { width: TOUCH_TARGETS.MINIMUM, height: TOUCH_TARGETS.MINIMUM, flexShrink: 0 } : undefined}
                 >
                   {sending ? <CircularProgress size={24} /> : <SendIcon />}
                 </IconButton>

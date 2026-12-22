@@ -238,39 +238,39 @@ const EmojiPickerContent: React.FC<{
               }}
             >
               {filteredCustomEmojis.map((emoji, cellIndex) => (
-                <Tooltip key={emoji.id} title={`:${emoji.name}:`}>
-                  <IconButton
-                    ref={setCellRef(CUSTOM_SECTION_KEY, cellIndex)}
-                    tabIndex={isActiveCell(CUSTOM_SECTION_KEY, cellIndex) ? 0 : -1}
-                    onFocus={handleCellFocus(CUSTOM_SECTION_KEY, cellIndex)}
-                    size="small"
-                    aria-label={`:${emoji.name}:`}
-                    onClick={() => onCustomEmojiClick?.(emoji)}
-                    sx={{
-                      padding: touch ? '8px' : '4px',
-                      borderRadius: '4px',
-                      aspectRatio: '1',
-                      minWidth: 'unset',
-                      width: '100%',
-                      height: 'auto',
-                      transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
-                      '&:hover': {
-                        backgroundColor: 'rgba(88, 101, 242, 0.12)',
-                        transform: 'scale(1.1)',
-                      },
+                <IconButton
+                  key={emoji.id}
+                  ref={setCellRef(CUSTOM_SECTION_KEY, cellIndex)}
+                  tabIndex={isActiveCell(CUSTOM_SECTION_KEY, cellIndex) ? 0 : -1}
+                  onFocus={handleCellFocus(CUSTOM_SECTION_KEY, cellIndex)}
+                  size="small"
+                  title={`:${emoji.name}:`}
+                  aria-label={`:${emoji.name}:`}
+                  onClick={() => onCustomEmojiClick?.(emoji)}
+                  sx={{
+                    padding: touch ? '8px' : '4px',
+                    borderRadius: '4px',
+                    aspectRatio: '1',
+                    minWidth: 'unset',
+                    width: '100%',
+                    height: 'auto',
+                    transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
+                    '&:hover': {
+                      backgroundColor: 'rgba(88, 101, 242, 0.12)',
+                      transform: 'scale(1.1)',
+                    },
+                  }}
+                >
+                  <img
+                    src={getFileUrl(emoji.fileId) ?? undefined}
+                    alt={`:${emoji.name}:`}
+                    style={{
+                      width: touch ? '24px' : '18px',
+                      height: touch ? '24px' : '18px',
+                      objectFit: 'contain',
                     }}
-                  >
-                    <img
-                      src={getFileUrl(emoji.fileId) ?? undefined}
-                      alt={`:${emoji.name}:`}
-                      style={{
-                        width: touch ? '24px' : '18px',
-                        height: touch ? '24px' : '18px',
-                        objectFit: 'contain',
-                      }}
-                    />
-                  </IconButton>
-                </Tooltip>
+                  />
+                </IconButton>
               ))}
             </Box>
           </Box>
@@ -305,36 +305,36 @@ const EmojiPickerContent: React.FC<{
                 }}
               >
                 {emojis.map((emoji, cellIndex) => (
-                  <Tooltip key={`${categoryName}-${emoji}`} title={emojiName(emoji)}>
-                    <IconButton
-                      ref={setCellRef(categoryName, cellIndex)}
-                      tabIndex={isActiveCell(categoryName, cellIndex) ? 0 : -1}
-                      onFocus={handleCellFocus(categoryName, cellIndex)}
-                      size="small"
-                      aria-label={emojiName(emoji)}
-                      onClick={() => onEmojiClick(emoji)}
-                      sx={{
-                        fontSize: touch ? 'icon.2xl' : 'icon.md',
-                        padding: touch ? '8px' : '4px',
-                        borderRadius: '4px',
-                        aspectRatio: '1',
-                        minWidth: 'unset',
-                        width: '100%',
-                        height: 'auto',
-                        transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
-                        '&:hover': {
-                          backgroundColor: 'rgba(88, 101, 242, 0.12)',
-                          transform: 'scale(1.1)',
-                        },
-                        '&:active': {
-                          transform: 'scale(0.95)',
-                          transition: 'all 0.05s ease',
-                        }
-                      }}
-                    >
-                      {emoji}
-                    </IconButton>
-                  </Tooltip>
+                  <IconButton
+                    key={`${categoryName}-${emoji}`}
+                    title={emojiName(emoji) === emoji ? undefined : emojiName(emoji)}
+                    ref={setCellRef(categoryName, cellIndex)}
+                    tabIndex={isActiveCell(categoryName, cellIndex) ? 0 : -1}
+                    onFocus={handleCellFocus(categoryName, cellIndex)}
+                    size="small"
+                    aria-label={emojiName(emoji)}
+                    onClick={() => onEmojiClick(emoji)}
+                    sx={{
+                      fontSize: touch ? 'icon.2xl' : 'icon.md',
+                      padding: touch ? '8px' : '4px',
+                      borderRadius: '4px',
+                      aspectRatio: '1',
+                      minWidth: 'unset',
+                      width: '100%',
+                      height: 'auto',
+                      transition: 'all 0.12s cubic-bezier(0.4, 0, 0.2, 1)',
+                      '&:hover': {
+                        backgroundColor: 'rgba(88, 101, 242, 0.12)',
+                        transform: 'scale(1.1)',
+                      },
+                      '&:active': {
+                        transform: 'scale(0.95)',
+                        transition: 'all 0.05s ease',
+                      }
+                    }}
+                  >
+                    {emoji}
+                  </IconButton>
                 ))}
               </Box>
             </Box>
