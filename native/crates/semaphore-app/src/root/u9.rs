@@ -746,6 +746,11 @@ impl AppRoot {
             .flatten()
     }
 
+    /// A dialog or menu is open. The participant menu is no kit layer, so it is asked for here.
+    pub(super) fn u9_layer_open(&self, window: &Window, cx: &App) -> bool {
+        semaphore_ui::kit::layer_open(window, cx) || self.calls.menu.is_some()
+    }
+
     fn u9_run_shortcut(&mut self, shortcut: Shortcut, window: &mut Window, cx: &mut Context<Self>) {
         match shortcut {
             Shortcut::PrevChannel => self.u9_step(-1, false, cx),
@@ -889,11 +894,12 @@ fn u9_dispatch(cx: &mut App, root: &WeakEntity<AppRoot>, shortcut: Shortcut) {
     cx.defer(move |cx| {
         window
             .update(cx, |_, window, cx| {
-                if u9_behind_layer(shortcut, semaphore_ui::kit::layer_open(window, cx)) {
-                    return;
-                }
-                root.update(cx, |root, cx| root.u9_run_shortcut(shortcut, window, cx))
-                    .ok();
+                root.update(cx, |root, cx| {
+                    if !u9_behind_layer(shortcut, root.u9_layer_open(window, cx)) {
+                        root.u9_run_shortcut(shortcut, window, cx);
+                    }
+                })
+                .ok();
             })
             .ok();
     });

@@ -2223,6 +2223,53 @@ fn a_muted_channel_is_dimmed_and_says_so(cx: &mut TestAppContext) {
     assert!(!label.contains("unread"), "{label}");
 }
 
+#[gpui_kit::test]
+fn dimming_reads_only_levels_already_known(cx: &mut TestAppContext) {
+    let fetched = Rc::new(std::cell::Cell::new(0));
+    let source = Rc::new(Quiet(fetched.clone()));
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), source);
+    let label = cx.update(|window, _| {
+        window
+            .find("channel-random")
+            .label()
+            .unwrap_or_default()
+            .to_owned()
+    });
+    assert!(label.contains("muted"), "{label}");
+    assert_eq!(fetched.get(), 0, "no level was asked for");
+}
+
+/// [`Noisy`] whose levels are known, counting the reads that would fetch one.
+struct Quiet(Rc<std::cell::Cell<u32>>);
+
+impl ShellSource for Quiet {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>> {
+        Noisy.channels(community_id)
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        Couch.voice()
+    }
+    fn channel_notify(&self, _: &str) -> Option<ChannelNotifyLevelView> {
+        self.0.set(self.0.get() + 1);
+        None
+    }
+    fn channel_notify_known(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        Noisy.channel_notify(channel_id)
+    }
+}
+
 /// [`Couch`] with an unread channel that is muted, and levels it can read.
 struct Noisy;
 

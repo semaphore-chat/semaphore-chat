@@ -33,6 +33,7 @@ use semaphore_ui::dms::names::dm_placeholder;
 use semaphore_ui::dms::{
     CreateDmDialog, CreateDmEvent, DmHeader, DmHeaderEvent, DmHeaderState, SEARCH_LIMIT,
 };
+use semaphore_ui::kit::ToastRequest;
 use semaphore_ui::nav::{DeepLink, Route};
 use semaphore_ui::notifications::{
     ChannelNotifyEvent, ChannelNotifyMenu, NotificationCenter, NotificationEvent,
@@ -396,6 +397,14 @@ impl AppRoot {
             CoreEvent::ViewChanged {
                 view: ViewKey::DirectMessages,
             } => self.refresh_dms(cx),
+            // The open community's list is in: its channels' levels can load.
+            CoreEvent::ViewChanged {
+                view: ViewKey::Channels { community_id },
+            } if self.route(cx).as_ref().and_then(Route::community_id)
+                == Some(community_id.as_str()) =>
+            {
+                self.load_channel_levels(community_id)
+            }
             CoreEvent::ViewChanged {
                 view: ViewKey::Notifications,
             } => {
@@ -482,7 +491,12 @@ impl AppRoot {
 
     /// The community menu's and a channel row's menu's actions. Core shows each at once and
     /// takes it back if the server refuses.
-    pub(super) fn channel_action(&self, event: &ShellEvent) {
+    pub(super) fn channel_action(
+        &self,
+        event: &ShellEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (Some(core), Some(exec)) = (
             self.core(),
             self.services.as_ref().map(|services| services.exec.clone()),
@@ -490,12 +504,17 @@ impl AppRoot {
             return;
         };
         match event.clone() {
-            ShellEvent::MarkCommunityRead { community_id } => exec.fire(async move {
-                log_failure(
-                    "marking a community read",
-                    core.mark_community_read(community_id).await,
-                )
-            }),
+            ShellEvent::MarkCommunityRead { community_id } => exec.run(
+                window,
+                cx,
+                async move { core.mark_community_read(community_id).await },
+                |this, result, _, cx| {
+                    if let Some(message) = community_read_toast(&result) {
+                        this.toasts().show(ToastRequest::new(message), cx);
+                    }
+                    log_failure("marking a community read", result);
+                },
+            ),
             ShellEvent::MarkChannelRead { channel_id } => exec.fire(async move {
                 let conversation = Conversation::Channel { id: channel_id };
                 log_failure(
@@ -663,7 +682,22 @@ impl AppRoot {
     }
 
     /// The shell went somewhere: the DM header and list's selection, and the level menu's channel.
+    /// Loads the community's channels' notification levels in the background, for the dimming
+    /// of muted ones. Core paces it, and does it once a session.
+    fn load_channel_levels(&self, community_id: &str) {
+        let Some(services) = &self.services else {
+            return;
+        };
+        let (core, community_id) = (services.core.clone(), community_id.to_owned());
+        services
+            .exec
+            .fire(async move { core.load_channel_levels(community_id).await });
+    }
+
     pub(super) fn inbox_navigated(&mut self, route: &Route, cx: &mut Context<Self>) {
+        if let Some(community_id) = route.community_id() {
+            self.load_channel_levels(community_id);
+        }
         let Some(core) = self.core() else {
             return;
         };
@@ -1294,6 +1328,13 @@ fn log_failure(what: &str, result: Result<(), CoreError>) {
     }
 }
 
+/// What to say when some channels of "Mark all as read" failed.
+fn community_read_toast(result: &Result<(), CoreError>) -> Option<&'static str> {
+    result
+        .is_err()
+        .then_some("Some channels couldn't be marked as read. Try again.")
+}
+
 /// Whether the pane is on this DM, for the rig.
 pub fn pane_on_dm(pane: &ConversationPane, dm_id: &str) -> bool {
     pane.conversation()
@@ -1316,9 +1357,13 @@ pub(super) mod tests {
         ChannelRow, CommunityRow, MessageLink, NotificationKind, OsNotification, SessionState,
         VoiceView,
     };
+    use semaphore_core::model::{ParticipantView, VoiceModerationCaps};
     use semaphore_core::platform::{Clock, Notifier, SecretStore};
     use semaphore_ui::Shell;
     use semaphore_ui::shell::{Load, MemberRow, RailCounts, ShellSource};
+    use semaphore_ui::voice::{
+        ParticipantMenu, ParticipantMenuEvent, ParticipantMenuModel, VoiceMenuModeration,
+    };
     use std::rc::Rc;
     use std::sync::atomic::AtomicBool;
     use std::sync::{Arc, Mutex};
@@ -1631,6 +1676,48 @@ pub(super) mod tests {
     fn deliver(cx: &mut TestAppContext, rig: &AppRig, event: CoreEvent) {
         rig.root
             .update(cx, |root, cx| root.inbox_on_core(&event, cx));
+    }
+
+    #[test]
+    fn mark_all_as_read_says_when_some_channels_failed() {
+        assert_eq!(community_read_toast(&Ok(())), None);
+        let failed = Err(CoreError::Failed {
+            message: "429".into(),
+        });
+        assert_eq!(
+            community_read_toast(&failed),
+            Some("Some channels couldn't be marked as read. Try again.")
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_participant_menu_holds_the_navigation_shortcuts(cx: &mut TestAppContext) {
+        let rig = app_rig(cx, true);
+        let open = |cx: &mut TestAppContext| {
+            cx.update_window(rig.window, |_, window, cx| {
+                rig.root.read(cx).u9_layer_open(window, cx)
+            })
+            .expect("window")
+        };
+        assert!(!open(cx));
+        cx.update_window(rig.window, |_, window, cx| {
+            rig.root.update(cx, |root, cx| {
+                let model = ParticipantMenuModel {
+                    participant: ParticipantView::default(),
+                    volume_percent: 100,
+                    screen_share_volume_percent: 100,
+                    in_channel: true,
+                    caps: VoiceModerationCaps::default(),
+                    moderation: VoiceMenuModeration::default(),
+                };
+                let at = point(px(10.), px(10.));
+                let menu = cx.new(|cx| ParticipantMenu::new(model, at, window, cx));
+                let subscription = cx.subscribe(&menu, |_, _, _: &ParticipantMenuEvent, _| {});
+                root.calls.menu = Some((menu, subscription));
+            })
+        })
+        .expect("window");
+        assert!(open(cx));
     }
 
     #[gpui_kit::test]

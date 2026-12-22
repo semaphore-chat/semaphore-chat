@@ -75,6 +75,10 @@ pub trait ShellSource {
     fn channel_notify(&self, _channel_id: &str) -> Option<ChannelNotifyLevelView> {
         None
     }
+    /// The level only if it is already known, without asking for it: what the list dims by.
+    fn channel_notify_known(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        self.channel_notify(channel_id)
+    }
     /// Whether the people in a voice channel are known: loading and failed are not empty rooms.
     fn voice_people_state(&self, _channel_id: &str) -> LoadState {
         LoadState::Ready
@@ -162,6 +166,10 @@ impl ShellSource for CoreSource {
 
     fn channel_notify(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
         Some(self.0.channel_notify_level(channel_id.to_owned()))
+    }
+
+    fn channel_notify_known(&self, channel_id: &str) -> Option<ChannelNotifyLevelView> {
+        self.0.channel_notify_level_known(channel_id.to_owned())
     }
 
     fn voice_people_state(&self, channel_id: &str) -> LoadState {

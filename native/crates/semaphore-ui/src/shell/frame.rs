@@ -404,7 +404,7 @@ impl Shell {
             .iter()
             .filter(|row| {
                 self.source
-                    .channel_notify(&row.id)
+                    .channel_notify_known(&row.id)
                     .is_some_and(|view| is_muted(&view))
             })
             .map(|row| row.id.clone())
