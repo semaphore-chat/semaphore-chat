@@ -21,7 +21,7 @@ import { Prisma } from '@prisma/client';
  * waits for the Membership. It takes no channel lock, which is the order's
  * first step, so it can't close a cycle with the insert path. Paths that
  * insert a Membership row (joining, sign-up, creating a community) hold
- * nothing else first.
+ * nothing else first, except joining's User row lock (below).
  *
  * - Changing a channel's visibility locks the channel FOR UPDATE.
  * - Inserting a member-list row locks the channel and the membership FOR
@@ -29,6 +29,9 @@ import { Prisma } from '@prisma/client';
  * - Removing a community member locks the membership FOR UPDATE, so an insert
  *   that checked it either commits first (and the removal deletes its row) or
  *   waits and then finds the membership gone.
+ * - Joining and banning lock the User row FOR NO KEY UPDATE (they wait for
+ *   each other, not for key shares), so a ban of someone who is not a member
+ *   and their join can't miss each other.
  */
 
 /**
@@ -86,4 +89,13 @@ export async function lockMembershipForRemoval(
   await tx.$queryRaw`
     SELECT "id" FROM "Membership"
     WHERE "userId" = ${userId} AND "communityId" = ${communityId} FOR UPDATE`;
+}
+
+/** Serialize joining a community with banning from it. */
+export async function lockUserForMembership(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
 }

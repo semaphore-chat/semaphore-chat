@@ -1125,8 +1125,13 @@ describe('RoomSubscriptionHandler', () => {
       expect(livekitService.removeParticipant).not.toHaveBeenCalled();
     });
 
-    it('swallows errors from the access check', async () => {
+    it('takes them out of the call when the access check fails', async () => {
       channelAccessService.canViewChannel.mockRejectedValue(new Error('db'));
+      mockDatabase.channel.findUnique.mockResolvedValue({ type: 'VOICE' });
+      voicePresenceService.getChannelPresence.mockResolvedValue([
+        { id: 'user-123' },
+      ] as never);
+      livekitService.listParticipantIdentities.mockResolvedValue([]);
 
       await expect(
         handler.onChannelMembershipRemoved({
@@ -1135,7 +1140,10 @@ describe('RoomSubscriptionHandler', () => {
           communityId: 'community-789',
         }),
       ).resolves.toBeUndefined();
-      expect(livekitService.removeParticipant).not.toHaveBeenCalled();
+      expect(livekitService.removeParticipant).toHaveBeenCalledWith(
+        'channel-456',
+        'user-123',
+      );
     });
   });
 

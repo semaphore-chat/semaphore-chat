@@ -83,6 +83,35 @@ export class RoomsService {
       await client.join(RoomName.aliasGroup(ag.aliasGroupId));
     }
 
+    // Read both again after the joins, as for communities and channels above:
+    // leaving meanwhile took the sockets out of the room before this join
+    const dmsNow = new Set(
+      (
+        await this.databaseService.directMessageGroupMember.findMany({
+          where: { userId },
+          select: { groupId: true },
+        })
+      ).map((dm) => dm.groupId),
+    );
+    for (const dm of directMessages) {
+      if (!dmsNow.has(dm.groupId)) {
+        await client.leave(RoomName.dmGroup(dm.groupId));
+      }
+    }
+    const aliasGroupsNow = new Set(
+      (
+        await this.databaseService.aliasGroupMember.findMany({
+          where: { userId, aliasGroup: { communityId: { in: stillMember } } },
+          select: { aliasGroupId: true },
+        })
+      ).map((ag) => ag.aliasGroupId),
+    );
+    for (const ag of aliasGroups) {
+      if (!aliasGroupsNow.has(ag.aliasGroupId)) {
+        await client.leave(RoomName.aliasGroup(ag.aliasGroupId));
+      }
+    }
+
     this.logger.debug(
       `User ${userId} subscribed to all rooms (${client.rooms.size} rooms)`,
     );

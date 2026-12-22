@@ -1,4 +1,5 @@
 import { DatabaseService } from '@/database/database.service';
+import { lockMembershipShared } from '@/channels/channel-lock.util';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import {
@@ -488,7 +489,11 @@ export class CommunityRolesService {
   }
 
   /**
-   * Assigns a user to a role in a community
+   * Assigns a user to a role in a community. A role is only given to a
+   * member: the membership is locked (shared) until the insert commits, so a
+   * removal either waits and deletes the new row, or goes first and the
+   * assignment is refused. A caller that creates the membership passes its
+   * `tx`, with the membership created before this call.
    */
   async assignUserToCommunityRole(
     userId: string,
@@ -497,22 +502,31 @@ export class CommunityRolesService {
     tx?: Prisma.TransactionClient,
     pendingBumps?: EpochBump[],
   ): Promise<void> {
-    const database = tx || this.databaseService;
+    const insert = async (database: Prisma.TransactionClient) => {
+      if (!(await lockMembershipShared(database, userId, communityId))) {
+        throw new BadRequestException('User is not a member of this community');
+      }
 
-    // Verify the role belongs to this community
-    const role = await database.role.findUnique({ where: { id: roleId } });
-    if (!role || role.communityId !== communityId) {
-      throw new NotFoundException('Role not found in this community');
-    }
+      // Verify the role belongs to this community
+      const role = await database.role.findUnique({ where: { id: roleId } });
+      if (!role || role.communityId !== communityId) {
+        throw new NotFoundException('Role not found in this community');
+      }
 
-    await database.userRoles.create({
-      data: {
-        userId,
-        communityId,
-        roleId,
-        isInstanceRole: false,
-      },
-    });
+      await database.userRoles.create({
+        data: {
+          userId,
+          communityId,
+          roleId,
+          isInstanceRole: false,
+        },
+      });
+      return role;
+    };
+
+    const role = tx
+      ? await insert(tx)
+      : await this.databaseService.$transaction(insert);
 
     // Role assignment changed for this user. Like the event emission below,
     // the bump must not happen while a caller-owned transaction is still

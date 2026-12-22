@@ -1,6 +1,9 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import * as request from 'supertest';
 import { Prisma } from '@prisma/client';
 import { DatabaseService } from '@/database/database.service';
+import { ModerationService } from '@/moderation/moderation.service';
 import {
   createE2eApp,
   resetDatabase,
@@ -36,6 +39,10 @@ describe('Sign-up and member-list races (e2e)', () => {
     del: (url: string) =>
       request(app.getHttpServer())
         .delete(url)
+        .set('Authorization', `Bearer ${token[who]}`),
+    get: (url: string) =>
+      request(app.getHttpServer())
+        .get(url)
         .set('Authorization', `Bearer ${token[who]}`),
   });
 
@@ -321,5 +328,323 @@ describe('Sign-up and member-list races (e2e)', () => {
     expect(
       await db.channelMembership.count({ where: { userId: id[victim] } }),
     ).toBe(0);
+  });
+
+  describe('a role is only given to a member', () => {
+    const rolesOf = (who: string, target: string) =>
+      db.userRoles.count({
+        where: { userId: id[who], communityId: target },
+      });
+    const membershipsOf = (who: string, target: string) =>
+      db.membership.count({
+        where: { userId: id[who], communityId: target },
+      });
+    const roleNamed = (target: string, name: string) =>
+      db.role.findFirstOrThrow({ where: { communityId: target, name } });
+    const holdRole = (roleId: string) =>
+      hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Role" WHERE "id" = ${roleId} FOR UPDATE`,
+      );
+    /** Until the request has answered, or `n` backends wait for a lock. */
+    const answeredOrBlocked = (req: Promise<unknown>, n: number) =>
+      Promise.race([req, waitBlocked(n).catch(() => undefined)]);
+    const readGeneral = async (who: string, target: string) =>
+      as(who).get(`/api/messages/channel/${(await generalOf(target)).id}`);
+
+    it('when joining overlaps leaving', async () => {
+      const target = await newCommunity('Join and leave');
+      const code = await inviteTo(target);
+      const who = await newUser('joiner');
+      const gate = holdRole((await roleNamed(target, 'Member')).id);
+      await gate.locked;
+
+      const join = start(as(who).post(`/api/invite/${code}/accept`));
+      await waitBlocked(1);
+      const leave = start(as(who).del(`/api/membership/leave/${target}`));
+      await answeredOrBlocked(leave, 2);
+      await gate.release();
+      await join;
+      await leave;
+
+      expect(await rolesOf(who, target)).toBe(await membershipsOf(who, target));
+      if (await membershipsOf(who, target)) {
+        await as(who).del(`/api/membership/leave/${target}`).expect(204);
+      }
+      expect(await rolesOf(who, target)).toBe(0);
+      expect((await readGeneral(who, target)).status).toBe(403);
+    });
+
+    it('when assigning a role overlaps a removal', async () => {
+      const target = await newCommunity('Assign and remove');
+      const who = await newUser('promoted');
+      await as('owner')
+        .post('/api/membership', { userId: id[who], communityId: target })
+        .expect(201);
+      const role = await roleNamed(target, 'Moderator');
+      const gate = holdRole(role.id);
+      await gate.locked;
+
+      const assign = start(
+        as('owner').post(`/api/roles/community/${target}/assign`, {
+          userId: id[who],
+          roleId: role.id,
+        }),
+      );
+      await waitBlocked(1);
+      const removal = start(
+        as('owner').del(`/api/membership/community/${target}/user/${id[who]}`),
+      );
+      await answeredOrBlocked(removal, 2);
+      await gate.release();
+      await assign;
+      expect((await removal).status).toBe(204);
+
+      expect(await membershipsOf(who, target)).toBe(0);
+      expect(await rolesOf(who, target)).toBe(0);
+    });
+
+    it('and a role row without a membership opens no channel', async () => {
+      const target = await newCommunity('Row without membership');
+      const who = await newUser('outsider');
+      await db.userRoles.create({
+        data: {
+          userId: id[who],
+          communityId: target,
+          roleId: (await roleNamed(target, 'Member')).id,
+        },
+      });
+
+      expect((await readGeneral(who, target)).status).toBe(403);
+    });
+
+    it('and the migration deletes only the community roles of non-members', async () => {
+      const target = await newCommunity('Migration');
+      const other = await newCommunity('Migration other');
+      const member = await newUser('stays');
+      const gone = await newUser('gone');
+      const memberRole = await roleNamed(target, 'Member');
+      const instanceRole = await db.role.create({
+        data: { name: `sam-instance-${++counter}`, actions: [] },
+      });
+      await db.membership.create({
+        data: { userId: id[member], communityId: target },
+      });
+      // Membership of another community doesn't count
+      await db.membership.create({
+        data: { userId: id[gone], communityId: other },
+      });
+      await db.userRoles.createMany({
+        data: [
+          { userId: id[member], communityId: target, roleId: memberRole.id },
+          { userId: id[gone], communityId: target, roleId: memberRole.id },
+          {
+            userId: id[gone],
+            communityId: other,
+            roleId: (await roleNamed(other, 'Member')).id,
+          },
+          { userId: id[gone], roleId: instanceRole.id, isInstanceRole: true },
+        ],
+      });
+      const before = await db.userRoles.findMany({ select: { id: true } });
+      const stray = await db.userRoles.findFirstOrThrow({
+        where: { userId: id[gone], communityId: target },
+      });
+
+      await db.$executeRawUnsafe(
+        fs.readFileSync(
+          path.join(
+            __dirname,
+            '../prisma/migrations/20261221120000_remove_roles_without_membership/migration.sql',
+          ),
+          'utf8',
+        ),
+      );
+
+      const after = await db.userRoles.findMany({ select: { id: true } });
+      const ids = after.map((r) => r.id);
+      expect(ids).not.toContain(stray.id);
+      expect(await rolesOf(member, target)).toBe(1);
+      expect(await rolesOf(gone, other)).toBe(1);
+      expect(
+        await db.userRoles.count({
+          where: { userId: id[gone], isInstanceRole: true },
+        }),
+      ).toBe(1);
+      // The row added without membership in the test above goes too
+      expect(before.length - after.length).toBeGreaterThanOrEqual(1);
+      expect(
+        await db.$queryRaw`SELECT 1 FROM "UserRoles" ur WHERE ur."communityId" IS NOT NULL AND NOT EXISTS (SELECT 1 FROM "Membership" m WHERE m."userId" = ur."userId" AND m."communityId" = ur."communityId")`,
+      ).toEqual([]);
+    });
+  });
+
+  describe('banning', () => {
+    const ban = (by: string, target: string, userId: string) =>
+      start(as(by).post(`/api/moderation/ban/${target}/${userId}`));
+    const membershipsOf = (who: string, target: string) =>
+      db.membership.count({
+        where: { userId: id[who], communityId: target },
+      });
+
+    /** A community, an invite to it and a user who is in it. */
+    async function joined(name: string) {
+      const target = await newCommunity(name);
+      const code = await inviteTo(target);
+      const who = await newUser('banned');
+      await as(who).post(`/api/invite/${code}/accept`).expect(200);
+      return { target, code, who };
+    }
+
+    it('works on someone who already left, who then cannot come back', async () => {
+      const { target, code, who } = await joined('Ban after leaving');
+      await as(who).del(`/api/membership/leave/${target}`).expect(204);
+
+      expect((await ban('owner', target, id[who])).status).toBe(200);
+      await as(who).post(`/api/invite/${code}/accept`);
+
+      expect(await membershipsOf(who, target)).toBe(0);
+    });
+
+    it('answers 404 for a user who does not exist', async () => {
+      const target = await newCommunity('Ban nobody');
+      expect(
+        (await ban('owner', target, '00000000-0000-4000-8000-000000000000'))
+          .status,
+      ).toBe(404);
+    });
+
+    it('never applies to the instance owner, member or not', async () => {
+      const target = await newCommunity('Ban the owner');
+      const admin = await newUser('admin');
+      await as('owner')
+        .post('/api/membership', { userId: id[admin], communityId: target })
+        .expect(201);
+      const role = await db.role.findFirstOrThrow({
+        where: { communityId: target, name: 'Community Admin' },
+      });
+      await as('owner')
+        .post(`/api/roles/community/${target}/assign`, {
+          userId: id[admin],
+          roleId: role.id,
+        })
+        .expect(204);
+      await as('owner').del(`/api/membership/leave/${target}`).expect(204);
+
+      expect((await ban(admin, target, id.owner)).status).toBe(403);
+    });
+
+    it('overlapping a join that started first removes the new membership', async () => {
+      const { target, code, who } = await joined('Join then ban');
+      await as(who).del(`/api/membership/leave/${target}`).expect(204);
+      const member = await db.role.findFirstOrThrow({
+        where: { communityId: target, name: 'Member' },
+      });
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Role" WHERE "id" = ${member.id} FOR UPDATE`,
+      );
+      await gate.locked;
+
+      const join = start(as(who).post(`/api/invite/${code}/accept`));
+      await waitBlocked(1);
+      const banned = ban('owner', target, id[who]);
+      await Promise.race([banned, waitBlocked(2).catch(() => undefined)]);
+      await gate.release();
+      await join;
+
+      expect((await banned).status).toBe(200);
+      expect(await membershipsOf(who, target)).toBe(0);
+      expect(
+        await db.userRoles.count({
+          where: { userId: id[who], communityId: target },
+        }),
+      ).toBe(0);
+    });
+
+    it('overlapping a join that started second keeps the user out', async () => {
+      const { target, code, who } = await joined('Ban then join');
+      await as(who).del(`/api/membership/leave/${target}`).expect(204);
+      // The ban row needs the community row (foreign key)
+      const gate = hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "Community" WHERE "id" = ${target} FOR UPDATE`,
+      );
+      await gate.locked;
+
+      const banned = ban('owner', target, id[who]);
+      await waitBlocked(1);
+      const join = start(as(who).post(`/api/invite/${code}/accept`));
+      await Promise.race([join, waitBlocked(2).catch(() => undefined)]);
+      await gate.release();
+      await join;
+
+      expect((await banned).status).toBe(200);
+      expect(await membershipsOf(who, target)).toBe(0);
+    });
+  });
+
+  describe('an ended timeout', () => {
+    /** A timeout row that ended a minute ago. */
+    async function ended(name: string) {
+      const target = await newCommunity(name);
+      const row = await db.communityTimeout.create({
+        data: {
+          communityId: target,
+          userId: id.owner,
+          moderatorId: id.owner,
+          expiresAt: new Date(Date.now() - 60_000),
+        },
+      });
+      return { target, row };
+    }
+    const holdRow = (rowId: string) =>
+      hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "CommunityTimeout" WHERE "id" = ${rowId} FOR UPDATE`,
+      );
+
+    it('is cleaned up once by requests that arrive together', async () => {
+      const { target, row } = await ended('Two readers');
+      const moderation = app.get(ModerationService);
+      const gate = holdRow(row.id);
+      await gate.locked;
+
+      const calls = Promise.allSettled([
+        moderation.isUserTimedOut(target, id.owner),
+        moderation.isUserTimedOut(target, id.owner),
+        moderation.getTimeoutList(target),
+      ]);
+      await waitBlocked(3);
+      await gate.release();
+
+      expect(await calls).toEqual([
+        { status: 'fulfilled', value: { isTimedOut: false } },
+        { status: 'fulfilled', value: { isTimedOut: false } },
+        { status: 'fulfilled', value: [] },
+      ]);
+    });
+
+    it('that is renewed after it was read is kept', async () => {
+      const { target, row } = await ended('Renewed');
+      const moderation = app.get(ModerationService);
+      const gate = holdRow(row.id);
+      await gate.locked;
+
+      const checked = moderation.isUserTimedOut(target, id.owner);
+      const listed = moderation.getTimeoutList(target);
+      await waitBlocked(2);
+      await gate.release((tx) =>
+        tx.communityTimeout.update({
+          where: { id: row.id },
+          data: { expiresAt: new Date(Date.now() + 600_000) },
+        }),
+      );
+      await Promise.all([checked, listed]);
+
+      expect(await db.communityTimeout.count({ where: { id: row.id } })).toBe(
+        1,
+      );
+    });
   });
 });

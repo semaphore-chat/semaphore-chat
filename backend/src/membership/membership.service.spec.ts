@@ -108,7 +108,13 @@ describe('MembershipService', () => {
       );
       expect(
         communityRolesService.assignUserToCommunityRole,
-      ).toHaveBeenCalledWith(user.id, community.id, memberRole.id);
+      ).toHaveBeenCalledWith(
+        user.id,
+        community.id,
+        memberRole.id,
+        mockDatabase,
+        [],
+      );
       expect(eventEmitter.emit).toHaveBeenCalledWith(
         RoomEvents.MEMBERSHIP_CREATED,
         { userId: user.id, communityId: community.id },
@@ -282,7 +288,7 @@ describe('MembershipService', () => {
       loggerErrorSpy.mockRestore();
     });
 
-    it('should create membership even if role assignment fails', async () => {
+    it('should fail the join when role assignment fails', async () => {
       const user = UserFactory.build();
       const community = CommunityFactory.build();
       const createDto = { userId: user.id, communityId: community.id };
@@ -305,19 +311,36 @@ describe('MembershipService', () => {
         new Error('Role assignment failed'),
       );
 
-      const loggerWarnSpy = jest
-        .spyOn(service['logger'], 'warn')
+      const loggerErrorSpy = jest
+        .spyOn(service['logger'], 'error')
         .mockImplementation();
 
-      const result = await service.create(createDto);
-
-      expect(result).toBeDefined();
-      expect(loggerWarnSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Failed to assign default member role'),
-        expect.any(Error),
+      await expect(service.create(createDto)).rejects.toThrow(
+        'Role assignment failed',
       );
+      // Nothing is announced for a join that rolled back
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+      expect(communityService.addMemberToGeneralChannel).not.toHaveBeenCalled();
 
-      loggerWarnSpy.mockRestore();
+      loggerErrorSpy.mockRestore();
+    });
+
+    it('should refuse when a ban lands before the membership is written', async () => {
+      const createDto = { userId: 'user-1', communityId: 'community-1' };
+      mockDatabase.membership.findUnique.mockResolvedValue(null);
+      mockDatabase.communityBan.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ active: true, expiresAt: null });
+      const loggerErrorSpy = jest
+        .spyOn(service['logger'], 'error')
+        .mockImplementation();
+
+      await expect(service.create(createDto)).rejects.toThrow(
+        'You are banned from this community',
+      );
+      expect(mockDatabase.membership.create).not.toHaveBeenCalled();
+
+      loggerErrorSpy.mockRestore();
     });
 
     it('should handle P2002 (duplicate) error', async () => {

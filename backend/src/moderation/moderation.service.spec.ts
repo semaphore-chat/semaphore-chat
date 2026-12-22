@@ -130,7 +130,10 @@ describe('ModerationService', () => {
         deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       },
       userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-      membership: { delete: jest.fn().mockResolvedValue({}) },
+      membership: {
+        findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+        delete: jest.fn().mockResolvedValue({}),
+      },
       moderationLog: { create: jest.fn().mockResolvedValue({}) },
     };
     mockDatabase.$transaction.mockImplementation(
@@ -147,6 +150,7 @@ describe('ModerationService', () => {
       communityRolesService.getUserRolesForCommunity
         .mockResolvedValueOnce(createMockUserRoles(moderatorRoles))
         .mockResolvedValueOnce(createMockUserRoles(targetRoles));
+      mockDatabase.user.findUnique.mockResolvedValue({ id: userId } as any);
       membershipService.isMember.mockResolvedValue(true);
       mockDatabase.communityBan.findUnique.mockResolvedValue(null);
       const mockTx = {
@@ -171,7 +175,10 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        membership: { delete: jest.fn().mockResolvedValue({}) },
+        membership: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+          delete: jest.fn().mockResolvedValue({}),
+        },
         moderationLog: { create: jest.fn().mockResolvedValue({}) },
       };
       mockDatabase.$transaction.mockImplementation((callback: any) =>
@@ -356,6 +363,7 @@ describe('ModerationService', () => {
       communityRolesService.getUserRolesForCommunity.mockResolvedValue(
         createMockUserRoles([]),
       );
+      mockDatabase.user.findUnique.mockResolvedValue({ id: userId } as any);
       membershipService.isMember.mockResolvedValue(true);
       mockDatabase.communityBan.findUnique.mockResolvedValue(null);
       mockDatabase.communityTimeout.findUnique.mockResolvedValue(null);
@@ -472,7 +480,7 @@ describe('ModerationService', () => {
       communityRolesService.getUserRolesForCommunity
         .mockResolvedValueOnce(createMockUserRoles([mockAdminRole])) // moderator (position 10)
         .mockResolvedValueOnce(createMockUserRoles([mockMemberRole])); // user (position 100)
-      membershipService.isMember.mockResolvedValue(true);
+      mockDatabase.user.findUnique.mockResolvedValue({ id: userId } as any);
       mockDatabase.communityBan.findUnique.mockResolvedValue(null);
       mockDatabase.moderationLog.create.mockResolvedValue({} as any);
     });
@@ -500,7 +508,10 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        membership: { delete: jest.fn().mockResolvedValue({}) },
+        membership: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+          delete: jest.fn().mockResolvedValue({}),
+        },
         moderationLog: { create: jest.fn().mockResolvedValue({}) },
       };
       mockDatabase.$transaction.mockImplementation((callback) =>
@@ -590,12 +601,22 @@ describe('ModerationService', () => {
       expect(permissionsCacheService.bumpUserEpoch).not.toHaveBeenCalled();
     });
 
-    it('should throw NotFoundException when user is not a member', async () => {
-      membershipService.isMember.mockResolvedValue(false);
+    it('should ban a user who is not a member, removing nothing', async () => {
+      mockDatabase.membership.findUnique.mockResolvedValue(null);
+
+      await service.banUser(communityId, userId, moderatorId, 'spam');
+
+      expect(mockDatabase.communityBan.upsert).toHaveBeenCalled();
+      expect(mockDatabase.membership.delete).not.toHaveBeenCalled();
+    });
+
+    it('should throw NotFoundException when the user does not exist', async () => {
+      mockDatabase.user.findUnique.mockResolvedValue(null);
 
       await expect(
         service.banUser(communityId, userId, moderatorId, 'spam'),
       ).rejects.toThrow(NotFoundException);
+      expect(mockDatabase.communityBan.upsert).not.toHaveBeenCalled();
     });
 
     it('should throw ConflictException when user is already banned', async () => {
@@ -633,7 +654,10 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        membership: { delete: jest.fn().mockResolvedValue({}) },
+        membership: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+          delete: jest.fn().mockResolvedValue({}),
+        },
         moderationLog: { create: jest.fn().mockResolvedValue({}) },
       };
       mockDatabase.$transaction.mockImplementation((callback) =>
@@ -856,7 +880,10 @@ describe('ModerationService', () => {
           deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
         },
         userRoles: { deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        membership: { delete: jest.fn().mockResolvedValue({}) },
+        membership: {
+          findUnique: jest.fn().mockResolvedValue({ id: 'membership-1' }),
+          delete: jest.fn().mockResolvedValue({}),
+        },
         moderationLog: { create: jest.fn().mockResolvedValue({}) },
       };
       mockDatabase.$transaction.mockImplementation((callback) =>
@@ -1144,13 +1171,13 @@ describe('ModerationService', () => {
         id: 'timeout-1',
         expiresAt: expiredDate,
       } as any);
-      mockDatabase.communityTimeout.delete.mockResolvedValue({} as any);
+      mockDatabase.communityTimeout.deleteMany.mockResolvedValue({ count: 1 });
 
       const result = await service.isUserTimedOut(communityId, userId);
 
       expect(result).toEqual({ isTimedOut: false });
-      expect(mockDatabase.communityTimeout.delete).toHaveBeenCalledWith({
-        where: { id: 'timeout-1' },
+      expect(mockDatabase.communityTimeout.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'timeout-1', expiresAt: { lt: expect.any(Date) } },
       });
     });
   });
@@ -1632,13 +1659,13 @@ describe('ModerationService', () => {
         { id: 'timeout-2', expiresAt: expiredDate },
       ];
       mockDatabase.communityTimeout.findMany.mockResolvedValue(timeouts as any);
-      mockDatabase.communityTimeout.delete.mockResolvedValue({} as any);
+      mockDatabase.communityTimeout.deleteMany.mockResolvedValue({ count: 1 });
 
       const result = await service.getTimeoutList(communityId);
 
       expect(result).toHaveLength(1);
-      expect(mockDatabase.communityTimeout.delete).toHaveBeenCalledWith({
-        where: { id: 'timeout-2' },
+      expect(mockDatabase.communityTimeout.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'timeout-2', expiresAt: { lt: expect.any(Date) } },
       });
     });
   });

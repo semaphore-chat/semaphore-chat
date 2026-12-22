@@ -36,6 +36,7 @@ import {
 import { PermissionsCacheService } from '@/roles/permissions-cache.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { removeCommunityMemberData } from '@/membership/member-removal.util';
+import { lockUserForMembership } from '@/channels/channel-lock.util';
 
 @Injectable()
 export class ModerationService {
@@ -172,10 +173,13 @@ export class ModerationService {
       'Cannot ban a user with equal or higher role',
     );
 
-    // Check if user is member
-    const isMember = await this.membershipService.isMember(userId, communityId);
-    if (!isMember) {
-      throw new NotFoundException('User is not a member of this community');
+    // Someone who already left can be banned too: only the user must exist
+    const user = await this.databaseService.user.findUnique({
+      where: { id: userId },
+      select: { id: true },
+    });
+    if (!user) {
+      throw new NotFoundException('User not found');
     }
 
     // Check if already banned
@@ -188,6 +192,9 @@ export class ModerationService {
     }
 
     await this.databaseService.$transaction(async (tx) => {
+      // A join of this user waits until the ban commits, or has committed
+      await lockUserForMembership(tx, userId);
+
       // Create or update ban record
       await tx.communityBan.upsert({
         where: { communityId_userId: { communityId, userId } },
@@ -208,8 +215,14 @@ export class ModerationService {
         },
       });
 
-      // Remove user from community (kick)
-      await this.removeMemberInternal(tx, userId, communityId);
+      // Remove user from community (kick), if they are still in it
+      const membership = await tx.membership.findUnique({
+        where: { userId_communityId: { userId, communityId } },
+        select: { id: true },
+      });
+      if (membership) {
+        await this.removeMemberInternal(tx, userId, communityId);
+      }
 
       // Log the action within the transaction
       await tx.moderationLog.create({
@@ -705,6 +718,16 @@ export class ModerationService {
     await this.cancelTimeoutExpiry(communityId, userId, timeout.expiresAt);
   }
 
+  /**
+   * Delete a timeout only if it is still expired: another request may have
+   * deleted it already, or a moderator renewed it (same row).
+   */
+  private async deleteExpiredTimeout(id: string): Promise<void> {
+    await this.databaseService.communityTimeout.deleteMany({
+      where: { id, expiresAt: { lt: new Date() } },
+    });
+  }
+
   async isUserTimedOut(
     communityId: string,
     userId: string,
@@ -720,9 +743,7 @@ export class ModerationService {
     // Check if timeout has expired
     if (timeout.expiresAt < new Date()) {
       // Auto-clean expired timeout
-      await this.databaseService.communityTimeout.delete({
-        where: { id: timeout.id },
-      });
+      await this.deleteExpiredTimeout(timeout.id);
       return { isTimedOut: false };
     }
 
@@ -739,9 +760,7 @@ export class ModerationService {
     const activeTimeouts: CommunityTimeout[] = [];
     for (const timeout of timeouts) {
       if (timeout.expiresAt < new Date()) {
-        await this.databaseService.communityTimeout.delete({
-          where: { id: timeout.id },
-        });
+        await this.deleteExpiredTimeout(timeout.id);
       } else {
         activeTimeouts.push(timeout);
       }

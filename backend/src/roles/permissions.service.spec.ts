@@ -24,6 +24,10 @@ describe('PermissionsService', () => {
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    // Channel checks read the membership: everyone here is a member
+    mockDatabase.membership.findUnique.mockResolvedValue({
+      id: 'membership-1',
+    });
 
     const { unit, unitRef } = await TestBed.solitary(PermissionsService)
       .mock(DatabaseService)
