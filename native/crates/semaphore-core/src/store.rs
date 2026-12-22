@@ -77,6 +77,49 @@ pub struct Row {
     pub message: StoredMessage,
 }
 
+/// Where the conversation is, as the client says.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Presence {
+    /// On screen.
+    Shown,
+    /// Still underneath what is on screen: coming back moves nothing.
+    Covered,
+    /// Gone from there: choosing it again is a new visit.
+    #[default]
+    Left,
+}
+
+/// What a load reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LoadTarget {
+    /// The live edge; a whole thread.
+    Newest,
+    /// Whatever the new-visit rule gives when it runs.
+    Visit,
+    /// The rows around a message.
+    Around(String),
+}
+
+/// The one load that may replace a window's rows.
+#[derive(Debug)]
+pub struct Load {
+    /// Never reused: only the load with this number may replace rows or land.
+    pub id: u64,
+    /// `Newest` or `Around`.
+    pub target: LoadTarget,
+    /// Asked by an open rather than a jump: a failed read around the unread reads the newest, and
+    /// the newest page lands at the divider when it holds it.
+    pub visit: bool,
+    /// The old rows must not reach the UI.
+    pub hides_rows: bool,
+    /// Reads again after a gap, so it takes the divider again from the counts.
+    pub reset: bool,
+    /// A gap opened while it ran: what it reads may be from before it.
+    pub gapped: bool,
+    /// Where calls joining this load hear how it ended.
+    pub done: tokio::sync::watch::Sender<Option<Result<(), crate::platform::CoreError>>>,
+}
+
 /// What an event did while a fetch was running: applied again over the response, which may be older.
 #[derive(Debug, Clone)]
 enum Touch {
@@ -109,17 +152,31 @@ pub struct Window {
     /// Older rows came in during a hold, so the newest are the ones to drop when it ends.
     grew_older_while_held: bool,
     /// A reset was due while a span was held. It runs when the hold is released.
-    pub reset_deferred: bool,
+    pub reset_deferred: Option<LoadTarget>,
+    /// A landing that fell due while `Covered`, sent on return (`commands`, "The landing rule").
+    pub owed: Option<crate::model::Landing>,
+    pub place: Presence,
+    pub load: Option<Load>,
+    /// The number of the last `CoreEvent::Landed`; 0 for none.
+    pub landing: u64,
+    /// Whether the reader is at the newest row, as the client said for `landing`.
+    pub at_newest: Option<bool>,
+    /// The newest message sent as read.
+    pub marked: Option<String>,
+    pub mark_failed: bool,
+    /// Messages that arrived on screen while the reader was scrolled up: not counted as unread,
+    /// and not seen.
+    pub unseen: u32,
+    /// An open failed for a reason a reconnect can fix.
+    pub retry_on_connect: bool,
     /// Rows may have missed events. Refetched when on screen, or when next opened.
     pub stale: bool,
+    /// Gaps so far: a resync asked before the latest one may be older than rows held.
+    pub gaps: u64,
     /// Changes when the rows are replaced, so a response to an older request is dropped.
     pub epoch: u64,
     pub loading_older: bool,
     pub loading_newer: bool,
-    /// The first page's load in flight: a second open waits on it for the real outcome, which the
-    /// loader publishes here when it ends. Dropped with the window, so a waiter can't hang.
-    pub first_load:
-        Option<tokio::sync::watch::Sender<Option<Result<(), crate::platform::CoreError>>>>,
     /// What the UI has, by `(seq, revision)`. `None` until the conversation is opened.
     shown: Option<Vec<(i64, u64)>>,
     send_reset: bool,
@@ -544,7 +601,7 @@ impl Window {
         self.epoch += 1;
         self.loaded = true;
         self.detached = detached;
-        self.reset_deferred = false;
+        self.reset_deferred = None;
         self.stale = false;
         self.at_start = token.is_none();
         self.older_token = token;
@@ -620,6 +677,44 @@ impl Window {
 
     pub fn holds_id(&self, id: &str) -> bool {
         self.by_id.contains_key(id)
+    }
+
+    /// The `seq` of a row, if it's held.
+    pub fn seq_of(&self, id: &str) -> Option<i64> {
+        self.by_id.get(id).copied()
+    }
+
+    /// Whether this row is held along with one the server knows about after it.
+    pub fn holds_row_after(&self, id: &str) -> bool {
+        self.seq_of(id).is_some_and(|seq| {
+            self.rows
+                .iter()
+                .rev()
+                .take_while(|row| row.seq > seq)
+                .any(|row| !row.message.is_placeholder())
+        })
+    }
+
+    /// Rows that have missed events and can't be refetched: they stop short of the newest.
+    pub fn is_stale_and_detached(&self) -> bool {
+        self.stale && self.detached
+    }
+
+    /// Forgets the rows of a load that failed to replace them. Rows still being sent stay.
+    pub fn unload(&mut self) {
+        self.rows.retain(|row| row.message.is_optimistic());
+        self.by_id = self
+            .rows
+            .iter()
+            .map(|row| (row.message.dto.id.clone(), row.seq))
+            .collect();
+        self.epoch += 1;
+        self.loaded = false;
+        self.owed = None;
+        self.detached = false;
+        self.stale = false;
+        self.at_start = false;
+        self.older_token = None;
     }
 
     /// Thread replies come oldest first, and the token walks forward, so a thread is read to its
@@ -852,7 +947,7 @@ impl Window {
         let Some(shown) = self.shown.as_mut() else {
             return Vec::new();
         };
-        if !self.loaded {
+        if !self.loaded || self.load.as_ref().is_some_and(|load| load.hides_rows) {
             return Vec::new();
         }
         let current: Vec<(i64, u64)> = self

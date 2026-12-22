@@ -9,7 +9,7 @@ use crate::model::{
 };
 use crate::platform::CoreError;
 use crate::resync::unavailable;
-use crate::store::{Row, StoredMessage, channel_ref, project};
+use crate::store::{Presence, Row, StoredMessage, channel_ref, project};
 use crate::text::NamedRef;
 use semaphore_wire::types as wire;
 use std::collections::{HashMap, HashSet};
@@ -34,9 +34,11 @@ pub(crate) struct ReadingState {
     markers: HashMap<Conversation, Option<Snapshot>>,
     /// Opened before the unread counts arrived: their snapshot waits for them.
     awaiting_counts: HashSet<Conversation>,
-    /// Every channel or DM open so far, counted as it starts (and as `State::open` takes it): an
+    /// Every channel or DM open so far, counted as it starts (and as `State::enter` takes it): an
     /// unread open that waited for the counts goes ahead only if no other has started since.
     pub opens: u64,
+    /// The unread open waiting for the counts: leaving its conversation cancels it.
+    pub waiting: Option<Conversation>,
     /// The channel each opened thread's parent was in, by parent id.
     pub thread_channels: HashMap<String, String>,
     /// An unread open has waited for the counts this session and timed out: later ones don't
@@ -114,8 +116,9 @@ impl State {
     /// A conversation is about to open: called before it becomes the one on screen. A thread
     /// reads its metadata, again if cached (no event says another device changed the subscription). A
     /// channel or DM newly opened takes its divider from the unread counts as they are now,
-    /// before any read mark from this visit can change them.
-    pub(crate) fn reading_opened(&mut self, conversation: &Conversation) {
+    /// before any read mark from this visit can change them. Coming back to one that was covered
+    /// (`was`) takes a new divider only if something is unread now.
+    pub(crate) fn reading_opened(&mut self, conversation: &Conversation, was: Presence) {
         if let Conversation::Thread { parent_message_id } = conversation
             && let Some(channel_id) = self
                 .find_message(parent_message_id)
@@ -143,16 +146,31 @@ impl State {
                     self.ensure_query(key);
                 }
             }
-            _ if self.main_conversation.as_ref() == Some(conversation) => {}
-            _ => self.snapshot_marker(conversation),
+            _ => match was {
+                Presence::Shown => {}
+                Presence::Covered => self.retake_marker(conversation),
+                Presence::Left => self.snapshot_marker(conversation),
+            },
         }
     }
 
     /// The unread counts arrived: conversations opened before them take their divider now.
     pub(crate) fn reading_counts_arrived(&mut self) {
+        // The server's numbers include what arrived unseen.
+        for window in self.windows.values_mut() {
+            window.unseen = 0;
+        }
         let waiting: Vec<Conversation> = self.reading.awaiting_counts.drain().collect();
         for conversation in waiting {
             self.snapshot_marker(&conversation);
+        }
+    }
+
+    /// A new divider only if something is unread now: for a reader who never left, but may have
+    /// missed messages.
+    pub(crate) fn retake_marker(&mut self, conversation: &Conversation) {
+        if matches!(self.counted_snapshot(conversation), Some(Some(_))) {
+            self.snapshot_marker(conversation);
         }
     }
 
@@ -197,24 +215,30 @@ impl State {
         )
     }
 
-    /// Where a channel or DM about to open should be read around so its first unread is loaded:
-    /// the message last read, when at least [`OPEN_AT_UNREAD_FROM`] are unread and the rows held
-    /// don't include it. `None`: open at the newest. The divider is the one opening will take (the
-    /// counts now), or the one kept while the conversation is still the one on screen.
-    pub(crate) fn unread_anchor(&self, conversation: &Conversation) -> Option<String> {
-        let snapshot = if self.main_conversation.as_ref() == Some(conversation) {
+    /// The first unread of a channel or DM about to open: the message last read and how many are
+    /// unread, while the counts say any are. The divider is the one kept while the conversation
+    /// is still the one on screen, else the one opening will take (the counts now).
+    pub(crate) fn unread_target(
+        &self,
+        conversation: &Conversation,
+        on_screen: bool,
+    ) -> Option<(String, u32)> {
+        let (Conversation::Channel { id } | Conversation::DirectMessage { id }) = conversation
+        else {
+            return None;
+        };
+        let snapshot = if on_screen {
             self.reading.markers.get(conversation)?.clone()?
         } else {
             self.counted_snapshot(conversation)??
         };
-        if snapshot.unread_count < OPEN_AT_UNREAD_FROM {
-            return None;
-        }
-        let held = self
-            .windows
-            .get(conversation)
-            .is_some_and(|window| window.holds_id(&snapshot.after_message_id));
-        (!held).then_some(snapshot.after_message_id)
+        (self.unread_for(id).0 > 0).then_some((snapshot.after_message_id, snapshot.unread_count))
+    }
+
+    /// The message the divider follows.
+    pub(crate) fn marker_after(&self, conversation: &Conversation) -> Option<&str> {
+        let snapshot = self.reading.markers.get(conversation)?.as_ref()?;
+        Some(&snapshot.after_message_id)
     }
 
     /// My own reply: the server subscribes the replier, and counted it. The count is read again,
@@ -833,7 +857,7 @@ impl Core {
                 self.open_conversation_at(conversation.clone(), message_id)
                     .await?;
             }
-            (None, None) => self.open_conversation(conversation.clone()).await?,
+            (None, None) => self.open_conversation_unread(conversation.clone()).await?,
         }
         Ok(conversation)
     }

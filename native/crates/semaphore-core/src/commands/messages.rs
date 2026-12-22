@@ -1,7 +1,7 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
-use super::AROUND_LIMIT;
 use super::reading::OPEN_COUNTS_WAIT_MS;
+use super::{Step, Want};
 use crate::cache::keys;
 use crate::client::Core;
 use crate::lifecycle::ConnectionState;
@@ -9,7 +9,7 @@ use crate::model::{Conversation, MessageDraft, SendState};
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 use crate::send::is_optimistic_id;
-use crate::store::SendStatus;
+use crate::store::{LoadTarget, Presence, SendStatus};
 use semaphore_wire::enums::MessagePageDirection;
 use semaphore_wire::events::{MARK_AS_READ, TYPING_START, TYPING_STOP};
 use serde_json::json;
@@ -57,37 +57,6 @@ pub fn open_failure(error: &CoreError) -> OpenFailure {
     }
 }
 
-/// The first page load this call started. Settles it for waiting calls with the loader's result,
-/// or an error if the loader is dropped first.
-struct FirstLoad {
-    core: Core,
-    conversation: Conversation,
-    settled: bool,
-}
-
-impl FirstLoad {
-    fn settle(&mut self, result: Result<(), CoreError>) {
-        self.settled = true;
-        self.core.write(|state, _| {
-            if let Some(window) = state.windows.get_mut(&self.conversation)
-                && let Some(outcome) = window.first_load.take()
-            {
-                outcome.send_replace(Some(result));
-            }
-        });
-    }
-}
-
-impl Drop for FirstLoad {
-    fn drop(&mut self) {
-        if !self.settled {
-            self.settle(Err(CoreError::Failed {
-                message: "the load was cancelled".into(),
-            }));
-        }
-    }
-}
-
 /// At most four channels a second: the server allows 100 requests in 10 s, and 50 socket events
 /// in 10 s, which sending messages shares.
 const MARK_PACE: std::time::Duration = std::time::Duration::from_millis(250);
@@ -111,29 +80,20 @@ impl Drop for MarkingCommunity {
 
 impl Core {
     /// Makes this the conversation on screen, and sends its rows as `ListOp::Reset`. A thread opens
-    /// beside the channel it's in. Returns once a first page has loaded, or failed to.
+    /// beside the channel it's in. Returns once a first page has loaded, or failed to. Rows core
+    /// holds are shown as they are: a reader choosing a channel or DM wants
+    /// [`Core::open_conversation_unread`].
     pub async fn open_conversation(&self, conversation: Conversation) -> Result<(), CoreError> {
-        enum Step {
-            Load,
-            Wait(tokio::sync::watch::Receiver<Option<Result<(), CoreError>>>),
-            Done,
-        }
-        let step = self.write(|state, _| {
-            let needs = state.open(&conversation);
-            match state.windows.get_mut(&conversation) {
-                // Another call is loading the first page: its outcome is this call's.
-                Some(window) if window.first_load.is_some() => {
-                    Step::Wait(window.first_load.as_ref().expect("checked").subscribe())
-                }
-                Some(window) if needs => {
-                    window.first_load = Some(tokio::sync::watch::channel(None).0);
-                    Step::Load
-                }
-                _ => Step::Done,
-            }
-        });
+        let step = self.write(|state, _| state.begin_open(&conversation, Want::Plain));
+        self.finish_open(&conversation, step).await
+    }
+
+    /// Does what [`State::begin_open`] left to do, and returns how it ended.
+    async fn finish_open(&self, conversation: &Conversation, step: Step) -> Result<(), CoreError> {
         match step {
             Step::Done => Ok(()),
+            Step::Refused(error) => Err(error),
+            // Another call is loading the rows: its outcome is this call's.
             Step::Wait(mut outcome) => match outcome.wait_for(|outcome| outcome.is_some()).await {
                 Ok(outcome) => outcome.clone().expect("waited for a value"),
                 // The window went away (trimmed, or the session ended) before the load settled.
@@ -141,28 +101,17 @@ impl Core {
                     message: "the conversation closed while it loaded".into(),
                 }),
             },
-            Step::Load => {
-                // If this call is dropped mid-load, the guard still ends the load for any waiter.
-                let mut guard = FirstLoad {
-                    core: self.clone(),
-                    conversation: conversation.clone(),
-                    settled: false,
-                };
-                let result = self.load_live_edge(&conversation).await;
-                guard.settle(result.clone());
-                result
-            }
+            Step::Load(id) => self.run_load(conversation, id).await,
         }
     }
 
     /// Nothing is on screen in the main column any more (a phone showing a list instead of the
     /// chat): the conversation's window is hidden, and its new messages count as unread and notify
-    /// again. [`Core::open_conversation`] puts it back on screen.
-    /// The same path as [`Core::close_conversation`], for whatever is main.
+    /// again. The same path as [`Core::close_conversation`], for whatever is main.
     pub fn close_main_conversation(&self) {
         self.write(|state, _| {
             if let Some(main) = state.main_conversation.clone() {
-                state.close(&main);
+                state.leave(&main, Presence::Left);
             }
         });
     }
@@ -206,7 +155,7 @@ impl Core {
             }
             let Some(cursor) = window.newer_cursor() else {
                 // Nothing the server knows about to start from.
-                state.request_reset(&conversation);
+                state.request_reset(&conversation, LoadTarget::Newest);
                 return None;
             };
             window.loading_newer = true;
@@ -235,7 +184,7 @@ impl Core {
                 window.evict_oldest();
             }
             if out_of_room {
-                state.request_reset(&conversation);
+                state.request_reset(&conversation, LoadTarget::Newest);
             }
         });
         page.map(|_| ())
@@ -253,12 +202,37 @@ impl Core {
         })
     }
 
-    /// The conversation left the screen: core stops treating it as read as it arrives (no unread
-    /// bump skipped, no notification marked read for it) until it is opened again, which sends its
-    /// rows as a reset again. A no-op for a conversation that isn't the one on screen. For the main
-    /// column it does what [`Core::close_main_conversation`] does (one path, `State::close`).
+    /// The conversation is gone from the screen for good: core stops treating it as read as it
+    /// arrives (no unread bump skipped, no notification marked read for it), and choosing it again
+    /// is a new visit, which sends its rows as a reset. Also ends a [`Core::cover_conversation`].
     pub fn close_conversation(&self, conversation: Conversation) {
-        self.write(|state, _| state.close(&conversation));
+        self.write(|state, _| state.leave(&conversation, Presence::Left));
+    }
+
+    /// Something that Back returns from is on top of the conversation (a thread, search,
+    /// settings, a call). It stops counting as read, keeps sending its changes, and the next open
+    /// moves nothing. Does nothing for a conversation that isn't on screen.
+    pub fn cover_conversation(&self, conversation: Conversation) {
+        self.write(|state, _| state.leave(&conversation, Presence::Covered));
+    }
+
+    /// The client's word on whether the newest row is in view, for the landing numbered `landing`
+    /// (`CoreEvent::Landed`). Nothing is marked read without it. A report for an older landing is
+    /// ignored.
+    pub fn set_at_newest(&self, conversation: Conversation, landing: u64, at: bool) {
+        self.write(|state, _| {
+            let Some(window) = state
+                .windows
+                .get_mut(&conversation)
+                .filter(|window| landing != 0 && window.landing == landing)
+            else {
+                return;
+            };
+            window.at_newest = Some(at);
+            if at {
+                state.retry_failed_marks();
+            }
+        });
     }
 
     /// Whether the oldest row loaded is the conversation's first, so [`Core::load_older`] has
@@ -273,28 +247,26 @@ impl Core {
         })
     }
 
-    /// Replaces a detached window's rows with the live edge, as `ListOp::Reset`. If a selection holds
-    /// the rows, that happens when it lets go. A no-op at the live edge.
+    /// Replaces a detached window's rows with the live edge, as `ListOp::Reset`, and lands there.
+    /// If a selection holds the rows, that happens when it lets go.
     pub async fn jump_to_present(&self, conversation: Conversation) -> Result<(), CoreError> {
-        if self.at_live_edge(conversation.clone()) {
-            return Ok(());
-        }
-        self.load_live_edge(&conversation).await
+        let step = self.write(|state, _| state.begin_open(&conversation, Want::Newest));
+        self.finish_open(&conversation, step).await
     }
 
-    /// Opens a channel or DM where its unread messages start, as Discord does: with 25 or more
-    /// unread and the message last read not held,
-    /// the rows around that message are read ([`Core::open_conversation_at`]); otherwise it opens at
-    /// the newest ([`Core::open_conversation`]). If the message last read can't be read around (it
-    /// was deleted, or a selection holds the rows), it opens at the newest instead. A thread opens.
+    /// Chooses a channel or DM, as Discord does. One still underneath the screen (covered, or
+    /// only replaced) is shown where it was. Otherwise it is a new visit: it lands at the first
+    /// unread message, else at the newest, and `CoreEvent::Landed` says which. Rows are read only
+    /// when those held don't serve: around the message last read with 25 or more unread, else the
+    /// newest, also when that message can't be read around (it was deleted). A thread opens.
     /// Opened before the unread counts have arrived (just after sign-in), it waits for them, for
     /// at most [`OPEN_COUNTS_WAIT_MS`]: the place to open depends on them, and a newest page short
     /// of the first unread would leave the divider out of reach (#1246). It sends no read of its
     /// own: it waits for the one on its way (sign-in's), or asks for one as any view does
     /// ([`State::ensure_query`], which keeps a failed read's backoff). It doesn't wait offline,
     /// while a failed read backs off, or once a wait has timed out this session; then it opens at
-    /// the newest and the divider lands with the counts. Another open started meanwhile wins:
-    /// this one then opens nothing.
+    /// the newest and the divider lands with the counts. Another open started meanwhile wins, and
+    /// so does leaving: this one then opens nothing.
     pub async fn open_conversation_unread(
         &self,
         conversation: Conversation,
@@ -322,40 +294,37 @@ impl Core {
             }
             state.ensure_query(counts.clone());
             // No read on its way (no backend, or nobody signed in): nothing to wait for.
-            state
-                .fetching
-                .contains_key(&counts)
-                .then_some(state.reading.opens)
+            if !state.fetching.contains_key(&counts) {
+                return None;
+            }
+            state.reading.waiting = Some(conversation.clone());
+            Some(state.reading.opens)
         });
-        if let Some(mine) = waiting_as {
+        let mut timed_out = false;
+        if waiting_as.is_some() {
             let wait = std::time::Duration::from_millis(OPEN_COUNTS_WAIT_MS);
-            let timed_out = tokio::time::timeout(wait, ended).await.is_err();
-            let superseded = self.write(|state, _| {
+            timed_out = tokio::time::timeout(wait, ended).await.is_err();
+        }
+        let step = self.write(|state, _| {
+            if let Some(mine) = waiting_as {
                 if timed_out {
                     state.reading.counts_wait_spent = true;
                 }
-                state.reading.opens != mine
-            });
-            if superseded {
-                return Ok(());
+                if state.reading.opens != mine {
+                    return Step::Done;
+                }
+                state.reading.waiting = None;
             }
-        }
-        let anchor = self.read(|state| state.unread_anchor(&conversation));
-        if let Some(message_id) = anchor
-            && self
-                .open_conversation_at(conversation.clone(), message_id)
-                .await
-                .is_ok()
-        {
-            return Ok(());
-        }
-        self.open_conversation(conversation).await
+            state.begin_open(&conversation, Want::Visit)
+        });
+        self.finish_open(&conversation, step).await
     }
 
     /// Makes this the conversation on screen with a message's rows loaded, for a reply or a pin to jump
     /// to. If they're loaded already nothing is fetched, and the UI scrolls to the row. Otherwise rows
     /// come as `ListOp::Reset`, and if they don't reach the live edge the window is detached: see
     /// [`Core::at_live_edge`]. Fails if a selection holds the rows it would replace: release it first.
+    /// A jump that fails with nothing to show opens the conversation as a visit, and still fails.
     /// A thread reads to its end, so it only opens.
     pub async fn open_conversation_at(
         &self,
@@ -365,70 +334,25 @@ impl Core {
         if matches!(conversation, Conversation::Thread { .. }) {
             return self.open_conversation(conversation).await;
         }
-        let services = self.services().ok_or_else(|| unavailable("the backend"))?;
-        let begun = self.write(|state, _| {
-            state.open(&conversation);
-            let window = state.windows.get_mut(&conversation)?;
-            if window.holds_id(&message_id) {
-                return Some(Ok(None));
-            }
-            if window.is_held() {
-                return Some(Err(CoreError::Failed {
-                    message: "a selection holds the rows".into(),
-                }));
-            }
-            // Whatever is on its way for the rows these replace no longer matters.
-            window.epoch += 1;
-            Some(Ok(Some(window.begin_fetch())))
-        });
-        let epoch = match begun {
-            Some(Ok(Some(epoch))) => epoch,
-            Some(Err(error)) => return Err(error),
-            _ => return Ok(()),
-        };
-        let page = match &conversation {
-            Conversation::Channel { id } => {
-                services
-                    .backend
-                    .messages_controller_find_around_for_channel(
-                        id.clone(),
-                        message_id,
-                        Some(AROUND_LIMIT),
-                    )
-                    .await
-            }
-            Conversation::DirectMessage { id } => {
-                services
-                    .backend
-                    .messages_controller_find_around_for_group(
-                        id.clone(),
-                        message_id,
-                        Some(AROUND_LIMIT),
-                    )
-                    .await
-            }
-            Conversation::Thread { .. } => unreachable!("a thread returned above"),
-        }
-        .map_err(|error| self.backend_failed(error));
-        self.write(|state, _| {
-            let Some(window) = state.windows.get_mut(&conversation) else {
-                return;
-            };
-            if let Ok(page) = &page
-                && window.epoch == epoch
+        self.services().ok_or_else(|| unavailable("the backend"))?;
+        let step = self.write(|state, _| state.begin_open(&conversation, Want::At(message_id)));
+        let result = self.finish_open(&conversation, step).await;
+        if result.is_err() {
+            let step = self.write(|state, _| {
+                let nothing = state.main_conversation.as_ref() == Some(&conversation)
+                    && state
+                        .windows
+                        .get(&conversation)
+                        .is_some_and(|window| !window.is_loaded() && window.load.is_none());
+                nothing.then(|| state.begin_open(&conversation, Want::Visit))
+            });
+            if let Some(step) = step
+                && let Err(error) = self.finish_open(&conversation, step).await
             {
-                let present = |token: &Option<String>| {
-                    token.as_ref().filter(|token| !token.is_empty()).cloned()
-                };
-                window.apply_around_page(
-                    page.messages.clone(),
-                    present(&page.older_continuation_token),
-                    present(&page.newer_continuation_token).is_some(),
-                );
+                log::debug!("opening after a failed jump failed: {error}");
             }
-            window.end_fetch();
-        });
-        page.map(|_| ())
+        }
+        result
     }
 
     /// While a selection is held, core keeps that span of rows loaded. `None` releases it, and a
@@ -439,9 +363,10 @@ impl Core {
                 return;
             };
             window.hold(seq_range);
-            if seq_range.is_none() && window.reset_deferred {
-                window.reset_deferred = false;
-                state.request_reset(&conversation);
+            if seq_range.is_none()
+                && let Some(target) = window.reset_deferred.take()
+            {
+                state.request_reset(&conversation, target);
             }
         });
     }
@@ -566,6 +491,21 @@ impl Core {
             .map_err(|error| CoreError::Failed {
                 message: error.to_string(),
             })
+    }
+
+    /// The mark core owes for what the reader has seen (`Effect::MarkRead`).
+    pub(crate) async fn send_read_mark(&self, conversation: Conversation, message_id: String) {
+        if self
+            .mark_read(conversation.clone(), message_id)
+            .await
+            .is_err()
+        {
+            self.write(|state, _| {
+                if let Some(window) = state.windows.get_mut(&conversation) {
+                    window.mark_failed = true;
+                }
+            });
+        }
     }
 
     /// "Mark all as read" for a community: every channel of the cached list with unread messages,

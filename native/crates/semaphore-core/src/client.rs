@@ -23,7 +23,7 @@ use crate::platform::{Clock, CoreEvent, EventSink, MediaEngine};
 use crate::realtime::Realtime;
 use crate::retry::FailedQueries;
 use crate::send::PendingSend;
-use crate::store::{Window, channel_ref, project};
+use crate::store::{LoadTarget, Presence, Window, channel_ref, project};
 use std::collections::{HashMap, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
@@ -55,7 +55,9 @@ pub(crate) enum Effect {
     /// session (`commands::dictionary`).
     UploadDeviceDictionary(u64),
     ResyncWindow(Conversation),
-    ResetWindow(Conversation),
+    ResetWindow(Conversation, LoadTarget),
+    /// Mark a conversation read up to this message: the reader is at the newest.
+    MarkRead(Conversation, String),
     Send(String),
     RefreshToken,
     /// The media engine ended the call, so the server should hear this client has left it.
@@ -155,6 +157,12 @@ pub(crate) struct State {
     pub main_conversation: Option<Conversation>,
     pub thread_conversation: Option<Conversation>,
     pub use_counter: u64,
+    /// Numbers every load, across sessions.
+    pub next_load: u64,
+    /// Numbers every landing, across sessions.
+    pub next_landing: u64,
+    /// Landings to send after this change's rows.
+    pub landings: Vec<CoreEvent>,
     pub focused: bool,
     pub sends: HashMap<String, PendingSend>,
     /// Sends that were still unsettled when a session ended: gone from [`Self::sends`] without
@@ -225,7 +233,7 @@ pub(crate) struct State {
     delivering: bool,
     /// Batches of the outbox handed to the sink so far.
     delivered: u64,
-    has_services: bool,
+    pub(crate) has_services: bool,
     /// A session was established while suspended, so its socket was never asked to connect:
     /// the next reconnect that `resume` or `network_changed` decides on connects it instead.
     pub(crate) connect_on_resume: bool,
@@ -246,6 +254,9 @@ impl State {
             main_conversation: None,
             thread_conversation: None,
             use_counter: 0,
+            next_load: 0,
+            next_landing: 0,
+            landings: Vec::new(),
             focused: true,
             sends: HashMap::new(),
             ended_sends: Default::default(),
@@ -307,6 +318,9 @@ impl State {
         if self.connection != connection {
             log::debug!("connection state={connection:?}");
             self.connection = connection;
+            if connection == ConnectionState::Connected {
+                self.retry_failed_marks();
+            }
             self.outbox
                 .push(CoreEvent::ConnectionChanged { state: connection });
         }
@@ -432,7 +446,11 @@ impl State {
         if idle.len() <= KEPT_WINDOWS {
             return;
         }
-        idle.sort_by_key(|(used, _)| *used);
+        // The ones still underneath the screen go last.
+        idle.sort_by_key(|(used, conversation)| {
+            let covered = self.windows[conversation].place == Presence::Covered;
+            (covered, *used)
+        });
         let excess = idle.len() - KEPT_WINDOWS;
         for (_, conversation) in idle.into_iter().take(excess) {
             self.windows.remove(&conversation);
@@ -495,6 +513,7 @@ impl State {
             _ => std::cmp::Ordering::Equal,
         });
         self.outbox.append(&mut changes);
+        self.outbox.append(&mut self.landings);
         for id in missing_authors {
             self.ensure_query(keys::scoped(keys::USER, &id));
         }
@@ -700,6 +719,7 @@ impl Core {
             let mut state = self.lock();
             state.w4_platform.now_ms = now;
             let result = change(&mut state, now);
+            state.mark_if_reading();
             state.collect_events();
             if !state.effects.is_empty()
                 && let Some(waker) = &state.driver
@@ -862,7 +882,12 @@ impl Core {
             Effect::FetchQuery(key) => self.fetch_query(key).await,
             Effect::UploadDeviceDictionary(epoch) => self.upload_device_dictionary(epoch).await,
             Effect::ResyncWindow(conversation) => self.resync_window(conversation).await,
-            Effect::ResetWindow(conversation) => self.reset_window(conversation).await,
+            Effect::ResetWindow(conversation, target) => {
+                self.reset_window(conversation, target).await
+            }
+            Effect::MarkRead(conversation, message_id) => {
+                self.send_read_mark(conversation, message_id).await
+            }
             Effect::Send(nonce) => self.run_send(nonce).await,
             Effect::RefreshToken => self.refresh_token().await,
             Effect::LeavePresence(channel_id) => self.leave_presence(channel_id).await,
@@ -909,6 +934,9 @@ impl Core {
                 log::debug!("app focus active={focused}");
             }
             state.focused = focused;
+            if focused {
+                state.retry_failed_marks();
+            }
             if focused && let Some(conversation) = state.main_conversation.clone() {
                 state.w2_auto_read(&conversation);
                 state.w2_withdraw_conversation(&conversation, None);
