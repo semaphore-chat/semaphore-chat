@@ -1129,3 +1129,109 @@ async fn nothing_opens_in_the_old_call_while_the_next_join_waits() {
     assert_eq!(calls[1..3], ["deafened false", "muted false"]);
     assert!(calls[3].starts_with("connect "), "{calls:?}");
 }
+
+/// Deafening while the join waits for its token: the call starts deafened with the user's own mute
+/// apart from it, and unmuting meanwhile shows no open mic.
+#[tokio::test]
+async fn deafening_while_a_join_waits_for_its_token_keeps_the_mic_shut() {
+    let mut rig = Rig::with_media().signed_in().await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.token_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_voice(ROOM.into()).await });
+    while rig.core.voice().status != VoiceStatus::Connecting {
+        tokio::task::yield_now().await;
+    }
+    rig.core.set_deafened(true).await.unwrap();
+    rig.core.set_muted(false).await.unwrap();
+    assert!(rig.core.voice().muted, "deafened shows muted");
+    rig.media.calls.lock().unwrap().clear();
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    rig.settle().await;
+    assert_eq!(
+        media_calls(&rig)[..2],
+        ["deafened true", "muted false"],
+        "handed over together: the engine keeps a deafened mic shut"
+    );
+}
+
+/// A press while the join hands the engine its starting mic reaches the engine after it.
+#[tokio::test]
+async fn a_mute_pressed_while_a_join_hands_over_the_mic_is_not_overwritten() {
+    let rig = Rig::with_media().signed_in().await;
+    let core = rig.core.clone();
+    let (done, pressed) = std::sync::mpsc::channel();
+    *rig.media.on_deafen.lock().unwrap() = Some(Box::new(move || {
+        std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .build()
+                .unwrap();
+            runtime.block_on(core.set_muted(true)).unwrap();
+            done.send(()).unwrap();
+        });
+        // Long enough for a press that nothing holds back.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }));
+    rig.core.join_voice(ROOM.into()).await.unwrap();
+    pressed.recv().unwrap();
+    let calls = media_calls(&rig);
+    let last = calls.iter().rfind(|call| call.starts_with("muted"));
+    assert_eq!(last.map(String::as_str), Some("muted true"), "{calls:?}");
+}
+
+/// Ends the call muted by the room, with the user deafened or not.
+async fn ended_muted_by_the_room(deafened: bool) -> (Rig, VoiceJoinOptions) {
+    let mut rig = in_call(&["me"]).await;
+    rig.core
+        .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
+    if deafened {
+        rig.core.set_deafened(true).await.unwrap();
+    }
+    rig.core.ingest_media(CALL, room_muted());
+    rig.core.ingest_media(CALL, an_ending());
+    let options = rig.core.voice().ended.expect("ended").options;
+    rig.settle().await;
+    rig.media.calls.lock().unwrap().clear();
+    (rig, options)
+}
+
+#[tokio::test]
+async fn a_deafened_retry_keeps_the_rooms_mute_apart_from_the_users_own() {
+    let (mut rig, options) = ended_muted_by_the_room(true).await;
+    assert_eq!(
+        options,
+        VoiceJoinOptions {
+            muted: false,
+            deafened: true,
+            room_muted: true,
+        }
+    );
+    rig.core
+        .join_voice_with(ROOM.into(), options)
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert_eq!(
+        media_calls(&rig)[1..4],
+        ["deafened true", "muted false", "room muted"]
+    );
+    assert!(rig.core.voice().muted, "shown shut while deafened");
+}
+
+#[tokio::test]
+async fn an_unmute_during_a_retry_drops_the_rooms_mute() {
+    let (rig, options) = ended_muted_by_the_room(false).await;
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.token_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_voice_with(ROOM.into(), options).await });
+    while rig.core.voice().status != VoiceStatus::Connecting {
+        tokio::task::yield_now().await;
+    }
+    rig.core.set_muted(false).await.unwrap();
+    release.send(()).unwrap();
+    join.await.unwrap().unwrap();
+    let calls = media_calls(&rig);
+    assert!(!calls.contains(&"room muted".to_owned()), "{calls:?}");
+}

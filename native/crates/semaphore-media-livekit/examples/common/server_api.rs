@@ -38,6 +38,10 @@ fn call(lk_url: &str, room: &str, method: &str, body: serde_json::Value) -> serd
         body.len()
     );
     let mut stream = std::net::TcpStream::connect(host).expect("LiveKit's HTTP port");
+    // A server that stops answering fails the test rather than hanging it.
+    let timeout = Some(std::time::Duration::from_secs(20));
+    stream.set_read_timeout(timeout).expect("a read timeout");
+    stream.set_write_timeout(timeout).expect("a write timeout");
     stream.write_all(request.as_bytes()).expect("sends");
     let mut response = String::new();
     stream.read_to_string(&mut response).expect("reads");

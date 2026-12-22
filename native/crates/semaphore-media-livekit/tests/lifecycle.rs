@@ -13,7 +13,7 @@ mod server_api;
 mod token;
 
 use semaphore_core::model::{LocalShare, ScreenShareRequest, ShareResolution, VoiceStatus};
-use semaphore_core::platform::{CoreError, MediaEngine};
+use semaphore_core::platform::{CoreError, MediaEngine, MicStart};
 use semaphore_media_livekit::audio::apm::AudioProcessing;
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
 use semaphore_media_livekit::testing::{
@@ -687,4 +687,24 @@ async fn a_publish_into_a_lost_room_does_not_delay_the_rejoin() {
         published(&url, &room).is_some_and(|tracks| tracks.iter().any(|t| t == "CAMERA"))
     })
     .await;
+}
+
+/// Moving from a room that lets me send nothing: the unmute asked for the next call takes effect
+/// there, not in the room that would refuse it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_move_from_a_listen_only_room_joins_with_the_mic_asked_for() {
+    let url = server!();
+    let (a, b) = (room_name("listen"), room_name("speak"));
+    let _in_a = listener(&url, &a).await;
+    let in_b = listener(&url, &b).await;
+    let me = Peer::new(MY_HZ);
+    let listen = token::dev_token_listening(&a, "me", "me");
+    me.engine.connect(url.clone(), listen, 1).await.unwrap();
+    me.engine.start_with(2, MicStart::default());
+    me.engine.set_muted(false);
+    within("the move", me.joining(&url, &b, 2))
+        .await
+        .unwrap()
+        .expect("joins B");
+    assert_in_call(&url, &b, &me, &in_b).await;
 }

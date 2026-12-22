@@ -9,7 +9,7 @@ use crate::model::{
     VoiceEnded, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom,
     VoiceStatus, VoiceView, WatchedStream,
 };
-use crate::platform::{CoreError, CoreEvent};
+use crate::platform::{CoreError, CoreEvent, MicStart};
 use crate::resync::unavailable;
 use semaphore_wire::enums::RbacAction;
 use semaphore_wire::types as wire;
@@ -104,10 +104,10 @@ impl State {
         let room = self.voice.room.take();
         let was = self.voice.status;
         let status = status_name(was);
-        // Retry joins the room again as the call was left, never with a mic the user had turned off
-        // (see `VoiceJoinOptions`: deafened means muted).
+        // Retry joins the room again as the call was left, never with a mic the user had turned off.
+        // Their own mute only: deafened shuts the mic by itself, and undeafening restores this.
         let options = VoiceJoinOptions {
-            muted: self.voice.muted || self.voice.deafened,
+            muted: self.voice.muted,
             deafened: self.voice.deafened,
             room_muted,
         };
@@ -391,10 +391,10 @@ impl Core {
             state.call += 1;
             state.call_ended_early = None;
             if let Some(options) = options {
-                // Deafened means muted, as the web's voice controls keep it, whatever the screen sent.
-                state.voice.muted = options.muted || options.deafened;
+                state.voice.muted = options.muted;
                 state.voice.deafened = options.deafened;
             }
+            state.w4_platform.join_room_muted = options.is_some_and(|options| options.room_muted);
             state.view_changed(ViewKey::Voice);
             state.ensure_query(State::room_presence_key(&room));
             state.w4_log(now, format!("joining {}", room_kind(&room)));
@@ -465,25 +465,27 @@ impl Core {
                     },
                 )
             })?;
-            let still = self.write(|state, _| {
-                let still = state.call == call && state.voice.room.as_ref() == Some(&room);
-                if still {
+            {
+                // A press waits until the engine has what this call starts with, or it would be
+                // overwritten by what was read before it.
+                let _order = self.mic_order();
+                let start = self.write(|state, _| {
+                    if state.call != call || state.voice.room.as_ref() != Some(&room) {
+                        return None;
+                    }
                     state.w4.diagnostics.server_host = url_host(&url);
                     state.w4_platform.engine_call = call;
-                }
-                still
-            });
-            if !still {
-                return stale(false, false);
-            }
-            // The engine remembers these across calls, and what this call starts with is what's
-            // shown (as toggled meanwhile). Deafen first: undeafening restores a mute this then
-            // overrides.
-            let (muted, deafened) = self.read(|state| (state.voice.muted, state.voice.deafened));
-            media.set_deafened(deafened);
-            media.set_muted(muted);
-            if options.is_some_and(|options| options.room_muted) && !muted {
-                media.set_room_muted();
+                    // What's shown now, as toggled while this waited.
+                    Some(MicStart {
+                        muted: state.voice.muted,
+                        deafened: state.voice.deafened,
+                        room_muted: state.w4_platform.join_room_muted,
+                    })
+                });
+                let Some(start) = start else {
+                    return stale(false, false);
+                };
+                media.start_with(call, start);
             }
             media
                 .connect(url, token.token, call)
@@ -712,10 +714,11 @@ impl Core {
                 message: "You can't speak in this call".into(),
             });
         }
+        let _order = self.mic_order();
         self.write(|state, _| {
             // My own toggle: its cue, as the web's `toggleOff`/`toggleOn`. Push to talk and a
             // moderator's mute don't come through here.
-            if state.voice.muted != muted && in_call(state.voice.status) {
+            if state.voice.muted != muted && !state.voice.deafened && in_call(state.voice.status) {
                 state.push_event(CoreEvent::Sound {
                     cue: if muted {
                         SoundCue::MicMuted
@@ -725,9 +728,10 @@ impl Core {
                 });
             }
             state.voice.muted = muted;
+            state.w4_platform.join_room_muted &= muted;
             // Shown now, not when the engine's report comes back.
             if let Some(media) = &mut state.media {
-                media.muted = muted;
+                media.muted = muted || state.voice.deafened;
                 // My unmute ends a mute the room had left on.
                 media.server_muted &= muted;
             }
@@ -744,6 +748,7 @@ impl Core {
     }
 
     pub async fn set_deafened(&self, deafened: bool) -> Result<(), CoreError> {
+        let order = self.mic_order();
         let room = self.write(|state, _| {
             // Only undeafening, as the web: deafening is silent.
             if state.voice.deafened && !deafened && in_call(state.voice.status) {
@@ -764,6 +769,7 @@ impl Core {
         {
             media.set_deafened(deafened);
         }
+        drop(order);
         if let (Some(room), Some(services)) = (room, self.services()) {
             let body = wire::UpdateDeafenStateDto {
                 is_deafened: deafened,
@@ -1407,6 +1413,8 @@ impl Core {
                     .unwrap_or(100);
             }
             voice.participants = participants;
+            // Deafened shuts the mic, whatever the user's own mute says.
+            voice.muted |= voice.deafened;
             if let Some(media) = &state.media {
                 voice.muted = media.muted;
                 voice.deafened = media.deafened;

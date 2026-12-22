@@ -209,9 +209,11 @@ async fn join_deafened_implies_muted() {
     assert!(rig.core.voice().deafened);
     assert!(rig.core.voice().muted, "a deafened join is a muted one");
     let calls = media_calls(&rig);
-    let muted = calls.iter().position(|call| call == "muted true");
     let connected = calls.iter().position(|call| call.starts_with("connect "));
-    assert!(muted.is_some() && muted < connected, "{calls:?}");
+    // Deafened is what keeps the engine's mic shut: it goes before the connect, and stays.
+    let deafened = calls.iter().rposition(|call| call.starts_with("deafened "));
+    assert!(deafened.is_some() && deafened < connected, "{calls:?}");
+    assert_eq!(calls[deafened.unwrap()], "deafened true", "{calls:?}");
 }
 
 #[tokio::test]

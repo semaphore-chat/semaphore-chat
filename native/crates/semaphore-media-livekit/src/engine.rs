@@ -63,7 +63,7 @@ use semaphore_core::model::{
     ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, UserView, VideoTrackView, ViewKey,
     VoiceStatus, VoiceView, WatchedStream,
 };
-use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, ScreenShareStarted};
+use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted};
 use semaphore_core::reception::{Reception, RemoteSource, RemoteTrackInfo, reception};
 use std::borrow::Cow;
 use std::collections::HashMap;
@@ -370,7 +370,27 @@ struct Wanted {
 
 impl Wanted {
     fn mic_open(&self) -> bool {
-        !self.muted && (!self.ptt_mode || self.ptt_pressed)
+        !self.muted && !self.deafened && (!self.ptt_mode || self.ptt_pressed)
+    }
+
+    /// The mute and deafen a call begins with, in place of what the last one left.
+    fn begin(&mut self, start: MicStart) {
+        self.deafened = start.deafened;
+        self.muted_before_deafen = start.muted;
+        self.muted = start.muted || start.deafened;
+        self.forced_mute = false;
+        // The user's own mute is the stronger one: the room's must not be what lifts it.
+        if start.room_muted && !start.muted {
+            self.force_mute();
+        }
+    }
+
+    /// Muted by the room: push to talk lifts it by itself (`release_forced_mute`).
+    fn force_mute(&mut self) {
+        self.muted = true;
+        self.forced_mute = true;
+        // Undeafening mustn't bring back a mic the server shut.
+        self.muted_before_deafen = true;
     }
 
     /// Whether a tile on screen asked for `track_sid`.
@@ -460,42 +480,64 @@ type PendingHold = (
 );
 
 /// Connects we gave up on that the SDK may still finish. Each joins as us, and LiveKit then throws
-/// out whichever session of ours is newer (`DuplicateIdentity`).
+/// out whichever session of ours is newer (`DuplicateIdentity`), in that room only.
 #[derive(Default)]
 struct Abandoned {
-    running: usize,
-    /// When the last one finished.
-    ended: Option<std::time::Instant>,
-    /// When the newest connect someone waits for began: the session in use is no older.
-    since: Option<std::time::Instant>,
+    /// The rooms of the ones still running.
+    running: Vec<String>,
+    /// The rooms of the finished ones, and when each did.
+    ended: Vec<(String, std::time::Instant)>,
 }
 
 impl Abandoned {
-    /// Whether a `DuplicateIdentity` now can be our own doing: one of ours is still running, or
-    /// finished during this session's life (however long ago: the publish that finds out can take
-    /// 10 s) or just before it. A finished one answers once.
-    fn forgive(&mut self) -> bool {
-        if self.running > 0 {
+    fn finish(&mut self, room: &str, now: std::time::Instant) {
+        if let Some(index) = self.running.iter().position(|running| running == room) {
+            let room = self.running.swap_remove(index);
+            self.ended.push((room, now));
+        }
+    }
+
+    /// Whether a `DuplicateIdentity` in `room` at `now` can be our own doing: one of ours for it is
+    /// still running, or finished within `FORGIVE_FOR`. A finished one answers once.
+    fn forgive(&mut self, room: &str, now: std::time::Instant) -> bool {
+        if self.running.iter().any(|running| running == room) {
             return true;
         }
-        let ours = self
-            .ended
-            .zip(self.since)
-            .is_some_and(|(ended, since)| ended + FORGIVE_FOR >= since);
-        if ours {
-            self.ended = None;
+        self.ended
+            .retain(|(_, ended)| now.saturating_duration_since(*ended) <= FORGIVE_FOR);
+        let ours = self.ended.iter().position(|(ended, _)| ended == room);
+        if let Some(index) = ours {
+            self.ended.swap_remove(index);
         }
-        ours
+        ours.is_some()
     }
 }
 
-/// How long before a session's connect a finished one still counts: its join request can reach the
-/// server after its client stopped waiting.
-const FORGIVE_FOR: Duration = Duration::from_secs(5);
+/// How long after an abandoned connect ended its eviction can still be found out: a publish into
+/// the room it threw us out of takes 10 s to say so.
+const FORGIVE_FOR: Duration = Duration::from_secs(20);
+
+/// The room a LiveKit token is for (its `video.room` claim). A token that can't be read stands for
+/// itself, and so matches no room.
+fn token_room(token: &str) -> String {
+    use base64::Engine as _;
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|claims| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(claims)
+                .ok()
+        })
+        .and_then(|claims| serde_json::from_slice::<serde_json::Value>(&claims).ok())
+        .and_then(|claims| claims["video"]["room"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| token.to_owned())
+}
 
 /// One `Room::connect`, and whether its caller stopped waiting before it finished.
 #[derive(Default)]
 struct Connecting {
+    room: String,
     done: bool,
     given_up: bool,
 }
@@ -511,7 +553,26 @@ impl Drop for Waiting<'_> {
         let mut connecting = lock(&self.connecting);
         if !connecting.done {
             connecting.given_up = true;
-            lock(&self.inner.abandoned).running += 1;
+            lock(&self.inner.abandoned)
+                .running
+                .push(connecting.room.clone());
+        }
+    }
+}
+
+/// Held by the connect's own task: however it ends, a panic in the SDK included, it is no longer
+/// running.
+struct Running {
+    inner: Arc<Inner>,
+    connecting: Arc<Mutex<Connecting>>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let mut connecting = lock(&self.connecting);
+        connecting.done = true;
+        if connecting.given_up {
+            lock(&self.inner.abandoned).finish(&connecting.room, std::time::Instant::now());
         }
     }
 }
@@ -538,6 +599,12 @@ struct Inner {
     /// Bumped at every change of `room`.
     room_changes: watch::Sender<u64>,
     abandoned: Mutex<Abandoned>,
+    /// What the call now joining starts with its mic as, until its join has ended the call before.
+    /// Held while a setter records a press, so none is lost between here and `wanted`.
+    next_call: Mutex<Option<(u64, MicStart)>>,
+    /// Tests: the next connect's task panics.
+    #[cfg(test)]
+    panic_next_connect: AtomicBool,
     mic_source: Mutex<Option<NativeAudioSource>>,
     /// Where the mic's audio goes while a call has audio, `None` otherwise. Held while a stream
     /// is kept or dropped (never while one opens), so a device that opens late isn't kept.
@@ -831,6 +898,9 @@ impl LiveKitEngine {
                 room: RwLock::new(None),
                 room_changes: watch::channel(0).0,
                 abandoned: Mutex::default(),
+                next_call: Mutex::default(),
+                #[cfg(test)]
+                panic_next_connect: AtomicBool::new(false),
                 mic_source: Mutex::new(None),
                 mic_tx: Mutex::new(None),
                 mic_apply: Mutex::default(),
@@ -950,10 +1020,24 @@ impl LiveKitEngine {
         self.inner.snapshot.subscribe()
     }
 
+    /// What call `call`'s mic starts as, given just before its `connect`. It takes effect once the
+    /// call it replaces has ended: until then a mute or deafen shuts that call's mic at once, and
+    /// nothing opens it.
+    pub fn start_with(&self, call: u64, start: MicStart) {
+        *lock(&self.inner.next_call) = Some((call, start));
+    }
+
     /// The user's mute. Unmuting is also how a lifted server mute ends here (`set_server_muted`):
     /// as on the web, the user unmutes themselves once the server lets them.
     pub fn set_muted(&self, muted: bool) {
         let _enter = self.inner.runtime.enter_started();
+        if let Some((_, next)) = lock(&self.inner.next_call).as_mut() {
+            next.muted = muted;
+            if !muted {
+                next.room_muted = false;
+                return;
+            }
+        }
         let room = self.inner.current_room();
         // Without the right to speak an unmute changes nothing: the mic stays muted, and the lift
         // doesn't open it, as only an unmute after the lift does.
@@ -963,7 +1047,13 @@ impl LiveKitEngine {
         let unmuting = {
             let mut wanted = lock(&self.inner.wanted);
             let unmuting = wanted.muted && !muted;
-            wanted.muted = muted;
+            // Deafened, the mic stays shut: this is what undeafening restores.
+            if wanted.deafened {
+                wanted.muted_before_deafen = muted;
+                wanted.muted = true;
+            } else {
+                wanted.muted = muted;
+            }
             wanted.forced_mute = false;
             unmuting
         };
@@ -993,6 +1083,9 @@ impl LiveKitEngine {
     /// mute, but one the publish lifts in push-to-talk, and presence reapplies if it still stands.
     pub fn set_room_muted(&self) {
         let _enter = self.inner.runtime.enter_started();
+        if let Some((_, next)) = lock(&self.inner.next_call).as_mut() {
+            next.room_muted = true;
+        }
         self.inner.force_mute();
         self.inner.apply_mic_state();
         self.inner.publish_snapshot();
@@ -1001,6 +1094,12 @@ impl LiveKitEngine {
     /// Deafening mutes the mic too, and undeafening restores what it was, like the web client.
     pub fn set_deafened(&self, deafened: bool) {
         let _enter = self.inner.runtime.enter_started();
+        if let Some((_, next)) = lock(&self.inner.next_call).as_mut() {
+            next.deafened = deafened;
+            if !deafened {
+                return;
+            }
+        }
         {
             let mut wanted = lock(&self.inner.wanted);
             if wanted.deafened == deafened {
@@ -1129,7 +1228,7 @@ impl LiveKitEngine {
     /// Tests: connects given up on that are still running.
     #[doc(hidden)]
     pub fn abandoned_connects_for_test(&self) -> usize {
-        lock(&self.inner.abandoned).running
+        lock(&self.inner.abandoned).running.len()
     }
 
     /// Tests and rigs: closes the room as if the network had dropped it for good, so the engine
@@ -1531,6 +1630,10 @@ impl MediaEngine for LiveKitEngine {
         LiveKitEngine::set_room_muted(self);
     }
 
+    fn start_with(&self, call: u64, start: MicStart) {
+        LiveKitEngine::start_with(self, call, start);
+    }
+
     fn set_deafened(&self, deafened: bool) {
         LiveKitEngine::set_deafened(self, deafened);
     }
@@ -1876,6 +1979,26 @@ impl Inner {
         let _ = joins.wait_for(|latest| *latest != join).await;
     }
 
+    /// Makes `wanted` what `call` was asked to start with, if that is still waiting.
+    fn begin_call(&self, call: u64) {
+        // Held until it is applied: a press meanwhile lands on top, not underneath.
+        let mut next = lock(&self.next_call);
+        let Some((_, start)) = next.take_if(|(starting, _)| *starting == call) else {
+            return;
+        };
+        lock(&self.wanted).begin(start);
+        self.mixer.set_deafened(start.deafened);
+        if !start.muted {
+            self.server_muted.store(false, Ordering::SeqCst);
+        }
+        self.apply_mic_state();
+    }
+
+    /// `call` isn't going to start: nothing is left waiting for it.
+    fn drop_start(&self, call: u64) {
+        lock(&self.next_call).take_if(|(starting, _)| *starting == call);
+    }
+
     async fn join(
         self: Arc<Self>,
         url: String,
@@ -1890,12 +2013,16 @@ impl Inner {
         }
         let _lifecycle = self.lifecycle.lock().await;
         if self.superseded(join) {
+            self.drop_start(call);
             return Err(failed(JOIN_ABANDONED));
         }
         // The call this one replaces ends first, and everything it reports on its way out carries
         // its own number: its teardown is never stamped with the call that replaced it. Its room
         // closes in its own time.
         self.end_current(None).await;
+        // With no room left, what this call starts with can't open the old one's mic, and the old
+        // one's refusal can't drop it.
+        self.begin_call(call);
         // Only now does a report say this call: `set_status` writes the number with the status, so
         // no report pairs `call` with what the replaced call left behind.
         log::debug!("voice room connecting call={call}");
@@ -1908,7 +2035,7 @@ impl Inner {
             // connect of ours that we gave up on: once more, then.
             if joined.is_err()
                 && let Some(room) = self.current_room()
-                && lock(&self.abandoned).forgive()
+                && lock(&self.abandoned).forgive(&room.name(), std::time::Instant::now())
             {
                 log::info!("join failed with an abandoned connect of ours about: trying once more");
                 self.set_room(None);
@@ -2001,13 +2128,23 @@ impl Inner {
         let (url, token) = (url.to_owned(), token.to_owned());
         let (send, receive) = tokio::sync::oneshot::channel();
         let this = self.clone();
-        lock(&self.abandoned).since = Some(std::time::Instant::now());
         let waiting = Waiting {
             inner: self,
-            connecting: Arc::default(),
+            connecting: Arc::new(Mutex::new(Connecting {
+                room: token_room(&token),
+                ..Connecting::default()
+            })),
         };
         let connecting = waiting.connecting.clone();
         tokio::spawn(async move {
+            let running = Running {
+                inner: this.clone(),
+                connecting: connecting.clone(),
+            };
+            #[cfg(test)]
+            if this.panic_next_connect.swap(false, Ordering::SeqCst) {
+                panic!("the connect panicked (test)");
+            }
             // The retries are ours, not the SDK's (`room_options`), to stop once the caller has
             // given up: every one that reaches the server joins as us again.
             let mut retries = 0;
@@ -2029,15 +2166,7 @@ impl Inner {
             let connected = connected
                 .map(|connected| Unclaimed(Some(connected)))
                 .map_err(|error| error.to_string());
-            {
-                let mut connecting = lock(&connecting);
-                connecting.done = true;
-                if connecting.given_up {
-                    let mut abandoned = lock(&this.abandoned);
-                    abandoned.running -= 1;
-                    abandoned.ended = Some(std::time::Instant::now());
-                }
-            }
+            drop(running);
             this.held(TestPoint::Connected).await;
             // Nobody left to take it: `Unclaimed` closes it.
             let _ = send.send(connected);
@@ -2603,7 +2732,7 @@ impl Inner {
                     log::debug!("livekit room disconnected reason={reason:?}");
                     log::info!("room disconnected: {reason:?}");
                     let our_own = reason == DisconnectReason::DuplicateIdentity
-                        && lock(&self.abandoned).forgive();
+                        && lock(&self.abandoned).forgive(&room.name(), std::time::Instant::now());
                     if our_own {
                         log::info!("thrown out by a connect of ours that we gave up on: rejoining");
                     }
@@ -2805,12 +2934,7 @@ impl Inner {
     /// We may not speak: the mic shows muted and stays so when the right comes back (the user
     /// unmutes), as after a moderator's mute.
     fn lose_mic(&self) {
-        {
-            let mut wanted = lock(&self.wanted);
-            wanted.muted = true;
-            wanted.forced_mute = true;
-            wanted.muted_before_deafen = true;
-        }
+        self.force_mute();
         self.apply_mic_state();
         self.publish_snapshot();
     }
@@ -2905,13 +3029,8 @@ impl Inner {
         self.apply_server_mute(now_muted);
     }
 
-    /// The mic muted by the room: push to talk lifts it by itself (`release_forced_mute`).
     fn force_mute(&self) {
-        let mut wanted = lock(&self.wanted);
-        wanted.muted = true;
-        wanted.forced_mute = true;
-        // Undeafening mustn't bring back a mic the server shut.
-        wanted.muted_before_deafen = true;
+        lock(&self.wanted).force_mute();
     }
 
     /// A server mute mutes the mic as the user's mute does (the web's `setMicrophoneEnabled(false)`)
@@ -4903,21 +5022,131 @@ mod tests {
     #[test]
     fn a_duplicate_identity_is_forgiven_only_with_an_abandoned_connect_of_ours() {
         let now = std::time::Instant::now();
-        let mut abandoned = Abandoned {
-            since: Some(now),
-            ..Abandoned::default()
+        let mut abandoned = Abandoned::default();
+        assert!(!abandoned.forgive("a", now));
+        abandoned.running.push("a".into());
+        assert!(!abandoned.forgive("b", now), "another room");
+        assert!(
+            abandoned.forgive("a", now) && abandoned.forgive("a", now),
+            "while it runs"
+        );
+        abandoned.finish("a", now);
+        assert!(!abandoned.forgive("b", now), "another room");
+        assert!(abandoned.forgive("a", now + FORGIVE_FOR), "soon after it");
+        assert!(!abandoned.forgive("a", now + FORGIVE_FOR), "once only");
+        abandoned.running.push("a".into());
+        abandoned.finish("a", now);
+        let later = now + FORGIVE_FOR + Duration::from_secs(1);
+        assert!(!abandoned.forgive("a", later), "long after it");
+    }
+
+    #[test]
+    fn a_tokens_room_is_read_from_its_claims() {
+        use base64::Engine as _;
+        let claims =
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(r#"{"video":{"room":"a"}}"#);
+        assert_eq!(token_room(&format!("h.{claims}.s")), "a");
+        assert_eq!(token_room("nonsense"), "nonsense");
+    }
+
+    fn mic_shut(engine: &LiveKitEngine) -> bool {
+        !engine.inner.mic_gate.load(Ordering::SeqCst)
+    }
+
+    #[test]
+    fn an_unmute_while_deafened_keeps_the_mic_shut_until_undeafened() {
+        let (engine, _reports) = engine();
+        engine.set_muted(true);
+        engine.set_deafened(true);
+        engine.set_muted(false);
+        assert!(mic_shut(&engine), "deafened");
+        assert!(engine.snapshot().voice.muted);
+        engine.set_deafened(false);
+        assert!(!mic_shut(&engine), "the unmute counts from here");
+
+        engine.set_deafened(true);
+        engine.set_muted(true);
+        engine.set_deafened(false);
+        assert!(mic_shut(&engine), "muted while deafened stays muted");
+    }
+
+    /// Between `start_with` and the end of the call before, nothing opens that call's mic, and no
+    /// press is lost.
+    #[test]
+    fn what_a_call_starts_with_waits_for_the_one_before_and_takes_later_presses() {
+        let (engine, _reports) = engine();
+        engine.set_muted(true);
+        engine.start_with(2, MicStart::default());
+        engine.set_muted(false);
+        engine.set_deafened(false);
+        assert!(mic_shut(&engine), "the old call's mic stays shut");
+        engine.inner.begin_call(1);
+        assert!(mic_shut(&engine), "another call's join");
+        engine.inner.begin_call(2);
+        assert!(!mic_shut(&engine));
+
+        engine.start_with(3, MicStart::default());
+        engine.set_muted(true);
+        assert!(mic_shut(&engine), "a mute shuts at once");
+        engine.inner.begin_call(3);
+        assert!(mic_shut(&engine), "and is not overwritten");
+
+        engine.set_muted(false);
+        engine.start_with(4, MicStart::default());
+        engine.set_deafened(true);
+        engine.inner.begin_call(4);
+        assert!(mic_shut(&engine));
+        assert!(engine.snapshot().voice.deafened);
+    }
+
+    #[test]
+    fn a_rooms_mute_on_a_deafened_retry_leaves_the_talk_key_working() {
+        let (engine, _reports) = engine();
+        engine.set_ptt_mode(true);
+        let start = MicStart {
+            muted: false,
+            deafened: true,
+            room_muted: true,
         };
-        assert!(!abandoned.forgive());
-        abandoned.running = 1;
-        assert!(abandoned.forgive() && abandoned.forgive(), "while it runs");
-        abandoned.running = 0;
-        abandoned.ended = Some(now + Duration::from_secs(60));
-        assert!(abandoned.forgive(), "it ended during this session");
-        assert!(!abandoned.forgive(), "once only");
-        abandoned.ended = now.checked_sub(FORGIVE_FOR / 2);
-        assert!(abandoned.forgive(), "just before it");
-        abandoned.ended = now.checked_sub(FORGIVE_FOR * 2);
-        assert!(!abandoned.forgive(), "long before it");
+        engine.start_with(1, start);
+        engine.inner.begin_call(1);
+        engine.set_deafened(false);
+        engine.set_ptt_pressed(true);
+        assert!(mic_shut(&engine), "the room's mute holds past undeafening");
+        // As the publish of a permitted mic does.
+        engine.inner.release_forced_mute();
+        engine.set_ptt_pressed(true);
+        assert!(!mic_shut(&engine), "the key works");
+
+        // Lifted while still deafened, too.
+        engine.start_with(2, start);
+        engine.inner.begin_call(2);
+        engine.inner.release_forced_mute();
+        assert!(mic_shut(&engine), "deafened");
+        engine.set_deafened(false);
+        engine.set_ptt_pressed(true);
+        assert!(!mic_shut(&engine), "the key works");
+    }
+
+    #[test]
+    fn a_connect_that_panics_is_not_left_running() {
+        let (engine, _reports) = engine();
+        engine
+            .inner
+            .panic_next_connect
+            .store(true, Ordering::SeqCst);
+        let test_runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let joined = test_runtime.block_on(MediaEngine::connect(
+            &engine,
+            "ws://127.0.0.1:9".into(),
+            "t".into(),
+            1,
+        ));
+        assert!(joined.is_err());
+        assert_eq!(engine.abandoned_connects_for_test(), 0);
     }
 
     #[test]

@@ -97,10 +97,12 @@ jobs:
       # The same for the voice calls: join, leave, mute and devices, then joins, leaves, rejoins and
       # starts that overlap.
       - name: Voice against a real LiveKit
+        timeout-minutes: 15
         env:
           LK_STACK_NAME: ci-voice-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-voice.sh
       - name: Overlapping calls against a real LiveKit
+        timeout-minutes: 15
         env:
           LK_STACK_NAME: ci-life-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-lifecycle.sh

@@ -1279,6 +1279,8 @@ pub struct FakeMedia {
     pub screen_audio_fails: Mutex<Option<String>>,
     /// The next screen start waits for this before it returns, as an open picker does.
     pub hold_screen: Mutex<Option<oneshot::Receiver<()>>>,
+    /// Run once, inside the next `set_deafened`.
+    pub on_deafen: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// The next camera start waits for this, as a camera slow to give its first frame does.
     pub hold_camera: Mutex<Option<oneshot::Receiver<()>>>,
     pub core: Mutex<Option<Core>>,
@@ -1336,6 +1338,10 @@ impl MediaEngine for FakeMedia {
             .lock()
             .unwrap()
             .push(format!("deafened {deafened}"));
+        let hook = self.on_deafen.lock().unwrap().take();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         *self.demands.lock().unwrap() = demands;

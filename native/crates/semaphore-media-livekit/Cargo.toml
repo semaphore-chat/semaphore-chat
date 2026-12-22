@@ -19,6 +19,7 @@ log = "0.4"
 rtrb = "0.3"
 semaphore-core.workspace = true
 serde_json.workspace = true
+base64 = "0.22"
 # The OpenH264 library's pinned hash (src/openh264.rs).
 sha2 = "0.10"
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros"] }
@@ -29,7 +30,6 @@ libc = "0.2"
 
 [dev-dependencies]
 anyhow.workspace = true
-base64 = "0.22"
 gpui-kit = { workspace = true, features = ["test-support"] }
 hmac = "0.12"
 # The receive-codec filter tests/backup_codec.rs uses to stand in for a viewer without H.264.

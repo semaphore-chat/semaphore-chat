@@ -524,6 +524,8 @@ pub(crate) fn user_view(user: &semaphore_wire::types::UserEntity) -> UserView {
 
 struct Inner {
     state: Mutex<State>,
+    /// Orders the user's mic presses with a join handing the engine what the call starts with.
+    mic_order: Mutex<()>,
     clock: Arc<dyn Clock>,
     events: Arc<dyn EventSink>,
     services: Option<Services>,
@@ -578,6 +580,7 @@ impl Core {
             failure_probe: None,
             inner: Arc::new(Inner {
                 state: Mutex::new(state),
+                mic_order: Mutex::default(),
                 clock,
                 events,
                 services,
@@ -619,6 +622,15 @@ impl Core {
             .last_join_failure_report_ms
             .store(now, Ordering::Relaxed);
         true
+    }
+
+    /// Held while a mic press or a join's starting mic goes to the engine, so they reach it in the
+    /// order they changed the state. Never across a wait.
+    pub(crate) fn mic_order(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inner
+            .mic_order
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub(crate) fn services(&self) -> Option<&Services> {

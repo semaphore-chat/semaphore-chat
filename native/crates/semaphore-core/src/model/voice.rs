@@ -27,6 +27,7 @@ pub enum VoiceJoinMode {
 pub struct VoiceJoinOptions {
     /// The user's own mute.
     pub muted: bool,
+    /// Joins with the mic shut whatever `muted` says, and undeafening restores `muted`.
     pub deafened: bool,
     /// The room had muted the call that ended (Retry): not the user's mute, so push-to-talk's key
     /// works again once nothing mutes them.

@@ -1544,7 +1544,8 @@ class VoiceStore(
             callRoomName = ended.model.roomName
             callVideo = ended.room is DmCallRef && callVideo
             // Only while the app is visible; in the background it waits for the next foreground.
-            startService(ended.model.roomName, lastMicAllowed, ended.options.muted)
+            // Deafened shuts the mic too, whatever the user's own mute says.
+            startService(ended.model.roomName, lastMicAllowed, ended.options.muted || ended.options.deafened)
             publishRoom(ended.room)
             val before = lastFailure()
             val result = runCatching {
