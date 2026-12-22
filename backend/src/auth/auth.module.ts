@@ -1,7 +1,7 @@
 import { Module } from '@nestjs/common';
 import { PassportModule } from '@nestjs/passport';
 import { ConfigModule, ConfigService } from '@nestjs/config';
-import { AuthAttemptLimiter } from './auth-attempt-limiter.service';
+import { AuthAttemptLimiterModule } from './auth-attempt-limiter.module';
 import { AuthService } from './auth.service';
 import { UserModule } from '../user/user.module';
 import { LocalStrategy } from './local.strategy';
@@ -28,6 +28,7 @@ import { WsJwtAuthGuard } from './ws-jwt-auth.guard';
     PassportModule,
     DatabaseModule,
     RedisModule,
+    AuthAttemptLimiterModule,
     MailerModule,
     TokenRevocationModule,
     JwtModule.registerAsync({
@@ -41,7 +42,6 @@ import { WsJwtAuthGuard } from './ws-jwt-auth.guard';
   ],
   providers: [
     AuthService,
-    AuthAttemptLimiter,
     LocalStrategy,
     JwtStrategy,
     PasswordResetService,

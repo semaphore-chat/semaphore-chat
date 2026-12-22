@@ -44,6 +44,10 @@ import { InstanceRolesService } from '../roles/instance-roles.service';
 import { InstanceService } from '../instance/instance.service';
 import { RbacResourceType } from '@/auth/rbac-resource.decorator';
 
+import {
+  AuthAttemptLimiter,
+  loginFailureGroup,
+} from '@/auth/auth-attempt-limiter.service';
 import { lockUserForSessionRevocation } from '@/auth/session-lock.util';
 import { lockCommunityShared } from '@/channels/channel-lock.util';
 
@@ -86,6 +90,7 @@ export class UserService {
     private readonly permissionsService: PermissionsService,
     private readonly instanceRolesService: InstanceRolesService,
     private readonly instanceService: InstanceService,
+    private readonly attemptLimiter: AuthAttemptLimiter,
   ) {}
 
   async findByUsername(username: string): Promise<User | null> {
@@ -749,6 +754,11 @@ export class UserService {
     await this.sessionRevocationService.revokeAllUserSessions(
       targetUserId,
       'PASSWORD_CHANGED',
+    );
+    // As after an emailed reset: failed attempts at the old password no
+    // longer count against the new one
+    await this.attemptLimiter.clearGroup(
+      loginFailureGroup(targetUser.username),
     );
 
     this.logger.log(

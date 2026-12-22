@@ -3,6 +3,7 @@ import {
   AuthAttemptLimiter,
   LOGIN_FAILURE_LIMIT,
   LOGIN_FAILURE_WINDOW_SECONDS,
+  loginFailureGroup,
 } from './auth-attempt-limiter.service';
 import type Redis from 'ioredis';
 import type { Mocked } from '@suites/doubles.jest';
@@ -210,6 +211,84 @@ describe('AuthService', () => {
       await expect(
         limited.validateUser('owner', 'right', ATTACKER),
       ).resolves.toBeInstanceOf(UserEntity);
+    });
+
+    describe('checkPassword (signed-in user)', () => {
+      beforeEach(() => {
+        jest.spyOn(userService, 'findById').mockResolvedValue(owner);
+      });
+
+      const failChecks = async (times = LOGIN_FAILURE_LIMIT) => {
+        for (let i = 0; i < times; i++) {
+          expect(await limited.checkPassword(owner.id, 'guess')).toBe(false);
+        }
+      };
+
+      it('refuses even the right password with 429 once the limit is reached', async () => {
+        await failChecks();
+        mockBcrypt.compare.mockClear();
+
+        await expect(
+          limited.checkPassword(owner.id, 'right'),
+        ).rejects.toMatchObject({ status: 429 });
+        expect(bcrypt.compare).not.toHaveBeenCalled();
+      });
+
+      it('checks no more than the limit of guesses sent at once', async () => {
+        mockBcrypt.compare.mockClear();
+
+        const results = await Promise.allSettled(
+          Array.from({ length: LOGIN_FAILURE_LIMIT * 3 }, () =>
+            limited.checkPassword(owner.id, 'guess'),
+          ),
+        );
+
+        expect(bcrypt.compare).toHaveBeenCalledTimes(LOGIN_FAILURE_LIMIT);
+        expect(results.filter((r) => r.status === 'rejected')).toHaveLength(
+          LOGIN_FAILURE_LIMIT * 2,
+        );
+      });
+
+      it('fails open when Redis is down', async () => {
+        redis.incr.mockRejectedValue(new Error('down'));
+        await failChecks(LOGIN_FAILURE_LIMIT + 2);
+        await expect(limited.checkPassword(owner.id, 'right')).resolves.toBe(
+          true,
+        );
+      });
+
+      it('clears the count on success', async () => {
+        await failChecks(LOGIN_FAILURE_LIMIT - 1);
+        await limited.checkPassword(owner.id, 'right');
+        await failChecks(LOGIN_FAILURE_LIMIT - 1);
+
+        await expect(limited.checkPassword(owner.id, 'right')).resolves.toBe(
+          true,
+        );
+      });
+
+      it('counts each user separately', async () => {
+        await failChecks();
+
+        await expect(limited.checkPassword('other', 'right')).resolves.toBe(
+          true,
+        );
+      });
+
+      it("is lifted with the user's sign-in locks (password reset)", async () => {
+        await failChecks();
+
+        await new AuthAttemptLimiter(
+          redis as unknown as Redis,
+          createMockConfigService({
+            NODE_ENV: 'production',
+          }) as unknown as ConfigService,
+        ).clearGroup(loginFailureGroup(owner.username));
+
+        await expect(limited.checkPassword(owner.id, 'right')).resolves.toBe(
+          true,
+        );
+      });
     });
 
     it('locks at 10 failures in 15 minutes', () => {
@@ -1678,6 +1757,11 @@ describe('AuthService', () => {
   });
 
   describe('cleanExpiredTokens', () => {
+    beforeEach(() => {
+      mockDatabase.$queryRaw.mockResolvedValue([]);
+      mockDatabase.$executeRaw.mockResolvedValue(0);
+    });
+
     it('should delete expired and old consumed tokens and log counts', async () => {
       mockDatabase.refreshToken.deleteMany
         .mockResolvedValueOnce({ count: 5 })

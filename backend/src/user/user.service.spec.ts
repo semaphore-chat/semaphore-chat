@@ -35,6 +35,11 @@ import {
   RoleFactory,
 } from '@/test-utils';
 
+import {
+  AuthAttemptLimiter,
+  loginFailureGroup,
+} from '@/auth/auth-attempt-limiter.service';
+
 jest.mock('bcrypt');
 
 function instanceSettings(
@@ -81,6 +86,7 @@ describe('UserService', () => {
   let instanceRolesService: Mocked<InstanceRolesService>;
   let instanceService: Mocked<InstanceService>;
   let permissionsService: Mocked<PermissionsService>;
+  let attemptLimiter: Mocked<AuthAttemptLimiter>;
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
@@ -104,6 +110,7 @@ describe('UserService', () => {
     instanceRolesService = unitRef.get(InstanceRolesService);
     instanceService = unitRef.get(InstanceService);
     permissionsService = unitRef.get(PermissionsService);
+    attemptLimiter = unitRef.get(AuthAttemptLimiter);
 
     // Existing tests exercise the historical invite-only flow.
     instanceService.getSettings.mockResolvedValue(instanceSettings());
@@ -1229,6 +1236,22 @@ describe('UserService', () => {
         data: { hashedPassword: 'hashed-password' },
       });
       expect(result.id).toBe(target.id);
+    });
+
+    it('lifts the failed sign-in limits of the account', async () => {
+      const target = UserFactory.build({
+        role: InstanceRole.USER,
+        username: 'Forgetful',
+      });
+      mockDatabase.user.findUnique.mockResolvedValue(target);
+      mockDatabase.user.update.mockResolvedValue(target);
+      mockDatabase.refreshToken.deleteMany.mockResolvedValue({ count: 1 });
+
+      await service.setUserPassword(target.id, 'new-password-123', 'admin-id');
+
+      expect(attemptLimiter.clearGroup).toHaveBeenCalledWith(
+        loginFailureGroup('forgetful'),
+      );
     });
 
     it('hashes the new password (bcrypt) before the transaction', async () => {

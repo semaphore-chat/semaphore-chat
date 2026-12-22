@@ -36,6 +36,11 @@ export function loginFailureKey(
   return `login-fail:${username.toLocaleLowerCase()}:${clientRateKey(ip)}`;
 }
 
+/** Key of a signed-in user's wrong passwords (AuthService.checkPassword). */
+export function passwordCheckFailureKey(userId: string): string {
+  return `password-check-fail:${userId}`;
+}
+
 /** Group (see recordAttempt) of every loginFailureKey of one username. */
 export function loginFailureGroup(username: string): string {
   return `login-fail-keys:${username.toLocaleLowerCase()}`;
