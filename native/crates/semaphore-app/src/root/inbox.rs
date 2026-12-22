@@ -681,7 +681,6 @@ impl AppRoot {
         }
     }
 
-    /// The shell went somewhere: the DM header and list's selection, and the level menu's channel.
     /// Loads the community's channels' notification levels in the background, for the dimming
     /// of muted ones. Core paces it, and does it once a session.
     fn load_channel_levels(&self, community_id: &str) {
@@ -694,6 +693,7 @@ impl AppRoot {
             .fire(async move { core.load_channel_levels(community_id).await });
     }
 
+    /// The shell went somewhere: the DM header and list's selection, and the level menu's channel.
     pub(super) fn inbox_navigated(&mut self, route: &Route, cx: &mut Context<Self>) {
         if let Some(community_id) = route.community_id() {
             self.load_channel_levels(community_id);
