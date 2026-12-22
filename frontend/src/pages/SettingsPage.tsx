@@ -31,6 +31,7 @@ import NotificationSettings from '../components/Settings/NotificationSettings';
 import InstallAppSettings from '../components/Settings/InstallAppSettings';
 import NativeAppSettings from '../components/Settings/NativeAppSettings';
 import { useNativeAppPlatform } from '../hooks/useNativeAppPlatform';
+import { useNativeMove } from '../data/nativeMove';
 import VoiceSettings from '../components/Settings/VoiceSettings';
 import SessionsSettings from '../components/Settings/SessionsSettings';
 import SettingsCardSkeleton from '../components/Settings/SettingsCardSkeleton';
@@ -284,6 +285,7 @@ const SettingsPage: React.FC = () => {
   const { supported: showPrivacy } = usePrivacySettings();
 
   const nativeApp = useNativeAppPlatform();
+  const nativeMove = useNativeMove();
 
   // Section nav for the desktop form shell; the Electron-only section only when present.
   const sections: FormPageSection[] = [
@@ -292,7 +294,7 @@ const SettingsPage: React.FC = () => {
     { id: 'settings-appearance', label: 'Appearance' },
     ...(showPrivacy ? [{ id: 'settings-privacy', label: 'Privacy' }] : []),
     { id: 'settings-sessions', label: 'Sessions' },
-    ...(nativeApp ? [{ id: 'settings-app', label: 'Get the app' }] : []),
+    ...(nativeApp || nativeMove ? [{ id: 'settings-app', label: 'Get the app' }] : []),
     ...(isElectronApp ? [{ id: 'settings-desktop-app', label: 'Desktop app' }] : []),
   ];
   const [activeSection, scrollToSection] = useScrollSpy(sections.map((section) => section.id));
@@ -524,7 +526,7 @@ const SettingsPage: React.FC = () => {
         <SessionsSettings />
       </Box>
 
-      {/* The native app for this device (web only) */}
+      {/* The native app for this device, or the desktop app's move to it */}
       <NativeAppSettings />
 
       {/* Backend Configuration Section (Electron only) */}

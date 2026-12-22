@@ -71,7 +71,9 @@ const native = vi.hoisted(() => ({
     dismiss(): void;
   },
   open: vi.fn(),
+  move: null as null | { moved: boolean; text: string; actionLabel: string; onAction(): void; onLater(): void },
 }));
+vi.mock('../../../data/nativeMove', () => ({ useNativeMoveNotice: () => native.move }));
 vi.mock('../../../data/nativeAppNudge', () => ({
   useNativeAppNudge: () => native.nudge,
   openInNewTab: native.open,
@@ -88,6 +90,7 @@ const SIX: ShellBannersModel = {
   webUpdate: { onReload: noop },
   install: { ios: false, onInstall: noop, onDismiss: noop },
   nativeApp,
+  nativeMove: null,
 };
 
 function renderBanners(model: Partial<ShellBannersModel>) {
@@ -470,5 +473,39 @@ describe('useShellBannersModel (from the shared state)', () => {
     });
     expect(navigate).not.toHaveBeenCalled();
     expect(accept).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the desktop app's notice of the native app", () => {
+  const move = (over: Partial<NonNullable<ShellBannersModel['nativeMove']>> = {}) => ({
+    moved: false,
+    text: 'Semaphore Chat has a new desktop app that replaces this one.',
+    actionLabel: 'Get the new app',
+    onAction: vi.fn(),
+    onLater: vi.fn(),
+    ...over,
+  });
+
+  it('shows its text with its action and Later', async () => {
+    const nativeMove = move();
+    const { user } = renderBanners({ nativeMove });
+    expect(screen.getByText('Semaphore Chat has a new desktop app that replaces this one.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Get the new app' }));
+    await user.click(screen.getByRole('button', { name: 'Later' }));
+    expect(nativeMove.onAction).toHaveBeenCalledTimes(1);
+    expect(nativeMove.onLater).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(Object.entries({
+    incomingCall: call,
+    connection: 'offline' as const,
+    signIn: SIX.signIn,
+    update: SIX.update,
+    downloading: { state: 'downloading' as const, progress: 10 },
+    webUpdate: SIX.webUpdate,
+    install: SIX.install,
+  }))('never stacks on another banner (%s)', (key, value) => {
+    const model = { ...NO_BANNERS, nativeMove: move(), [key === 'downloading' ? 'update' : key]: value };
+    expect(visibleBanners(model, 'wide')).not.toContain('nativeMove');
   });
 });

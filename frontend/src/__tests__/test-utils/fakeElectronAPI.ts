@@ -63,6 +63,8 @@ export function createFakeElectronAPI<O extends Partial<ElectronAPI> = Record<ne
     getSettings: () => Promise.resolve({}),
     setSetting: () => Promise.resolve(undefined),
     saveNativeHandover: () => Promise.resolve(),
+    getNativeMove: () => Promise.resolve({ package: null, moved: false }),
+    openNativeAppDownload: () => Promise.resolve(),
     storeRefreshToken: () =>
       Promise.resolve<SecureStorageStoreResult>({ stored: true, availability: 'available' }),
     getRefreshToken: () => Promise.resolve(null),
