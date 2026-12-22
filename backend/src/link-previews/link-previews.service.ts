@@ -36,10 +36,8 @@ export class LinkPreviewsService {
     // an update) — see LinkPreviewJobData for the same narrowing.
     serverEvent: typeof ServerEvents.UPDATE_MESSAGE,
   ): Promise<void> {
-    const text = flattenSpansToDisplayText(spans);
-    if (!text) return;
-
-    const urls = extractUrls(text);
+    // An edit can leave no text at all: its old previews go too
+    const urls = extractUrls(flattenSpansToDisplayText(spans) ?? '');
 
     // No URLs → clear any stale previews from a previous edit
     if (urls.length === 0) {

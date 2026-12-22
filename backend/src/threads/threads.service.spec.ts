@@ -716,6 +716,7 @@ describe('ThreadsService', () => {
         expect.objectContaining({
           where: {
             parentMessageId,
+            sentAt: { gte: sentAt },
             OR: [
               { sentAt: { gt: sentAt } },
               { sentAt, id: { gt: 'cursor-id-123' } },

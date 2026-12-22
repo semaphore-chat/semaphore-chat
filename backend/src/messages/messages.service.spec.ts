@@ -940,7 +940,7 @@ describe('MessagesService', () => {
       mockDatabase.readReceipt.findMany.mockResolvedValueOnce([
         { lastReadMessageId: 'msg-2' },
       ]);
-      mockDatabase.message.findFirst.mockResolvedValueOnce({ id: 'msg-1' });
+      mockDatabase.$queryRaw.mockResolvedValueOnce([{ id: 'msg-1' }]);
       mockDatabase.message.delete.mockResolvedValue(
         buildMessageWithIncludes({ id: 'msg-2' }),
       );
@@ -1073,6 +1073,7 @@ describe('MessagesService', () => {
           where: {
             channelId,
             parentMessageId: null,
+            sentAt: { lte: sentAt },
             OR: [{ sentAt: { lt: sentAt } }, { sentAt, id: { lt: 'msg-50' } }],
           },
           orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],

@@ -778,6 +778,22 @@ describe('ChannelsService', () => {
       );
     });
 
+    it('tells clients only once the channel is deleted', async () => {
+      const channel = ChannelFactory.build();
+      mockDatabase.channel.findUnique.mockResolvedValue(channel);
+      mockDatabase.channel.delete.mockRejectedValueOnce(new Error('timeout'));
+
+      await expect(service.remove(channel.id)).rejects.toThrow();
+      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+
+      await service.remove(channel.id);
+      expect(
+        jest.mocked(websocketService.sendToRoom).mock.invocationCallOrder[0],
+      ).toBeGreaterThan(
+        mockDatabase.channel.delete.mock.invocationCallOrder[1],
+      );
+    });
+
     it('emits the channel type for a deleted voice channel after the database delete', async () => {
       const channel = ChannelFactory.buildVoice();
 

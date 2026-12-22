@@ -12,6 +12,9 @@ import { ChannelAccessService } from '@/roles/channel-access.service';
 import { PermissionsService } from '@/roles/permissions.service';
 import { DatabaseService } from '@/database/database.service';
 import {
+  assertFilesStillLive,
+  lockForDelete,
+  lockForEdit,
   releaseMessageFiles,
   releaseRemovedAttachments,
 } from '@/common/utils/file-release.utils';
@@ -25,9 +28,18 @@ import {
   encodePageToken,
   readPageToken,
 } from '@/common/utils/page-token.utils';
+import { isPrismaError } from '@/common/utils/prisma.utils';
 import { Prisma, SpanType } from '@prisma/client';
 import { MESSAGE_INCLUDE_WITH_REPLY, toMessageDto } from './message.mapper';
 import { ErrorCode } from '@semaphore-chat/shared';
+
+/** Postgres aborted the transaction to break a lock cycle. */
+function isDeadlock(error: unknown): boolean {
+  return (
+    isPrismaError(error, 'P2034') ||
+    (error instanceof Error && /40P01|deadlock detected/i.test(error.message))
+  );
+}
 
 @Injectable()
 export class MessagesService {
@@ -151,27 +163,37 @@ export class MessagesService {
     assertMessageLength(spans);
 
     const searchText = flattenSpansToText(spans);
-    const message = await this.databaseService.message.create({
-      data: {
-        ...data,
-        searchText,
-        parentMessageId: data.parentMessageId ?? null,
-        spans: {
-          create: spans.map((span, i) => ({ position: i, ...span })),
+    const insert = (db: Prisma.TransactionClient) =>
+      db.message.create({
+        data: {
+          ...data,
+          searchText,
+          parentMessageId: data.parentMessageId ?? null,
+          spans: {
+            create: spans.map((span, i) => ({ position: i, ...span })),
+          },
+          ...(attachments && attachments.length > 0
+            ? {
+                attachments: {
+                  create: attachments.map((fileId, i) => ({
+                    fileId,
+                    position: i,
+                  })),
+                },
+              }
+            : {}),
         },
-        ...(attachments && attachments.length > 0
-          ? {
-              attachments: {
-                create: attachments.map((fileId, i) => ({
-                  fileId,
-                  position: i,
-                })),
-              },
-            }
-          : {}),
-      },
-      include: MESSAGE_INCLUDE_WITH_REPLY,
-    });
+        include: MESSAGE_INCLUDE_WITH_REPLY,
+      });
+
+    const message =
+      attachments && attachments.length > 0
+        ? await this.databaseService.$transaction(async (tx) => {
+            const created = await insert(tx);
+            await assertFilesStillLive(tx, attachments);
+            return created;
+          })
+        : await insert(this.databaseService);
 
     return toMessageDto(message);
   }
@@ -208,18 +230,21 @@ export class MessagesService {
 
     for (const { lastReadMessageId } of receipts) {
       const read = doomed.find((m) => m.id === lastReadMessageId)!;
-      const older = await tx.message.findFirst({
-        where: {
-          ...(read.channelId
-            ? { channelId: read.channelId }
-            : { directMessageGroupId: read.directMessageGroupId }),
-          parentMessageId: null,
-          sentAt: { lte: read.sentAt },
-          id: { notIn: doomedIds },
-        },
-        orderBy: [{ sentAt: 'desc' }, { id: 'desc' }],
-        select: { id: true },
-      });
+      const place = read.channelId
+        ? Prisma.sql`"channelId" = ${read.channelId}`
+        : Prisma.sql`"directMessageGroupId" = ${read.directMessageGroupId}`;
+      // "sentAt" is a UTC timestamp without time zone
+      const sentAt = read.sentAt.toISOString().replace('Z', '');
+      // FOR KEY SHARE: waits for a delete of the candidate that is under way,
+      // then takes the next older message that still exists
+      const [older] = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "Message"
+        WHERE ${place} AND "parentMessageId" IS NULL
+          AND "sentAt" <= ${sentAt}::timestamp(3)
+          AND "id" NOT IN (${Prisma.join(doomedIds)})
+        ORDER BY "sentAt" DESC, "id" DESC
+        LIMIT 1
+        FOR KEY SHARE`;
       if (older) {
         await tx.readReceipt.updateMany({
           where: { lastReadMessageId },
@@ -432,6 +457,12 @@ export class MessagesService {
     return this.databaseService.$transaction(
       async (tx: Prisma.TransactionClient) => {
         const dataToUpdate: Record<string, unknown> = {};
+        const removedAttachments = updateMessageDto.attachments
+          ? (originalAttachments ?? []).filter(
+              (oldId) => !updateMessageDto.attachments!.includes(oldId),
+            )
+          : [];
+        await lockForEdit(tx, id, removedAttachments.length > 0);
 
         if (sanitizedSpans) {
           // An edit must also fit the limit, even if the message was longer
@@ -480,20 +511,16 @@ export class MessagesService {
                 position: existingIds.size + i,
               })),
             });
+            await assertFilesStillLive(tx, toAdd);
           }
 
           // Release removed files
-          if (originalAttachments && Array.isArray(originalAttachments)) {
-            const removedAttachments = originalAttachments.filter(
-              (oldId) => !newAttachmentIds.includes(oldId),
-            );
-            if (removedAttachments.length > 0) {
-              const { authorId } = await tx.message.findUniqueOrThrow({
-                where: { id },
-                select: { authorId: true },
-              });
-              await releaseRemovedAttachments(tx, authorId, removedAttachments);
-            }
+          if (removedAttachments.length > 0) {
+            const { authorId } = await tx.message.findUniqueOrThrow({
+              where: { id },
+              select: { authorId: true },
+            });
+            await releaseRemovedAttachments(tx, authorId, removedAttachments);
           }
         }
 
@@ -513,14 +540,27 @@ export class MessagesService {
   }
 
   async remove(id: string) {
+    try {
+      return await this.removeInTransaction(id);
+    } catch (error) {
+      // Deleting two messages where one quotes or precedes the other can
+      // deadlock; the one Postgres aborts goes through on a second try
+      if (!isDeadlock(error)) throw error;
+      return this.removeInTransaction(id);
+    }
+  }
+
+  private removeInTransaction(id: string) {
     return this.databaseService.$transaction(
       async (tx: Prisma.TransactionClient) => {
+        const doomed = Prisma.sql`(m."id" = ${id} OR m."parentMessageId" = ${id})`;
+        await lockForDelete(tx, doomed, {
+          withAuthors: true,
+          parentOfMessageId: id,
+        });
         // Before the deletes below cascade: release the files of the message
         // and its thread, and move the read receipts that point at them.
-        await releaseMessageFiles(
-          tx,
-          Prisma.sql`(m."id" = ${id} OR m."parentMessageId" = ${id})`,
-        );
+        await releaseMessageFiles(tx, doomed);
         await this.moveReadReceipts(tx, id);
 
         // 1. Cascade-delete thread replies
@@ -626,6 +666,7 @@ export class MessagesService {
   async addAttachment(messageId: string, fileId?: string) {
     return this.databaseService.$transaction(async (tx) => {
       if (fileId) {
+        await lockForEdit(tx, messageId, false);
         // Get current max position for ordering
         const maxPos = await tx.messageAttachment.aggregate({
           where: { messageId },
@@ -646,6 +687,7 @@ export class MessagesService {
             }),
           );
         }
+        await assertFilesStillLive(tx, [fileId]);
       }
 
       const msg = await tx.message.findUnique({

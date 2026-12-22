@@ -36,7 +36,8 @@ export async function readPageToken(
   db: MessageLookup,
   token: string,
 ): Promise<PageKey | null> {
-  const encoded = /^(\d{1,15})_(.+)$/.exec(token);
+  // At most 14 digits: longer numbers are past what a Date or the database holds
+  const encoded = /^(\d{1,14})_(.+)$/.exec(token);
   if (encoded) {
     return { sentAt: new Date(Number(encoded[1])), id: encoded[2] };
   }
@@ -50,6 +51,8 @@ export async function readPageToken(
 export function afterPageKey({ sentAt, id }: PageKey, order: 'asc' | 'desc') {
   const beyond = order === 'asc' ? 'gt' : 'lt';
   return {
+    // Implied by the OR; stated so the index scan starts at the key
+    sentAt: { [`${beyond}e`]: sentAt },
     OR: [{ sentAt: { [beyond]: sentAt } }, { sentAt, id: { [beyond]: id } }],
   };
 }

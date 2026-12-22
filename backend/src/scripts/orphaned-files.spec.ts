@@ -3,6 +3,7 @@ import * as os from 'os';
 import * as path from 'path';
 import {
   FileRow,
+  isApplicationFile,
   listLocalFiles,
   parseOptions,
   run,
@@ -62,14 +63,29 @@ describe('orphaned files script', () => {
   });
 
   it('deletes only old files with a name the application gives', async () => {
-    const { deleted, left } = await go(['--delete']);
+    const { deleted, left } = await go(['--delete', '--allow-mostly-orphans']);
     expect(names(deleted)).toEqual([ORPHAN]);
     expect(left).toEqual([UPLOAD, RECENT, 'notes.txt']);
   });
 
+  it('refuses when more than half of the files have no row', async () => {
+    const { remove, refused } = await go(['--delete']);
+    expect(remove).not.toHaveBeenCalled();
+    expect(refused).toEqual(['LOCAL']);
+  });
+
+  it('deletes nothing from a storage type with no row at all', async () => {
+    const { remove, refused } = await go(
+      ['--delete', '--allow-mostly-orphans'],
+      [],
+    );
+    expect(remove).not.toHaveBeenCalled();
+    expect(refused).toEqual(['LOCAL']);
+  });
+
   it('deletes nothing when no file of any row is found', async () => {
     const { remove } = await go(
-      ['--delete'],
+      ['--delete', '--allow-mostly-orphans'],
       [
         {
           storageType: 'LOCAL',
@@ -102,6 +118,29 @@ describe('orphaned files script', () => {
       () => {},
     );
     expect(names(orphans)).toEqual([ORPHAN]);
+  });
+
+  it.each([
+    [ORPHAN, true],
+    [`thumbnails/${'1'.repeat(36)}.jpg`, true],
+    [`backup/${ORPHAN}`, false],
+    [`other/thumbnails/${'1'.repeat(36)}.jpg`, false],
+    ['replay-1700000000000.mp4', false],
+  ])('treats the S3 key %s as ours: %s', (key, ours) => {
+    const object = { storage: 'S3', key, size: 1, modifiedAt: new Date(0) };
+    expect(isApplicationFile(object as StoredObject)).toBe(ours);
+  });
+
+  it('matches local files by their place under the root', async () => {
+    const clip = `${'2'.repeat(36)}/replay-1700000000000.mp4`;
+    for (const name of [`backup/${ORPHAN}`, clip]) {
+      await fs.mkdir(path.dirname(path.join(dir, name)), { recursive: true });
+      await fs.writeFile(path.join(dir, name), 'x');
+    }
+    const found = await listLocalFiles(dir);
+    const ours = found.filter(isApplicationFile).map((o) => o.relativePath);
+    expect(ours).toContain(clip);
+    expect(ours).not.toContain(`backup/${ORPHAN}`);
   });
 
   it('refuses a zero age limit and unknown arguments', () => {

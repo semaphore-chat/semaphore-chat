@@ -57,21 +57,17 @@ describe('LinkPreviewsService', () => {
   });
 
   describe('processMessageLinkPreviews', () => {
-    it('should return early when spans have no text', async () => {
-      await service.processMessageLinkPreviews(
-        messageId,
-        [],
-        roomId,
-        serverEvent,
-      );
+    it.each([
+      ['no spans', []],
+      ['only null or empty text', [{ text: null }, { text: '' }]],
+    ])('clears old previews when an edit leaves %s', async (_name, spans) => {
+      mockDatabase.message.findUnique
+        .mockResolvedValueOnce({
+          linkPreviews: [{ url: 'https://a.example' }],
+          deletedAt: null,
+        })
+        .mockResolvedValueOnce(null);
 
-      expect(mockDatabase.message.findUnique).not.toHaveBeenCalled();
-      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
-      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
-    });
-
-    it('should return early when spans contain only null/empty text', async () => {
-      const spans = [{ text: null }, { text: '' }];
       await service.processMessageLinkPreviews(
         messageId,
         spans,
@@ -79,8 +75,10 @@ describe('LinkPreviewsService', () => {
         serverEvent,
       );
 
-      expect(mockDatabase.message.findUnique).not.toHaveBeenCalled();
-      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+      expect(mockDatabase.message.update).toHaveBeenCalledWith({
+        where: { id: messageId },
+        data: { linkPreviews: Prisma.DbNull },
+      });
     });
 
     it('should not fetch or broadcast when text has no URLs and no stale previews', async () => {

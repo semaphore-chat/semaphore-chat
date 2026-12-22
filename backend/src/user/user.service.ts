@@ -5,7 +5,10 @@ import {
   NotFoundException,
   Logger,
 } from '@nestjs/common';
-import { releaseOwnedFiles } from '@/common/utils/file-release.utils';
+import {
+  BULK_DELETE_TRANSACTION,
+  releaseOwnedFiles,
+} from '@/common/utils/file-release.utils';
 import {
   Friendship,
   FriendshipStatus,
@@ -804,9 +807,12 @@ export class UserService {
     // Delete user and cascade will handle related records. Their own files
     // (avatar, banner, clips) would cascade too, so release those first.
     await this.databaseService.$transaction(async (tx) => {
+      // The account first, like every delete that changes storage use
+      await tx.$queryRaw`
+        SELECT "id" FROM "User" WHERE "id" = ${targetUserId} FOR UPDATE`;
       await releaseOwnedFiles(tx, { userId: targetUserId });
       await tx.user.delete({ where: { id: targetUserId } });
-    });
+    }, BULK_DELETE_TRANSACTION);
 
     // As a block does: the other person's list refetches, its alert goes
     for (const { id, userAId, userBId, status } of pendingRequests) {

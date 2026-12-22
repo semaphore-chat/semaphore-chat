@@ -31,8 +31,11 @@ docker compose exec backend node dist/src/scripts/orphaned-files.js --delete
 `--delete` removes only files that:
 
 - have not changed for 7 days (change with `--min-age-days=N`, at least 1), and
-- have a name the application gives a file (an upload, a thumbnail or a replay clip). Anything else in the directory or bucket is listed but left alone.
+- are named and placed the way the application stores them: in S3, the whole key is an upload's 32-character name or `thumbnails/<id>.jpg`; on local storage, the same relative to the upload directory, or a replay clip in the clips directory. Anything else is listed but left alone.
 
-If the database has files in a storage type and none of them is found there, nothing is deleted from it: the script is probably looking in the wrong directory or bucket.
+It deletes nothing from a storage type, and exits with an error, when:
 
-Do not run it against a directory or bucket that another Semaphore Chat instance also uses: the other instance's files have no row in this database.
+- none of the files listed there has a database row (for example an empty or wrong database, or the wrong bucket), or
+- more than half of them have no row. If you have checked the list and that is expected, add `--allow-mostly-orphans`.
+
+**Shared directories and buckets.** Do not run `--delete` against a directory or bucket that anything else writes to: another Semaphore Chat instance, a restored or staging copy of this one, or another application. Their files have no row in this database, and another instance's files have the same names as this one's, so the name check cannot tell them apart.

@@ -3,6 +3,7 @@
  * It only reports unless `--delete` is given.
  *
  *   node dist/src/scripts/orphaned-files.js [--delete] [--min-age-days=7]
+ *     [--allow-mostly-orphans]
  *
  * See docs-site/docs/operations/orphaned-files.md.
  */
@@ -22,6 +23,8 @@ export interface StoredObject {
   key: string;
   size: number;
   modifiedAt: Date;
+  /** LOCAL only: the path relative to the directory it was listed from. */
+  relativePath?: string;
 }
 
 export interface FileRow {
@@ -33,15 +36,23 @@ export interface FileRow {
 export interface Options {
   delete: boolean;
   minAgeDays: number;
+  /** Delete even where most of the listing has no database row. */
+  allowMostlyOrphans: boolean;
 }
 
 export const DEFAULT_MIN_AGE_DAYS = 7;
 
 export function parseOptions(args: string[]): Options {
-  const options = { delete: false, minAgeDays: DEFAULT_MIN_AGE_DAYS };
+  const options = {
+    delete: false,
+    minAgeDays: DEFAULT_MIN_AGE_DAYS,
+    allowMostlyOrphans: false,
+  };
   for (const arg of args) {
     const age = /^--min-age-days=(\d+)$/.exec(arg);
     if (arg === '--delete') options.delete = true;
+    else if (arg === '--allow-mostly-orphans')
+      options.allowMostlyOrphans = true;
     else if (age) options.minAgeDays = Number(age[1]);
     else throw new Error(`Unknown argument: ${arg}`);
   }
@@ -78,6 +89,7 @@ export async function listLocalFiles(
           key: full,
           size: stats.size,
           modifiedAt: stats.mtime,
+          relativePath: path.relative(path.resolve(root), full),
         });
       }
     }
@@ -109,23 +121,28 @@ export async function listS3Objects(
   return found;
 }
 
-/** Only names this application gives a file are ever deleted. */
-export function isApplicationFile(key: string): boolean {
-  const name = path.basename(key);
-  const parent = path.basename(path.dirname(key));
-  return (
-    // An upload (multer's name)
-    /^[0-9a-f]{32}$/.test(name) ||
-    (parent === 'thumbnails' && /^[0-9a-f-]{36}\.jpg(\.tmp)?$/.test(name)) ||
-    /^replay-\d+[\w-]*\.mp4$/.test(name)
-  );
+const UUID = '[0-9a-f-]{36}';
+/** An upload (multer's name) or a video or image thumbnail, as S3 keys. */
+const APPLICATION_KEY = new RegExp(`^([0-9a-f]{32}|thumbnails/${UUID}\\.jpg)$`);
+/** The same relative to a local root, plus scratch thumbnails and clips. */
+const APPLICATION_PATH = new RegExp(
+  `^([0-9a-f]{32}|thumbnails/${UUID}\\.jpg(\\.tmp)?|(${UUID}/)?replay-\\d+[\\w-]*\\.mp4)$`,
+);
+
+/**
+ * Only files where and as this application stores them are ever deleted: the
+ * whole S3 key, or the whole path under a local directory, has to fit.
+ */
+export function isApplicationFile(object: StoredObject): boolean {
+  if (object.storage === StorageType.S3) {
+    return APPLICATION_KEY.test(object.key);
+  }
+  return APPLICATION_PATH.test(object.relativePath ?? '');
 }
 
 export function findOrphans(objects: StoredObject[], rows: FileRow[]) {
   const referenced = new Set<string>();
-  const rowStorages = new Set<StorageType>();
   for (const row of rows) {
-    rowStorages.add(row.storageType);
     for (const stored of [row.storagePath, row.thumbnailPath]) {
       if (!stored) continue;
       const key =
@@ -133,19 +150,38 @@ export function findOrphans(objects: StoredObject[], rows: FileRow[]) {
       referenced.add(`${row.storageType}:${key}`);
     }
   }
-  const matched = new Set<StorageType>();
-  const orphans: StoredObject[] = [];
-  for (const object of objects) {
-    if (referenced.has(`${object.storage}:${object.key}`)) {
-      matched.add(object.storage);
-    } else {
-      orphans.push(object);
+  return objects.filter(
+    (object) => !referenced.has(`${object.storage}:${object.key}`),
+  );
+}
+
+/**
+ * Why nothing may be deleted from a storage type, for each that has orphans
+ * and looks wrong: most likely the script and the database don't belong
+ * together.
+ */
+function findRefusals(
+  objects: StoredObject[],
+  orphans: StoredObject[],
+  allowMostlyOrphans: boolean,
+): Map<StorageType, string> {
+  const refusals = new Map<StorageType, string>();
+  for (const storage of new Set(orphans.map((o) => o.storage))) {
+    const listed = objects.filter((o) => o.storage === storage).length;
+    const orphaned = orphans.filter((o) => o.storage === storage).length;
+    if (orphaned === listed) {
+      refusals.set(
+        storage,
+        `none of the ${listed} listed files has a database row. Check the database and storage settings.`,
+      );
+    } else if (orphaned * 2 > listed && !allowMostlyOrphans) {
+      refusals.set(
+        storage,
+        `${orphaned} of ${listed} listed files have no database row, more than half. Check the list, then add --allow-mostly-orphans.`,
+      );
     }
   }
-  // Rows exist but not one of their files was listed: the script is most
-  // likely looking in the wrong directory or bucket
-  const unmatched = [...rowStorages].filter((type) => !matched.has(type));
-  return { orphans, unmatched };
+  return refusals;
 }
 
 export async function run(
@@ -155,8 +191,12 @@ export async function run(
   remove: (object: StoredObject) => Promise<void>,
   log: (line: string) => void,
   now = new Date(),
-): Promise<{ orphans: StoredObject[]; deleted: StoredObject[] }> {
-  const { orphans, unmatched } = findOrphans(objects, rows);
+): Promise<{
+  orphans: StoredObject[];
+  deleted: StoredObject[];
+  refused: StorageType[];
+}> {
+  const orphans = findOrphans(objects, rows);
   let bytes = 0;
   for (const orphan of orphans) {
     bytes += orphan.size;
@@ -169,30 +209,29 @@ export async function run(
   const deleted: StoredObject[] = [];
   if (!options.delete) {
     log('Nothing was deleted. Run with --delete to remove them.');
-    return { orphans, deleted };
+    return { orphans, deleted, refused: [] };
   }
 
+  const refusals = findRefusals(objects, orphans, options.allowMostlyOrphans);
   const cutoff = now.getTime() - options.minAgeDays * 24 * 60 * 60 * 1000;
   for (const orphan of orphans) {
     if (
-      unmatched.includes(orphan.storage) ||
+      refusals.has(orphan.storage) ||
       orphan.modifiedAt.getTime() > cutoff ||
-      !isApplicationFile(orphan.key)
+      !isApplicationFile(orphan)
     ) {
       continue;
     }
     await remove(orphan);
     deleted.push(orphan);
   }
-  for (const storage of unmatched) {
-    log(
-      `Nothing deleted from ${storage}: the database has ${storage} files, but none of them is in the listing. Check the storage settings.`,
-    );
+  for (const [storage, reason] of refusals) {
+    log(`Refusing to delete from ${storage}: ${reason}`);
   }
   log(
     `Deleted ${deleted.length} of them (older than ${options.minAgeDays} days, with a name the application gives).`,
   );
-  return { orphans, deleted };
+  return { orphans, deleted, refused: [...refusals.keys()] };
 }
 
 async function main(): Promise<void> {
@@ -244,7 +283,7 @@ async function main(): Promise<void> {
     const rows = await db.file.findMany({
       select: { storageType: true, storagePath: true, thumbnailPath: true },
     });
-    await run(
+    const { refused } = await run(
       options,
       objects,
       rows,
@@ -259,6 +298,7 @@ async function main(): Promise<void> {
       },
       (line) => console.log(line),
     );
+    if (refused.length > 0) process.exitCode = 1;
   } finally {
     await db.$disconnect();
   }

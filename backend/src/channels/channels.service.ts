@@ -20,7 +20,11 @@ import {
 import { WebsocketService } from '@/websocket/websocket.service';
 import { Channel as SharedChannel, ServerEvents } from '@semaphore-chat/shared';
 import { isPrismaError } from '@/common/utils/prisma.utils';
-import { releaseMessageFiles } from '@/common/utils/file-release.utils';
+import {
+  BULK_DELETE_TRANSACTION,
+  lockForDelete,
+  releaseMessageFiles,
+} from '@/common/utils/file-release.utils';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { RoomName } from '@/common/utils/room-name.util';
 import { lockChannel, lockMembershipShared } from './channel-lock.util';
@@ -392,15 +396,15 @@ export class ChannelsService {
       );
     }
 
-    // Notify before deletion so clients still have the room subscription;
-    // only whoever could see the channel learns about it
-    this.websocketService.sendToRoom(
-      await this.channelAccessService.audienceRoomFor(id),
-      ServerEvents.CHANNEL_DELETED,
-      { communityId: channel.communityId, channelId: id },
-    );
+    const audience = await this.databaseService.$transaction(async (tx) => {
+      // Messages and uploads landing now wait for the delete
+      const doomed = Prisma.sql`m."channelId" = ${id}`;
+      await lockForDelete(tx, doomed, {
+        lockChannels: () => lockChannel(tx, id, 'UPDATE'),
+      });
+      // Read while the channel is still there, and can't change visibility
+      const room = await this.channelAccessService.audienceRoomFor(id);
 
-    await this.databaseService.$transaction(async (tx) => {
       // Delete records that depend on channel messages
       await tx.notification.deleteMany({
         where: { channelId: id },
@@ -427,7 +431,7 @@ export class ChannelsService {
       });
 
       // The messages' files would cascade with them; release them first
-      await releaseMessageFiles(tx, Prisma.sql`m."channelId" = ${id}`);
+      await releaseMessageFiles(tx, doomed);
 
       await tx.message.deleteMany({
         where: { channelId: id },
@@ -436,6 +440,15 @@ export class ChannelsService {
       await tx.channel.delete({
         where: { id },
       });
+      return room;
+    }, BULK_DELETE_TRANSACTION);
+
+    // Only once it is really gone. The sockets are still in their rooms (they
+    // leave on the domain event below), and only whoever could see the channel
+    // learns about it.
+    this.websocketService.sendToRoom(audience, ServerEvents.CHANNEL_DELETED, {
+      communityId: channel.communityId,
+      channelId: id,
     });
 
     // Emit domain event — the RoomSubscriptionHandler will remove sockets and,

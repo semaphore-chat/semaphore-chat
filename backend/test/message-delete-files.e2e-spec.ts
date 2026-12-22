@@ -4,6 +4,7 @@ import * as path from 'path';
 import * as request from 'supertest';
 import { DatabaseService } from '@/database/database.service';
 import { FileService } from '@/file/file.service';
+import { MessagesService } from '@/messages/messages.service';
 import {
   createE2eApp,
   E2eApp,
@@ -466,6 +467,316 @@ describe('Deleting messages and their files (e2e)', () => {
         .expect(201);
       const directMessageGroupId = (group.body as { id: string }).id;
       await check({ directMessageGroupId }, directMessageGroupId, false);
+    });
+  });
+
+  describe('files someone else attached (old rows)', () => {
+    /** A reader's message carrying the author's file, as old versions allowed. */
+    async function foreignCarrier(fileId: string) {
+      const other = await db.message.create({
+        data: { channelId, authorId: id.reader },
+      });
+      await db.messageAttachment.create({
+        data: { messageId: other.id, fileId },
+      });
+      return other.id;
+    }
+
+    it('does not keep the file or move it there on delete', async () => {
+      const before = await used();
+      const message = await send();
+      const fileId = await attachedUpload(message);
+      await foreignCarrier(fileId);
+
+      await remove(message);
+
+      expect((await row(fileId))?.fileMessageId).toBeNull();
+      expect(await used()).toBe(before);
+      await expectReleased(fileId);
+    });
+
+    it('does not keep the file when an edit takes it off', async () => {
+      const message = await send();
+      const fileId = await attachedUpload(message);
+      await foreignCarrier(fileId);
+
+      await http()
+        .patch(`/api/messages/${message}`)
+        .set('Authorization', auth())
+        .send({ attachments: [] })
+        .expect(200);
+
+      await expectReleased(fileId);
+    });
+  });
+
+  describe('overlapping writes', () => {
+    type Tx = Parameters<Parameters<DatabaseService['$transaction']>[0]>[0];
+
+    /** A second transaction that keeps what `take` locked until released. */
+    async function hold(take: (tx: Tx) => Promise<unknown>) {
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let ready!: () => void;
+      const locked = new Promise<void>((resolve) => (ready = resolve));
+      const done = db.$transaction(
+        async (tx) => {
+          await take(tx);
+          ready();
+          await released;
+        },
+        { timeout: 30_000 },
+      );
+      await Promise.race([locked, done]);
+      return async () => {
+        release();
+        await done;
+      };
+    }
+
+    /** Holds up a delete where it removes the message, files already released. */
+    const holdSpans = (messageId: string) =>
+      hold(
+        (tx) =>
+          tx.$queryRaw`SELECT "id" FROM "MessageSpan" WHERE "messageId" = ${messageId} FOR UPDATE`,
+      );
+
+    async function waiting(count: number) {
+      for (let attempt = 0; attempt < 300; attempt++) {
+        const [{ n }] = await db.$queryRaw<{ n: number }[]>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE wait_event_type = 'Lock' AND datname = current_database()`;
+        if (n >= count) return;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      throw new Error(`never saw ${count} waiting transactions`);
+    }
+
+    /** Starts a query or request now; resolves to how it ended. */
+    const start = <T>(work: PromiseLike<T>) =>
+      Promise.resolve(work.then((value) => value)).then(
+        (value) => ({ ok: true as const, value }),
+        (error: unknown) => ({ ok: false as const, error }),
+      );
+
+    const del = (path: string) =>
+      start(http().delete(path).set('Authorization', auth()));
+
+    const fileFor = (messageId: string) =>
+      db.file.create({
+        data: {
+          filename: 'late.png',
+          mimeType: 'image/png',
+          fileType: 'IMAGE',
+          size: 1,
+          checksum: 'e2e',
+          uploadedById: id.author,
+          resourceType: 'MESSAGE_ATTACHMENT',
+          fileMessageId: messageId,
+          storagePath: `/nowhere/${randomUUID()}`,
+        },
+      });
+
+    it('makes an upload wait for the message delete, then fail', async () => {
+      await send('older');
+      const message = await send();
+      const receipt = await db.readReceipt.create({
+        data: { userId: id.reader, channelId, lastReadMessageId: message },
+      });
+      // Holds the delete between releasing the files and removing the message
+      const release = await hold(
+        (tx) =>
+          tx.$queryRaw`SELECT "id" FROM "ReadReceipt" WHERE "id" = ${receipt.id} FOR UPDATE`,
+      );
+      const deleting = del(`/api/messages/${message}`);
+      await waiting(1);
+      const uploading = start(fileFor(message));
+      await waiting(2);
+      await release();
+
+      expect(await deleting).toMatchObject({ value: { status: 204 } });
+      expect((await uploading).ok).toBe(false);
+    });
+
+    it.each(['channel', 'community'])(
+      'makes uploads and messages wait for a %s delete, then fail',
+      async (what) => {
+        const message = await send();
+        const release = await holdSpans(message);
+        const deleting = del(
+          what === 'channel'
+            ? `/api/channels/${channelId}`
+            : `/api/community/${communityId}`,
+        );
+        await waiting(1);
+        const uploading = start(fileFor(message));
+        const sending = start(
+          db.message.create({ data: { channelId, authorId: id.reader } }),
+        );
+        await waiting(3);
+        await release();
+
+        expect(await deleting).toMatchObject({ value: { status: 204 } });
+        expect((await uploading).ok).toBe(false);
+        expect((await sending).ok).toBe(false);
+      },
+    );
+
+    /** Three messages, the middle one by the reader; the reader read all. */
+    async function neighbours(quote = false) {
+      const first = await send('one');
+      const middle = (
+        await db.message.create({
+          data: { channelId, authorId: id.reader, spans: { create: [] } },
+        })
+      ).id;
+      await db.messageSpan.create({
+        data: { messageId: middle, position: 0, type: 'PLAINTEXT', text: 'x' },
+      });
+      const last = await send('three');
+      if (quote) {
+        await db.message.update({
+          where: { id: last },
+          data: { replyToId: middle },
+        });
+      }
+      await db.readReceipt.create({
+        data: { userId: id.reader, channelId, lastReadMessageId: last },
+      });
+      return { first, middle, last };
+    }
+    const receipt = () =>
+      db.readReceipt.findFirst({ where: { userId: id.reader, channelId } });
+    // Different authors, so the two deletes don't queue on one user row
+    const service = () => app.get(MessagesService);
+
+    it.each([
+      ['newer', false],
+      ['older', false],
+      ['older', true],
+    ])(
+      'keeps the receipt when two neighbours are deleted, %s first (quoting: %s)',
+      async (which, quote) => {
+        const { first, middle, last } = await neighbours(quote);
+        const [one, two] = which === 'newer' ? [last, middle] : [middle, last];
+        const release = await holdSpans(one);
+        const deletingOne = start(service().remove(one));
+        await waiting(1);
+        const deletingTwo = start(service().remove(two));
+        await waiting(2);
+        await release();
+
+        expect((await deletingOne).ok).toBe(true);
+        expect((await deletingTwo).ok).toBe(true);
+        expect((await receipt())?.lastReadMessageId).toBe(first);
+      },
+    );
+
+    const fileLists: [
+      string,
+      (fileId: string) => Promise<() => request.Test>,
+    ][] = [
+      [
+        'sending a message',
+        (fileId) =>
+          Promise.resolve(() =>
+            http()
+              .post('/api/messages')
+              .set('Authorization', auth())
+              .send({ channelId, spans: spans('x'), attachments: [fileId] }),
+          ),
+      ],
+      [
+        'replying in a thread',
+        async (fileId) => {
+          const parent = await send();
+          return () =>
+            http()
+              .post(`/api/threads/${parent}/replies`)
+              .set('Authorization', auth())
+              .send({ spans: spans('x'), attachments: [fileId] });
+        },
+      ],
+      [
+        'adding an attachment',
+        async (fileId) => {
+          const other = await send();
+          return () =>
+            http()
+              .post(`/api/messages/${other}/attachments`)
+              .set('Authorization', auth())
+              .send({ fileId });
+        },
+      ],
+      [
+        'an edit',
+        async (fileId) => {
+          const other = await send();
+          return () =>
+            http()
+              .patch(`/api/messages/${other}`)
+              .set('Authorization', auth())
+              .send({ attachments: [fileId] });
+        },
+      ],
+    ];
+
+    it.each(fileLists)(
+      'refuses a released file when %s overlaps its last message delete',
+      async (_name, prepare) => {
+        const message = await send();
+        const fileId = await attachedUpload(message);
+        const attaching = await prepare(fileId);
+        const release = await holdSpans(message);
+        const deleting = del(`/api/messages/${message}`);
+        await waiting(1);
+        const attempt = start(attaching());
+        await waiting(2);
+        await release();
+
+        expect(await deleting).toMatchObject({ value: { status: 204 } });
+        expect(await attempt).toMatchObject({ value: { status: 403 } });
+        expect(await db.messageAttachment.count({ where: { fileId } })).toBe(0);
+        await expectReleased(fileId);
+      },
+    );
+
+    it('keeps a file attached again just before its last message goes', async () => {
+      const message = await send();
+      const fileId = await attachedUpload(message);
+      const other = await send();
+      const release = await hold(async (tx) => {
+        await tx.messageAttachment.create({
+          data: { messageId: other, fileId },
+        });
+        await tx.$queryRaw`SELECT "id" FROM "File" WHERE "id" = ${fileId} FOR SHARE`;
+      });
+      const deleting = del(`/api/messages/${message}`);
+      await waiting(1);
+      await release();
+
+      expect(await deleting).toMatchObject({ value: { status: 204 } });
+      expect(await row(fileId)).toMatchObject({
+        deletedAt: null,
+        fileMessageId: other,
+      });
+    });
+
+    it('locks the user before any message', async () => {
+      const message = await send();
+      await attachedUpload(message);
+      const release = await hold(
+        (tx) =>
+          tx.$queryRaw`SELECT 1 FROM "User" WHERE "id" = ${id.author} FOR NO KEY UPDATE`,
+      );
+      const deleting = del(`/api/messages/${message}`);
+      await waiting(1);
+
+      // Nothing held on the message yet
+      await db.$queryRaw`SELECT 1 FROM "Message" WHERE "id" = ${message} FOR UPDATE NOWAIT`;
+
+      await release();
+      expect(await deleting).toMatchObject({ value: { status: 204 } });
     });
   });
 

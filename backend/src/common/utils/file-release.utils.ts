@@ -1,4 +1,132 @@
+import { ForbiddenException } from '@nestjs/common';
 import { Prisma, ResourceType } from '@prisma/client';
+import { ErrorCode } from '@semaphore-chat/shared';
+
+/*
+ * Lock order: Community, Channel, User, Membership, Message (thread parents
+ * before replies), then the rest (File); each set in id order.
+ */
+
+/** For transactions that delete everything in a channel, community or account. */
+export const BULK_DELETE_TRANSACTION = { timeout: 120_000, maxWait: 10_000 };
+
+/**
+ * Locks what deleting the messages picked by `doomed` (SQL over `"Message" m`)
+ * writes to. Call it first in the transaction: an upload, reply or attach for
+ * one of those messages then waits for the delete.
+ *
+ * The users are those whose storage use changes. `withAuthors` adds the
+ * messages' authors, whose rows the delete of a single message references.
+ * `lockChannels` and `lockMemberships` run before and after the users.
+ */
+export async function lockForDelete(
+  tx: Prisma.TransactionClient,
+  doomed: Prisma.Sql,
+  options: {
+    withAuthors?: boolean;
+    /** Lock the Channel and Membership rows that are deleted too. */
+    lockChannels?: () => Promise<unknown>;
+    lockMemberships?: () => Promise<unknown>;
+    /** Community whose own files are released too. */
+    communityId?: string;
+    /** The thread parent of a doomed reply, whose counters change. */
+    parentOfMessageId?: string;
+  } = {},
+): Promise<void> {
+  const { withAuthors, communityId, parentOfMessageId } = options;
+  const authors = withAuthors
+    ? Prisma.sql`UNION SELECT m."authorId" FROM "Message" m WHERE ${doomed}`
+    : Prisma.empty;
+  const community = communityId
+    ? Prisma.sql`UNION SELECT c."uploadedById" FROM "File" c WHERE c."fileCommunityId" = ${communityId}`
+    : Prisma.empty;
+  await options.lockChannels?.();
+  // NO KEY UPDATE: sends and reactions by these users don't wait
+  await tx.$queryRaw`
+    SELECT "id" FROM "User" WHERE "id" IN (
+      SELECT f."uploadedById" FROM "File" f
+        JOIN "Message" m ON m."id" = f."fileMessageId"
+        WHERE ${doomed}
+      UNION
+      SELECT f."uploadedById" FROM "MessageAttachment" a
+        JOIN "Message" m ON m."id" = a."messageId"
+        JOIN "File" f ON f."id" = a."fileId"
+        WHERE ${doomed}
+      ${authors}
+      ${community}
+    )
+    ORDER BY "id" FOR NO KEY UPDATE`;
+  await options.lockMemberships?.();
+  if (parentOfMessageId) {
+    await tx.$queryRaw`
+      SELECT "id" FROM "Message" WHERE "id" = (
+        SELECT "parentMessageId" FROM "Message" WHERE "id" = ${parentOfMessageId}
+      ) FOR NO KEY UPDATE`;
+  }
+  // Counted, so a large channel's ids aren't sent to the application
+  await tx.$queryRaw`
+    SELECT count(*)::int FROM (
+      SELECT 1 FROM "Message" m WHERE ${doomed}
+      ORDER BY (m."parentMessageId" IS NOT NULL), m."id"
+      FOR UPDATE
+    ) locked`;
+}
+
+/**
+ * Before an edit: locks the message, and its author first when the edit takes
+ * files off it (their storage use changes).
+ */
+export async function lockForEdit(
+  tx: Prisma.TransactionClient,
+  messageId: string,
+  releasesFiles: boolean,
+): Promise<void> {
+  if (releasesFiles) {
+    await tx.$queryRaw`
+      SELECT "id" FROM "User" WHERE "id" = (
+        SELECT "authorId" FROM "Message" WHERE "id" = ${messageId}
+      ) FOR NO KEY UPDATE`;
+  }
+  await tx.$queryRaw`
+    SELECT "id" FROM "Message" WHERE "id" = ${messageId} FOR NO KEY UPDATE`;
+}
+
+/**
+ * Call after attaching files, in the same transaction: locks them and fails if
+ * one was released meanwhile (its last message was being deleted).
+ */
+export async function assertFilesStillLive(
+  tx: Prisma.TransactionClient,
+  fileIds: string[],
+): Promise<void> {
+  const unique = [...new Set(fileIds)];
+  const live = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "File"
+    WHERE "id" IN (${Prisma.join(unique)}) AND "deletedAt" IS NULL
+    ORDER BY "id" FOR SHARE`;
+  if (live.length !== unique.length) {
+    throw new ForbiddenException('You can only attach files you uploaded', {
+      description: 'Forbidden',
+      errorCode: ErrorCode.FILE_NOT_OWNED,
+    });
+  }
+}
+
+/**
+ * Locks the files matching `condition` (SQL over `"File" f`). A separate
+ * statement from the release, so that the release sees an attachment committed
+ * while this waited for it.
+ */
+async function lockFiles(
+  tx: Prisma.TransactionClient,
+  condition: Prisma.Sql,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT count(*)::int FROM (
+      SELECT 1 FROM "File" f WHERE ${condition}
+      ORDER BY f."id" FOR NO KEY UPDATE
+    ) locked`;
+}
 
 /**
  * Soft-deletes the files matching `condition` (SQL over `"File" f`) and gives
@@ -26,34 +154,46 @@ export async function softDeleteFiles(
 }
 
 /**
+ * Whether a message carrying a file (`m`) keeps the file (`f`): only one by
+ * its uploader does. Old rows where someone attached another person's file
+ * don't count, so they can't keep it or decide who may read it.
+ */
+const HOLDS_FILE = Prisma.sql`m."authorId" IS NOT DISTINCT FROM f."uploadedById"`;
+
+/**
  * After an edit took attachments off a message: releases those its author
- * uploaded that no message carries any more.
+ * uploaded that no message of theirs carries any more.
  */
 export async function releaseRemovedAttachments(
   tx: Prisma.TransactionClient,
   authorId: string | null,
   fileIds: string[],
 ): Promise<void> {
-  await softDeleteFiles(
-    tx,
-    Prisma.sql`
+  const removed = Prisma.sql`
       f."id" IN (${Prisma.join(fileIds)})
       AND f."resourceType" = ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType"
-      AND f."uploadedById" IS NOT DISTINCT FROM ${authorId}
+      AND f."uploadedById" IS NOT DISTINCT FROM ${authorId}`;
+  await lockFiles(tx, removed);
+  await softDeleteFiles(
+    tx,
+    Prisma.sql`${removed}
       AND NOT EXISTS (
-        SELECT 1 FROM "MessageAttachment" a WHERE a."fileId" = f."id"
+        SELECT 1 FROM "MessageAttachment" a
+          JOIN "Message" m ON m."id" = a."messageId"
+          WHERE a."fileId" = f."id" AND ${HOLDS_FILE}
       )`,
   );
 }
 
 /**
  * Releases the files of messages that are about to be deleted. Call it in the
- * same transaction, before the delete.
+ * same transaction, after lockForDelete and before the delete.
  *
  * `doomed` is SQL over `"Message" m` that picks those messages.
  *
  * A message attachment goes with them when it was uploaded for one of them, or
- * attached to one by its uploader, and no other message still carries it.
+ * attached to one by its uploader, and no other message of the uploader still
+ * carries it.
  * Library clips and other kinds of file are never taken. Every file uploaded
  * for a doomed message is also detached from it, or else the delete would
  * cascade to the file's row and leave the stored object with nothing pointing
@@ -64,9 +204,7 @@ export async function releaseMessageFiles(
   tx: Prisma.TransactionClient,
   doomed: Prisma.Sql,
 ): Promise<void> {
-  await softDeleteFiles(
-    tx,
-    Prisma.sql`
+  const candidates = Prisma.sql`
       f."resourceType" = ${ResourceType.MESSAGE_ATTACHMENT}::"ResourceType"
       AND f."id" IN (
         SELECT own."id" FROM "File" own
@@ -77,11 +215,16 @@ export async function releaseMessageFiles(
           JOIN "Message" m ON m."id" = a."messageId"
           JOIN "File" used ON used."id" = a."fileId"
           WHERE (${doomed}) AND used."uploadedById" IS NOT DISTINCT FROM m."authorId"
-      )
+      )`;
+  await lockFiles(tx, candidates);
+  await softDeleteFiles(
+    tx,
+    Prisma.sql`${candidates}
       AND NOT EXISTS (
         SELECT 1 FROM "MessageAttachment" a
           JOIN "Message" m ON m."id" = a."messageId"
           WHERE a."fileId" = f."id" AND (${doomed}) IS NOT TRUE
+            AND ${HOLDS_FILE}
       )`,
   );
 
@@ -90,6 +233,7 @@ export async function releaseMessageFiles(
       SELECT a."messageId" FROM "MessageAttachment" a
         JOIN "Message" m ON m."id" = a."messageId"
         WHERE a."fileId" = f."id" AND (${doomed}) IS NOT TRUE
+          AND ${HOLDS_FILE}
         ORDER BY (m."deletedAt" IS NOT NULL), m."sentAt", m."id"
         LIMIT 1
     )

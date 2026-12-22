@@ -1,4 +1,5 @@
 import { findSentMessage, isNonceCollision } from '@/messages/message-nonce';
+import { assertFilesStillLive } from '@/common/utils/file-release.utils';
 import {
   afterPageKey,
   encodePageToken,
@@ -330,6 +331,9 @@ export class ThreadsService {
         },
         include: MESSAGE_INCLUDE,
       });
+      if (attachments && attachments.length > 0) {
+        await assertFilesStillLive(tx, attachments);
+      }
 
       // Update parent message's reply count and lastReplyAt
       await tx.message.update({
