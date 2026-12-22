@@ -863,6 +863,18 @@ pub mod types {
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub width: ::std::option::Option<i64>,
     }
+    ///`AttachmentTypeCapsDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct AttachmentTypeCapsDto {
+        #[serde(rename = "audioBytes")]
+        pub audio_bytes: i64,
+        #[serde(rename = "documentBytes")]
+        pub document_bytes: i64,
+        #[serde(rename = "imageBytes")]
+        pub image_bytes: i64,
+        #[serde(rename = "videoBytes")]
+        pub video_bytes: i64,
+    }
     ///`AuthControllerLoginXClientType`
     #[derive(
         ::serde::Deserialize,
@@ -1574,6 +1586,9 @@ pub mod types {
         pub channel_id: ::std::string::String,
         pub overwrites: ::std::vec::Vec<ChannelOverwriteDto>,
         pub preset: semaphore_wire::enums::ChannelPreset,
+        ///Changes whenever the preset or overwrites do; see `expectedRevision`. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub revision: ::std::option::Option<::std::string::String>,
     }
     ///`ChannelPermissionsUpdatedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -4357,6 +4372,9 @@ pub mod types {
         pub overwrites: ::std::vec::Vec<ChannelOverwriteDto>,
         pub position: i64,
         pub preset: semaphore_wire::enums::ChannelPreset,
+        ///Changes whenever the preset or overwrites do; see `expectedRevision`. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub revision: ::std::option::Option<::std::string::String>,
         #[serde(rename = "type")]
         pub type_: semaphore_wire::enums::ChannelType,
     }
@@ -5128,6 +5146,13 @@ pub mod types {
             default
         )]
         pub app_browser_login: ::std::option::Option<bool>,
+        ///Per-MIME-type attachment caps; the effective cap is the smaller of these and maxFileSizeBytes. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(
+            rename = "attachmentTypeCaps",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub attachment_type_caps: ::std::option::Option<AttachmentTypeCapsDto>,
         /**The desktop app can sign in through the browser (POST
         /auth/desktop/authorize and /auth/desktop/token). Older servers don't
         send it: the app hides the button for them.*/
@@ -5547,6 +5572,13 @@ pub mod types {
     ///`ReplaceChannelOverwritesDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ReplaceChannelOverwritesDto {
+        ///The `revision` the editor started from. If what is stored has changed since, the save is refused with 409.
+        #[serde(
+            rename = "expectedRevision",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub expected_revision: ::std::option::Option<::std::string::String>,
         pub overwrites: ::std::vec::Vec<ReplaceOverwriteInputDto>,
         pub preset: semaphore_wire::enums::ChannelPreset,
     }
@@ -7961,6 +7993,13 @@ pub mod types {
     pub struct UpdateRoleDto {
         #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
         pub actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
+        ///The actions the editor started from. When sent, only the difference between it and `actions` is applied to what is stored, so changes made meanwhile are kept.
+        #[serde(
+            rename = "baseActions",
+            default,
+            skip_serializing_if = "::std::vec::Vec::is_empty"
+        )]
+        pub base_actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub name: ::std::option::Option<UpdateRoleDtoName>,
         ///Position for ordering (lower = higher priority)
