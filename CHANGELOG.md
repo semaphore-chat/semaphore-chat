@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-22
+
+A fix for the native apps. The server, the web app and the old desktop app work the same as in 0.14.0, and there are no migrations.
+
+### Security
+
+- **mysql2 updated to 3.27** for a security alert ([#1453](https://github.com/semaphore-chat/semaphore-chat/pull/1453)). It comes with the Prisma command-line tool in the server image; Semaphore Chat uses PostgreSQL and never connects to MySQL.
+
+### Fixed
+
+- **Native desktop and Android: sending pictures and files works.** Every upload from a native app failed after the server had already stored the file, because the app could not read the server's reply. This hit attachments in direct messages and channels, and profile pictures, custom emoji and sounds, in every native release so far ([#1507](https://github.com/semaphore-chat/semaphore-chat/pull/1507)).
+
+### Upgrade notes
+
+- **Update the native app; the server can stay on 0.14.0.** The Linux AppImage and the Android app update themselves; for the .deb, .rpm and Windows versions, install the new one.
+- Coming from 0.13.x, follow the 0.14.0 checklist and upgrade notes below.
+
 ## [0.14.0] - 2026-12-21
 
 The native clients are still a **preview** next to the Electron app, which stays the supported desktop client; expect rough edges. Most of this release is the native desktop app, which is where new work goes, and a long run of Android work: the **native Android app is an alpha**, and it now covers most of what the desktop app does. On the server, replay is simpler and needs a new setup (read the checklist first), and the server now tells every app when someone is idle.
