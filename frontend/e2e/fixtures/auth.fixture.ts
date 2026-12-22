@@ -16,7 +16,12 @@ import { test as base, expect, Browser, BrowserContext, Page, APIRequestContext 
  */
 export const NEW_DESIGN_BANNER_KEY = 'semaphore-new-design-banner-dismissed';
 export const bannerControl = { show: false };
+/** Every browser context also starts with the native app's offer put away: it would float over unrelated specs. */
+export async function dismissNativeAppOffer(context: BrowserContext): Promise<void> {
+  await context.addInitScript(() => localStorage.setItem('native-app-nudge-dismissed', Date.now().toString()));
+}
 async function dismissBanner(context: BrowserContext): Promise<void> {
+  await dismissNativeAppOffer(context);
   if (bannerControl.show) return;
   await context.addInitScript((key) => localStorage.setItem(key, 'true'), NEW_DESIGN_BANNER_KEY);
 }

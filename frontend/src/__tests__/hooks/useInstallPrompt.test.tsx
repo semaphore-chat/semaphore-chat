@@ -32,7 +32,8 @@ describe('useInstallPrompt (consolidated)', () => {
     // Non-iOS user agent by default.
     Object.defineProperty(navigator, 'userAgent', {
       configurable: true,
-      value: 'Mozilla/5.0 (Linux; Android 13)',
+      // x86: an Android device the APK does not run on, so the install offer is made.
+      value: 'Mozilla/5.0 (Linux; Android 13; x86_64)',
     });
   });
 
@@ -97,6 +98,19 @@ describe('useInstallPrompt (consolidated)', () => {
     // No beforeinstallprompt on iOS, but the manual-instructions prompt shows.
     expect(result.current.isInstallable).toBe(true);
     expect(result.current.canInstall).toBe(false);
+  });
+
+  it('is replaced by the Android app where the APK runs; the settings card still installs', () => {
+    Object.defineProperty(navigator, 'userAgent', {
+      configurable: true,
+      value: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36',
+    });
+    const { result } = renderHook(() => useInstallPrompt());
+    act(() => {
+      fireBeforeInstallPrompt();
+    });
+    expect(result.current.isInstallable).toBe(false);
+    expect(result.current.canInstall).toBe(true);
   });
 
   it('is not installable in Electron', () => {

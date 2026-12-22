@@ -19,6 +19,7 @@ import { channelVoiceState, createMediaRoom } from '../fixtures/edge/voice';
 import { useDriver, wait } from '../fixtures/edge/chat';
 import { useTheme } from '../../contexts/ThemeContext';
 import { avatarFileId, bannerFileId } from '../fixtures/avatars';
+import { onDevice } from '../fixtures/device';
 
 const listRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_PATH)!;
 const sectionRoute = LOUNGE_ROUTES.find((route) => route.path === USER_SETTINGS_SECTION_PATH)!;
@@ -340,3 +341,18 @@ export const InCall = settingsStory('appearance', { inCall: true });
 
 /** In a call, a phone's list. */
 export const InCallList = settingsStory(null, { inCall: true });
+
+/** Get the app on Windows: the download and the unsigned installer's warning. */
+export const AppWindows = onDevice(settingsStory('app'), 'windows');
+
+/** Get the app on Linux: the AppImage and the releases page. */
+export const AppLinux = onDevice(settingsStory('app'), 'linux');
+
+/** Get the Android app. */
+export const AppAndroid = onDevice(settingsStory('app'), 'android');
+
+/** Get the app on Linux, light. */
+export const AppLinuxLight = onDevice(settingsStory('app', { mode: 'light' }), 'linux');
+
+/** A phone's list with the Get the app row. */
+export const AppList = onDevice(settingsStory(null), 'android');

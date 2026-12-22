@@ -21,7 +21,7 @@ import {
   type Page,
 } from '@playwright/test';
 import path from 'node:path';
-import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE } from './auth.fixture';
+import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer } from './auth.fixture';
 
 export const ADMIN_USER = {
   username: 'admin',
@@ -208,6 +208,7 @@ export async function launchParticipant(
     permissions: ['microphone', 'camera'],
     ...(opts.userAgent ? { userAgent: opts.userAgent } : {}),
   });
+  await dismissNativeAppOffer(context);
   const page = await context.newPage();
 
   // API login → set cookie + localStorage (matches the proven auth.fixture path).

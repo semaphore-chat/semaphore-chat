@@ -202,6 +202,24 @@ describe('User settings: the nav', () => {
     expect(within(nav()).getByRole('button', { name: /^Profile/ })).toHaveAttribute('aria-current');
   });
 
+  it('adds "Get the app" where there is a native app, with the download in a new tab', async () => {
+    const agent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+    const open = vi.spyOn(window, 'open').mockReturnValue(null);
+    const { user } = renderAt('/settings/app');
+    expect(await screen.findByRole('heading', { name: 'Get the desktop app' })).toBeInTheDocument();
+    expect(within(nav()).getByRole('button', { name: /^Get the app/ })).toHaveAttribute('aria-current');
+    await user.click(screen.getByRole('button', { name: 'Download' }));
+    expect(open).toHaveBeenCalledWith(
+      'https://github.com/semaphore-chat/semaphore-chat/releases/latest/download/Semaphore-Chat-Windows.exe',
+      '_blank',
+      'noopener,noreferrer',
+    );
+    agent.mockRestore();
+    open.mockRestore();
+  });
+
   it('a row opens its section, Voice & video included', async () => {
     const { user } = renderAt('/settings/notifications');
     await user.click(await within(nav()).findByRole('button', { name: /^Sessions/ }));

@@ -6,6 +6,7 @@
  * worst cases. See `fixtures/edge/states.ts` for how each is driven.
  */
 import { edgeScreen } from '../../fixtures/edge/states';
+import { onDevice } from '../../fixtures/device';
 import { defaultSettings } from '../../../theme/constants';
 import { withLongNames, withOpenedContextRead, withUnread } from '../../fixtures/modifiers';
 import {
@@ -124,3 +125,16 @@ export const WorstCaseNoCall = edgeScreen(worst, chatPath, {
   installPrompt: true,
   theme: minimalDark,
 });
+
+// ── The native app's offer (classic shell, `NativeAppNudge`) ─────────────
+
+export const NativeAppWindows = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'windows');
+
+export const NativeAppLinux = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'linux');
+
+export const NativeAppAndroid = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'android');
+
+export const NativeAppLinuxLight = onDevice(edgeScreen(s, chatPath, { theme: minimalLight }), 'linux');
+
+/** The classic settings page with its permanent download card. */
+export const NativeAppInSettings = onDevice(edgeScreen(s, '/settings/app', { theme: minimalDark }), 'linux');

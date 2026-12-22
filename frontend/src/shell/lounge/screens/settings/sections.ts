@@ -6,7 +6,7 @@ import { USER_SETTINGS_PATH } from '../../../loungeRoutes';
 
 export { USER_SETTINGS_PATH };
 
-export type UserSettingsSectionId = 'profile' | 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions';
+export type UserSettingsSectionId = 'profile' | 'notifications' | 'voice' | 'appearance' | 'privacy' | 'sessions' | 'app';
 
 export interface UserSettingsSection {
   readonly id: UserSettingsSectionId;
@@ -15,7 +15,7 @@ export interface UserSettingsSection {
 
 /**
  * In the nav's order, the old Settings page's, after Profile (first, as Discord's; #848 C4, U2). Privacy is left out on a server without the setting
- * (`usePrivacySettings().supported`).
+ * (`usePrivacySettings().supported`), and Get the app where there is no native app (`useNativeAppDownload`).
  */
 export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
   { id: 'profile', name: 'Profile' },
@@ -24,6 +24,7 @@ export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
   { id: 'appearance', name: 'Appearance' },
   { id: 'privacy', name: 'Privacy' },
   { id: 'sessions', name: 'Sessions' },
+  { id: 'app', name: 'Get the app' },
 ];
 
 
@@ -37,9 +38,16 @@ export function userSettingsPath(section: string): string {
  */
 export const CLASSIC_VOICE_SETTINGS_PATH = '/settings/voice';
 
+/** The sections listed. */
+export function shownSections(privacy: boolean, app: boolean): UserSettingsSection[] {
+  return USER_SETTINGS_SECTIONS.filter(
+    (section) => (privacy || section.id !== 'privacy') && (app || section.id !== 'app'),
+  );
+}
+
 /** The section a path names; an unknown (or hidden) one is the first. */
-export function sectionFor(id: string | undefined, privacy: boolean): UserSettingsSection {
-  const shown = USER_SETTINGS_SECTIONS.filter((section) => privacy || section.id !== 'privacy');
+export function sectionFor(id: string | undefined, privacy: boolean, app = false): UserSettingsSection {
+  const shown = shownSections(privacy, app);
   return shown.find((section) => section.id === id) ?? shown[0];
 }
 

@@ -1,7 +1,7 @@
 /**
  * The new shell's banner row (shell/lounge/pieces/ShellBanners.tsx) in AppFrame's `banner` slot:
  * an incoming call, offline, a desktop sign-in, the desktop app's update (downloading, ready,
- * failed), the web app's update, the offer to install it, and several at once, which stack most
+ * failed), the web app's update, the offer to install it, the offer of the native app, and several at once, which stack most
  * urgent first. The island below stands for the
  * screen the row sits above.
  */
@@ -10,6 +10,7 @@ import { AppFrame, Island, Text } from '../../kit';
 import { ShellBanners } from '../../shell/lounge/pieces/ShellBanners';
 import { NO_BANNERS, type ShellBannersModel } from '../../shell/lounge/pieces/shellBannersModel';
 import type { ModeName } from '../../theme/derive/derivePalette';
+import { nativeAppDownload, type NativeAppPlatform } from '../../utils/nativeApps';
 import { KitFrameStage } from '../fixtures/kitStory';
 
 const noop = () => undefined;
@@ -25,6 +26,17 @@ const failed: ShellBannersModel['update'] = { state: 'error', onDismiss: noop };
 const webUpdate: ShellBannersModel['webUpdate'] = { onReload: noop };
 const install: ShellBannersModel['install'] = { ios: false, onInstall: noop, onDismiss: noop };
 const installIos: ShellBannersModel['install'] = { ios: true, onInstall: noop, onDismiss: noop };
+
+function nativeApp(platform: NativeAppPlatform): ShellBannersModel['nativeApp'] {
+  const { title, text, otherPackages } = nativeAppDownload(platform);
+  return {
+    title,
+    text,
+    onDownload: noop,
+    otherPackages: otherPackages && { label: otherPackages.label, onOpen: noop },
+    onDismiss: noop,
+  };
+}
 
 function Row({ mode, model }: { mode: ModeName; model: Partial<ShellBannersModel> }): JSX.Element {
   return (
@@ -107,3 +119,18 @@ export const UpdateDownloadingLight = () => <Row mode="light" model={{ update: d
 
 /** The download failed, light. */
 export const UpdateErrorLight = () => <Row mode="light" model={{ update: failed }} />;
+
+/** The offer of the desktop app on Windows, with the unsigned installer's warning. */
+export const NativeAppWindows = () => <Row mode="dark" model={{ nativeApp: nativeApp('windows') }} />;
+
+/** On Linux: the AppImage, and the releases page for the packages. */
+export const NativeAppLinux = () => <Row mode="dark" model={{ nativeApp: nativeApp('linux') }} />;
+
+/** On Android: the APK. */
+export const NativeAppAndroid = () => <Row mode="dark" model={{ nativeApp: nativeApp('android') }} />;
+
+/** Linux, light. */
+export const NativeAppLinuxLight = () => <Row mode="light" model={{ nativeApp: nativeApp('linux') }} />;
+
+/** With another banner waiting, the offer does not show. */
+export const NativeAppBehindAnother = () => <Row mode="dark" model={{ webUpdate, nativeApp: nativeApp('windows') }} />;

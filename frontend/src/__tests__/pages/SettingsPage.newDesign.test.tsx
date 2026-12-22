@@ -43,6 +43,17 @@ describe('SettingsPage: New design switch (old shell)', () => {
     expect(screen.getByTestId('setting')).toHaveTextContent('false');
   });
 
+  it('has a "Get the app" card and nav entry where there is a native app', async () => {
+    const agent = vi
+      .spyOn(navigator, 'userAgent', 'get')
+      .mockReturnValue('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/140.0.0.0');
+    renderWithProviders(page());
+    expect(await screen.findByRole('heading', { name: 'Get the desktop app' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Download' })).toBeInTheDocument();
+    expect(screen.getByText('Get the app')).toBeInTheDocument();
+    agent.mockRestore();
+  });
+
   it('is not offered in the desktop app', async () => {
     setElectronAPIOverride(createFakeElectronAPI());
     renderWithProviders(page());

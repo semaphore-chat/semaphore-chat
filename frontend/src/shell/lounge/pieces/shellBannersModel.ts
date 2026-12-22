@@ -12,6 +12,7 @@ import { useIncomingCallPrompt } from '../../../data/incomingCall';
 import { useAppUpdate } from '../../../data/appUpdate';
 import { useDesktopSignInBanner } from '../../../data/signInNotice';
 import { useBrowserOnline, useInstallOffer, useWebUpdate } from '../../../data/pwa';
+import { openInNewTab, useNativeAppNudge } from '../../../data/nativeAppNudge';
 
 /** Why the app cannot talk to the server: the browser has no network, the server cannot be reached, or the first connect is slow. */
 export type ConnectionProblem = 'offline' | 'unreachable' | 'connecting';
@@ -32,6 +33,14 @@ export interface ShellBannersModel {
   webUpdate: { onReload(): void } | null;
   /** The offer to install the app; on iOS the manual steps instead of Install. */
   install: { ios: boolean; onInstall(): void; onDismiss(): void } | null;
+  /** The offer of the native app (data/nativeAppNudge); it only shows alone. */
+  nativeApp: {
+    title: string;
+    text: string;
+    onDownload(): void;
+    otherPackages?: { label: string; onOpen(): void };
+    onDismiss(): void;
+  } | null;
 }
 
 export const NO_BANNERS: ShellBannersModel = {
@@ -41,6 +50,7 @@ export const NO_BANNERS: ShellBannersModel = {
   update: null,
   webUpdate: null,
   install: null,
+  nativeApp: null,
 };
 
 /** One banner of the row, most urgent first (the order of this list). */
@@ -52,10 +62,11 @@ export type BannerKind =
   | 'updateReady'
   | 'webUpdate'
   | 'install'
+  | 'nativeApp'
   | 'downloading';
 
 /** Quiet notes: shown only when nothing else is. */
-const QUIET: ReadonlySet<BannerKind> = new Set(['install', 'downloading']);
+const QUIET: ReadonlySet<BannerKind> = new Set(['install', 'nativeApp', 'downloading']);
 
 /**
  * Most banners at once: two below wide (a phone, a tablet), three at wide; one on a phone while the on-screen
@@ -89,6 +100,8 @@ export function presentBanners(model: ShellBannersModel): BannerKind[] {
   if (model.webUpdate && model.connection !== 'offline') present.push('webUpdate');
   if (model.install) present.push('install');
   if (model.update?.state === 'downloading') present.push('downloading');
+  // Never stacked with another banner.
+  if (model.nativeApp && present.length === 0) present.push('nativeApp');
   return present;
 }
 
@@ -123,6 +136,7 @@ export function useShellBannersModel(): ShellBannersModel {
   const update = useAppUpdate();
   const webUpdate = useWebUpdate();
   const installOffer = useInstallOffer();
+  const nativeApp = useNativeAppNudge();
   return {
     incomingCall: call && {
       callerName: call.callerName,
@@ -157,6 +171,16 @@ export function useShellBannersModel(): ShellBannersModel {
         if (!installOffer.installing) void installOffer.install();
       },
       onDismiss: installOffer.dismiss,
+    },
+    nativeApp: nativeApp && {
+      title: nativeApp.download.title,
+      text: nativeApp.download.text,
+      onDownload: () => openInNewTab(nativeApp.download.url),
+      otherPackages: nativeApp.download.otherPackages && {
+        label: nativeApp.download.otherPackages.label,
+        onOpen: () => openInNewTab(nativeApp.download.otherPackages!.url),
+      },
+      onDismiss: nativeApp.dismiss,
     },
   };
 }

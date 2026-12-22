@@ -144,8 +144,10 @@ export const SignalUpdateAvailable: React.FC = () => {
   return null;
 };
 
+// x86: an Android device the APK does not run on, so the browser's install offer is the one made (an arm64 one gets
+// "Get the Android app" instead, stories `native-app-*`).
 const ANDROID_CHROME_UA =
-  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
+  'Mozilla/5.0 (Linux; Android 14; x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
 
 /**
  * Pretend to be Chrome on Android and fire a (fake, never-actually-prompting)
