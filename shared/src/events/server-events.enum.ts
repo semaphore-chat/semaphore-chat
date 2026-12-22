@@ -84,6 +84,8 @@ export enum ServerEvents {
   // Friends
   /** Someone sent this user a friend request. */
   FRIEND_REQUEST_SENT = 'friendRequestSent',
+  /** Alert this user to an incoming friend request (receiver only, after the settings and spam checks). */
+  FRIEND_REQUEST_NOTIFY = 'friendRequestNotify',
   /** A friend request involving this user was accepted. */
   FRIEND_REQUEST_ACCEPTED = 'friendRequestAccepted',
   /** The recipient declined the request this user sent. */

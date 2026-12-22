@@ -2,6 +2,7 @@ import { RolesModule } from '@/roles/roles.module';
 import { Module } from '@nestjs/common';
 import { NotificationsService } from './notifications.service';
 import { DmCallPushService } from './dm-call-push.service';
+import { FriendRequestNotifyService } from './friend-request-notify.service';
 import { NotificationReadPushService } from './notification-read-push.service';
 import { NotificationsController } from './notifications.controller';
 import { PushActionsController } from './push-actions.controller';
@@ -20,6 +21,7 @@ import { RedisModule } from '@/redis/redis.module';
   providers: [
     NotificationsService,
     DmCallPushService,
+    FriendRequestNotifyService,
     NotificationReadPushService,
     NotificationsGateway,
     // BullMQ consumer for the `message-fanout` queue (JobsModule, @Global(),

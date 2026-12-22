@@ -670,6 +670,15 @@ export type FriendshipPayloadDto = {
     userBId: string;
 };
 
+export type FriendRequestNotifyPayloadDto = {
+    friendshipId: string;
+    sender: NotificationAuthorDto;
+    /**
+     * ISO 8601
+     */
+    sentAt: string;
+};
+
 export type UserBlocksChangedPayloadDto = {
     blockedUserId: string;
     blocked: boolean;

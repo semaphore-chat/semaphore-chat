@@ -30,6 +30,7 @@ import type {
   ReplayClipFailedPayloadDto,
   ReplayClipReadyPayloadDto,
   FriendshipPayloadDto,
+  FriendRequestNotifyPayloadDto,
   InstanceRolesUpdatedPayloadDto,
   UserBlocksChangedPayloadDto,
   MemberAddedToCommunityPayloadDto,
@@ -212,6 +213,9 @@ export type MemberLeftCommunityPayload = MemberLeftCommunityPayloadDto;
 /** The friendship the change was made to, with the two users it connects. */
 export type FriendshipPayload = FriendshipPayloadDto;
 
+/** An incoming friend request the receiver should be alerted to. */
+export type FriendRequestNotifyPayload = FriendRequestNotifyPayloadDto;
+
 /** This user blocked or unblocked someone; sent to the blocker's own sessions only. */
 export type UserBlocksChangedPayload = UserBlocksChangedPayloadDto;
 
@@ -379,6 +383,7 @@ export type ServerEventPayloads = {
 
   // Friends
   [ServerEvents.FRIEND_REQUEST_SENT]: FriendshipPayload;
+  [ServerEvents.FRIEND_REQUEST_NOTIFY]: FriendRequestNotifyPayload;
   [ServerEvents.FRIEND_REQUEST_ACCEPTED]: FriendshipPayload;
   [ServerEvents.FRIEND_REQUEST_DECLINED]: FriendshipPayload;
   [ServerEvents.FRIEND_REQUEST_CANCELLED]: FriendshipPayload;

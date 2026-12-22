@@ -106,3 +106,50 @@ export interface NotificationReadPushPayload {
     directMessageGroupId?: string;
   };
 }
+
+/** Current version of the friend request push payloads. */
+export const FRIEND_REQUEST_PUSH_VERSION = 1;
+
+/** One notification tag per friend request, so a repeat replaces itself. */
+export function friendRequestPushTag(friendshipId: string): string {
+  return `friend-request:${friendshipId}`;
+}
+
+/**
+ * "X sent you a friend request". Like call pushes, it never carries
+ * `data.notificationId`, so released native apps drop it.
+ */
+export interface FriendRequestPushPayload {
+  /** `senderName` */
+  title: string;
+  body: string;
+  /** `friendRequestPushTag(friendshipId)` */
+  tag: string;
+  data: {
+    type: 'FRIEND_REQUEST';
+    v: number;
+    friendshipId: string;
+    senderId: string;
+    /** Display name, else username; bidi controls stripped */
+    senderName: string;
+    senderAvatarFileId?: string;
+    /** Epoch ms */
+    sentAt: number;
+  };
+}
+
+/**
+ * The request was answered or withdrawn: remove its alert. Sent only to
+ * Android subscriptions: browsers would show an empty notification.
+ */
+export interface FriendRequestWithdrawnPushPayload {
+  title: '';
+  body: '';
+  /** `friendRequestPushTag(friendshipId)` */
+  tag: string;
+  data: {
+    type: 'FRIEND_REQUEST_WITHDRAWN';
+    v: number;
+    friendshipId: string;
+  };
+}

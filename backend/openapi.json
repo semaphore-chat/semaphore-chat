@@ -15915,6 +15915,9 @@
           "dmNotifications": {
             "type": "boolean"
           },
+          "friendRequestNotifications": {
+            "type": "boolean"
+          },
           "createdAt": {
             "format": "date-time",
             "type": "string"
@@ -15936,6 +15939,7 @@
           "dndTimezone",
           "defaultChannelLevel",
           "dmNotifications",
+          "friendRequestNotifications",
           "createdAt",
           "updatedAt"
         ]
@@ -16001,6 +16005,9 @@
             "type": "boolean"
           },
           "dmNotifications": {
+            "type": "boolean"
+          },
+          "friendRequestNotifications": {
             "type": "boolean"
           }
         }
@@ -19132,6 +19139,26 @@
           "friendshipId",
           "userAId",
           "userBId"
+        ]
+      },
+      "FriendRequestNotifyPayloadDto": {
+        "type": "object",
+        "properties": {
+          "friendshipId": {
+            "type": "string"
+          },
+          "sender": {
+            "$ref": "#/components/schemas/NotificationAuthorDto"
+          },
+          "sentAt": {
+            "type": "string",
+            "description": "ISO 8601"
+          }
+        },
+        "required": [
+          "friendshipId",
+          "sender",
+          "sentAt"
         ]
       },
       "UserBlocksChangedPayloadDto": {

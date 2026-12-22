@@ -405,6 +405,14 @@ export class FriendshipPayloadDto {
   userBId: string;
 }
 
+/** FRIEND_REQUEST_NOTIFY: who is asking. */
+export class FriendRequestNotifyPayloadDto {
+  friendshipId: string;
+  sender: NotificationAuthorDto;
+  /** ISO 8601 */
+  sentAt: string;
+}
+
 export class CommunityUpdatedPayloadDto {
   communityId: string;
   name: string;
