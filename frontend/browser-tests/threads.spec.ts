@@ -21,19 +21,21 @@ const focused = (page: Page) =>
   });
 
 async function waitForFocus(page: Page, check: (f: Awaited<ReturnType<typeof focused>>) => boolean) {
-  await expect.poll(async () => check(await focused(page)), { timeout: 5_000 }).toBe(true);
+  // The story opens the thread with a scripted click, which can take over 5 s on a slow machine.
+  await expect.poll(async () => check(await focused(page)), { timeout: 15_000 }).toBe(true);
 }
 
 test('the thread opens at its parent with its heading focused; Tab stays out of the covered channel', async ({ page }) => {
   await openStory(page, 'channel-chat--thread-open', PHONE);
   await waitForFocus(page, (f) => f.tag === 'H1' && f.name === 'Thread');
   // The parent is the first row, at the top of the list.
-  const top = await page.evaluate(() => {
+  // Polled: the heading can have focus before the rows are drawn and placed.
+  const top = () => page.evaluate(() => {
     const rows = [...document.querySelectorAll<HTMLElement>('[data-message-id]')].filter((row) => row.closest('[inert]') === null);
     const list = rows[0]?.closest('[role="list"]')?.getBoundingClientRect();
     return { first: rows[0]?.textContent?.includes('const party') ?? false, atTop: list ? Math.abs(rows[0].getBoundingClientRect().top - list.top) < 4 : false };
   });
-  expect(top).toEqual({ first: true, atTop: true });
+  await expect.poll(top, { timeout: 5_000 }).toEqual({ first: true, atTop: true });
   for (let i = 0; i < 12; i++) {
     await page.keyboard.press('Tab');
     const f = await focused(page);

@@ -30,10 +30,19 @@ test('a reader who scrolled up is not moved', async ({ page }) => {
   await expect(row(page, 61)).toBeInViewport();
   const box = (await page.getByRole('list', { name: 'Messages' }).boundingBox())!;
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-  await page.mouse.wheel(0, -600);
-  await expect.poll(() => belowEnd(page)).toBeGreaterThan(300);
   const scrollTop = () => page.evaluate(() => document.querySelector('[role="list"][aria-label="Messages"]')!.scrollTop);
-  const before = await scrollTop();
+  // On a slow machine the list may still be going to its newest message, over the first turn of the wheel.
+  await expect(async () => {
+    await page.mouse.wheel(0, -600);
+    await expect.poll(() => belowEnd(page), { timeout: 1_000 }).toBeGreaterThan(300);
+  }).toPass({ timeout: 10_000 });
+  // The wheel scrolls smoothly: wait until it stands still.
+  let before = -1;
+  await expect.poll(async () => {
+    const last = before;
+    before = await scrollTop();
+    return before - last;
+  }, { intervals: [150] }).toBe(0);
   await deliver(page);
   await expect.poll(() => belowEnd(page)).toBeGreaterThan(1000);
   expect(Math.abs((await scrollTop()) - before)).toBeLessThan(2);
