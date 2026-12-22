@@ -1254,3 +1254,32 @@ fn a_mouse_selection_is_written_to_the_primary_selection_on_release(cx: &mut Tes
     draw(cx);
     assert_eq!(primary(cx).as_deref(), Some(earlier.as_str()));
 }
+
+#[gpui_kit::test]
+fn more_actions_has_no_tooltip_while_its_sheet_is_open(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    let (view, cx, _) = open(cx);
+    cx.simulate_resize(size(px(390.), px(800.)));
+    draw(cx);
+    draw(cx);
+    let at = view
+        .read_with(cx, |view, _| view.point_of(Pos { seq: 3, byte: 1 }))
+        .expect("row 3 is painted");
+    cx.simulate_mouse_move(at, None, Modifiers::default());
+    draw(cx);
+    cx.update(|window, cx| window.hover("message-action-more", cx));
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    draw(cx);
+    let tip = |cx: &mut VisualTestContext| {
+        cx.update(|window, _| {
+            window
+                .try_find("tooltip")
+                .map(|tip| tip.label().unwrap_or_default().to_owned())
+        })
+    };
+    assert_eq!(tip(cx).as_deref(), Some("More actions"));
+    open_menu_at(&view, 3, cx);
+    draw(cx);
+    assert_eq!(tip(cx), None);
+}

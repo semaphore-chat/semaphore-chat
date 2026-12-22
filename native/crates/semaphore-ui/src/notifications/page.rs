@@ -118,8 +118,9 @@ impl NotificationsPage {
             .relative()
             .flex_shrink_0()
             .child(user_face(&row.author, crate::kit::AvatarSize::Lg, None, cx))
-            .child(
+            .child(with_tip(
                 div()
+                    .id(SharedString::from(format!("notification-kind-{}", row.id)))
                     .absolute()
                     .bottom(px(-SPACE_XS))
                     .right(px(-SPACE_XS))
@@ -132,7 +133,8 @@ impl NotificationsPage {
                     .border_color(sem.role.surface)
                     .bg(tint)
                     .child(Icon::new(icon).size(ICON_XS).color(ink)),
-            )
+                kind_label(row.kind),
+            ))
     }
 
     fn row(

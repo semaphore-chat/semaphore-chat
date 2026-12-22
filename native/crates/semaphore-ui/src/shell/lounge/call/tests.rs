@@ -1276,3 +1276,29 @@ fn the_share_button_shows_the_replay_recording(cx: &mut TestAppContext) {
     let (rig, _) = bar_rig_with(cx, bar(|m| m.replay_recording = true), with_soundboard);
     assert!(rig.has(cx, "voice-recording-dot"));
 }
+
+#[gpui_kit::test]
+fn the_button_under_the_recording_dot_says_replay_is_recording(cx: &mut TestAppContext) {
+    let tip = |cx: &mut TestAppContext, width: f32, id: &'static str| {
+        let model = bar(|model| model.replay_recording = true);
+        let (rig, _) = bar_rig_with(cx, model, move |bar| bar.inner_width(width));
+        rig.with(cx, move |_, window, cx| window.hover(id, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        rig.with(cx, |_, window, _| {
+            window
+                .try_find("tooltip")
+                .map(|tip| tip.label().unwrap_or_default().to_owned())
+        })
+    };
+    let share = tip(cx, 260., "call-bar-share").unwrap();
+    assert!(share.ends_with(" \u{b7} replay is recording"), "{share}");
+    assert_eq!(
+        tip(cx, 260., "call-bar-more").as_deref(),
+        Some("More call options")
+    );
+    assert_eq!(
+        tip(cx, 120., "call-bar-more").as_deref(),
+        Some("More call options \u{b7} replay is recording")
+    );
+}

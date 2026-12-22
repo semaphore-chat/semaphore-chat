@@ -34,6 +34,12 @@ fn with_recording_dot(button: impl IntoElement, recording: bool, color: Hsla) ->
         .when(recording, |wrap| wrap.child(recording_dot(color)))
 }
 
+/// The hover words of the button the recording dot sits on: its own, then what the dot means (the
+/// dot is too small to hover by itself).
+pub(crate) fn recording_words(words: &str) -> String {
+    format!("{words} \u{b7} replay is recording")
+}
+
 /// The dot itself, for a relative parent's top-right corner.
 pub(crate) fn recording_dot(color: Hsla) -> impl IntoElement {
     div()
@@ -346,16 +352,19 @@ pub(super) fn voice_bar(
     );
     let screen_look = ShareLook::of(&local.screen, local.may_share);
     let screen_controller = controller.clone();
+    let recording = matches!(voice.replay, ReplayState::Recording { .. });
+    let screen_label = screen_label_for(screen_look, model.timed_out_until.as_deref());
+    let screen_tip = recording.then(|| recording_words(&screen_label));
     let screen = share_button(
         "voice-share",
         LoungeIcon::ScreenShare,
         screen_look,
-        screen_label_for(screen_look, model.timed_out_until.as_deref()),
+        screen_label,
         &sem,
         move || screen_controller.toggle_screen_share(),
-    );
+    )
+    .tip(screen_tip);
 
-    let recording = matches!(voice.replay, ReplayState::Recording { .. });
     let sharing = screen_look == ShareLook::On;
 
     let leave_controller = controller.clone();
@@ -392,6 +401,7 @@ pub(super) fn voice_bar(
         // The dot says the share (and its replay) is in "more", as the web's badge does.
         controls = controls.child(with_recording_dot(
             IconButton::new("voice-more", LoungeIcon::Ellipsis, "More call options")
+                .tip(more_tip(sharing, recording))
                 .on_click(move |_, _, _| more_controller.open_more()),
             sharing || recording,
             sem.role.positive,
@@ -477,6 +487,18 @@ pub(super) fn voice_bar(
                 .children(touch_row)
                 .child(row),
         )
+}
+
+/// What the narrow bar's "more" says on hover while it wears the dot: which of the two it means.
+fn more_tip(sharing: bool, recording: bool) -> Option<String> {
+    let words = "More call options";
+    let shared = format!("{words} \u{b7} you're sharing your screen");
+    match (sharing, recording) {
+        (false, false) => None,
+        (true, false) => Some(shared),
+        (false, true) => Some(recording_words(words)),
+        (true, true) => Some(format!("{shared}, replay is recording")),
+    }
 }
 
 /// The mic button's name: what pressing it does, as the player's mute button says it.
@@ -571,6 +593,69 @@ mod mic_tests {
                 node.description().map(str::to_owned),
             )
         })
+    }
+
+    fn hovered_tip(
+        cx: &mut TestAppContext,
+        model: VoiceStageModel,
+        narrow: bool,
+        id: &'static str,
+    ) -> Option<String> {
+        let controller: Arc<dyn VoiceController> = Arc::new(Recorder::default());
+        let soundboard = SoundboardBar::default();
+        let rig: Rig<Host, ()> = rig(cx, 900., move |_, _| {
+            let (model, controller, soundboard) =
+                (model.clone(), controller.clone(), soundboard.clone());
+            Host(Box::new(move |_, cx| {
+                voice_bar(&model, &soundboard, narrow, controller.clone(), cx).into_any_element()
+            }))
+        });
+        rig.with(cx, move |_, window, cx| window.hover(id, cx));
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(2));
+        rig.with(cx, |_, window, _| {
+            window
+                .try_find("tooltip")
+                .map(|tip| tip.label().unwrap_or_default().to_owned())
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_buttons_under_the_recording_dot_say_what_it_means(cx: &mut TestAppContext) {
+        let call = |sharing: bool, recording: bool| {
+            let mut model = stage(VoiceStatus::Connected, true);
+            model.voice.local.may_share = true;
+            if sharing {
+                model.voice.local.screen = semaphore_core::model::LocalShare::On;
+            }
+            if recording {
+                model.voice.replay = ReplayState::Recording {
+                    session_id: "s".into(),
+                };
+            }
+            model
+        };
+        let share = hovered_tip(cx, call(true, true), false, "voice-share").unwrap();
+        assert!(share.ends_with(" \u{b7} replay is recording"), "{share}");
+        let share = hovered_tip(cx, call(true, false), false, "voice-share").unwrap();
+        assert!(!share.contains("recording"), "{share}");
+        for (sharing, recording, words) in [
+            (false, false, "More call options"),
+            (
+                true,
+                false,
+                "More call options \u{b7} you're sharing your screen",
+            ),
+            (false, true, "More call options \u{b7} replay is recording"),
+            (
+                true,
+                true,
+                "More call options \u{b7} you're sharing your screen, replay is recording",
+            ),
+        ] {
+            let tip = hovered_tip(cx, call(sharing, recording), true, "voice-more");
+            assert_eq!(tip.as_deref(), Some(words));
+        }
     }
 
     fn said(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> Vec<String> {

@@ -25,8 +25,8 @@ use crate::kit::{
 use crate::theme::SemTheme;
 use crate::voice::{
     CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar, VoiceController,
-    VoiceStageModel, camera_label_for, cannot_speak, recording_dot, screen_label_for,
-    soundboard_anchor, speak_blocked_reason,
+    VoiceStageModel, camera_label_for, cannot_speak, recording_dot, recording_words,
+    screen_label_for, soundboard_anchor, speak_blocked_reason,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -554,14 +554,21 @@ impl RenderOnce for CallBar {
                         sem.role.danger,
                         move || camera.set_camera(camera_look != ShareLook::On),
                     )),
-                    cell(share_button(
-                        "call-bar-share",
-                        LoungeIcon::ScreenShare,
-                        model.screen,
-                        model.screen_name(),
-                        sem.role.danger,
-                        move || share.toggle_screen_share(),
-                    ))
+                    cell(
+                        share_button(
+                            "call-bar-share",
+                            LoungeIcon::ScreenShare,
+                            model.screen,
+                            model.screen_name(),
+                            sem.role.danger,
+                            move || share.toggle_screen_share(),
+                        )
+                        .tip(
+                            model
+                                .replay_recording
+                                .then(|| recording_words(&model.screen_name())),
+                        ),
+                    )
                     .when(model.replay_recording, |cell| {
                         cell.child(recording_dot(sem.role.positive))
                     }),
@@ -575,6 +582,11 @@ impl RenderOnce for CallBar {
                     .fill_width()
                     .selected(more_open)
                     .popup_open(more_open)
+                    // Folded, More wears Share's dot, so it says what the dot means.
+                    .tip(
+                        (folded && model.replay_recording)
+                            .then(|| recording_words("More call options")),
+                    )
                     .on_click(move |_, _, cx| {
                         toggle_more.update(cx, |open, cx| {
                             *open = !*open;

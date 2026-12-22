@@ -4,7 +4,7 @@
 //! asked for. A picture can also fill the whole window, until Esc.
 
 use super::bar::voice_bar;
-use super::connection::quality_bars;
+use super::connection::{quality_bars, quality_title};
 use super::demands::{self, DemandKeeper};
 use super::frames::{Fit, VideoFrames};
 use super::model::{
@@ -17,7 +17,7 @@ use super::soundboard::SoundboardBar;
 use crate::kit::{
     Avatar, AvatarSize, Button, Card, ControlSize, Icon, IconButton, IconButtonVariant, ListRow,
     MediaKind, MediaStatus, MediaTile, Padding, RowSize, Slider, Surface, SurfaceScope,
-    ToastAnchor, VideoFit, type_text, with_tip,
+    ToastAnchor, VideoFit, tipped_mark, type_text, with_tip,
 };
 use crate::theme::Sem;
 use crate::theme::SemTheme;
@@ -893,22 +893,29 @@ impl VoiceStage {
             })
             .child(media);
         let trouble = quality.is_trouble().then(|| {
-            div()
-                .p(px(SPACE_XS))
-                .rounded(px(RADIUS_SM))
-                .bg(sem.role.surface)
-                .child(quality_bars(quality, &sem))
+            tipped_mark(
+                SharedString::from(format!("tile-{key}-quality")),
+                quality_bars(quality, &sem),
+                quality_title(quality),
+            )
+            .test_support()
+            .p(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .bg(sem.role.surface)
         });
+        // The words of the press it stands for, the tile's own name.
         let watch_mark = placeholder.then(|| {
-            div()
-                .p(px(SPACE_XS))
-                .rounded(px(RADIUS_SM))
-                .bg(sem.role.surface)
-                .child(
-                    Icon::new(LoungeIcon::Eye)
-                        .size(ICON_MD)
-                        .color(sem.role.text_secondary),
-                )
+            tipped_mark(
+                SharedString::from(format!("tile-{key}-watch-mark")),
+                Icon::new(LoungeIcon::Eye)
+                    .size(ICON_MD)
+                    .color(sem.role.text_secondary),
+                tile_label(tile),
+            )
+            .test_support()
+            .p(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .bg(sem.role.surface)
         });
         if trouble.is_some() || watch_mark.is_some() || buttons.is_some() {
             // In the narrow strip the marks and buttons wrap inside the tile instead of running

@@ -9,8 +9,8 @@
 use super::VideoPath;
 use super::frames::VideoFrames;
 use super::model::{
-    CallViewPrefs, StageMode, StreamKind, TileDemand, TileFilter, VoiceController, VoiceStageModel,
-    Watch,
+    CallViewPrefs, QualityLevel, StageMode, StreamKind, TileDemand, TileFilter, VoiceController,
+    VoiceStageModel, Watch,
 };
 use super::stage::VoiceStage;
 use gpui_kit::test::TestWindowExt as _;
@@ -1152,4 +1152,31 @@ fn a_shares_volume_is_off_while_deafened(cx: &mut TestAppContext) {
     assert!(cx.update(|cx| stage.read(cx).volume_slider_state().is_none()));
     click(cx, &open, "tile-pri-screen-volume");
     assert_eq!(volumes(&open), [] as [u32; 0]);
+}
+
+#[gpui_kit::test]
+fn a_tiles_bars_and_watch_eye_say_what_they_are(cx: &mut TestAppContext) {
+    let mut model = sharing();
+    model.watched.clear();
+    model.voice.participants[0].user.username = "Pri".into();
+    model.quality.insert("pri".into(), QualityLevel::Poor);
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    for (id, words) in [
+        ("tile-pri-screen-quality", "Poor connection"),
+        ("tile-pri-screen-watch-mark", "Watch Pri screen share"),
+    ] {
+        cx.update_window(open.window, |_, window, cx| window.hover(id, cx))
+            .expect("window");
+        cx.executor().advance_clock(Duration::from_secs(2));
+        draw(cx, open.window);
+        let tip = cx
+            .update_window(open.window, |_, window, _| {
+                window
+                    .try_find("tooltip")
+                    .map(|tip| tip.label().unwrap_or_default().to_owned())
+            })
+            .expect("window");
+        assert_eq!(tip.as_deref(), Some(words), "{id}");
+    }
 }

@@ -4,7 +4,7 @@
 use super::{NotificationCenter, NotificationEvent};
 use crate::dms::face::user_face;
 use crate::dms::names::{last_message_time, user_name};
-use crate::kit::{AvatarSize, Button, ButtonSize, Skeleton, Variant, spacing, text};
+use crate::kit::{AvatarSize, Button, ButtonSize, Skeleton, Variant, spacing, text, with_tip};
 use crate::panel::common::{
     design_icon, empty_block, error_block, icon_button, is_phone, panel_header, preview_text,
     relative_time,
@@ -83,8 +83,10 @@ impl NotificationCenter {
             .relative()
             .flex_shrink_0()
             .child(user_face(&row.author, AvatarSize::Lg, None, cx))
-            .child(
+            .child(with_tip(
                 div()
+                    .id(SharedString::from(format!("notification-kind-{}", row.id)))
+                    .test_support()
                     .absolute()
                     .bottom(px(-3.))
                     .right(px(-3.))
@@ -97,7 +99,8 @@ impl NotificationCenter {
                     .border_color(sem.role.surface)
                     .bg(tint)
                     .child(design_icon(icon, 11., ink)),
-            )
+                kind_label(row.kind),
+            ))
     }
 
     fn row(

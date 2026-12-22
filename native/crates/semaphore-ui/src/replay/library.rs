@@ -6,7 +6,7 @@ use super::ClipEvent;
 use super::model::{self, clip_attachment};
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, Dialog, IconButton, Severity, Skeleton, Spinner, Switch, Variant, text,
+    Alert, Button, Dialog, IconButton, Severity, Skeleton, Spinner, Switch, Variant, text, with_tip,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{design_icon, empty_block, error_block, is_phone};
@@ -164,7 +164,7 @@ impl ClipLibrary {
             cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone()))
         };
         let download = if downloading {
-            div()
+            with_tip(div().id("clip-downloading"), "Downloading...")
                 .size(px(34.))
                 .flex()
                 .items_center()
