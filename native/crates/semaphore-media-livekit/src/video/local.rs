@@ -149,7 +149,13 @@ impl PreviewFrame {
 
     /// Sends `buffer` to `sink` as `sid`, scaled and converted to NV12. False when the frame came
     /// too soon after the last one, or nothing shows `sid` (`VideoSink::wants`), and was dropped.
-    pub(crate) fn send(&mut self, sink: &dyn VideoSink, sid: &str, buffer: &I420Buffer) -> bool {
+    /// `buffer` is only read; `scale` wants it `&mut`.
+    pub(crate) fn send(
+        &mut self,
+        sink: &dyn VideoSink,
+        sid: &str,
+        buffer: &mut I420Buffer,
+    ) -> bool {
         self.send_at(sink, sid, buffer, Instant::now())
     }
 
@@ -157,7 +163,7 @@ impl PreviewFrame {
         &mut self,
         sink: &dyn VideoSink,
         sid: &str,
-        buffer: &I420Buffer,
+        buffer: &mut I420Buffer,
         now: Instant,
     ) -> bool {
         // Nothing shows it (the call view closed, the window hidden): don't make it.
@@ -173,13 +179,11 @@ impl PreviewFrame {
         }
         self.last = Some(now);
         let (width, height) = preview_size(buffer.width(), buffer.height(), shown);
-        let mut scaled;
-        let small = if (width, height) == (buffer.width(), buffer.height()) {
+        let scaled;
+        let small: &I420Buffer = if (width, height) == (buffer.width(), buffer.height()) {
             buffer
         } else {
-            // `scale` takes `&mut self` but leaves the source as it was.
-            scaled = clone_i420(buffer);
-            scaled = scaled.scale(width as i32, height as i32);
+            scaled = buffer.scale(width as i32, height as i32);
             &scaled
         };
         let (y, u, v) = small.data();
@@ -259,16 +263,19 @@ impl FramePipeline {
         let Some(buffer) = to_i420(&frame, self.target) else {
             return;
         };
-        self.preview(&buffer);
-        self.source.capture_frame(&VideoFrame {
+        let mut frame = VideoFrame {
             rotation: VideoRotation::VideoRotation0,
             timestamp_us: self.epoch.elapsed().as_micros() as i64,
             frame_metadata: None,
             buffer,
-        });
+        };
+        // The others first: a large preview takes a while to make, and must not delay the frame
+        // or shift its timestamp.
+        self.source.capture_frame(&frame);
+        self.preview(&mut frame.buffer);
     }
 
-    fn preview(&mut self, buffer: &I420Buffer) {
+    fn preview(&mut self, buffer: &mut I420Buffer) {
         let Some(sink) = &self.preview else {
             return;
         };
@@ -289,47 +296,30 @@ fn preview_interval(shown: Option<ShownAt>) -> Duration {
     interval.saturating_sub(PREVIEW_JITTER)
 }
 
-/// The preview's size: scaled to cover the tile (`shown`), never larger than the frame and never
-/// narrower than `PREVIEW_MAX_WIDTH` (or the frame), same shape, even.
+/// The preview's size: scaled to the tile (`shown`), never larger than the frame and never narrower
+/// than `PREVIEW_MAX_WIDTH` (or the frame), same shape, even. The main view is drawn whole inside
+/// its tile, any other may be cropped to fill it, so the one fits the tile and the other covers it.
 pub(crate) fn preview_size(width: u32, height: u32, shown: Option<ShownAt>) -> (u32, u32) {
     if width < 2 || height < 2 {
         return (width, height);
     }
-    let min_width = width.min(PREVIEW_MAX_WIDTH);
-    let wanted_width = match shown {
-        None => min_width as u64,
-        Some(shown) => {
-            // Cover the tile: the larger of tile_w / width and tile_h / height, times width.
-            let cover_w = (shown.width_px as u64)
-                .max((shown.height_px as u64) * (width as u64) / (height as u64));
-            cover_w.min(width as u64)
+    let (w, h) = (width as u64, height as u64);
+    let tile_width = shown.map_or(0, |shown| {
+        let by_width = shown.width_px as u64;
+        let by_height = (shown.height_px as u64 * w).div_ceil(h);
+        if shown.focused {
+            by_width.min(by_height)
+        } else {
+            by_width.max(by_height)
         }
-    };
-    if wanted_width >= width as u64 {
+    });
+    // Rounded up, so the picture is never stretched to reach the tile's edge.
+    let target_w = tile_width.max(PREVIEW_MAX_WIDTH as u64).next_multiple_of(2);
+    if target_w >= w {
         return (width, height);
     }
-    let target_width = ((wanted_width as u32 / 2 * 2).max(min_width / 2 * 2)).max(2);
-    if target_width == width {
-        return (width, height);
-    }
-    let scaled = (height as u64 * target_width as u64 / width as u64) as u32;
-    (target_width, (scaled / 2 * 2).max(2))
-}
-
-fn clone_i420(buffer: &I420Buffer) -> I420Buffer {
-    let (width, height) = (buffer.width(), buffer.height());
-    let (y, u, v) = buffer.data();
-    let (stride_y, stride_u, stride_v) = buffer.strides();
-    let mut copy = I420Buffer::new(width, height);
-    copy_planes(
-        &mut copy,
-        (y, stride_y),
-        (u, stride_u),
-        (v, stride_v),
-        width,
-        height,
-    );
-    copy
+    let target_h = (h * target_w).div_ceil(w).next_multiple_of(2).min(h);
+    (target_w as u32, target_h as u32)
 }
 
 fn copy_planes(
@@ -477,11 +467,11 @@ mod tests {
         let sink = Counting(Default::default());
         let mut preview = PreviewFrame::new();
         assert!(preview.due());
-        let buffer = I420Buffer::new(64, 36);
-        assert!(preview.send(&sink, "sid", &buffer));
+        let mut buffer = I420Buffer::new(64, 36);
+        assert!(preview.send(&sink, "sid", &mut buffer));
         // Right after a send, `due` says what `send` would do: drop it.
         assert!(!preview.due());
-        assert!(!preview.send(&sink, "sid", &buffer));
+        assert!(!preview.send(&sink, "sid", &mut buffer));
         assert_eq!(sink.0.load(std::sync::atomic::Ordering::Relaxed), 1);
         preview.last = Some(Instant::now() - PREVIEW_INTERVAL);
         assert!(preview.due());
@@ -501,13 +491,16 @@ mod tests {
         }
         let sink = Shown(Default::default(), Default::default());
         let mut preview = PreviewFrame::new();
-        let buffer = I420Buffer::new(64, 36);
-        assert!(!preview.send(&sink, "sid", &buffer), "no tile asked for it");
+        let mut buffer = I420Buffer::new(64, 36);
+        assert!(
+            !preview.send(&sink, "sid", &mut buffer),
+            "no tile asked for it"
+        );
         assert_eq!(sink.1.load(std::sync::atomic::Ordering::Relaxed), 0);
         // Skipping one doesn't hold back the next once a tile shows it.
         assert!(preview.due());
         sink.0.store(true, std::sync::atomic::Ordering::Relaxed);
-        assert!(preview.send(&sink, "sid", &buffer));
+        assert!(preview.send(&sink, "sid", &mut buffer));
         assert_eq!(sink.1.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
@@ -567,7 +560,7 @@ mod tests {
         // Unknown tile: at most 640 wide, as before.
         assert_eq!(preview_size(1920, 1080, None), (640, 360));
         assert_eq!(preview_size(640, 480, None), (640, 480));
-        assert_eq!(preview_size(3440, 1440, None), (640, 266));
+        assert_eq!(preview_size(3440, 1440, None), (640, 268));
         // A small tile still gets at least 640 wide.
         assert_eq!(preview_size(2560, 1440, tile(320, 180, false)), (640, 360));
         // A tile fitted by the frame's own size, and a larger tile that can't enlarge it.
@@ -588,6 +581,20 @@ mod tests {
         assert!(width >= 1920 && height >= 1080);
         assert_eq!(width * 1440, height * 3440);
         assert_eq!((width, height), (2580, 1080));
+        // An odd tile gets a pixel more, not less.
+        assert_eq!(
+            preview_size(2560, 1440, tile(1279, 719, false)),
+            (1280, 720)
+        );
+        // The main view is drawn whole: only what fits is made.
+        assert_eq!(
+            preview_size(5120, 1440, tile(2560, 1440, true)),
+            (2560, 720)
+        );
+        assert_eq!(
+            preview_size(5120, 1440, tile(2560, 1440, false)),
+            (5120, 1440)
+        );
         // A small frame is never enlarged.
         assert_eq!(preview_size(320, 180, tile(1280, 720, true)), (320, 180));
         // A 0x0 tile is like an unknown one; a 0x0 frame is left alone.
@@ -621,13 +628,13 @@ mod tests {
             })),
             frames: Default::default(),
         };
-        let buffer = I420Buffer::new(64, 36);
+        let mut buffer = I420Buffer::new(64, 36);
         let start = Instant::now();
         let mut preview = PreviewFrame::new();
         // Unfocused: 33 ms apart is too soon, 67 ms is due.
-        assert!(preview.send_at(&sink, "sid", &buffer, start));
-        assert!(!preview.send_at(&sink, "sid", &buffer, start + Duration::from_millis(33)));
-        assert!(preview.send_at(&sink, "sid", &buffer, start + Duration::from_millis(67)));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start));
+        assert!(!preview.send_at(&sink, "sid", &mut buffer, start + Duration::from_millis(33)));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start + Duration::from_millis(67)));
         // Focused: 33 ms is enough even a little early, 16 ms is not.
         *sink.shown.lock().unwrap() = Some(ShownAt {
             width_px: 640,
@@ -636,10 +643,10 @@ mod tests {
         });
         let start = start + Duration::from_secs(1);
         let mut preview = PreviewFrame::new();
-        assert!(preview.send_at(&sink, "sid", &buffer, start));
-        assert!(!preview.send_at(&sink, "sid", &buffer, start + Duration::from_millis(16)));
-        assert!(preview.send_at(&sink, "sid", &buffer, start + Duration::from_millis(30)));
-        assert!(preview.send_at(&sink, "sid", &buffer, start + Duration::from_millis(63)));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start));
+        assert!(!preview.send_at(&sink, "sid", &mut buffer, start + Duration::from_millis(16)));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start + Duration::from_millis(30)));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start + Duration::from_millis(63)));
         // A 60 fps source gives about 30.
         let mut preview = PreviewFrame::new();
         let mut sent = 0;
@@ -647,7 +654,7 @@ mod tests {
             if preview.send_at(
                 &sink,
                 "sid",
-                &buffer,
+                &mut buffer,
                 start + Duration::from_millis(frame * 16),
             ) {
                 sent += 1;
@@ -712,11 +719,11 @@ mod tests {
         let mut preview = PreviewFrame::new();
         let start = Instant::now();
         let step = Duration::from_millis(100);
-        assert!(preview.send_at(&sink, "sid", &buffer, start));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start));
         *sink.shown.lock().unwrap() = Some(large);
-        assert!(preview.send_at(&sink, "sid", &buffer, start + step));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start + step));
         *sink.shown.lock().unwrap() = Some(small);
-        assert!(preview.send_at(&sink, "sid", &buffer, start + step * 2));
+        assert!(preview.send_at(&sink, "sid", &mut buffer, start + step * 2));
         let frames = sink.frames.lock().unwrap();
         assert_eq!(frames.len(), 3);
         assert_eq!((frames[0].0, frames[0].1), (640, 360));

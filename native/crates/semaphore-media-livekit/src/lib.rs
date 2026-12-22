@@ -65,7 +65,8 @@ pub struct VideoFrameRef<'a> {
     pub uv_stride: u32,
 }
 
-/// Where a tile shows a track: its size in physical pixels, and whether it is the main view.
+/// Where a tile shows a track: its size in physical pixels, and whether it is the main view (a
+/// screen share shown large; a camera is never `focused`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ShownAt {
     pub width_px: u32,
