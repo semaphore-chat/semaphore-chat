@@ -76,6 +76,8 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
   private readonly fetching = new Map<string, Promise<ArrayBuffer>>();
   private masterLevel = 1;
   private sinkId = '';
+  /** The chosen speaker where AudioContext has no `setSinkId` (Firefox): the master gain plays through this. */
+  private speaker: HTMLAudioElement | null = null;
   /** Bumped by dispose(): a fetch that finishes afterwards is not kept. */
   private generation = 0;
 
@@ -117,9 +119,16 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
   async load(fileId: string): Promise<AudioBuffer> {
     const ready = this.decoded.get(fileId);
     if (ready) return ready;
+    const generation = this.generation;
+    // After a leave, nothing may open a new context or keep a clip.
+    const assertInCall = () => {
+      if (generation !== this.generation) throw new Error('The call ended while the sound was loading');
+    };
     const bytes = await this.bytes(fileId);
+    assertInCall();
     // decodeAudioData detaches what it is given: decode a copy.
     const buffer = await this.ensureContext().decodeAudioData(bytes.slice(0));
+    assertInCall();
     this.decoded.set(fileId, buffer, buffer.length * buffer.numberOfChannels * 4);
     return buffer;
   }
@@ -132,6 +141,10 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
     return true;
   }
 
+  duration(clip: AudioBuffer): number {
+    return clip.duration;
+  }
+
   forget(fileId: string): void {
     this.encoded.delete(fileId);
     this.decoded.delete(fileId);
@@ -139,6 +152,13 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
 
   async resume(): Promise<boolean> {
     const context = this.ensureContext();
+    if (this.speaker?.paused) {
+      try {
+        await this.speaker.play();
+      } catch {
+        return false;
+      }
+    }
     if (context.state === 'running') return true;
     let timer: ReturnType<typeof setTimeout> | undefined;
     await Promise.race([
@@ -200,10 +220,31 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
 
   private applySink(): void {
     const context = this.context as (AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: unknown }) | null;
-    if (!context?.setSinkId || (context.sinkId ?? '') === this.sinkId) return;
+    if (!context) return;
+    if (!context.setSinkId) {
+      this.applyElementSink(context);
+      return;
+    }
+    if ((context.sinkId ?? '') === this.sinkId) return;
     context.setSinkId(this.sinkId).catch((error: unknown) => {
       logger.warn('[Soundboard] Could not use the chosen speaker', error);
     });
+  }
+
+  /** Without `AudioContext.setSinkId`: once a speaker is chosen, play through an <audio> element that has it. */
+  private applyElementSink(context: AudioContext): void {
+    if (!this.master || !('setSinkId' in HTMLMediaElement.prototype)) return;
+    if (!this.speaker) {
+      if (!this.sinkId) return;
+      const stream = context.createMediaStreamDestination();
+      this.speaker = new Audio();
+      this.speaker.srcObject = stream.stream;
+      this.master.disconnect(context.destination);
+      this.master.connect(stream);
+    }
+    const warn = (error: unknown) => logger.warn('[Soundboard] Could not use the chosen speaker', error);
+    this.speaker.setSinkId(this.sinkId).catch(warn);
+    this.speaker.play().catch(warn);
   }
 
   /** What is being played right now, 0 to 1 (the E2E test hook). */
@@ -221,6 +262,11 @@ export class SoundEventPlayer implements SoundOutput<AudioBuffer> {
     this.fetching.clear();
     this.encoded.clear();
     this.decoded.clear();
+    if (this.speaker) {
+      this.speaker.pause();
+      this.speaker.srcObject = null;
+      this.speaker = null;
+    }
     const context = this.context;
     this.context = null;
     this.master = null;

@@ -14,7 +14,7 @@ import {
   type VoiceJoinTarget,
   type VoiceState,
 } from "../../contexts/VoiceContext";
-import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState, soundboardControllerPlaySound, soundboardControllerStopSound } from "../../api-client/sdk.gen";
+import { livekitControllerGenerateToken, livekitControllerGenerateDmToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerRefreshPresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState, soundboardControllerPlaySound, soundboardControllerStopSound } from "../../api-client/sdk.gen";
 import { queryClient } from "../../queryClient";
 
 import { getScreenShareSettings, DEFAULT_SCREEN_SHARE_SETTINGS } from "../../utils/screenShareState";
@@ -38,6 +38,7 @@ import { getIceSummary } from "./iceSummary";
 import { TRACK_SOURCE } from "./livekitEvents";
 import { soundEvents, soundEventPlayer } from "./soundEventPlayer";
 import { soundboardGrantAllows } from "./soundboardGrant";
+import { ErrorCode } from "@semaphore-chat/shared";
 import { getSoundboardVolume } from "./soundboardVolume";
 import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
 import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
@@ -487,7 +488,14 @@ async function connectToLiveKitRoom(
   token: string,
   setRoom: (room: Room | null) => void,
   dispatch: React.Dispatch<VoiceAction>,
-  options: { startMuted?: boolean; pending?: PendingJoin; attempt?: AttemptStart; deps?: VoiceActionDeps } = {},
+  options: {
+    startMuted?: boolean;
+    pending?: PendingJoin;
+    attempt?: AttemptStart;
+    deps?: VoiceActionDeps;
+    /** The server takes soundboard presses for this room (#1309). */
+    soundEvents?: boolean;
+  } = {},
 ): Promise<Room> {
   logger.info('[Voice] Creating new LiveKit room instance');
   // Dynamically import livekit-client (and its Web Worker timer shim) here —
@@ -505,6 +513,8 @@ async function connectToLiveKitRoom(
   installLivekitWorkerTimers();
   throwIfCancelled(options.pending);
   const room = new Room(getRoomOptions());
+  // Marked before anyone can reach the room: it is published (setRoom) while the mic is still opening.
+  if (options.soundEvents) roomsWithSoundEvents.add(room);
   if (options.pending) {
     // A hang-up from here on disconnects this room, which aborts connect().
     options.pending.room = room;
@@ -830,9 +840,9 @@ export async function joinVoiceChannel(
     logger.info('[Voice] Connecting to LiveKit room...');
     throwIfCancelled(join);
     const isDeafened = deps.getVoiceState().isDeafened;
-    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps });
+    const soundEvents = !!tokenResponse.soundEvents && canPlaySoundEvents();
+    const room = await connectToLiveKitRoom(connectionInfo.url, tokenResponse.token, setRoom, dispatch, { startMuted, pending: join, attempt, deps, soundEvents });
     throwIfCancelled(join);
-    if (tokenResponse.soundEvents && canPlaySoundEvents()) roomsWithSoundEvents.add(room);
 
     dispatch({
       type: VoiceActionType.SetConnected,
@@ -1239,6 +1249,7 @@ async function playSoundboardTrack(
 /** The body of a refused press, as far as it is read. */
 interface PlayRefusal {
   statusCode?: number;
+  errorCode?: unknown;
   message?: unknown;
   retryAfterMs?: number;
 }
@@ -1271,14 +1282,27 @@ export async function playSoundboard(sound: { id: string; fileId: string }, deps
     room.state === 'connected' &&
     !state.isServerMuted &&
     soundboardGrantAllows(room.localParticipant.permissions);
-  let played;
-  try {
-    ({ data: played } = await soundboardControllerPlaySound({
+  const press = () =>
+    soundboardControllerPlaySound({
       path: { channelId },
       body: { soundId: sound.id, canSendTrack },
       throwOnError: true,
-    }));
+    });
+  let played;
+  try {
+    try {
+      ({ data: played } = await press());
+    } catch (error) {
+      const notInCall = (error as PlayRefusal | undefined)?.errorCode === ErrorCode.SOUNDBOARD_NOT_IN_CALL;
+      if (!notInCall || deps.getRoom() !== room) throw error;
+      // Presence can lapse while still in the call: refresh it and press once more.
+      await voicePresenceControllerRefreshPresence({ path: { channelId }, throwOnError: true });
+      if (deps.getRoom() !== room) return;
+      ({ data: played } = await press());
+    }
   } catch (error) {
+    // Left or switched meanwhile: the refusal is about a call you are no longer in.
+    if (deps.getRoom() !== room) return;
     const refusal = (error ?? {}) as PlayRefusal;
     if (refusal.statusCode === 429) {
       soundEvents.setCooldown(refusal.retryAfterMs ?? 1_000);

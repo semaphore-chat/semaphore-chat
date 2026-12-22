@@ -94,7 +94,12 @@ export function useSoundboardEvents(): void {
             soundboardControllerListCommunitySoundsOptions({ path: { communityId } }),
           );
           for (const sound of sounds) {
-            if (cancelled || !(await soundEventPlayer.preload(sound.fileId))) return;
+            if (cancelled) return;
+            try {
+              if (!(await soundEventPlayer.preload(sound.fileId))) return;
+            } catch (error) {
+              logger.debug(`[Soundboard] Could not preload ${sound.fileId}`, error);
+            }
           }
         } catch (error) {
           // No READ_SOUNDBOARD_SOUND, or offline: sounds are fetched when played.
@@ -106,7 +111,8 @@ export function useSoundboardEvents(): void {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [channelId, communityId, queryClient]);
+    // `room`: a rejoin dropped the cache with the old room.
+  }, [room, channelId, communityId, queryClient]);
 
   useServerEvent(ServerEvents.SOUNDBOARD_SOUND_PLAYED, (payload) => {
     void soundEvents.received(payload);

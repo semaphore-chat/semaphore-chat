@@ -1,4 +1,4 @@
-import { Avatar, IconButton, ListRow, Pill, Stack, Text, TextField, type StackGap } from '../../kit';
+import { Avatar, Button, IconButton, ListRow, Pill, Stack, Text, TextField, type StackGap } from '../../kit';
 import type { JSX } from 'react';
 import { KitStage, Row } from '../fixtures/kitStory';
 import { tokens } from '../../theme/generated/tokens';
@@ -92,5 +92,20 @@ export const RowsLight = () => (
 export const RowsTinted = () => (
   <KitStage mode="dark" base="#0d9488" intensity="vibrant">
     <RowsBody />
+  </KitStage>
+);
+
+/** `inset`: a line and a button lined up with inset content beside them. */
+export const Inset = () => (
+  <KitStage mode="dark">
+    <div style={{ width: tokens.layout.leftColumn }}>
+      <Stack gap="sm">
+        <Text variant="meta" tone="secondary">No inset: at the column's edge.</Text>
+        <Stack gap="xs" inset="sm">
+          <Text variant="meta" tone="secondary">Inset sm: eight pixels in from both sides.</Text>
+          <Button variant="soft" size="sm" fullWidth>Stop</Button>
+        </Stack>
+      </Stack>
+    </div>
   </KitStage>
 );

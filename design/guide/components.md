@@ -1322,7 +1322,8 @@ the system's vertical rhythm: a heading, a field, then a list.
 **Do not use it when** the rows are a list (ListRows sit flush, with no gap),
 or you need a whole screen arranged (use a layout template).
 
-It is layout only: no surface, no padding, no semantics of its own.
+It is layout only: no surface and no semantics of its own, and no padding but the
+optional `inset`.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -1332,6 +1333,7 @@ It is layout only: no surface, no padding, no semantics of its own.
 |`fill`|true, false|false|In a row: this Stack takes the room the others leave, and text in it can cut with an ellipsis (`truncate`). Use it for the name and line beside an avatar. It is for a child of a row only.|
 |`align`|`stretch`, `start`|`stretch`|In a column: `start` keeps each child its own width (a Pill under a name), never wider than the Stack.|
 |`wrap`|true, false|false|In a row: children that do not fit go to the next line, each no wider than the row (a row of buttons or fields on a phone).|
+|`inset`|`xs`, `sm`, `md`, `lg`, `xl`|none|Space at both sides, from the space tokens. Use it to line text or a button up with inset content beside it (the reason and Stop under a soundboard's PickerGrid). Not for padding a whole panel: the Card, Popover or Sheet does that.|
 
 A row is for a few pieces that belong together on one line: an avatar, a name with
 its line under it, and a control at the end (a header, the user's card, a voice
@@ -1339,14 +1341,14 @@ room's title). A list of things is still ListRows. A row centres its children on
 cross axis; there is no justify. `wrap` lets a row of controls (two time fields, a
 few buttons) break onto more lines on a phone instead of overflowing.
 
-`direction`, `fill`, `align` and `wrap` are web kit only so far; the native kit has not
+`direction`, `fill`, `align`, `wrap` and `inset` are web kit only so far; the native kit has not
 caught up (see [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 Web kit only so far; the native kit has not caught up (see
 [Extending the system](extending.md#the-native-kit-is-catching-up)).
 
 Stories: `kit-stack--gaps`, `kit-stack--gaps-light`, `kit-stack--gaps-tinted`, `kit-stack--rows`,
-`kit-stack--rows-light`, `kit-stack--rows-tinted`.
+`kit-stack--rows-light`, `kit-stack--rows-tinted`, `kit-stack--inset`.
 
 ## CallStack
 

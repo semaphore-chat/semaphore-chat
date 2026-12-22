@@ -92,9 +92,11 @@ export function RoomSoundboardView({
       >
         <Stack gap="sm">
           {blockedReason !== null && (
-            <Text variant="meta" tone="secondary">
-              {blockedReason}
-            </Text>
+            <Stack gap="xs" inset="sm">
+              <Text variant="meta" tone="secondary">
+                {blockedReason}
+              </Text>
+            </Stack>
           )}
           <PickerGrid
             label="Sounds"
@@ -107,9 +109,11 @@ export function RoomSoundboardView({
             }}
           />
           {playing !== undefined && stop !== undefined && (
-            <Button variant="soft" size="sm" fullWidth onClick={stop}>
-              {`Stop ${playing.name}`}
-            </Button>
+            <Stack gap="xs" inset="sm">
+              <Button variant="soft" size="sm" fullWidth onClick={stop}>
+                {`Stop ${playing.name}`}
+              </Button>
+            </Stack>
           )}
         </Stack>
       </LoadState>

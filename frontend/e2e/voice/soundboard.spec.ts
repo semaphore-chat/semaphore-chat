@@ -39,8 +39,28 @@ async function soundButton(p: Participant, name: string) {
   return button;
 }
 
-const level = (p: Participant) =>
-  p.page.evaluate(() => (window as unknown as VoiceTestHookWindow).__lkGetSoundLevel());
+/** The loudest the client's own sound player gets over the next `ms`. */
+const peakLevel = (p: Participant, ms: number) =>
+  p.page.evaluate(
+    (duration) =>
+      new Promise<number>((resolve) => {
+        const read = () => (window as unknown as VoiceTestHookWindow).__lkGetSoundLevel();
+        let max = read();
+        const timer = setInterval(() => (max = Math.max(max, read())), 50);
+        setTimeout(() => {
+          clearInterval(timer);
+          resolve(max);
+        }, duration);
+      }),
+    ms,
+  );
+
+const setSoundboardVolume = (p: Participant, volume: number) =>
+  p.page.evaluate((soundboardVolume) => {
+    const saved = JSON.parse(localStorage.getItem('semaphore_voice_settings') ?? '{}') as object;
+    localStorage.setItem('semaphore_voice_settings', JSON.stringify({ ...saved, soundboardVolume }));
+    window.dispatchEvent(new CustomEvent('semaphore:voice-settings-changed'));
+  }, volume);
 
 /** The server allows one press a second. */
 const afterCooldown = (p: Participant) => p.page.waitForTimeout(1_100);
@@ -97,22 +117,16 @@ test.describe('Soundboard', () => {
   });
 
   test('a listener with soundboard volume 0 hears nothing', async () => {
-    await b.page.evaluate(() => {
-      const saved = JSON.parse(localStorage.getItem('semaphore_voice_settings') ?? '{}') as object;
-      localStorage.setItem('semaphore_voice_settings', JSON.stringify({ ...saved, soundboardVolume: 0 }));
-      window.dispatchEvent(new CustomEvent('semaphore:voice-settings-changed'));
-    });
+    await setSoundboardVolume(b, 0);
     await afterCooldown(a);
     const button = await soundButton(a, soundName);
+    // B shows who played it (waited for from before the press: the badge is short), and stays silent.
+    const badge = b.page.getByTestId('voice-tile-sound').or(b.page.getByTestId('media-tile-sound')).first();
+    const shown = expect(badge).toBeVisible({ timeout: 15_000 });
     await expectSoundHeard(a, () => button.click());
-    // B shows who played it, and stays silent for the whole clip.
-    await expect(b.page.getByTestId('voice-tile-sound').or(b.page.getByTestId('media-tile-sound')).first())
-      .toBeVisible({ timeout: 5_000 })
-      .catch(() => undefined);
-    for (let i = 0; i < 8; i += 1) {
-      expect(await level(b)).toBeLessThan(0.001);
-      await b.page.waitForTimeout(150);
-    }
+    await shown;
+    expect(await peakLevel(b, 1_200)).toBeLessThan(0.001);
+    await setSoundboardVolume(b, 100);
   });
 
   test('mixed call: with an old client in it, a press arrives as a track and is not played twice', async () => {
@@ -124,6 +138,9 @@ test.describe('Soundboard', () => {
     await waitForAudioFlow(a, b);
     await afterCooldown(b);
     const button = await soundButton(b, soundName);
+    // Watched from before the press and for the whole clip: A hears the track, B its own local monitor, and
+    // neither one's event player may add a second copy.
+    const peaks = Promise.all([peakLevel(a, 5_000), peakLevel(b, 5_000)]);
     await button.click();
 
     await expect
@@ -132,7 +149,8 @@ test.describe('Soundboard', () => {
     await expect
       .poll(async () => (await getSoundboardInbound(a, b.identity))?.totalAudioEnergy ?? 0, { timeout: 15_000 })
       .toBeGreaterThan(0.05);
-    // B published the track; its own event player stays idle.
-    expect(await level(b)).toBeLessThan(0.001);
+    const [peakA, peakB] = await peaks;
+    expect(peakA).toBeLessThan(0.001);
+    expect(peakB).toBeLessThan(0.001);
   });
 });

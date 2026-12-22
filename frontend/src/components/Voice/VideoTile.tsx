@@ -158,7 +158,35 @@ const VideoTile: React.FC<VideoTileProps> = ({
     return () => setScreenShareFocused(track, false);
   }, [isFocused, screenTrack, screenTrack?.track]);
 
-  const sound = useSoundBadge(participant.identity);
+  const badge = useSoundBadge(participant.identity);
+  // Shown once per person: a screen share leaves it to their camera tile, if they have one.
+  const isScreenTile = !!screenTrack || (isPlaceholder && placeholderType === 'screen');
+  const hasCameraTile =
+    isScreenTile &&
+    Array.from(participant.videoTrackPublications?.values() ?? []).some(
+      (publication) => !publication.source.startsWith('screen_share') && !publication.isMuted,
+    );
+  const sound = hasCameraTile ? undefined : badge;
+  const soundBadge = sound && (
+    <Box
+      data-testid="voice-tile-sound"
+      sx={{
+        position: 'absolute',
+        top: 8,
+        left: 8,
+        maxWidth: '60%',
+        px: 1,
+        py: 0.25,
+        borderRadius: 1,
+        bgcolor: 'background.paper',
+        color: 'text.primary',
+      }}
+    >
+      <Typography variant="caption" noWrap component="div" title={sound.name}>
+        {`${sound.emoji?.trim() || '🔊'} ${sound.name}`}
+      </Typography>
+    </Box>
+  );
   const hasVideo = videoTrack && !videoTrack.isMuted;
   const hasScreen = screenTrack && !screenTrack.isMuted;
   const hasAudio = audioTrack && !audioTrack.isMuted;
@@ -232,6 +260,7 @@ const VideoTile: React.FC<VideoTileProps> = ({
             {isLocal ? 'Click to show' : 'Click to watch'}
           </Typography>
         </Box>
+        {soundBadge}
       </Card>
     );
   }
@@ -335,26 +364,7 @@ const VideoTile: React.FC<VideoTileProps> = ({
       )}
 
       {/* The soundboard sound they are playing (#1309) */}
-      {sound && !hasScreen && (
-        <Box
-          data-testid="voice-tile-sound"
-          sx={{
-            position: 'absolute',
-            top: 8,
-            left: 8,
-            maxWidth: '60%',
-            px: 1,
-            py: 0.25,
-            borderRadius: 1,
-            bgcolor: 'background.paper',
-            color: 'text.primary',
-          }}
-        >
-          <Typography variant="caption" noWrap component="div" title={sound.name}>
-            {`${sound.emoji?.trim() || '🔊'} ${sound.name}`}
-          </Typography>
-        </Box>
-      )}
+      {soundBadge}
 
       {/* Name + unusual states, over video only (avatar tiles show them under the avatar) */}
       {(hasVideo || hasScreen) && (

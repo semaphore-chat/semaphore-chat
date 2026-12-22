@@ -84,6 +84,7 @@ vi.mock('../../api-client/sdk.gen', () => ({
   voiceDiagnosticsControllerReportJoinFailure: vi.fn().mockResolvedValue(undefined),
   soundboardControllerPlaySound: vi.fn(),
   soundboardControllerStopSound: vi.fn().mockResolvedValue(undefined),
+  voicePresenceControllerRefreshPresence: vi.fn().mockResolvedValue(undefined),
 }));
 
 const soundboard = vi.hoisted(() => ({
@@ -180,7 +181,7 @@ import {
   playSoundboard,
   stopSoundboard,
 } from '../../features/voice/voiceActions';
-import { soundboardControllerPlaySound, soundboardControllerStopSound } from '../../api-client/sdk.gen';
+import { voicePresenceControllerRefreshPresence, soundboardControllerPlaySound, soundboardControllerStopSound } from '../../api-client/sdk.gen';
 import { definitiveRejoinFailure } from '../../features/voice/voiceEndReason';
 import { FORCED_RELAY_MEMORY_MS } from '../../features/voice/joinAttemptLog';
 import { isCallMicMuted, isMicTurnedOff, setCallMicMuted, setMicTurnedOff } from '../../features/voice/callMic';
@@ -2460,5 +2461,88 @@ describe('soundboard presses (#1309)', () => {
     expect(soundboardControllerStopSound).toHaveBeenCalledWith(
       expect.objectContaining({ path: { channelId: 'ch-1' }, body: { playId: 'play-1' } }),
     );
+  });
+
+  it('a press while the mic is still opening on a new server POSTs, it publishes no track', async () => {
+    vi.mocked(livekitControllerGenerateToken).mockResolvedValueOnce({ data: { token: 't', soundEvents: true } } as never);
+    let openMic: () => void = () => undefined;
+    mockLocalParticipant.setMicrophoneEnabled.mockReturnValueOnce(new Promise<undefined>((resolve) => (openMic = () => resolve(undefined))));
+    const deps = createMockDeps();
+    let room: unknown = null;
+    deps.setRoom = vi.fn((next) => { room = next; });
+    deps.getRoom = () => room as never;
+    const join = joinVoiceChannel(params, deps);
+    await vi.waitFor(() => expect(mockLocalParticipant.setMicrophoneEnabled).toHaveBeenCalled());
+    const state = deps.getVoiceState();
+    await playSoundboard(press, { ...deps, getVoiceState: () => ({ ...state, currentChannelId: 'ch-1' }) });
+    expect(soundboardControllerPlaySound).toHaveBeenCalledTimes(1);
+    expect(soundboard.trackPlay).not.toHaveBeenCalled();
+    openMic();
+    await join;
+  });
+
+  it.each([
+    ['granted', {}, { canPublish: true }, true],
+    ['server muted', { isServerMuted: true }, { canPublish: true }, false],
+    ['not granted', {}, { canPublish: false }, false],
+  ])('says whether you can send a track: %s', async (_name, extra, permissions, expected) => {
+    const deps = await joined(true);
+    Object.assign(mockLocalParticipant, { permissions });
+    const state = { ...deps.getVoiceState(), ...extra };
+    await playSoundboard(press, { ...deps, getVoiceState: () => state });
+    delete (mockLocalParticipant as { permissions?: unknown }).permissions;
+    expect(vi.mocked(soundboardControllerPlaySound).mock.calls[0][0].body).toMatchObject({ canSendTrack: expected });
+  });
+
+  it("a track play is heard locally at your soundboard volume", async () => {
+    const deps = await joined(false);
+    vi.mocked(getCachedItem).mockImplementation(() => ({ soundboardVolume: 40 }) as never);
+    await playSoundboard(press, deps);
+    vi.mocked(getCachedItem).mockReset();
+    expect(soundboard.trackPlay.mock.calls[0][3]).toEqual({ monitorGain: 0.4 });
+  });
+
+  it('stopping a track play stops the track, also one still on its way', async () => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockResolvedValue(answer('track') as never);
+    soundboard.fetch.mockImplementationOnce(() => {
+      soundboard.played.mock.calls[0][1].track.stop();
+      return Promise.resolve(new Response(new ArrayBuffer(4)));
+    });
+    await playSoundboard(press, deps);
+    expect(soundboard.trackPlay).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(soundboard.trackStop).toHaveBeenCalled());
+  });
+
+  const notInCall = { statusCode: 409, errorCode: 'SOUNDBOARD_NOT_IN_CALL', message: 'You are not in this call' };
+
+  it('an expired presence is refreshed and the press retried, once', async () => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockRejectedValueOnce(notInCall);
+    await playSoundboard(press, deps);
+    expect(voicePresenceControllerRefreshPresence).toHaveBeenCalledWith(expect.objectContaining({ path: { channelId: 'ch-1' } }));
+    expect(soundboard.played).toHaveBeenCalledTimes(1);
+    expect(deps.showNotification).not.toHaveBeenCalled();
+
+    vi.mocked(soundboardControllerPlaySound).mockClear().mockRejectedValue(notInCall);
+    await playSoundboard(press, deps);
+    expect(soundboardControllerPlaySound).toHaveBeenCalledTimes(2);
+    expect(deps.showNotification).toHaveBeenCalledWith('You are not in this call', 'error');
+  });
+
+  it.each([
+    ['409', notInCall],
+    ['429', { statusCode: 429, retryAfterMs: 9_000 }],
+  ])('a %s that arrives after you left does nothing', async (_status, refusal) => {
+    const deps = await joined(true);
+    vi.mocked(soundboardControllerPlaySound).mockImplementation((async () => {
+      await leaveVoiceChannel(deps);
+      throw refusal;
+    }) as never);
+    await playSoundboard(press, deps);
+    expect(deps.showNotification).not.toHaveBeenCalled();
+    expect(soundboard.setCooldown).not.toHaveBeenCalled();
+    expect(voicePresenceControllerRefreshPresence).not.toHaveBeenCalled();
+    expect(soundboardControllerPlaySound).toHaveBeenCalledTimes(1);
   });
 });

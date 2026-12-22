@@ -35,7 +35,13 @@ vi.mock('../../contexts/VoiceContext', () => ({
   useVoice: () => voice.state,
   VoiceSessionType: { Channel: 'channel', Dm: 'dm' },
 }));
-vi.mock('../../hooks/useRoom', () => ({ useRoom: () => ({ room: null }) }));
+const call = vi.hoisted(() => ({ room: null as unknown }));
+vi.mock('../../hooks/useRoom', () => ({ useRoom: () => ({ room: call.room }) }));
+const boost = vi.hoisted(() => ({ applyVolume: vi.fn() }));
+vi.mock('../../features/voice/audioBoostManager', () => ({
+  boostKey: (identity: string, source: string) => `${identity}:${source}`,
+  audioBoostManager: boost,
+}));
 vi.mock('../../hooks/useCurrentUser', () => ({ useCurrentUser: () => ({ user: { id: 'me' } }) }));
 vi.mock('../../hooks/useServerMutedVoiceUsers', () => ({
   useServerMutedVoiceUsers: () => new Set(['muted-one']),
@@ -47,6 +53,8 @@ vi.mock('../../api-client/@tanstack/react-query.gen', () => ({
   }),
 }));
 
+import { setSoundboardMuted } from '../../features/voice/volumeStorage';
+import { VOICE_SETTINGS_CHANGED_EVENT } from '../../features/voice/soundboardVolume';
 import { useSoundboardEvents, PRELOAD_DELAY_MS } from '../../hooks/useSoundboardEvents';
 
 const wrapper = ({ children }: { children: ReactNode }) => (
@@ -58,6 +66,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   voice.state.isDeafened = false;
+  voice.state.contextType = 'channel';
+  call.room = null;
 });
 afterEach(() => vi.useRealTimers());
 
@@ -103,5 +113,50 @@ describe('useSoundboardEvents', () => {
     renderHook(() => useSoundboardEvents(), { wrapper });
     await vi.advanceTimersByTimeAsync(PRELOAD_DELAY_MS);
     expect(player.preload).not.toHaveBeenCalled();
+  });
+
+  it('has no soundboard in a DM call', () => {
+    voice.state.contextType = 'dm';
+    renderHook(() => useSoundboardEvents(), { wrapper });
+    expect(events.setCall).toHaveBeenLastCalledWith(null, 'c1', 'me');
+  });
+
+  it("stops nobody for another channel's stop or an update that is not a server mute", () => {
+    renderHook(() => useSoundboardEvents(), { wrapper });
+    handlers.get('soundboardSoundStopped')!({ channelId: 'other', playId: 'p', userId: 'bo' });
+    handlers.get('voiceChannelUserUpdated')!({ channelId: 'room', userId: 'cy', user: { isServerMuted: false } });
+    expect(events.stopped).not.toHaveBeenCalled();
+    expect(events.stopUser).not.toHaveBeenCalled();
+  });
+
+  it('applies a volume or mute change at once, to playing sounds and old-way tracks', () => {
+    const track = { setVolume: vi.fn() };
+    const publication = { trackName: 'soundboard', source: 'unknown', track };
+    call.room = { remoteParticipants: new Map([['bo', { identity: 'bo', audioTrackPublications: new Map([['s', publication]]) }]]) };
+    renderHook(() => useSoundboardEvents(), { wrapper });
+
+    events.refreshGains.mockClear();
+    localStorage.setItem('semaphore_voice_settings', JSON.stringify({ soundboardVolume: 30 }));
+    window.dispatchEvent(new CustomEvent(VOICE_SETTINGS_CHANGED_EVENT));
+    expect(player.setOutput).toHaveBeenLastCalledWith(30, false);
+    expect(events.refreshGains).toHaveBeenCalledTimes(1);
+    expect(boost.applyVolume).toHaveBeenLastCalledWith(track, 'bo:unknown', 30);
+
+    setSoundboardMuted('bo', true);
+    expect(events.refreshGains).toHaveBeenCalledTimes(2);
+    expect(boost.applyVolume).toHaveBeenLastCalledWith(track, 'bo:unknown', 0);
+  });
+
+  it('one bad file does not end the preload, and a rejoin preloads again', async () => {
+    call.room = {};
+    player.preload.mockRejectedValueOnce(new Error('404'));
+    const view = renderHook(() => useSoundboardEvents(), { wrapper });
+    await vi.advanceTimersByTimeAsync(PRELOAD_DELAY_MS);
+    expect(player.preload.mock.calls).toEqual([['a'], ['b']]);
+    player.preload.mockClear();
+    call.room = {};
+    view.rerender();
+    await vi.advanceTimersByTimeAsync(PRELOAD_DELAY_MS);
+    expect(player.preload.mock.calls).toEqual([['a'], ['b']]);
   });
 });

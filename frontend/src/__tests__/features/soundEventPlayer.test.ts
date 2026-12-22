@@ -34,6 +34,9 @@ class MockContext {
   createAnalyser() {
     return { fftSize: 4, getFloatTimeDomainData: vi.fn(), connect: vi.fn() };
   }
+  createMediaStreamDestination() {
+    return { stream: {} };
+  }
   createBufferSource() {
     const source = { buffer: null, connect: vi.fn(), start: vi.fn(), stop: vi.fn(), onended: null };
     sources.push(source);
@@ -121,5 +124,69 @@ describe('soundEventPlayer', () => {
     expect(context.close).toHaveBeenCalled();
     await player.load('a');
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("starts at the sound's gain, follows setGain, and stops everything on dispose", async () => {
+    const clip = await player.load('a');
+    player.start('one', clip, 0.5, vi.fn());
+    expect(gains[1].gain.value).toBe(0.5);
+    player.setGain('one', 0.2);
+    expect(gains[1].gain.value).toBe(0.2);
+    player.dispose();
+    expect(sources[0].stop).toHaveBeenCalled();
+  });
+
+  it('a call that ends during the fetch leaves no context and no clip', async () => {
+    let answer: (response: Response) => void = () => undefined;
+    fetchMock.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    context = undefined as unknown as MockContext;
+    const loading = player.load('a');
+    player.dispose();
+    answer(new Response(new ArrayBuffer(8)));
+    await expect(loading).rejects.toThrow();
+    expect(context).toBeUndefined();
+    // Nothing was kept: the next call fetches again.
+    await player.load('a');
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  describe('without AudioContext.setSinkId (Firefox)', () => {
+    const element = { srcObject: null as unknown, paused: true, setSinkId: vi.fn(), play: vi.fn(), pause: vi.fn() };
+    const original = MockContext.prototype.createGain;
+
+    beforeEach(() => {
+      element.setSinkId.mockReset().mockResolvedValue(undefined);
+      element.play.mockReset().mockResolvedValue(undefined);
+      vi.stubGlobal('AudioContext', class extends MockContext {
+        constructor() {
+          super();
+          (this as { setSinkId?: unknown }).setSinkId = undefined;
+        }
+      });
+      vi.stubGlobal('Audio', vi.fn(function () { return element; }));
+      vi.stubGlobal('HTMLMediaElement', class { setSinkId() {} });
+      expect(MockContext.prototype.createGain).toBe(original);
+    });
+
+    it('plays the chosen speaker through an <audio> element', async () => {
+      player.setSink('headset');
+      await player.load('a');
+      expect(element.setSinkId).toHaveBeenLastCalledWith('headset');
+      expect(element.play).toHaveBeenCalled();
+      expect(gains[0].disconnect).toHaveBeenCalledWith(context.destination);
+      player.dispose();
+      expect(element.pause).toHaveBeenCalled();
+    });
+
+    it('leaves the default speaker on the context', async () => {
+      await player.load('a');
+      expect(Audio).not.toHaveBeenCalled();
+    });
+
+    it('is not audible while the browser blocks the element', async () => {
+      element.play.mockRejectedValue(new Error('NotAllowedError'));
+      player.setSink('headset');
+      await expect(player.resume()).resolves.toBe(false);
+    });
   });
 });

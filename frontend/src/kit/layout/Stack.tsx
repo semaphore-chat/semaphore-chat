@@ -20,6 +20,8 @@ export interface StackProps {
   align?: 'stretch' | 'start';
   /** In a row: children that do not fit go to the next line (a row of buttons or fields on a phone). */
   wrap?: boolean;
+  /** Space at both sides, to line text up with the inset content beside it (a grid's cells). */
+  inset?: StackGap;
 }
 
 interface RootProps {
@@ -28,15 +30,17 @@ interface RootProps {
   $fill: boolean;
   $start: boolean;
   $wrap: boolean;
+  $inset?: StackGap;
 }
 
 const FILL_ATTRIBUTE = 'data-kit-stack-fill';
 
-const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ $gap, $row, $fill, $start, $wrap }) => ({
+const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ $gap, $row, $fill, $start, $wrap, $inset }) => ({
   display: 'flex',
   flexDirection: $row ? 'row' : 'column',
   alignItems: $row ? 'center' : $start ? 'flex-start' : 'stretch',
   gap: `${tokens.space[$gap]}px`,
+  ...($inset && { paddingLeft: `${tokens.space[$inset]}px`, paddingRight: `${tokens.space[$inset]}px` }),
   minWidth: 0,
   // Only a filling Stack gives way in a row; the rest keep their size.
   ...($row && { [`& > :not([${FILL_ATTRIBUTE}])`]: { flexShrink: 0 } }),
@@ -48,7 +52,8 @@ const Root = styled('div', { shouldForwardProp: transientProps })<RootProps>(({ 
 
 /**
  * Children one under the other (or side by side with `direction="row"`) with a fixed space between them: the
- * rhythm inside an island, a Card or an overlay's body. Layout only: no surface, no padding, no semantics.
+ * rhythm inside an island, a Card or an overlay's body. Layout only: no surface, no semantics, and no padding
+ * but the optional side `inset`.
  */
 export function Stack({
   gap,
@@ -57,6 +62,7 @@ export function Stack({
   fill = false,
   align = 'stretch',
   wrap = false,
+  inset,
 }: StackProps): JSX.Element {
   return (
     <Root
@@ -65,6 +71,7 @@ export function Stack({
       $fill={fill}
       $start={align === 'start'}
       $wrap={wrap}
+      $inset={inset}
       {...(fill ? { [FILL_ATTRIBUTE]: '' } : {})}
     >
       {children}

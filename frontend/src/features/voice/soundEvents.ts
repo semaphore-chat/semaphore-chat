@@ -14,9 +14,13 @@ export const LATE_AFTER_MS = 2_000;
 export const BADGE_MIN_MS = 2_000;
 /** Sounds of different people that overlap; one more replaces the oldest. */
 export const MAX_SOUNDS = 8;
+/** The upload limit of a sound's length: how long your own stays stoppable when its length is not known here. */
+export const MAX_SOUND_MS = 30_000;
 
 export interface SoundOutput<Clip> {
   load(fileId: string): Promise<Clip>;
+  /** The clip's length in seconds. */
+  duration(clip: Clip): number;
   /** Resolves true once audio can actually be heard (an autoplay-blocked context never does). */
   resume(): Promise<boolean>;
   start(key: string, clip: Clip, gain: number, onEnded: () => void): void;
@@ -67,7 +71,10 @@ interface Entry {
   /** It sounded and is over; only the badge is left. */
   finished: boolean;
   minElapsed: boolean;
-  timer: ReturnType<typeof setTimeout>;
+  arrived: number;
+  /** How long after `arrived` the entry is kept while it does not sound here. */
+  keepMs: number;
+  timer: ReturnType<typeof setTimeout> | undefined;
   stopTrack?: () => void;
 }
 
@@ -125,12 +132,13 @@ export class SoundEvents<Clip> {
       inOutput: false,
       finished: false,
       minElapsed: false,
-      timer: setTimeout(() => {
-        entry.minElapsed = true;
-        if (!entry.audible) this.drop(entry);
-      }, BADGE_MIN_MS),
+      arrived,
+      // Everyone else hears your press even when you don't, so Stop must outlast the badge's minimum.
+      keepMs: own && payload.carrier === 'event' ? MAX_SOUND_MS : BADGE_MIN_MS,
+      timer: undefined,
     };
     this.entries.set(userId, entry);
+    this.arm(entry, BADGE_MIN_MS);
 
     if (payload.carrier === 'track') {
       if (options.track) {
@@ -150,9 +158,16 @@ export class SoundEvents<Clip> {
     let audioRuns: boolean;
     try {
       clip = await this.output.load(payload.fileId);
+      if (own && this.isCurrent(entry)) {
+        // The length is known now: keep your own until the others are done hearing it.
+        entry.keepMs = Math.max(BADGE_MIN_MS, this.output.duration(clip) * 1000);
+        if (entry.minElapsed) this.arm(entry, entry.keepMs);
+      }
       if (!this.isCurrent(entry) || Date.now() - arrived > LATE_AFTER_MS) return 'badge';
       audioRuns = await this.output.resume();
     } catch (error) {
+      // Stopped or left meanwhile: nothing went wrong that anyone should hear about.
+      if (!this.isCurrent(entry)) return 'badge';
       this.onError(`Could not load the soundboard sound ${payload.fileId}`, error);
       return 'failed';
     }
@@ -211,6 +226,18 @@ export class SoundEvents<Clip> {
   };
 
   getSnapshot = (): SoundEventsSnapshot => this.snapshot;
+
+  /** Looks at the entry again `at` ms after it arrived: drop it, unless it sounds or is still to be kept. */
+  private arm(entry: Entry, at: number): void {
+    clearTimeout(entry.timer);
+    entry.timer = setTimeout(() => {
+      const age = Date.now() - entry.arrived;
+      if (age >= BADGE_MIN_MS) entry.minElapsed = true;
+      if (entry.audible) return;
+      if (age < entry.keepMs) this.arm(entry, entry.keepMs);
+      else this.drop(entry);
+    }, Math.max(0, at - (Date.now() - entry.arrived)));
+  }
 
   private gainFor(entry: Entry): number {
     const { userId } = entry.payload;

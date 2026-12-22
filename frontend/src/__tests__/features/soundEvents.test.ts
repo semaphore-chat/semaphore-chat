@@ -15,6 +15,7 @@ function createOutput() {
     ended,
     load: vi.fn((fileId: string): Promise<string> => Promise.resolve(`clip:${fileId}`)),
     resume: vi.fn((): Promise<boolean> => Promise.resolve(true)),
+    duration: vi.fn((_clip: string): number => 10),
     start: vi.fn((key: string, _clip: string, _gain: number, onEnded: () => void) => {
       ended.set(key, onEnded);
     }),
@@ -226,5 +227,37 @@ describe('soundEvents', () => {
     expect(events.getSnapshot().coolingDown).toBe(true);
     vi.advanceTimersByTime(700);
     expect(events.getSnapshot().coolingDown).toBe(false);
+  });
+
+  it('keeps your own unheard sound stoppable: 30 s at volume 0, its length when it arrives late', async () => {
+    prefs.volume = 0;
+    await events.played(sound('me'), { own: true });
+    vi.advanceTimersByTime(29_999);
+    expect(events.getSnapshot().own).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(events.getSnapshot().own).toBeNull();
+    expect(badges()).toEqual([]);
+
+    prefs.volume = 100;
+    let finish: (clip: string) => void = () => undefined;
+    output.load.mockReturnValueOnce(new Promise((resolve) => (finish = resolve)));
+    const result = events.played(sound('me'), { own: true });
+    await vi.advanceTimersByTimeAsync(LATE_AFTER_MS + 1_000);
+    expect(events.getSnapshot().own).not.toBeNull();
+    finish('clip');
+    await result;
+    vi.advanceTimersByTime(10_000 - LATE_AFTER_MS - 1_001);
+    expect(events.getSnapshot().own).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    expect(events.getSnapshot().own).toBeNull();
+  });
+
+  it('a load that fails because the call ended is not reported as a failure', async () => {
+    let fail: (error: Error) => void = () => undefined;
+    output.load.mockReturnValueOnce(new Promise((_, reject) => (fail = reject)));
+    const result = events.received(sound());
+    events.setCall(null, null, 'me');
+    fail(new Error('the call ended'));
+    await expect(result).resolves.toBe('badge');
   });
 });

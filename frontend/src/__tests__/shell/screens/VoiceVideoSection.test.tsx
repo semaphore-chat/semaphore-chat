@@ -268,3 +268,11 @@ describe('Voice & video settings: the push-to-talk recorder in the screen', () =
     }
   });
 });
+
+describe('Soundboard volume', () => {
+  it('is saved on this device', () => {
+    renderWithKit(<MemoryRouter><VoiceVideoSection /></MemoryRouter>);
+    fireEvent.keyDown(screen.getByRole('slider', { name: 'Soundboard volume' }), { key: 'ArrowLeft' });
+    expect(JSON.parse(localStorage.getItem(VOICE_SETTINGS_KEY)!).soundboardVolume).toBeLessThan(100);
+  });
+});
