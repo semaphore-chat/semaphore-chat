@@ -356,6 +356,8 @@ pub struct InstanceRolesView {
 pub struct InstanceRoleDraft {
     pub name: String,
     pub actions: Vec<String>,
+    pub base_name: Option<String>,
+    pub base_actions: Option<Vec<String>>,
 }
 
 #[uniffi::remote(Record)]
@@ -535,7 +537,7 @@ impl SemaphoreCore {
         &self,
         role_id: String,
         draft: InstanceRoleDraft,
-    ) -> Result<(), CoreError> {
+    ) -> Result<bool, CoreError> {
         self.run(move |core| async move { core.update_instance_role(role_id, draft).await })
             .await
     }

@@ -59,6 +59,9 @@ pub enum RoleBlock {
 pub struct RolePatch {
     pub name: Option<String>,
     pub actions: Option<Vec<String>>,
+    /// The actions the editor opened with, sent with `actions`: the server then applies only the
+    /// difference, keeping changes made meanwhile. Servers before the field replace the list.
+    pub base_actions: Option<Vec<String>>,
 }
 
 /// `Core::roles`. `ViewKey::Roles { community_id }` says when to read again.
@@ -203,6 +206,9 @@ pub struct ChannelOverwritesView {
     /// Who posts when a read-only or announcement preset is first picked: the roles below this
     /// user that hold MANAGE_CHANNEL_PERMISSIONS (the web's default).
     pub default_post_role_ids: Vec<String>,
+    /// Changes whenever the stored set does (`OverwritesDraft::expected_revision`). `None` from a
+    /// server that doesn't send it, or before the set is read.
+    pub revision: Option<String>,
     pub op: AdminOp,
 }
 
@@ -211,4 +217,7 @@ pub struct ChannelOverwritesView {
 pub struct OverwritesDraft {
     pub preset: ChannelPreset,
     pub overwrites: Vec<OverwriteRow>,
+    /// The `ChannelOverwritesView::revision` the edit started from: the server refuses the save
+    /// if the stored set has changed since. `None` sends no precondition.
+    pub expected_revision: Option<String>,
 }

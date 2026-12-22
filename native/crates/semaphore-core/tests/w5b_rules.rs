@@ -246,6 +246,7 @@ async fn patched(patch: RolePatch) -> (Result<(), String>, Vec<String>) {
         .core
         .update_role(COMMUNITY.into(), role.into(), patch)
         .await
+        .map(|_| ())
         .map_err(|error| error.to_string());
     let sent = rig
         .backend
@@ -270,6 +271,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: Some("helper name".into()),
                 actions: Some(helper.clone()),
+                base_actions: None,
             },
             Ok(()),
             vec!["update_role comm helper {}"],
@@ -278,6 +280,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: Some("  Helpers  ".into()),
                 actions: None,
+                base_actions: None,
             },
             Ok(()),
             vec!["update_role comm helper {\"name\":\"Helpers\"}"],
@@ -286,6 +289,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: None,
                 actions: Some(vec!["KICK_USER".into(), "LATER_ACTION".into()]),
+                base_actions: None,
             },
             Ok(()),
             vec!["update_role comm helper {\"actions\":[\"KICK_USER\",\"LATER_ACTION\"]}"],
@@ -295,6 +299,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: Some("Folks".into()),
                 actions: None,
+                base_actions: None,
             },
             Ok(()),
             vec!["update_role comm member {}"],
@@ -304,6 +309,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: None,
                 actions: Some(vec![]),
+                base_actions: None,
             },
             Err(()),
             vec![],
@@ -312,6 +318,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: Some(" ".into()),
                 actions: None,
+                base_actions: None,
             },
             Err(()),
             vec![],
@@ -320,6 +327,7 @@ async fn a_patch_sends_only_what_changed() {
             RolePatch {
                 name: Some("x".repeat(51)),
                 actions: None,
+                base_actions: None,
             },
             Err(()),
             vec![],
@@ -674,6 +682,7 @@ async fn role_changes_keep_their_own_state_per_role() {
             RolePatch {
                 name: Some("Leads".into()),
                 actions: None,
+                base_actions: None,
             },
         )
         .await

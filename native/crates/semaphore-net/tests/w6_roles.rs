@@ -131,6 +131,8 @@ fn draft(name: &str, actions: &[&str]) -> InstanceRoleDraft {
     InstanceRoleDraft {
         name: name.into(),
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+        base_name: None,
+        base_actions: None,
     }
 }
 
@@ -282,4 +284,49 @@ async fn a_plain_user_is_refused() {
         ),
         other => panic!("expected a refusal, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn two_admins_editing_an_instance_role_at_once_keep_both_changes() {
+    let server = server().await;
+    let me = signed_in(&server, "me").await;
+    me.core.instance_roles();
+    until("the roles", || {
+        me.core.instance_roles().state == LoadState::Ready
+    })
+    .await;
+    let role_id = me
+        .core
+        .create_instance_role(draft("Builders", &["READ_USER"]))
+        .await
+        .unwrap();
+    // Two editors opened on the new role.
+    let edit = |name: &str, actions: &[&str]| InstanceRoleDraft {
+        base_name: Some("Builders".into()),
+        base_actions: Some(vec!["READ_USER".into()]),
+        ..draft(name, actions)
+    };
+    let merged = me
+        .core
+        .update_instance_role(
+            role_id.clone(),
+            edit("Deployers", &["READ_USER", "BAN_USER"]),
+        )
+        .await
+        .unwrap();
+    assert!(!merged);
+    // Its name is untouched, so the rename stays; its added action joins the other one.
+    let merged = me
+        .core
+        .update_instance_role(
+            role_id.clone(),
+            edit("Builders", &["READ_USER", "UPDATE_USER"]),
+        )
+        .await
+        .unwrap();
+    assert!(merged);
+    let view = me.core.instance_roles();
+    let role = view.roles.iter().find(|role| role.id == role_id).unwrap();
+    assert_eq!(role.name, "Deployers");
+    assert_eq!(role.actions, ["READ_USER", "BAN_USER", "UPDATE_USER"]);
 }

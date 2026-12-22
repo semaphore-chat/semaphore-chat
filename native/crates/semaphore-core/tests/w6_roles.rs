@@ -13,6 +13,8 @@ fn draft(name: &str, actions: &[&str]) -> InstanceRoleDraft {
     InstanceRoleDraft {
         name: name.into(),
         actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+        base_name: None,
+        base_actions: None,
     }
 }
 

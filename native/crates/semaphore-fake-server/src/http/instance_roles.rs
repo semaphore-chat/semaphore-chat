@@ -270,6 +270,30 @@ async fn update(
     if role.is_default && name.as_deref().is_some_and(|name| name != role.name) {
         return bad_request(&inner, "Cannot rename a default role");
     }
+    let mut actions = actions;
+    if let (Some(next), Some(Value::Array(base))) = (&actions, request.get("baseActions")) {
+        let names = |actions: &[RbacAction]| -> Vec<String> {
+            actions
+                .iter()
+                .map(|action| action.as_str().into_owned())
+                .collect()
+        };
+        let base: Vec<String> = base
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let merged = crate::rbac::merge_actions(&names(&role.actions), &base, &names(next));
+        if merged.is_empty() {
+            return conflict(&inner, crate::rbac::MERGE_EMPTY);
+        }
+        actions = Some(
+            merged
+                .iter()
+                .map(|name| crate::rbac::action(name))
+                .collect(),
+        );
+    }
     if let Some(actions) = &actions {
         let invalid = invalid_instance_actions(actions);
         if !invalid.is_empty() {
