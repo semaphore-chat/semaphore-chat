@@ -1645,6 +1645,10 @@ describe('CommunityRolesService', () => {
       ]);
 
       expect(result).toHaveLength(4);
+      // The roles are locked before the first is moved, as a reset locks them
+      expect(mockDatabase.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(
+        mockDatabase.role.update.mock.invocationCallOrder[0],
+      );
       // Verify update calls within the transaction
       expect(mockDatabase.role.update).toHaveBeenCalledWith({
         where: { id: customRole.id },

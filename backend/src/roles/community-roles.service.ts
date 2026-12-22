@@ -653,12 +653,7 @@ export class CommunityRolesService {
     const defaultRoles = getDefaultCommunityRoles();
 
     await this.databaseService.$transaction(async (tx) => {
-      // Holds off other edits and deletes of these roles until commit
-      await tx.$queryRaw`
-        SELECT "id" FROM "Role"
-        WHERE "communityId" = ${communityId}
-        ORDER BY "id"
-        FOR NO KEY UPDATE`;
+      await this.lockRoles(tx, communityId);
 
       for (const defaultRole of defaultRoles) {
         const existing = await tx.role.findFirst({
@@ -722,6 +717,21 @@ export class CommunityRolesService {
       communityId,
       roles: roleDtos,
     };
+  }
+
+  /**
+   * Holds off other edits and deletes of a community's roles until commit.
+   * Always in id order, so two writers of many roles never block each other.
+   */
+  private async lockRoles(
+    tx: Prisma.TransactionClient,
+    communityId: string,
+  ): Promise<void> {
+    await tx.$queryRaw`
+      SELECT "id" FROM "Role"
+      WHERE "communityId" = ${communityId}
+      ORDER BY "id"
+      FOR NO KEY UPDATE`;
   }
 
   /**
@@ -790,6 +800,7 @@ export class CommunityRolesService {
     );
 
     await this.databaseService.$transaction(async (tx) => {
+      await this.lockRoles(tx, communityId);
       for (let i = 0; i < reorderableIds.length; i++) {
         await tx.role.update({
           where: { id: reorderableIds[i] },
