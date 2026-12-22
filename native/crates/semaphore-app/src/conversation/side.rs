@@ -853,8 +853,11 @@ impl ConversationPane {
             return;
         };
         // Replies that came another way (the connection returning) answer a failed load.
-        let replies_came = ops.iter().any(|op| {
-            matches!(op, ListOp::Reset { rows } | ListOp::Insert { rows, .. } if !rows.is_empty())
+        // A reset is only sent for a loaded window, so an empty one answers it too.
+        let replies_came = ops.iter().any(|op| match op {
+            ListOp::Reset { .. } => true,
+            ListOp::Insert { rows, .. } => !rows.is_empty(),
+            _ => false,
         });
         if replies_came && std::mem::take(&mut thread.replies_failed) {
             thread
@@ -1451,6 +1454,31 @@ pub(crate) mod tests {
         rig.thread_ready(cx);
         rig.draw(cx);
         rig
+    }
+
+    #[gpui_kit::test]
+    fn an_empty_reload_clears_the_failed_replies(cx: &mut TestAppContext) {
+        let rig = open_thread_rig(cx);
+        let failed = |cx: &mut TestAppContext| {
+            rig.pane.read_with(cx, |pane, _| {
+                pane.thread.as_ref().expect("thread").replies_failed
+            })
+        };
+        rig.pane.update(cx, |pane, cx| {
+            pane.thread.as_mut().expect("thread").replies_failed = true;
+            pane.thread_rows_changed(
+                &[ListOp::Insert {
+                    index: 0,
+                    rows: Vec::new(),
+                }],
+                cx,
+            );
+        });
+        assert!(failed(cx), "nothing was loaded");
+        rig.pane.update(cx, |pane, cx| {
+            pane.thread_rows_changed(&[ListOp::Reset { rows: Vec::new() }], cx)
+        });
+        assert!(!failed(cx));
     }
 
     #[gpui_kit::test]
