@@ -15,7 +15,7 @@ use semaphore_net::socket::SocketConfig;
 use semaphore_net::{ClientInfo, HttpBackend, SocketRealtime};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 /// The file that names the server signed in to last. Not a secret: the token is in the keyring.
 const LAST_SERVER_FILE: &str = "last-server";
@@ -34,6 +34,35 @@ pub fn write_last_server(data_dir: &Path, url: &str) {
         .and_then(|()| std::fs::write(data_dir.join(LAST_SERVER_FILE), format!("{url}\n")));
     if let Err(error) = written {
         log::warn!("cannot remember the server for next time: {error}");
+    }
+}
+
+/// The old desktop app takes this file's age to tell that this app is in use (`nativeMoveStatus`
+/// in `frontend/electron/native-move.ts`, 30 days), and a running app writes it only once.
+const LAST_SERVER_FRESH: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// Sets `last-server`'s modification time to `now` if it is a day old. A missing file stays
+/// missing.
+pub fn touch_last_server(data_dir: &Path, now: SystemTime) {
+    let path = data_dir.join(LAST_SERVER_FILE);
+    let touched = std::fs::metadata(&path)
+        .and_then(|meta| meta.modified())
+        .and_then(|modified| {
+            if now
+                .duration_since(modified)
+                .is_ok_and(|age| age < LAST_SERVER_FRESH)
+            {
+                return Ok(());
+            }
+            std::fs::File::options()
+                .write(true)
+                .open(&path)?
+                .set_modified(now)
+        });
+    match touched {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => log::warn!("cannot mark the app as in use: {error}"),
     }
 }
 
