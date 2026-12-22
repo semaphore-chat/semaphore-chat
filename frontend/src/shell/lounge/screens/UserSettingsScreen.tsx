@@ -11,7 +11,6 @@ import { useEffect, startTransition, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, ListRow, Stack, useScreenEscape, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
 import { usePrivacySettings } from '../../../data/privacySettings';
-import { useNativeAppDownload } from '../../../data/nativeAppNudge';
 import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
 import { ProfileSection } from './settings/ProfileSection';
 import { NotificationsSection } from './settings/NotificationsSection';
@@ -20,6 +19,7 @@ import { AppearanceSection } from './settings/AppearanceSection';
 import { PrivacySection } from './settings/PrivacySection';
 import { SessionsSection } from './settings/SessionsSection';
 import { AppSection } from './settings/AppSection';
+import { useAppSection } from './settings/useAppSection';
 import {
   USER_SETTINGS_PATH,
   forgetSettingsReturn,
@@ -66,7 +66,7 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
     leave();
     return true;
   }, ESCAPE_PRIORITY.conversation);
-  const app = useNativeAppDownload() !== null;
+  const app = useAppSection().shown;
   const current = sectionFor(params.section, privacy, app);
   // The list path names no section: a phone shows only the list, so nothing is chosen.
   const chosen = params.section !== undefined || !phone;
@@ -88,7 +88,7 @@ function UserSettingsNav({ params }: LoungeScreenProps): JSX.Element {
 
 function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
   const { supported: privacy } = usePrivacySettings();
-  const app = useNativeAppDownload() !== null;
+  const app = useAppSection().shown;
   const section = sectionFor(params.section, privacy, app);
   switch (section.id) {
     case 'profile':
@@ -115,7 +115,7 @@ function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
 function useUserSettingsTitle(params: LoungeParams): string {
   const { supported: privacy } = usePrivacySettings();
   const phone = useWidthRange() === 'phone';
-  const app = useNativeAppDownload() !== null;
+  const app = useAppSection().shown;
   return params.section === undefined || !phone ? 'Settings' : sectionFor(params.section, privacy, app).name;
 }
 

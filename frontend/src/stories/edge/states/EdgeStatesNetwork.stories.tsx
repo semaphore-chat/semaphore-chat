@@ -130,13 +130,13 @@ export const WorstCaseNoCall = edgeScreen(worst, chatPath, {
 
 // ── The native app's offer (classic shell, `NativeAppNudge`) ─────────────
 
-export const NativeAppWindows = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'windows');
+export const NativeAppWindows = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'windows', { awaitOffer: true });
 
-export const NativeAppLinux = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'linux');
+export const NativeAppLinux = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'linux', { awaitOffer: true });
 
-export const NativeAppAndroid = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'android');
+export const NativeAppAndroid = onDevice(edgeScreen(s, chatPath, { theme: minimalDark }), 'android', { awaitOffer: true });
 
-export const NativeAppLinuxLight = onDevice(edgeScreen(s, chatPath, { theme: minimalLight }), 'linux');
+export const NativeAppLinuxLight = onDevice(edgeScreen(s, chatPath, { theme: minimalLight }), 'linux', { awaitOffer: true });
 
 /** The classic settings page's permanent download card. */
 export const NativeAppSettingsCardLinux = onDevice(defineComponent(s, () => <NativeAppSettings />), 'linux');

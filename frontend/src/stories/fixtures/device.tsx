@@ -10,9 +10,13 @@ import { useEffect, useState } from 'react';
 import { NATIVE_NUDGE_DISMISS_KEY } from '../../data/nativeAppNudge';
 import { NEW_DESIGN_BANNER_DISMISSED_KEY } from '../../shell/newDesignBanner';
 import type { NativeAppPlatform } from '../../utils/nativeApps';
+import { useDriver } from './edge/chat';
 import type { LadleStoryComponent } from './screenStory';
 
-const DEVICES: Record<NativeAppPlatform, { userAgent: string; platform: string }> = {
+/** `mac` has no native app. */
+type Device = NativeAppPlatform | 'mac';
+
+const DEVICES: Record<Device, { userAgent: string; platform: string }> = {
   windows: {
     userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
     platform: 'Win32',
@@ -25,6 +29,10 @@ const DEVICES: Record<NativeAppPlatform, { userAgent: string; platform: string }
     userAgent: 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36',
     platform: 'Linux armv81',
   },
+  mac: {
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36',
+    platform: 'MacIntel',
+  },
 };
 
 let showing = false;
@@ -34,7 +42,7 @@ export function showsNativeAppOffer(): boolean {
   return showing;
 }
 
-function apply(device: NativeAppPlatform): void {
+function apply(device: Device): void {
   showing = true;
   const { userAgent, platform } = DEVICES[device];
   Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => userAgent });
@@ -47,7 +55,27 @@ function restore(): void {
   delete (navigator as unknown as Record<string, unknown>).platform;
 }
 
-export function onDevice(Story: LadleStoryComponent, device: NativeAppPlatform): LadleStoryComponent {
+/** As a browser that can install the web app: a `beforeinstallprompt` that never really prompts. */
+export function withWebInstall(Story: LadleStoryComponent): LadleStoryComponent {
+  const InstallStory: LadleStoryComponent = () => {
+    useEffect(() => {
+      const event = new Event('beforeinstallprompt', { cancelable: true });
+      Object.assign(event, { prompt: () => Promise.resolve(), userChoice: new Promise(() => {}) });
+      window.dispatchEvent(event);
+      return () => void window.dispatchEvent(new Event('appinstalled'));
+    }, []);
+    return <Story />;
+  };
+  InstallStory.msw = Story.msw;
+  InstallStory.path = Story.path;
+  return InstallStory;
+}
+
+export function onDevice(
+  Story: LadleStoryComponent,
+  device: Device,
+  { awaitOffer = false }: { awaitOffer?: boolean } = {},
+): LadleStoryComponent {
   const DeviceStory: LadleStoryComponent = () => {
     // In place before the story's first render; the effect restores the browser when the story goes.
     useState(() => {
@@ -56,6 +84,8 @@ export function onDevice(Story: LadleStoryComponent, device: NativeAppPlatform):
       localStorage.setItem(NEW_DESIGN_BANNER_DISMISSED_KEY, 'true');
       localStorage.removeItem(NATIVE_NUDGE_DISMISS_KEY);
     });
+    // The classic shell's offer shows only after a delay: the screenshot waits for it.
+    useDriver([() => !awaitOffer || document.querySelector('[data-testid="native-app-offer"]') !== null]);
     useEffect(() => {
       apply(device);
       return () => {

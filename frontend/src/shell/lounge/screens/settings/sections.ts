@@ -15,7 +15,7 @@ export interface UserSettingsSection {
 
 /**
  * In the nav's order, the old Settings page's, after Profile (first, as Discord's; #848 C4, U2). Privacy is left out on a server without the setting
- * (`usePrivacySettings().supported`), and Get the app where there is no native app (`useNativeAppDownload`).
+ * (`usePrivacySettings().supported`), and Get the app where there is neither a native app nor a web install (`useAppSection`).
  */
 export const USER_SETTINGS_SECTIONS: readonly UserSettingsSection[] = [
   { id: 'profile', name: 'Profile' },

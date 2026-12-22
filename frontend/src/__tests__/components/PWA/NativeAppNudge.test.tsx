@@ -3,20 +3,23 @@
  * open in a new tab with noopener, "Not now" puts the offer away, and it waits behind other banners.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { BottomChromeProvider, createBottomChromeStore } from '../../../contexts/BottomChromeContext';
-import { resetNativeAppNudgeMemory } from '../../../data/nativeAppNudge';
+import { NATIVE_NUDGE_DELAY_MS, resetNativeAppNudgeMemory } from '../../../data/nativeAppNudge';
 
 const m = vi.hoisted(() => ({
   ringing: null as object | null,
   webUpdate: null as object | null,
-  design: null as null | { serverSettingsApplied: boolean },
+  design: null as null | { serverSettingsApplied: boolean; newDesign?: boolean },
 }));
 vi.mock('../../../hooks/useVoiceConnection', () => ({
   useVoiceConnection: () => ({ state: { isConnected: false, isConnecting: false } }),
 }));
-vi.mock('../../../data/connection', () => ({ useConnectionState: () => 'connected' }));
+vi.mock('../../../data/connection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/connection')>()),
+  useConnectionState: () => 'connected',
+}));
 vi.mock('../../../data/pwa', () => ({ useBrowserOnline: () => true, useWebUpdate: () => m.webUpdate }));
 vi.mock('../../../contexts/IncomingCallContext', () => ({ useIncomingCall: () => ({ incomingCall: m.ringing }) }));
 vi.mock('../../../contexts/ThemeContext', () => ({ useNewDesignSwitch: () => m.design }));
@@ -35,17 +38,22 @@ beforeEach(() => {
   Object.assign(m, { ringing: null, webUpdate: null, design: null });
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(LINUX);
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux x86_64');
+  // Time passes by itself, and the offer's delay can be skipped.
+  vi.useFakeTimers({ shouldAdvanceTime: true });
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 function renderNudge(store = createBottomChromeStore()) {
-  return render(
+  const view = render(
     <BottomChromeProvider store={store}>
       <NativeAppNudge />
     </BottomChromeProvider>,
   );
+  act(() => vi.advanceTimersByTime(NATIVE_NUDGE_DELAY_MS));
+  return view;
 }
 
 const RELEASES = 'https://github.com/semaphore-chat/semaphore-chat/releases/latest';
@@ -72,6 +80,7 @@ describe('NativeAppNudge (classic shell)', () => {
     ['a call rings', () => (m.ringing = {})],
     ['a web update waits', () => (m.webUpdate = {})],
     ['the account settings are still loading', () => (m.design = { serverSettingsApplied: false })],
+    ['the account has the new design on (the shell is switching)', () => (m.design = { serverSettingsApplied: true, newDesign: true })],
   ])('waits while %s', (_name, arrange) => {
     arrange();
     renderNudge();

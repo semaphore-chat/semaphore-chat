@@ -4,7 +4,7 @@
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import { delay, http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { nearestAccent } from '@semaphore-chat/shared';
@@ -15,6 +15,7 @@ import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
 import { ToastRegion } from '../../../kit/display/ToastRegion';
 import { SettingsFrame } from '../../../shell/lounge/frame/SettingsFrame';
 import { userSettingsListScreen, userSettingsSectionScreen } from '../../../shell/lounge/screens/UserSettingsScreen';
+import { _resetInstallPromptForTests } from '../../../utils/installPrompt';
 import { forgetSettingsReturn } from '../../../shell/lounge/screens/settings/sections';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { ThemeProvider, useTheme } from '../../../contexts/ThemeContext';
@@ -104,6 +105,8 @@ beforeEach(() => {
   failNotificationSave = false;
   permission.isEnabled = true;
   permission.isDenied = false;
+  vi.restoreAllMocks();
+  _resetInstallPromptForTests();
   forgetRouteMemory();
   forgetSettingsReturn();
   mockViewport(WIDTH.wide);
@@ -218,6 +221,38 @@ describe('User settings: the nav', () => {
     );
     agent.mockRestore();
     open.mockRestore();
+  });
+
+  const REDUCED_ANDROID = 'Mozilla/5.0 (Linux; Android 10; K) Chrome/140.0.0.0 Mobile Safari/537.36';
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Chrome/140.0.0.0';
+  const offerInstall = () => {
+    const prompt = vi.fn(async () => undefined);
+    const event = Object.assign(new Event('beforeinstallprompt', { cancelable: true }), {
+      prompt,
+      userChoice: Promise.resolve({ outcome: 'accepted', platform: 'web' }),
+    });
+    act(() => void window.dispatchEvent(event));
+    return prompt;
+  };
+
+  it('keeps "Install the web app" beside the Android app', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(REDUCED_ANDROID);
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Linux armv81');
+    const { user } = renderAt('/settings/app');
+    const prompt = offerInstall();
+    expect(await screen.findByRole('heading', { name: 'Get the Android app' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Install the web app' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Install' }));
+    expect(prompt).toHaveBeenCalledTimes(1);
+  });
+
+  it('lists "Get the app" where only the web app can be installed', async () => {
+    vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(MAC);
+    renderAt('/settings/app');
+    offerInstall();
+    expect(await screen.findByRole('heading', { name: 'Install the web app' })).toBeInTheDocument();
+    expect(within(nav()).getByRole('button', { name: /^Get the app/ })).toHaveAttribute('aria-current');
+    expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
   });
 
   it('a row opens its section, Voice & video included', async () => {

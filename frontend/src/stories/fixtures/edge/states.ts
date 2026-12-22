@@ -144,10 +144,11 @@ export const SignalUpdateAvailable: React.FC = () => {
   return null;
 };
 
-// x86: an Android device the APK does not run on, so the browser's install offer is the one made (an arm64 one gets
-// "Get the Android app" instead, stories `native-app-*`).
+// Chrome's reduced agent on a 32-bit ARM phone: the APK does not run there, so the browser's install offer is the one
+// made (an arm64 one gets "Get the Android app" instead, stories `native-app-*`).
 const ANDROID_CHROME_UA =
-  'Mozilla/5.0 (Linux; Android 14; x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36';
+  'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36';
+const ANDROID_PLATFORM = 'Linux armv7l';
 
 /**
  * Pretend to be Chrome on Android and fire a (fake, never-actually-prompting)
@@ -159,11 +160,13 @@ const ANDROID_CHROME_UA =
 export const FireInstallPrompt: React.FC = () => {
   useEffect(() => {
     Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => ANDROID_CHROME_UA });
+    Object.defineProperty(navigator, 'platform', { configurable: true, get: () => ANDROID_PLATFORM });
     const event = new Event('beforeinstallprompt', { cancelable: true });
     Object.assign(event, { prompt: () => Promise.resolve(), userChoice: new Promise(() => {}) });
     window.dispatchEvent(event);
     return () => {
       delete (navigator as unknown as Record<string, unknown>).userAgent;
+      delete (navigator as unknown as Record<string, unknown>).platform;
       window.dispatchEvent(new Event('appinstalled'));
     };
   }, []);

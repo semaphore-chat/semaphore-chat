@@ -9,7 +9,6 @@ import {
   useToastPlacement,
   useToastQueue,
 } from '../../contexts/BottomChromeContext';
-import { useIncomingCall } from '../../contexts/IncomingCallContext';
 import { useNewDesignSwitch } from '../../contexts/ThemeContext';
 import { useWebUpdate } from '../../data/pwa';
 import { useNativeAppDownload, useNativeAppNudge } from '../../data/nativeAppNudge';
@@ -23,17 +22,18 @@ const MAX_WIDTH = 400;
 
 /**
  * The classic shell's offer of the native app (the new shell has it in its banner row). One snackbar at a time
- * (BottomChromeContext); it also waits while another banner is on screen: the "new design" strip, a ringing call.
+ * (BottomChromeContext); it also waits while another banner is on screen (the "new design" strip, a web update), and
+ * while the account has the new design on: this shell is about to be replaced.
  */
 const NativeAppSnackbar: React.FC = () => {
   const nudge = useNativeAppNudge();
-  const ringing = useIncomingCall().incomingCall !== null;
   const newDesignStrip = useHasChromeItem('new-design-strip');
   const design = useNewDesignSwitch();
   const webUpdate = useWebUpdate();
   // The strip waits for the account's settings, so wait with it rather than show first and be covered.
   const settling = design !== null && !design.serverSettingsApplied;
-  const wanted = nudge !== null && !ringing && !newDesignStrip && !settling && webUpdate === null;
+  const switching = design?.newDesign === true;
+  const wanted = nudge !== null && !newDesignStrip && !settling && !switching && webUpdate === null;
   const isMyTurn = useToastQueue('native-app', TOAST_PRIORITY.INSTALL, wanted);
   const open = wanted && isMyTurn;
   const placement = useToastPlacement();

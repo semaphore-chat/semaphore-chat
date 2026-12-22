@@ -50,7 +50,10 @@ const ring = vi.hoisted(() => ({
 }));
 vi.mock('../../../data/incomingCall', () => ({ useIncomingCallPrompt: () => ring.prompt }));
 const connection = vi.hoisted(() => ({ state: 'connected' as 'connected' | 'connecting' | 'reconnecting' }));
-vi.mock('../../../data/connection', () => ({ useConnectionState: () => connection.state }));
+vi.mock('../../../data/connection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/connection')>()),
+  useConnectionState: () => connection.state,
+}));
 const pwa = vi.hoisted(() => ({
   online: true,
   webUpdate: null as null | { reload: () => void; reloading: boolean },

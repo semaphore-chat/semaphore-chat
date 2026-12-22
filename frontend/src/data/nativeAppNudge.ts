@@ -2,18 +2,25 @@
  * The web app's offer of the native app, shared by both shells. Headless.
  *
  * Both places that show it are inside the signed-in app (ClassicShell and the new shell's banner row), so it is
- * never offered before sign-in. Never in Electron. The offer waits while a call is on or the server cannot be
- * reached; "Not now" hides it for 30 days. Stacking with other banners is each shell's own rule.
+ * never offered before sign-in. Never in Electron. "Not now" hides it for 30 days. Stacking with other banners is
+ * each shell's own rule.
+ *
+ * It does not follow momentary state: it shows only once nothing has stood against it for NATIVE_NUDGE_DELAY_MS
+ * (between the two calls of a voice channel switch, or before a reload's rejoin starts, there is no call for a
+ * moment). Once shown, a call, a ringing call or the browser going offline hides it at once, a lost socket only
+ * after the connection banner's grace period.
  */
-import { useCallback, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { useElectronAPI } from '../contexts/ElectronContext';
+import { useIncomingCall } from '../contexts/IncomingCallContext';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { detectNativeAppPlatform, nativeAppDownload, type NativeAppDownload } from '../utils/nativeApps';
-import { useConnectionState } from './connection';
+import { CONNECTION_GRACE_MS, useConnectionState } from './connection';
 import { useBrowserOnline } from './pwa';
 
 export const NATIVE_NUDGE_DISMISS_KEY = 'native-app-nudge-dismissed';
 const DISMISS_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+export const NATIVE_NUDGE_DELAY_MS = 3000;
 
 const listeners = new Set<() => void>();
 /** The dismissal in this page, for when storage cannot be written (a private window). */
@@ -63,17 +70,29 @@ export function useNativeAppDownload(): NativeAppDownload | null {
   return platform && nativeAppDownload(platform);
 }
 
-/** The offer to show now, or null. Needs the voice and socket providers. */
+/** The offer to show now, or null. Needs the voice, socket and incoming call providers. */
 export function useNativeAppNudge(): { download: NativeAppDownload; dismiss(): void } | null {
   const download = useNativeAppDownload();
   const dismissed = useSyncExternalStore(subscribeDismissed, readDismissed, () => false);
   const { state } = useVoiceConnection();
   const online = useBrowserOnline();
   const connection = useConnectionState();
+  const ringing = useIncomingCall().incomingCall !== null;
   const dismiss = useCallback(() => dismissNativeAppNudge(), []);
-  if (!download || dismissed || state.isConnected || state.isConnecting) return null;
-  if (!online || connection !== 'connected') return null;
-  return { download, dismiss };
+  const blocked = !download || dismissed || state.isConnected || state.isConnecting || ringing || !online;
+  const connected = connection === 'connected';
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    if (blocked) {
+      setShown(false);
+      return undefined;
+    }
+    // Nothing to wait for: shown with the server there, or not shown without it.
+    if (shown === connected) return undefined;
+    const timer = setTimeout(() => setShown(connected), connected ? NATIVE_NUDGE_DELAY_MS : CONNECTION_GRACE_MS);
+    return () => clearTimeout(timer);
+  }, [blocked, connected, shown]);
+  return shown && !blocked ? { download, dismiss } : null;
 }
 
 /** Opens a download or release page in a new tab. */

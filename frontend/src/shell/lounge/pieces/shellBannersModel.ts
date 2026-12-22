@@ -6,7 +6,7 @@
 import { useEffect, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { useToasts, type WidthRange } from '../../../kit';
-import { useConnectionState } from '../../../data/connection';
+import { CONNECTION_GRACE_MS, useConnectionState } from '../../../data/connection';
 import { dmConversationPath } from '../../../data/inbox';
 import { useIncomingCallPrompt } from '../../../data/incomingCall';
 import { useAppUpdate } from '../../../data/appUpdate';
@@ -105,8 +105,7 @@ export function presentBanners(model: ShellBannersModel): BannerKind[] {
   return present;
 }
 
-/** How long a reconnect or a first connect may take before the row says so (a blip pushes nothing). */
-export const CONNECTION_GRACE_MS = 1500;
+export { CONNECTION_GRACE_MS };
 
 /** The connection problem, after the grace period for the server ones; the browser offline at once. */
 function useConnectionProblem(): ConnectionProblem | null {
