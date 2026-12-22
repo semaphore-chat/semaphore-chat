@@ -121,6 +121,12 @@ The preview is a snapshot of the finished chunks plus what the recorder has writ
 
 Snapshot and clip copies work in `_replay-work/` under `REPLAY_SEGMENTS_PATH`, apart from the session directories, so a clip queued just before the share ends is still made. The backend tidies that directory itself: a preview goes after 5 minutes unused (the newest one stays while the share lasts), a snapshot after 2 hours unused, or 5 minutes once its share is over, and never while a queued clip uses it. Before a queued clip is posted, the channel or conversation is checked again; if the user may no longer post there (a ban, a timeout, a changed permission), the clip is saved to their library only and they are told.
 
+### Presence
+
+| Variable | Description | Default |
+|----------|------------|---------|
+| `PRESENCE_IDLE_GRACE_MS` | How long nobody has been active on any of a user's connected apps before others see them as away, in milliseconds | `300000` (5 minutes) |
+
 ### Reverse proxy
 
 If Semaphore Chat runs behind a reverse proxy (Nginx, Traefik, Caddy, a cloud load balancer, etc.), set `TRUST_PROXY` so that rate-limiting (WebSocket connections included), session IPs and refresh token checks use the real client address instead of the proxy's. (A refresh token presented again moments after it was rotated is only honoured for the client that rotated it, by IP address and user agent. Without `TRUST_PROXY`, every client has the proxy's address and only the user agent tells them apart.)
