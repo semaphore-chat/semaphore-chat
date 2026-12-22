@@ -302,6 +302,7 @@ impl FriendsPanel {
         .size(Self::control(touch))
         .color(sem.role.text_secondary)
         .selected(menu_open)
+        .popup_open(menu_open)
         .disabled(busy)
         .on_click(cx.listener({
             let id = id.clone();

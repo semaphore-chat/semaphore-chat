@@ -369,10 +369,13 @@ impl RenderOnce for MenuItem {
         };
         // A base button with the menu item role: it reports a disabled item as disabled and
         // takes it out of the Tab order.
+        // A row's compact items are bare icons (or emoji): each names itself on hover.
+        let tip = compact.then(|| accessible.clone());
         base::Button::new(ElementId::Name(self.id.clone()))
             .role(role)
             .disabled(self.disabled)
             .accessibility_label(accessible)
+            .when_some(tip, with_tip)
             .when_some(self.selected, |item, on| {
                 item.aria_toggled(if on { Toggled::True } else { Toggled::False })
             })
@@ -1610,6 +1613,17 @@ impl Render for Tip {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Tip::panel(self.0.clone(), window, cx)
     }
+}
+
+/// An icon that carries meaning on its own (muted, pinned, private), with `words` as its hover
+/// text. Its accessible name is the caller's: what is around it already says it, or give the
+/// element a label.
+pub fn tipped_mark(
+    id: impl Into<ElementId>,
+    icon: impl IntoElement,
+    words: impl Into<SharedString>,
+) -> Stateful<Div> {
+    with_tip(div().id(id).flex().flex_shrink_0().child(icon), words)
 }
 
 /// Adds a tooltip to anything with an id.

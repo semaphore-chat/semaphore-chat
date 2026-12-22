@@ -15,9 +15,7 @@
 //!   (`PlaybackSource::ReplaySnapshot`).
 
 use crate::kit::IconButtonVariant;
-use crate::kit::{
-    Alert, Button, ButtonSize, IconButton, Severity, Spinner, Variant, text, with_tip,
-};
+use crate::kit::{Alert, Button, ButtonSize, IconButton, Severity, Spinner, Variant, text};
 use crate::panel::common::is_phone;
 use crate::player::model::Phase;
 use crate::player::{Playback, Players};
@@ -304,9 +302,6 @@ impl TrimPreview {
 
     fn controls(&self, phone: bool, cx: &mut Context<Self>) -> impl IntoElement {
         let playing = self.playback.phase.is_playing();
-        let tip = |id: &'static str, button: IconButton, tip: &'static str| {
-            with_tip(div().id(id).child(button), tip)
-        };
         div()
             .id("trim-preview-controls")
             .test_support()
@@ -316,50 +311,46 @@ impl TrimPreview {
             .justify_center()
             // A phone fits the six in one row only this close.
             .gap(px(if phone { 0. } else { 8. }))
-            .child(tip(
-                "trim-jump-start-tip",
+            .child(
                 IconButton::new(
                     "trim-jump-start",
                     LoungeIcon::SkipBack,
                     "Jump to start of selection",
                 )
                 .small()
-                .on_click(cx.listener(|view, _, _, cx| view.jump_to_start(cx))),
-                "Jump to start",
-            ))
-            .child(tip(
-                "trim-play-tip",
+                .on_click(cx.listener(|view, _, _, cx| view.jump_to_start(cx)))
+                .tip(Some("Jump to start")),
+            )
+            .child(
                 if playing {
                     IconButton::new("trim-play", LoungeIcon::Pause, "Pause playback")
                 } else {
                     IconButton::new("trim-play", LoungeIcon::Play, "Play video")
                 }
                 .small()
-                .on_click(cx.listener(|view, _, _, cx| view.toggle(cx))),
-                if playing { "Pause" } else { "Play" },
-            ))
-            .child(tip(
-                "trim-play-selection-tip",
+                .on_click(cx.listener(|view, _, _, cx| view.toggle(cx)))
+                .tip(Some(if playing { "Pause" } else { "Play" })),
+            )
+            .child(
                 IconButton::new(
                     "trim-play-selection",
                     LoungeIcon::RotateCcw,
                     "Play selection from start",
                 )
                 .variant(IconButtonVariant::Soft)
-                .on_click(cx.listener(|view, _, _, cx| view.play_selection(cx))),
-                "Play selection from start",
-            ))
-            .child(tip(
-                "trim-jump-end-tip",
+                .on_click(cx.listener(|view, _, _, cx| view.play_selection(cx)))
+                .tip(Some("Play selection from start")),
+            )
+            .child(
                 IconButton::new(
                     "trim-jump-end",
                     LoungeIcon::SkipForward,
                     "Jump to end of selection",
                 )
                 .small()
-                .on_click(cx.listener(|view, _, _, cx| view.jump_to_end(cx))),
-                "Jump to end",
-            ))
+                .on_click(cx.listener(|view, _, _, cx| view.jump_to_end(cx)))
+                .tip(Some("Jump to end")),
+            )
             .child({
                 let loop_button = Button::new(
                     "trim-loop",
@@ -379,14 +370,11 @@ impl TrimPreview {
                         loop_button.soft()
                     })
             })
-            .child(with_tip(
-                div().id("trim-refresh-tip").child(
-                    IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
-                        .small()
-                        .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Refresh))),
-                ),
-                "Refresh preview",
-            ))
+            .child(
+                IconButton::new("trim-refresh", LoungeIcon::RefreshCw, "Refresh preview")
+                    .small()
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(PreviewEvent::Refresh))),
+            )
     }
 
     fn stage(&self, phone: bool, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {

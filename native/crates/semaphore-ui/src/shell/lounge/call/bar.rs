@@ -574,6 +574,7 @@ impl RenderOnce for CallBar {
                 IconButton::new("call-bar-more", LoungeIcon::Ellipsis, "More call options")
                     .fill_width()
                     .selected(more_open)
+                    .popup_open(more_open)
                     .on_click(move |_, _, cx| {
                         toggle_more.update(cx, |open, cx| {
                             *open = !*open;

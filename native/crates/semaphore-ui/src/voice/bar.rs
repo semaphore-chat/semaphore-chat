@@ -49,7 +49,7 @@ pub(crate) fn recording_dot(color: Hsla) -> impl IntoElement {
 
 /// W4: Capture, while the replay buffer records (the web's success-coloured `MovieCreation`).
 fn capture_button(controller: Arc<dyn VoiceController>, sem: &Sem) -> impl IntoElement {
-    IconButton::new("voice-capture", LoungeIcon::ImagePlay, "Capture Replay")
+    IconButton::new("voice-capture", LoungeIcon::ImagePlay, "Capture replay")
         .color(sem.role.positive)
         .on_click(move |_, _, _| controller.open_capture())
 }
@@ -91,6 +91,7 @@ fn soundboard_button(
     let toggle = controller.clone();
     let button = IconButton::new("voice-soundboard", LoungeIcon::Music, "Open soundboard")
         .selected(open)
+        .popup_open(open)
         .on_click(move |_, _, _| {
             if !open {
                 toggle.toggle_soundboard(true);

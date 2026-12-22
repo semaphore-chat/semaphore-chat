@@ -107,7 +107,7 @@ pub(crate) use overlays::type_text;
 pub use overlays::{
     ANCHOR_GAP, Dialog, DialogCloseReason, DialogSize, Menu, MenuCloseReason, MenuEntry, MenuItem,
     MenuTone, Paper, Placement, Popover, PopoverPadding, PopoverPanel, SecondaryTone, Tip,
-    with_tip,
+    tipped_mark, with_tip,
 };
 pub use sheet::{Drawer, Sheet, SheetCloseReason, SheetSize, sheet_is_bottom};
 pub use surface::{Surface, SurfaceScope};

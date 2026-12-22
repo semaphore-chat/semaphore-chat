@@ -406,16 +406,14 @@ impl RenderOnce for MessageRow {
             marks.push(meta("(edited)").into_any_element());
         }
         if self.pinned {
-            marks.push(
-                div()
-                    .id(child_id(&self.id, "pinned"))
-                    .test_support()
-                    .role(Role::Image)
-                    .aria_label("Pinned")
-                    .flex_shrink_0()
-                    .child(Icon::new(LoungeIcon::Pin).size(ICON_XS).color(secondary))
-                    .into_any_element(),
-            );
+            let pin = div()
+                .id(child_id(&self.id, "pinned"))
+                .test_support()
+                .role(Role::Image)
+                .aria_label("Pinned")
+                .flex_shrink_0()
+                .child(Icon::new(LoungeIcon::Pin).size(ICON_XS).color(secondary));
+            marks.push(with_tip(pin, "Pinned").into_any_element());
         }
         if pending {
             marks.push(meta("Sending…").into_any_element());

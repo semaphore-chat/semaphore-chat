@@ -14,6 +14,7 @@ use super::lines::{MemberGroups, group_summaries};
 use super::{Act, Face, MemberSummary, MembersIsland, Retry, Rows, column, focused};
 use crate::dms::face::presence_of;
 use crate::dms::names::{dm_name, row_title, user_name};
+use crate::kit::tipped_mark;
 use crate::kit::{
     Avatar, AvatarSize, AvatarStack, Badge, Button, ButtonSize, ChatPane, ControlSize, IconButton,
     IconButtonVariant, ListRow, RowSize, Skeleton, StackPerson, TabItem, Tabs, Variant, spacing,
@@ -615,14 +616,18 @@ impl InboxLeft {
                 let mut marks = div().flex().items_center().gap(spacing(0.5));
                 if in_call {
                     // A selected row is the accent pill: green would not read on it.
-                    marks = marks.child(design_icon(
-                        LoungeIcon::Phone,
-                        ICON_SM,
-                        if selected {
-                            sem.role.on_accent
-                        } else {
-                            sem.role.positive
-                        },
+                    marks = marks.child(tipped_mark(
+                        SharedString::from(format!("dm-call-mark-{}", row.id)),
+                        design_icon(
+                            LoungeIcon::Phone,
+                            ICON_SM,
+                            if selected {
+                                sem.role.on_accent
+                            } else {
+                                sem.role.positive
+                            },
+                        ),
+                        "You're in this call",
                     ));
                 }
                 if row.unread > 0 {
@@ -679,7 +684,11 @@ impl InboxLeft {
         let trailing: AnyElement = {
             let mut line = div().flex().items_center().gap(spacing(0.5));
             if !mention.read && mention.is_mention {
-                line = line.child(design_icon(LoungeIcon::AtSign, 16., sem.role.accent));
+                line = line.child(tipped_mark(
+                    SharedString::from(format!("mention-mark-{}", mention.id)),
+                    design_icon(LoungeIcon::AtSign, 16., sem.role.accent),
+                    "Mentioned you",
+                ));
             }
             let id = mention.id.clone();
             let view = cx.weak_entity();

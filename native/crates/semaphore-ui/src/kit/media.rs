@@ -13,6 +13,7 @@
 
 use super::display::{Avatar, AvatarSize, Icon, outset, shown_name, styled, weighted};
 use super::surface::{Surface, SurfaceScope, stand_out_fill, tint_base};
+use crate::kit::tipped_mark;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -294,11 +295,16 @@ impl RenderOnce for MediaTile {
                 .text_color(sem.role.text)
                 .children(self.status.iter().map(|mark| {
                     let icon = Icon::new(mark.icon()).size(ICON_SM);
-                    if mark.danger() {
+                    let icon = if mark.danger() {
                         icon.color(sem.role.danger)
                     } else {
                         icon
-                    }
+                    };
+                    tipped_mark(
+                        SharedString::from(format!("media-mark-{}", mark.spoken())),
+                        icon,
+                        mark.label(),
+                    )
                 }))
         });
 

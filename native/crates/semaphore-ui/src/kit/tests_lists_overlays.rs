@@ -4,9 +4,9 @@
 use super::lists::{LineTone, RowPaint, line_tone, row_name};
 use super::overlays::{MenuKey, menu_key, state_over};
 use super::{
-    Button, Dialog, DialogCloseReason, Drawer, ListRow, Menu, MenuCloseReason, MenuEntry, MenuItem,
-    Pill, Placement, Popover, PopoverPadding, PopoverPanel, Sheet, Table, TableColumn, TableRow,
-    with_tip,
+    Button, Dialog, DialogCloseReason, Drawer, IconButton, ListRow, Menu, MenuCloseReason,
+    MenuEntry, MenuItem, Pill, PillButton, Placement, Popover, PopoverPadding, PopoverPanel, Sheet,
+    Table, TableColumn, TableRow, with_tip,
 };
 use crate::dms::rig::{Rig, rig};
 use crate::theme::color::hsla_of;
@@ -15,6 +15,7 @@ use core::prelude::v1::test;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
+use semaphore_design::LoungeIcon;
 use semaphore_design::behaviour::list_focus::Event as ListEvent;
 use semaphore_design::lounge::{STATE_HOVER, STATE_HOVER_ON_FILL};
 use semaphore_design::{Intensity, Mode};
@@ -722,6 +723,116 @@ fn a_tooltip_shows_its_text_on_hover(cx: &mut TestAppContext) {
         );
         assert!(window.try_find_by_label("Mute microphone").is_some());
     });
+}
+
+/// Hovers `id` and returns what the tooltip says, if one shows.
+fn hovered_tip(rig: &Rig<Host, ()>, cx: &mut TestAppContext, id: &'static str) -> Option<String> {
+    rig.with(cx, move |_, window, cx| window.hover(id, cx));
+    cx.executor().advance_clock(Duration::from_secs(2));
+    rig.with(cx, |_, window, _| {
+        window
+            .try_find("tooltip")
+            .map(|tip| tip.label().unwrap_or_default().to_owned())
+    })
+}
+
+fn one_icon_button(
+    cx: &mut TestAppContext,
+    make: impl Fn(IconButton) -> IconButton + 'static,
+) -> Option<String> {
+    let (rig, _) = host(cx, move |_| {
+        make(IconButton::new("button", LoungeIcon::Inbox, "Inbox")).into_any_element()
+    });
+    hovered_tip(&rig, cx, "button")
+}
+
+#[gpui_kit::test]
+fn an_icon_button_shows_its_label_without_the_state_words(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.current(true).badge(3, "3 unread"));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn an_icon_buttons_own_tip_replaces_the_label(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.tip(Some("You can't do this")));
+    assert_eq!(tip.as_deref(), Some("You can't do this"));
+}
+
+#[gpui_kit::test]
+fn a_disabled_icon_button_still_says_what_it_is(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.disabled(true));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn a_loading_icon_button_still_says_what_it_is(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.loading(true));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn an_unavailable_icon_button_still_says_what_it_is(cx: &mut TestAppContext) {
+    let tip = one_icon_button(cx, |button| button.unavailable(true));
+    assert_eq!(tip.as_deref(), Some("Inbox"));
+}
+
+#[gpui_kit::test]
+fn an_icon_button_with_its_popup_open_has_no_tooltip(cx: &mut TestAppContext) {
+    assert_eq!(one_icon_button(cx, |button| button.popup_open(true)), None);
+}
+
+#[gpui_kit::test]
+fn a_tooltip_already_up_goes_when_the_popup_opens(cx: &mut TestAppContext) {
+    let open = Rc::new(Cell::new(false));
+    let shared = open.clone();
+    let (rig, _) = host(cx, move |_| {
+        IconButton::new("button", LoungeIcon::Inbox, "Inbox")
+            .popup_open(shared.get())
+            .into_any_element()
+    });
+    assert!(hovered_tip(&rig, cx, "button").is_some());
+    open.set(true);
+    rig.with(cx, |view, _, cx| view.update(cx, |_, cx| cx.notify()));
+    assert!(!rig.has(cx, "tooltip"));
+}
+
+#[gpui_kit::test]
+fn a_locked_action_icon_shows_the_reason_alone(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_| {
+        crate::community_settings::common::action_icon(
+            "remove",
+            LoungeIcon::X,
+            "Remove",
+            Some("You need a role".to_owned()),
+            false,
+            None,
+            |_, _, _| {},
+        )
+    });
+    let tip = hovered_tip(&rig, cx, "remove");
+    assert_eq!(tip.as_deref(), Some("You need a role"));
+}
+
+#[gpui_kit::test]
+fn an_icon_only_pill_button_shows_its_name(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_| {
+        PillButton::new("pill", "Watch Ann's camera")
+            .icon(LoungeIcon::Video)
+            .into_any_element()
+    });
+    let tip = hovered_tip(&rig, cx, "pill");
+    assert_eq!(tip.as_deref(), Some("Watch Ann's camera"));
+}
+
+#[test]
+fn a_pill_button_with_a_word_has_a_tooltip_only_when_given_one() {
+    let pill = PillButton::new("pill", "Watch Ann's screen").text("Live");
+    assert_eq!(pill.tooltip_text(), None);
+    let pill = pill.tip(Some("Watch Ann's screen"));
+    assert_eq!(
+        pill.tooltip_text().map(|tip| tip.as_ref()),
+        Some("Watch Ann's screen")
+    );
 }
 
 #[test]

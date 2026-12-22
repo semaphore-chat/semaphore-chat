@@ -1071,11 +1071,8 @@ impl VoiceStage {
             .id(SharedString::from(format!("tile-{key}-volume-holder")))
             .when(!chrome.button, |hidden| hidden.opacity(0.))
             .child(speaker);
-        control = control.child(if deafened {
-            with_tip(holder, DEAFENED_VOLUME).into_any_element()
-        } else {
-            holder.into_any_element()
-        });
+        // Deafened, the button's label (so its tooltip) is the reason.
+        control = control.child(holder);
         Some(control.into_any_element())
     }
 
@@ -1787,7 +1784,7 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
                     )
                 })
                 .children(badge.map(|badge| {
-                    div()
+                    let mark = div()
                         .absolute()
                         .right(px(-SPACE_XS))
                         .bottom(px(-SPACE_XS))
@@ -1807,7 +1804,11 @@ fn compact_avatar(tile: &Tile, sem: &Sem) -> impl IntoElement {
                             sem.role.on_danger
                         } else {
                             sem.role.text
-                        }))
+                        }));
+                    with_tip(
+                        mark.id(SharedString::from(format!("tile-{}-badge", tile.key))),
+                        badge.label,
+                    )
                 })),
         )
         .child(

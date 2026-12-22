@@ -303,6 +303,7 @@ impl UsersPage {
         )
         .small()
         .selected(menu_open)
+        .popup_open(menu_open)
         .on_click(cx.listener({
             let user_id = user_id.clone();
             move |page, _, _, cx| {

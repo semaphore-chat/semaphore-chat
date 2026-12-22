@@ -316,7 +316,7 @@ impl VideoPlayer {
             (black().opacity(0.6), white(), 40., 64.)
         };
         let round = |id: &'static str, icon: LoungeIcon, label: &'static str| {
-            base::Button::new(id)
+            let button = base::Button::new(id)
                 .when(!row_tab, |button| button.tab_stop(false))
                 .accessibility_label(label)
                 .size(px(size))
@@ -326,7 +326,8 @@ impl VideoPlayer {
                 .rounded_full()
                 .bg(badge)
                 .cursor_pointer()
-                .child(Icon::new(icon).size(icon_size).color(ink))
+                .child(Icon::new(icon).size(icon_size).color(ink));
+            crate::kit::with_tip(button, label)
         };
         let dark = self.playback.phase != Phase::Idle;
         Some(match center {

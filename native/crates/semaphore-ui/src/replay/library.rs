@@ -6,7 +6,7 @@ use super::ClipEvent;
 use super::model::{self, clip_attachment};
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, Dialog, IconButton, Severity, Skeleton, Spinner, Switch, Variant, text, with_tip,
+    Alert, Button, Dialog, IconButton, Severity, Skeleton, Spinner, Switch, Variant, text,
 };
 use crate::messages::TimeFormat;
 use crate::panel::common::{design_icon, empty_block, error_block, is_phone};
@@ -163,84 +163,61 @@ impl ClipLibrary {
             let event = make(clip);
             cx.listener(move |_, _: &ClickEvent, _, cx| cx.emit(event.clone()))
         };
-        let download = with_tip(
+        let download = if downloading {
             div()
-                .id(SharedString::from(format!("clip-download-tip-{id}")))
-                .child(if downloading {
-                    div()
-                        .size(px(34.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Spinner::new(SharedString::from(format!("clip-dl-{id}")))
-                                .size(crate::kit::IconSize::Md),
-                        )
-                        .into_any_element()
-                } else {
-                    IconButton::new(
-                        SharedString::from(format!("clip-download-{id}")),
-                        LoungeIcon::Download,
-                        format!("Download {}", clip.filename),
-                    )
-                    .small()
-                    .on_click(event(
-                        |clip| ClipEvent::Download {
-                            clip_id: clip.id.clone(),
-                            file_id: clip.file_id.clone(),
-                            filename: clip.filename.clone(),
-                        },
-                        clip,
-                    ))
-                    .into_any_element()
-                }),
-            if downloading {
-                "Downloading..."
-            } else {
-                "Download"
-            },
-        );
+                .size(px(34.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    Spinner::new(SharedString::from(format!("clip-dl-{id}")))
+                        .size(crate::kit::IconSize::Md),
+                )
+                .into_any_element()
+        } else {
+            IconButton::new(
+                SharedString::from(format!("clip-download-{id}")),
+                LoungeIcon::Download,
+                format!("Download {}", clip.filename),
+            )
+            .tip(Some("Download"))
+            .small()
+            .on_click(event(
+                |clip| ClipEvent::Download {
+                    clip_id: clip.id.clone(),
+                    file_id: clip.file_id.clone(),
+                    filename: clip.filename.clone(),
+                },
+                clip,
+            ))
+            .into_any_element()
+        };
         let mine = self.own.then(|| {
-            let share = with_tip(
-                div()
-                    .id(SharedString::from(format!("clip-share-tip-{id}")))
-                    .child(
-                        IconButton::new(
-                            SharedString::from(format!("clip-share-{id}")),
-                            LoungeIcon::Share2,
-                            format!("Share {}", clip.filename),
-                        )
-                        .small()
-                        .disabled(busy)
-                        .on_click(event(
-                            |clip| ClipEvent::Share {
-                                clip_id: clip.id.clone(),
-                            },
-                            clip,
-                        )),
-                    ),
-                "Share to channel or DM",
-            );
+            let share = IconButton::new(
+                SharedString::from(format!("clip-share-{id}")),
+                LoungeIcon::Share2,
+                format!("Share {}", clip.filename),
+            )
+            .tip(Some("Share to channel or DM"))
+            .small()
+            .disabled(busy)
+            .on_click(event(
+                |clip| ClipEvent::Share {
+                    clip_id: clip.id.clone(),
+                },
+                clip,
+            ));
             let delete_id = clip.id.clone();
-            let delete =
-                with_tip(
-                    div()
-                        .id(SharedString::from(format!("clip-delete-tip-{id}")))
-                        .child(
-                            IconButton::new(
-                                SharedString::from(format!("clip-delete-{id}")),
-                                LoungeIcon::Trash2,
-                                format!("Delete {}", clip.filename),
-                            )
-                            .small()
-                            .variant(IconButtonVariant::Danger)
-                            .disabled(busy)
-                            .on_click(cx.listener(
-                                move |library, _, _, cx| library.ask_delete(&delete_id, cx),
-                            )),
-                        ),
-                    "Delete",
-                );
+            let delete = IconButton::new(
+                SharedString::from(format!("clip-delete-{id}")),
+                LoungeIcon::Trash2,
+                format!("Delete {}", clip.filename),
+            )
+            .tip(Some("Delete"))
+            .small()
+            .variant(IconButtonVariant::Danger)
+            .disabled(busy)
+            .on_click(cx.listener(move |library, _, _, cx| library.ask_delete(&delete_id, cx)));
             (share, delete)
         });
         let public = self.own.then(|| {

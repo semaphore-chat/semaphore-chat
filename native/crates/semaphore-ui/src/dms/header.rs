@@ -4,8 +4,9 @@
 use super::names::dm_title;
 use super::{DmHeader, DmHeaderEvent, DmHeaderState};
 use crate::community_settings::common::Confirm;
+use crate::kit::with_tip;
 use crate::kit::{Menu, MenuItem, Skeleton, Variant, spacing, text};
-use crate::panel::common::{icon_button, is_phone};
+use crate::panel::common::{icon_button, is_phone, untipped_icon_button};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -58,7 +59,7 @@ impl DmHeader {
             .relative()
             .flex_shrink_0()
             .child(
-                icon_button(
+                untipped_icon_button(
                     "dm-header-more",
                     LoungeIcon::EllipsisVertical,
                     "Conversation actions",
@@ -67,6 +68,9 @@ impl DmHeader {
                     cx,
                 )
                 .selected(self.menu_open)
+                .when(!self.menu_open, |button| {
+                    with_tip(button, "Conversation actions")
+                })
                 .on_click(cx.listener(|header, _, _, cx| {
                     header.menu_open = !header.menu_open;
                     cx.notify();

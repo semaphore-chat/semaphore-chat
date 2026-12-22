@@ -1,7 +1,7 @@
 //! The channel header's level button and menu, after `ChannelNotificationMenu.tsx`.
 
 use super::{ChannelNotifyEvent, ChannelNotifyMenu};
-use crate::kit::{IconButton, Spinner, Variant, spacing, text, with_tip};
+use crate::kit::{IconButton, Spinner, Variant, spacing, text};
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
 use gpui_kit::base;
@@ -187,24 +187,16 @@ impl Render for ChannelNotifyMenu {
                 .child(Spinner::new("notify-level-spinner").size(crate::kit::IconSize::Lg))
                 .into_any_element()
         } else {
-            with_tip(
-                div().id("notify-level-tip").child(
-                    IconButton::new(
-                        "notify-level-button",
-                        level_icon(self.effective()),
-                        tooltip.clone(),
-                    )
-                    .small()
-                    .selected(self.open)
-                    .disabled(self.busy)
-                    .on_click(cx.listener(|menu, _, _, cx| {
-                        menu.open = !menu.open;
-                        cx.notify();
-                    })),
-                ),
-                tooltip,
-            )
-            .into_any_element()
+            IconButton::new("notify-level-button", level_icon(self.effective()), tooltip)
+                .popup_open(self.open)
+                .small()
+                .selected(self.open)
+                .disabled(self.busy)
+                .on_click(cx.listener(|menu, _, _, cx| {
+                    menu.open = !menu.open;
+                    cx.notify();
+                }))
+                .into_any_element()
         };
         let menu = self.open.then(|| self.menu(cx));
         div()

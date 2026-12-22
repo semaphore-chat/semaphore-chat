@@ -3,6 +3,7 @@
 use super::face::{group_face, presence_of, user_face};
 use super::names::{UnreadMark, dm_name, dm_preview, last_message_time, row_label, unread_mark};
 use super::{DmListEvent, DmListView};
+use crate::kit::tipped_mark;
 use crate::kit::{
     Badge, Button, CountMeaning, Presence, Skeleton, Variant, count_words, spacing, text,
 };
@@ -123,7 +124,11 @@ impl DmListView {
                                 )
                             })
                             .when(in_call, |line| {
-                                line.child(design_icon(LoungeIcon::Phone, 16., success))
+                                line.child(tipped_mark(
+                                    SharedString::from(format!("dm-call-mark-{}", row.id)),
+                                    design_icon(LoungeIcon::Phone, 16., success),
+                                    "In a call",
+                                ))
                             })
                             .children(time.map(|time| {
                                 text(Variant::Caption, time)

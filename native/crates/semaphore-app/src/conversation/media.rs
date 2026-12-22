@@ -91,6 +91,7 @@ impl ConversationPane {
             view,
             _subscription: subscription,
         });
+        composer.update(cx, |composer, cx| composer.set_gifs_open(true, cx));
         cx.notify();
     }
 
@@ -122,6 +123,9 @@ impl ConversationPane {
         let Some(host) = self.gif.take() else {
             return;
         };
+        host.composer
+            .update(cx, |composer, cx| composer.set_gifs_open(false, cx))
+            .ok();
         if refocus {
             host.composer
                 .update(cx, |composer, cx| composer.focus(window, cx))

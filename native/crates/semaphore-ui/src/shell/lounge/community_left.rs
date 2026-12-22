@@ -4,6 +4,7 @@
 
 use super::lines::{around_line, channel_trailing_label, members_button_text, mention_text};
 use super::{Act, Face, IdAct, Rows, VoiceRoomCard, column, focused, text_line};
+use crate::kit::tipped_mark;
 use crate::kit::{
     Avatar, AvatarShape, AvatarSize, Badge, BadgeTone, Button, ButtonSize, Card, ControlSize, Icon,
     IconButton, IconButtonVariant, ListRow, Menu, MenuItem, RowSize, Skeleton,
@@ -218,7 +219,9 @@ impl RenderOnce for CommunityHeader {
             )
             .variant(IconButtonVariant::Soft)
             .size(ControlSize::Sm)
+            .tip(Some("Community menu"))
             .selected(self.menu_open)
+            .popup_open(self.menu_open)
             .on_click(move |_, window, cx| {
                 if let Some(toggle) = &toggle {
                     toggle(window, cx);
@@ -475,7 +478,19 @@ impl RenderOnce for ChannelSection {
                 .selected(selected)
                 .muted(muted)
                 .unread(!selected && !muted && channel.unread)
-                .leading(Icon::new(icon))
+                .leading(match (channel.announcement, channel.private) {
+                    (false, false) => Icon::new(icon).into_any_element(),
+                    (announcement, _) => tipped_mark(
+                        SharedString::from(format!("channel-kind-{}", channel.id)),
+                        Icon::new(icon),
+                        if announcement {
+                            "Announcement channel"
+                        } else {
+                            "Private channel"
+                        },
+                    )
+                    .into_any_element(),
+                })
                 .busy(self.busy.as_deref() == Some(channel.id.as_str()))
                 .on_click(move |window, cx| {
                     if let Some(open) = &open {

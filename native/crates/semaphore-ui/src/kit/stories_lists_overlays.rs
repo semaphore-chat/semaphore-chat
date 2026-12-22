@@ -773,19 +773,24 @@ fn shown_tip(
     id: &'static str,
     icon: LoungeIcon,
     label: &'static str,
+    tip: Option<&'static str>,
     below: bool,
     window: &Window,
     cx: &App,
 ) -> Div {
-    let button = IconButton::new(id, icon, format!("{id} example"));
+    let button = IconButton::new(id, icon, label).tip(tip);
+    // What hovering this button shows: its label, or the words it was given.
+    let words = button.tooltip_text().cloned().unwrap_or_default();
     div()
         .flex()
         .flex_col()
         .items_center()
         .gap(px(super::ANCHOR_GAP))
-        .when(!below, |column| column.child(Tip::panel(label, window, cx)))
+        .when(!below, |column| {
+            column.child(Tip::panel(words.clone(), window, cx))
+        })
         .child(button)
-        .when(below, |column| column.child(Tip::panel(label, window, cx)))
+        .when(below, |column| column.child(Tip::panel(words, window, cx)))
 }
 
 fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
@@ -799,6 +804,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
             "top",
             LoungeIcon::Mic,
             "Mute microphone",
+            None,
             false,
             window,
             cx,
@@ -807,6 +813,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
             "bottom",
             LoungeIcon::Bell,
             "Notification settings",
+            None,
             true,
             window,
             cx,
@@ -815,6 +822,7 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
             "left",
             LoungeIcon::Settings,
             "Settings",
+            None,
             false,
             window,
             cx,
@@ -823,6 +831,17 @@ fn tooltip_shown(window: &mut Window, cx: &mut App) -> AnyElement {
             "right",
             LoungeIcon::Pin,
             "Pinned messages",
+            None,
+            true,
+            window,
+            cx,
+        ))
+        // A button that is off says why in place of its name.
+        .child(shown_tip(
+            "locked",
+            LoungeIcon::Trash2,
+            "Delete channel",
+            Some("You need the Manage channels permission"),
             true,
             window,
             cx,
@@ -839,6 +858,7 @@ fn tooltip_long_label(window: &mut Window, cx: &mut App) -> AnyElement {
             "mute",
             LoungeIcon::MicOff,
             "Mute your microphone for everyone in this voice room until you unmute it again",
+            None,
             true,
             window,
             cx,
