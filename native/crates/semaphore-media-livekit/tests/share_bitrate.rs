@@ -51,6 +51,10 @@ use std::time::{Duration, Instant};
 
 /// How long a share may take to reach its rate.
 const RAMP: Duration = Duration::from_secs(15);
+/// The same for the 1080p60 test, whose share sends less than its estimate (#1284): libwebrtc
+/// then probes on a 5 s timer that starts when sending drops below it, and the estimate can keep
+/// climbing on its own until about 14 s, so the jump that passes comes at about 20 s.
+const RAMP_PROBE_TIMER: Duration = Duration::from_secs(30);
 /// How many 1 s samples in a row the reconnect test wants above 8 Mbps.
 const HELD_SAMPLES: u32 = 3;
 
@@ -415,8 +419,8 @@ async fn a_1080p60_share_gets_an_estimate_above_8_mbps() {
             break;
         }
         assert!(
-            started.elapsed() < RAMP,
-            "the estimate never passed 8 Mbps within {RAMP:?}"
+            started.elapsed() < RAMP_PROBE_TIMER,
+            "the estimate never passed 8 Mbps within {RAMP_PROBE_TIMER:?}"
         );
     }
     engine.stop_screen_share().await;
