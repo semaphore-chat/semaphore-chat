@@ -588,9 +588,15 @@ describe('ChannelChat write side', () => {
   it('typing in the composer re-renders no row', async () => {
     const { user } = setup([mine(), theirs()]);
     expect(rowRenders.get('Aiko')).toBeGreaterThan(0);
-    // Let the first render's own updates settle.
-    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
-    rowRenders.clear();
+    // Let the first render's own updates settle: no row drawn for 100 ms, however slow the machine is (#973).
+    await waitFor(
+      async () => {
+        rowRenders.clear();
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 100)));
+        expect(Object.fromEntries(rowRenders)).toEqual({});
+      },
+      { timeout: 4_000 },
+    );
     await user.type(composerField(), 'hello there');
     expect(Object.fromEntries(rowRenders)).toEqual({});
   });
