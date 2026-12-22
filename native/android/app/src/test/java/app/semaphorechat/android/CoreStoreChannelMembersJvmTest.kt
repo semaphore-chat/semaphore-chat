@@ -57,7 +57,7 @@ class CoreStoreChannelMembersJvmTest {
 
     private fun channel(id: String, private: Boolean) = ChannelRow(
         id = id, communityId = community, name = id, kind = ChannelKind.TEXT, isPrivate = private,
-        position = 0, unreadCount = 0u, mentionCount = 0u, voiceUsers = emptyList(),
+        position = 0, unreadCount = 0u, mentionCount = 0u, voiceUsers = emptyList(), voiceDeafened = emptyList(), voiceServerMuted = emptyList(),
         slowmodeSeconds = 0u, permissions = null, preset = ChannelPreset.NORMAL,
     )
 

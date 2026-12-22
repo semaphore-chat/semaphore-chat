@@ -10,8 +10,11 @@
 use super::lines::{CallStatus, Mic, call_state};
 use super::{Act, column, text_line};
 use crate::dms::face::presence_of;
-use crate::kit::{Avatar, AvatarSize, Card, ControlSize, Icon, IconButton, Padding, Skeleton};
+use crate::kit::{
+    Avatar, AvatarSize, Card, ControlSize, Icon, IconButton, Padding, Skeleton, with_tip,
+};
 use crate::theme::SemTheme;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{self as t, ICON_XS, SPACE_SM, SPACE_XS};
@@ -28,6 +31,23 @@ pub(crate) fn state_word(online: bool, idle: bool) -> &'static str {
         (true, true) => "Idle",
         (true, false) => "Online",
     }
+}
+
+/// What the card shows for your own account: the line under your name, then the dot's state
+/// `(line, online, idle)`. In a call it says where; else your custom status; else none, and the
+/// card says Online, Idle or Offline. Without a connection you are offline, whatever the server
+/// last said, and an idle word only goes with being online.
+pub(crate) fn account_state(
+    in_call: Option<String>,
+    status: Option<&str>,
+    connected: bool,
+    online: bool,
+    idle: bool,
+) -> (Option<String>, bool, bool) {
+    let online = connected && online;
+    let status = status.map(str::trim).filter(|status| !status.is_empty());
+    let line = in_call.or_else(|| status.map(str::to_owned));
+    (line, online, online && idle)
 }
 
 #[derive(IntoElement)]
@@ -176,11 +196,15 @@ impl RenderOnce for UserCard {
                         .flex_1()
                         .gap(px(SPACE_XS))
                         .child(text_line(t::TEXT_NAME, name).truncate())
-                        .child(
-                            text_line(t::TEXT_META, line)
+                        .child(with_tip(
+                            text_line(t::TEXT_META, line.clone())
+                                .id("user-card-line")
+                                .test_support()
+                                .aria_label(line.clone())
                                 .text_color(sem.role.text_secondary)
                                 .truncate(),
-                        )
+                            line,
+                        ))
                         .when_some(state, |column, (icon, words)| {
                             column.child(
                                 div()

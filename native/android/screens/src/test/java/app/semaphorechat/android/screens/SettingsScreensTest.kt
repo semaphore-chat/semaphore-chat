@@ -100,6 +100,15 @@ class SettingsScreensTest {
     }
 
     @Test
+    fun aDoNotDisturbWithoutHoursSaysItIsAllDay() {
+        val saved = NotificationValues(doNotDisturb = true, dndStart = "", dndEnd = "")
+        themed { NotificationsScreen(Load.Ready(NotificationsForm(saved)), NotificationsActions(), onBack = {}) }
+        rule.onNodeWithText("No hours set: no notifications all day.").assertExists()
+        rule.onNodeWithText("22:00").assertDoesNotExist()
+        rule.onNodeWithText("08:00").assertDoesNotExist()
+    }
+
+    @Test
     fun savingDisablesTheFields() {
         themed { NotificationsScreen(Load.Ready(NotificationsForm(dirty = true, changes = 1, saving = true)), NotificationsActions(), onBack = {}) }
         rule.onNodeWithText("Direct messages").assertIsNotEnabled()

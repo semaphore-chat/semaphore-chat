@@ -13,7 +13,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { isPrismaError } from '@/common/utils/prisma.utils';
 import { assertOwnFiles } from '@/common/utils/attachable-files.utils';
-import { Prisma, ResourceType } from '@prisma/client';
+import { ChannelType, Prisma, ResourceType } from '@prisma/client';
 import {
   EpochBump,
   PermissionsCacheService,
@@ -186,9 +186,10 @@ export class CommunityService {
         currentCommunity,
       );
 
-      // Mark old avatar for deletion if being replaced
+      // Mark the old avatar for deletion when replaced or cleared (null);
+      // an omitted field (undefined) leaves the current image alone.
       if (
-        updateCommunityDto.avatar &&
+        updateCommunityDto.avatar !== undefined &&
         currentCommunity.avatar &&
         updateCommunityDto.avatar !== currentCommunity.avatar
       ) {
@@ -200,9 +201,10 @@ export class CommunityService {
         );
       }
 
-      // Mark old banner for deletion if being replaced
+      // Mark the old banner for deletion when replaced or cleared (null);
+      // an omitted field (undefined) leaves the current image alone.
       if (
-        updateCommunityDto.banner &&
+        updateCommunityDto.banner !== undefined &&
         currentCommunity.banner &&
         updateCommunityDto.banner !== currentCommunity.banner
       ) {
@@ -401,11 +403,12 @@ export class CommunityService {
    * Delete a community and all associated records in a transaction.
    */
   private async cascadeDeleteCommunity(id: string): Promise<void> {
-    await this.databaseService.$transaction(async (tx) => {
-      // Get all channel IDs for this community (needed for dependent record cleanup)
+    const channels = await this.databaseService.$transaction(async (tx) => {
+      // Get all channel IDs and types for this community (needed for dependent
+      // record cleanup and closing the voice channels' rooms afterwards)
       const channels = await tx.channel.findMany({
         where: { communityId: id },
-        select: { id: true },
+        select: { id: true, type: true },
       });
       const channelIds = channels.map((c) => c.id);
 
@@ -480,7 +483,20 @@ export class CommunityService {
       await tx.community.delete({
         where: { id },
       });
+
+      return channels;
     });
+
+    // The database delete has committed: close the voice channels' LiveKit
+    // rooms and clear their voice presence (handled off the domain event).
+    for (const channel of channels) {
+      if (channel.type === ChannelType.VOICE) {
+        this.eventEmitter.emit(RoomEvents.CHANNEL_DELETED, {
+          channelId: channel.id,
+          type: channel.type,
+        });
+      }
+    }
 
     // Role definitions and assignments for this community were removed via
     // raw tx.role.deleteMany / tx.userRoles.deleteMany above (bypasses

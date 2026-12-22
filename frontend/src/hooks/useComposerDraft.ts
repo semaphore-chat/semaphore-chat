@@ -20,8 +20,10 @@ export function composerDraftStorageKey(draftKey: string): string {
   return `${STORAGE_PREFIX}${draftKey}`;
 }
 
-/** Removes every saved composer draft (e.g. between sandbox stories). */
+/** Removes every saved composer draft (sign-out, and between sandbox stories). */
 export function clearComposerDrafts(): void {
+  sessionGeneration += 1;
+  restoredTexts.clear();
   try {
     for (let i = sessionStorage.length - 1; i >= 0; i--) {
       const key = sessionStorage.key(i);
@@ -54,6 +56,70 @@ function writeDraft(draftKey: string, text: string): void {
 }
 
 type DraftState = { key: string; text: string };
+
+type DraftRestorer = (merge: (current: string) => string) => void;
+type FileRestorer = (files: File[]) => void;
+
+/** Mounted composers by draft key, so a failed send can put its text and files back. */
+const activeDrafts = new Map<string, Set<DraftRestorer>>();
+const activeFileTrays = new Map<string, Set<FileRestorer>>();
+
+/** Texts put back after a failed send, by draft key, to keep them in the order they were sent. */
+const restoredTexts = new Map<string, { sent: number; text: string }[]>();
+let sendCount = 0;
+/** Bumped when the drafts are cleared: a send from before that belongs to an ended session. */
+let sessionGeneration = 0;
+
+function register<T>(registry: Map<string, Set<T>>, key: string, entry: T): () => void {
+  const entries = registry.get(key) ?? new Set<T>();
+  registry.set(key, entries);
+  entries.add(entry);
+  return () => {
+    entries.delete(entry);
+    if (entries.size === 0) registry.delete(key);
+  };
+}
+
+/**
+ * Call when a send starts; call the result if it fails with no optimistic row to show that on (a list detached from
+ * the live edge, #833). The text goes before whatever the composer holds now, on its own line, after any failed text
+ * that was sent earlier: nothing is overwritten. The files go back only into a mounted composer. Does nothing once
+ * the session that sent it has ended.
+ */
+export function beginComposerSend(draftKey: string) {
+  const sent = ++sendCount;
+  const generation = sessionGeneration;
+  return (text: string, files: File[] = []): void => {
+    if (generation !== sessionGeneration) return;
+    if (files.length > 0) activeFileTrays.get(draftKey)?.forEach((restore) => restore(files));
+    if (!text) return;
+
+    const earlier = [...(restoredTexts.get(draftKey) ?? [])].sort((a, b) => a.sent - b.sent);
+    const failed = { sent, text };
+    restoredTexts.set(draftKey, [...earlier, failed]);
+    const merge = (current: string) => {
+      // The earlier failed texts still at the top of the composer, then whatever follows them.
+      let rest = current;
+      const atTop = [failed];
+      for (const item of earlier) {
+        if (rest !== item.text && !rest.startsWith(`${item.text}\n`)) continue;
+        rest = rest.slice(item.text.length + 1);
+        atTop.push(item);
+      }
+      const texts = atTop.sort((a, b) => a.sent - b.sent).map((item) => item.text);
+      return [...texts, rest].filter(Boolean).join('\n');
+    };
+
+    const restorers = activeDrafts.get(draftKey);
+    if (restorers) restorers.forEach((restore) => restore(merge));
+    else writeDraft(draftKey, merge(readDraft(draftKey)));
+  };
+}
+
+/** Lets a failed send put its files back into this composer's tray. */
+export function useComposerFileRestore(draftKey: string, restore: FileRestorer): void {
+  useEffect(() => register(activeFileTrays, draftKey, restore), [draftKey, restore]);
+}
 
 /**
  * Returns `[text, setText, clearDraft]` for the conversation named by
@@ -92,6 +158,14 @@ export function useComposerDraft(
   useEffect(() => {
     writeDraft(state.key, state.text);
   }, [state]);
+
+  useEffect(
+    () =>
+      register<DraftRestorer>(activeDrafts, draftKey, (merge) => {
+        setState((prev) => (prev.key === draftKey ? { key: draftKey, text: merge(prev.text) } : prev));
+      }),
+    [draftKey],
+  );
 
   return [current.text, setText, clearDraft];
 }

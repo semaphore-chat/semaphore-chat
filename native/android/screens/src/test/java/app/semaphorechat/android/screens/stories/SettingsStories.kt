@@ -7,6 +7,7 @@ import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.Kit
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.kit.stories.storyImage
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.AboutActions
 import app.semaphorechat.android.screens.AboutModel
@@ -78,7 +79,7 @@ private fun notifications(form: NotificationsForm = NotificationsForm()) = Load.
 private fun Notifications(form: Load<NotificationsForm>) = NotificationsScreen(form, NotificationsActions(), none)
 
 private val DIRTY = NotificationsForm(
-    values = NotificationValues(channelLevel = ChannelLevel.All, doNotDisturb = true),
+    values = NotificationValues(channelLevel = ChannelLevel.All, doNotDisturb = true, dndStart = "22:00", dndEnd = "08:00"),
     dirty = true,
     changes = 2,
 )
@@ -133,6 +134,29 @@ private val PROFILE = ProfileForm(
 private fun Profile(form: Load<ProfileForm>) = ProfileScreen(form, ProfileActions(), none)
 
 val SETTINGS_STORIES: List<Story> = listOf(
+    // The list beside the open section at foldable, tablet and tablet-landscape sizes; a phone shows the section alone.
+    Story("screen-settings-wide", ALL_STORY_SIZES) {
+        WithImages {
+            WideSettings(
+                list = { SettingsListScreen(ACCOUNT, none, {}, none, version = "0.13.0", selected = SettingsSection.Profile) },
+                content = { Profile(Load.Ready(PROFILE)) },
+            )
+        }
+    },
+    // A section with unsaved changes, flagged: leaving it (another row, or Back) asks first.
+    Story("screen-settings-wide-dirty", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { SettingsListScreen(ACCOUNT, none, {}, none, version = "0.13.0", selected = SettingsSection.Notifications) },
+            content = { Notifications(notifications(DIRTY.copy(flagged = true))) },
+        )
+    },
+    // A page's question over the whole window, not inside its pane: the scrim covers the list too.
+    Story("screen-settings-wide-confirm", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { SettingsListScreen(ACCOUNT, none, {}, none, version = "0.13.0", selected = SettingsSection.Sessions) },
+            content = { Sessions(SessionsModel(Load.Ready(SESSIONS), SessionConfirm.One("s2", "Firefox on Linux"))) },
+        )
+    },
     Story("settings-list") { ListScreen() },
     Story("settings-list-sign-out-confirm") { ListScreen(SignOutPhase.Confirming) },
     Story("settings-list-sign-out-working") { ListScreen(SignOutPhase.Working) },
@@ -176,6 +200,12 @@ val SETTINGS_STORIES: List<Story> = listOf(
                 DIRTY.copy(values = DIRTY.values.copy(dndStart = "25:99", dndEnd = "8am")),
             ),
         )
+    },
+    Story("settings-notifications-dnd-all-day") {
+        Notifications(notifications(NotificationsForm(NotificationValues(doNotDisturb = true, dndStart = "", dndEnd = ""))))
+    },
+    Story("settings-notifications-dnd-one-time") {
+        Notifications(notifications(DIRTY.copy(values = DIRTY.values.copy(dndEnd = ""))))
     },
     Story("settings-notifications-muted-off") {
         Notifications(

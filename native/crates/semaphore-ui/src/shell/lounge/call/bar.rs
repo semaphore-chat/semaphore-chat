@@ -24,8 +24,9 @@ use crate::kit::{
 };
 use crate::theme::SemTheme;
 use crate::voice::{
-    CANNOT_SPEAK_REASON, CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar,
-    VoiceController, VoiceStageModel, camera_label, cannot_speak, screen_label, soundboard_anchor,
+    CallStats, ConnectionBars, QualityLevel, ShareLook, SoundboardBar, VoiceController,
+    VoiceStageModel, camera_label_for, cannot_speak, screen_label_for, soundboard_anchor,
+    speak_blocked_reason,
 };
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -70,6 +71,9 @@ pub struct CallBarModel {
     /// The call won't let you speak: connected and `may_speak` is false (no SPEAK permission, or
     /// timed out), with no moderator's mute (which wins).
     pub speak_blocked: bool,
+    /// When my timeout ends, in the app's time format, while one runs: the reason the mic, camera
+    /// and share give.
+    pub timed_out_until: Option<String>,
     pub deafened: bool,
     /// Who else is talking, first in the list.
     pub talking: Option<String>,
@@ -129,6 +133,7 @@ impl CallBarModel {
             mode,
             server_muted: voice.server_muted,
             speak_blocked: cannot_speak(voice),
+            timed_out_until: model.timed_out_until.clone(),
             deafened: voice.deafened,
             talking,
             sharing_screen: voice.local.screen == LocalShare::On,
@@ -138,6 +143,21 @@ impl CallBarModel {
             quality: model.local_quality,
             stats: model.stats,
         })
+    }
+
+    /// Why the mic can't be turned on, when the channel won't let me speak.
+    pub fn speak_reason(&self) -> String {
+        speak_blocked_reason(self.timed_out_until.as_deref())
+    }
+
+    /// The camera button's name: the reason when it isn't allowed.
+    pub fn camera_name(&self) -> String {
+        camera_label_for(self.camera, self.timed_out_until.as_deref())
+    }
+
+    /// The screen-share button's name: the reason when it isn't allowed.
+    pub fn screen_name(&self) -> String {
+        screen_label_for(self.screen, self.timed_out_until.as_deref())
     }
 
     /// The mic is sending: unmuted, or the push-to-talk key held.
@@ -188,7 +208,7 @@ pub fn call_bar_line(model: &CallBarModel) -> Option<CallBarLine> {
         return line("Muted by a moderator", Danger, true);
     }
     if model.speak_blocked {
-        return line(CANNOT_SPEAK_REASON, Secondary, true);
+        return line(model.speak_reason(), Secondary, true);
     }
     let live = model.live();
     // Mute doesn't undeafen: unmuting while deafened leaves you talking without hearing anyone.
@@ -269,7 +289,7 @@ pub fn mic_unavailable_reason(model: &CallBarModel) -> Option<String> {
         return Some("Muted by a moderator".into());
     }
     if model.speak_blocked {
-        return Some(CANNOT_SPEAK_REASON.into());
+        return Some(model.speak_reason());
     }
     if let MicMode::PushToTalk { key } = &model.mode {
         return Some(format!("Hold {} to talk", key_name(key)));
@@ -340,7 +360,7 @@ fn share_button(
     id: &'static str,
     glyph: LoungeIcon,
     look: ShareLook,
-    label: &'static str,
+    label: String,
     danger: Hsla,
     toggle: impl Fn() + 'static,
 ) -> IconButton {
@@ -375,7 +395,7 @@ fn more_entries(
     if folded {
         let (camera, look) = (controller.clone(), model.camera);
         entries.push(
-            MenuItem::new("call-bar-more-camera", camera_label(look), move |_, _| {
+            MenuItem::new("call-bar-more-camera", model.camera_name(), move |_, _| {
                 camera.set_camera(look != ShareLook::On)
             })
             .icon(camera_glyph(look))
@@ -384,11 +404,9 @@ fn more_entries(
         );
         let share = controller.clone();
         entries.push(
-            MenuItem::new(
-                "call-bar-more-share",
-                screen_label(model.screen),
-                move |_, _| share.toggle_screen_share(),
-            )
+            MenuItem::new("call-bar-more-share", model.screen_name(), move |_, _| {
+                share.toggle_screen_share()
+            })
             .icon(LoungeIcon::ScreenShare)
             .disabled(!model.screen.clickable())
             .into(),
@@ -476,10 +494,15 @@ impl RenderOnce for CallBar {
                 } else {
                     LoungeIcon::MicOff
                 },
-                "Mute",
+                // The name stays "Mute" (pressed means muted), except when the channel or a
+                // moderator won't let you speak: then the button says why.
+                if model.speak_blocked || model.server_muted {
+                    reason.clone().unwrap_or_else(|| "Mute".into())
+                } else {
+                    "Mute".into()
+                },
             )
             .fill_width()
-            // The name stays "Mute"; pressed means muted.
             .selected(toggle && !live)
             .variant(if model.transmitting {
                 IconButtonVariant::Primary
@@ -515,7 +538,7 @@ impl RenderOnce for CallBar {
                         "call-bar-camera",
                         camera_glyph(camera_look),
                         camera_look,
-                        camera_label(camera_look),
+                        model.camera_name(),
                         sem.role.danger,
                         move || camera.set_camera(camera_look != ShareLook::On),
                     )),
@@ -523,7 +546,7 @@ impl RenderOnce for CallBar {
                         "call-bar-share",
                         LoungeIcon::ScreenShare,
                         model.screen,
-                        screen_label(model.screen),
+                        model.screen_name(),
                         sem.role.danger,
                         move || share.toggle_screen_share(),
                     )),

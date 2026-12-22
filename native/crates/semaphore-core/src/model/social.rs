@@ -18,6 +18,25 @@ pub struct FriendRow {
     pub busy: bool,
 }
 
+/// This user's own presence, as the server reports it (`Core::own_presence`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OwnPresence {
+    /// Online now (idle included).
+    pub online: bool,
+    /// Online, but idle: the server shows this user away.
+    pub idle: bool,
+}
+
+impl Default for OwnPresence {
+    /// Until the server's map arrives: online and active, as a signed-in session is.
+    fn default() -> Self {
+        Self {
+            online: true,
+            idle: false,
+        }
+    }
+}
+
 /// Someone this user blocked.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct BlockedRow {

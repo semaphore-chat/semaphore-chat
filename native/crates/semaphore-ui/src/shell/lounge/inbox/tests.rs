@@ -644,3 +644,200 @@ fn a_mentions_dismiss_does_not_open_it_and_is_in_the_tab_order(cx: &mut TestAppC
     }
     assert!(reached, "the dismiss button takes Tab");
 }
+
+// ---------------------------------------------------------------------------------------------
+// A group's members beside it
+
+mod aside {
+    use super::*;
+    use semaphore_core::model::{DmPersonPresence, DmPresence, ErrorView};
+
+    fn group() -> DmRow {
+        dm(
+            "g",
+            true,
+            vec![
+                person("ava", "Ava"),
+                person("ben", "Ben"),
+                person("cleo", "Cleo"),
+            ],
+            None,
+            0,
+        )
+    }
+
+    fn me() -> UserView {
+        person("me", "Me")
+    }
+
+    fn status(user: &str, online: bool, idle: bool) -> DmPersonPresence {
+        DmPersonPresence {
+            user_id: format!("u-{user}"),
+            online,
+            idle,
+        }
+    }
+
+    fn ready(people: Vec<DmPersonPresence>) -> DmPresence {
+        DmPresence {
+            state: LoadState::Ready,
+            people,
+        }
+    }
+
+    fn names(groups: &super::super::MemberGroups) -> Vec<(String, Vec<String>)> {
+        groups
+            .groups
+            .iter()
+            .map(|group| {
+                (
+                    group.title.clone(),
+                    group.members.iter().map(|m| m.name.clone()).collect(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn online_and_offline_people_are_grouped_by_name_with_me_in_them() {
+        let presence = ready(vec![
+            status("ava", false, false),
+            status("ben", true, true),
+            status("cleo", true, false),
+        ]);
+        let groups = group_members(&group(), Some(&me()), Some(&presence));
+        assert_eq!(
+            names(&groups),
+            [
+                (
+                    "Online".to_owned(),
+                    vec!["Ben".into(), "Cleo".into(), "Me".into()]
+                ),
+                ("Offline".to_owned(), vec!["Ava".into()]),
+            ]
+        );
+        let idle: Vec<_> = groups
+            .members()
+            .filter(|m| m.idle)
+            .map(|m| &*m.name)
+            .collect();
+        assert_eq!(idle, ["Ben"], "only an online, idle person shows idle");
+        assert_eq!(groups.online(), 3);
+    }
+
+    #[test]
+    fn when_everyone_else_is_offline_only_i_am_online() {
+        let presence = ready(vec![]);
+        let groups = group_members(&group(), Some(&me()), Some(&presence));
+        assert_eq!(
+            names(&groups),
+            [
+                ("Online".to_owned(), vec!["Me".into()]),
+                (
+                    "Offline".to_owned(),
+                    vec!["Ava".into(), "Ben".into(), "Cleo".into()]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn without_me_signed_in_nobody_is_made_up() {
+        let groups = group_members(&group(), None, Some(&ready(vec![])));
+        assert_eq!(groups.members().count(), 3);
+        assert_eq!(groups.online(), 0);
+    }
+
+    fn aside_rig(
+        cx: &mut TestAppContext,
+        presence: Option<DmPresence>,
+    ) -> Rig<DmAside, DmAsideEvent> {
+        rig(cx, 320., move |_, cx| {
+            let mut aside = DmAside::new(cx);
+            aside.presence = presence;
+            aside.me = Some(me());
+            aside.state = DmAsideState::Ready {
+                row: Box::new(group()),
+                profile: None,
+            };
+            aside
+        })
+    }
+
+    #[gpui_kit::test]
+    fn the_island_lists_people_by_presence_and_a_click_opens_the_profile(cx: &mut TestAppContext) {
+        let rig = aside_rig(
+            cx,
+            Some(ready(vec![
+                status("ava", true, false),
+                status("cleo", false, false),
+            ])),
+        );
+        for id in ["u-ava", "u-ben", "u-cleo", "u-me"] {
+            assert!(rig.has(cx, &format!("member-row-{id}")), "{id}");
+        }
+        assert!(!rig.has(cx, "members-load"));
+        rig.click(cx, "member-row-u-cleo");
+        cx.run_until_parked();
+        assert_eq!(
+            rig.events(),
+            [DmAsideEvent::OpenProfile {
+                user_id: "u-cleo".into()
+            }]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn until_presence_has_loaded_nobody_is_listed_as_offline(cx: &mut TestAppContext) {
+        for presence in [
+            None,
+            Some(DmPresence {
+                state: LoadState::Loading,
+                people: vec![],
+            }),
+        ] {
+            let rig = aside_rig(cx, presence);
+            for id in ["u-ava", "u-ben", "u-cleo", "u-me"] {
+                assert!(!rig.has(cx, &format!("member-row-{id}")), "{id}");
+            }
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_failed_presence_offers_try_again(cx: &mut TestAppContext) {
+        let rig = aside_rig(
+            cx,
+            Some(DmPresence {
+                state: LoadState::Failed {
+                    error: ErrorView {
+                        code: "NETWORK".into(),
+                        message: "network unreachable".into(),
+                        retryable: true,
+                        retry_after_ms: None,
+                    },
+                },
+                people: vec![],
+            }),
+        );
+        assert!(!rig.has(cx, "member-row-u-ava"), "not everyone offline");
+        rig.with(cx, |_, window, _| {
+            use gpui_kit::test::TestQueryExt as _;
+            assert!(window.try_find_by_label("Try again").is_some());
+        });
+    }
+
+    #[gpui_kit::test]
+    fn people_moving_between_groups_follow_set_presence(cx: &mut TestAppContext) {
+        let rig = aside_rig(cx, Some(ready(vec![status("ava", true, false)])));
+        rig.with(cx, |view, _, cx| {
+            view.update(cx, |aside, cx| {
+                aside.set_presence(Some(ready(vec![status("ava", false, false)])), cx)
+            })
+        });
+        let offline = rig.with(cx, |view, _, cx| {
+            let aside = view.read(cx);
+            group_members(&group(), aside.me.as_ref(), aside.presence.as_ref())
+        });
+        assert_eq!(offline.online(), 1, "only me");
+    }
+}

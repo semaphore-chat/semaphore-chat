@@ -915,6 +915,59 @@ async fn presence_heard_before_the_map_is_not_lost() {
     assert!(rig.core.members("comm".into()).unwrap().members[1].online);
 }
 
+/// Your own presence is read from the same map: online and active until the server says
+/// otherwise (it sends your own `userOnline` to you), and a change tells the profile view.
+#[tokio::test]
+async fn your_own_presence_follows_your_status_events() {
+    use semaphore_core::model::OwnPresence;
+    let mut rig = Rig::new().signed_in().await;
+    set_members(&rig, 1);
+    let active = OwnPresence {
+        online: true,
+        idle: false,
+    };
+    assert_eq!(rig.core.own_presence(), active, "before the map is in");
+    rig.settle().await;
+    assert_eq!(rig.core.own_presence(), active, "no entry for you: active");
+    let me = ViewKey::Profile {
+        user_id: "me".into(),
+    };
+    rig.sync();
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "me", "status": "idle" }),
+    ));
+    assert!(view_changed(&rig.sync(), me.clone()));
+    assert_eq!(
+        rig.core.own_presence(),
+        OwnPresence {
+            online: true,
+            idle: true
+        }
+    );
+    // Someone else's change is not yours.
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "user-0", "status": "idle" }),
+    ));
+    assert!(!view_changed(&rig.sync(), me.clone()));
+    rig.core.ingest(event(
+        "userOnline",
+        json!({ "userId": "me", "status": "online" }),
+    ));
+    assert!(view_changed(&rig.sync(), me));
+    assert_eq!(rig.core.own_presence(), active, "active again");
+    rig.core
+        .ingest(event("userOffline", json!({ "userId": "me" })));
+    assert_eq!(
+        rig.core.own_presence(),
+        OwnPresence {
+            online: false,
+            idle: false
+        }
+    );
+}
+
 /// An idle change that comes while the map is on its way goes on top of a non-idle answer.
 #[tokio::test]
 async fn idle_heard_before_the_map_is_not_lost() {

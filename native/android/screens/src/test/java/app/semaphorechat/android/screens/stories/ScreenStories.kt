@@ -2,6 +2,10 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.kit.layout.SettingsLayout
+import app.semaphorechat.android.screens.LocalFirstLevelBeside
+import app.semaphorechat.android.screens.SettingsPaneText
 import app.semaphorechat.android.kit.layout.PhonePane
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
@@ -341,3 +345,23 @@ internal val WIDE_VOICE_ONLY = CommunityHomeModel(LUMEN, Load.Ready(CommunityCha
 
 internal val WIDE_LOADING = CommunityHomeModel(LUMEN, Load.Loading, online = 12)
 
+
+/**
+ * The settings frame for the wide stories (design/guide/layouts.md "Settings with side
+ * navigation"): the section [list] beside the open page [content], which hides its Back arrow like
+ * a first-level section. A phone shows [phonePane] only, the page drawn as its own screen.
+ */
+@Composable
+internal fun WideSettings(
+    phonePane: PhonePane = PhonePane.Centre,
+    list: @Composable () -> Unit,
+    content: @Composable () -> Unit,
+) = SettingsLayout(
+    nav = list,
+    navLabel = SettingsPaneText.SECTIONS,
+    content = { CompositionLocalProvider(LocalFirstLevelBeside provides true) { content() } },
+    contentLabel = SettingsPaneText.PAGE,
+    phonePane = phonePane,
+    phoneContentBare = true,
+    phonePaneTitles = false,
+)

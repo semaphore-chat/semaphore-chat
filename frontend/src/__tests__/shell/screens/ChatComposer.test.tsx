@@ -17,7 +17,7 @@ import {
 } from '../../../api-client/@tanstack/react-query.gen';
 import type { ComposerAvailability } from '../../../hooks/useComposerAvailability';
 import { VoiceSessionType } from '../../../contexts/VoiceContext';
-import { clearComposerDrafts } from '../../../hooks/useComposerDraft';
+import { beginComposerSend, clearComposerDrafts } from '../../../hooks/useComposerDraft';
 import { SpanType, type Message } from '../../../types/message.type';
 import { createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
 
@@ -138,6 +138,13 @@ describe('ChatComposer', () => {
     await act(async () => acks.refuse());
     expect(field().value).toBe('still typing');
     expect(await screen.findByText('Failed to send message. Please try again.')).toBeInTheDocument();
+  });
+
+  it('takes back the files of a send that failed with no row to show it on', async () => {
+    setup();
+    const restore = beginComposerSend('channel:ch-1');
+    act(() => restore('the caption', [new File(['x'], 'notes.pdf', { type: 'application/pdf' })]));
+    expect(await screen.findByText('notes.pdf')).toBeInTheDocument();
   });
 
   it('Enter while an input method composes never sends (the IME guard of useComposerKeys)', async () => {

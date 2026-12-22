@@ -31,6 +31,10 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,6 +79,8 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextField
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
+import app.semaphorechat.android.kit.layout.LocalDetailBeside
+import app.semaphorechat.android.kit.layout.LocalInPane
 import app.semaphorechat.android.kit.personColour
 
 /** Test tags of the settings' controls, for the device test. */
@@ -94,11 +100,107 @@ object SettingsTags {
     const val INSTANCE_ADMIN_ROW = "settings-instance-admin"
 }
 
+/** What [SettingsFrame] was last given, for its movable header and body to read. */
+private class FrameParts(
+    val title: String,
+    val onBack: () -> Unit,
+    val dirty: Boolean,
+    val onFlag: () -> Unit,
+    val content: @Composable () -> Unit,
+)
+
+/** What leaving the open settings frame (a tap in its list) does. */
+sealed interface LeaveVerdict {
+    /** No page of the frame holds unsaved changes. */
+    data object Go : LeaveVerdict
+
+    /** The page on top holds them: flag it and stay. */
+    data object Stay : LeaveVerdict
+
+    /** A page under the top holds them: pop back to [to], flag it and stay. */
+    data class Back(val to: Route) : LeaveVerdict
+}
+
+/**
+ * The rule behind [SettingsGuard]: the pages of the frame [stack] shows (those over its list), top
+ * first; the first one in [dirty] decides. A clean page never blocks.
+ */
+fun leaveVerdict(stack: List<Route>, dirty: Map<Route, Boolean>): LeaveVerdict {
+    val list = (frameOf(stack) as? Frame.SettingsPages)?.list ?: return LeaveVerdict.Go
+    val pages = stack.filter { it != list && (frameOf(listOf(it)) as? Frame.SettingsPages)?.list == list }
+    val first = pages.asReversed().firstOrNull { dirty[it] == true } ?: return LeaveVerdict.Go
+    return if (first == stack.last()) LeaveVerdict.Stay else LeaveVerdict.Back(first)
+}
+
+/**
+ * What the open pages of a settings frame tell the list beside them (Compact and Wide): whether
+ * they hold unsaved changes. Tapping another section while one does asks the page first, the same
+ * unsaved-changes question the system Back raises, so nothing typed is lost silently. A page that
+ * something was pushed over (push setup over Notifications, Members over a role) leaves the
+ * composition but its route stays on [stack], so it keeps its last state; one whose route is gone
+ * is forgotten. [back] pops the stack to a route.
+ */
+class SettingsGuard(
+    private val stack: () -> List<Route>,
+    private val back: (Route) -> Unit,
+) {
+    private class Entry(var read: (() -> Pair<Boolean, () -> Unit>)?, var dirty: Boolean, var flag: () -> Unit)
+
+    private val entries = mutableMapOf<Route, Entry>()
+
+    internal fun register(route: Route, read: () -> Pair<Boolean, () -> Unit>): () -> Unit {
+        val entry = Entry(read, false, {})
+        entries[route] = entry
+        return {
+            if (entries[route] === entry) {
+                if (route in stack()) {
+                    val (dirty, flag) = read()
+                    entry.read = null
+                    entry.dirty = dirty
+                    entry.flag = flag
+                } else {
+                    entries.remove(route)
+                }
+            }
+        }
+    }
+
+    private fun Entry.state(): Pair<Boolean, () -> Unit> = read?.invoke() ?: (dirty to flag)
+
+    /** `true` when a page of the frame has unsaved changes: it has flagged them, and the caller must stay. */
+    fun blocked(): Boolean {
+        val now = stack()
+        val states = entries.filterKeys { it in now }.mapValues { it.value.state() }
+        return when (val verdict = leaveVerdict(now, states.mapValues { it.value.first })) {
+            LeaveVerdict.Go -> false
+            LeaveVerdict.Stay -> {
+                states.getValue(now.last()).second()
+                true
+            }
+            is LeaveVerdict.Back -> {
+                states.getValue(verdict.to).second()
+                back(verdict.to)
+                true
+            }
+        }
+    }
+}
+
+/** The route of the page being drawn in the content pane, for its frame to register under. */
+val LocalSettingsRoute = compositionLocalOf<Route?> { null }
+
+/** Provided to the content pane only, so the list's own frame never registers as the open page. */
+val LocalSettingsGuard = compositionLocalOf<SettingsGuard?> { null }
+
+/** The page being drawn is a first-level section with its list beside it: it hides its Back arrow. */
+val LocalFirstLevelBeside = compositionLocalOf { false }
+
 /**
  * A settings screen's frame: an island with a Back header (the web's phone settings template:
  * Back, then the section's name), the scrolling [content], and the unsaved-changes [bar] under
  * it when a section has one. With [dirty] the system Back and the header's Back flag the bar
- * ([onFlag]) and stay, as the web does (it never drops a draft silently).
+ * ([onFlag]) and stay, as the web does (it never drops a draft silently). In a settings layout's
+ * pane the pane is the island, and a first-level section has no Back arrow: its list is beside it.
  */
 @Composable
 internal fun SettingsFrame(
@@ -110,19 +212,52 @@ internal fun SettingsFrame(
     content: @Composable () -> Unit,
 ) {
     BackHandler(enabled = dirty, onBack = onFlag)
+    val guard = LocalSettingsGuard.current
+    val route = LocalSettingsRoute.current
+    val latest by rememberUpdatedState(dirty to onFlag)
+    DisposableEffect(guard, route) {
+        val unregister = if (route != null) guard?.register(route) { latest } else null
+        onDispose { unregister?.invoke() }
+    }
+    val showBack = !(LocalFirstLevelBeside.current && LocalDetailBeside.current)
+    val current by rememberUpdatedState(FrameParts(title, onBack, dirty, onFlag, content))
+    // One composition of the header and the body, moved between the pane and the whole-window
+    // frame: a width change keeps the section's scroll position and what it holds.
+    val header = remember {
+        movableContentOf { back: Boolean ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                if (back) IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (current.dirty) current.onFlag else current.onBack)
+                Box(Modifier.weight(1f)) { Text(current.title, variant = TextVariant.Title, heading = true, truncate = true) }
+            }
+        }
+    }
+    val body = remember {
+        movableContentOf { modifier: Modifier ->
+            Column(
+                modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
+            ) { current.content() }
+        }
+    }
+    if (LocalInPane.current) {
+        // The nav pane's island pads itself; the content pane's has none.
+        val inset = if (LocalDetailBeside.current) Tokens.Space.Md else Tokens.Space.None
+        Column(Modifier.fillMaxSize().padding(inset), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            Column(Modifier.weight(1f)) {
+                header(showBack)
+                body(Modifier.weight(1f))
+            }
+            bar?.invoke()
+        }
+        return
+    }
     Column(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(Tokens.Space.Sm),
         verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
     ) {
         Island(modifier = Modifier.weight(1f), padding = SurfacePadding.Md) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (dirty) onFlag else onBack)
-                Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
-            }
-            Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(top = Tokens.Space.Sm),
-                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Lg),
-            ) { content() }
+            header(showBack)
+            body(Modifier.weight(1f))
         }
         bar?.invoke()
     }
@@ -183,6 +318,8 @@ fun SettingsListScreen(
     /** The user holds any instance admin action: Settings offers the instance admin (#1191). */
     instanceAdmin: Boolean = false,
     onInstanceAdmin: () -> Unit = {},
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: SettingsSection? = null,
 ) {
     SettingsFrame(SettingsText.TITLE, onBack) {
         if (account != null) {
@@ -203,6 +340,7 @@ fun SettingsListScreen(
                     size = app.semaphorechat.android.kit.ListRowSize.Lg,
                     leading = { Icon(section.icon(), size = IconSize.Md) },
                     chevron = true,
+                    selected = section == selected,
                     onClick = { onOpen(section) },
                     modifier = Modifier.testTag("settings-row-${section.name}"),
                 )
@@ -435,7 +573,11 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
             checked = values.doNotDisturb,
             onCheckedChange = { edit(values.copy(doNotDisturb = it)) },
             label = SettingsText.DO_NOT_DISTURB,
-            description = SettingsText.DO_NOT_DISTURB_DESCRIPTION,
+            description = if (values.doNotDisturb && values.noHours) {
+                SettingsText.DO_NOT_DISTURB_ALL_DAY
+            } else {
+                SettingsText.DO_NOT_DISTURB_DESCRIPTION
+            },
             enabled = enabled,
         )
         if (values.doNotDisturb) {
@@ -444,7 +586,7 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
                     values.dndStart,
                     { edit(values.copy(dndStart = it.take(TIME_LENGTH))) },
                     label = SettingsText.FROM,
-                    placeholder = DEFAULT_DND_START,
+                    placeholder = if (values.noHours) NO_TIME else DEFAULT_DND_START,
                     error = values.startError,
                     enabled = enabled,
                     modifier = Modifier.weight(1f).testTag("dnd-start"),
@@ -453,7 +595,7 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
                     values.dndEnd,
                     { edit(values.copy(dndEnd = it.take(TIME_LENGTH))) },
                     label = SettingsText.UNTIL,
-                    placeholder = DEFAULT_DND_END,
+                    placeholder = if (values.noHours) NO_TIME else DEFAULT_DND_END,
                     error = values.endError,
                     enabled = enabled,
                     modifier = Modifier.weight(1f).testTag("dnd-end"),
@@ -464,6 +606,9 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
 }
 
 private const val TIME_LENGTH = 5
+
+/** An empty time with no hours set: a default here would read as the hours in force. */
+private const val NO_TIME = "--:--"
 
 // ----- voice & video -------------------------------------------------------------------------------
 

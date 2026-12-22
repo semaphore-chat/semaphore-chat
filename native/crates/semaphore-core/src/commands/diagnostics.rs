@@ -5,7 +5,7 @@
 //! a minute, `platform: native`, best effort. The backend logs the report and never stores it.
 
 use crate::client::{Core, JoinFailureReport};
-use crate::model::{JoinFailureClass, ViewKey, VoiceDiagnosticsView};
+use crate::model::{JoinFailureClass, ViewKey, VoiceDiagnosticsView, VoiceRoom};
 use semaphore_wire::{enums, types as wire};
 
 /// The backend's `JOIN_FAILURE_MESSAGE_MAX`.
@@ -35,6 +35,11 @@ impl Core {
     /// path), the engine's numbers, the last failure and the log.
     pub fn voice_diagnostics_report(&self) -> String {
         report_text(&self.voice_diagnostics())
+    }
+
+    /// The room the last failed join was for (`voice_diagnostics().last_failure`).
+    pub fn voice_last_failure_room(&self) -> Option<VoiceRoom> {
+        self.read(|state| state.w4.diagnostics.last_failure_room.clone())
     }
 
     /// Asks the engine for its numbers now; `ViewKey::VoiceDiagnostics` says when they're in.

@@ -52,6 +52,7 @@ pub mod community;
 pub mod crash_notice;
 pub mod downloads;
 pub mod inbox;
+pub mod last_channel;
 pub mod media;
 pub mod moderation;
 pub mod onboarding;
@@ -135,6 +136,8 @@ pub struct AppRoot {
     server: Option<(String, String)>,
     auth: Option<Entity<AuthScreen>>,
     shell: Option<Entity<Shell>>,
+    /// The settings write waiting after a last-channel change (`last_channel.rs`).
+    last_channel_save: Option<Task<()>>,
     /// This session's conversation pane (`build_pane`), and what it asks of the shell.
     pane: Option<Entity<ConversationPane>>,
     pane_subscription: Option<Subscription>,
@@ -344,6 +347,7 @@ impl AppRoot {
             server: None,
             auth: None,
             shell: None,
+            last_channel_save: None,
             pane: None,
             pane_subscription: None,
             shown: None,
@@ -435,6 +439,8 @@ impl AppRoot {
 
     /// Ends core and the socket. The stored session stays.
     pub fn shutdown(&mut self) {
+        // A debounced settings save still waiting would be lost with the process.
+        self.flush_pending_settings();
         self.stop_updates();
         if let Some(services) = &mut self.services {
             services.shutdown();
@@ -596,7 +602,9 @@ impl AppRoot {
                 .unwrap_or_default(),
         });
         let connected = voice.status == VoiceStatus::Connected;
+        let timed_out_until = self.timed_out_until_label(&core);
         VoiceStageModel {
+            timed_out_until,
             reconnect_attempt: voice.reconnect_attempt,
             voice,
             channel_name,
@@ -613,6 +621,14 @@ impl AppRoot {
                 .as_ref()
                 .map(semaphore_ui::voice::CallStats::from_media),
         }
+    }
+
+    /// When my community timeout ends, in the app's time format, while one runs in this call's
+    /// channel: what the mic, camera and share say when they can't be used.
+    fn timed_out_until_label(&self, core: &semaphore_core::Core) -> Option<String> {
+        let until = core.voice_timed_out_until_ms()?;
+        let time = self.config.time;
+        (until > time.now.now_ms()).then(|| semaphore_ui::voice::prejoin::until_label(&time, until))
     }
 
     /// Push to talk is on in settings and this call supports it: the mode the key and the bar's
@@ -780,6 +796,11 @@ impl AppRoot {
             tab.update(cx, |tab, cx| tab.set_camera_published(camera_published, cx));
         }
         self.refresh_participant_menu(cx);
+        // The channel list's watch buttons show what is watched.
+        if let Some(shell) = &self.shell {
+            let watched = self.watched_streams();
+            shell.update(cx, |shell, cx| shell.set_watched(watched, cx));
+        }
         let soundboard = self.soundboard_bar();
         if let Some(stage) = &self.stage {
             stage.update(cx, |stage, cx| {
@@ -1326,6 +1347,7 @@ impl AppRoot {
             root.read(cx).dm_aside(&props.route, cx)
         });
         let root_update_banner = self.update_banner_slot();
+        let last_channels = self.last_channels();
         let bar_root = cx.entity().downgrade();
         let card_root = cx.entity().downgrade();
         let instance_label = self
@@ -1357,6 +1379,7 @@ impl AppRoot {
                 cx,
             )
             .with_instance_label(instance_label)
+            .with_last_channels(last_channels)
             .with_voice_bar(bar)
             .with_call_card(card)
             .with_route_sidebar(route_sidebar)
@@ -1444,6 +1467,10 @@ impl AppRoot {
             ShellEvent::SignOut => self.sign_out(cx),
             ShellEvent::OpenShortcuts => self.u9_toggle_sheet(window, cx),
             ShellEvent::OpenAbout => self.open_about(window, cx),
+            ShellEvent::LastChannel {
+                community_id,
+                channel_id,
+            } => self.remember_last_channel(community_id, channel_id.as_deref(), cx),
             ShellEvent::Navigated(route) => {
                 self.inbox_navigated(route, cx);
                 self.account_navigated(route, window, cx);
@@ -1487,6 +1514,7 @@ impl AppRoot {
             ShellEvent::OpenProfile { user_id } => {
                 self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx)
             }
+            ShellEvent::WatchStream { watch, on } => self.set_watching(watch.clone(), *on, cx),
             ShellEvent::OpenNotifications => self.toggle_centre(cx),
             ShellEvent::OpenInbox => self.inbox_opened(cx),
             // A voice room row's press, for a room you aren't in: join it; the row opens its
@@ -1742,7 +1770,12 @@ impl AppRoot {
             )
         });
         let look = semaphore_ui::voice::ShareLook::of(&local.screen, local.may_share);
-        let share_label = semaphore_ui::voice::screen_label(look);
+        let share_label = semaphore_ui::voice::screen_label_for(
+            look,
+            self.core()
+                .and_then(|core| self.timed_out_until_label(&core))
+                .as_deref(),
+        );
         let this = cx.entity().downgrade();
         let (share, settings, close, done) =
             (this.clone(), this.clone(), this.clone(), this.clone());

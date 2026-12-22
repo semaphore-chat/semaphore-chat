@@ -692,14 +692,27 @@ describe('useSpeakingDetection', () => {
     expect(mockMediaStreamTrack.enabled).toBe(true);
   });
 
-  it('stops analysis on localTrackUnpublished', () => {
+  it('stops analysis when the mic is unpublished', () => {
     renderSpeaking();
 
     act(() => {
-      participantHandlers.get('localTrackUnpublished')?.forEach(h => h());
+      participantHandlers.get('localTrackUnpublished')?.forEach(h => h({ source: 'microphone' }));
     });
 
     expect(mockAudioContextClose).toHaveBeenCalled();
+  });
+
+  it.each(['screen_share', 'unknown'])('keeps gating the mic when another track (%s) is unpublished', (source) => {
+    renderSpeaking();
+
+    act(() => {
+      participantHandlers.get('localTrackUnpublished')?.forEach(h => h({ source }));
+    });
+
+    expect(mockAudioContextClose).not.toHaveBeenCalled();
+    audioLevel = 0;
+    act(() => { tickRAF(); vi.advanceTimersByTime(350); tickRAF(); });
+    expect(mockMediaStreamTrack.enabled).toBe(false);
   });
 
   it('cleans up event listeners on unmount', () => {
@@ -826,6 +839,56 @@ describe('useSpeakingDetection', () => {
     // After delay, analysis restarts with new clone
     act(() => vi.advanceTimersByTime(250));
     expect(mockMediaStreamTrack.clone).toHaveBeenCalledTimes(2);
+  });
+
+  // The app binds the mic to the 'default' device right after publishing it, which stops the published track and
+  // opens a new one, with no event when the device id stays 'default'. The gate may have started on the old one.
+  it('listens to the new track when the published track is swapped, instead of disabling it for good (#1014)', () => {
+    // The track being replaced has ended: its clone reads silence.
+    const endedClone = { enabled: true, stop: vi.fn() };
+    const endedTrack = { enabled: true, clone: vi.fn(() => endedClone) };
+    const micPub = { source: 'microphone', isMuted: false, track: { mediaStreamTrack: endedTrack } };
+    mockLocalParticipant.getTrackPublication.mockReturnValue(micPub);
+    audioLevel = 0;
+    const { unmount } = renderSpeaking();
+    act(() => { vi.advanceTimersByTime(100); tickRAF(); });
+
+    // The new track is live before the hold-open runs out; the user is talking.
+    micPub.track.mediaStreamTrack = mockMediaStreamTrack as unknown as typeof endedTrack;
+    act(() => { vi.advanceTimersByTime(250); tickRAF(); });
+
+    expect(mockMediaStreamTrack.enabled).toBe(true);
+    expect(mockMediaStreamTrack.clone).toHaveBeenCalledTimes(1);
+    expect(endedClone.stop).toHaveBeenCalledTimes(1);
+
+    audioLevel = 50;
+    act(() => { vi.advanceTimersByTime(400); tickRAF(2); });
+    expect(mockMediaStreamTrack.enabled).toBe(true);
+
+    // And the gate works on the new track: one loop, closing on silence and opening again on speech.
+    expect(rafCallbacks).toHaveLength(1);
+    audioLevel = 0;
+    act(() => { tickRAF(); vi.advanceTimersByTime(350); tickRAF(); });
+    expect(mockMediaStreamTrack.enabled).toBe(false);
+    audioLevel = 50;
+    act(() => { vi.advanceTimersByTime(150); tickRAF(); });
+    expect(mockMediaStreamTrack.enabled).toBe(true);
+    unmount();
+  });
+
+  it('leaves a track swapped in while muted alone until the user unmutes', () => {
+    const { unmount } = renderSpeaking();
+    mockMicPublication.isMuted = true;
+    const swapped = { enabled: false, clone: vi.fn(cloneImpl) };
+    mockLocalParticipant.getTrackPublication.mockReturnValue({
+      ...mockMicPublication,
+      track: { mediaStreamTrack: swapped },
+    });
+    audioLevel = 50;
+    act(() => { vi.advanceTimersByTime(500); tickRAF(2); });
+    expect(swapped.enabled).toBe(false);
+    expect(swapped.clone).not.toHaveBeenCalled();
+    unmount();
   });
 
   it('does not restart analysis for non-audio device changes', () => {

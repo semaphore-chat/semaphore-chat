@@ -18,7 +18,7 @@ use crate::voice::{
 };
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::SendingVideo;
+use semaphore_core::model::{JoinFailureClass, SendingVideo, VoiceEndReason};
 use semaphore_design::lounge::{self as t, SPACE_SM};
 use semaphore_design::{Intensity, Mode};
 use std::rc::Rc;
@@ -65,6 +65,7 @@ fn connected() -> CallBarModel {
         mode: MicMode::Toggle,
         server_muted: false,
         speak_blocked: false,
+        timed_out_until: None,
         deafened: false,
         talking: None,
         sharing_screen: false,
@@ -339,6 +340,18 @@ pub fn stories() -> Vec<Story> {
         story!("shell-call-bar-cannot-speak", || scene(|bar| {
             bar.speak_blocked = true;
         })),
+        story!("shell-call-bar-timed-out", || scene(|bar| {
+            bar.speak_blocked = true;
+            bar.timed_out_until = Some("3:40 PM".into());
+            bar.camera = ShareLook::NotAllowed;
+            bar.screen = ShareLook::NotAllowed;
+        })),
+        story!("shell-call-bar-timed-out-light", || light(scene(|bar| {
+            bar.speak_blocked = true;
+            bar.timed_out_until = Some("3:40 PM".into());
+            bar.camera = ShareLook::NotAllowed;
+            bar.screen = ShareLook::NotAllowed;
+        }))),
         story!("shell-call-bar-deafened", || scene(|bar| {
             bar.muted = true;
             bar.deafened = true;
@@ -689,30 +702,50 @@ pub fn stories() -> Vec<Story> {
         )),
         // The voice notice.
         story!("shell-voice-notice-join-failed", || notice(
-            join_failed_notice()
+            join_failed_notice(JoinFailureClass::Unknown)
         )),
         story!("shell-voice-notice-join-failed-light", || light(notice(
-            join_failed_notice()
+            join_failed_notice(JoinFailureClass::Unknown)
         ))),
-        story!("shell-voice-notice-lost-connection", || notice(
-            ended_notice(&semaphore_core::model::VoiceEnded {
-                options: Default::default(),
-                room: semaphore_core::model::VoiceRoom::Dm {
-                    dm_group_id: "d".into()
-                },
-                while_reconnecting: true,
-                error: None,
-            })
+        story!("shell-voice-notice-join-media-unreachable", || notice(
+            join_failed_notice(JoinFailureClass::MediaUnreachable)
         )),
-        story!("shell-voice-notice-ended", || notice(ended_notice(
-            &semaphore_core::model::VoiceEnded {
-                room: semaphore_core::model::VoiceRoom::Dm {
-                    dm_group_id: "d".into()
-                },
-                while_reconnecting: false,
-                error: None,
-                options: Default::default(),
-            }
+        story!("shell-voice-notice-join-permission", || notice(
+            join_failed_notice(JoinFailureClass::Permission)
+        )),
+        story!("shell-voice-notice-join-not-found", || notice(
+            join_failed_notice(JoinFailureClass::NotFound)
+        )),
+        story!("shell-voice-notice-lost-connection", || notice(ended(
+            VoiceEndReason::ReconnectFailed
+        ))),
+        story!("shell-voice-notice-ended", || notice(ended(
+            VoiceEndReason::Other
+        ))),
+        story!("shell-voice-notice-ended-elsewhere", || notice(ended(
+            VoiceEndReason::DuplicateIdentity
+        ))),
+        story!("shell-voice-notice-ended-removed", || notice(ended(
+            VoiceEndReason::ParticipantRemoved
+        ))),
+        story!("shell-voice-notice-ended-declined", || notice(ended(
+            VoiceEndReason::CallDeclined
+        ))),
+        story!("shell-voice-notice-ended-declined-light", || light(notice(
+            ended(VoiceEndReason::CallDeclined)
         ))),
     ]
+}
+
+/// A call that ended for `reason`.
+fn ended(reason: VoiceEndReason) -> VoiceNoticeModel {
+    ended_notice(&semaphore_core::model::VoiceEnded {
+        room: semaphore_core::model::VoiceRoom::Dm {
+            dm_group_id: "d".into(),
+        },
+        reason,
+        while_reconnecting: reason == VoiceEndReason::ReconnectFailed,
+        error: None,
+        options: Default::default(),
+    })
 }

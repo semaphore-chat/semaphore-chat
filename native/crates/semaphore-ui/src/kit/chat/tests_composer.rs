@@ -836,6 +836,99 @@ fn a_queued_tile_has_remove(cx: &mut TestAppContext) {
     assert_eq!(logged(&log), ["remove"]);
 }
 
+fn queued_picture(log: &Log) -> AttachmentTile {
+    AttachmentTile::new("t", AttachmentKind::File, "holiday.png")
+        .detail("1.2 MB")
+        .src(ImageSource::Custom(std::sync::Arc::new(|_, _| None)))
+        .on_remove(note(log, "remove"))
+}
+
+#[gpui_kit::test]
+fn a_queued_picture_is_a_square_thumbnail_with_remove_in_its_corner(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |_, log, _, _| queued_picture(log).into_any_element());
+    rig.with(cx, |_, window, _| {
+        let tile = window.find_by_label("holiday.png, 1.2 MB");
+        assert_eq!(tile.role(), Some(Role::Group), "named for screen readers");
+        let bounds = tile.bounds();
+        assert_eq!(
+            (bounds.size.width, bounds.size.height),
+            (
+                px(semaphore_design::lounge::AVATAR_XL),
+                px(semaphore_design::lounge::AVATAR_XL)
+            ),
+            "the kit's 64 px"
+        );
+        let remove = window.find_by_label("Remove holiday.png");
+        assert_eq!(remove.role(), Some(Role::Button));
+        assert!(
+            bounds.contains(&remove.bounds().center()),
+            "inside the corner"
+        );
+        assert!(
+            remove.bounds().center().x > bounds.center().x
+                && remove.bounds().center().y < bounds.center().y,
+            "top right"
+        );
+    });
+    click(&rig, cx, id_of("t", "remove"));
+    assert_eq!(logged(&log), ["remove"]);
+}
+
+#[gpui_kit::test]
+fn a_queued_picture_keeps_its_upload_bar(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, log, _, _| {
+        queued_picture(log).progress(30.).into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        assert_eq!(
+            window.find_by_label("Uploading holiday.png").role(),
+            Some(Role::ProgressIndicator)
+        );
+        assert!(window.try_find_by_label("Remove holiday.png").is_some());
+    });
+}
+
+#[gpui_kit::test]
+fn a_queued_picture_keeps_its_failure_and_retry(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |_, log, _, _| {
+        queued_picture(log)
+            .error("Upload failed: File too large")
+            .on_retry(note(log, "retry"))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        assert!(
+            window
+                .try_find_by_label("Upload failed: File too large")
+                .is_some()
+        );
+        assert!(
+            window.try_find_by_label("holiday.png").is_some(),
+            "named without the size"
+        );
+    });
+    click(&rig, cx, id_of("t", "retry"));
+    click(&rig, cx, id_of("t", "remove"));
+    assert_eq!(logged(&log), ["retry", "remove"]);
+}
+
+#[gpui_kit::test]
+fn a_queued_file_without_a_picture_keeps_its_row(cx: &mut TestAppContext) {
+    let (rig, _) = host(cx, |_, log, _, _| {
+        AttachmentTile::new("t", AttachmentKind::File, "notes.txt")
+            .detail("2.1 KB")
+            .on_remove(note(log, "remove"))
+            .into_any_element()
+    });
+    rig.with(cx, |_, window, _| {
+        let bounds = window.find_by_label("notes.txt, 2.1 KB").bounds();
+        assert!(
+            bounds.size.width > px(semaphore_design::lounge::AVATAR_XL * 2.),
+            "a row"
+        );
+    });
+}
+
 #[gpui_kit::test]
 fn an_uploading_tile_has_its_bar(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, |_, _, _, _| {

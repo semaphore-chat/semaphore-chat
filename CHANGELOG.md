@@ -60,6 +60,10 @@ The native clients are still a **preview** next to the Electron app, which stays
 - **Middle-click paste on Linux,** pasting the text you last selected; selecting text makes it available to other apps. A password field never shares its text. (#1361)
 - **Debug logging for 24 hours and log export,** with debug lines for connections, REST, voice and the platform. (#1339, #1342)
 - **Role pills in the members list stay within two fifths of the row** beside long names. (#1227)
+- **Calls say why they ended or failed.** Joined from another device, removed, channel closed, lost connection (with Retry), no access, channel gone or call declined; a failed join says whether the network blocks voice, the server can't be reached, you lack permission, the channel is gone or the server failed, with Retry only where it helps. If answering a DM call fails, it rings again so you can press Accept again. The mic, camera and share buttons say why they're off ("You can't speak in this channel", "Timed out: you can listen until 3:40 PM"). (#1413)
+- **Call view and voice list:** a speaking ring also on cameras you haven't opened, profile pictures on tiles without video, Live and camera buttons in the voice room's list to watch or stop watching, a row in Spotlight when someone else starts sharing (Watch, Dismiss), and deafened and moderator-muted marks in rooms you aren't in. (#1413)
+- **Chat:** pictures in the composer's tray as thumbnails, Download in the video player's bar, and a group DM's members grouped Online and Offline with live presence. (#1413)
+- **Navigation:** each community reopens on the text channel you last viewed, also after a restart; your account card shows your custom status, Idle or Offline. (#1413)
 
 #### Web and Electron apps
 
@@ -70,7 +74,7 @@ The native clients are still a **preview** next to the Electron app, which stays
 
 #### Android app (alpha)
 
-- **Tablets and unfolded phones** keep the channel or conversation list beside the chat, with the call bar under it, and a phone on its side keeps the phone layout. (#1392, #1388, #1380)
+- **Tablets and unfolded phones** keep the channel or conversation list beside the chat, with the call bar under it; settings show their list beside the open section; and a phone on its side keeps the phone layout. (#1392, #1388, #1380, #1404)
 - **Calls:** a participant sheet (volumes, Mute for Me, moderator mute and remove), a call details sheet with a join-failure report, call sounds and connection quality, the soundboard, push to talk, front/back camera flip, Watch and Stop watching for cameras and screen shares, and immersive landscape fullscreen for a screen share. (#1273, #1291, #1282, #1311, #1327, #1332, #1328)
 - **The phone's own call system for DM calls** (Settings > Voice & video > "Use the phone's call system"): answer from a headset, car or watch, start and hold DM calls, and have a cellular call put yours on hold. Off by default while it is tried out. (#1383, #1391, #1393, #1397, #1398, #1400, #1403, #1409, #1394)
 - **Sign in:** create an account and reset a password in the app, sign in with the browser in a Custom Tab (back through an app link), and autofill for sign-in and new passwords. (#1202, #1320, #1317, #1213)
@@ -126,6 +130,21 @@ The native clients are still a **preview** next to the Electron app, which stays
 - **A pending reply quotes its parent at once** in the native apps. (#1169)
 - **The native desktop app:** captures replay clips on older servers and keeps a looping preview going (#1351); `#channel` mentions work, custom emoji are sent as emoji, a private channel's member list shows only people who can read it, and a channel that can't load says so with Try again (#1348); webhook posts show the webhook's name instead of "[Deleted User]", "0 online" no longer shows while members load, and a failed edit keeps what you typed (#1361); it says when the computer's password store can't keep you signed in, and Change server no longer signs you out early (#1375); a failed save of notification settings says so (#1370); the Sidebar strip tiles fit narrow windows (#1345); the Edit Channel buttons stay in view in a short window (#1374).
 - **Android:** `#channel` mentions show by name and open, custom emoji copy as `:name:`, and a private channel lists only its own members (#1353); avatars and community pictures show (#1197); joining a call right after leaving one keeps it running (#1399); a call tapped while sign-in completes is held, not dropped (#1313); a pins list whose fetch lands during its first read no longer stays loading (#1314); the remote-content gate never opens before its setting says on (#1334); typing stops after 5 seconds idle (#1206); settings stores prune on every stack change (#1310); and fewer native crashes: LiveKit's ICE candidate used after dispose (#1264), a room closing mid-publish (#1297), and the mic prewarm that could hand WebRTC an empty buffer (#1294), and a closed session's LiveKit room is released (#1271).
+- **Your mic no longer goes silent right after you join a DM call, in the web and Electron apps.** If the mic was slow to open, you showed as unmuted but nobody heard you. (#1419)
+- **The noise gate stays on after you stop sharing your screen, in the web and Electron apps.** Before, your background noise was sent until you muted or changed device. (#1419)
+- **Deleting a voice channel ends its call.** Before, people could keep talking in a channel that no longer existed. (#1416)
+- **A message that fails to send while you are scrolled back is no longer lost in the web app.** It says so and puts your text and files back. (#1416)
+- **Removing a community picture or banner also deletes the old file from storage.** (#1416)
+- **Unpinning a message right after pinning it no longer gets undone, in the native apps.** (#1411, #1422)
+- **Native desktop: replay keeps working when you stop sharing and quickly share again.** The old share's stop could end the new share's replay buffer. (#880, #1422)
+- **Switching a channel back to the Normal preset lets members attach files again, in the web and native desktop apps.** Native desktop also lets you pick Normal without having the attach permission yourself. (#1307, #1422)
+- **Native desktop: Do Not Disturb hours are saved together**, so changing one time can no longer turn it into all day. (#1422)
+- **Native desktop: screen readers announce the name of dialogs, sheets and drawers.** (#1360, #1422)
+- **Native desktop: the call returns to your mic and speakers when they are plugged in again** (or stays on the default if they won't open), and the video player's controls stay readable over a tall video. (#1413)
+- **Android: saving a notification setting no longer turns an all-day Do Not Disturb into 22:00 to 08:00.** The screen now says when no hours are set, and the hours are changed only when you change them. (#1417)
+- **Android: an instance admin page no longer stays on "loading"** when two updates arrive at almost the same time. (#1417)
+- **Android: the instance role editor and the instance settings ask before unsaved changes are left.** Leaving them by Back or a tap in the settings list now shows the "Careful" bar instead of dropping what you typed. (#1404)
+- **The Android app no longer flashes an empty chat when a channel opens at its first unread message,** and no longer places the list from the previous visit's messages when you open the channel again: a command's result now waits for the messages it loaded. (#1319)
 
 ### Dependencies, tests, CI and tooling
 

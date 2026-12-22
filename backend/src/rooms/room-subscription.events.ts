@@ -1,4 +1,5 @@
 import type { SessionTerminatedReason } from '@semaphore-chat/shared';
+import type { ChannelType } from '@prisma/client';
 
 /**
  * Domain event types for room subscription management.
@@ -139,6 +140,8 @@ export interface ChannelVisibilityChangedEvent {
 
 export interface ChannelDeletedEvent {
   channelId: string;
+  /** VOICE channels also need their LiveKit room and voice presence closed. */
+  type?: ChannelType;
 }
 
 export interface ChannelMembershipCreatedEvent {

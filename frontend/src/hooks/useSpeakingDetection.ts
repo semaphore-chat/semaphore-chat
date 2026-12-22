@@ -38,6 +38,8 @@ interface ParsedSettings {
  * - **Hysteresis**: close threshold is 5 points below open threshold
  * - **Min close time**: 100ms minimum before re-opening
  * - **Cleanup**: re-enables `mediaStreamTrack.enabled` only if gate disabled it
+ * - **Track swaps**: when LiveKit replaces the published track, the analysis
+ *   restarts on the new one
  * - **Mute wins**: while the mic publication is muted the gate never touches
  *   `track.enabled` and the local indicator is forced off
  *
@@ -56,6 +58,7 @@ export const useSpeakingDetection = () => {
   const localAnalysisActiveRef = useRef(false);
   const localTrackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const analysisTrackRef = useRef<MediaStreamTrack | null>(null);
+  const sourceTrackRef = useRef<MediaStreamTrack | null>(null); // the published track the analysis was started on
   const analysisTrackIsCloneRef = useRef(false);
   const analysisSessionRef = useRef(0); // invalidates stale rAF loops across restarts
 
@@ -149,6 +152,7 @@ export const useSpeakingDetection = () => {
       // task), so a previous session's pending rAF callback would otherwise
       // see localAnalysisActiveRef=true again and keep a stale loop running.
       const session = ++analysisSessionRef.current;
+      sourceTrackRef.current = mediaStreamTrack;
 
       // Build an AnalyserNode from the mic track
       try {
@@ -218,6 +222,16 @@ export const useSpeakingDetection = () => {
               newMap.set(local.identity, false);
               return newMap;
             });
+            return;
+          }
+
+          // LiveKit swapped the published track (a mic restart: binding it to the 'default' device on every join,
+          // a re-acquired mic). No event says so when the device id stays the same, and the clone of the old, stopped
+          // track reads silence for good: the gate would disable the new track and never open again (#1014).
+          const publishedTrack = currentMicPub?.track?.mediaStreamTrack;
+          if (publishedTrack && publishedTrack !== sourceTrackRef.current) {
+            stopLocalAnalysis();
+            startLocalAnalysis();
             return;
           }
 
@@ -372,6 +386,7 @@ export const useSpeakingDetection = () => {
         analysisTrackRef.current.stop();
       }
       analysisTrackRef.current = null;
+      sourceTrackRef.current = null;
       analysisTrackIsCloneRef.current = false;
 
       // Only re-enable track if OUR gate disabled it — don't override
@@ -398,7 +413,9 @@ export const useSpeakingDetection = () => {
       // Small delay to let the track stabilize
       localTrackTimeoutRef.current = setTimeout(() => startLocalAnalysis(), 200);
     };
-    const handleLocalTrackUnpublished = () => {
+    const handleLocalTrackUnpublished = (pub: TrackPublication) => {
+      // Ending a screen share or a soundboard clip leaves the mic, and its gate, running.
+      if (pub.source !== TRACK_SOURCE.Microphone) return;
       stopLocalAnalysis();
       setSpeakingMap((prev) => {
         const newMap = new Map(prev);

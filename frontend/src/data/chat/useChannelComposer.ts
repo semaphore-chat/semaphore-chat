@@ -30,7 +30,7 @@ import {
 import { useAllCommunityMembers } from '../../hooks/useAllCommunityMembers';
 import { useCommunityCustomEmojis } from '../../hooks/useCommunityCustomEmojis';
 import { useComposerAvailability, type ComposerAvailability } from '../../hooks/useComposerAvailability';
-import { useComposerDraft } from '../../hooks/useComposerDraft';
+import { useComposerDraft, useComposerFileRestore } from '../../hooks/useComposerDraft';
 import { useMentionAutocomplete, type MentionSuggestion as ListedMention } from '../../hooks/useMentionAutocomplete';
 import { useTypingEmitter } from '../../hooks/useTypingEmitter';
 import { SpanType, type Span } from '../../types/message.type';
@@ -175,9 +175,8 @@ export function useChannelComposer({
   const id = chatTargetId(target);
   // A DM has no community: every community query below stays off.
   const communityId = target.kind === 'channel' ? target.communityId : '';
-  const [text, setText, clearDraft] = useComposerDraft(
-    thread ? `thread:${thread.parentMessageId}` : `${isChannel ? 'channel' : 'dm'}:${id}`,
-  );
+  const draftKey = thread ? `thread:${thread.parentMessageId}` : `${isChannel ? 'channel' : 'dm'}:${id}`;
+  const [text, setText, clearDraft] = useComposerDraft(draftKey);
   const [sending, setSending] = useState(false);
   const availability = useComposerAvailability({
     ...chatTargetContext(target),
@@ -196,6 +195,7 @@ export function useChannelComposer({
   // --- Files ---
   const files = useFileAttachments();
   const { validationError, clearValidationError } = files;
+  useComposerFileRestore(draftKey, files.restoreFiles);
   useEffect(() => {
     if (validationError) {
       onError(validationError);

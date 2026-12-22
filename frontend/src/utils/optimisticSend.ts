@@ -11,6 +11,7 @@ import {
   markOptimisticFailed,
   removeOptimisticMessage,
   replaceOptimisticMessage,
+  OPTIMISTIC_ID_PREFIX,
 } from "./messageCacheUpdaters";
 import type { MessagesInfiniteData } from "./messageCacheUpdaters";
 import { describeSendFailure, isDeletedWhileSending } from "./sendAck";
@@ -46,6 +47,16 @@ export function messagesQueryKeyFor(contextType: MessageContext, contextId: stri
  * shared across every hook instance that could touch the same clientId.
  */
 export const inFlightClientIds = new Set<string>();
+
+/** The server's copy of the send with this nonce, if the loaded list has it (its optimistic row doesn't count). */
+export function findSavedByNonce(
+  data: MessagesInfiniteData | undefined,
+  clientNonce: string,
+): Message | undefined {
+  return data?.pages
+    .flatMap((page) => page.messages)
+    .find((m) => m.clientNonce === clientNonce && !m.id.startsWith(OPTIMISTIC_ID_PREFIX));
+}
 
 /**
  * Applies the outcome of a (re)send to the cache.

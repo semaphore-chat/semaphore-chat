@@ -102,18 +102,20 @@ wait core ringing $ID(dm-priya)
 wait core ring looping
 
 # 5. Answering opens her conversation and asks for the DM's call token. There's no LiveKit here,
-# so the join itself fails; the ring has stopped all the same.
+# so the join itself fails. She is still calling, so the call rings again, until she hangs up.
 click incoming-accept
-wait core ringing no
-wait core ring stopped
 wait core route dm/$ID(dm-priya)
 wait core requests LivekitController_generateDmToken >= 1
-wait core voice disconnected within 30
-expect core keep-awake off
 # The panel's last failure was also uploaded: the server's log has it, as platform native.
 wait core requests VoiceDiagnosticsController_reportJoinFailure >= 1
+wait core voice disconnected within 30
+wait core ringing $ID(dm-priya)
+wait core ring looping
 server dm_call_leave "{\"dmGroupId\": \"$ID(dm-priya)\", \"userId\": \"$ID(u-priya)\"}"
 server dm_call_leave "{\"dmGroupId\": \"$ID(dm-launch)\", \"userId\": \"$ID(u-samira)\"}"
+wait core ringing no
+wait core ring stopped
+expect core keep-awake off
 
 # 6. The DM header's call buttons, out of a call.
 wait core element dm-call-voice

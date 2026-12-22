@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
+import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.AttentionLevel
 import app.semaphorechat.android.screens.AttentionRow
@@ -323,6 +324,12 @@ private fun editor(
 )
 
 val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
+    Story("screen-instance-admin-wide", ALL_STORY_SIZES) {
+        WideSettings(
+            list = { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}, selected = InstanceAdminSection.Dashboard) },
+            content = { dashboard(DashboardModel(tiles = TILES, attention = ATTENTION, storage = STORAGE)) },
+        )
+    },
     // The section list.
     Story("instance-admin-list") { InstanceAdminListScreen(ALL, onOpen = {}, onBack = {}) },
     Story("instance-admin-list-some") {
@@ -582,6 +589,9 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     Story("instance-admin-settings-save-failed") {
         InstanceSettingsScreen(Load.Ready(SETTINGS.copy(name = "Lumen Lab", dirty = true, saveError = InstanceSettingsText.SAVE_FAILED)), ALL, SettingsActions(), onBack = {})
     },
+    Story("instance-admin-settings-flagged") {
+        InstanceSettingsScreen(Load.Ready(SETTINGS.copy(name = "Lumen Lab", dirty = true, flagged = true)), ALL, SettingsActions(), onBack = {})
+    },
     Story("instance-admin-settings-saved") { InstanceSettingsScreen(Load.Ready(SETTINGS.copy(saved = true)), ALL, SettingsActions(), onBack = {}) },
     Story("instance-admin-settings-closed") {
         InstanceSettingsScreen(Load.Ready(SETTINGS.copy(registration = RegistrationChoice.Closed, name = "Lumen Chat With A Very Long Instance Name That Runs On")), ALL, SettingsActions(), onBack = {})
@@ -681,11 +691,19 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
     },
     Story("instance-admin-role-saving") {
         val page = editor(name = "Support team", actions = setOf("READ_USER"), roleId = "r2")
-        role(page.copy(editor = page.editor!!.copy(busy = true)))
+        role(page.copy(editor = page.editor!!.copy(busy = true, originalName = "Support")))
     },
     Story("instance-admin-role-failed") {
         val page = editor(name = "Support team", actions = setOf("READ_USER"), roleId = "r2")
-        role(page.copy(editor = page.editor!!.copy(error = InstanceAdminText.ROLE_SAVE_FAILED)))
+        role(page.copy(editor = page.editor!!.copy(error = InstanceAdminText.ROLE_SAVE_FAILED, originalName = "Support")))
+    },
+    Story("instance-admin-role-dirty") {
+        val page = editor(name = "Support team", actions = setOf("READ_USER", "READ_INSTANCE_INVITE"), roleId = "r2")
+        role(page.copy(editor = page.editor!!.copy(originalName = "Support", originalActions = setOf("READ_USER"))))
+    },
+    Story("instance-admin-role-flagged") {
+        val page = editor(name = "Support team", actions = setOf("READ_USER", "READ_INSTANCE_INVITE"), roleId = "r2")
+        role(page.copy(editor = page.editor!!.copy(originalName = "Support", originalActions = setOf("READ_USER"), flagged = true)))
     },
     Story("instance-admin-role-actions") {
         role(editor(name = "Support", actions = setOf("READ_USER"), roleId = "r2", groups = listOf(GROUPS[1])))

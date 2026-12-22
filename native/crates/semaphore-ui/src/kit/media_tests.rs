@@ -367,3 +367,32 @@ fn a_blank_label_draws_no_line_and_no_chip(cx: &mut TestAppContext) {
         assert!(window.try_find("media-caption").is_some());
     });
 }
+
+#[gpui_kit::test]
+fn an_avatar_tile_asks_the_app_for_the_persons_picture(cx: &mut TestAppContext) {
+    // The app's `AvatarImages`: a tile with a file id goes through it, as every avatar does, and
+    // the initials stay until it has the bytes.
+    let asked: Rc<RefCell<Vec<String>>> = Rc::default();
+    let log = asked.clone();
+    cx.update(|cx| {
+        let cache = crate::messages::LruImageCache::new(1 << 20, cx);
+        cx.set_global(crate::kit::AvatarImages {
+            resolve: Rc::new(move |file_id| {
+                log.borrow_mut().push(file_id.to_owned());
+                None
+            }),
+            cache,
+        });
+    });
+    let rig = host(cx, 320., || {
+        div()
+            .child(MediaTile::new("with", "pri", MediaKind::Avatar).avatar_file(Some("pri-file")))
+            .child(MediaTile::new("without", "aiko", MediaKind::Avatar))
+            .into_any_element()
+    });
+    rig.with(cx, |_, _, _| ());
+    // Only the tile with a file asks, and it asks for that file (each width step draws it).
+    let asked = asked.borrow();
+    assert!(!asked.is_empty());
+    assert!(asked.iter().all(|file| file == "pri-file"), "{asked:?}");
+}

@@ -295,6 +295,66 @@ async fn the_dm_list_shows_members_unread_and_presence() {
 }
 
 #[tokio::test]
+async fn a_group_says_who_is_around_and_follows_status_changes() {
+    let rig = w2_unsigned();
+    {
+        let mut presence = rig.backend.bulk_presence.lock().unwrap();
+        presence.insert(ALICE.into(), true);
+    }
+    rig.backend.bulk_idle.lock().unwrap().insert(ALICE.into());
+    let rig = rig.signed_in().await;
+    assert_eq!(rig.core.dm_presence(GROUP.into()), None, "no list yet");
+    rig.core.run_until_idle().await;
+    let presence = rig.core.dm_presence(GROUP.into()).unwrap();
+    assert_eq!(presence.state, LoadState::Ready);
+    let of = |presence: &semaphore_core::model::DmPresence, user: &str| {
+        let person = presence
+            .people
+            .iter()
+            .find(|person| person.user_id == user)
+            .unwrap_or_else(|| panic!("{user} is in the group"));
+        (person.online, person.idle)
+    };
+    assert_eq!(presence.people.len(), 3, "this user too");
+    assert_eq!(of(&presence, ME), (true, false), "me: connected");
+    assert_eq!(of(&presence, ALICE), (true, true));
+    assert_eq!(of(&presence, BOB), (false, false));
+
+    rig.events.take();
+    rig.core
+        .ingest(event("userOnline", json!({ "userId": BOB })));
+    assert!(viewed(&rig.events.take(), &ViewKey::DirectMessages));
+    let presence = rig.core.dm_presence(GROUP.into()).unwrap();
+    assert_eq!(of(&presence, BOB), (true, false));
+    rig.core
+        .ingest(event("userOffline", json!({ "userId": ALICE })));
+    let presence = rig.core.dm_presence(GROUP.into()).unwrap();
+    assert_eq!(of(&presence, ALICE), (false, false));
+}
+
+#[tokio::test]
+async fn a_group_is_loading_until_the_online_map_is_in() {
+    let rig = w2_unsigned();
+    let (release, gate) = oneshot::channel();
+    *rig.backend.presence_gate.lock().unwrap() = Some(gate);
+    let rig = rig.signed_in().await;
+    rig.core.dm_list();
+    let core = rig.core.clone();
+    let settle = tokio::spawn(async move { core.run_until_idle().await });
+    while rig.core.dm_presence(GROUP.into()).is_none() {
+        tokio::task::yield_now().await;
+    }
+    let loading = rig.core.dm_presence(GROUP.into()).unwrap();
+    assert_eq!(loading.state, LoadState::Loading, "not everyone offline");
+    release.send(()).unwrap();
+    settle.await.unwrap();
+    assert_eq!(
+        rig.core.dm_presence(GROUP.into()).unwrap().state,
+        LoadState::Ready
+    );
+}
+
+#[tokio::test]
 async fn dm_mentions_offer_the_groups_members_by_name_or_username() {
     let rig = w2_unsigned();
     rig.backend.w2.answer(

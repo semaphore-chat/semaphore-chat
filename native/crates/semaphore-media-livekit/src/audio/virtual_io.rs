@@ -21,6 +21,8 @@ struct State {
     errors: Vec<(String, ErrorCallback)>,
     opened_inputs: Vec<Option<String>>,
     opened_outputs: Vec<Option<String>>,
+    /// Devices whose opens fail, as a busy or unconfigurable device does.
+    failing: Vec<String>,
 }
 
 #[derive(Clone, Default)]
@@ -72,6 +74,13 @@ impl VirtualIo {
         list.push(device(id, false));
     }
 
+    /// Makes `id` the system's default mic, as picking one in the OS does.
+    pub fn set_default_input(&self, id: &str) {
+        for input in &mut self.lock().devices.inputs {
+            input.is_default = input.id == id;
+        }
+    }
+
     /// Takes the device away, and fails any stream open on it, as a USB headset does.
     pub fn unplug(&self, id: &str) {
         let mut state = self.lock();
@@ -83,6 +92,15 @@ impl VirtualIo {
         drop(state);
         for (_, on_error) in failed {
             on_error(format!("{id} was unplugged"));
+        }
+    }
+
+    /// Makes opening `id` fail (busy, no usable config) until `set_open_fails(id, false)`.
+    pub fn set_open_fails(&self, id: &str, fails: bool) {
+        let mut state = self.lock();
+        state.failing.retain(|d| d != id);
+        if fails {
+            state.failing.push(id.to_owned());
         }
     }
 
@@ -113,6 +131,13 @@ impl VirtualIo {
         }
         .map(|d| d.id.clone())
         .ok_or_else(|| format!("no such device: {device:?}"))
+        .and_then(|id| {
+            if state.failing.contains(&id) {
+                Err(format!("{id} is busy"))
+            } else {
+                Ok(id)
+            }
+        })
     }
 
     fn clock(&self, stop: Arc<AtomicBool>, mut tick: impl FnMut() + Send + 'static) {

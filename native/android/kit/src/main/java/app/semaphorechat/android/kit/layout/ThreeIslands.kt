@@ -116,7 +116,8 @@ fun ThreeIslands(
             Slot(dock)
             PaneHost(shown = leftShown, label = if (phone && !phonePaneTitles) null else leftLabel, focus = focus, index = 0) {
                 Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.Md) {
-                    CompositionLocalProvider(LocalInPane provides true) { left() }
+                    // A Box: a pane's siblings (its dialogs) stack, not queue in the island's column.
+                    Box(Modifier.fillMaxSize()) { CompositionLocalProvider(LocalInPane provides true) { left() } }
                 }
             }
             Slot(callSlot)
@@ -124,7 +125,7 @@ fun ThreeIslands(
                 if (bare) {
                     movableCentre()
                 } else {
-                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { movableCentre() }
+                    Island(modifier = Modifier.fillMaxSize(), padding = SurfacePadding.None) { Box(Modifier.fillMaxSize()) { movableCentre() } }
                 }
             }
         },

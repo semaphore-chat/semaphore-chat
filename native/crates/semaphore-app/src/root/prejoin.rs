@@ -23,10 +23,11 @@
 
 use super::AppRoot;
 use super::account::ProfileFrom;
+use super::calls::{join_failure_class, join_failure_mark};
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, ViewKey, VoiceJoinOptions, VoiceRoom, VoiceStatus,
+    ChannelKind, ChannelRow, JoinFailureClass, ViewKey, VoiceJoinOptions, VoiceRoom, VoiceStatus,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_ui::kit::{Variant, text};
@@ -279,6 +280,7 @@ impl AppRoot {
         self.prejoin.joins += 1;
         let join = self.prejoin.joins;
         let joining = core.clone();
+        let mark = join_failure_mark(&core);
         exec.run(
             window,
             cx,
@@ -295,7 +297,7 @@ impl AppRoot {
                 if this.prejoin.joins != join || was_left(&error) || !idle {
                     return;
                 }
-                this.prejoin_fail(failed.clone(), options, cx);
+                this.prejoin_fail(failed.clone(), options, mark, cx);
             },
         );
         cx.notify();
@@ -346,6 +348,7 @@ impl AppRoot {
         self.prejoin.joins += 1;
         let join = self.prejoin.joins;
         let joining = core.clone();
+        let mark = join_failure_mark(&core);
         let failed = room_of(&channel_id, None);
         exec.run(
             window,
@@ -362,7 +365,7 @@ impl AppRoot {
                 if this.prejoin.joins != join || was_left(&error) || !idle {
                     return;
                 }
-                this.prejoin_fail(failed.clone(), options, cx);
+                this.prejoin_fail(failed.clone(), options, mark, cx);
             },
         );
         cx.notify();
@@ -370,7 +373,16 @@ impl AppRoot {
 
     /// The failed join: the voice notice in the call slot, with Retry; the error chain is in the
     /// log (`joining voice`).
-    fn prejoin_fail(&mut self, room: VoiceRoom, options: VoiceJoinOptions, cx: &mut Context<Self>) {
-        self.show_join_failed(room, options, cx);
+    fn prejoin_fail(
+        &mut self,
+        room: VoiceRoom,
+        options: VoiceJoinOptions,
+        mark: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let class = self.core().map_or(JoinFailureClass::Unknown, |core| {
+            join_failure_class(&core, mark)
+        });
+        self.show_join_failed(room, options, class, cx);
     }
 }

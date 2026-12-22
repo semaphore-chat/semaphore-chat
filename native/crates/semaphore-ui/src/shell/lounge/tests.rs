@@ -10,7 +10,7 @@ use crate::shell::MemberRow;
 use core::prelude::v1::test;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
-use gpui_kit::test::TestWindowExt as _;
+use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{ChannelKind, ChannelPreset, ChannelRow, CommunityRow, UserView};
 use semaphore_design::LoungeIcon;
@@ -231,6 +231,8 @@ fn voice(id: &str, name: &str, users: &[&str]) -> ChannelRow {
         unread_count: 0,
         mention_count: 0,
         voice_users: users.iter().map(|id| user(id, id, None)).collect(),
+        voice_deafened: Vec::new(),
+        voice_server_muted: Vec::new(),
         slowmode_seconds: 0,
         permissions: None,
         preset: ChannelPreset::default(),
@@ -717,6 +719,95 @@ fn a_room_persons_row_reports_a_right_click_with_their_id(cx: &mut TestAppContex
     assert_eq!(entries(&log), ["menu u-pri"]);
 }
 
+#[test]
+fn a_watch_button_says_what_it_does_next() {
+    use crate::voice::StreamKind;
+    assert_eq!(
+        watch_label("Ann", StreamKind::Screen, false),
+        "Watch Ann's screen"
+    );
+    assert_eq!(
+        watch_label("Ann", StreamKind::Screen, true),
+        "Stop watching Ann's screen"
+    );
+    assert_eq!(
+        watch_label("Ann", StreamKind::Camera, false),
+        "Watch Ann's camera"
+    );
+}
+
+#[gpui_kit::test]
+fn a_person_in_your_room_has_buttons_to_watch_their_streams(cx: &mut TestAppContext) {
+    use crate::voice::StreamKind;
+    let (rig, log) = host(cx, 1280., |log, _, _, _| {
+        let watch = log.clone();
+        let person = |id: &str, name: &str| RoomPerson {
+            id: id.into(),
+            name: name.into(),
+            streaming: true,
+            camera: true,
+            ..RoomPerson::default()
+        };
+        VoiceRoomCard::new(
+            "vc-squad",
+            "Squad Up",
+            vec![
+                RoomPerson {
+                    watchable: true,
+                    ..person("u-pri", "pri")
+                },
+                RoomPerson {
+                    watchable: true,
+                    watching_screen: true,
+                    ..person("u-ann", "Ann")
+                },
+                // Yours: a mark only, nothing to watch.
+                person("u-me", "me"),
+            ],
+        )
+        .you_are_here(true)
+        .on_watch(move |id, kind, on, _, _| {
+            let kind = if kind == StreamKind::Screen {
+                "screen"
+            } else {
+                "camera"
+            };
+            watch.borrow_mut().push(format!("{id} {kind} {on}"));
+        })
+        .into_any_element()
+    });
+    rig.click(cx, "room-watch-screen-u-pri");
+    rig.click(cx, "room-watch-camera-u-pri");
+    // Watching it already: the press stops.
+    rig.click(cx, "room-watch-screen-u-ann");
+    assert_eq!(
+        entries(&log),
+        [
+            "u-pri screen true",
+            "u-pri camera true",
+            "u-ann screen false"
+        ]
+    );
+    assert!(!rig.has(cx, "room-watch-screen-u-me"));
+    assert!(!rig.has(cx, "room-watch-camera-u-me"));
+    // Each says what it does, and what it undoes once pressed.
+    rig.with(cx, |_, window, _| {
+        let names: Vec<String> = window
+            .find_all_by_role(Role::Button)
+            .iter()
+            .filter_map(|node| node.label().map(str::to_owned))
+            .collect();
+        for name in [
+            "Watch pri's screen",
+            "Watch pri's camera",
+            "Stop watching Ann's screen",
+            "Watch Ann's camera",
+        ] {
+            assert!(names.iter().any(|have| have == name), "{name} in {names:?}");
+        }
+    });
+}
+
 #[gpui_kit::test]
 fn a_header_without_settings_has_no_menu_button(cx: &mut TestAppContext) {
     let (rig, _) = host(cx, 1280., |_, _, _, _| {
@@ -956,6 +1047,59 @@ fn the_user_card_says_idle_when_idle_and_online_otherwise() {
         "Offline",
         "idle never outlives online"
     );
+}
+
+#[test]
+fn the_account_card_says_where_you_are_then_your_status_then_how_you_are() {
+    let state = |call: Option<&str>, status: Option<&str>, connected, online, idle| {
+        account_state(call.map(str::to_owned), status, connected, online, idle)
+    };
+    let said = |line: &str| Some(line.to_owned());
+    // In a call, the room beats a status.
+    assert_eq!(
+        state(Some("In Squad Up"), Some("back at 9"), true, true, false),
+        (said("In Squad Up"), true, false)
+    );
+    // A status beats the word; a blank one is none.
+    assert_eq!(
+        state(None, Some("  back at 9 "), true, true, false),
+        (said("back at 9"), true, false)
+    );
+    assert_eq!(
+        state(None, Some("  "), true, true, false),
+        (None, true, false)
+    );
+    // No status: the card's word (`state_word`) goes with these flags.
+    assert_eq!(state(None, None, true, true, true), (None, true, true));
+    assert_eq!(state(None, None, true, true, false), (None, true, false));
+    // No connection: offline, never idle, but a status still shows.
+    assert_eq!(state(None, None, false, true, true), (None, false, false));
+    assert_eq!(
+        state(None, Some("back at 9"), false, true, false),
+        (said("back at 9"), false, false)
+    );
+}
+
+#[gpui_kit::test]
+fn the_account_card_draws_its_status_or_the_word_for_each_state(cx: &mut TestAppContext) {
+    for (line, online, idle, word) in [
+        (None, true, false, "Online"),
+        (None, true, true, "Idle"),
+        (None, false, false, "Offline"),
+        (Some("back at 9"), true, true, "back at 9"),
+    ] {
+        let (rig, _) = host(cx, 1280., move |_, _, _, _| {
+            UserCard::new(Some("alexk"))
+                .online(online)
+                .idle(idle)
+                .line(line)
+                .into_any_element()
+        });
+        assert!(
+            label_of(&rig, cx, "user-card-line").as_deref() == Some(word),
+            "{word}"
+        );
+    }
 }
 
 #[gpui_kit::test]

@@ -203,11 +203,9 @@ fun LoungeScreen(
                 // CREATE_CHANNEL: a "+" on "Channels" (the web's section title).
                 onCreateChannel = menuActions.onCreateChannel?.takeIf { menu.createChannel },
             )
-            // Over the frame: the community menu, then the question naming the community and what leaving ends.
+            // The community menu, then the question naming the community and what leaving ends.
             if (home != null && leaveActions != null) {
-                Overlay {
-                    CommunityMenuOverlay(home, leave, leaveActions, menu, menuActions, open = menuOpen, onClose = { menuOpen = false })
-                }
+                CommunityMenuOverlay(home, leave, leaveActions, menu, menuActions, open = menuOpen, onClose = { menuOpen = false })
             }
         },
         centre = {

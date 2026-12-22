@@ -205,6 +205,35 @@ export class LivekitService {
   }
 
   /**
+   * Close a LiveKit room for everyone in it. Best effort: a room that doesn't
+   * exist, an unreachable server or missing credentials are logged, never
+   * thrown — the caller (e.g. channel deletion) must succeed regardless of
+   * LiveKit state.
+   */
+  async deleteRoom(roomId: string): Promise<void> {
+    if (!this.roomServiceClient) {
+      this.logger.warn(
+        `LiveKit credentials not configured, cannot delete room ${roomId}`,
+      );
+      return;
+    }
+
+    try {
+      await withTimeout(
+        this.roomServiceClient.deleteRoom(roomId),
+        `deleteRoom ${roomId}`,
+      );
+      this.logger.log(`Deleted LiveKit room ${roomId}`);
+    } catch (error) {
+      this.logger.warn(
+        `Failed to delete LiveKit room ${roomId}: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+      );
+    }
+  }
+
+  /**
    * Disconnect a participant from a room, removing them from the call but not
    * the community: they may rejoin. Unlike removeParticipant (best effort for
    * bans and kicks), this reports the outcome: 404 when they are not

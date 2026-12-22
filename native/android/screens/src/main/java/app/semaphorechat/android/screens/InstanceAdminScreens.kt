@@ -130,6 +130,8 @@ fun InstanceAdminListScreen(
     rights: InstanceRights?,
     onOpen: (InstanceAdminSection) -> Unit,
     onBack: () -> Unit,
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: InstanceAdminSection? = null,
 ) {
     SettingsFrame(InstanceAdminText.TITLE, onBack) {
         if (rights == null) {
@@ -146,6 +148,7 @@ fun InstanceAdminListScreen(
                     leading = { Icon(section.icon(), size = IconSize.Md) },
                     chevron = locked == null,
                     enabled = locked == null,
+                    selected = section == selected,
                     onClick = { onOpen(section) },
                     modifier = Modifier.testTag(InstanceAdminTags.section(section)),
                 )
@@ -1083,7 +1086,30 @@ private fun RoleUsersDialog(page: InstanceRolesPage, onClose: () -> Unit, onRetr
 @Composable
 fun InstanceRoleEditorScreen(page: InstanceRolesPage, rights: InstanceRights, actions: RoleActions, onBack: () -> Unit) {
     val editor = page.editor
-    SettingsFrame(editor?.let { if (it.isNew) InstanceAdminText.NEW_ROLE else it.name } ?: InstanceAdminText.NEW_ROLE, onBack) {
+    val unsaved = editor?.takeIf { rights.rolesWrite && it.editable && it.hasUnsaved() }
+    SettingsFrame(
+        editor?.let { if (it.isNew) InstanceAdminText.NEW_ROLE else it.name } ?: InstanceAdminText.NEW_ROLE,
+        onBack,
+        // A save on its way doesn't hold Back: the store keeps it until it lands.
+        dirty = unsaved != null && !unsaved.busy,
+        onFlag = actions.onFlag,
+        bar = unsaved?.let { current ->
+            {
+                UnsavedBar(
+                    text = current.error ?: when {
+                        current.touched && current.problem() != null -> current.problem().orEmpty()
+                        current.flagged -> SettingsText.CAREFUL
+                        else -> SettingsText.unsaved(current.changes())
+                    },
+                    danger = current.error != null || current.flagged || (current.touched && current.problem() != null),
+                    saving = current.busy,
+                    onReset = actions.onReset,
+                    onSave = actions.onSave,
+                    saveLabel = if (current.isNew) InstanceAdminText.CREATE_ROLE else SettingsText.SAVE,
+                )
+            }
+        },
+    ) {
         when {
             page.editorLoading -> SectionSkeleton(InstanceAdminText.ROLE_LOADING, 4)
             editor == null -> SectionSkeleton(InstanceAdminText.ROLE_LOADING, 4)
@@ -1110,6 +1136,8 @@ class RoleActions(
     val onAction: (String, Boolean) -> Unit = { _, _ -> },
     val onGroup: (String) -> Unit = {},
     val onSave: () -> Unit = {},
+    val onReset: () -> Unit = {},
+    val onFlag: () -> Unit = {},
     val onUsers: (String) -> Unit = {},
     val onCloseUsers: () -> Unit = {},
     val onAskDelete: (String) -> Unit = {},
@@ -1171,15 +1199,6 @@ private fun RoleEditorBody(editor: InstanceRoleEditor, page: InstanceRolesPage, 
         }
         editor.problem()?.takeIf { editor.touched }?.let { Alert(AlertSeverity.Warning, it) }
         Text(InstanceAdminText.roleSelected(editor.actions.size), variant = TextVariant.Meta, tone = TextTone.Secondary)
-        Button(
-            if (editor.isNew) InstanceAdminText.CREATE_ROLE else InstanceAdminText.SAVE_CHANGES,
-            onClick = actions.onSave,
-            variant = ButtonVariant.Primary,
-            fullWidth = true,
-            loading = editor.busy,
-            enabled = edit && editor.canSave(),
-            modifier = Modifier.testTag(InstanceAdminTags.ROLE_SAVE),
-        )
         if (!rights.rolesWrite) {
             Text(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS), variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
@@ -1578,7 +1597,30 @@ private fun InviteCreateDialog(create: InviteCreateModel, page: InstanceInvitesP
 /** Settings > Instance admin > Instance settings: the server's name, description and registration. */
 @Composable
 fun InstanceSettingsScreen(settings: Load<InstanceSettingsForm>, rights: InstanceRights, actions: SettingsActions, onBack: () -> Unit) {
-    SettingsFrame(InstanceAdminSection.Settings.title, onBack) {
+    val form = (settings as? Load.Ready)?.value
+    val unsaved = form?.takeIf { rights.settingsWrite && it.canWrite && it.dirty }
+    SettingsFrame(
+        InstanceAdminSection.Settings.title,
+        onBack,
+        // A save on its way doesn't hold Back: the store keeps it until it lands.
+        dirty = unsaved != null && !unsaved.saving,
+        onFlag = actions.onFlag,
+        bar = unsaved?.let { current ->
+            {
+                UnsavedBar(
+                    text = current.saveError ?: when {
+                        current.errors.isNotEmpty() -> SettingsText.FIX_FIELDS
+                        current.flagged -> SettingsText.CAREFUL
+                        else -> SettingsText.unsaved(current.changes())
+                    },
+                    danger = current.saveError != null || current.errors.isNotEmpty() || current.flagged,
+                    saving = current.saving,
+                    onReset = actions.onReset,
+                    onSave = actions.onSave,
+                )
+            }
+        },
+    ) {
         when (settings) {
             Load.Loading -> SectionSkeleton(InstanceSettingsText.LOADING, 4)
             is Load.Failed -> Alert(
@@ -1597,6 +1639,8 @@ class SettingsActions(
     val onChange: (SettingsField, String) -> Unit = { _, _ -> },
     val onRegistration: (RegistrationChoice) -> Unit = {},
     val onSave: () -> Unit = {},
+    val onReset: () -> Unit = {},
+    val onFlag: () -> Unit = {},
     val onRetry: () -> Unit = {},
 )
 
@@ -1658,15 +1702,6 @@ private fun SettingsFormBody(form: InstanceSettingsForm, rights: InstanceRights,
             enabled = edit,
             type = app.semaphorechat.android.kit.TextFieldType.Number,
             modifier = Modifier.testTag(InstanceAdminTags.SETTINGS_MAX_FILE),
-        )
-        Button(
-            InstanceSettingsText.SAVE,
-            onClick = actions.onSave,
-            variant = ButtonVariant.Primary,
-            fullWidth = true,
-            loading = form.saving,
-            enabled = rights.settingsWrite && form.dirty && form.errors.isEmpty() && !form.saving,
-            modifier = Modifier.testTag(InstanceAdminTags.SETTINGS_SAVE),
         )
         if (!rights.settingsWrite) {
             Text(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS), variant = TextVariant.Meta, tone = TextTone.Secondary)

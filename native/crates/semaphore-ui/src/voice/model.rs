@@ -55,6 +55,9 @@ pub struct VoiceStageModel {
     pub watched: WatchSet,
     /// The engine's latest numbers (round trip, loss, jitter, what we send), for the bars' panel.
     pub stats: Option<super::connection::CallStats>,
+    /// When my community timeout ends, worded in the app's time format ("3:40 PM"), while one
+    /// runs: the reason the mic, camera and share give when they can't be used.
+    pub timed_out_until: Option<String>,
 }
 
 /// Which of someone's streams.
@@ -342,8 +345,27 @@ pub trait VoiceController: Send + Sync {
     fn remember_call_view(&self, _prefs: CallViewPrefs) {}
 }
 
-/// What the mic says when the call won't let us speak: no SPEAK permission, or a timeout.
-pub const CANNOT_SPEAK_REASON: &str = "You can't speak here right now";
+/// What the mic says when the call won't let us speak (the web's `speakBlockedReason`).
+pub const CANNOT_SPEAK_REASON: &str = "You can't speak in this channel";
+/// What the camera says when the channel doesn't allow video (`videoBlockedReason`).
+pub const CANNOT_VIDEO_REASON: &str = "You can't use video in this channel";
+/// What the screen share says when the channel doesn't allow it (`shareBlockedReason`).
+pub const CANNOT_SHARE_REASON: &str = "You can't share your screen in this channel";
+
+/// The reason all three give during a community timeout, which removes them but keeps listening.
+pub fn timed_out_reason(until: &str) -> String {
+    format!("Timed out: you can listen until {until}")
+}
+
+/// `generic`, or the timeout's reason while one runs: a timeout explains all three.
+fn blocked_reason(generic: &str, timed_out_until: Option<&str>) -> String {
+    timed_out_until.map_or_else(|| generic.to_owned(), timed_out_reason)
+}
+
+/// Why the mic can't be used because the channel won't let us speak.
+pub fn speak_blocked_reason(timed_out_until: Option<&str>) -> String {
+    blocked_reason(CANNOT_SPEAK_REASON, timed_out_until)
+}
 
 /// The call won't let us speak: connected, the room refuses the mic (no SPEAK permission, or a
 /// timeout), and no moderator's server mute, which has its own reason and comes first. False
@@ -355,11 +377,11 @@ pub fn cannot_speak(voice: &VoiceView) -> bool {
 /// W4: why the mic can't be turned on, when it can't: a moderator's server mute first, else the
 /// call not letting us speak (no SPEAK permission, or a timeout). Not while connecting or
 /// rejoining, when the engine hasn't reported `may_speak` yet.
-pub fn mic_blocked_reason(voice: &VoiceView) -> Option<&'static str> {
+pub fn mic_blocked_reason(voice: &VoiceView, timed_out_until: Option<&str>) -> Option<String> {
     if voice.server_muted {
-        return Some("A moderator muted you");
+        return Some("A moderator muted you".into());
     }
-    cannot_speak(voice).then_some(CANNOT_SPEAK_REASON)
+    cannot_speak(voice).then(|| speak_blocked_reason(timed_out_until))
 }
 
 /// How a camera or screen button looks, from core's `LocalShare` and the call's permission.
@@ -399,7 +421,7 @@ pub fn camera_label(look: ShareLook) -> &'static str {
         ShareLook::Starting => "Camera starting",
         ShareLook::On => "Turn off camera",
         ShareLook::Failed => "Retry camera",
-        ShareLook::NotAllowed => "Camera not allowed in this call",
+        ShareLook::NotAllowed => CANNOT_VIDEO_REASON,
     }
 }
 
@@ -410,7 +432,23 @@ pub fn screen_label(look: ShareLook) -> &'static str {
         ShareLook::Starting => "Screen share starting",
         ShareLook::On => "Stop sharing screen",
         ShareLook::Failed => "Retry screen share",
-        ShareLook::NotAllowed => "Screen share not allowed in this call",
+        ShareLook::NotAllowed => CANNOT_SHARE_REASON,
+    }
+}
+
+/// The camera button's name, with the timeout's reason when that is why it isn't allowed.
+pub fn camera_label_for(look: ShareLook, timed_out_until: Option<&str>) -> String {
+    match look {
+        ShareLook::NotAllowed => blocked_reason(CANNOT_VIDEO_REASON, timed_out_until),
+        look => camera_label(look).to_owned(),
+    }
+}
+
+/// The screen-share button's name, with the timeout's reason when that is why it isn't allowed.
+pub fn screen_label_for(look: ShareLook, timed_out_until: Option<&str>) -> String {
+    match look {
+        ShareLook::NotAllowed => blocked_reason(CANNOT_SHARE_REASON, timed_out_until),
+        look => screen_label(look).to_owned(),
     }
 }
 
@@ -433,6 +471,10 @@ pub fn bar_subtitle(model: &VoiceStageModel) -> String {
     }
     if model.voice.server_muted {
         return "Muted by a moderator".into();
+    }
+    // Nobody hears me: the bar says so rather than "Voice Connected".
+    if cannot_speak(&model.voice) {
+        return speak_blocked_reason(model.timed_out_until.as_deref());
     }
     if model.is_dm {
         "DM Voice Call".into()
@@ -688,7 +730,7 @@ pub fn display_name(participant: &ParticipantView) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use semaphore_core::model::UserView;
+    use semaphore_core::model::{LocalMediaView, UserView};
 
     fn person(id: &str, is_self: bool) -> ParticipantView {
         ParticipantView {
@@ -1300,6 +1342,101 @@ mod tests {
 
     const TILE_HUE_ALICE: f32 = 0.0;
     const TILE_HUE_BEN: f32 = 72.0;
+
+    /// The web's `useVoicePublishPermissions` strings: one generic reason each, and the timeout's
+    /// reason for all three while one runs.
+    #[test]
+    fn blocked_controls_give_the_webs_reasons() {
+        let table = [
+            (None, "You can't speak in this channel"),
+            (Some("3:40 PM"), "Timed out: you can listen until 3:40 PM"),
+        ];
+        for (timeout, speak) in table {
+            assert_eq!(speak_blocked_reason(timeout), speak);
+            assert_eq!(
+                camera_label_for(ShareLook::NotAllowed, timeout),
+                if timeout.is_some() {
+                    speak
+                } else {
+                    "You can't use video in this channel"
+                }
+            );
+            assert_eq!(
+                screen_label_for(ShareLook::NotAllowed, timeout),
+                if timeout.is_some() {
+                    speak
+                } else {
+                    "You can't share your screen in this channel"
+                }
+            );
+        }
+        // Only a button that can't be used says why; the others keep their names, whatever the
+        // timeout says (a share already running can still be stopped).
+        assert_eq!(
+            camera_label_for(ShareLook::On, Some("3:40 PM")),
+            "Turn off camera"
+        );
+        assert_eq!(
+            screen_label_for(ShareLook::Off, Some("3:40 PM")),
+            "Share screen"
+        );
+    }
+
+    /// The mic's reason: a moderator's mute first, then the channel's (or the timeout's), and
+    /// nothing while the engine hasn't reported permissions yet.
+    #[test]
+    fn the_mic_reason_follows_who_blocked_it() {
+        let call = |status, may_speak, server_muted| VoiceView {
+            status,
+            server_muted,
+            local: LocalMediaView {
+                may_speak,
+                ..LocalMediaView::default()
+            },
+            ..VoiceView::default()
+        };
+        let connected = VoiceStatus::Connected;
+        assert_eq!(
+            mic_blocked_reason(&call(connected, true, false), None),
+            None
+        );
+        assert_eq!(
+            mic_blocked_reason(&call(connected, false, false), None).as_deref(),
+            Some("You can't speak in this channel")
+        );
+        assert_eq!(
+            mic_blocked_reason(&call(connected, false, false), Some("3:40 PM")).as_deref(),
+            Some("Timed out: you can listen until 3:40 PM")
+        );
+        assert_eq!(
+            mic_blocked_reason(&call(connected, false, true), Some("3:40 PM")).as_deref(),
+            Some("A moderator muted you")
+        );
+        for status in [VoiceStatus::Connecting, VoiceStatus::Reconnecting] {
+            assert_eq!(mic_blocked_reason(&call(status, false, false), None), None);
+        }
+    }
+
+    /// The bar's second line says nobody hears you, rather than "Voice Connected".
+    #[test]
+    fn the_bar_says_when_nobody_can_hear_you() {
+        let mut model = VoiceStageModel {
+            voice: VoiceView {
+                status: VoiceStatus::Connected,
+                local: LocalMediaView::default(),
+                ..VoiceView::default()
+            },
+            ..VoiceStageModel::default()
+        };
+        assert_eq!(bar_subtitle(&model), "You can't speak in this channel");
+        model.timed_out_until = Some("3:40 PM".into());
+        assert_eq!(
+            bar_subtitle(&model),
+            "Timed out: you can listen until 3:40 PM"
+        );
+        model.voice.local.may_speak = true;
+        assert_eq!(bar_subtitle(&model), "Voice Connected");
+    }
 
     #[test]
     fn buttons_follow_the_share_and_the_permission() {

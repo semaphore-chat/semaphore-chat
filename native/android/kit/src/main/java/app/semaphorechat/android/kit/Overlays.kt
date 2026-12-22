@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -36,13 +37,16 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
+import app.semaphorechat.android.kit.layout.LocalWidthRange
+import app.semaphorechat.android.kit.layout.WidthRange
 
 /**
  * A bottom sheet over the screen (the web kit's `Sheet` below the phone breakpoint): the scrim,
  * then a surface panel with rounded top corners, a title and a close button. While [open], the
  * system Back closes it before anything under it (design/behaviour/overlay-stack, rule 20); so
- * do a tap on the scrim and the close button. Draw it last inside the screen's root box, so it
- * covers the rest. With [onBack] the sheet is on a second page: a Back arrow before the title and
+ * do a tap on the scrim and the close button. Inside an [OverlayFrame] it covers the whole frame,
+ * not the pane that holds it; without one it is drawn in place (draw it last in the screen's root
+ * box). With [onBack] the sheet is on a second page: a Back arrow before the title and
  * the system Back go to the previous page, while Close and the scrim still close the sheet.
  */
 @Composable
@@ -54,13 +58,28 @@ fun Sheet(
     onBack: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    // Nothing registered while closed: a closed sheet must not hold a Back callback under a page
+    // that composes after it (the newest callback wins, so Back would go to that page).
     if (!open) return
-    // Only while open: a closed sheet must not hold a Back callback under a page that composes
-    // after it (the newest callback wins, so Back would go to that page instead of the sheet).
+    Overlay { SheetBody(onClose, title, modifier, onBack, content) }
+}
+
+@Composable
+private fun SheetBody(
+    onClose: () -> Unit,
+    title: String,
+    modifier: Modifier,
+    onBack: (() -> Unit)?,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     BackHandler(onBack = onBack ?: onClose)
     val palette = Kit.palette
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val maxSheet = maxHeight * 0.85f
+        // design/guide: a panel in the middle above the phone width (at most layout.dialogMd wide),
+        // a bottom sheet below it. The window's range, not this box's width: a phone on its side
+        // (under phoneHeight high) is a phone whatever its width, and a Sheet in a pane is not narrow.
+        val panel = LocalWidthRange.current != WidthRange.Phone
         Box(
             Modifier
                 .fillMaxSize()
@@ -68,10 +87,15 @@ fun Sheet(
                 .clearAndSetSemantics { }
                 .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClose),
         )
-        val shape = RoundedCornerShape(topStart = Tokens.Radius.Island, topEnd = Tokens.Radius.Island)
+        val shape = if (panel) {
+            RoundedCornerShape(Tokens.Radius.Island)
+        } else {
+            RoundedCornerShape(topStart = Tokens.Radius.Island, topEnd = Tokens.Radius.Island)
+        }
         Column(
             modifier = Modifier
-                .align(Alignment.BottomCenter)
+                .align(if (panel) Alignment.Center else Alignment.BottomCenter)
+                .then(if (panel) Modifier.widthIn(max = Tokens.Layout.DialogMd) else Modifier)
                 .fillMaxWidth()
                 .heightIn(max = maxSheet)
                 .clip(shape)

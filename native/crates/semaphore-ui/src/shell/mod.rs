@@ -170,6 +170,12 @@ pub enum ShellEvent {
         channel_id: String,
     },
     OpenNotifications,
+    /// The channel list's Live or camera button on someone in your call: watch that stream, or
+    /// stop (`on` false). The same as the call view's Watch.
+    WatchStream {
+        watch: crate::voice::Watch,
+        on: bool,
+    },
     /// The dock's Inbox: open the inbox on its All tab (even when its route is already current).
     OpenInbox,
     /// Sign out, after the user confirmed it.
@@ -215,6 +221,12 @@ pub enum ShellEvent {
     /// The side panel asked to close (Escape or the scrim of its drawer below wide, or Members
     /// replacing it): the owner closes it.
     CloseSidePanel,
+    /// The text channel to reopen in a community changed (`Some`), or there is none to reopen
+    /// any more (`None`): the owner keeps it across restarts, for this server and account.
+    LastChannel {
+        community_id: String,
+        channel_id: Option<String>,
+    },
 }
 
 pub struct Shell {
@@ -283,6 +295,9 @@ pub struct Shell {
     pub(crate) route_aside: Option<RouteAsideSlot>,
     /// The channel header's notification level control. Set by the owner.
     pub(crate) header_accessory: Option<AnyView>,
+    /// The streams watched in the call you are in, fed by the owner: the channel list's Live and
+    /// camera buttons show them pressed.
+    pub(crate) watched: crate::voice::WatchSet,
 }
 
 impl EventEmitter<ShellEvent> for Shell {}
@@ -337,9 +352,41 @@ impl Shell {
             route_sidebar: None,
             route_aside: None,
             header_accessory: None,
+            watched: crate::voice::WatchSet::new(),
         };
-        shell.settle_route();
+        shell.settle_route(cx);
         shell
+    }
+
+    /// The streams watched in the call, so the channel list's watch buttons show their state.
+    pub fn set_watched(&mut self, watched: crate::voice::WatchSet, cx: &mut Context<Self>) {
+        if self.watched != watched {
+            self.watched = watched;
+            cx.notify();
+        }
+    }
+
+    /// The channel list's Live or camera button for the person with this user id: the owner
+    /// watches (or stops watching) that stream, as the call view's tile does.
+    pub(crate) fn watch_person(
+        &mut self,
+        user_id: &str,
+        kind: crate::voice::StreamKind,
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let voice = self.source.voice();
+        let Some(person) = voice
+            .participants
+            .iter()
+            .find(|person| person.user.id == user_id)
+        else {
+            return;
+        };
+        cx.emit(ShellEvent::WatchStream {
+            watch: crate::voice::Watch::new(&person.identity, kind),
+            on,
+        });
     }
 
     pub fn with_voice_bar(mut self, slot: VoiceBarSlot) -> Self {
@@ -377,6 +424,13 @@ impl Shell {
     }
 
     /// The instance the user is on, the "All communities" sheet's heading ("moss.social").
+    /// The text channel last viewed in each community, by community id, as the owner kept it for
+    /// this server and account: where a community opens, until a newer visit.
+    pub fn with_last_channels(mut self, channels: HashMap<String, String>) -> Self {
+        self.last_channel = channels;
+        self
+    }
+
     pub fn with_instance_label(mut self, label: impl Into<SharedString>) -> Self {
         self.instance_label = label.into();
         self
@@ -435,7 +489,7 @@ impl Shell {
         self.phone_pane = pane_for(&route);
         self.nav.navigate(route);
         self.keep_pane(depth, leaving);
-        self.settle_route();
+        self.settle_route(cx);
         self.sheet_open = false;
         self.menu_open = false;
         self.more_open = false;
@@ -463,7 +517,7 @@ impl Shell {
         if let Some(pane) = self.keep_pane(depth, leaving) {
             self.phone_pane = pane;
         }
-        self.settle_route();
+        self.settle_route(cx);
         self.focus_content.set(true);
         cx.emit(ShellEvent::Navigated(self.nav.current().clone()));
         cx.notify();
@@ -476,7 +530,7 @@ impl Shell {
         if handled {
             self.phone_pane = pane_for(self.nav.current());
             self.keep_pane(depth, leaving);
-            self.settle_route();
+            self.settle_route(cx);
             self.focus_content.set(true);
             cx.emit(ShellEvent::Navigated(self.nav.current().clone()));
             cx.notify();
@@ -503,7 +557,7 @@ impl Shell {
 
     /// `CommunityPage`: a community with no channel selected goes to the last-viewed text channel,
     /// or the first, in place.
-    fn settle_route(&mut self) {
+    fn settle_route(&mut self, cx: &mut Context<Self>) {
         match self.nav.current().clone() {
             Route::Community { community_id } => {
                 let Load::Ready(channels) = self.source.channels(&community_id) else {
@@ -532,15 +586,36 @@ impl Shell {
             } => {
                 // A channel that isn't in the loaded list (deleted, or not the user's to see): a
                 // phone shows the community's list, not a centre that points at it.
-                if let Load::Ready(channels) = self.source.channels(&community_id)
-                    && !channels.iter().any(|channel| channel.id == channel_id)
-                {
+                let Load::Ready(channels) = self.source.channels(&community_id) else {
+                    return;
+                };
+                let Some(channel) = channels.iter().find(|channel| channel.id == channel_id) else {
                     self.phone_pane = PhonePane::Left;
                     return;
+                };
+                // Only a text channel is one to come back to (a voice room is a call, not a
+                // place), and a repeat is no change: nothing to save.
+                if channel.kind == ChannelKind::Text
+                    && self.last_channel.get(&community_id) != Some(&channel_id)
+                {
+                    self.last_channel
+                        .insert(community_id.clone(), channel_id.clone());
+                    cx.emit(ShellEvent::LastChannel {
+                        community_id,
+                        channel_id: Some(channel_id),
+                    });
                 }
-                self.last_channel.insert(community_id, channel_id);
             }
             _ => {}
+        }
+    }
+
+    fn forget_last_channel(&mut self, community_id: &str, cx: &mut Context<Self>) {
+        if self.last_channel.remove(community_id).is_some() {
+            cx.emit(ShellEvent::LastChannel {
+                community_id: community_id.to_owned(),
+                channel_id: None,
+            });
         }
     }
 
@@ -550,7 +625,7 @@ impl Shell {
             CoreEvent::ViewChanged { view } => {
                 // A channel list may just have arrived for the community on screen.
                 if matches!(view, ViewKey::Channels { .. }) {
-                    self.settle_route();
+                    self.settle_route(cx);
                 }
                 // Core has the join (or its failure): a row may ask again.
                 if matches!(view, ViewKey::Voice) {
@@ -573,7 +648,7 @@ impl Shell {
             // W5: the community has gone for this user (the owner shows why): home, if it's on
             // screen, and nothing of it to reopen.
             CoreEvent::CommunityRemoved { community_id, .. } => {
-                self.last_channel.remove(community_id);
+                self.forget_last_channel(community_id, cx);
                 if self.nav.current().community_id() == Some(community_id.as_str()) {
                     self.navigate(Route::Home, cx);
                 }
@@ -584,7 +659,7 @@ impl Shell {
                 channel_id,
             } => {
                 if self.last_channel.get(community_id) == Some(channel_id) {
-                    self.last_channel.remove(community_id);
+                    self.forget_last_channel(community_id, cx);
                 }
                 if self.nav.current().channel_id() == Some(channel_id.as_str()) {
                     self.navigate(

@@ -85,6 +85,21 @@ describe('MessageInput — drafts', () => {
     expect(input()).toHaveValue('first');
   });
 
+  it('gives the text and the files back when the send is refused', async () => {
+    const onSend = vi.fn().mockRejectedValue(new Error('refused'));
+    const { user, container } = renderWithProviders(composer('dm-1', onSend));
+    await user.upload(
+      container.querySelector('input[type="file"]') as HTMLInputElement,
+      new File(['x'], 'notes.pdf', { type: 'application/pdf' }),
+    );
+    expect(await screen.findByTitle('notes.pdf')).toBeInTheDocument();
+    await user.type(input(), 'keep me{Enter}');
+
+    await waitFor(() => expect(onSend).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(input()).toHaveValue('keep me'));
+    expect(await screen.findByTitle('notes.pdf')).toBeInTheDocument();
+  });
+
   it('clears the draft after sending', async () => {
     const onSend = vi.fn().mockResolvedValue(undefined);
     const first = renderWithProviders(composer('dm-1', onSend));

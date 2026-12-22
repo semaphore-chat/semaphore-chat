@@ -17,11 +17,11 @@ use core::prelude::v1::test;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
-use semaphore_core::ConnectionState;
 use semaphore_core::model::{
-    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, SessionState,
-    UserView, VoiceRoom, VoiceStatus, VoiceView,
+    ChannelKind, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LocalMediaView, OwnPresence,
+    SessionState, UserView, VoiceRoom, VoiceStatus, VoiceView,
 };
+use semaphore_core::{ConnectionState, CoreEvent};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -51,6 +51,8 @@ fn channel(id: &str, kind: ChannelKind, position: i32) -> ChannelRow {
         unread_count: 0,
         mention_count: 0,
         voice_users: Vec::new(),
+        voice_deafened: Vec::new(),
+        voice_server_muted: Vec::new(),
         slowmode_seconds: 0,
         permissions: None,
         preset: Default::default(),
@@ -1734,5 +1736,402 @@ fn the_account_menu_opens_the_shortcuts(cx: &mut TestAppContext) {
     assert_eq!(
         count(&events, |event| matches!(event, ShellEvent::OpenShortcuts)),
         1
+    );
+}
+
+/// [`Couch`] whose channel list the test can change: two text channels and a voice room.
+struct Changing(Rc<RefCell<Vec<ChannelRow>>>);
+
+fn changing() -> (Rc<dyn ShellSource>, Rc<RefCell<Vec<ChannelRow>>>) {
+    let list = Rc::new(RefCell::new(vec![
+        channel("general", ChannelKind::Text, 0),
+        channel("news", ChannelKind::Text, 1),
+        channel("squad", ChannelKind::Voice, 2),
+    ]));
+    (Rc::new(Changing(list.clone())), list)
+}
+
+impl ShellSource for Changing {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, _: &str) -> Load<Vec<ChannelRow>> {
+        Load::Ready(self.0.borrow().clone())
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        VoiceView::default()
+    }
+}
+
+fn community() -> Route {
+    Route::Community {
+        community_id: "c1".into(),
+    }
+}
+
+fn open(cx: &mut VisualTestContext, view: &Entity<Shell>, route: Route) -> Route {
+    cx.update(|_, cx| view.update(cx, |shell, cx| shell.navigate(route, cx)));
+    cx.update(|_, cx| view.read(cx).nav().current().clone())
+}
+
+fn remembered(events: &Events) -> Vec<(String, Option<String>)> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            ShellEvent::LastChannel {
+                community_id,
+                channel_id,
+            } => Some((community_id.clone(), channel_id.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_community_opens_on_the_channel_the_owner_kept_and_says_when_it_changes(
+    cx: &mut TestAppContext,
+) {
+    let (source, _) = changing();
+    let (view, cx, events, _) = shell_on(cx, 1280., Route::Home, source);
+    // What the owner kept from the last run.
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.last_channel.insert("c1".into(), "news".into());
+        })
+    });
+    let at = |channel: &str| Route::Channel {
+        community_id: "c1".into(),
+        channel_id: channel.into(),
+    };
+    assert_eq!(open(cx, &view, community()), at("news"));
+    assert!(remembered(&events).is_empty(), "nothing new to keep");
+    // Another text channel is the new one to come back to, once.
+    assert_eq!(open(cx, &view, at("general")), at("general"));
+    assert_eq!(open(cx, &view, at("general")), at("general"));
+    assert_eq!(remembered(&events), [("c1".into(), Some("general".into()))]);
+    assert_eq!(open(cx, &view, Route::Home), Route::Home);
+    assert_eq!(open(cx, &view, community()), at("general"));
+    // A voice room is a call, not a place to come back to.
+    open(cx, &view, at("squad"));
+    assert_eq!(remembered(&events).len(), 1);
+    assert_eq!(open(cx, &view, community()), at("general"));
+}
+
+#[gpui_kit::test]
+fn a_kept_channel_that_is_gone_or_hidden_falls_back_to_the_first_text_channel(
+    cx: &mut TestAppContext,
+) {
+    let (source, list) = changing();
+    let (view, cx, events, _) = shell_on(cx, 1280., Route::Home, source);
+    let first = Route::Channel {
+        community_id: "c1".into(),
+        channel_id: "general".into(),
+    };
+    for kept in ["deleted", "squad"] {
+        cx.update(|_, cx| {
+            view.update(cx, |shell, _| {
+                shell.last_channel.insert("c1".into(), kept.into());
+            })
+        });
+        assert_eq!(open(cx, &view, community()), first, "{kept}");
+        open(cx, &view, Route::Home);
+    }
+    // One the user can no longer see leaves the list the same way.
+    list.borrow_mut().retain(|channel| channel.id != "news");
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.last_channel.insert("c1".into(), "news".into());
+        })
+    });
+    assert_eq!(open(cx, &view, community()), first);
+    // And a channel that goes while kept is forgotten, for the owner too.
+    cx.update(|_, cx| {
+        view.update(cx, |shell, _| {
+            shell.last_channel.insert("c1".into(), "general".into());
+        })
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |shell, cx| {
+            shell.on_core(
+                &CoreEvent::ChannelRemoved {
+                    community_id: "c1".into(),
+                    channel_id: "general".into(),
+                },
+                cx,
+            )
+        })
+    });
+    assert_eq!(remembered(&events), [("c1".into(), None)]);
+}
+
+/// [`Couch`] with your own presence and status the test chooses.
+struct Me {
+    presence: OwnPresence,
+    status: Option<&'static str>,
+}
+
+impl ShellSource for Me {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, id: &str) -> Load<Vec<ChannelRow>> {
+        Couch.channels(id)
+    }
+    fn members(&self, id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        VoiceView::default()
+    }
+    fn own_presence(&self) -> OwnPresence {
+        self.presence
+    }
+    fn own_status(&self) -> Option<String> {
+        self.status.map(str::to_owned)
+    }
+}
+
+#[gpui_kit::test]
+fn the_account_card_shows_your_status_else_how_you_are(cx: &mut TestAppContext) {
+    let (online, idle) = (
+        OwnPresence {
+            online: true,
+            idle: false,
+        },
+        OwnPresence {
+            online: true,
+            idle: true,
+        },
+    );
+    for (presence, status, word) in [
+        (online, None, "Online"),
+        (idle, None, "Idle"),
+        (online, Some("back at 9"), "back at 9"),
+        (idle, Some("back at 9"), "back at 9"),
+        (idle, Some("   "), "Idle"),
+    ] {
+        let source = Rc::new(Me { presence, status });
+        let (_, cx, _, _) = shell_on(cx, 1280., general(), source);
+        let label = cx.update(|window, _| {
+            window
+                .try_find("user-card-line")
+                .and_then(|found| found.label().map(str::to_owned))
+        });
+        assert_eq!(label.as_deref(), Some(word), "{status:?} {presence:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn without_a_connection_the_account_card_says_offline(cx: &mut TestAppContext) {
+    let source = Rc::new(Me {
+        presence: OwnPresence::default(),
+        status: None,
+    });
+    let (view, cx, _, _) = shell_on(cx, 1280., general(), source);
+    cx.update(|_, cx| {
+        view.update(cx, |shell, cx| {
+            shell.on_core(
+                &CoreEvent::ConnectionChanged {
+                    state: ConnectionState::Offline,
+                },
+                cx,
+            )
+        })
+    });
+    draw(cx);
+    let label = cx.update(|window, _| {
+        window
+            .try_find("user-card-line")
+            .and_then(|found| found.label().map(str::to_owned))
+    });
+    assert_eq!(label.as_deref(), Some("Offline"));
+}
+
+// ---------------------------------------------------------------------------------------------
+// The voice rooms' people: marks for rooms you are not in (#1120), and the watch buttons
+
+fn voice_row() -> ChannelRow {
+    ChannelRow {
+        voice_users: vec![user("ana"), user("bo"), user("cy"), user("di")],
+        voice_deafened: vec!["ana".into(), "cy".into()],
+        voice_server_muted: vec!["bo".into(), "cy".into()],
+        ..channel("squad", ChannelKind::Voice, 1)
+    }
+}
+
+#[test]
+fn a_room_you_are_not_in_shows_deafened_and_moderator_muted_from_presence() {
+    let row = voice_row();
+    let marks: Vec<(String, bool, bool)> = row
+        .voice_users
+        .iter()
+        .map(|user| {
+            let person = super::frame::room_person(&row, user, None, &Default::default());
+            (person.id, person.muted, person.deafened)
+        })
+        .collect();
+    assert_eq!(
+        marks,
+        [
+            ("ana".into(), false, true),
+            ("bo".into(), true, false),
+            ("cy".into(), true, true),
+            ("di".into(), false, false),
+        ]
+    );
+    // Presence has no Live, camera or watch state: nothing to watch from there.
+    let ana = super::frame::room_person(&row, &row.voice_users[0], None, &Default::default());
+    assert!(!ana.streaming && !ana.camera && !ana.watchable);
+}
+
+#[test]
+fn your_own_room_takes_its_marks_from_the_call_and_offers_the_streams_of_others() {
+    use crate::voice::{StreamKind, Watch};
+    let row = voice_row();
+    let track = || {
+        Some(semaphore_core::model::VideoTrackView {
+            track_sid: "TR".into(),
+            width: 1,
+            height: 1,
+        })
+    };
+    let ana = semaphore_core::model::ParticipantView {
+        identity: "ana-identity".into(),
+        user: user("ana"),
+        screen_share: track(),
+        camera: track(),
+        // Presence says deafened; the call says the same, and a self-mute only it knows.
+        deafened: true,
+        muted: true,
+        ..Default::default()
+    };
+    let mut watched = crate::voice::WatchSet::new();
+    watched.insert(Watch::new("ana-identity", StreamKind::Screen));
+    let person = super::frame::room_person(&row, &row.voice_users[0], Some(&ana), &watched);
+    assert!(person.streaming && person.camera && person.watchable);
+    assert!(person.watching_screen && !person.watching_camera);
+    assert!(person.muted && person.deafened);
+    // Your own streams are on your screen already.
+    let me = semaphore_core::model::ParticipantView {
+        is_self: true,
+        ..ana
+    };
+    let mine = super::frame::room_person(&row, &row.voice_users[0], Some(&me), &watched);
+    assert!(mine.streaming && !mine.watchable);
+}
+
+/// [`InCall`] with Ana, sharing her screen and showing her camera, in Squad Up.
+struct Streaming;
+
+impl ShellSource for Streaming {
+    fn session(&self) -> SessionState {
+        Couch.session()
+    }
+    fn communities(&self) -> Load<Vec<CommunityRow>> {
+        Couch.communities()
+    }
+    fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>> {
+        let mut rows = Couch.channels(community_id);
+        if let Load::Ready(rows) = &mut rows {
+            for row in rows {
+                if row.id == "squad" {
+                    row.voice_users = vec![user("ana")];
+                }
+            }
+        }
+        rows
+    }
+    fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        Couch.members(community_id)
+    }
+    fn rail_counts(&self) -> RailCounts {
+        Couch.rail_counts()
+    }
+    fn voice(&self) -> VoiceView {
+        let track = |sid: &str| {
+            Some(semaphore_core::model::VideoTrackView {
+                track_sid: sid.into(),
+                width: 1,
+                height: 1,
+            })
+        };
+        VoiceView {
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "ana-identity".into(),
+                user: user("ana"),
+                screen_share: track("TR_s"),
+                camera: track("TR_c"),
+                ..Default::default()
+            }],
+            ..call_voice()
+        }
+    }
+    fn can_create_community(&self) -> bool {
+        Couch.can_create_community()
+    }
+}
+
+fn watch_events(events: &Events) -> Vec<(crate::voice::Watch, bool)> {
+    events
+        .borrow()
+        .iter()
+        .filter_map(|event| match event {
+            ShellEvent::WatchStream { watch, on } => Some((watch.clone(), *on)),
+            _ => None,
+        })
+        .collect()
+}
+
+#[gpui_kit::test]
+fn the_live_and_camera_buttons_of_your_room_watch_and_stop_watching(cx: &mut TestAppContext) {
+    use crate::voice::{StreamKind, Watch};
+    let (view, cx, events, _) = shell_on(cx, 1280., general(), Rc::new(Streaming));
+    assert!(has(cx, "room-watch-screen-ana"));
+    assert!(has(cx, "room-watch-camera-ana"));
+    click(cx, "room-watch-screen-ana");
+    click(cx, "room-watch-camera-ana");
+    assert_eq!(
+        watch_events(&events),
+        [
+            (Watch::new("ana-identity", StreamKind::Screen), true),
+            (Watch::new("ana-identity", StreamKind::Camera), true),
+        ]
+    );
+    // The row's own press still joins or opens the room, and the owner's watch list reaches the
+    // buttons: now a press stops watching.
+    view.update(cx, |shell, cx| {
+        let mut watched = crate::voice::WatchSet::new();
+        watched.insert(Watch::new("ana-identity", StreamKind::Screen));
+        shell.set_watched(watched, cx);
+    });
+    draw(cx);
+    click(cx, "room-watch-screen-ana");
+    assert_eq!(
+        watch_events(&events).last(),
+        Some(&(Watch::new("ana-identity", StreamKind::Screen), false))
+    );
+    click(cx, "channel-squad");
+    assert!(
+        events
+            .borrow()
+            .iter()
+            .any(|event| matches!(event, ShellEvent::Navigated(_))),
+        "the row still opens the room"
     );
 }

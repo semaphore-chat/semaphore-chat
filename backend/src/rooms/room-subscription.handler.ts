@@ -618,13 +618,48 @@ export class RoomSubscriptionHandler {
   }
 
   @OnEvent(RoomEvents.CHANNEL_DELETED)
-  onChannelDeleted({ channelId }: ChannelDeletedEvent): void {
+  async onChannelDeleted({
+    channelId,
+    type,
+  }: ChannelDeletedEvent): Promise<void> {
+    const isVoice = type === ChannelType.VOICE;
+    // A deleted voice channel's call must end too. Presence goes first, while
+    // the channel's sockets can still receive the usual leave events.
+    if (isVoice) await this.clearVoicePresence(channelId);
     // Remove all sockets from the deleted channel's room
     this.websocketService.removeSocketsFromRoom(
       RoomName.channel(channelId),
       RoomName.channel(channelId),
     );
     this.logger.debug(`All sockets removed from deleted channel ${channelId}`);
+    // Last, since it can take until its timeout.
+    if (isVoice) {
+      try {
+        await this.livekitService.deleteRoom(channelId);
+      } catch (error) {
+        this.logger.error(
+          `Failed to close LiveKit room for deleted channel ${channelId}`,
+          error,
+        );
+      }
+    }
+  }
+
+  private async clearVoicePresence(channelId: string): Promise<void> {
+    try {
+      const users =
+        await this.voicePresenceService.getChannelPresence(channelId);
+      await Promise.allSettled(
+        (users ?? []).map((user) =>
+          this.voicePresenceService.leaveVoiceChannel(channelId, user.id),
+        ),
+      );
+    } catch (error) {
+      this.logger.error(
+        `Failed to clear voice presence for deleted channel ${channelId}`,
+        error,
+      );
+    }
   }
 
   // =========================================================================

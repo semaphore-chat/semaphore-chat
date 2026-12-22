@@ -19,8 +19,8 @@ use semaphore_design::chat::{
     uploading_name,
 };
 use semaphore_design::lounge::{
-    AVATAR_MD, CONTROL_LG, CONTROL_MD, ICON_LG, RADIUS_FULL, RADIUS_MD, RADIUS_SM, SPACE_2XS,
-    SPACE_MD, SPACE_SM, SPACE_XS, STATE_HOVER, TEXT_BODY, TEXT_SMALL,
+    AVATAR_MD, AVATAR_XL, CONTROL_LG, CONTROL_MD, ICON_LG, RADIUS_FULL, RADIUS_MD, RADIUS_SM,
+    SPACE_2XS, SPACE_MD, SPACE_SM, SPACE_XS, STATE_HOVER, TEXT_BODY, TEXT_SMALL,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -265,6 +265,14 @@ impl RenderOnce for AttachmentTile {
         let progress = self.progress.take();
         let error = self.error.take();
         let on_retry = self.on_retry.take();
+        // A queued picture is a thumbnail tile, not a row.
+        if self.on_open.is_none()
+            && self.src.is_some()
+            && !matches!(self.kind, AttachmentKind::Video | AttachmentKind::Audio)
+            && let Some(on_remove) = on_remove.clone()
+        {
+            return self.thumb(on_remove, progress, error, on_retry, cx);
+        }
         if on_remove.is_none() && progress.is_none() && error.is_none() {
             return self.tile(window, cx);
         }
@@ -337,6 +345,111 @@ impl RenderOnce for AttachmentTile {
 }
 
 impl AttachmentTile {
+    /// A queued picture: its preview cropped to fill a square (`AVATAR_XL`), the name on hover and
+    /// to screen readers, Remove in the corner, the upload's bar or failure under it.
+    fn thumb(
+        mut self,
+        on_remove: Action,
+        progress: Option<f32>,
+        error: Option<SharedString>,
+        on_retry: Option<Action>,
+        cx: &mut App,
+    ) -> AnyElement {
+        let sem = cx.sem().clone();
+        let on = Surface::or_current(self.on, cx);
+        let fill = stand_out_fill(&sem, on);
+        let secondary = sem.role.text_secondary;
+        let id = self.id.clone();
+        let name = self.name.to_string();
+        let failed = error.is_some();
+        let detail = if failed { None } else { self.detail.take() };
+        let label = sized(&name, detail.as_deref());
+        let fallback_id = id.clone();
+        let picture = img(self.src.take().expect("thumb has a picture"))
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .with_fallback(move || {
+                div()
+                    .id(child_id(&fallback_id, "thumbnail-fallback"))
+                    .test_support()
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(Icon::new(LoungeIcon::Paperclip).color(secondary))
+                    .into_any_element()
+            });
+        let remove = {
+            let on_remove = on_remove.clone();
+            IconButton::new(child_id(&id, "remove"), LoungeIcon::X, remove_name(&name))
+                .small()
+                .variant(IconButtonVariant::Soft)
+                .on_click(move |_, window, cx| on_remove(window, cx))
+        };
+        let frame = div()
+            .id(id.clone())
+            .test_support()
+            .role(Role::Group)
+            .aria_label(label)
+            .relative()
+            .flex_shrink_0()
+            .size(px(AVATAR_XL))
+            .overflow_hidden()
+            .rounded(px(RADIUS_MD))
+            .bg(fill)
+            .child(picture)
+            .child(
+                div()
+                    .absolute()
+                    .top(px(SPACE_2XS))
+                    .right(px(SPACE_2XS))
+                    .child(remove),
+            );
+        let frame = crate::kit::overlays::with_tip(frame, self.name.clone());
+        let under = if let Some(error) = error {
+            Some(
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .text_color(sem.role.danger)
+                    .child(
+                        crate::kit::overlays::type_text(TEXT_SMALL, error.clone())
+                            .id(child_id(&id, "error"))
+                            .test_support()
+                            .aria_label(error)
+                            .min_w_0(),
+                    )
+                    .children(on_retry.map(|on_retry| {
+                        Button::new(child_id(&id, "retry"), "Retry")
+                            .text()
+                            .size(ControlSize::Sm)
+                            .accessibility_label(retry_name(&name))
+                            .on_click(move |_, window, cx| on_retry(window, cx))
+                    }))
+                    .into_any_element(),
+            )
+        } else {
+            progress.map(|percent| {
+                LinearProgress::new(
+                    child_id(&id, "progress"),
+                    Some(percent),
+                    uploading_name(&name),
+                )
+                .into_any_element()
+            })
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(SPACE_XS))
+            .flex_shrink_0()
+            .w(px(if failed { AVATAR_XL * 2. } else { AVATAR_XL }))
+            .child(frame)
+            .children(under)
+            .into_any_element()
+    }
+
     /// The tile itself, without Remove, the bar or the failure.
     fn tile(self, window: &mut Window, cx: &mut App) -> AnyElement {
         let row_tab = super::RowTabScope::active(cx);

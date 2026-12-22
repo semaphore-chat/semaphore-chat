@@ -611,8 +611,17 @@ data class InstanceRoleEditor(
     val touched: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
+    /** Leaving was tried with unsaved changes: the bar says so. */
+    val flagged: Boolean = false,
 ) {
     val isNew: Boolean get() = originalName == null
+
+    /** What would be lost by leaving: a new role counts once it has a name or a permission. */
+    fun hasUnsaved(): Boolean = if (isNew) name.isNotBlank() || actions.isNotEmpty() else isDirty()
+
+    /** Changed fields for the bar: the name, and each permission that differs from the saved role. */
+    fun changes(): Int = (if (originalName?.trim() != name.trim() && !isNew) 1 else 0) + (actions - originalActions).size +
+        (originalActions - actions).size + (if (isNew && name.isNotBlank()) 1 else 0)
 
     /** The name's message, once it was typed in (or Save pressed). */
     val nameError: String? get() = if (touched && !isDefault) roleNameError(name) else null
@@ -852,13 +861,18 @@ data class InstanceSettingsForm(
     val saving: Boolean = false,
     val saveError: String? = null,
     val saved: Boolean = false,
+    /** Leaving was tried with unsaved changes: the bar says so. */
+    val flagged: Boolean = false,
     /** The saved values the draft is compared with; not drawn. */
     val baseName: String = "",
     val baseDescription: String = "",
     val baseRegistration: RegistrationChoice = RegistrationChoice.InviteOnly,
     val baseQuotaGb: String = "1",
     val baseMaxFileMb: String = "25",
-)
+) {
+    /** Fields that differ from the saved values, for the bar. */
+    fun changes(): Int = listOf(name != baseName, description != baseDescription, registration != baseRegistration, quotaGb != baseQuotaGb, maxFileMb != baseMaxFileMb).count { it }
+}
 
 object InstanceSettingsText {
     const val LOADING = "Loading instance settings"

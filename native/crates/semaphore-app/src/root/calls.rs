@@ -27,8 +27,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    ChannelRow, IncomingCallView, ParticipantView, SessionState, TimeoutRequest, UserView, ViewKey,
-    VoiceJoinOptions, VoiceModerationCaps, VoiceRoom, VoiceStatus, VoiceView,
+    ChannelRow, IncomingCallView, JoinFailure, JoinFailureClass, ParticipantView, SessionState,
+    TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps, VoiceRoom,
+    VoiceStatus, VoiceView,
 };
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::{CallSlot, CallStack, ToastRequest};
@@ -134,8 +135,6 @@ pub(super) struct Calls {
     ring_timer: Option<(u64, Task<()>)>,
     /// Accept was pressed and the join hasn't finished.
     accepting: bool,
-    /// Why the last accept failed.
-    incoming_error: Option<String>,
     menu: Option<(Entity<ParticipantMenu>, Subscription)>,
     /// The room a channel-list menu is for; `None` for a call tile's.
     menu_room: Option<MenuRoom>,
@@ -212,9 +211,9 @@ pub(super) enum RetryJoin {
 
 impl SlotNotice {
     /// A join that failed: Retry joins the room the same way.
-    fn join_failed(room: VoiceRoom, options: VoiceJoinOptions) -> Self {
+    fn join_failed(room: VoiceRoom, class: JoinFailureClass, options: VoiceJoinOptions) -> Self {
         Self {
-            model: join_failed_notice(),
+            model: join_failed_notice(class),
             room: Some(room),
             options,
         }
@@ -241,6 +240,31 @@ impl SlotNotice {
             },
         })
     }
+}
+
+/// What core's last failed join was when a join began: the mark to tell its own failure by.
+pub(super) fn join_failure_mark(core: &Core) -> Option<u64> {
+    core.voice_diagnostics()
+        .last_failure
+        .map(|failure| failure.at_ms)
+}
+
+/// How the join that just failed is filed: core records every failed join's class (the debug
+/// panel's last failure), so a failure newer than `mark` is this join's. One core didn't record
+/// (it failed before reaching the server) is the generic "couldn't join".
+pub(super) fn join_failure_class(core: &Core, mark: Option<u64>) -> JoinFailureClass {
+    new_failure(core, mark).unwrap_or(JoinFailureClass::Unknown)
+}
+
+/// The class of a join failure core recorded since `mark`, if any: a join the user left or that a
+/// newer one replaced records none.
+fn new_failure(core: &Core, mark: Option<u64>) -> Option<JoinFailureClass> {
+    class_since(core.voice_diagnostics().last_failure.as_ref(), mark)
+}
+
+fn class_since(last: Option<&JoinFailure>, mark: Option<u64>) -> Option<JoinFailureClass> {
+    last.filter(|failure| Some(failure.at_ms) != mark)
+        .map(|failure| failure.class)
 }
 
 impl Calls {
@@ -347,9 +371,15 @@ impl Calls {
     }
 
     /// A DM join failed: the same notice a channel's failed join shows, with Retry.
-    fn dm_join_failed(&mut self, dm_group_id: String, options: VoiceJoinOptions) {
+    fn dm_join_failed(
+        &mut self,
+        dm_group_id: String,
+        class: JoinFailureClass,
+        options: VoiceJoinOptions,
+    ) {
         self.notice = Some(SlotNotice::join_failed(
             VoiceRoom::Dm { dm_group_id },
+            class,
             options,
         ));
     }
@@ -549,7 +579,6 @@ impl AppRoot {
         let Some(call) = core.incoming_call() else {
             self.calls.ring_timer = None;
             self.calls.accepting = false;
-            self.calls.incoming_error = None;
             return;
         };
         if self
@@ -600,7 +629,6 @@ impl AppRoot {
         let props = IncomingProps {
             is_group: call.is_group,
             accepting: self.calls.accepting,
-            error: self.calls.incoming_error.clone(),
             touch,
         };
         let banner = incoming_call_banner(
@@ -643,7 +671,10 @@ impl AppRoot {
             return;
         }
         self.calls.accepting = true;
-        self.calls.incoming_error = None;
+        let mark = join_failure_mark(&core);
+        let failed_dm = call.dm_group_id.clone();
+        let options = self.join_options(&core);
+        let judge = core.clone();
         self.prepare_join();
         self.shell_navigate(
             Route::DirectMessage {
@@ -659,7 +690,24 @@ impl AppRoot {
                 this.calls.accepting = false;
                 if let Err(error) = result {
                     log::warn!("answering the call: {error}");
-                    this.calls.incoming_error = Some(error);
+                    // Core rings again when the caller is still calling; the notice says why it
+                    // failed. A join the user left or replaced, or a call that is up anyway,
+                    // isn't this one's to say.
+                    let idle = judge.voice().status == VoiceStatus::Disconnected;
+                    // And the failure must be this DM's own, not another join's that landed since.
+                    let ours = judge.voice_last_failure_room()
+                        == Some(VoiceRoom::Dm {
+                            dm_group_id: failed_dm.clone(),
+                        });
+                    if let Some(class) = new_failure(&judge, mark).filter(|_| idle && ours) {
+                        this.calls.notice = Some(SlotNotice::join_failed(
+                            VoiceRoom::Dm {
+                                dm_group_id: failed_dm,
+                            },
+                            class,
+                            options,
+                        ));
+                    }
                 }
                 cx.notify();
             })
@@ -742,6 +790,8 @@ impl AppRoot {
         let join = self.prejoin.joins;
         let joining = core;
         let failed_dm = dm_group_id.clone();
+        let mark = join_failure_mark(&joining);
+        let judge = joining.clone();
         exec.run(
             window,
             cx,
@@ -765,7 +815,8 @@ impl AppRoot {
                 if this.prejoin.joins != join || was_left(&error) || !idle {
                     return;
                 }
-                this.calls.dm_join_failed(failed_dm.clone(), options);
+                let class = join_failure_class(&judge, mark);
+                this.calls.dm_join_failed(failed_dm.clone(), class, options);
                 cx.notify();
             },
         );
@@ -1162,9 +1213,10 @@ impl AppRoot {
         &mut self,
         room: VoiceRoom,
         options: VoiceJoinOptions,
+        class: JoinFailureClass,
         cx: &mut Context<Self>,
     ) {
-        self.calls.notice = Some(SlotNotice::join_failed(room, options));
+        self.calls.notice = Some(SlotNotice::join_failed(room, class, options));
         cx.notify();
     }
 
@@ -1697,10 +1749,51 @@ impl AppRoot {
 mod tests {
     use super::*;
     use semaphore_core::model::{
-        ChannelKind, LocalMediaView, ParticipantView, UserView, VideoTrackView, VoiceEnded,
-        VoiceView,
+        ChannelKind, LocalMediaView, ParticipantView, UserView, VideoTrackView, VoiceEndReason,
+        VoiceEnded, VoiceView,
     };
     use std::prelude::rust_2024::test;
+
+    fn failure(class: JoinFailureClass, at_ms: u64) -> JoinFailure {
+        JoinFailure {
+            class,
+            message: String::new(),
+            duration_ms: 0,
+            at_ms,
+        }
+    }
+
+    /// A failure core recorded since the join began is this join's; an older one, or none, isn't.
+    #[test]
+    fn a_join_failure_is_the_one_recorded_since_the_join_began() {
+        let old = failure(JoinFailureClass::Permission, 100);
+        let new = failure(JoinFailureClass::MediaUnreachable, 200);
+        assert_eq!(class_since(None, None), None);
+        assert_eq!(
+            class_since(Some(&new), None),
+            Some(JoinFailureClass::MediaUnreachable)
+        );
+        assert_eq!(
+            class_since(Some(&new), Some(100)),
+            Some(JoinFailureClass::MediaUnreachable)
+        );
+        // Nothing new: the earlier join's failure is not this one's.
+        assert_eq!(class_since(Some(&old), Some(100)), None);
+    }
+
+    /// A DM join that failed says why, and Retry follows the class.
+    #[test]
+    fn a_failed_dm_join_keeps_the_class_it_failed_with() {
+        let mut calls = Calls::default();
+        calls.dm_join_failed(
+            "dm-1".into(),
+            JoinFailureClass::Permission,
+            VoiceJoinOptions::default(),
+        );
+        let notice = calls.notice.expect("a notice");
+        assert_eq!(notice.model.title, "You can't join this voice channel");
+        assert!(!notice.model.retry);
+    }
 
     #[test]
     fn the_menu_takes_the_targets_permissions_and_a_running_timeout() {
@@ -1792,6 +1885,7 @@ mod tests {
     fn ended(options: VoiceJoinOptions) -> VoiceEnded {
         VoiceEnded {
             room: channel_room(),
+            reason: VoiceEndReason::ReconnectFailed,
             while_reconnecting: true,
             error: None,
             options,
@@ -1805,7 +1899,7 @@ mod tests {
             muted: true,
             deafened: false,
         };
-        let notice = SlotNotice::join_failed(channel_room(), options);
+        let notice = SlotNotice::join_failed(channel_room(), JoinFailureClass::Unknown, options);
         assert_eq!(
             notice.retry(),
             Some(RetryJoin::Channel {
@@ -1840,7 +1934,11 @@ mod tests {
     #[test]
     fn a_failed_dm_join_shows_the_retry_notice() {
         let mut calls = Calls::default();
-        calls.dm_join_failed("dm-1".into(), VoiceJoinOptions::default());
+        calls.dm_join_failed(
+            "dm-1".into(),
+            JoinFailureClass::Unknown,
+            VoiceJoinOptions::default(),
+        );
         let notice = calls.notice.expect("a notice");
         assert!(notice.model.retry);
         assert_eq!(
@@ -2051,6 +2149,8 @@ mod tests {
             unread_count: 0,
             mention_count: 0,
             voice_users: users,
+            voice_deafened: Vec::new(),
+            voice_server_muted: Vec::new(),
             slowmode_seconds: 0,
             permissions: None,
             preset: Default::default(),

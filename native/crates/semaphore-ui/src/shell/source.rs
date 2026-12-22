@@ -3,8 +3,8 @@
 
 use semaphore_core::Core;
 use semaphore_core::model::{
-    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState, MemberView, SessionState,
-    UserView, ViewKey, VoiceView,
+    ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState, MemberView, OwnPresence,
+    SessionState, UserView, ViewKey, VoiceView,
 };
 use std::sync::Arc;
 
@@ -79,6 +79,15 @@ pub trait ShellSource {
     /// The account menu offers the admin area (`InstanceAdminCaps::show_admin`).
     fn show_instance_admin(&self) -> bool {
         false
+    }
+    /// This user's own presence, for the account card's dot and word: online and active unless
+    /// the server says idle.
+    fn own_presence(&self) -> OwnPresence {
+        OwnPresence::default()
+    }
+    /// This user's custom status, for the account card's line.
+    fn own_status(&self) -> Option<String> {
+        None
     }
 }
 
@@ -174,5 +183,16 @@ impl ShellSource for CoreSource {
 
     fn show_instance_admin(&self) -> bool {
         self.0.instance_permissions().admin.show_admin
+    }
+
+    fn own_presence(&self) -> OwnPresence {
+        self.0.own_presence()
+    }
+
+    fn own_status(&self) -> Option<String> {
+        let SessionState::SignedIn { me } = self.0.session() else {
+            return None;
+        };
+        self.0.profile(me.id).profile?.status
     }
 }

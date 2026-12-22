@@ -31,6 +31,11 @@ pub struct ChannelRow {
     pub mention_count: u32,
     /// Who is in the channel, for a voice channel.
     pub voice_users: Vec<UserView>,
+    /// Who of `voice_users` is deafened, by user id, from voice presence: known for rooms you are
+    /// not in too.
+    pub voice_deafened: Vec<String>,
+    /// Who of `voice_users` a moderator has muted, by user id, from voice presence.
+    pub voice_server_muted: Vec<String>,
     /// The gap the server enforces between this user's messages. 0 means none.
     pub slowmode_seconds: u32,
     /// `None` while they load, or if they failed to. Fail open then, as the web does: the server

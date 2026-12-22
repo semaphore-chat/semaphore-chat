@@ -1027,6 +1027,7 @@ class AppFlowJvmTest {
                 id = id, communityId = "c", name = id, kind = kind, isPrivate = private, position = 0,
                 unreadCount = 0u, mentionCount = 2u,
                 voiceUsers = listOf(UserView("u", "priya", "Priya", null), UserView("v", "sam", null, null)),
+                voiceDeafened = emptyList(), voiceServerMuted = emptyList(),
                 slowmodeSeconds = 0u, permissions = null as ChannelPermissions?, preset = preset,
             )
         val mapped = CoreStore.channelsOf(

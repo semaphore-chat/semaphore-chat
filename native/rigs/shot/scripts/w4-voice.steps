@@ -29,12 +29,6 @@ shot w4-incoming-accepting-desktop
 story voice-incoming-accepting 390 844 light-blue-balanced
 wait idle
 shot w4-incoming-accepting-phone
-story voice-incoming-error 1280 800 dark-blue-balanced
-wait idle
-shot w4-incoming-error-desktop
-story voice-incoming-error 390 844 light-blue-balanced
-wait idle
-shot w4-incoming-error-phone
 story voice-dm-controls 1280 800 dark-blue-balanced
 wait idle
 shot w4-dm-controls-desktop

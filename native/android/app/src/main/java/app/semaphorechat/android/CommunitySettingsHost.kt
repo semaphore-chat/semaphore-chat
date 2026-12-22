@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.UiDispatcher
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.CommunitySection
+import app.semaphorechat.android.screens.SettingsGuard
 import app.semaphorechat.android.screens.CommunitySettingsListScreen
 import app.semaphorechat.android.screens.InviteRowModel
 import app.semaphorechat.android.screens.InviteSheet
@@ -88,8 +89,16 @@ fun InviteSheetHost(store: CommunityAdminStore, community: String) {
  * leaves the stack; with no section left the settings close (a community gone: AppModel's).
  */
 @Composable
-fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
-    val store = rememberCommunityAdmin(model, route.communityId)
+fun CommunitySettingsHost(
+    model: AppModel,
+    route: Route.CommunitySettings,
+    /** One store for the list and the page beside it; null reads its own. */
+    store: CommunityAdminStore = rememberCommunityAdmin(model, route.communityId),
+    /** The section open beside the list (Compact and Wide): its row is the selected one. */
+    selected: CommunitySection? = null,
+    /** Asked before the list leaves the open page: a page with unsaved changes flags them and stays. */
+    guard: SettingsGuard? = null,
+) {
     val state by store.model.collectOnMain()
     val communities by model.store.communities.collectOnMain()
     val community = (communities as? Load.Ready)?.value?.firstOrNull { it.id == route.communityId }
@@ -109,8 +118,9 @@ fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
         null -> CommunitySettingsListScreen(
             community = name,
             sections = sections,
-            onOpen = { model.navigator.openCommunitySection(route.communityId, it) },
-            onBack = { model.back() },
+            onOpen = { if (guard?.blocked() != true) model.navigator.openSectionFromList(Route.CommunitySettings(route.communityId, it)) },
+            onBack = { if (guard?.blocked() != true) model.back() },
+            selected = selected,
         )
         CommunitySection.Overview -> OverviewHost(model.store.communityOverview(route.communityId), onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Invites -> InvitesHost(store, state, name, onRetry = model.store::retry, onBack = { model.back() })
@@ -123,7 +133,8 @@ fun CommunitySettingsHost(model: AppModel, route: Route.CommunitySettings) {
         CommunitySection.MentionGroups -> MentionGroupsHost(model, route.communityId, onRetry = model.store::retry, onBack = { model.back() })
         CommunitySection.Moderation -> ModerationSettingsHost(model, route.communityId, onBack = { model.back() })
     }
-    InviteSheetHost(store, name)
+    // The list beside a page has no invite sheet of its own: the page's host draws it.
+    if (route.section != null) InviteSheetHost(store, name)
 }
 
 /** Settings > Overview, with the system's image picker behind Change icon and Change banner. */

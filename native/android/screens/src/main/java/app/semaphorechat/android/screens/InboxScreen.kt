@@ -140,7 +140,7 @@ fun InboxScreen(
         leftLabel = LoungePaneText.CONVERSATIONS,
         left = {
             InboxLeft(inbox, format, actions, friends, selectedDmId, friendsSelected)
-            Overlay { MentionOptionsSheet(inbox, actions) }
+            MentionOptionsSheet(inbox, actions)
         },
         centre = centre ?: {},
         onOpenSettings = onOpenSettings,
