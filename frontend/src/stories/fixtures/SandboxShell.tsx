@@ -18,6 +18,8 @@ import { AuthenticatedShell } from './AuthenticatedShell';
 import { StoryRoutes } from './StoryRoutes';
 import type { VoiceState } from '../../contexts/VoiceContext';
 import { clearComposerDrafts } from '../../hooks/useComposerDraft';
+import { dismissNativeAppNudge, NATIVE_NUDGE_DISMISS_KEY } from '../../data/nativeAppNudge';
+import { showsNativeAppOffer } from './device';
 
 function createStoryQueryClient(): QueryClient {
   return new QueryClient({
@@ -54,6 +56,11 @@ export const SandboxShell: React.FC<SandboxShellProps> = ({ path = '/', voiceSta
   // Composer drafts persist in sessionStorage; start every story without the
   // text a previous story typed (runs before the story's composer mounts).
   useState(clearComposerDrafts);
+  // The native app's offer only in the stories about it (fixtures/device).
+  useState(() => {
+    if (showsNativeAppOffer()) localStorage.removeItem(NATIVE_NUDGE_DISMISS_KEY);
+    else dismissNativeAppNudge();
+  });
   return (
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[path]}>

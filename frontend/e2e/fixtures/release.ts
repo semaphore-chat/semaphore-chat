@@ -13,7 +13,7 @@ import type {
   Page,
   TestInfo,
 } from '@playwright/test';
-import { API_BASE, TEST_USER, loginViaApi } from './auth.fixture';
+import { API_BASE, TEST_USER, loginViaApi, dismissNativeAppOffer } from './auth.fixture';
 import { createTestCommunity, generateTestName } from './test-data';
 
 export const MEMBER_USER = {
@@ -39,6 +39,7 @@ export async function openSession(
     viewport,
     storageState: { cookies: [], origins: [] },
   });
+  await dismissNativeAppOffer(context);
   // The app signs in through the httpOnly refresh-token cookie, so log in with
   // the context's own request: the Set-Cookie headers land in this context
   const login = await context.request.post(`${API_BASE}/auth/login`, { data: credentials });

@@ -50,7 +50,10 @@ const ring = vi.hoisted(() => ({
 }));
 vi.mock('../../../data/incomingCall', () => ({ useIncomingCallPrompt: () => ring.prompt }));
 const connection = vi.hoisted(() => ({ state: 'connected' as 'connected' | 'connecting' | 'reconnecting' }));
-vi.mock('../../../data/connection', () => ({ useConnectionState: () => connection.state }));
+vi.mock('../../../data/connection', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../data/connection')>()),
+  useConnectionState: () => connection.state,
+}));
 const pwa = vi.hoisted(() => ({
   online: true,
   webUpdate: null as null | { reload: () => void; reloading: boolean },
@@ -62,7 +65,20 @@ vi.mock('../../../data/pwa', () => ({
   useInstallOffer: () => pwa.install,
 }));
 
+const native = vi.hoisted(() => ({
+  nudge: null as null | {
+    download: { title: string; text: string; url: string; otherPackages?: { label: string; url: string } };
+    dismiss(): void;
+  },
+  open: vi.fn(),
+}));
+vi.mock('../../../data/nativeAppNudge', () => ({
+  useNativeAppNudge: () => native.nudge,
+  openInNewTab: native.open,
+}));
+
 const noop = () => undefined;
+const nativeApp = { title: 'Get the desktop app', text: 'Download it.', onDownload: noop, onDismiss: noop };
 const call = { callerName: 'Priya Diallo', groupName: 'Priya Diallo', onJoin: noop, onDecline: noop };
 const SIX: ShellBannersModel = {
   incomingCall: call,
@@ -71,6 +87,7 @@ const SIX: ShellBannersModel = {
   update: { state: 'ready', version: '1.4.0', onRestart: noop },
   webUpdate: { onReload: noop },
   install: { ios: false, onInstall: noop, onDismiss: noop },
+  nativeApp,
 };
 
 function renderBanners(model: Partial<ShellBannersModel>) {
@@ -192,6 +209,51 @@ describe('ShellBanners (the view)', () => {
       expect.stringContaining("Can't reach the server"),
       expect.stringContaining('desktop app'),
     ]);
+  });
+});
+
+describe('the native app offer', () => {
+  it('a quiet note with Download, the other packages and Dismiss', async () => {
+    const onDownload = vi.fn();
+    const onOpen = vi.fn();
+    const onDismiss = vi.fn();
+    const { user } = renderBanners({
+      nativeApp: { ...nativeApp, onDownload, onDismiss, otherPackages: { label: 'Other packages', onOpen } },
+    });
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent('Get the desktop app');
+    await user.click(within(note).getByRole('button', { name: 'Download' }));
+    await user.click(within(note).getByRole('button', { name: 'Other packages' }));
+    await user.click(within(note).getByRole('button', { name: 'Dismiss' }));
+    expect([onDownload, onOpen, onDismiss].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
+  });
+
+  it('never stacks: any other banner, loud or quiet, holds it back', () => {
+    expect(visibleBanners({ ...NO_BANNERS, nativeApp }, 'wide')).toEqual(['nativeApp']);
+    for (const other of [
+      { incomingCall: call },
+      { connection: 'offline' as const },
+      { webUpdate: SIX.webUpdate },
+      { install: SIX.install },
+      { update: { state: 'downloading' as const, progress: 1 } },
+    ]) {
+      expect(visibleBanners({ ...NO_BANNERS, ...other, nativeApp }, 'wide')).not.toContain('nativeApp');
+    }
+  });
+
+  it('the model opens the links in a new tab and dismisses through the shared state', () => {
+    const dismiss = vi.fn();
+    native.nudge = {
+      download: { title: 'T', text: 'x', url: 'https://d', otherPackages: { label: 'Other packages', url: 'https://p' } },
+      dismiss,
+    };
+    const { result } = renderModel();
+    result.current.nativeApp?.onDownload();
+    result.current.nativeApp?.otherPackages?.onOpen();
+    result.current.nativeApp?.onDismiss();
+    expect(native.open.mock.calls).toEqual([['https://d'], ['https://p']]);
+    expect(dismiss).toHaveBeenCalledTimes(1);
+    native.nudge = null;
   });
 });
 

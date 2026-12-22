@@ -418,6 +418,11 @@ export function useTopChromeHeight(): number {
   return useMemo(() => computeTopChromeHeight(items), [items]);
 }
 
+/** Whether the item with this id is registered (on screen). */
+export function useHasChromeItem(id: string): boolean {
+  return useChromeSnapshot().items.some((item) => item.id === id);
+}
+
 /** Whether a layout that pushes content down for top chrome is mounted. */
 export function useHasTopChromeHost(): boolean {
   return useChromeSnapshot().topHosts > 0;

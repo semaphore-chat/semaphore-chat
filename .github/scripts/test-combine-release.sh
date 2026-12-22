@@ -75,18 +75,34 @@ expected="$(printf '%s\n' "Semaphore-Chat-Setup-$V.exe" "Semaphore-Chat-Setup-$V
   "semaphore-chat-$V.x86_64.rpm" latest-linux.yml "Semaphore-Chat-Native-$V-x86_64.AppImage" \
   "semaphore-chat-native_${V}_amd64.deb" "semaphore-chat-native-$V-1.x86_64.rpm" \
   "semaphore-chat-native-$V-windows-x86_64.zip" "Semaphore-Chat-Native-Setup-$V-x64.exe" \
-  "semaphore-chat-native-$V-android-arm64.apk" native-latest.json SHA256SUMS | sort)"
+  "semaphore-chat-native-$V-android-arm64.apk" native-latest.json SHA256SUMS \
+  Semaphore-Chat-Windows.exe Semaphore-Chat-Linux.AppImage Semaphore-Chat-Linux.deb \
+  Semaphore-Chat-Linux.rpm Semaphore-Chat-Android.apk | sort)"
 [ "$(ls "$out" | sort)" = "$expected" ] || { diff <(echo "$expected") <(ls "$out" | sort); fail "the asset set"; }
-ok "15 assets: Electron's 7, native's 6, native-latest.json, SHA256SUMS"
+ok "20 assets: Electron's 7, native's 6, native-latest.json, 5 stable copies, SHA256SUMS"
 [ ! -e "$out/latest.json" ] || fail "a bare latest.json next to latest.yml"
 cmp -s "$out/latest.yml" "$electron/a/latest.yml" && cmp -s "$out/latest-linux.yml" "$electron/b/latest-linux.yml" \
   || fail "Electron's update manifests were changed"
 cmp -s "$out/native-latest.json" "$native/release/latest.json" || fail "native-latest.json isn't the signed bytes"
 ok "Electron's manifests untouched; native's renamed byte for byte"
-[ "$(wc -l <"$out/SHA256SUMS")" -eq 14 ] || fail "SHA256SUMS should list 14 files"
+[ "$(wc -l <"$out/SHA256SUMS")" -eq 19 ] || fail "SHA256SUMS should list 19 files"
 ( cd "$out" && sha256sum --quiet -c SHA256SUMS ) || fail "SHA256SUMS doesn't match"
 grep -q "  latest.yml$" "$out/SHA256SUMS" || fail "SHA256SUMS leaves out Electron"
 ok "one SHA256SUMS over every asset, Electron's included"
+while read -r copy versioned; do
+  cmp -s "$out/$copy" "$out/$versioned" || fail "$copy isn't a copy of $versioned"
+  grep -q "  $copy$" "$out/SHA256SUMS" || fail "SHA256SUMS leaves out $copy"
+  [[ "$copy" =~ android-arm64\.apk$ ]] && fail "$copy matches Obtainium's APK filter"
+done <<EOF
+Semaphore-Chat-Windows.exe Semaphore-Chat-Native-Setup-$V-x64.exe
+Semaphore-Chat-Linux.AppImage Semaphore-Chat-Native-$V-x86_64.AppImage
+Semaphore-Chat-Linux.deb semaphore-chat-native_${V}_amd64.deb
+Semaphore-Chat-Linux.rpm semaphore-chat-native-$V-1.x86_64.rpm
+Semaphore-Chat-Android.apk semaphore-chat-native-$V-android-arm64.apk
+EOF
+jq -r '.artifacts[].url' "$out/native-latest.json" | grep -qE '/Semaphore-Chat-(Windows|Linux|Android)\.' \
+  && fail "the signed manifest names a stable copy"
+ok "the stable copies are the versioned native files, summed, and no updater names them"
 ls "$out" | grep -v -i native | grep -q -i native && fail "unreachable"
 for name in $(ls "$out" | grep -i native); do
   case "$name" in latest*.yml) fail "$name would be read by electron-updater" ;; esac

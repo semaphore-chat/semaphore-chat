@@ -15,7 +15,7 @@ import { MobileMessagesPanel } from '../Panels/MobileMessagesPanel';
 import { MobileProfilePanel } from '../Panels/MobileProfilePanel';
 import { NotificationsScreen } from '../Screens/NotificationsScreen';
 import { MobileSearchScreen } from '../Screens/MobileSearchScreen';
-import SettingsPage from '../../../pages/SettingsPage';
+import { SettingsScreen } from '../Screens/SettingsScreen';
 import MobileAppBar from '../MobileAppBar';
 
 interface TabletContentAreaProps {
@@ -137,7 +137,7 @@ export const TabletContentArea: React.FC<TabletContentAreaProps> = ({
           <Box sx={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
             <MobileAppBar title="Settings" showBack />
             <Box sx={{ flex: 1, overflowY: 'auto' }}>
-              <SettingsPage />
+              <SettingsScreen />
             </Box>
           </Box>
         );

@@ -1,5 +1,6 @@
 import { useSyncExternalStore, useCallback, useEffect, useMemo, useState } from 'react';
 import { isElectron, isDesktopBrowser } from '../utils/platform';
+import { detectNativeAppPlatform } from '../utils/nativeAppPlatform';
 import {
   canInstall as canInstallStore,
   isStandalone,
@@ -67,7 +68,7 @@ export interface UseInstallPromptResult {
   canInstall: boolean;
   /**
    * Whether to surface the auto mobile install snackbar: eligible AND not
-   * dismissed (7-day) AND not a desktop browser, plus iOS (which has no
+   * dismissed (7-day) AND not a desktop browser or an Android device the APK runs on, plus iOS (which has no
    * beforeinstallprompt and needs manual "Add to Home Screen" instructions).
    */
   isInstallable: boolean;
@@ -129,8 +130,12 @@ export function useInstallPrompt(): UseInstallPromptResult {
   const dismiss = useCallback(() => dismissInstallOffer(), []);
 
   const canInstall = installAvailable && !isElectron() && !isInstalled;
+  // Where the Android app is offered it replaces this offer (data/nativeAppNudge).
+  const hasApk =
+    typeof navigator !== 'undefined' &&
+    detectNativeAppPlatform({ userAgent: navigator.userAgent, platform: navigator.platform }) === 'android';
   const isInstallable =
-    !isDismissed && !isInstalled && !isDesktopBrowser() && (canInstall || isIOS);
+    !isDismissed && !isInstalled && !hasApk && !isDesktopBrowser() && (canInstall || isIOS);
 
   return {
     canInstall,
