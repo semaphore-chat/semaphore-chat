@@ -1060,6 +1060,84 @@ describe('Channel role visibility (e2e)', () => {
       ]);
     });
 
+    /** What an editor loaded: the revision and the privacy. */
+    const loaded = async (id: string) => {
+      const body = (
+        await as('owner').get(`/channels/${id}/overwrites`).expect(200)
+      ).body as { revision: string; isPrivate: boolean };
+      return {
+        expectedRevision: body.revision,
+        expectedIsPrivate: body.isPrivate,
+      };
+    };
+
+    it.each([
+      // An allow meant for a public channel would open the private one
+      ['private', false, [] as string[], 'allow'],
+      // Clearing a deny that looked redundant would open the public one
+      ['public', true, ['deny'], 'none'],
+    ])(
+      'refuses a save when the channel was made %s since it was loaded',
+      async (_to, wasPrivate, before, sends) => {
+        const id = await createChannel(wasPrivate);
+        if (before.length > 0) {
+          await save('owner', id, [denyView(subject)]).expect(200);
+        }
+        const editor = await loaded(id);
+        expect(editor.expectedIsPrivate).toBe(wasPrivate);
+        await as('owner')
+          .patch(`/channels/${id}`, { isPrivate: !wasPrivate })
+          .expect(200);
+        expect(await reads('member', id)).toBe(403);
+        // The change of privacy alone leaves the revision as it was
+        expect((await loaded(id)).expectedRevision).toBe(
+          editor.expectedRevision,
+        );
+        const rows = sends === 'allow' ? [allowView(subject)] : [];
+
+        await refused(409, id, () =>
+          save('owner', id, rows, { includesView: true, ...editor }),
+        );
+        expect(await reads('member', id)).toBe(403);
+        // Loaded again, the same save is a decision about the new state
+        await save('owner', id, rows, {
+          includesView: true,
+          ...(await loaded(id)),
+        }).expect(200);
+      },
+    );
+
+    it.each([
+      ['private', false],
+      ['public', true],
+    ])(
+      'refuses a save when the channel is made %s while it waits',
+      async (_to, wasPrivate) => {
+        const id = await createChannel(wasPrivate);
+        const editor = await loaded(id);
+        const gate = hold(
+          (tx) =>
+            tx.$queryRaw`SELECT 1 FROM "Channel" WHERE "id" = ${id} FOR UPDATE`,
+        );
+        await gate.locked;
+        const saving = Promise.resolve(
+          save('owner', id, [allowView(subject)], {
+            includesView: true,
+            ...editor,
+          }),
+        ).then((r) => r.status);
+        await waitBlocked(1);
+        await gate.release((tx) =>
+          tx.channel.update({
+            where: { id },
+            data: { isPrivate: !wasPrivate },
+          }),
+        );
+        expect(await saving).toBe(409);
+        expect((await stored(id)).rows).toEqual([]);
+      },
+    );
+
     it('is refused when the saver loses the channel while it waits', async () => {
       const id = await createChannel(true);
       await list(id, 'manager');

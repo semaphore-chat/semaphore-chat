@@ -7,6 +7,7 @@ import {
   CHANNEL_ACTIONS,
   lockFor,
   mergeView,
+  presetDenies,
   resultForRole,
   splitView,
   stateOf,
@@ -22,7 +23,16 @@ import {
   type StoredPresetId,
 } from '@semaphore-chat/shared';
 import { ACTION_LABELS, type RbacAction } from '../constants/rbacActions';
-import { buildDraft, detectEditorPreset, presetChanged, presetDraftFrom, type PresetActor, type PresetBase, type PresetDraft } from './channelAdmin';
+import {
+  buildDraft,
+  detectEditorPreset,
+  presetChanged,
+  presetDraftFrom,
+  type PresetActor,
+  type PresetBase,
+  type PresetDraft,
+  type StoredDetected,
+} from './channelAdmin';
 
 export const VIEW = 'READ_CHANNEL';
 
@@ -68,24 +78,42 @@ export interface DraftSet {
 const ofRoles = (rows: readonly PresetOverwrite[], roles: readonly PresetRole[]) =>
   rows.filter((row) => row.targetType !== 'ROLE' || roles.some((role) => role.id === row.roleId));
 
+/**
+ * The partial allows of the stored set, added back to a rebuild of the same preset: the builder gave them to the
+ * author's role and those above, which this user's rank may not reach.
+ */
+function withStoredPartialAllows(built: readonly PresetOverwrite[], storedRows: readonly PresetOverwrite[], denies: readonly string[]): PresetOverwrite[] {
+  const missing = splitView(storedRows).rows.filter(
+    (row) => row.targetType === 'ROLE' && row.allow.length < denies.length && !built.some((b) => b.roleId === row.roleId),
+  );
+  return [...built, ...missing];
+}
+
 /** The set a save of this draft would write. */
 export function draftSet(
   draft: AccessDraft,
-  stored: DetectedPreset,
+  stored: StoredDetected,
   storedRows: readonly PresetOverwrite[],
   roles: readonly PresetRole[],
   actor: PresetActor,
 ): DraftSet {
+  // A save that leaves what the preset covers as it is keeps the stored preset value
+  const named = (set: DraftSet): DraftSet =>
+    stored.saved && sameRows(splitView(set.rows).rows, splitView(ofRoles(storedRows, roles)).rows) ? { ...set, preset: stored.saved } : set;
   if (draft.rows) {
     const kept = withKeptAllows(ofRoles(draft.rows, roles), storedRows, roles, channelActor(actor));
-    return { ...kept, preset: detectEditorPreset(kept.rows, roles, actor).preset };
+    return named({ ...kept, preset: detectEditorPreset(kept.rows, roles, actor).preset });
   }
   const built = presetChanged(draft, stored) ? buildDraft(draft, roles, actor) : null;
   if (built === null) {
     // The preset is as stored: keep its rows exactly, with the drafted View entries
-    return { rows: ofRoles(mergeView(storedRows, draft.view), roles), preset: stored.preset, keptRoleIds: [] };
+    return named({ rows: ofRoles(mergeView(storedRows, draft.view), roles), preset: stored.preset, keptRoleIds: [] });
   }
-  return { rows: ofRoles(mergeView(built.overwrites, draft.view), roles), preset: built.preset, keptRoleIds: [] };
+  const rows =
+    built.preset === stored.preset && built.preset !== 'NORMAL'
+      ? withStoredPartialAllows(built.overwrites, storedRows, presetDenies(built.preset, false))
+      : built.overwrites;
+  return named({ rows: ofRoles(mergeView(rows, draft.view), roles), preset: built.preset, keptRoleIds: [] });
 }
 
 export function accessChanged(draft: AccessDraft, stored: DetectedPreset, storedRows: readonly PresetOverwrite[], roles: readonly PresetRole[], actor: PresetActor): boolean {
@@ -187,8 +215,9 @@ export function controlLock(context: LockContext, role: PresetRole | null, actio
 
 /**
  * The roles at or above the actor that need an allow for a newly drafted deny on a lower role to be saved: someone
- * holding one of them and that role would lose the action, which the server refuses. Holders of the top role are
- * exempt. On a private channel a View deny takes nothing unless it replaces an allow.
+ * holding one of them and that role would lose the action, which the server refuses. None when the lower role does
+ * not have the action under the stored rows (nothing to lose, and an allow would give something new). Holders of the
+ * top role are exempt.
  */
 export function rolesAboveToAllow(context: LockContext, rows: readonly PresetOverwrite[], role: PresetRole, action: string): PresetRole[] {
   const { actor, roles, storedRows, isPrivate } = context;
@@ -197,7 +226,8 @@ export function rolesAboveToAllow(context: LockContext, rows: readonly PresetOve
   if (best === null || role.position <= best || roles.every((r) => r.position >= best)) return [];
   const was = stateOf(storedRows, target, action);
   if (was === 'deny' || stateOf(rows, target, action) !== 'deny') return [];
-  if (action === VIEW && isPrivate && was !== 'allow') return [];
+  // Privacy only decides View (as in `controlLock`)
+  if (!resultForRole(role, storedRows, action === VIEW && isPrivate).includes(action)) return [];
   return roles
     .filter(
       (r) =>

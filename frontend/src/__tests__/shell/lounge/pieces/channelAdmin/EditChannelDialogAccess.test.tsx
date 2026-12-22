@@ -41,12 +41,16 @@ interface Options {
   as?: { roleId: string; position: number; actions: string[] };
   preset?: string;
   keptOnListCount?: number;
+  /** The server says the channel's privacy with the permissions. */
+  saysPrivacy?: boolean;
+  /** The user is on the private channel's member list. */
+  listed?: boolean;
   roles?: ReturnType<typeof role>[];
 }
 
-function open({ isPrivate = false, overwrites = [], view = true, as, preset = 'NORMAL', keptOnListCount, roles = ROLES }: Options = {}) {
+function open({ isPrivate = false, overwrites = [], view = true, as, preset = 'NORMAL', keptOnListCount, roles = ROLES, saysPrivacy = false, listed = false }: Options = {}) {
   const calls: { method: string; body: Record<string, unknown> }[] = [];
-  const stored = { channelId: 'ch-1', preset, overwrites, revision: 'r1', keptOnListCount, ...(view ? { overridableActions: ALL } : {}) };
+  const stored = { channelId: 'ch-1', preset, overwrites, revision: 'r1', keptOnListCount, ...(saysPrivacy ? { isPrivate } : {}), ...(view ? { overridableActions: ALL } : {}) };
   const record = async (method: string, request: Request) => {
     const body = (await request.json()) as Record<string, unknown>;
     calls.push({ method, body });
@@ -60,7 +64,8 @@ function open({ isPrivate = false, overwrites = [], view = true, as, preset = 'N
         resourceType: 'COMMUNITY', userId: 'me', resourceId: 'c-1',
         roles: as ? [{ id: as.roleId, name: 'mine', position: as.position, actions: as.actions }] : [],
       })),
-    http.get(`${BASE}/api/channel-membership/channel/:id`, () => HttpResponse.json([])),
+    http.get(`${BASE}/api/channel-membership/channel/:id`, () =>
+      HttpResponse.json(listed ? [{ id: 'm-1', userId: 'me', channelId: 'ch-1', user: { username: 'me', displayName: null, avatarUrl: null } }] : [])),
     http.get(`${BASE}/api/channels/:id/overwrites`, () => HttpResponse.json(stored)),
     http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
       const body = await record('PUT', request);
@@ -380,7 +385,8 @@ describe('EditChannelDialog, who can see a private channel', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Crew' }));
     await user.click(save());
     await waitFor(() => expect(calls).toHaveLength(1));
-    expect(calls[0].body.preset).toBe('CUSTOM');
+    // Only who sees it changed: the stored preset value stays
+    expect(calls[0].body.preset).toBe('READ_ONLY');
     expect(calls[0].body.overwrites).toContainEqual({ targetType: 'ROLE', roleId: 'r-crew', allow: ['CREATE_REACTION', 'READ_CHANNEL'], deny: [] });
   });
 
@@ -405,6 +411,138 @@ describe('EditChannelDialog, who can see a private channel', () => {
     await user.click(save());
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0].overwrites.map((o) => o.roleId)).toEqual(['r-admin']);
+  });
+
+  describe('a save refused because the privacy changed since it was loaded', () => {
+    /** The channel is `from` until the first save, which is refused; then it is the other. */
+    async function refusedOnce(from: boolean, edit: (user: User) => Promise<void>) {
+      const opened = open({ isPrivate: from, saysPrivacy: true });
+      const bodies: Record<string, unknown>[] = [];
+      server.use(
+        http.put(`${BASE}/api/channels/:id/overwrites`, async ({ request }) => {
+          bodies.push((await request.json()) as Record<string, unknown>);
+          return bodies.length === 1
+            ? HttpResponse.json({ statusCode: 409 }, { status: 409 })
+            : HttpResponse.json({ channelId: 'ch-1', preset: 'NORMAL', overwrites: [] });
+        }),
+      );
+      await permissions(opened.user);
+      await edit(opened.user);
+      server.use(
+        http.get(`${BASE}/api/channels/:id/overwrites`, () =>
+          HttpResponse.json({ channelId: 'ch-1', preset: 'NORMAL', isPrivate: !from, overwrites: [], revision: 'r1', overridableActions: ALL })),
+      );
+      await opened.user.click(save());
+      expect(await screen.findByText(/Someone else changed this channel's permissions/)).toBeInTheDocument();
+      expect(bodies[0].expectedIsPrivate).toBe(from);
+      return { ...opened, bodies };
+    }
+    const announce = (user: User) => user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    const toggle = (user: User) => user.click(privacy());
+
+    it.each([false, true])('an untouched switch follows the server (private was %s)', async (from) => {
+      const { user, bodies, onClose } = await refusedOnce(from, announce);
+      if (from) expect(privacy()).not.toBeChecked();
+      else expect(privacy()).toBeChecked();
+      // Worked out from the new state: nothing about privacy changes with this save
+      expect(screen.queryByText(/already on its list/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/Anyone who can see it can read/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/After you save/)).not.toBeInTheDocument();
+      if (!from) expect(screen.getByText('Only people added in Private channels can see this channel.')).toBeInTheDocument();
+      await user.click(save());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bodies[1]).not.toHaveProperty('isPrivate');
+      expect(bodies[1].expectedIsPrivate).toBe(!from);
+    });
+
+    it.each([false, true])('a touched switch stays (private was %s)', async (from) => {
+      const { user, bodies, onClose } = await refusedOnce(from, async (u) => {
+        await toggle(u);
+        await announce(u);
+      });
+      if (from) expect(privacy()).not.toBeChecked();
+      else expect(privacy()).toBeChecked();
+      // The server is there already: the save no longer changes it
+      expect(screen.queryByText(/already on its list/)).not.toBeInTheDocument();
+      await user.click(save());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(bodies[1]).not.toHaveProperty('isPrivate');
+      expect(bodies[1].expectedIsPrivate).toBe(!from);
+    });
+
+    it('sends no expectation to a server that does not say the privacy', async () => {
+      const { user, calls } = open();
+      await permissions(user);
+      await announce(user);
+      await user.click(save());
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body).not.toHaveProperty('expectedIsPrivate');
+    });
+  });
+
+  describe('a preset with an automatic allow for part of what it takes', () => {
+    const MANAGES = 'MANAGE_CHANNEL_PERMISSIONS';
+    const roles = [
+      role('r-admin', 'Admin', 10, ['READ_CHANNEL', 'CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION', MANAGES]),
+      // The author's role: only part of what the presets take
+      role('r-mod', 'Moderator', 20, ['READ_CHANNEL', 'CREATE_MESSAGE', MANAGES]),
+      role('r-crew', 'Crew', 50),
+    ];
+    const viewers = [
+      ['the author', { roleId: 'r-mod', position: 20 }],
+      ['an admin', { roleId: 'r-admin', position: 10 }],
+      ['the owner', null],
+    ] as const;
+    const sets = [
+      ['READ_ONLY', /Read-only/, ['CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION']],
+      ['ANNOUNCEMENT', /Announcement/, ['CREATE_MESSAGE', 'ATTACH_FILES']],
+    ] as const;
+    const cases = sets.flatMap(([preset, name, deny]) => viewers.map(([who, as]) => [preset, who, name, deny, as] as const));
+
+    it.each(cases)('%s reads as itself to %s, and keeps its value and rows', async (preset, _who, name, deny, as) => {
+      const overwrites = [
+        { targetType: 'EVERYONE', roleId: null, allow: [], deny: [...deny] },
+        { targetType: 'ROLE', roleId: 'r-mod', allow: ['CREATE_MESSAGE'], deny: [] },
+      ];
+      const actions = ALL.concat(MANAGES);
+      const { user, calls } = open({ preset, overwrites, roles, isPrivate: true, listed: true, ...(as ? { as: { ...as, actions } } : {}) });
+      await permissions(user);
+      expect(screen.getByRole('radio', { name })).toBeChecked();
+      expect(screen.queryByRole('radio', { name: /Custom/ })).not.toBeInTheDocument();
+      // A save that leaves the preset alone: the first "Crew" is under who can see it
+      await user.click(screen.getAllByRole('checkbox', { name: 'Crew' })[0]);
+      await user.click(save());
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body.preset).toBe(preset);
+      expect(calls[0].body.overwrites).toEqual(
+        expect.arrayContaining([...overwrites, { targetType: 'ROLE', roleId: 'r-crew', allow: ['READ_CHANNEL'], deny: [] }]),
+      );
+    });
+
+    it.each(viewers)('changing who posts keeps it (%s)', async (_who, as) => {
+      const overwrites = [
+        { targetType: 'EVERYONE', roleId: null, allow: [], deny: ['CREATE_MESSAGE', 'ATTACH_FILES', 'CREATE_REACTION'] },
+        { targetType: 'ROLE', roleId: 'r-mod', allow: ['CREATE_MESSAGE'], deny: [] },
+      ];
+      const { user, calls } = open({ preset: 'READ_ONLY', overwrites, roles, ...(as ? { as: { ...as, actions: ALL.concat(MANAGES) } } : {}) });
+      await permissions(user);
+      await user.click(screen.getByRole('checkbox', { name: 'Crew' }));
+      await user.click(save());
+      await waitFor(() => expect(calls).toHaveLength(1));
+      const rows = calls[0].body.overwrites as { roleId: string | null; allow: string[] }[];
+      expect(rows.find((r) => r.roleId === 'r-mod')?.allow).toContain('CREATE_MESSAGE');
+      expect(rows.find((r) => r.roleId === 'r-crew')?.allow).toContain('CREATE_MESSAGE');
+    });
+
+    it('a save of a set shown as Custom keeps the stored preset value', async () => {
+      const overwrites = [{ targetType: 'ROLE', roleId: 'r-crew', allow: ['CREATE_MESSAGE'], deny: [] }];
+      const { user, calls } = open({ preset: 'NORMAL', overwrites, isPrivate: true });
+      await permissions(user);
+      await user.click(screen.getByRole('checkbox', { name: 'Crew' }));
+      await user.click(save());
+      await waitFor(() => expect(calls).toHaveLength(1));
+      expect(calls[0].body.preset).toBe('NORMAL');
+    });
   });
 
   it('no longer offers "Mods only"', async () => {

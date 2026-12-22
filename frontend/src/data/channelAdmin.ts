@@ -273,9 +273,23 @@ export function buildDraft(draft: PresetDraft, roles: readonly PresetRole[], act
   });
 }
 
+/** A detected preset, with the preset value the server has stored for those rows. */
+export type StoredDetected = DetectedPreset & { saved?: StoredPresetId };
+
+/**
+ * The lowest rank that could have written a preset: that of the lowest role that manages permissions, or the user's
+ * own if lower. The builder allows the roles at or above its author by itself. Null: only the owner could.
+ */
+function authorPosition(roles: readonly PresetRole[], actor: Pick<PresetActor, 'bestPosition'>): number | null {
+  const positions = roles.filter((role) => role.actions.includes(RBAC_ACTIONS.MANAGE_CHANNEL_PERMISSIONS)).map((role) => role.position);
+  if (actor.bestPosition !== null) positions.push(actor.bestPosition);
+  return positions.length > 0 ? Math.max(...positions) : null;
+}
+
 /**
  * `detectPreset` for this editor: Custom as well when the simple page would drop an allow by rebuilding the preset (a
- * role allowed only part of what the preset takes, which is not one the builder adds by itself), so its rows are kept.
+ * role allowed only part of what the preset takes, which is not one the builder adds by itself for any author), so its
+ * rows are kept.
  */
 export function detectEditorPreset(
   rows: readonly PresetOverwrite[],
@@ -284,7 +298,7 @@ export function detectEditorPreset(
 ): DetectedPreset {
   const found = detectPreset(rows);
   if (found.preset === 'CUSTOM') return found;
-  const built = buildPresetOverwrites({ ...found, preset: found.preset, roles, actorBestPosition: actor.bestPosition }).overwrites;
+  const built = buildPresetOverwrites({ ...found, preset: found.preset, roles, actorBestPosition: authorPosition(roles, actor) }).overwrites;
   const drops = splitView(rows).rows.some(
     (row) => row.targetType === 'ROLE' && row.allow.some((action) => !built.find((b) => b.roleId === row.roleId)?.allow.includes(action)),
   );
@@ -328,8 +342,10 @@ export interface ChannelPresetData {
   status: 'pending' | 'error' | 'success';
   roles: PresetRole[];
   actor: PresetActor;
-  stored: DetectedPreset;
+  stored: StoredDetected;
   overwrites: ChannelOverwriteDto[];
+  /** The stored privacy; undefined before it loads, and from an older server. */
+  isPrivate?: boolean;
   /** The stored set's `revision`; undefined before it loads, and from an older server. */
   revision?: string;
   /** What this server accepts in an overwrite; absent from older servers. */
@@ -343,8 +359,10 @@ export interface ChannelPresetData {
 
 /** The stored preset an editor's draft started from, with its revision. */
 export interface PresetBase {
-  stored: DetectedPreset;
+  stored: StoredDetected;
   revision?: string;
+  /** The stored privacy; undefined from an older server. */
+  isPrivate?: boolean;
   /** The stored rows themselves. */
   rows?: PresetOverwrite[];
 }
@@ -378,7 +396,8 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     };
   }, [owner, mine]);
   const overwrites = overwritesQuery.data?.overwrites ?? NO_OVERWRITES;
-  const stored = useMemo(() => detectEditorPreset(asRows(overwrites), roles, actor), [overwrites, roles, actor]);
+  const saved = overwritesQuery.data?.preset;
+  const stored = useMemo<StoredDetected>(() => ({ ...detectEditorPreset(asRows(overwrites), roles, actor), saved }), [overwrites, roles, actor, saved]);
   const status =
     rolesQuery.isError || overwritesQuery.isError || mineQuery.isError
       ? 'error'
@@ -397,7 +416,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     const { data, isError } = await refetchOverwrites();
     if (isError || !data) return null;
     const rows = asRows(data.overwrites);
-    return { stored: detectEditorPreset(rows, roles, actor), revision: data.revision, rows };
+    return { stored: { ...detectEditorPreset(rows, roles, actor), saved: data.preset }, revision: data.revision, isPrivate: data.isPrivate, rows };
   }, [refetchOverwrites, roles, actor]);
   return {
     status,
@@ -406,6 +425,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     stored,
     overwrites,
     revision: overwritesQuery.data?.revision,
+    isPrivate: overwritesQuery.data?.isPrivate,
     overridableActions: overwritesQuery.data?.overridableActions,
     keptOnListCount: overwritesQuery.data?.keptOnListCount,
     refetch,
@@ -449,6 +469,8 @@ export interface PermissionsChange {
   includesView?: boolean;
   /** The privacy, when it changes and the server saves it with the overwrites (one with View entries). */
   isPrivate?: boolean;
+  /** The privacy the draft started from, when the server says it: a save after it changed is refused (409). */
+  expectedIsPrivate?: boolean;
 }
 
 /**
@@ -494,6 +516,7 @@ export function useSaveChannel(): {
                 overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
                 ...(preset.includesView ? { includesView: true } : {}),
                 ...(preset.isPrivate === undefined ? {} : { isPrivate: preset.isPrivate }),
+                ...(preset.expectedIsPrivate === undefined ? {} : { expectedIsPrivate: preset.expectedIsPrivate }),
                 ...expectedRevisionField(expectedRevision),
               },
             });

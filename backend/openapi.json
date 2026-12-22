@@ -16604,6 +16604,10 @@
               "$ref": "#/components/schemas/ChannelOverwriteDto"
             }
           },
+          "isPrivate": {
+            "type": "boolean",
+            "description": "Whether the channel is private, as stored; see `expectedIsPrivate`. Absent from older servers."
+          },
           "overridableActions": {
             "type": "array",
             "items": {
@@ -16628,9 +16632,6 @@
           "name": {
             "type": "string"
           },
-          "isPrivate": {
-            "type": "boolean"
-          },
           "channelId": {
             "type": "string"
           },
@@ -16642,10 +16643,10 @@
         "required": [
           "preset",
           "overwrites",
+          "isPrivate",
           "type",
           "position",
           "name",
-          "isPrivate",
           "channelId",
           "revision"
         ]
@@ -16665,6 +16666,10 @@
             "items": {
               "$ref": "#/components/schemas/ChannelOverwriteDto"
             }
+          },
+          "isPrivate": {
+            "type": "boolean",
+            "description": "Whether the channel is private, as stored; see `expectedIsPrivate`. Absent from older servers."
           },
           "overridableActions": {
             "type": "array",
@@ -16749,6 +16754,10 @@
           "expectedRevision": {
             "type": "string",
             "description": "The `revision` the editor started from. If what is stored has changed since, the save is refused with 409."
+          },
+          "expectedIsPrivate": {
+            "type": "boolean",
+            "description": "The `isPrivate` the editor started from. If the channel's privacy has changed since, the save is refused with 409."
           },
           "includesView": {
             "type": "boolean",

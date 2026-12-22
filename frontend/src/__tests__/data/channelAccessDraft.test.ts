@@ -1,6 +1,6 @@
 /** The rules on top of the shared ones (data/channelAccessDraft.ts). */
 import { describe, expect, it } from 'vitest';
-import { controlLock, hidesFromActor, type LockContext } from '../../data/channelAccessDraft';
+import { controlLock, hidesFromActor, rolesAboveToAllow, setRowState, type LockContext } from '../../data/channelAccessDraft';
 
 const VIEW = 'READ_CHANNEL';
 const allow = (roleId: string) => ({ targetType: 'ROLE' as const, roleId, allow: [VIEW], deny: [] as string[] });
@@ -46,6 +46,37 @@ describe('controlLock', () => {
     expect(controlLock(context({ canView: false }), mine, VIEW).reason).toBe(
       'Only people who can see this channel can change who sees it.',
     );
+  });
+});
+
+describe('rolesAboveToAllow', () => {
+  const SEND = 'CREATE_MESSAGE';
+  const admin = { id: 'r-admin', name: 'Admin', position: 10, actions: [VIEW, SEND] };
+  const mod = { id: 'r-mod', name: 'Mod', position: 20, actions: [VIEW, SEND] };
+  const crew = { id: 'r-crew', name: 'Crew', position: 50, actions: [VIEW, SEND] };
+  const given = (storedRows: LockContext['storedRows'], over: Partial<LockContext> = {}) =>
+    context({ actor: { bestPosition: 20, held: new Set([VIEW, SEND]) }, roles: [admin, mod, crew], storedRows, isPrivate: false, ...over });
+  const offered = (of: LockContext, action = SEND) =>
+    rolesAboveToAllow(of, setRowState(of.storedRows, crew, action, 'deny'), crew, action).map((r) => r.name);
+
+  it('offers the allows when the lower role has the action now', () => {
+    expect(offered(given([]))).toEqual(['Admin', 'Mod']);
+    // On a private channel the other actions still go by the roles
+    expect(offered(given([], { isPrivate: true }))).toEqual(['Admin', 'Mod']);
+  });
+
+  it('offers nothing when the lower role does not have it: an allow would give something new', () => {
+    const readOnly = { targetType: 'EVERYONE' as const, roleId: null, allow: [], deny: [SEND] };
+    expect(offered(given([readOnly]))).toEqual([]);
+    const mute = { ...crew, actions: [VIEW] };
+    const without = given([], { roles: [admin, mod, mute] });
+    expect(rolesAboveToAllow(without, setRowState([], mute, SEND, 'deny'), mute, SEND)).toEqual([]);
+  });
+
+  it('View: only where the lower role sees the channel', () => {
+    expect(offered(given([]), VIEW)).toEqual(['Admin', 'Mod']);
+    expect(offered(given([], { isPrivate: true }), VIEW)).toEqual([]);
+    expect(offered(given([allow('r-crew')], { isPrivate: true }), VIEW)).toEqual(['Admin', 'Mod']);
   });
 });
 

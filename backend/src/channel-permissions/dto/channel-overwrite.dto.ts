@@ -60,6 +60,13 @@ export class ChannelOverwritesDto {
   revision: string;
 
   @ApiProperty({
+    required: false,
+    description:
+      'Whether the channel is private, as stored; see `expectedIsPrivate`. Absent from older servers.',
+  })
+  isPrivate?: boolean;
+
+  @ApiProperty({
     enum: RbacActionsValues,
     enumName: 'RbacAction',
     isArray: true,
@@ -83,7 +90,8 @@ export class ManagedChannelDto extends ChannelOverwritesDto {
   name: string;
   @ApiProperty({ enum: ChannelTypeValues, enumName: 'ChannelType' })
   type: ChannelType;
-  isPrivate: boolean;
+  @ApiProperty({ type: Boolean, required: true })
+  declare isPrivate: boolean;
   @ApiProperty({ type: 'integer' })
   position: number;
 }
@@ -140,6 +148,15 @@ export class ReplaceChannelOverwritesDto {
   @IsOptional()
   @IsString()
   expectedRevision?: string;
+
+  @ApiProperty({
+    required: false,
+    description:
+      "The `isPrivate` the editor started from. If the channel's privacy has changed since, the save is refused with 409.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  expectedIsPrivate?: boolean;
 
   @ApiProperty({
     required: false,

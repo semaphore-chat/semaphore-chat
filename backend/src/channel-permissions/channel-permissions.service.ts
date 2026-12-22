@@ -99,6 +99,8 @@ export class ChannelPermissionsService {
       select: {
         id: true,
         preset: true,
+        // channel-visibility: shown to editors, not used for visibility
+        isPrivate: true,
         overwrites: {
           where: { targetType: { in: API_TARGETS } },
           select: OVERWRITE_SELECT,
@@ -110,6 +112,8 @@ export class ChannelPermissionsService {
     return {
       channelId: channel.id,
       preset: channel.preset,
+      // channel-visibility: shown to editors, not used for visibility
+      isPrivate: channel.isPrivate,
       overwrites: channel.overwrites,
       revision: overwritesRevision(channel.preset, channel.overwrites),
       overridableActions: [...OVERWRITABLE_ACTIONS],
@@ -204,9 +208,14 @@ export class ChannelPermissionsService {
     let written = false;
     for (let attempt = 0; !written && attempt <= MAX_RETRIES; attempt++) {
       const stored = await this.readStored(this.databaseService, channelId);
+      // The privacy is not in the revision: an editor that changes it with a
+      // PATCH first would refuse its own save. A change under this save is
+      // caught under the lock and ends here on the next attempt.
       if (
-        dto.expectedRevision != null &&
-        dto.expectedRevision !== stored.revision
+        (dto.expectedRevision != null &&
+          dto.expectedRevision !== stored.revision) ||
+        (dto.expectedIsPrivate != null &&
+          dto.expectedIsPrivate !== stored.private)
       ) {
         break;
       }

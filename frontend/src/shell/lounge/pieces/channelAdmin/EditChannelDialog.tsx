@@ -6,7 +6,8 @@
  *
  * The draft starts from the channel as it was when the editor opened (and the preset as it loads, following reloads
  * until the user edits it), and only what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this
- * user did not touch. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
+ * user did not touch. The privacy it started from is the one stored with the permissions, and an untouched switch
+ * follows it. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
 import { useCallback, useId, useState, type JSX } from 'react';
 import { Alert, Button, Stack, Tabs, Text, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
@@ -69,7 +70,8 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const [tab, setTab] = useState<EditTab>('general');
   const [base, setBase] = useState<ChannelBase>(() => ({ name: channel.name, isPrivate: channel.isPrivate }));
   const [name, setName] = useState(channel.name);
-  const [isPrivate, setIsPrivate] = useState(channel.isPrivate);
+  // Null while the switch is untouched: it shows the stored privacy
+  const [privacy, setPrivacy] = useState<boolean | null>(null);
   const [presetBase, setPresetBase] = useState<PresetBase | null>(null);
   const [preset, setPreset] = useState<AccessDraft | null>(null);
   const [presetTouched, setPresetTouched] = useState(false);
@@ -88,18 +90,27 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   if (
     !presetTouched &&
     presetData.status === 'success' &&
-    (presetBase === null || presetBase.stored !== presetData.stored || presetBase.revision !== presetData.revision)
+    (presetBase === null ||
+      presetBase.stored !== presetData.stored ||
+      presetBase.revision !== presetData.revision ||
+      presetBase.isPrivate !== presetData.isPrivate)
   ) {
-    setPresetBase({ stored: presetData.stored, revision: presetData.revision, rows: asRows(presetData.overwrites) });
+    setPresetBase({ stored: presetData.stored, revision: presetData.revision, isPrivate: presetData.isPrivate, rows: asRows(presetData.overwrites) });
     setPreset(accessDraftFrom(presetData.stored, asRows(presetData.overwrites)));
   }
 
   const nameError = channelNameError(name);
   const { roles, actor } = presetData;
   const viewSupported = presetData.overridableActions?.includes(VIEW) === true;
-  const privacyChanged = managePermissions && isPrivate !== base.isPrivate;
+  // From the permissions once loaded; an older server does not say, so then as the editor opened
+  const basePrivate = presetBase?.isPrivate ?? base.isPrivate;
+  const isPrivate = privacy ?? basePrivate;
+  const privacyChanged = managePermissions && isPrivate !== basePrivate;
   // A server with View entries saves the privacy with the permissions; an older one with the channel
-  const body = channelUpdateBody({ name, isPrivate: privacyChanged && !viewSupported ? isPrivate : base.isPrivate }, base);
+  const body = channelUpdateBody(
+    { name, isPrivate: privacyChanged && !viewSupported ? isPrivate : basePrivate },
+    { name: base.name, isPrivate: basePrivate },
+  );
   const storedRows = presetBase?.rows ?? NO_ROWS;
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
@@ -108,16 +119,16 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
 
   // The server refuses a save that would hide the channel from the person saving: say so instead.
   const { user } = useCurrentUser();
-  const people = usePrivateChannelMembers(managePermissions && viewSupported && base.isPrivate ? channel.id : null);
+  const people = usePrivateChannelMembers(managePermissions && viewSupported && basePrivate ? channel.id : null);
   const drafted = preset !== null && presetBase !== null ? draftSet(preset, presetBase.stored, storedRows, roles, actor) : null;
-  const privatizing = !base.isPrivate && isPrivate;
+  const privatizing = !basePrivate && isPrivate;
   const locksOut =
     viewSupported &&
     drafted !== null &&
     canView() &&
     // Making it private cannot lock you out: the server adds you to its list
     !privatizing &&
-    (isPrivate !== base.isPrivate || !sameRows(splitView(drafted.rows).view, splitView(storedRows).view)) &&
+    (isPrivate !== basePrivate || !sameRows(splitView(drafted.rows).view, splitView(storedRows).view)) &&
     hidesFromActor({
       rows: drafted.rows,
       isPrivate,
@@ -160,12 +171,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             overwrites: drafted.rows,
             includesView: viewSupported,
             ...(viewSupported && privacyChanged ? { isPrivate } : {}),
+            ...(presetBase?.isPrivate === undefined ? {} : { expectedIsPrivate: presetBase.isPrivate }),
           }
         : null;
     try {
       await save(channel.id, { body, preset: change, expectedRevision: presetBase?.revision }, () =>
         // A retry of the other half starts from what is stored now
-        setBase({ name: name.trim(), isPrivate: body?.isPrivate ?? base.isPrivate }),
+        setBase({ name: name.trim(), isPrivate: body?.isPrivate ?? basePrivate }),
       );
       onClose();
     } catch (cause) {
@@ -220,11 +232,11 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       <ChannelPermissionsPanel
         data={presetData}
         isPrivate={isPrivate}
-        wasPrivate={base.isPrivate}
+        wasPrivate={basePrivate}
         storedRows={storedRows}
         canView={canView()}
         voice={channel.type === 'VOICE'}
-        onPrivateChange={setIsPrivate}
+        onPrivateChange={(value) => setPrivacy(value === basePrivate ? null : value)}
         draft={preset}
         onDraftChange={(next) => {
           setPresetTouched(true);
