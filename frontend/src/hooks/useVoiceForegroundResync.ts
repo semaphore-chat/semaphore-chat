@@ -18,6 +18,7 @@ import {
   DISCONNECT_REASON_PARTICIPANT_REMOVED,
   DISCONNECT_REASON_ROOM_DELETED,
 } from '../features/voice/livekitEvents';
+import { isCallMicMuted } from '../features/voice/callMic';
 import { setVoiceReconnectCanceller } from '../features/voice/reconnectControl';
 import { definitiveRejoinFailure, errorMessageOf } from '../features/voice/voiceEndReason';
 import type { DmVoiceJoinOutcome } from './useVoiceConnection';
@@ -100,7 +101,8 @@ function isReadyToRejoin(): boolean {
  * (n)…") with backoff (REJOIN_BACKOFF_MS), waiting before each attempt until
  * the browser is online and the window visible. It rejoins from live context
  * state (NOT the localStorage saved-connection; its 5-minute expiry is too
- * short for a locked phone) and keeps the mic muted if it was. After the
+ * short for a locked phone) and keeps the mic muted if the user meant it
+ * to be (see callMic.ts) or is deafened. After the
  * last attempt fails, the call ends with VoiceEndReason.ReconnectFailed. A
  * definitive refusal (401 after the session refresh, 403, 404) ends it at
  * once with its own reason; network, timeout and 5xx errors keep retrying.
@@ -222,10 +224,10 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
       return;
     }
 
-    // Read before the rejoin replaces the room: a user who was muted stays
-    // muted (a dead room still reports its last local mic state). No room
-    // at all → unknown → the default (mic on).
-    const startMuted = room?.localParticipant?.isMicrophoneEnabled === false;
+    // A user who was muted or deafened stays muted. Asked before each
+    // attempt (both can change while reconnecting), and not of the dead room:
+    // LiveKit has already dropped its publications, so it always looks muted.
+    const startMuted = () => isCallMicMuted() || latestRef.current.state.isDeafened;
     const deadRoom = room;
     /** After an attempt resolved: did the room it created die already? */
     const attemptRoomIsDead = () => {
@@ -267,7 +269,7 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
           roomDiedDuringAttemptRef.current = false;
           attemptInFlightRef.current = true;
           try {
-            await rejoinOnce(startMuted);
+            await rejoinOnce(startMuted());
           } finally {
             attemptInFlightRef.current = false;
           }
@@ -288,7 +290,11 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
           if (finalReason) {
             // Access lost, channel gone or session over: retrying can't help.
             logger.warn(`[Voice] Rejoin attempt ${attempt} refused (${finalReason}) — not retrying`);
-            await latestRef.current.actions.endVoiceSession(finalReason, errorMessageOf(error));
+            await latestRef.current.actions.endVoiceSession(
+              finalReason,
+              errorMessageOf(error),
+              ...(startMuted() ? [true] : []),
+            );
             return;
           }
           lastError = error;
@@ -302,7 +308,7 @@ export function useVoiceForegroundResync({ room, getRoom, state, actions }: UseV
         VoiceEndReason.ReconnectFailed,
         message,
         // The notice offers Retry, which must not turn the mic on
-        ...(startMuted ? [true] : []),
+        ...(startMuted() ? [true] : []),
       );
     } catch (error) {
       if (!(error instanceof LoopAborted)) {

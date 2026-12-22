@@ -1,6 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { createElement, type ReactNode } from 'react';
 import { renderHook, act } from '@testing-library/react';
 import { createTestWrapper, createTestQueryClient } from '../test-utils';
+import { VoiceProvider } from '../../contexts/VoiceProvider';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../api-client/client');
@@ -81,8 +83,10 @@ describe('useLocalMediaState', () => {
 
   function renderUseLocalMediaState() {
     const queryClient = createTestQueryClient();
+    const TestWrapper = createTestWrapper({ queryClient });
     return renderHook(() => useLocalMediaState(), {
-      wrapper: createTestWrapper({ queryClient }),
+      wrapper: ({ children }: { children: ReactNode }) =>
+        createElement(VoiceProvider, null, createElement(TestWrapper, null, children)),
     });
   }
 

@@ -8,6 +8,7 @@ import { ROOM_EVENT, CONNECTION_STATE } from '../../features/voice/livekitEvents
 import { cancelVoiceReconnect } from '../../features/voice/reconnectControl';
 import { createElectronWrapper } from '../test-utils/wrappers';
 import { createFakeElectronAPI } from '../test-utils/fakeElectronAPI';
+import { setCallMicMuted } from '../../features/voice/callMic';
 
 const mockDispatch = vi.fn();
 
@@ -29,7 +30,6 @@ interface MockRoom {
   startAudio: ReturnType<typeof vi.fn>;
   on: ReturnType<typeof vi.fn>;
   off: ReturnType<typeof vi.fn>;
-  localParticipant?: { isMicrophoneEnabled: boolean };
 }
 
 function createMockRoom(overrides: Partial<MockRoom> = {}): MockRoom {
@@ -134,6 +134,7 @@ const deadRoom = () => createMockRoom({ state: CONNECTION_STATE.Disconnected });
 describe('useVoiceForegroundResync', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    setCallMicMuted(false);
     vi.useFakeTimers();
     setVisibility('visible');
     setOnline(true);
@@ -169,25 +170,12 @@ describe('useVoiceForegroundResync', () => {
       expect(actions.endVoiceSession).not.toHaveBeenCalled();
     });
 
-    it('rejoins muted when the dead room had the mic off ("Join muted" survives a resync)', async () => {
-      const room = { ...deadRoom(), localParticipant: { isMicrophoneEnabled: false } };
-      const actions = createActions();
-      renderHook(() =>
-        useVoiceForegroundResync({ room: room as unknown as Room, state: createVoiceState(), actions })
-      );
-
-      await fireVisibilityChange();
-      await advance(REJOIN_BACKOFF_MS[0]);
-
-      expect(actions.joinVoiceChannel.mock.calls[0][5]).toEqual({ startMuted: true, quiet: true });
-    });
-
     it('keeps the mic muted across every retry', async () => {
-      const room = { ...deadRoom(), localParticipant: { isMicrophoneEnabled: false } };
+      setCallMicMuted(true);
       const actions = createActions();
       actions.joinVoiceChannel.mockRejectedValueOnce(new Error('offline'));
       renderHook(() =>
-        useVoiceForegroundResync({ room: room as unknown as Room, state: createVoiceState(), actions })
+        useVoiceForegroundResync({ room: deadRoom() as unknown as Room, state: createVoiceState(), actions })
       );
 
       await fireVisibilityChange();
@@ -195,19 +183,6 @@ describe('useVoiceForegroundResync', () => {
 
       expect(actions.joinVoiceChannel).toHaveBeenCalledTimes(2);
       expect(actions.joinVoiceChannel.mock.calls[1][5]).toEqual({ startMuted: true, quiet: true });
-    });
-
-    it('rejoins with the mic on when the dead room had it on', async () => {
-      const room = { ...deadRoom(), localParticipant: { isMicrophoneEnabled: true } };
-      const actions = createActions();
-      renderHook(() =>
-        useVoiceForegroundResync({ room: room as unknown as Room, state: createVoiceState(), actions })
-      );
-
-      await fireVisibilityChange();
-      await advance(REJOIN_BACKOFF_MS[0]);
-
-      expect(actions.joinVoiceChannel.mock.calls[0][5]).toEqual({ startMuted: false, quiet: true });
     });
 
     it('rejoins via joinDmVoice for DM contexts', async () => {
@@ -235,12 +210,12 @@ describe('useVoiceForegroundResync', () => {
     });
 
     it('keeps a DM call muted across the rejoin, and hands that to the Retry after giving up', async () => {
-      const room = { ...deadRoom(), localParticipant: { isMicrophoneEnabled: false } };
+      setCallMicMuted(true);
       const actions = createActions();
       actions.joinDmVoice.mockRejectedValue(new Error('offline'));
       renderHook(() =>
         useVoiceForegroundResync({
-          room: room as unknown as Room,
+          room: deadRoom() as unknown as Room,
           state: createVoiceState({
             contextType: VoiceSessionType.Dm,
             currentChannelId: null,
