@@ -255,6 +255,26 @@ class AuthStoreTest {
         assertTrue(backend.resets.isEmpty())
     }
 
+    /**
+     * A reset link opens its screen while the store, on another thread, is still dropping what was
+     * there before: the drop never takes the new one's token.
+     */
+    @Test
+    fun aResetOpenedWhileTheLastOneIsDroppedKeepsItsToken() {
+        val scope = CoroutineScope(Dispatchers.Default)
+        val threaded = AuthStore(backend, scope, navigator, Rules, backend.view)
+        try {
+            repeat(20_000) { round ->
+                threaded.openResetFromLink(server, "tok:$round")
+                threaded.onResetPasswordChange("long-enough")
+                threaded.onResetConfirmChange("long-enough")
+                assertTrue("round $round can be sent", threaded.reset.value?.canSubmit == true)
+            }
+        } finally {
+            scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+        }
+    }
+
     /** Core's rule over the library: an emoji passphrase of 70 characters is 140 UTF-16 units. */
     @Test
     fun theResetButtonCountsCharactersAsTheServerDoes() {
