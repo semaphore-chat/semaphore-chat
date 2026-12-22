@@ -529,6 +529,50 @@ export const ChannelEditNameOnly = settingsStory('channels', {
   clicks: () => [...rowAction('Edit #general', '#general', 'Edit channel')],
 });
 
+/** The channel's permissions changed under the editor: the draft stays, and it says what is saved now. */
+function channelConflictStory(theirs: unknown[], roles = STORY_ROLES) {
+  // The first load is Normal; after the refused save the stored set is `theirs`.
+  let moved = false;
+  return channelStory('channels', {
+    handlers: [
+      http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles })),
+      http.get('/api/channels/:id/overwrites', ({ params }) =>
+        HttpResponse.json({ channelId: params.id, preset: moved ? 'CUSTOM' : 'NORMAL', overwrites: moved ? theirs : [], revision: moved ? 'r2' : 'r1' }),
+      ),
+      http.put('/api/channels/:id/overwrites', () => {
+        moved = true;
+        return HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 });
+      }),
+    ],
+    clicks: () => [
+      ...rowAction('Edit #general', '#general', 'Edit channel'),
+      wait(300),
+      click('[role="tab"]', 'Permissions'),
+      () => {
+        const option = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] label')).find((label) => label.textContent?.startsWith('Read-only'));
+        option?.click();
+        return option !== undefined;
+      },
+      wait(200),
+      click('[role="dialog"] button', 'Save changes'),
+    ],
+  });
+}
+export const ChannelEditConflict = channelConflictStory(CUSTOM_OVERWRITES);
+
+const LONG_ROLES = Array.from({ length: 9 }, (_, i) => ({
+  ...STORY_ROLES[0],
+  id: `r-long-${i}`,
+  name: `Release coordination and announcements team ${i + 1}`,
+  position: 200 + i,
+}));
+/** A long stored set on a phone: the message is in view after the refused save. */
+export const ChannelEditConflictLongSet = channelConflictStory(
+  LONG_ROLES.map((role) => ({ targetType: 'ROLE', roleId: role.id, allow: ['CREATE_MESSAGE'], deny: ['ATTACH_FILES', 'CREATE_REACTION'] })),
+  [...STORY_ROLES, ...LONG_ROLES],
+);
+ChannelEditConflictLongSet.meta = { viewports: ['phone'] };
+
 /** Private channels: the first private channel's members, Remove on each, Add members. */
 export const PrivateChannels = channelStory('private-channels');
 
@@ -729,6 +773,13 @@ export const RolesNoAccess = rolesStory({ actions: ['READ_MEMBER'] });
 
 /** On a phone a role's controls are one More menu. */
 export const RolesPhoneMenu = rolesStory({ clicks: () => [click('button', 'More for Event host')] });
+
+/** A role saved while another admin changed it: the server kept both, and the toast says so. */
+export const RoleSaveMerged = rolesStory({
+  // What comes back differs from what was sent, as after a merge.
+  handlers: [http.put(`${ROLES_URL}/:roleId`, () => HttpResponse.json({ id: 'r-host', name: 'Event host', position: 10, isDefault: false, createdAt: AT, actions: ['CREATE_MESSAGE'] }))],
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), click('[role="dialog"] button', 'Save changes')],
+});
 RolesPhoneMenu.meta = { viewports: ['phone'] };
 
 /** Delete a role: the question. */

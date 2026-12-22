@@ -53,6 +53,7 @@ import type {
 import { RBAC_ACTIONS, ACTION_LABELS, type RbacAction } from '../constants/rbacActions';
 import { useAllCommunityMembers } from '../hooks/useAllCommunityMembers';
 import { useCurrentUser } from '../hooks/useCurrentUser';
+import { expectedRevisionField } from '../utils/concurrentEdits';
 import { invalidateChannelMembershipQueries, invalidateChannelQueries } from '../utils/queryInvalidation';
 import { invalidateChannelPermissionQueries } from '../socket-hub/handlers/communityHandlers';
 import { getHttpStatus } from '../utils/httpError';
@@ -114,9 +115,15 @@ export function channelNameError(name: string): string | null {
   return null;
 }
 
-/** Pure: words for a failed create or rename (the server's 409 is a name already taken). */
+/** Pure: a 409 for a taken name. The server's other 409 says the channel "just changed" during the save. */
+export function channelNameTaken(error: unknown): boolean {
+  return getHttpStatus(error) === 409 && !getErrorMessage(error, '').includes('just changed');
+}
+
+/** Pure: words for a failed create or rename. */
 export function channelSaveMessage(error: unknown, verb: 'create' | 'save'): string {
-  if (getHttpStatus(error) === 409) return 'A channel with that name already exists. Pick another name.';
+  if (channelNameTaken(error)) return 'A channel with that name already exists. Pick another name.';
+  if (getHttpStatus(error) === 409) return getErrorMessage(error, '');
   if (getHttpStatus(error) === 403) {
     return verb === 'create' ? "You can't create channels here any more." : getErrorMessage(error, "You can't change this channel any more.");
   }
@@ -283,13 +290,33 @@ export function summarizeOverwrites(
   });
 }
 
+const PRESET_NAMES: Record<PresetId, string> = { NORMAL: 'Normal', READ_ONLY: 'Read-only', ANNOUNCEMENT: 'Announcement' };
+
+/** Pure: the stored set in words, for a refused save: the preset's name where it is one, then each overwrite. */
+export function storedSetLines(overwrites: readonly ChannelOverwriteDto[], roles: readonly Pick<PresetRole, 'id' | 'name'>[]): string[] {
+  if (overwrites.length === 0) return ['Normal: everyone can talk'];
+  const { preset } = detectPreset([...overwrites]);
+  const lines = summarizeOverwrites(overwrites, roles);
+  return preset === 'CUSTOM' ? lines : [PRESET_NAMES[preset], ...lines];
+}
+
 export interface ChannelPresetData {
   status: 'pending' | 'error' | 'success';
   roles: PresetRole[];
   actor: PresetActor;
   stored: DetectedPreset;
   overwrites: ChannelOverwriteDto[];
+  /** The stored set's `revision`; undefined before it loads, and from an older server. */
+  revision?: string;
   refetch(): void;
+  /** Loads the stored set again; null when that fails. */
+  reload(): Promise<PresetBase | null>;
+}
+
+/** The stored preset an editor's draft started from, with its revision. */
+export interface PresetBase {
+  stored: DetectedPreset;
+  revision?: string;
 }
 
 const NO_ROLES: PresetRole[] = [];
@@ -332,7 +359,11 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     void refetchMine();
     void refetchOverwrites();
   }, [refetchRoles, refetchMine, refetchOverwrites]);
-  return { status, roles, actor, stored, overwrites, refetch };
+  const reload = useCallback(async () => {
+    const { data, isError } = await refetchOverwrites();
+    return isError || !data ? null : { stored: detectPreset(data.overwrites), revision: data.revision };
+  }, [refetchOverwrites]);
+  return { status, roles, actor, stored, overwrites, revision: overwritesQuery.data?.revision, refetch, reload };
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -371,7 +402,7 @@ export function channelUpdateBody(draft: ChannelBase, base: ChannelBase): Update
 export function useSaveChannel(): {
   save(
     channelId: string,
-    changes: { body: UpdateChannelDto | null; preset: BuiltPreset | null },
+    changes: { body: UpdateChannelDto | null; preset: BuiltPreset | null; expectedRevision?: string },
     onChannelSaved?: () => void,
   ): Promise<void>;
   saving: boolean;
@@ -382,7 +413,11 @@ export function useSaveChannel(): {
   const { mutateAsync: patch } = update;
   const { mutateAsync: put } = replace;
   const save = useCallback(
-    async (channelId: string, { body, preset }: { body: UpdateChannelDto | null; preset: BuiltPreset | null }, onChannelSaved?: () => void) => {
+    async (
+      channelId: string,
+      { body, preset, expectedRevision }: { body: UpdateChannelDto | null; preset: BuiltPreset | null; expectedRevision?: string },
+      onChannelSaved?: () => void,
+    ) => {
       try {
         if (body !== null) {
           try {
@@ -397,7 +432,11 @@ export function useSaveChannel(): {
             await put({
               path: { id: channelId },
               // The shared builder's plain strings are the DTO's enum values.
-              body: { preset: preset.preset, overwrites: preset.overwrites as ReplaceOverwriteInputDto[] },
+              body: {
+                preset: preset.preset,
+                overwrites: preset.overwrites as ReplaceOverwriteInputDto[],
+                ...expectedRevisionField(expectedRevision),
+              },
             });
           } catch (error) {
             throw new ChannelSaveError('permissions', error);

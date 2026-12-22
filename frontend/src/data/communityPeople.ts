@@ -41,6 +41,7 @@ import type {
 import { ACTION_DESCRIPTIONS, ACTION_LABELS, PERMISSION_GROUPS, RBAC_ACTIONS, type RbacAction } from '../constants/rbacActions';
 import { useAllCommunityMembers } from '../hooks/useAllCommunityMembers';
 import { useDebounce } from '../hooks/useDebounce';
+import { keptOtherChanges, roleUpdateBody } from '../utils/concurrentEdits';
 import { invalidateAllRoleQueries, invalidateMemberQueries, invalidateModerationQueries, invalidateTimeoutQueries } from '../utils/queryInvalidation';
 import { getErrorMessage } from '../utils/format';
 import { getHttpStatus } from '../utils/httpError';
@@ -125,9 +126,12 @@ export function roleNameError(name: string): string | null {
   return null;
 }
 
-/** Pure: words for a failed create or save (the server's 409 is a name already taken). */
+/** Pure: words for a failed create or save. A 409 is a taken name, or a role that changed meanwhile. */
 export function roleSaveMessage(error: unknown, verb: 'create' | 'save'): string {
-  if (getHttpStatus(error) === 409) return 'A role with that name already exists. Pick another name.';
+  if (getHttpStatus(error) === 409) {
+    const message = getErrorMessage(error, '');
+    return message === '' || message.includes('already exists') ? 'A role with that name already exists. Pick another name.' : message;
+  }
   if (getHttpStatus(error) === 403) {
     return verb === 'create'
       ? getErrorMessage(error, "You can't create roles here any more.")
@@ -191,7 +195,8 @@ export interface RoleDraft {
 /** Create, rename, edit, delete, move and reset the community's roles. Every change refreshes the roles everywhere. */
 export function useRoleAdmin(communityId: string): {
   create(input: RoleDraft): Promise<void>;
-  update(roleId: string, input: RoleDraft): Promise<void>;
+  /** `opened` is the role as the editor opened it. Resolves true when someone else's changes were kept too. */
+  update(opened: Pick<RoleDto, 'id' | 'name' | 'actions'>, input: RoleDraft): Promise<boolean>;
   remove(roleId: string): Promise<void>;
   reorder(roleIds: string[]): Promise<void>;
   resetDefaults(): Promise<void>;
@@ -221,9 +226,10 @@ export function useRoleAdmin(communityId: string): {
     [communityId, createRole],
   );
   const update = useCallback(
-    async (roleId: string, { name, actions }: RoleDraft) => {
-      const body: UpdateRoleDto = { name: name.trim(), actions: actions as UpdateRoleDto['actions'] };
-      await updateRole({ path: { communityId, roleId }, body });
+    async (opened: Pick<RoleDto, 'id' | 'name' | 'actions'>, { name, actions }: RoleDraft) => {
+      const body: UpdateRoleDto = roleUpdateBody(opened, { name, actions: actions as RoleDto['actions'] });
+      const saved = await updateRole({ path: { communityId, roleId: opened.id }, body });
+      return keptOtherChanges(actions, saved.actions);
     },
     [communityId, updateRole],
   );

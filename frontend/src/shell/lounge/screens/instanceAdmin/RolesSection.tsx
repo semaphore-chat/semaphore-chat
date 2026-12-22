@@ -32,6 +32,7 @@ import {
 } from '../../../../data/adminRoles';
 import type { AdminRolesRights } from '../../../../data/instanceAdmin';
 import { ACTION_LABELS } from '../../../../constants/rbacActions';
+import { MERGED_ROLE_MESSAGE } from '../../../../utils/concurrentEdits';
 import { getErrorMessage } from '../../../../utils/format';
 import { logger } from '../../../../utils/logger';
 import { AdminHeading, EmptyLine, LoadError, LoadingRows, NoAccess } from './parts';
@@ -147,13 +148,10 @@ export function RolesSection({ rights, onBack }: { rights: AdminRolesRights; onB
           onCancel={() => setEditor(null)}
           onSave={async (draft) => {
             try {
+              let message = `Created ${draft.name}`;
               if (editor.role === null) await create(draft.name, draft.actions);
-              else await update(editor.role.id, draft.name, draft.actions);
-              toasts.show({
-                id: 'admin-role-saved',
-                tone: 'positive',
-                message: editor.role === null ? `Created ${draft.name}` : `Saved ${draft.name}`,
-              });
+              else message = (await update(editor.role, draft.name, draft.actions)) ? MERGED_ROLE_MESSAGE : `Saved ${draft.name}`;
+              toasts.show({ id: 'admin-role-saved', tone: 'positive', message });
               setEditor(null);
             } catch (error) {
               logger.error('Failed to save a role:', error);

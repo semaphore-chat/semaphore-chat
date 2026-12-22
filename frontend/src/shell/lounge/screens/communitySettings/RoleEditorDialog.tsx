@@ -2,7 +2,9 @@
  * The role editor (#848 C4, U3b), from Roles' Create and Edit: the name (fixed for the default roles), every permission
  * as a switch row with a plain label and a one-line description, grouped under headings and filtered by a search
  * field, and the role's people when the user may assign it (`UPDATE_MEMBER`). A count of the chosen permissions is
- * shown once. Save sends the name and the permission set; the sheet stays open with the server's words on failure.
+ * shown once. Save sends the
+ * permission set with the one it opened with, and the name if it changed; the sheet stays open with the server's words
+ * on failure.
  */
 import { useState, type JSX } from 'react';
 import {
@@ -35,6 +37,7 @@ import {
 } from '../../../../data/communityPeople';
 import type { RoleDto } from '../../../../api-client/types.gen';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { MERGED_ROLE_MESSAGE } from '../../../../utils/concurrentEdits';
 import { getErrorMessage } from '../../../../utils/format';
 import { logger } from '../../../../utils/logger';
 
@@ -227,8 +230,8 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
         await create(draft);
         toasts.show({ id: 'role-created', tone: 'positive', message: `Created ${name.trim()}` });
       } else {
-        await update(role.id, draft);
-        toasts.show({ id: 'role-saved', tone: 'positive', message: `Saved ${name.trim()}` });
+        const merged = await update(role, draft);
+        toasts.show({ id: 'role-saved', tone: 'positive', message: merged ? MERGED_ROLE_MESSAGE : `Saved ${name.trim()}` });
       }
       onClose();
     } catch (error) {

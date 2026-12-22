@@ -295,13 +295,51 @@ describe('Roles', () => {
       expect(requests).toContainEqual({
         method: 'PUT',
         path: 'roles/r-host',
-        body: { name: 'Game night', actions: ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER'] },
+        body: { name: 'Game night', actions: ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER'], baseActions: ['CREATE_MESSAGE', 'CREATE_REACTION'] },
       }),
     );
     await user.click(await screen.findByRole('button', { name: 'Edit Community Admin' }));
     const adminSheet = await screen.findByRole('dialog', { name: 'Edit Community Admin' });
     expect(within(adminSheet).getByRole('textbox', { name: /Role name/ })).toBeDisabled();
     expect(within(adminSheet).getByText("This is a default role. You can change its permissions, but not its name, and it can't be deleted.")).toBeInTheDocument();
+  });
+
+  it('omits an unchanged name, and says when another admin’s changes were kept', async () => {
+    server.use(
+      http.put(`${API}/roles/community/c-1/:roleId`, async ({ request }) => {
+        await record(request, 'roles/r-host');
+        return HttpResponse.json({ ...HOST, actions: [...HOST.actions, 'KICK_USER', 'BAN_USER'] });
+      }),
+    );
+    const { user } = renderAt('/community/c-1/settings/roles');
+    await user.click(await screen.findByRole('button', { name: 'Edit Event host' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit Event host' });
+    await user.click(within(sheet).getByRole('switch', { name: 'Kick users' }));
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText("Saved. Changes made in the meantime were kept.")).toBeInTheDocument();
+    expect(requests).toContainEqual({
+      method: 'PUT',
+      path: 'roles/r-host',
+      body: { actions: ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER'], baseActions: ['CREATE_MESSAGE', 'CREATE_REACTION'] },
+    });
+  });
+
+  it('sends the actions the editor opened with, not the ones a reload brought', async () => {
+    const { user, queryClient } = renderAt('/community/c-1/settings/roles');
+    await user.click(await screen.findByRole('button', { name: 'Edit Event host' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Edit Event host' });
+    await user.click(within(sheet).getByRole('switch', { name: 'Kick users' }));
+    roles = roles.map((r) => (r.id === HOST.id ? { ...r, actions: [...r.actions, 'BAN_USER'] } : r));
+    await queryClient.invalidateQueries();
+    await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+    await user.click(within(sheet).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() =>
+      expect(requests).toContainEqual({
+        method: 'PUT',
+        path: 'roles/r-host',
+        body: { actions: ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER'], baseActions: ['CREATE_MESSAGE', 'CREATE_REACTION'] },
+      }),
+    );
   });
 
   it('a refused rename keeps the editor open with the server’s reason; a failed delete keeps its question open', async () => {

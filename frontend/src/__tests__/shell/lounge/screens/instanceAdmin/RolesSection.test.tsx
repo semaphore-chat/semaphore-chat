@@ -90,7 +90,7 @@ describe('RolesSection', () => {
     await user.clear(name);
     await user.type(name, 'Support');
     await user.click(within(dialog).getByRole('button', { name: 'Save changes' }));
-    expect(m.update).toHaveBeenCalledWith('r-mod', 'Support', ['BAN_USER']);
+    expect(m.update).toHaveBeenCalledWith(role(), 'Support', ['BAN_USER']);
   });
 
   it('deletes a role after the question', async () => {
