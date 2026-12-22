@@ -4,6 +4,28 @@ use std::path::Path;
 
 use anyhow::Context;
 
+/// Fields a contract lists that no server has ever sent (`@Exclude()` on the backend). A
+/// contract pinned before the backend hid them requires them, and decoding every real reply
+/// then fails, so they are dropped whatever the pin and the floor say.
+const NEVER_SENT: &[(&str, &str)] = &[
+    ("FileUploadResponseDto", "storagePath"),
+    ("FileUploadResponseDto", "thumbnailPath"),
+];
+
+fn drop_never_sent(spec: &mut serde_json::Value) {
+    for (schema, field) in NEVER_SENT {
+        let Some(schema) = spec.pointer_mut(&format!("/components/schemas/{schema}")) else {
+            continue;
+        };
+        if let Some(properties) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
+            properties.remove(*field);
+        }
+        if let Some(required) = schema.get_mut("required").and_then(|r| r.as_array_mut()) {
+            required.retain(|name| name.as_str() != Some(*field));
+        }
+    }
+}
+
 /// Loads `openapi.json`, then removes what progenitor cannot express or should not own.
 ///
 /// 1. `multipart/form-data` request bodies. Progenitor rejects them; `POST /api/file-upload`
@@ -18,6 +40,7 @@ pub fn load(path: &Path) -> anyhow::Result<serde_json::Value> {
     let raw =
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let mut spec: serde_json::Value = serde_json::from_str(&raw).context("parsing openapi.json")?;
+    drop_never_sent(&mut spec);
 
     let paths = spec
         .get_mut("paths")

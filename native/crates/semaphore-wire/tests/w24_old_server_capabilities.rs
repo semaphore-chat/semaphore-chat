@@ -93,7 +93,6 @@ fn an_old_servers_upload_response_decodes_without_has_thumbnail() {
         "id": "f-1", "filename": "a.png", "mimeType": "image/png", "size": 10, "checksum": "c",
         "uploadedById": "u", "uploadedAt": "2026-09-22T18:00:00.000Z", "deletedAt": null,
         "fileUserId": null, "fileCommunityId": null, "fileMessageId": "m",
-        "storagePath": "/x", "thumbnailPath": null,
     });
     let decoded: FileUploadResponseDto = serde_json::from_value(upload).expect("decodes");
     assert_eq!(decoded.has_thumbnail, None);
