@@ -1254,6 +1254,16 @@ impl LiveKitEngine {
         self.inner.delay_mic_publish_ms.store(ms, Ordering::SeqCst);
     }
 
+    /// Tests: a mic the room took away is taken down here too, and nothing is still at it.
+    #[doc(hidden)]
+    pub fn mic_withdrawn_for_test(&self) -> bool {
+        let gate = lock(&self.inner.mic_reconcile).clone();
+        self.inner
+            .current_room()
+            .is_some_and(|room| !has_mic_publication(&room))
+            && gate.try_lock().is_ok()
+    }
+
     /// Tests: the next `count` mic publishes fail at once, as a publish that errors would.
     #[doc(hidden)]
     pub fn fail_mic_publishes_for_test(&self, count: u64) {
