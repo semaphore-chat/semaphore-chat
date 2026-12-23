@@ -4,7 +4,7 @@
  * SettingsFrame (its shell pieces are stand-ins, as in UserSettings.test) and the server through MSW.
  */
 import React from 'react';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { screen, waitFor, within, act } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { Route, Routes, useLocation, useParams } from 'react-router-dom';
@@ -19,7 +19,6 @@ import {
   communitySettingsSectionScreen,
 } from '../../../shell/lounge/screens/CommunitySettingsScreen';
 import { expiryText, fromNow, usesText } from '../../../shell/lounge/screens/communitySettings/InvitesSection';
-import { nameConfirmed } from '../../../shell/lounge/screens/communitySettings/DeleteCommunityDialog';
 import { communityControllerFindOneQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
@@ -474,9 +473,9 @@ describe('Community settings: Delete community', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
     const confirm = within(dialog).getByRole('button', { name: 'Delete community' });
     expect(confirm).toBeDisabled();
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch');
     expect(confirm).toBeDisabled();
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), ' Co-op');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), ' Co-op');
     expect(confirm).toBeEnabled();
     await user.click(confirm);
     await waitFor(() => expect(requests).toEqual([{ method: 'DELETE', path: 'community' }]));
@@ -498,7 +497,7 @@ describe('Community settings: Delete community', () => {
     const { user } = renderAt('/community/c-1/settings/overview');
     await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch Co-op');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch Co-op');
     await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
     await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
     expect(leave).toHaveBeenCalledTimes(1);
@@ -510,15 +509,138 @@ describe('Community settings: Delete community', () => {
     const { user } = renderAt('/community/c-1/settings/overview');
     await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch Co-op');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch Co-op');
     await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
     await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
     expect(leave).not.toHaveBeenCalled();
   });
 
-  it('matches the typed name after NFC, so a decomposed accent confirms', () => {
-    expect(nameConfirmed('Cafe\u0301', 'Café')).toBe(true);
-    expect(nameConfirmed('Café', 'Café')).toBe(true);
-    expect(nameConfirmed('', '')).toBe(false);
+  it('focuses the field, confirms with Enter once the name matches, and keeps the typed text when it fails', async () => {
+    server.use(
+      http.delete(`${API}/community/c-1`, () => new HttpResponse(null, { status: 500 })),
+    );
+    const { user } = renderAt('/community/c-1/settings/overview');
+    await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
+    const field = within(dialog).getByRole('textbox', { name: 'Community name' });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAccessibleDescription('Type \u201cCouch Co-op\u201d to confirm.');
+    await user.type(field, 'couch co-op{Enter}');
+    expect(dialog).not.toHaveTextContent("Couldn't delete the community");
+    await user.clear(field);
+    await user.type(field, '  Couch Co-op {Enter}');
+    await within(dialog).findByText("Couldn't delete the community. Try again.");
+    expect(field).toHaveValue('  Couch Co-op ');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Opened again, the field starts empty.
+    await user.click(within(nav()).getByRole('button', { name: 'Delete community' }));
+    expect(await screen.findByRole('textbox', { name: 'Community name' })).toHaveValue('');
   });
 });
+
+describe('Community settings: a delete whose answer comes late or says it is gone', () => {
+  /** A DELETE that answers when the test says so. */
+  function heldDelete() {
+    let answer: (status: number) => void = () => {};
+    server.use(
+      http.delete(`${API}/community/c-1`, async ({ request }) => {
+        await record(request, 'community');
+        const status = await new Promise<number>((resolve) => {
+          answer = resolve;
+        });
+        return new HttpResponse(null, { status });
+      }),
+    );
+    return (status: number) => answer(status);
+  }
+
+  const refusedDelete = (status: number) =>
+    http.delete(`${API}/community/c-1`, () => HttpResponse.json({ statusCode: status, message: 'no' }, { status }));
+  const mine = (...ids: string[]) =>
+    http.get(`${API}/community/mine`, () => HttpResponse.json(ids.map((id) => community({ id }))));
+
+  type User = ReturnType<typeof renderAt>['user'];
+
+  /** Sends the delete and lets the 30 seconds pass. */
+  async function sendAndTimeOut(user: User) {
+    await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch Co-op');
+    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    await waitFor(() => expect(requests).toHaveLength(1));
+    await act(() => vi.advanceTimersByTimeAsync(30_000));
+    await within(dialog).findByText(/This is taking too long/);
+    return dialog;
+  }
+
+  const expectHome = async () => {
+    await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
+    expect(toast()).toHaveTextContent('Deleted Couch Co-op');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  };
+
+  beforeEach(() => vi.useFakeTimers({ shouldAdvanceTime: true }));
+  afterEach(() => vi.useRealTimers());
+
+  const setup = () => renderAt('/community/c-1/settings/overview');
+
+  it('goes home when the delete succeeds while the dialog shows the timeout', async () => {
+    const answer = heldDelete();
+    const { user } = setup();
+    await sendAndTimeOut(user);
+    await act(async () => answer(204));
+    await expectHome();
+  });
+
+  it('goes home when the delete succeeds after the dialog was cancelled', async () => {
+    const answer = heldDelete();
+    const { user } = setup();
+    const dialog = await sendAndTimeOut(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await act(async () => answer(204));
+    await expectHome();
+  });
+
+  it('only says so when the user is already elsewhere', async () => {
+    const answer = heldDelete();
+    const { user } = setup();
+    const dialog = await sendAndTimeOut(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    notePathname('/direct-messages');
+    await act(async () => answer(204));
+    await waitFor(() => expect(toast()).toHaveTextContent('Deleted Couch Co-op'));
+    expect(where()).toHaveTextContent('/community/c-1/settings/overview');
+  });
+
+  it('counts "not found" on a retry as deleted', async () => {
+    heldDelete();
+    const { user } = setup();
+    const dialog = await sendAndTimeOut(user);
+    server.use(refusedDelete(404));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    await expectHome();
+  });
+
+  // What the server answers to anyone but the instance owner: their roles went with the community.
+  it('counts "forbidden" on a retry as deleted once the community is not among mine', async () => {
+    heldDelete();
+    const { user } = setup();
+    const dialog = await sendAndTimeOut(user);
+    server.use(refusedDelete(403), mine('c-2'));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    await expectHome();
+  });
+
+  it('keeps a "forbidden" retry a failure while the community is still mine', async () => {
+    heldDelete();
+    const { user } = setup();
+    const dialog = await sendAndTimeOut(user);
+    server.use(refusedDelete(403), mine('c-1'));
+    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    await within(dialog).findByText("Couldn't delete the community. Try again.");
+    expect(where()).toHaveTextContent('/community/c-1/settings/overview');
+  });
+});
+

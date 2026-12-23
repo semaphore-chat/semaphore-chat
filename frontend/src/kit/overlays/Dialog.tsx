@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, type JSX, type ReactNode } from 'react';
+import { useEffect, useId, useRef, type JSX, type ReactNode, type RefObject } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -21,6 +21,8 @@ export interface DialogProps {
   children?: ReactNode;
   /** Kit Buttons. Put the safe action first: focus starts on the first one. */
   actions: ReactNode;
+  /** Where focus starts instead, for a dialog whose first step is in its content (a field to type in). */
+  initialFocus?: RefObject<HTMLElement | null>;
   size?: 'sm' | 'md';
   /**
    * What scrolls when the content is taller than the screen. `'dialog'`: the whole box. `'body'`: only the content,
@@ -63,11 +65,12 @@ const Actions = styled('div')({
 
 const FOCUSABLE = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled])';
 
-/** Moves focus to the first control in the actions row when the dialog opens. */
-function Foot({ children }: { children: ReactNode }): JSX.Element {
+/** Moves focus to `initialFocus`, else to the first control in the actions row, when the dialog opens. */
+function Foot({ children, initialFocus }: { children: ReactNode; initialFocus?: RefObject<HTMLElement | null> }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null);
+  const first = useRef(initialFocus);
   useEffect(() => {
-    ref.current?.querySelector<HTMLElement>(FOCUSABLE)?.focus();
+    (first.current?.current ?? ref.current?.querySelector<HTMLElement>(FOCUSABLE))?.focus();
   }, []);
   return <Actions ref={ref}>{children}</Actions>;
 }
@@ -89,6 +92,7 @@ export function Dialog({
   description,
   children,
   actions,
+  initialFocus,
   size = 'sm',
   scroll = 'dialog',
 }: DialogProps): JSX.Element {
@@ -118,7 +122,7 @@ export function Dialog({
       <ModalTitle id={titleId}>{title}</ModalTitle>
       {description && <Description id={descriptionId}>{description}</Description>}
       {children !== undefined && <Content>{children}</Content>}
-      <Foot>{actions}</Foot>
+      <Foot initialFocus={initialFocus}>{actions}</Foot>
     </Modal>
   );
 }

@@ -335,7 +335,7 @@ test.describe('Leaving a community on a touch device (412 px)', () => {
       await page.getByRole('menuitem', { name: 'Community settings' }).tap();
       await page.getByRole('button', { name: 'Delete community' }).tap();
       const dialog = page.getByRole('dialog', { name: `Delete ${world.c1.name}?` });
-      await dialog.getByRole('textbox', { name: /Type the community's name/ }).fill(world.c1.name);
+      await dialog.getByRole('textbox', { name: /Community name/ }).fill(world.c1.name);
       await dialog.getByRole('button', { name: 'Delete community' }).tap();
 
       await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);

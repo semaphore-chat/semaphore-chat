@@ -54,6 +54,11 @@ export function notePathname(pathname: string): void {
   currentPathname = pathname;
 }
 
+/** The Lounge path shown now, or null (none yet, or the old shell shows). */
+export function shownPathname(): string | null {
+  return currentPathname;
+}
+
 /**
  * The current Lounge path is about to be replaced by another (a redirect, `replace: true`): the path shown before it
  * stays the previous one, instead of the replaced path (whose entry is gone from the history).

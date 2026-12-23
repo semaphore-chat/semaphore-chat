@@ -197,6 +197,14 @@ class DialogTest {
             Triple("Cafe", "Caf\u00e9", false),
             Triple("Cafe\u0301", "Caf\u00e9", false),
             Triple("\ud83d\ude80 Launch", "\ud83d\ude80 Launch", true),
+            // One set of edge spaces in every client: Unicode White_Space and U+FEFF.
+            Triple("\uFEFFLumen", "Lumen", true),
+            Triple("Lumen", "\uFEFFLumen", true),
+            Triple("\u0085Lumen\u0085", "Lumen", true),
+            Triple("\u00A0Lumen\u3000", "Lumen", true),
+            Triple("\u001CLumen", "Lumen", false),
+            Triple("Lumen\u200B", "Lumen", false),
+            Triple("\uFEFF", "\uFEFF", false),
         ).forEach { (typed, phrase, ok) -> assertEquals("$typed vs $phrase", ok, confirmsPhrase(typed, phrase)) }
     }
 }

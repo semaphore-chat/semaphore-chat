@@ -59,6 +59,63 @@ export const FailedLongText = () => (
   />
 );
 
+const COMMUNITY_COPY = {
+  title: 'Delete Lumen Studio?',
+  description: "This deletes Lumen Studio for everyone: its channels, messages, roles and files. It can't be undone.",
+  confirmLabel: 'Delete community',
+};
+
+/** A typed confirmation drawn at one phase, with `typed` already in the field. */
+function TypedConfirm({
+  mode = 'dark',
+  phase = 'confirming',
+  typed: initial = '',
+  name = 'Lumen Studio',
+  error,
+}: {
+  mode?: ModeName;
+  phase?: ConfirmDialogProps['phase'];
+  typed?: string;
+  name?: string;
+  error?: string;
+}) {
+  const [typed, setTyped] = useState(initial);
+  return (
+    <Phase
+      mode={mode}
+      phase={phase}
+      error={error ?? null}
+      {...COMMUNITY_COPY}
+      title={`Delete ${name}?`}
+      description={`This deletes ${name} for everyone: its channels, messages, roles and files. It can't be undone.`}
+      phrase={{ phrase: name, typed, onTyped: setTyped, label: 'Community name' }}
+    />
+  );
+}
+
+/** A loss too large for one tap: the field takes focus and Delete waits for the name. */
+export const Typed = () => <TypedConfirm />;
+
+export const TypedLight = () => <TypedConfirm mode="light" />;
+
+/** The name typed: Delete works, and Enter in the field presses it. */
+export const Matched = () => <TypedConfirm typed="Lumen Studio" />;
+
+export const MatchedLight = () => <TypedConfirm mode="light" typed="Lumen Studio" />;
+
+/** The action is running: the field is locked. */
+export const Busy = () => <TypedConfirm phase="working" typed="Lumen Studio" />;
+
+/** The action failed: the dialog and the typed name stay. */
+export const TypedFailed = () => (
+  <TypedConfirm phase="failed" typed="Lumen Studio" error="Couldn't delete the community. Try again." />
+);
+
+/** A long community name with two spaces in a row, which the line to type keeps. Judge at 390 px. */
+export const TypedLong = () => (
+  <TypedConfirm name="The Very Long Named Community Of People Who Like  Naming Things At Great Length" />
+);
+
 function Log({ lines, phase }: { lines: string[]; phase: string }): JSX.Element {
   return (
     <div data-testid="confirm-log" data-phase={phase}>

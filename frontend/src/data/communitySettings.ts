@@ -15,6 +15,7 @@ import {
   communityControllerRemoveMutation,
   membershipControllerLeaveCommunityMutation,
   communityControllerUpdateMutation,
+  communityControllerFindAllMineOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import type { CommunityResponseDto, UpdateCommunityDto } from '../api-client/types.gen';
 import { useMyInstanceRoles, useMyRolesForCommunity, useUserPermissions } from '../features/roles/useUserPermissions';
@@ -22,6 +23,7 @@ import { useCurrentUser } from '../hooks/useCurrentUser';
 import { useFileUpload } from '../hooks/useFileUpload';
 import { RBAC_ACTIONS } from '../constants/rbacActions';
 import { invalidateCommunityQueries } from '../utils/queryInvalidation';
+import { getHttpStatus } from '../utils/httpError';
 import type { QueryStatus } from './channels';
 import { channelAdminRights, type ChannelAdminRights } from './channelAdmin';
 import { mentionGroupRights, type MentionGroupRights } from './communityMentionGroups';
@@ -330,7 +332,12 @@ export function useLeaveCommunity(communityId: string): { leave(): Promise<void>
   return { leave };
 }
 
-/** Deletes the community for everyone (`DELETE /community/:id`). The other members hear it over the socket. */
+/**
+ * Deletes the community for everyone (`DELETE /community/:id`). The other members hear it over the socket.
+ * `remove` also resolves when the community has gone already: the server answers 404 to the instance owner, and 403
+ * to anyone else, whose roles went with it. A 403 counts only after an earlier try of ours (it may have worked) and
+ * once the community is not among mine.
+ */
 export function useDeleteCommunity(communityId: string): { remove(): Promise<void>; removing: boolean } {
   const queryClient = useQueryClient();
   const mutation = useMutation({
@@ -342,8 +349,24 @@ export function useDeleteCommunity(communityId: string): { remove(): Promise<voi
     },
   });
   const { mutateAsync } = mutation;
+  const sentFor = useRef<string | null>(null);
   const remove = useCallback(async () => {
-    await mutateAsync({ path: { id: communityId } });
-  }, [communityId, mutateAsync]);
+    const retry = sentFor.current === communityId;
+    sentFor.current = communityId;
+    try {
+      await mutateAsync({ path: { id: communityId } });
+    } catch (error) {
+      const status = getHttpStatus(error);
+      if (status !== 404 && !(status === 403 && retry)) throw error;
+      if (status === 403) {
+        const mine = await queryClient
+          .fetchQuery({ ...communityControllerFindAllMineOptions(), staleTime: 0 })
+          .catch(() => null);
+        if (mine === null || mine.some((community) => community.id === communityId)) throw error;
+      }
+      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAllMine' }] });
+      void queryClient.invalidateQueries({ queryKey: [{ _id: 'communityControllerFindAll' }] });
+    }
+  }, [communityId, mutateAsync, queryClient]);
   return { remove, removing: mutation.isPending };
 }

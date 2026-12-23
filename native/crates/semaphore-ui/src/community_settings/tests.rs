@@ -484,7 +484,11 @@ fn deleting_needs_the_exact_name() {
         ("Cafe\u{301}", "Caf\u{e9}", false),
         ("\u{1f680} Launch", "\u{1f680} Launch", true),
     ] {
-        assert_eq!(confirms_name(typed, name), ok, "{typed:?} vs {name:?}");
+        assert_eq!(
+            crate::kit::confirms_phrase(typed, name),
+            ok,
+            "{typed:?} vs {name:?}"
+        );
     }
 }
 
@@ -812,6 +816,50 @@ fn delete_waits_for_the_typed_name(cx: &mut TestAppContext) {
     assert!(rig.events().is_empty(), "wrong case");
     rig.with(cx, |view, window, cx| {
         view.update(cx, |tab, cx| tab.open_delete("Northwind", window, cx))
+    });
+    rig.click(cx, "community-delete-confirm");
+    assert_eq!(rig.events(), [OverviewEvent::Delete]);
+}
+
+#[gpui_kit::test]
+fn enter_in_the_delete_field_confirms_once_it_matches(cx: &mut TestAppContext) {
+    let rig = overview(cx, caps());
+    rig.with(cx, |_, window, _| window.activate_window());
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |tab, cx| tab.open_delete("", window, cx))
+    });
+    rig.with(cx, |_, _, _| {});
+    let mut typing = gpui_kit::VisualTestContext::from_window(rig.window, cx);
+    // No click first: focus starts in the field.
+    typing.simulate_input("Northwin");
+    typing.simulate_keystrokes("enter");
+    assert!(rig.events().is_empty(), "not the whole name");
+    typing.simulate_input("d");
+    // Twice before core says the delete is running.
+    typing.simulate_keystrokes("enter enter");
+    assert_eq!(rig.events(), [OverviewEvent::Delete]);
+}
+
+#[gpui_kit::test]
+fn delete_waits_for_a_save_and_its_button_says_so(cx: &mut TestAppContext) {
+    let rig = overview(cx, caps());
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |tab, cx| {
+            tab.open_delete("Northwind", window, cx);
+            let mut saving = settings();
+            saving.op = op_of(vec![entry(
+                AdminActionKind::UpdateCommunity,
+                Some("c1"),
+                true,
+                None,
+            )]);
+            tab.set_view(saving, window, cx);
+        })
+    });
+    rig.click(cx, "community-delete-confirm");
+    assert!(rig.events().is_empty(), "a save is on its way");
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |tab, cx| tab.set_view(settings(), window, cx))
     });
     rig.click(cx, "community-delete-confirm");
     assert_eq!(rig.events(), [OverviewEvent::Delete]);

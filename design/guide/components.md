@@ -108,6 +108,7 @@ with the `text` variant.
 |`tone`|`default`, `secondary`, `dim`, `accent`, `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
+|`preserveSpaces`|true, false|false|Web. Shows runs of spaces as they are (a name to be typed back); lines still wrap. GPUI and Compose text does already.|
 
 Stories: `kit-text--variants`, `kit-text--tones`, `kit-text--truncated`,
 `kit-text--variants-light`, `kit-text--tones-tinted`.
@@ -476,6 +477,7 @@ RadioGroup.
 |`placeholder`|text|none|A hint inside the empty field. It does not replace the label.|
 |`helper`|text|none|A line of help under the field.|
 |`error`|text|none|An error message. It marks the field invalid and replaces the helper.|
+|`describedBy`|an element's id|none|Text elsewhere on the screen that describes the field, read with the helper or error. Web only.|
 |`required`|true, false|false|Marks the field as required.|
 |`disabled`|true, false|false|The field is not available.|
 |`labelHidden`|true, false|false|Hides the label from the eye. It still names the field.|
@@ -2449,7 +2451,7 @@ answering (use Popover).
 Rules for the actions:
 
 - Put the safe action first, such as "Cancel". Focus starts on the first action,
-  so a stray Enter does the safe thing. On a phone the buttons stack in the same
+  so a stray Enter does the safe thing (unless `initialFocus` names a field). On a phone the buttons stack in the same
   order, with the safe action on top.
 - A destructive confirmation names what will be lost, in its title or its
   description: "Delete #general?", "This removes 214 messages for everyone."
@@ -2477,6 +2479,7 @@ confirmation too; keep the safe action first.
 |`description`|text|none|A line under the title that says more.|
 |`children`|content|none|The body, such as a field. It sits between the description and the actions.|
 |`actions`|Buttons|none (required)|The buttons, safe action first.|
+|`initialFocus`|a ref|none|Where focus starts instead of the first action, for a dialog whose first step is in its body (a field to type in). GPUI: `focus_body()`, and `aria_note` adds a body line to what describes the dialog.|
 |`size`|`sm`, `md`|`sm`|The width. `sm` is 400 pixels and `md` is 560. On a narrow screen the dialog keeps the page gutter on both sides.|
 |`scroll`|`dialog`, `body`|`dialog`|What scrolls when the content is taller than the screen: the whole box, or (`body`) only the content, so the title and the actions stay in view. Use `body` for a long form with a Save. Web only so far.|
 
@@ -2508,9 +2511,9 @@ the dialog asks for more than a yes (use Dialog).
 |`onConfirm`|a function|none (required)|The confirm button.|
 |`onCancel`|a function, given `'button'`, `'escape'` or `'scrim'`|none (required)|Cancel, Escape or a press on the dimmed page.|
 |`onPresence`|a function, given `true` or `false`|none (required)|`false`: the dialog went away without an answer (the layer it was opened from closed, or it left the page). `true`: it is on the page again.|
-|`phrase`|`{ phrase, typed, onTyped, label }` or none|none|A typed confirmation, for a loss too large for one tap (delete a community): a line "Type “Lumen Studio” to confirm." and a field labelled `label` sit above the buttons, and the danger button works only once `typed` is `phrase`. The caller holds `typed` and clears it when the dialog closes. Android kit only so far (`ConfirmPhrase`); the web and GPUI kits are #1268.|
+|`phrase`|`{ phrase, typed, onTyped, label }` or none|none|A typed confirmation, for a loss too large for one tap (delete a community): a line "Type “Lumen Studio” to confirm." and a field labelled `label` sit above the buttons, and the danger button works only once `typed` is `phrase`. The caller holds `typed` and clears it when the dialog closes; `useConfirmDestructive` takes `{ phrase, label }` and holds the text itself.|
 
-- Cancel comes first and takes focus; the danger button is second.
+- Cancel comes first and takes focus (with `phrase`, web and GPUI focus the field instead); the danger button is second.
 - While working, the danger button is busy (it keeps focus and its name) and
   Cancel is `aria-disabled`: unavailable, but still focusable, so focus that
   sits on it does not fall to the page. Escape and a press on the dimmed page
@@ -2522,10 +2525,17 @@ the dialog asks for more than a yes (use Dialog).
   screen must render the toast region (`AppFrame` always does; a story or test
   outside it renders `<ToastRegion />`).
 - With `phrase`, the typed text matches when it is the same text, case and
-  accents included; spaces around either do not count, and an empty phrase never
-  matches (desktop's `confirms_name`). The field is disabled while working, and
-  Done on the keyboard confirms once it matches. Use it only where the loss is
-  the whole of something many people share; a channel or a message is one tap.
+  accents included; spaces around either do not count (Unicode White_Space and
+  U+FEFF), and an empty phrase never matches (`confirmsPhrase` on the web and
+  Android, `confirms_phrase` in the GPUI kit). Spaces inside the name show as
+  they are. On the web and in GPUI, focus starts in the field, not on Cancel,
+  and the field's description (GPUI: the dialog's) is the line that says what to
+  type; the Android kit neither focuses the field nor links the line to it. The
+  field is disabled while working, and Enter (Done on a phone's keyboard)
+  confirms once it matches; the Enter that accepts an IME candidate does not. A
+  failure keeps the text; on the web, if the name has changed by then, focus
+  goes back to the field. Use it only where the loss is the whole of something
+  many people share; a channel or a message is one tap.
 - Words: [Writing](writing.md#confirm-a-destructive-action-by-naming-what-is-lost).
 
 Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light`,
@@ -2534,6 +2544,17 @@ Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light
 `kit-confirm-dialog--timed-out`, `kit-confirm-dialog--failed-long-text`,
 `kit-confirm-dialog--from-menu`,
 `kit-confirm-dialog--from-menu-never-ends`, `kit-confirm-dialog--parent-closes-then-fails`.
+`kit-confirm-dialog--typed`, `kit-confirm-dialog--typed-light`,
+`kit-confirm-dialog--matched`, `kit-confirm-dialog--matched-light`,
+`kit-confirm-dialog--busy`, `kit-confirm-dialog--typed-failed`,
+`kit-confirm-dialog--typed-long`.
+GPUI: `kit-dialog-confirm-typed`, `kit-dialog-confirm-typed-light`,
+`kit-dialog-confirm-typed-matched`, `kit-dialog-confirm-typed-matched-light`,
+`kit-dialog-confirm-typed-busy`, `kit-dialog-confirm-typed-failed`,
+`kit-dialog-confirm-typed-long`. In Rust the dialog is `ConfirmView` (with
+`ConfirmPhrase`), and `ConfirmOptions::phrase` for `confirm_destructive`.
+`ConfirmView::unavailable` holds the danger button while something else is in
+the way (a save on its way).
 Android: `kit-dialog-confirm-typed`, `kit-dialog-confirm-typed-wrong`,
 `kit-dialog-confirm-typed-matched`, `kit-dialog-confirm-typed-busy`,
 `kit-dialog-confirm-typed-failed`, `kit-dialog-confirm-typed-long`.
