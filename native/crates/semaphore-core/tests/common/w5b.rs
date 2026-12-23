@@ -139,14 +139,15 @@ impl RolesBackend for FakeBackend {
         community_id: String,
     ) -> BackendResult<wire::CommunityRoleStylesDto> {
         self.w5b.note(format!("styles {community_id}"));
-        if let Some(error) = self.role_styles_error.lock().unwrap().clone() {
-            return Err(error);
-        }
+        let error = self.role_styles_error.lock().unwrap().clone();
         // What the server held when asked, even if the answer is slow.
         let answer = self.role_styles.lock().unwrap().clone();
         let gate = self.styles_gate.lock().unwrap().take();
         if let Some(gate) = gate {
             let _ = gate.await;
+        }
+        if let Some(error) = error {
+            return Err(error);
         }
         match answer {
             Some(value) => Ok(serde_json::from_value(value).expect("styles match the wire type")),

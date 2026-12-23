@@ -4,12 +4,14 @@
 
 mod common;
 
+use common::w5a::channel_json;
 use common::w5b::{refusal, role_json, user_roles_json};
 use common::*;
 use semaphore_core::cache::keys;
 use semaphore_core::model::{ColourChange, LoadState, MemberList, MemberView, RolePatch, ViewKey};
 use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
+use tokio::sync::oneshot;
 
 const C: &str = "comm";
 const AT: &str = "2026-09-22T18:00:00.000Z";
@@ -490,4 +492,261 @@ async fn five_thousand_holders() {
     assert!(list.online_truncated);
     assert_eq!(list.online_total, Some(5000));
     assert_eq!(rig.core.author_colours(C.into()).len(), 5000);
+}
+
+fn members_view() -> ViewKey {
+    ViewKey::Members {
+        community_id: C.into(),
+    }
+}
+
+fn changed(view: ViewKey) -> CoreEvent {
+    CoreEvent::ViewChanged { view }
+}
+
+/// A few turns for everything that isn't held at a gate to finish.
+async fn turns() {
+    for _ in 0..20 {
+        tokio::task::yield_now().await;
+    }
+}
+
+fn gate(slot: &std::sync::Mutex<Option<oneshot::Receiver<()>>>) -> oneshot::Sender<()> {
+    let (release, gate) = oneshot::channel();
+    *slot.lock().unwrap() = Some(gate);
+    release
+}
+
+#[tokio::test]
+async fn a_failed_styles_read_tells_the_member_list() {
+    let mut rig = rig().await;
+    *rig.backend.role_styles_error.lock().unwrap() = Some(refusal(500, "boom"));
+    let release = gate(&rig.backend.styles_gate);
+    rig.core.members(C.into());
+    let core = rig.core.clone();
+    let meanwhile = async {
+        turns().await;
+        assert!(rig.core.members(C.into()).is_none());
+        rig.events.take();
+        release.send(()).unwrap();
+    };
+    tokio::join!(core.run_until_idle(), meanwhile);
+    assert!(rig.settle().await.contains(&changed(members_view())));
+    assert!(rig.core.members(C.into()).is_some());
+}
+
+#[tokio::test]
+async fn a_reconnect_after_a_failed_first_load_keeps_the_list_drawn() {
+    let mut rig = rig().await;
+    *rig.backend.role_styles_error.lock().unwrap() = Some(refusal(500, "boom"));
+    read(&mut rig).await;
+    rig.core.ingest(connected());
+    // Before the reads it started have landed.
+    assert!(rig.core.members(C.into()).is_some());
+    assert_eq!(rig.core.load_state(members_view()), LoadState::Ready);
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("styles"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_cut_online_list_is_read_again_for_someone_coming_back() {
+    let mut rig = rig().await;
+    // `bo`, loaded, is one of those online; more are than the list holds.
+    *rig.backend.online_members.lock().unwrap() = Some(online(&["ann", "bo"], 3));
+    read(&mut rig).await;
+    send(&rig, "userOffline", json!({ "userId": "bo" }));
+    rig.settle().await;
+    assert_eq!(read(&mut rig).await.online_total, Some(2));
+    send(
+        &rig,
+        "userOnline",
+        json!({ "userId": "bo", "status": "online" }),
+    );
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("online"), 2);
+    let list = read(&mut rig).await;
+    assert_eq!(list.online_total, Some(3));
+    assert!(find(&list, "bo").online);
+}
+
+#[tokio::test]
+async fn a_role_edit_reads_the_online_list_again() {
+    let mut rig = rig().await;
+    // Refused, as without READ_MEMBER.
+    let answer = rig.backend.online_members.lock().unwrap().take();
+    assert_eq!(read(&mut rig).await.online_total, None);
+    let edited = json!({ "communityId": C, "roleId": "plain", "roleName": "plain" });
+
+    *rig.backend.online_members.lock().unwrap() = answer;
+    send(&rig, "roleUpdated", edited.clone());
+    rig.settle().await;
+    let list = read(&mut rig).await;
+    assert_eq!(list.online_total, Some(2));
+    assert!(find(&list, "late").online);
+
+    *rig.backend.online_members.lock().unwrap() = None;
+    send(&rig, "roleDeleted", edited);
+    rig.settle().await;
+    assert_eq!(read(&mut rig).await.online_total, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn going_offline_during_an_online_read_is_not_undone_by_its_answer() {
+    let mut rig = rig().await;
+    let release = gate(&rig.backend.online_gate);
+    rig.core.members(C.into());
+    let core = rig.core.clone();
+    let meanwhile = async {
+        turns().await;
+        *rig.backend.online_members.lock().unwrap() = Some(online(&["ann"], 1));
+        send(&rig, "userOffline", json!({ "userId": "late" }));
+        release.send(()).unwrap();
+    };
+    tokio::join!(core.run_until_idle(), meanwhile);
+    rig.settle().await;
+    assert_eq!(read(&mut rig).await.online_total, Some(1));
+}
+
+#[tokio::test]
+async fn an_older_styles_answer_does_not_undo_a_patch() {
+    let mut rig = rig().await;
+    read(&mut rig).await;
+    let first = gate(&rig.backend.styles_gate);
+    send(
+        &rig,
+        "roleUpdated",
+        json!({ "communityId": C, "roleId": "admin", "roleName": "admin" }),
+    );
+    let core = rig.core.clone();
+    let meanwhile = async {
+        turns().await;
+        assigned(&rig, "roleUnassigned", "admin", "ann");
+        styles(
+            &rig,
+            json!([style("admin", 10, Some("#e5484d"), true, &["late"])]),
+        );
+        // Holds the repeat read, to look between the two answers.
+        let second = gate(&rig.backend.styles_gate);
+        first.send(()).unwrap();
+        turns().await;
+        assert!(!rig.core.author_colours(C.into()).contains_key("ann"));
+        second.send(()).unwrap();
+    };
+    tokio::join!(core.run_until_idle(), meanwhile);
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("styles"), 3);
+    assert!(!rig.core.author_colours(C.into()).contains_key("ann"));
+}
+
+/// More members than are loaded, so the server is asked who belongs.
+async fn crowded() -> Rig {
+    let mut rig = Rig::new().signed_in().await;
+    *rig.backend.members.lock().unwrap() = (0..1200)
+        .map(|n| membership(&format!("u{n}"), json!([])))
+        .collect();
+    styles(&rig, json!([]));
+    *rig.backend.online_members.lock().unwrap() = Some(online(&[], 0));
+    read(&mut rig).await;
+    rig
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_presence_check_is_tried_again() {
+    let mut rig = crowded().await;
+    *rig.backend.community_presence_error.lock().unwrap() = Some(refusal(500, "boom"));
+    *rig.backend.community_online.lock().unwrap() = vec!["u1150".into()];
+    send(
+        &rig,
+        "userOnline",
+        json!({ "userId": "u1150", "status": "online" }),
+    );
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("community_presence"), 2);
+    assert_eq!(rig.backend.w5b.count("online"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_burst_reads_once_and_the_next_read_waits_the_interval() {
+    let mut rig = Rig::new().signed_in().await;
+    *rig.backend.members.lock().unwrap() = ["ann", "bo", "cy", "dee"]
+        .iter()
+        .map(|id| membership(id, json!([])))
+        .collect();
+    styles(&rig, json!([]));
+    *rig.backend.online_members.lock().unwrap() = Some(online(&[], 0));
+    read(&mut rig).await;
+    let came = |rig: &Rig, id: &str| {
+        send(
+            rig,
+            "userOnline",
+            json!({ "userId": id, "status": "online" }),
+        )
+    };
+    came(&rig, "ann");
+    came(&rig, "bo");
+    came(&rig, "cy");
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("online"), 2);
+    let after_first = tokio::time::Instant::now();
+    came(&rig, "dee");
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("online"), 3);
+    assert!(after_first.elapsed() >= std::time::Duration::from_secs(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_account_switch_drops_a_waiting_online_read() {
+    let mut rig = rig().await;
+    read(&mut rig).await;
+    // The jitter is mixed from the start time and now: apart, so that there is a wait.
+    rig.clock
+        .0
+        .fetch_add(1_234, std::sync::atomic::Ordering::SeqCst);
+    send(
+        &rig,
+        "userOnline",
+        json!({ "userId": "bo", "status": "online" }),
+    );
+    let core = rig.core.clone();
+    // Signs out before the wait is over.
+    let meanwhile = async {
+        rig.core.sign_out().await.unwrap();
+    };
+    tokio::join!(core.run_until_idle(), meanwhile);
+    rig.settle().await;
+    assert_eq!(rig.backend.w5b.count("online"), 1);
+}
+
+#[tokio::test]
+async fn a_private_channels_members_are_coloured_unless_styles_are_refused() {
+    for refused in [false, true] {
+        let mut rig = rig().await;
+        if refused {
+            *rig.backend.role_styles_error.lock().unwrap() = Some(refusal(403, "no"));
+        }
+        *rig.backend.channels.lock().unwrap() = vec![channel_json("secret", "secret", "TEXT", 0)];
+        rig.backend.channels.lock().unwrap()[0]["isPrivate"] = true.into();
+        rig.backend.channels.lock().unwrap()[0]["communityId"] = C.into();
+        rig.backend.w4.answer(
+            "private_members",
+            json!([{ "id": "cm-ann", "userId": "ann", "channelId": "secret", "joinedAt": AT,
+                     "addedBy": null, "user": user("ann") }]),
+        );
+        // The channel's community comes from the channel list.
+        rig.core.channels(C.into());
+        rig.settle().await;
+        // In case the list was read before it was scripted.
+        rig.core.invalidate(&keys::scoped(keys::CHANNELS, C));
+        rig.settle().await;
+        assert_eq!(rig.core.channels(C.into()).len(), 1);
+        rig.core.channel_members("secret".into());
+        rig.settle().await;
+        let view = rig.core.channel_members("secret".into());
+        assert_eq!(view.members.len(), 1);
+        assert_eq!(view.members[0].display_role, None);
+        assert_eq!(
+            view.members[0].colour.as_deref(),
+            (!refused).then_some("#e5484d")
+        );
+    }
 }

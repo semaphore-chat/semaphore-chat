@@ -30,6 +30,16 @@ impl Core {
                 return;
             };
             match result {
+                // Role styles that changed while this was in flight: the cached ones have the
+                // change patched in, and this answer may not. The next read replaces them.
+                Ok(_)
+                    if dirty
+                        && key.op() == keys::ROLE_STYLES
+                        && state.cache.get(&key).is_some() =>
+                {
+                    state.failed_queries.remove(&key);
+                    state.invalidate(&key);
+                }
                 Ok(mut value) => {
                     if dirty && key.op() == keys::NOTIFICATIONS {
                         state.w2_keep_newer_notifications(&key, &mut value);
@@ -80,6 +90,9 @@ impl Core {
                     }
                 }
                 Err(error) => {
+                    if matches!(key.op(), keys::ROLE_STYLES | keys::ONLINE_MEMBERS) {
+                        state.failed_extras.insert(key.clone());
+                    }
                     let shown = State::shows_failure(&key);
                     let retry_at = state.failed_queries.record(
                         key.clone(),
