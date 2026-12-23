@@ -3,6 +3,7 @@
 package app.semaphorechat.android.voice
 
 import app.semaphorechat.android.screens.CallSoundboardText
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
@@ -337,13 +338,16 @@ class SoundboardEngineTest {
     @Test
     fun aStopOrALeaveDuringTheDecodeStartsNothing() = runTest {
         val gateway = FakeRoomGateway()
-        val engine = joined(gateway)
-        val stopped = async { engine.event("p1") }
-        engine.stopSoundEvent("p1")
-        assertNull(stopped.await())
-        val left = async { engine.event("p2") }
-        launch { engine.disconnect() }
-        assertNull(left.await())
+        var meanwhile: () -> Unit = {}
+        // What happens while the decoder works is queued ahead of the engine's resumption.
+        val engine = joined(gateway) {
+            meanwhile()
+            SoundboardClip(floatArrayOf(1f), 48_000)
+        }
+        meanwhile = { engine.stopSoundEvent("p1") }
+        assertNull("stopped", engine.event("p1"))
+        meanwhile = { launch(start = CoroutineStart.UNDISPATCHED) { engine.disconnect() } }
+        assertNull("left", engine.event("p2"))
         assertEquals(0f, gateway.playout()[0])
         assertTrue(gateway.spoken.isEmpty())
     }
