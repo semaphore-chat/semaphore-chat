@@ -132,7 +132,6 @@ pub struct SoundboardView {
     pub sounds: Vec<SoundboardSound>,
     pub playing: Option<String>,
     pub error: Option<ErrorView>,
-    // Defaulted until Android's board shows them (#1309).
     #[uniffi(default = None)]
     pub blocked: Option<SoundboardBlocked>,
     #[uniffi(default = None)]
@@ -429,6 +428,27 @@ impl SemaphoreCore {
         self.sync(move |core| {
             core.stop_sound();
         })
+    }
+
+    /// The soundboard's volume on this device, 0 to 100 (0 is off). The host keeps it and hands
+    /// it over at start and on a change.
+    pub fn set_soundboard_volume(&self, percent: u32) {
+        self.sync(move |core| {
+            core.set_soundboard_volume(percent);
+        })
+    }
+
+    /// "Mute soundboard" for one person, on this device. The host keeps it and hands it over
+    /// before a call.
+    pub fn set_soundboard_muted(&self, user_id: String, muted: bool) {
+        self.sync(move |core| {
+            core.set_soundboard_muted(user_id, muted);
+        })
+    }
+
+    /// Who the soundboard is muted of, by user id.
+    pub fn soundboard_muted(&self) -> Vec<String> {
+        self.sync(move |core| core.soundboard_muted().into_iter().collect())
     }
 
     pub fn replay_session(&self) -> ReplaySessionView {

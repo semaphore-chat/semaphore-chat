@@ -11,6 +11,7 @@ import android.content.Context
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.StreamKind
+import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.kit.voice.VideoSurface
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
@@ -143,6 +144,12 @@ interface VoiceCore {
     /** The same for their screen share's audio. */
     fun setScreenShareVolume(identity: String, percent: Int) = Unit
 
+    /** "Mute soundboard" for one person, on this device. */
+    fun setSoundboardMuted(userId: String, muted: Boolean) = Unit
+
+    /** Whose soundboard sounds are muted, as core holds it. */
+    fun soundboardMuted(): Set<String> = emptySet()
+
     /** What we may do to others in this channel's call (core's `voice_moderation_caps`). */
     fun moderation(channelId: String): CallModeration = CallModeration()
 
@@ -209,6 +216,10 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     // Removal needs the same right as a server mute (`MUTE_PARTICIPANT`), and the server checks
     // rank for both.
+    override fun setSoundboardMuted(userId: String, muted: Boolean) = core.setSoundboardMuted(userId, muted)
+
+    override fun soundboardMuted(): Set<String> = core.soundboardMuted().toSet()
+
     override fun moderation(channelId: String): CallModeration =
         core.voiceModerationCaps(channelId).let { CallModeration(canServerMute = it.canServerMute, canRemove = it.canServerMute) }
 
@@ -546,6 +557,8 @@ fun voiceCallModel(
     onHold: Boolean = false,
     /** The streams we watch: someone else's camera or share is drawn (and downloaded) only then. */
     watched: Set<WatchedStream> = emptySet(),
+    /** Whose soundboard sounds are muted here, by user id. */
+    soundboardMuted: Set<String> = emptySet(),
 ): VoiceCallModel? {
     if (view.status == VoiceStatus.DISCONNECTED || view.room == null) return null
     val participants = view.participants
@@ -578,6 +591,10 @@ fun voiceCallModel(
                 streamVolumePercent = participant.screenShareVolumePercent.toInt(),
                 shareAudio = participant.screenShare != null && participant.screenShareAudio,
                 quality = callQuality(participant.quality),
+                // The first, as desktop's tile: a newer play replaces a person's older one.
+                sound = view.soundsPlaying.firstOrNull { it.userId == participant.user.id }
+                    ?.let { TileSound(it.emoji, it.name) },
+                soundboardMuted = participant.user.id in soundboardMuted,
             )
         }
         .sortedBy { if (it.self) 0 else 1 }
@@ -600,6 +617,7 @@ fun voiceCallModel(
         shareError = (view.local.screen as? LocalShare.Failed)?.message,
         waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
         onHold = onHold && view.room is VoiceRoom.Dm,
+        hasSoundboard = view.room is VoiceRoom.Channel,
     )
 }
 
@@ -1353,6 +1371,7 @@ class VoiceStore(
 
     /** Before any join: the volumes kept per person, as desktop's `prepare_join` does. */
     private fun applyKeptVolumes() {
+        runCatching { volumes.soundboardMuted() }.getOrDefault(emptySet()).forEach { core.setSoundboardMuted(it, true) }
         val account = account() ?: return
         val kept = runCatching { volumes.load(account) }.getOrDefault(ParticipantVolumes())
         kept.user.forEach { (id, percent) -> core.setParticipantVolume(id, percent) }
@@ -1417,6 +1436,14 @@ class VoiceStore(
             core.setParticipantVolume(id, percent)
             val account = account() ?: return@launch
             runCatching { volumes.saveUser(account, id, percent) }
+        }
+    }
+
+    /** "Mute soundboard": heard at once (a playing sound too), and kept on this device. */
+    fun setSoundboardMuted(id: String, muted: Boolean) {
+        work.launch {
+            core.setSoundboardMuted(id, muted)
+            runCatching { volumes.saveSoundboardMuted(id, muted) }
         }
     }
 
@@ -1849,6 +1876,7 @@ class VoiceStore(
             waitingFor = callRoomName,
             onHold = onHold,
             watched = watches.streams,
+            soundboardMuted = runCatching { core.soundboardMuted() }.getOrDefault(emptySet()),
         )
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null

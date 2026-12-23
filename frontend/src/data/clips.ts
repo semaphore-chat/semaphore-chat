@@ -19,6 +19,7 @@ import type { ClipResponseDto } from '../api-client/types.gen';
 import { showNotice } from '../contexts/noticeChannel';
 import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
+import { fetchWithSession } from '../utils/authenticatedFetch';
 import { getErrorMessage } from '../utils/format';
 import { invalidateClipQueries } from '../utils/queryInvalidation';
 import { logger } from '../utils/logger';
@@ -83,19 +84,18 @@ export function useClipActions() {
 
   const download = useCallback(
     async (clip: Clip) => {
-      const token = getAccessToken();
-      if (!token) {
+      if (!getAccessToken()) {
         showNotice('Not authenticated', 'error');
         return;
       }
 
       setDownloadingClipId(clip.id);
       try {
-        const response = await fetch(getApiUrl(clip.downloadUrl), {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const response = await fetchWithSession(getApiUrl(clip.downloadUrl));
         if (!response.ok) {
-          throw new Error(`Download failed: ${response.status} ${response.statusText}`);
+          logger.error('Failed to download clip:', response.status, response.statusText);
+          showNotice('Failed to download clip', 'error');
+          return;
         }
 
         const blob = await response.blob();

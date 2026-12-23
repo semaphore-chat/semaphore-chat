@@ -10,6 +10,15 @@ use crate::realtime::RealtimeEvent;
 use crate::resync::{failed, unavailable};
 use crate::retry::RetryClass;
 
+/// Whether the server has no such route (it is older than the call), as opposed to a 404 about
+/// the thing asked for: Nest's own "Cannot GET /api/..." for a path nothing handles.
+pub(crate) fn route_missing(error: &crate::backend::BackendError) -> bool {
+    error.status == 404
+        && ["Cannot GET /", "Cannot POST /"]
+            .iter()
+            .any(|words| error.message.contains(words))
+}
+
 impl Core {
     pub(crate) async fn fetch_query(&self, key: QueryKey) {
         log::debug!("query fetch start op={}", key.op());

@@ -56,6 +56,13 @@ pub trait NotifyBackend: Send + Sync {
     ) -> BackendResult<Option<wire::ChannelNotificationOverrideDto>> {
         Err(unsupported("reading channel notification levels"))
     }
+    /// `GET /api/notifications/channel-overrides`: every channel level of this user's own, in
+    /// channels they can see. A server older than it answers 404 for the route.
+    async fn notifications_controller_get_channel_overrides(
+        &self,
+    ) -> BackendResult<Vec<wire::ChannelNotificationOverrideDto>> {
+        Err(unsupported("reading channel notification levels"))
+    }
     async fn notifications_controller_set_channel_override(
         &self,
         _channel_id: String,

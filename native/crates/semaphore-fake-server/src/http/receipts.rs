@@ -8,13 +8,17 @@ use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::Response;
-use axum::routing::get;
+use axum::routing::{get, post};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(super) fn routes() -> Router<Arc<Inner>> {
     Router::new()
+        .route(
+            "/api/read-receipts/communities/{communityId}/mark-read",
+            post(mark_community_read),
+        )
         .route(
             "/api/read-receipts/dm-peer-reads/{directMessageGroupId}",
             get(dm_peer_reads),
@@ -27,6 +31,9 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
 
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
     Some(match (method.as_str(), route) {
+        ("POST", "/api/read-receipts/communities/{communityId}/mark-read") => {
+            "ReadReceiptsController_markCommunityAsRead"
+        }
         ("GET", "/api/read-receipts/dm-peer-reads/{directMessageGroupId}") => {
             "ReadReceiptsController_getDmPeerReads"
         }
@@ -35,6 +42,69 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         }
         _ => return None,
     })
+}
+
+/// `markCommunityReadAndAnnounce`: every channel the caller sees, up to its newest message; the
+/// answer holds only the positions that moved, and each is announced. Notifications are read in
+/// every one of those channels, moved or not. A caller outside the community is refused, unless
+/// they're the instance owner (`RbacGuard`).
+async fn mark_community_read(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    if let Some(response) =
+        super::missing_route(&inner, "POST /api/read-receipts/communities/mark-read")
+    {
+        return response;
+    }
+    let user = inner.user_of(bearer_token(&headers));
+    let community = crate::admin::community(&inner, &community_id).filter(|_| {
+        crate::rbac::is_owner(&inner, &user) || crate::rbac::is_member(&inner, &community_id, &user)
+    });
+    let Some(community) = community else {
+        return inner.error(403, "FORBIDDEN", "Insufficient permissions", false);
+    };
+    let channels: Vec<String> = community
+        .channels
+        .iter()
+        .filter(|channel| crate::admin::sees(&inner, channel, &user))
+        .map(|channel| channel.id.clone())
+        .collect();
+    let mut positions = Vec::new();
+    for channel in channels {
+        let newest = {
+            let data = lock(&inner.data);
+            let unread = data
+                .unread
+                .get(&channel)
+                .is_some_and(|(unread, _)| *unread > 0);
+            let read = data.receipts.get(&(channel.clone(), user.clone()));
+            data.channel_messages
+                .get(&channel)
+                .and_then(|messages| messages.iter().max_by_key(|message| message.sent_at))
+                .filter(|newest| unread || read.is_none_or(|at| *at < newest.sent_at))
+                .map(|newest| newest.id.clone())
+        };
+        match newest {
+            Some(newest) => {
+                if let Ok(receipt) =
+                    crate::socket::announce_read(&inner, &user, Some(&channel), None, &newest)
+                {
+                    positions.push(json!({
+                        "channelId": channel,
+                        "lastReadMessageId": newest,
+                        "lastReadAt": receipt["lastReadAt"],
+                    }));
+                }
+            }
+            None => {
+                let mut data = lock(&inner.data);
+                crate::social::mark_context_read(&mut data, &user, Some(&channel), None);
+            }
+        }
+    }
+    json_response(StatusCode::OK, Value::Array(positions))
 }
 
 /// `getDmPeerReads`: the other members' watermarks in one DM. A caller outside the group is

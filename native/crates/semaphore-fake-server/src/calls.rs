@@ -105,6 +105,8 @@ pub(crate) struct Calls {
     pub server_muted: BTreeSet<(String, String)>,
     /// Soundboard plays so far, for their ids.
     pub plays: u64,
+    /// The `sound_carrier` control: presses answer `track`, as with an old client in the call.
+    pub track_sounds: bool,
     /// (community, user) pairs kicked: no longer members.
     pub kicked: BTreeSet<(String, String)>,
     /// The signed-in user's replay sessions, oldest first.

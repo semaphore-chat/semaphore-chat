@@ -45,7 +45,31 @@ data class VoiceParticipant(
     val cameraWatched: Boolean = false,
     /** We watch their screen share (and so hear its audio). An unwatched share shows Watch stream. */
     val screenWatched: Boolean = false,
+    /** The soundboard sound they are playing now, until it ends: a chip on their tile. */
+    val sound: TileSound? = null,
+    /** "Mute soundboard" is on for them on this device. */
+    val soundboardMuted: Boolean = false,
 )
+
+/** A soundboard sound on someone's tile: its emoji (a speaker without one) and name. */
+data class TileSound(val emoji: String?, val name: String) {
+    val symbol: String get() = emoji?.takeIf { it.isNotBlank() } ?: "\uD83D\uDD0A"
+    val label: String get() = "$symbol $name"
+
+    /**
+     * What a chip with [room] shows, [width] measuring a text: the whole [label] (cut by the chip)
+     * where at least the first [READABLE] characters of the name fit, else the symbol alone.
+     */
+    fun chipText(room: Int, width: (String) -> Int): String {
+        if (width(label) <= room) return label
+        val start = name.substring(0, name.offsetByCodePoints(0, minOf(READABLE, name.codePointCount(0, name.length))))
+        return if (width("$symbol $start\u2026") <= room) label else symbol
+    }
+
+    private companion object {
+        const val READABLE = 4
+    }
+}
 
 /** Which of someone's streams a Watch is for (core's `WatchKind`). */
 enum class StreamKind { Camera, Screen }
@@ -134,7 +158,8 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
 
 fun VoiceParticipant.description(): String =
     voiceDescription(shownName(), speaking, badges()) +
-        (if (quality.isTrouble()) ", " + quality.label().lowercase() else "")
+        (if (quality.isTrouble()) ", " + quality.label().lowercase() else "") +
+        (sound?.let { ", playing " + it.name } ?: "")
 
 /**
  * How the participant grid lays out a room of this size at phone width: the columns, the avatar
