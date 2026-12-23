@@ -338,12 +338,21 @@ impl RolesPanel {
             .items_center()
             .gap(spacing(1.))
             .min_w_0()
-            .children(role.colour.clone().map(ColourDot::new))
+            // The dot stays on the name's first line: only the chip wraps below.
             .child(
-                text(Variant::Body2, role.name.clone())
-                    .font_weight(FontWeight(500.))
-                    .text_color(sem.role.text)
-                    .min_w_0(),
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(spacing(0.5))
+                    .min_w_0()
+                    .max_w_full()
+                    .children(role.colour.clone().map(ColourDot::new))
+                    .child(
+                        text(Variant::Body2, role.name.clone())
+                            .font_weight(FontWeight(500.))
+                            .text_color(sem.role.text)
+                            .min_w_0(),
+                    ),
             )
             .child(kind_chip);
         let (shown, more) = actions_preview(&role.actions, 3);

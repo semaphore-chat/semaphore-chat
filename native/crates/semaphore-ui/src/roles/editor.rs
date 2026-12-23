@@ -310,7 +310,9 @@ impl RolesPanel {
             return;
         };
         let fresh = RoleDraftState::edit(role);
-        if editor.draft.is_dirty()
+        // While a refused save is shown, its values are newer than the list may be.
+        if editor.stale
+            || editor.draft.is_dirty()
             || (fresh.original_name == editor.draft.original_name
                 && fresh.original_actions == editor.draft.original_actions
                 && fresh.original_colour == editor.draft.original_colour

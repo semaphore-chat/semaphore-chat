@@ -1132,7 +1132,7 @@ pub(super) fn all() -> Vec<Story> {
             );
             editing(view, Some("r-hosts"), w, cx, |panel, _, cx| {
                 panel.toggle_hoist(cx);
-                panel.role_changed("r-hosts", Some("#e8825a".into()), Some(true), cx);
+                panel.role_changed("r-hosts", Some("#e8825a".into()), Some(false), cx);
             })
         }),
         // A server before the fields: neither control, and no dots.

@@ -1655,3 +1655,22 @@ fn a_refused_save_says_what_is_saved_and_can_take_theirs(cx: &mut TestAppContext
     });
     assert!(rig.events().is_empty(), "nothing of mine left to save");
 }
+
+#[gpui_kit::test]
+fn a_refused_save_matching_theirs_is_not_undone_by_an_older_list(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, coloured_view(vec![]));
+    open(&rig, cx, Some("a"));
+    rig.click(cx, "role-hoist");
+    // They grouped it too, and coloured it: nothing of mine is left, the list not yet re-read.
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| {
+            panel.role_changed("a", Some("#0000ff".into()), Some(true), cx)
+        })
+    });
+    let draft = rig.with(cx, |view, _, cx| {
+        view.read(cx).editor.as_ref().map(|e| e.draft.clone())
+    });
+    let draft = draft.expect("editing");
+    assert_eq!(draft.colour.as_deref(), Some("#0000ff"));
+    assert!(draft.hoist);
+}
