@@ -41,12 +41,14 @@ import {
   startAttachmentUploads,
   discardAttachmentSend,
   abortAllAttachmentSends,
+  releaseAllAttachmentSends,
   resetAttachmentSendsForTests,
   type AttachmentSendRuntime,
 } from '../../utils/attachmentSend';
 import { getPendingUpload, listPendingUploads, resetPendingUploadsForTests } from '../../utils/pendingUploadStore';
 import { clearSessionCaches } from '../../utils/clearSessionCaches';
 import { uploadFileWithProgress } from '../../utils/uploadFileWithProgress';
+import { shouldShowUpdate, setUpdateAvailable, _resetSwUpdateForTests } from '../../utils/swUpdate';
 import { threadsControllerGetRepliesQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { channelMessagesQueryKey, dmMessagesQueryKey } from '../../utils/messageQueryKeys';
@@ -423,6 +425,55 @@ describe('sendUnlistedWithAttachments (a thread reply)', () => {
     expect(listPendingUploads()).toEqual([]);
     expect(uploads).toEqual([]);
   });
+});
+
+describe('leaving while files upload', () => {
+  const leaveWarns = () => {
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+
+  it('warns and holds the web update while files are uploading, and not otherwise', async () => {
+    _resetSwUpdateForTests();
+    setUpdateAvailable(true);
+    expect(leaveWarns()).toBe(false);
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files().slice(0, 1), send: ack('msg-1') });
+    expect(leaveWarns()).toBe(true);
+    expect(shouldShowUpdate()).toBe(false);
+    uploads[0].resolve({ id: 'file-a' });
+    await flush();
+    expect(leaveWarns()).toBe(false);
+    expect(shouldShowUpdate()).toBe(true);
+  });
+
+  it('does not warn for files of a send that failed', async () => {
+    await sendMessageWithAttachments({
+      runtime: runtime(), payload: payload(), files: files(), send: async () => ({ success: false }),
+    });
+    expect(leaveWarns()).toBe(false);
+  });
+
+  it('sign-out releases the slots and deletes a message left empty', async () => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(''), files: files(), send: ack('msg-1') });
+    await releaseAllAttachmentSends();
+    expect(addAttachment.mock.calls.map(([o]) => o.body)).toEqual([{}, {}]);
+    expect(removeMessage).toHaveBeenCalledWith(expect.objectContaining({ path: { id: 'msg-1' } }));
+    expect(uploads.every((u) => u.signal?.aborted)).toBe(true);
+    expect(listPendingUploads()).toEqual([]);
+  });
+
+  it('sign-out keeps a message with text, and says why an empty one could not be deleted', async () => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload('words'), files: files(), send: ack('msg-1') });
+    await releaseAllAttachmentSends();
+    expect(removeMessage).not.toHaveBeenCalled();
+
+    removeMessage.mockRejectedValue({ statusCode: 500, message: 'server busy' });
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(''), files: files(), send: ack('msg-2') });
+    await releaseAllAttachmentSends();
+    expect(notifyError).toHaveBeenCalledWith("Couldn't delete the empty message: server busy");
+  });
+
 });
 
 describe('a thread reply with a file', () => {
