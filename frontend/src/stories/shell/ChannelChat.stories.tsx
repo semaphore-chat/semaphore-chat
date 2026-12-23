@@ -823,6 +823,25 @@ export const ThreadComposerDraft = story({
   steps: [openRepliesButton],
 });
 
+/** The thread beside the channel in a 1280 px window, where the channel has the least room of the usual desktops. */
+export const ThreadOpen1280 = story({ handlers: threadHandlers(), steps: [openRepliesButton] });
+ThreadOpen1280.meta = { viewports: ['desktop-1280'] };
+
+/** A reply of several lines in the thread's box. */
+export const ThreadComposerLongDraft = story({
+  handlers: threadHandlers(),
+  draft: 'I can do 9:15 too, but only if someone else brings the headset this time, mine has been making that noise since last week',
+  draftKey: `thread:${THREAD_PARENT}`,
+  steps: [openRepliesButton],
+});
+ThreadComposerLongDraft.meta = { viewports: ['phone', 'tablet', 'desktop-1280', 'desktop'] };
+
+/** Editing your own reply in place, inside the thread's narrow column. */
+export const ThreadEditing = story({
+  handlers: threadHandlers(),
+  steps: [openRepliesButton, openActions('fine by me'), press('Edit message')],
+});
+
 /**
  * Members pressed (PR 10e): at wide the header's Members is a toggle and this hides the island (the button is then
  * unpressed); at tablet and phone widths it opens the members Sheet.
