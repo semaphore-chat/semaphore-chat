@@ -37,6 +37,7 @@ import {
   ADMIN_USER,
   TEST_USER,
   closeParticipant,
+  joinDmCall,
   joinVoiceChannel,
   launchParticipant,
   waitForAudioFlow,
@@ -331,19 +332,6 @@ async function remoteAttributes(
 
 /** `<value>.<base64url hmac>` (livekit-token-attributes.util.ts). */
 const SIGNED_VALUE = /^[^.]+\.[A-Za-z0-9_-]+$/;
-
-/** Join the DM call of `dmGroupId` through the DM page's call button. */
-async function joinDmCall(p: Participant, dmGroupId: string): Promise<void> {
-  await p.page.goto(`/#/direct-messages/${dmGroupId}`);
-  await p.page.getByLabel('Start voice call').getByRole('button').click();
-  await expect
-    .poll(() => roomState(p), {
-      timeout: 30_000,
-      message: `${p.name} never reached connected state in the DM call`,
-    })
-    .toBe('connected');
-  p.identity = await p.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
-}
 
 test.describe('Voice revocation — ban removes the user from a voice channel', () => {
   test.describe.configure({ mode: 'serial' });

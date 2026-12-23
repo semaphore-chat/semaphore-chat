@@ -21,7 +21,7 @@ import {
   type Page,
 } from '@playwright/test';
 import path from 'node:path';
-import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer, turnOffNewDesign } from './auth.fixture';
+import { TEST_USER, TEST_USER_2, loginViaApi, setAuthToken, API_BASE, dismissNativeAppOffer, setNewDesign, turnOffNewDesign } from './auth.fixture';
 
 export const ADMIN_USER = {
   username: 'admin',
@@ -189,7 +189,11 @@ export async function launchParticipant(
    * only one with the same X-Device-Id is replaced, so this is no longer
    * needed, but harmless.
    */
-  opts: { userAgent?: string } = {},
+  opts: {
+    userAgent?: string;
+    /** Switch the account back to the classic design (Electron, and people who switched back). */
+    classic?: boolean;
+  } = {},
 ): Promise<Participant> {
   // Fake media so getUserMedia returns a deterministic audio source. getUserMedia
   // needs a secure context — satisfied by running against http://localhost:<port>
@@ -213,9 +217,10 @@ export async function launchParticipant(
 
   // API login → set cookie + localStorage (matches the proven auth.fixture path).
   const { accessToken } = await loginViaApi(context.request, creds);
-  // The voice specs drive the classic shell's call UI (the Lounge's is covered by voice/lounge-pieces.spec.ts,
-  // which turns it on per tab with `?design=lounge`). Nothing else runs as the voice stack's users.
-  await turnOffNewDesign(context, accessToken);
+  // The design is the account's setting. The new design is the default; it is set anyway, so that a classic
+  // spec that ran before (and failed to put it back) cannot send these specs to the old one.
+  if (opts.classic) await turnOffNewDesign(context, accessToken);
+  else await setNewDesign(context, accessToken, true);
   await page.goto('/');
   await setAuthToken(page, accessToken);
   await page.reload();
@@ -232,9 +237,20 @@ export async function launchParticipant(
 }
 
 /**
- * Navigate the participant into the seeded "Test Community" → a VOICE channel and
- * join voice. Clicking a VOICE channel auto-joins (Channel.tsx). Resolves once
- * `window.__lkRoom` reports `connected`, and records the participant's real
+ * The room's card in the new design: "Join <room>", or "<room>, open the room" when this device is already in its
+ * call or is getting it back after a reload.
+ */
+const roomCard = (page: Page, channelName: string) =>
+  page
+    .getByRole('button', { name: `Join ${channelName}`, exact: true })
+    .or(page.getByRole('button', { name: `${channelName}, open the room`, exact: true }));
+
+/** The stage's own call controls: mute, deafen, camera, share, soundboard, Leave. */
+export const callControls = (page: Page) => page.getByRole('group', { name: 'Call controls' });
+
+/**
+ * Navigate the participant into the seeded "Test Community" and press a VOICE room's card, which joins the call
+ * and opens its stage. Resolves once `window.__lkRoom` reports `connected`, and records the participant's real
  * LiveKit identity + the room/channel id.
  *
  * `channelName` defaults to `voice-chat`; each heavy spec passes its OWN seeded
@@ -248,10 +264,51 @@ export async function joinVoiceChannel(
   const { page } = p;
   await page.goto('/');
 
+  // The dock's community link; its name can carry a mention count.
+  await page
+    .getByRole('navigation', { name: 'Communities' })
+    .getByRole('link', { name: /^Test Community/ })
+    .click();
+  await roomCard(page, channelName).click();
+
+  await recordCall(p);
+}
+
+/** The same join in the classic design (the classic smoke and the shell-switch spec). */
+export async function joinVoiceChannelClassic(
+  p: Participant,
+  channelName = 'voice-chat',
+): Promise<void> {
+  const { page } = p;
+  await page.goto('/');
+
   // Enter the community, then the voice channel (auto-joins voice).
   await page.getByRole('button', { name: 'Test Community' }).first().click();
   await page.getByRole('button', { name: channelName }).first().click();
 
+  await recordCall(p);
+}
+
+/**
+ * Join a DM's call from the conversation's header, and wait for the Room. A hash navigation when the app is
+ * already loaded, so what a spec installed in the page stays.
+ */
+export async function joinDmCall(p: Participant, dmGroupId: string): Promise<void> {
+  await p.page.goto(`/#/direct-messages/${dmGroupId}`);
+  // "Join call" while someone else is in it (the prompt under the header has one too), else "Start call".
+  await p.page.getByRole('button', { name: /^(Start|Join) call$/ }).first().click();
+  await expect
+    .poll(() => p.page.evaluate(() => window.__lkRoom?.state ?? 'none'), {
+      timeout: 30_000,
+      message: `${p.name} never reached connected state in the DM call`,
+    })
+    .toBe('connected');
+  p.identity = await p.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+}
+
+/** Wait for the real Room to be connected, and record who and where this participant is. */
+async function recordCall(p: Participant): Promise<void> {
+  const { page } = p;
   // Wait for the real Room to be connected via the dev window hook.
   await expect
     .poll(

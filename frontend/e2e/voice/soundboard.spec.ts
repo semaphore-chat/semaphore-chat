@@ -12,6 +12,7 @@ import {
   joinVoiceChannel,
   seedSoundboardSound,
   closeParticipant,
+  callControls,
   waitForAudioFlow,
   getSoundboardTrackState,
   getSoundboardInbound,
@@ -28,12 +29,12 @@ test.describe.configure({ mode: 'serial' });
 
 const CH = 'voice-soundboard';
 
-/** The sound's button in the classic board, opening the board if needed. */
+/** The sound's button on the stage's board, opening the board if needed. */
 async function soundButton(p: Participant, name: string) {
   // Exact: while the sound plays, the board also has a "Stop <name>" button.
-  const button = p.page.getByRole('button', { name, exact: true });
+  const button = p.page.getByRole('dialog', { name: 'Soundboard' }).getByRole('button', { name, exact: true });
   if (!(await button.isVisible().catch(() => false))) {
-    await p.page.getByRole('button', { name: 'Open soundboard' }).click();
+    await callControls(p.page).getByRole('button', { name: 'Open soundboard' }).click();
   }
   await expect(button).toBeVisible({ timeout: 10_000 });
   return button;
@@ -121,7 +122,7 @@ test.describe('Soundboard', () => {
     await afterCooldown(a);
     const button = await soundButton(a, soundName);
     // B shows who played it (waited for from before the press: the badge is short), and stays silent.
-    const badge = b.page.getByTestId('voice-tile-sound').or(b.page.getByTestId('media-tile-sound')).first();
+    const badge = b.page.getByTestId('media-tile-sound').first();
     const shown = expect(badge).toBeVisible({ timeout: 15_000 });
     await expectSoundHeard(a, () => button.click());
     await shown;

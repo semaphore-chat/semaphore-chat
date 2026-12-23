@@ -10,12 +10,12 @@
  *      changes nothing), and A stays silent;
  *   4. B shares a screen: the call surface offers it (nothing received yet), Watch shows a decoding video,
  *      Stop watching unsubscribes it; watched again, B stops sharing: the tile goes and nothing of the share
- *      stays subscribed; Open call view goes to the classic stage;
+ *      stays subscribed; Open call view goes to the room's stage;
  *   5. a join from a room card that fails shows the voice notice in the call slot with Retry; the room is
  *      deleted meanwhile, so Retry's join is refused: the notice says so, without Retry; Dismiss clears it.
  *      (Not "the room you are in is deleted": deleting a voice channel does not end its LiveKit call, #812.)
  *
- * Then, on the room cards of the left island (A joins from a card, B classic):
+ * Then, on the room cards of the left island (A joins from a card, B as `joinVoiceChannel` does):
  *
  *   V1. joining from a card opens the room's stage (its controls, the frame's call bar gone); the server lists A;
  *       audio both ways (on the fixture and on the real community home `/community/:id`, PR 9b);
@@ -91,6 +91,7 @@ import { readFile } from 'node:fs/promises';
 import {
   launchParticipant,
   joinVoiceChannel,
+  joinDmCall,
   closeParticipant,
   waitForAudioFlow,
   expectNoAudioGrowth,
@@ -647,7 +648,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
   const joinButton = (page: Page, room: string) => shell(page).getByRole('button', { name: `Join ${room}`, exact: true });
   const state = (p: Participant) => p.page.evaluate(() => window.__lkRoom?.state ?? 'none');
 
-  /** Whether `viewer` (a classic participant) is told that `who` is in the room: the server's voice presence. */
+  /** Whether `viewer` (another participant) is told that `who` is in the room: the server's voice presence. */
   const roomLists = async (viewer: Participant, who: Participant): Promise<boolean> => {
     const res = await viewer.context.request.get(`${API_BASE}/channels/${who.channelId}/voice-presence`, {
       headers: { Authorization: `Bearer ${viewer.accessToken}` },
@@ -666,7 +667,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
   }
 
   /**
-   * A on the real community home at `viewport`, in no call; B (classic) is in `room` already. At compact and wide the
+   * A on the real community home at `viewport`, in no call; B is in `room` already. At compact and wide the
    * home's centre redirects to a text channel, so the URL is not asserted: the left island's room cards are what the
    * tests press.
    */
@@ -680,7 +681,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     return id;
   }
 
-  /** A on Test Community (the fixture, or the real home) at `viewport`, in no call; B (classic) is in `room` already. */
+  /** A on Test Community (the fixture, or the real home) at `viewport`, in no call; B is in `room` already. */
   async function aOnFixtureWithBInRoom(room: string, viewport = PHONE, where: LoungeWhere = 'fixture'): Promise<string> {
     a = await launchA();
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
@@ -846,7 +847,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       ).toBeVisible({ timeout: 20_000 });
       await expect(callBar(a.page)).toBeVisible();
 
-      // A joined from the card, B from the classic page: tag both sides.
+      // Tag both sides.
       const before = await tagCall(a, b);
       const onB = await tagCall(b, a);
       expect(before.gum).toBeGreaterThan(0);
@@ -1019,9 +1020,12 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     const profile = a.page.waitForResponse((res) => new URL(res.url()).pathname === '/api/users/profile', { timeout: 20_000 });
     await a.page.goto('/');
     await Promise.all([connectionInfo, profile]);
-    // Signed in again, on the old shell's home (820 px is its mobile layout). Nothing of the previous session's
-    // community is remembered, so the sidebar offers none.
-    await expect(a.page.getByRole('button', { name: /^choose a community$/i })).toBeVisible({ timeout: 20_000 });
+    // Signed in again, on the home (the inbox). Nothing of the previous session's community is remembered, so the
+    // dock marks none as current.
+    await expect(a.page.getByRole('heading', { name: 'Inbox', exact: true })).toBeVisible({ timeout: 20_000 });
+    const communities = a.page.getByRole('navigation', { name: 'Communities' });
+    await expect(communities.getByRole('link', { name: /^Test Community/ })).toBeVisible();
+    await expect(communities.getByRole('link', { name: /, current$/ })).toHaveCount(0);
     // Settled: the network goes idle within seconds when no call starts. A started call keeps it busy, so the wait
     // is bounded and the token check below names the failure.
     await a.page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {});
@@ -1586,13 +1590,22 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await serverMute.click();
 
     await expect.poll(() => micOn(b), { ...POLL, message: 'the server mute blocks B' }).toBe(false);
-    await expect(b.page.getByText('Server Muted — contact a moderator')).toHaveCount(1, POLL);
+    // What B sees on its own stage: the mic unavailable (and pressing it says why), and its own tile marked.
+    const bMute = roomControls(b.page).getByRole('button', { name: 'Mute', exact: true });
+    await expect(bMute).toHaveAttribute('aria-disabled', 'true', POLL);
+    await bMute.click({ force: true });
+    await expect(
+      b.page.locator('[data-kit-live-slot] [aria-live="polite"]', { hasText: 'Muted by a moderator' }),
+    ).toHaveCount(1, POLL);
+    const bStage = b.page.getByTestId('lounge-room-stage');
+    await expect(bStage.getByLabel('Server muted')).toBeVisible(POLL);
     const stage = a.page.getByTestId('lounge-room-stage');
     await expect(stage.getByLabel('Server muted')).toBeVisible(POLL);
 
     menu = await openMemberMenu(a.page, bName!);
     await menu.getByRole('button', { name: 'Server unmute' }).click();
-    await expect(b.page.getByText('Server Muted — contact a moderator')).toHaveCount(0, POLL);
+    await expect(bMute).not.toHaveAttribute('aria-disabled', 'true', POLL);
+    await expect(bStage.getByLabel('Server muted')).toHaveCount(0, POLL);
     await expect(stage.getByLabel('Server muted')).toHaveCount(0, POLL);
   });
 
@@ -1740,10 +1753,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // B starts the call before A is online, so A arrives to the call already running, not to its ring.
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
     const dmGroupId = await dmWith(b, TEST_USER.username);
-    await b.page.goto(`/#/direct-messages/${dmGroupId}`);
-    await b.page.getByLabel('Start voice call').getByRole('button').click();
-    await expect.poll(() => state(b), { timeout: 30_000, message: 'B starts the DM call' }).toBe('connected');
-    b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    await joinDmCall(b, dmGroupId);
 
     a = await launchA();
     await a.page.setViewportSize({ width: 1440, height: 900 });
@@ -2167,10 +2177,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // B starts a call with A before A is online, so A arrives to a running call, not a ring.
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
     const dmGroupId = await dmWith(b, TEST_USER.username);
-    await b.page.goto(`/#/direct-messages/${dmGroupId}`);
-    await b.page.getByLabel('Start voice call').getByRole('button').click();
-    await expect.poll(() => state(b), { timeout: 30_000, message: 'B starts the DM call' }).toBe('connected');
-    b.identity = await b.page.evaluate(() => window.__lkRoom!.localParticipant.identity);
+    await joinDmCall(b, dmGroupId);
 
     // A joins the channel from its room card, as the other card tests do.
     a = await launchA();

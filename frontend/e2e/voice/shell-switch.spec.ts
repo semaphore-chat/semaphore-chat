@@ -18,12 +18,14 @@
  *   8. the new shell's chunk fails to load (offline, or gone after a deploy): its error page offers
  *      a way back that keeps the call, and Try again loads it once the network is back.
  *
+ * Every participant here has the new design turned off on the account: the switch is what is under test.
+ *
  * Requires the real-LiveKit stack: scripts/run-voice-e2e.sh shell-switch
  */
 import { test, expect, type Page } from '@playwright/test';
 import {
   launchParticipant,
-  joinVoiceChannel,
+  joinVoiceChannelClassic as joinVoiceChannel,
   closeParticipant,
   waitForAudioFlow,
   expectNoAudioGrowth,
@@ -65,16 +67,21 @@ test.describe('The call across the shell switch', () => {
   let b: Participant;
   let c: Participant;
 
+  /** A participant with the new design turned off on the account. */
+  const launchClassic = (creds: { username: string; password: string }, wav: string) =>
+    launchParticipant(creds, wav, { classic: true });
+
   test.afterEach(async () => {
-    if (a) await setAccountNewDesign(a, false).catch(() => {});
+    // Back to the default for the specs that follow.
+    await Promise.all([a, b, c].filter(Boolean).map((p) => setAccountNewDesign(p, true).catch(() => {})));
     await Promise.all([a, b, c].filter(Boolean).map((p) => closeParticipant(p).catch(() => {})));
     a = b = c = undefined as unknown as Participant;
   });
 
   test('steps 1-3: to the marker and back, the account switch and resizing keep the Room, the mic and the audio', async () => {
     test.setTimeout(240_000);
-    a = await launchParticipant(TEST_USER, 'sample-a.wav');
-    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchClassic(TEST_USER, 'sample-a.wav');
+    b = await launchClassic(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
     await setAccountNewDesign(a, false);
     await a.page.addInitScript(countGetUserMedia);
@@ -134,8 +141,8 @@ test.describe('The call across the shell switch', () => {
 
   test('steps 4-5: on the marker, deafen silences a newcomer and a moderator mute holds', async () => {
     test.setTimeout(240_000);
-    a = await launchParticipant(TEST_USER, 'sample-a.wav');
-    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchClassic(TEST_USER, 'sample-a.wav');
+    b = await launchClassic(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
     await joinVoiceChannel(a, CH);
     await joinVoiceChannel(b, CH);
@@ -148,7 +155,7 @@ test.describe('The call across the shell switch', () => {
     await goTo(a.page, '/__lounge?design=lounge');
     await expect(marker(a.page)).toBeVisible();
 
-    c = await launchParticipant(ADMIN_USER, 'sample-c.wav');
+    c = await launchClassic(ADMIN_USER, 'sample-c.wav');
     await joinVoiceChannel(c, CH);
     await expect.poll(() => a.page.evaluate(() => window.__lkRoom?.remoteParticipants.size ?? 0), POLL).toBe(2);
     // Deafen plays everyone at volume 0 (the media still arrives): C's track, which
@@ -190,8 +197,8 @@ test.describe('The call across the shell switch', () => {
 
   test('step 6: push-to-talk works on the marker', async () => {
     test.setTimeout(180_000);
-    a = await launchParticipant(TEST_USER, 'sample-a.wav');
-    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchClassic(TEST_USER, 'sample-a.wav');
+    b = await launchClassic(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
     await a.page.evaluate(() =>
       localStorage.setItem(
@@ -216,8 +223,8 @@ test.describe('The call across the shell switch', () => {
 
   test("step 8: the new shell's chunk fails to load: the old design keeps the call, Try again recovers", async () => {
     test.setTimeout(180_000);
-    a = await launchParticipant(TEST_USER, 'sample-a.wav');
-    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchClassic(TEST_USER, 'sample-a.wav');
+    b = await launchClassic(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
     await setAccountNewDesign(a, false);
     await a.page.addInitScript(countGetUserMedia);
@@ -257,8 +264,8 @@ test.describe('The call across the shell switch', () => {
 
   test('step 7: 100 s on the marker keeps A in voice presence @slow', async () => {
     test.slow();
-    a = await launchParticipant(TEST_USER, 'sample-a.wav');
-    b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
+    a = await launchClassic(TEST_USER, 'sample-a.wav');
+    b = await launchClassic(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
     await joinVoiceChannel(a, CH);
     await joinVoiceChannel(b, CH);

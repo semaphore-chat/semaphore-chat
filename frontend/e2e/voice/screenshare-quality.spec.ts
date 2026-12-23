@@ -38,6 +38,8 @@ import {
   getScreenShareRequest,
   setScreenShareQuality,
   getSubscriptionState,
+  setCameraEnabled,
+  watchCameraOf,
   TEST_USER,
   TEST_USER_2,
   type Participant,
@@ -121,14 +123,27 @@ test.describe('Screen share quality over real LiveKit', () => {
       expect(layer.maxFramerate ?? 0).toBeLessThanOrEqual(30);
     }
 
-    // --- In a grid tile, adaptiveStream sizes the request to the element:
+    // --- A watched share is on stage by itself. To see it as a small tile, the
+    // viewer puts something else there: the sharer's camera, once watched.
+    const onStage = viewer.page.getByRole('button', { name: /^Show .+ on stage/ });
+    await setCameraEnabled(sharer, true);
+    await expect
+      .poll(async () => (await getSubscriptionState(viewer, sharer.identity))?.camera.published ?? false, {
+        timeout: 15_000,
+        message: "the sharer's camera publication never propagated",
+      })
+      .toBe(true);
+    await watchCameraOf(viewer, sharer.identity);
+    await onStage.click();
+
+    // --- In a small tile, adaptiveStream sizes the request to the element:
     // the viewer asks for (and so gets) less than the full capture.
     const captureWidth = sender.captureSettings!.width!;
     const captureHeight = sender.captureSettings!.height!;
     await expect
       .poll(async () => (await getScreenShareRequest(viewer, sharer.identity))?.requestedWidth ?? 0, {
         timeout: 15_000,
-        message: 'a grid tile should request less than the full capture',
+        message: 'a small tile should request less than the full capture',
       })
       .toBeGreaterThan(0);
     const gridRequest = await getScreenShareRequest(viewer, sharer.identity);
@@ -138,7 +153,7 @@ test.describe('Screen share quality over real LiveKit', () => {
     await expect
       .poll(async () => (await getInboundVideoStats(viewer, sharer.identity))?.frameWidth ?? 0, {
         timeout: 20_000,
-        message: 'a grid tile should receive a lower layer than the full capture',
+        message: 'a small tile should receive a lower layer than the full capture',
       })
       .toBeLessThan(captureWidth);
 
@@ -147,7 +162,9 @@ test.describe('Screen share quality over real LiveKit', () => {
     // than the 1920x1080 share, so without the focus boost
     // (screenShareViewQuality.ts) the request would be the spotlight
     // element's size and the SFU would pick the half-size layer.
-    await viewer.page.locator('video').first().click();
+    // Only the share's tile is pressable now (the camera is on stage).
+    await onStage.click();
+    await setCameraEnabled(sharer, false);
     await expect
       .poll(async () => (await getScreenShareRequest(viewer, sharer.identity))?.pixelDensity, {
         timeout: 10_000,
