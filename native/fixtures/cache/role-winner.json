@@ -1,0 +1,46 @@
+{
+  "about": "Which role gives a person their name colour and their member-list group (#1285). Roles are as GET /roles/community/:id/styles sends them: highest rank first (position, then id). Read by semaphore-core (commands/role_styles.rs) and frontend/src/__tests__/data/roleWinner.test.ts.",
+  "cases": [
+    {
+      "name": "the highest role with each property wins, on its own",
+      "roles": [
+        { "id": "admin", "name": "Admin", "position": 10, "colour": null, "hoist": true, "userIds": ["ann", "bo"] },
+        { "id": "artist", "name": "Artist", "position": 30, "colour": "#e5484d", "hoist": false, "userIds": ["ann", "cy"] },
+        { "id": "helper", "name": "Helper", "position": 40, "colour": "#30a46c", "hoist": true, "userIds": ["ann", "cy"] }
+      ],
+      "expect": {
+        "ann": { "colour": "#e5484d", "group": "admin" },
+        "bo": { "colour": null, "group": "admin" },
+        "cy": { "colour": "#e5484d", "group": "helper" },
+        "dee": { "colour": null, "group": null }
+      }
+    },
+    {
+      "name": "equal positions: the lower id first",
+      "roles": [
+        { "id": "role-a", "name": "Zed", "position": 50, "colour": "#0000ff", "hoist": true, "userIds": ["ann"] },
+        { "id": "role-b", "name": "Amy", "position": 50, "colour": "#ff0000", "hoist": true, "userIds": ["ann", "bo"] }
+      ],
+      "expect": {
+        "ann": { "colour": "#0000ff", "group": "role-a" },
+        "bo": { "colour": "#ff0000", "group": "role-b" }
+      }
+    },
+    {
+      "name": "two roles of one name stay two groups",
+      "roles": [
+        { "id": "crew-1", "name": "Crew", "position": 20, "colour": null, "hoist": true, "userIds": ["ann"] },
+        { "id": "crew-2", "name": "Crew", "position": 20, "colour": null, "hoist": true, "userIds": ["bo"] }
+      ],
+      "expect": {
+        "ann": { "colour": null, "group": "crew-1" },
+        "bo": { "colour": null, "group": "crew-2" }
+      }
+    },
+    {
+      "name": "no styled roles",
+      "roles": [],
+      "expect": { "ann": { "colour": null, "group": null } }
+    }
+  ]
+}

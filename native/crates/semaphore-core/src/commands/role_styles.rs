@@ -580,3 +580,43 @@ impl Core {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The table the web's test reads too.
+    #[test]
+    fn the_shared_winner_table() {
+        let table: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../fixtures/cache/role-winner.json"))
+                .expect("the table parses");
+        let cases = table["cases"].as_array().expect("cases");
+        assert!(!cases.is_empty());
+        for case in cases {
+            let name = &case["name"];
+            let dto: wire::CommunityRoleStylesDto =
+                serde_json::from_value(serde_json::json!({ "roles": case["roles"] }))
+                    .expect("roles are the wire's");
+            let styles = Styles::of(&dto);
+            for (user, expected) in case["expect"].as_object().expect("expect") {
+                let (_, group, colour) = display(user, &[], Some(&styles));
+                assert_eq!(
+                    colour.as_deref(),
+                    expected["colour"].as_str(),
+                    "{name}: {user}"
+                );
+                assert_eq!(
+                    group.map(|role| role.id).as_deref(),
+                    expected["group"].as_str(),
+                    "{name}: {user}"
+                );
+                assert_eq!(
+                    colours(&dto).get(user).map(String::as_str),
+                    expected["colour"].as_str(),
+                    "{name}: {user}"
+                );
+            }
+        }
+    }
+}

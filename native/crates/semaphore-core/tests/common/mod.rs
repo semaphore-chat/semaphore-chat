@@ -232,6 +232,15 @@ pub struct FakeBackend {
     /// The next connection-info read fails with this (a join that fails before the engine
     /// connects), while set.
     pub connection_info_error: Mutex<Option<BackendError>>,
+    /// Role colours (#1285): the styles and online answers, `None` as an older server's 404, or
+    /// an error while set. Calls are counted in `w5b`.
+    pub role_styles: Mutex<Option<Value>>,
+    pub online_members: Mutex<Option<Value>>,
+    pub role_styles_error: Mutex<Option<BackendError>>,
+    /// Who `GET /presence/community` lists.
+    pub community_online: Mutex<Vec<String>>,
+    /// The next styles read waits for this.
+    pub styles_gate: Mutex<Option<oneshot::Receiver<()>>>,
     pub page_requests: AtomicU64,
     /// Holds the next page until this fires, to test what happens while one is in flight.
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
@@ -625,6 +634,29 @@ impl CommunitiesBackend for FakeBackend {
             return Err(error);
         }
         decoded(Value::Array(counts))
+    }
+
+    async fn membership_controller_find_online(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::OnlineMembersDto> {
+        self.w5b.note(format!("online {id}"));
+        match self.online_members.lock().unwrap().clone() {
+            Some(value) => decoded(value),
+            None => Err(w5b::refusal(404, "Cannot GET")),
+        }
+    }
+
+    async fn presence_controller_get_community_presence(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::CommunityPresenceResponseDto> {
+        self.w5b.note(format!("community_presence {id}"));
+        let online = self.community_online.lock().unwrap().clone();
+        decoded(json!({
+            "communityId": id, "onlineCount": online.len(), "memberCount": 2000,
+            "onlineUserIds": online, "idleUserIds": [],
+        }))
     }
 
     async fn membership_controller_find_all_for_community(

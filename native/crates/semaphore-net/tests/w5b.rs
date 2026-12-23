@@ -11,8 +11,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use common::until;
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
-    BanDuration, BanRequest, ChannelPreset, LoadState, NotAllowed, OverwriteRow, OverwriteTarget,
-    OverwritesDraft, RemovalCause, RoleDraft, RolePatch, SessionState, TimeoutRequest,
+    BanDuration, BanRequest, ChannelPreset, ColourChange, LoadState, NotAllowed, OverwriteRow,
+    OverwriteTarget, OverwritesDraft, RemovalCause, RoleDraft, RolePatch, SessionState,
+    TimeoutRequest,
 };
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_core::{Core, Services};
@@ -554,4 +555,95 @@ async fn two_admins_editing_at_once_keep_both_changes_or_are_told() {
             "Someone else changed this channel's permissions. Saving again replaces their changes with yours."
         )
     );
+}
+
+/// Role colours (#1285) over the real transports: the save, its events, the styles and online
+/// list, and the 409.
+#[tokio::test]
+async fn a_coloured_role_reaches_names_and_the_member_list_and_a_stale_save_is_refused() {
+    let server = server().await;
+    let me = signed_in(&server, "me").await;
+    let couch = id("c-couch");
+    let role_id = give_me_a_role(&server, &me, &["SPEAK"]).await;
+    until("roles", || {
+        me.core
+            .roles(couch.clone())
+            .roles
+            .iter()
+            .any(|role| role.id == role_id)
+    })
+    .await;
+    // Before the role has a colour.
+    assert!(me.core.author_colours(couch.clone()).is_empty());
+
+    let coloured = |colour: &str, base: ColourChange| RolePatch {
+        colour: ColourChange::Set {
+            value: colour.into(),
+        },
+        base_colour: base,
+        hoist: Some(true),
+        ..RolePatch::default()
+    };
+    me.core
+        .update_role(
+            couch.clone(),
+            role_id.clone(),
+            coloured("#E5484D", ColourChange::Clear),
+        )
+        .await
+        .unwrap();
+    let my_id = id("me");
+    until("the colour", || {
+        me.core
+            .author_colours(couch.clone())
+            .get(&my_id)
+            .is_some_and(|colour| colour == "#e5484d")
+    })
+    .await;
+    until("the group", || {
+        me.core.members(couch.clone()).is_some_and(|list| {
+            list.online_total.is_some()
+                && list.members.iter().any(|member| {
+                    member.user.id == my_id
+                        && member
+                            .display_role
+                            .as_ref()
+                            .is_some_and(|role| role.id == role_id)
+                })
+        })
+    })
+    .await;
+
+    // Started from no colour, but it has one by now.
+    let error = me
+        .core
+        .update_role(
+            couch.clone(),
+            role_id.clone(),
+            coloured("#30a46c", ColourChange::Clear),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(&error, CoreError::RoleChanged { colour: Some(saved), hoist: Some(true), .. }
+            if saved == "#e5484d"),
+        "{error:?}"
+    );
+
+    // Cleared: null reaches the server.
+    me.core
+        .update_role(
+            couch.clone(),
+            role_id.clone(),
+            RolePatch {
+                colour: ColourChange::Clear,
+                ..RolePatch::default()
+            },
+        )
+        .await
+        .unwrap();
+    until("no colour", || {
+        me.core.author_colours(couch.clone()).is_empty()
+    })
+    .await;
 }

@@ -40,6 +40,10 @@ impl W5bFakes {
         self.calls.lock().unwrap().clone()
     }
 
+    pub fn note(&self, call: String) {
+        self.calls.lock().unwrap().push(call);
+    }
+
     pub fn count(&self, op: &str) -> usize {
         self.calls()
             .iter()
@@ -130,6 +134,26 @@ fn body(value: &impl serde::Serialize) -> Option<Value> {
 
 #[async_trait::async_trait]
 impl RolesBackend for FakeBackend {
+    async fn roles_controller_get_role_styles(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::CommunityRoleStylesDto> {
+        self.w5b.note(format!("styles {community_id}"));
+        if let Some(error) = self.role_styles_error.lock().unwrap().clone() {
+            return Err(error);
+        }
+        // What the server held when asked, even if the answer is slow.
+        let answer = self.role_styles.lock().unwrap().clone();
+        let gate = self.styles_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        match answer {
+            Some(value) => Ok(serde_json::from_value(value).expect("styles match the wire type")),
+            None => Err(refusal(404, "Cannot GET")),
+        }
+    }
+
     async fn roles_controller_get_my_roles_for_community(
         &self,
         community_id: String,
