@@ -157,6 +157,11 @@ impl MessageRow {
         self
     }
 
+    /// The ink the name is drawn in, when it isn't the text ink.
+    pub(crate) fn name_colour(&self) -> Option<Hsla> {
+        name_ink(self.author_colour, self.mentioned, self.highlighted)
+    }
+
     /// The author's role colour on the name (`Sem::role_colour`). A mentioned or highlighted
     /// row keeps the text ink: the colour doesn't reach 4.5:1 on its tint.
     pub fn author_colour(mut self, colour: Option<Hsla>) -> Self {
@@ -305,7 +310,7 @@ impl MessageRow {
 }
 
 /// The ink a role colour gives a row's name: none on a tinted row.
-pub(crate) fn name_ink(colour: Option<Hsla>, mentioned: bool, highlighted: bool) -> Option<Hsla> {
+fn name_ink(colour: Option<Hsla>, mentioned: bool, highlighted: bool) -> Option<Hsla> {
     colour.filter(|_| !(mentioned || highlighted))
 }
 
@@ -475,7 +480,7 @@ impl RenderOnce for MessageRow {
                 avatar().into_any_element()
             });
 
-        let name_ink = name_ink(self.author_colour, self.mentioned, self.highlighted);
+        let name_ink = self.name_colour();
         let name_line = one_line(TEXT_NAME, self.author.clone())
             .when_some(name_ink, |line, ink| line.text_color(ink));
         let name: AnyElement = match self.on_open_author.clone() {

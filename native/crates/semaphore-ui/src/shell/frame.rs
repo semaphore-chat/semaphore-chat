@@ -37,6 +37,7 @@ use semaphore_core::model::{
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -81,10 +82,10 @@ pub(super) fn members_around(
     face: &Face,
     groups: &MemberGroups,
     truncated: bool,
-    total: Option<u32>,
+    online: OnlineCount,
 ) -> Option<u32> {
     if matches!(face, Face::Ready | Face::Empty) {
-        around_count(groups, truncated, total)
+        around_count(groups, truncated, online)
     } else {
         None
     }
@@ -278,11 +279,9 @@ impl Shell {
             _ => Vec::new(),
         };
         let around = match &page.rows {
-            Load::Ready(list) => around_count(
-                &group_members(list, &rows),
-                page.truncated,
-                page.online.total,
-            ),
+            Load::Ready(list) => {
+                around_count(&group_members(list, &rows), page.truncated, page.online)
+            }
             _ => None,
         };
 
@@ -715,8 +714,8 @@ impl Shell {
         let mut online = OnlineCount::default();
         let mut scope = community_id.to_owned();
         let (channels, list, truncated) = match self.source.channels(community_id) {
-            Load::Loading => (Vec::new(), Load::Loading, false),
-            Load::Failed(error) => (Vec::new(), Load::Failed(error), false),
+            Load::Loading => (Vec::new(), Cow::Owned(Load::Loading), false),
+            Load::Failed(error) => (Vec::new(), Cow::Owned(Load::Failed(error)), false),
             Load::Ready(channels) => {
                 let private = channel_id
                     .as_deref()
@@ -724,26 +723,26 @@ impl Shell {
                 if private {
                     let id = channel_id.as_deref().unwrap_or_default();
                     scope = id.to_owned();
-                    (channels, self.source.channel_members(id), false)
+                    (channels, Cow::Owned(self.source.channel_members(id)), false)
                 } else {
                     online = page.online;
-                    (channels, page.rows.clone(), page.truncated)
+                    (channels, Cow::Borrowed(&page.rows), page.truncated)
                 }
             }
         };
-        let (mut groups, face) = match list {
+        let (mut groups, face) = match list.as_ref() {
             Load::Ready(rows) if rows.is_empty() => (Default::default(), Face::Empty),
-            Load::Ready(rows) => (group_members(&rows, &channels), Face::Ready),
+            Load::Ready(rows) => (group_members(rows, &channels), Face::Ready),
             Load::Loading => (Default::default(), Face::Loading),
             Load::Failed(error) => (
                 Default::default(),
-                Face::Error(error.message, Retry::new(self.retry(cx))),
+                Face::Error(error.message.clone(), Retry::new(self.retry(cx))),
             ),
         };
         if let Some(total) = online.total.filter(|_| online.truncated) {
             groups.count_left_out(total);
         }
-        let around = members_around(&face, &groups, truncated, online.total);
+        let around = members_around(&face, &groups, truncated, online);
         let (profile, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
         let menu_community = community_id.to_owned();
         MembersIsland::new(groups, face)

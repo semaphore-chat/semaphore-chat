@@ -8,6 +8,7 @@ use semaphore_core::model::{
 };
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A list that may still be on its way.
@@ -62,19 +63,27 @@ pub struct MemberPage {
 /// The last list each community drew: core answers nothing again while it reads the styles or
 /// the online list anew, and the list must not go back to its skeleton.
 #[derive(Default)]
-struct Drawn(RefCell<HashMap<String, MemberPage>>);
+struct Drawn(RefCell<HashMap<String, Rc<MemberPage>>>);
 
 impl Drawn {
-    fn keep(&self, community_id: &str, page: MemberPage) -> MemberPage {
-        match &page.rows {
+    fn keep(&self, community_id: &str, page: MemberPage) -> Rc<MemberPage> {
+        let mut drawn = self.0.borrow_mut();
+        match page.rows {
+            Load::Loading => drawn
+                .get(community_id)
+                .cloned()
+                .unwrap_or_else(|| Rc::new(page)),
             Load::Ready(_) => {
-                self.0
-                    .borrow_mut()
-                    .insert(community_id.to_owned(), page.clone());
+                let page = Rc::new(page);
+                drawn.insert(community_id.to_owned(), page.clone());
                 page
             }
-            Load::Loading => self.0.borrow().get(community_id).cloned().unwrap_or(page),
-            Load::Failed(_) => page,
+            // Nothing from before a failure is drawn again: after a kick and a rejoin it is
+            // another roster.
+            Load::Failed(_) => {
+                drawn.remove(community_id);
+                Rc::new(page)
+            }
         }
     }
 }
@@ -101,12 +110,12 @@ pub trait ShellSource {
         false
     }
     /// The community's members with what the list knows about them, in one read.
-    fn member_list(&self, community_id: &str) -> MemberPage {
-        MemberPage {
+    fn member_list(&self, community_id: &str) -> Rc<MemberPage> {
+        Rc::new(MemberPage {
             rows: self.members(community_id),
             truncated: self.members_truncated(community_id),
             online: OnlineCount::default(),
-        }
+        })
     }
     fn rail_counts(&self) -> RailCounts;
     /// The channel mentions waiting for this user, the inbox's own count
@@ -196,10 +205,10 @@ impl ShellSource for CoreSource {
     }
 
     fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
-        self.member_list(community_id).rows
+        self.member_list(community_id).rows.clone()
     }
 
-    fn member_list(&self, community_id: &str) -> MemberPage {
+    fn member_list(&self, community_id: &str) -> Rc<MemberPage> {
         let view = ViewKey::Members {
             community_id: community_id.to_owned(),
         };
@@ -318,7 +327,15 @@ mod tests {
         assert_eq!(drawn.keep("c", page(Load::Loading)).rows, Load::Loading);
         let listed = page(Load::Ready(Vec::new()));
         drawn.keep("c", listed.clone());
-        assert_eq!(drawn.keep("c", page(Load::Loading)), listed);
+        assert_eq!(*drawn.keep("c", page(Load::Loading)), listed);
         assert_eq!(drawn.keep("other", page(Load::Loading)).rows, Load::Loading);
+        let failed = Load::Failed(ErrorView {
+            code: "X".into(),
+            message: "failed".into(),
+            retryable: true,
+            retry_after_ms: None,
+        });
+        assert_eq!(drawn.keep("c", page(failed.clone())).rows, failed);
+        assert_eq!(drawn.keep("c", page(Load::Loading)).rows, Load::Loading);
     }
 }

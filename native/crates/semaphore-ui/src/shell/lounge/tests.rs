@@ -6,7 +6,7 @@ use super::lines::*;
 use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::kit::{Button, text_state};
-use crate::shell::MemberRow;
+use crate::shell::{MemberRow, OnlineCount};
 use core::prelude::v1::test;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -292,9 +292,9 @@ fn members_group_by_role_then_online_then_offline_each_by_name() {
     assert_eq!(dropbear.role.as_deref(), Some("Mods"));
     assert!(!dropbear.online);
     assert_eq!(groups.online(), 4);
-    assert_eq!(around_count(&groups, false, None), Some(4));
+    assert_eq!(around_count(&groups, false, count(None, false)), Some(4));
     assert_eq!(
-        around_count(&groups, true, None),
+        around_count(&groups, true, count(None, false)),
         None,
         "a part of the list knows no total"
     );
@@ -1607,7 +1607,41 @@ fn a_truncated_list_heads_online_with_everyone_without_a_role_group() {
     groups.count_left_out(1234);
     let totals: Vec<_> = groups.groups.iter().map(|g| g.total).collect();
     assert_eq!(totals, [None, Some(1233), None]);
-    assert_eq!(around_count(&groups, true, Some(1234)), Some(1234));
+    assert_eq!(
+        around_count(&groups, true, count(Some(1234), true)),
+        Some(1234)
+    );
+}
+
+fn count(total: Option<u32>, truncated: bool) -> OnlineCount {
+    OnlineCount { total, truncated }
+}
+
+#[test]
+fn a_list_that_is_not_the_whole_says_so_once() {
+    let members = (0..1240).map(|i| (summary(&format!("u{i}"), i < 240, None), None));
+    let groups = group_summaries(members);
+    assert_eq!(
+        listed_notice(true, false, &groups).as_deref(),
+        Some("Showing 1,240 members")
+    );
+    assert_eq!(
+        listed_notice(true, true, &groups).as_deref(),
+        Some("Showing 240 online members")
+    );
+    assert_eq!(listed_notice(false, false, &groups), None);
+}
+
+#[test]
+fn online_counts_the_rows_unless_the_server_cut_the_list() {
+    let members = (0..5).map(|i| (summary(&format!("u{i}"), true, None), None));
+    let groups = group_summaries(members);
+    assert_eq!(around_count(&groups, false, count(Some(4), false)), Some(5));
+    // Cut: the server's count, never less than the rows.
+    assert_eq!(around_count(&groups, false, count(Some(9), true)), Some(9));
+    assert_eq!(around_count(&groups, false, count(Some(4), true)), Some(5));
+    // Members paged, online complete: the rows hold everyone online.
+    assert_eq!(around_count(&groups, true, count(Some(5), false)), Some(5));
 }
 
 #[gpui_kit::test]
@@ -1621,13 +1655,24 @@ fn a_long_group_draws_a_hundred_rows_and_show_more_adds_the_next(cx: &mut TestAp
             .size_full()
             .overflow_y_scroll()
             .track_scroll(&drawn)
-            .child(MembersIsland::new(group_summaries(members), Face::Ready))
+            .child(
+                MembersIsland::new(group_summaries(members), Face::Ready).on_profile(|_, _, _| {}),
+            )
             .into_any_element()
     });
     assert!(rig.has(cx, "member-u099"));
     assert!(!rig.has(cx, "member-u100"));
+    assert_eq!(
+        label_of(&rig, cx, "members-more-online").as_deref(),
+        Some("Show more Online members")
+    );
     rig.with(cx, move |_, _, _| scroll.scroll_to_bottom());
     rig.click(cx, "members-more-online");
+    assert!(
+        rig.with(cx, |_, window, _| window.find("member-row-u100").focused()
+            == Some(true)),
+        "focus moves to the first new row"
+    );
     assert!(rig.has(cx, "member-u149"));
     assert!(!rig.has(cx, "members-more-online"));
 }
