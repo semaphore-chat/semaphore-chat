@@ -28,6 +28,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.data.PushMessage
+import uniffi.semaphore.CallCancelReason
+import uniffi.semaphore.PushedCallCancel
 
 /**
  * A DM call's pushes (#1001) in a process with no core, against Android's NotificationManager: the
@@ -174,6 +176,28 @@ class CallPushRobolectricTest {
         assertNotNull(posted(IncomingCallNotification.tag(dm)))
         service().onMessage(PushMessage(cancel("answered", start), true), INSTANCE_DEFAULT)
         assertNull("its own cancel stops it", posted(IncomingCallNotification.tag(dm)))
+    }
+
+    @Test
+    fun aCancelTheSessionsCoreRefusesLeavesTheRing() {
+        val start = System.currentTimeMillis()
+        service().onMessage(PushMessage(ring(startedAt = start), true), INSTANCE_DEFAULT)
+        // Core already rings a later call that isn't posted yet: the shown start alone would let
+        // this cancel take the notification down.
+        val core = object : CancelCore {
+            var asked: ULong? = null
+
+            override fun callCancelled(dmGroupId: String, startedAtMs: ULong?): Boolean {
+                asked = startedAtMs
+                return false
+            }
+
+            override fun inCall(dmGroupId: String) = false
+        }
+        service().cancel(PushedCallCancel(dm, CallCancelReason.ANSWERED, "Priya", start.toULong()), core)
+        assertEquals(start.toULong(), core.asked)
+        assertNotNull("still ringing", posted(IncomingCallNotification.tag(dm)))
+        assertEquals("tok-1", RingTokens.get(dm))
     }
 
     @Test

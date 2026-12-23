@@ -133,10 +133,12 @@ pub(crate) struct StoppedRing {
 /// What stopped a ring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RingStop {
-    /// This device: declined, answered or rang out. Certainly the call that was ringing.
+    /// Certainly the call that was ringing: this device declined or answered it or rang it out,
+    /// or a cancel push named it.
     Here,
-    /// The server: the call ended, or was answered or declined elsewhere. Its messages don't say
-    /// which call they are about, so a late one for the call before can stop a new call's ring.
+    /// The server, unnamed: the call ended, or was answered or declined elsewhere. Its socket
+    /// messages don't say which call they are about, so a late one for the call before can stop a
+    /// new call's ring.
     Server,
 }
 
@@ -504,13 +506,14 @@ impl State {
             return false;
         }
         self.w4_over(dm_group_id);
+        // A named stop is certainly about that call (`Here`), so it takes the place of the
+        // unnamed one just stored for it.
         if self.me.is_some()
             && started_at_ms.is_some()
-            && !self
-                .w4
-                .stopped
-                .get(dm_group_id)
-                .is_some_and(|known| known.start.server_ms >= started_at_ms)
+            && !self.w4.stopped.get(dm_group_id).is_some_and(|known| {
+                known.start.server_ms > started_at_ms
+                    || (known.start.server_ms == started_at_ms && known.by == RingStop::Here)
+            })
         {
             self.w4.stopped.insert(
                 dm_group_id.to_owned(),
@@ -520,7 +523,7 @@ impl State {
                         local_ms: now,
                     },
                     expires_at_ms: now + RING_MS,
-                    by: RingStop::Server,
+                    by: RingStop::Here,
                 },
             );
         }

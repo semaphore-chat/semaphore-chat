@@ -105,7 +105,9 @@ export class VoicePresenceService {
    */
   private readonly DM_VOICE_CALL_ID_TTL = 120;
   // When the running call started, for the cancel pushes. Overwritten by the
-  // next call and deleted when this one ends; a day outlives any lost end
+  // next call and deleted when this one ends; a day outlives any lost end.
+  // Stored as "<call id>:<start>": a backend that predates this key writes the
+  // id but not the start, so another call's id marks a start left behind
   private readonly DM_VOICE_CALL_START_PREFIX = 'dm_voice_presence:call_start';
   private readonly DM_VOICE_CALL_START_TTL = 24 * 60 * 60;
   private readonly VOICE_PRESENCE_TTL = 90; // 90 seconds (3 missed heartbeats at 30s interval)
@@ -811,7 +813,7 @@ export class VoicePresenceService {
         )
         .set(
           this.dmCallStartKey(dmGroupId),
-          startedAt,
+          `${callId}:${startedAt}`,
           'EX',
           this.DM_VOICE_CALL_START_TTL,
         )
@@ -861,7 +863,7 @@ export class VoicePresenceService {
           dmGroupId,
           userId,
           ...this.callStart(
-            await this.redis.get(this.dmCallStartKey(dmGroupId)),
+            await this.redis.mget(this.dmCallStartKeys(dmGroupId)),
           ),
         } satisfies DmCallAnsweredEvent);
       }
@@ -1058,7 +1060,7 @@ export class VoicePresenceService {
         .srem(userDmsKey, dmGroupId)
         .scard(dmMembersKey)
         // In the same transaction, so a call started after it can't answer
-        .get(this.dmCallStartKey(dmGroupId))
+        .mget(this.dmCallStartKeys(dmGroupId))
         .exec();
 
       // Notify other users in the DM call
@@ -1133,7 +1135,7 @@ export class VoicePresenceService {
     this.eventEmitter.emit(DM_CALL_DECLINED, {
       dmGroupId,
       userId,
-      ...this.callStart(await this.redis.get(this.dmCallStartKey(dmGroupId))),
+      ...this.callStart(await this.redis.mget(this.dmCallStartKeys(dmGroupId))),
     } satisfies DmCallDeclinedEvent);
 
     this.logger.log(
@@ -1157,9 +1159,21 @@ export class VoicePresenceService {
     return `${this.DM_VOICE_CALL_START_PREFIX}:${dmGroupId}`;
   }
 
-  /** A stored call start as an event field; nothing when there is none. */
-  private callStart(stored: unknown): { startedAt?: number } {
-    return typeof stored === 'string' ? { startedAt: Number(stored) } : {};
+  /** What callStart reads: the call's id and its stored start. */
+  private dmCallStartKeys(dmGroupId: string): string[] {
+    return [this.dmCallIdKey(dmGroupId), this.dmCallStartKey(dmGroupId)];
+  }
+
+  /**
+   * The call's start as an event field. Nothing when there is none, or when it
+   * was stored for another call than the current id. The id expires long before
+   * the start does, so without one the stored start stands.
+   */
+  private callStart(read: unknown): { startedAt?: number } {
+    const [callId, stored] = (read ?? []) as (string | null)[];
+    if (!stored) return {};
+    const [owner, startedAt] = stored.split(':');
+    return callId && callId !== owner ? {} : { startedAt: Number(startedAt) };
   }
 
   /** Where this call's declines are remembered (a Redis set of user ids). */
@@ -1179,7 +1193,7 @@ export class VoicePresenceService {
     dmGroupId: string,
     removed: unknown,
     remaining: unknown,
-    startedAt: unknown,
+    storedStart: unknown,
   ): Promise<void> {
     if (removed !== 1 || remaining !== 0) return;
 
@@ -1195,7 +1209,7 @@ export class VoicePresenceService {
     );
     this.eventEmitter.emit(DM_CALL_ENDED, {
       dmGroupId,
-      ...this.callStart(startedAt),
+      ...this.callStart(storedStart),
     } satisfies DmCallEndedEvent);
     this.logger.log(`DM voice call ${dmGroupId} ended`);
   }
@@ -1266,7 +1280,7 @@ export class VoicePresenceService {
           cleanup.srem(dmMembersKey, expiredUserId);
         }
         cleanup.scard(dmMembersKey);
-        cleanup.get(this.dmCallStartKey(dmGroupId));
+        cleanup.mget(this.dmCallStartKeys(dmGroupId));
         const results = await cleanup.exec();
 
         const removed = results

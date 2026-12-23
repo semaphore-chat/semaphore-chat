@@ -743,6 +743,14 @@ internal fun httpStatus(error: Throwable): Int? {
 
 private val STATUS_IN_MESSAGE = Regex("""\((\d{3})\):""")
 
+/** What a cancel push asks of the session's core; a test stands in for it. */
+internal interface CancelCore {
+    /** Tells core of the cancel; `false` when it is for an earlier call than the one ringing. */
+    fun callCancelled(dmGroupId: String, startedAtMs: ULong?): Boolean
+
+    fun inCall(dmGroupId: String): Boolean
+}
+
 /**
  * The connector's PushService: the distributor binds this (never another app) to deliver
  * endpoints, messages and registration outcomes. A message arrives decrypted; posting needs no
@@ -852,19 +860,29 @@ class SemaphorePushService : PushService() {
      * leaves "Missed call from X", unless this device is in that call. A late cancel of an earlier
      * call than the one ringing (core's, or the one a push posted here) leaves that ring alone.
      */
-    private fun cancel(cancel: PushedCallCancel) {
-        val core = SemaphoreHost.current()?.host?.core()
+    internal fun cancel(cancel: PushedCallCancel, core: CancelCore? = sessionCancelCore()) {
         val start = cancel.startedAtMs?.toLong()
         // Read before core hears of it, while the ring it stops is still up.
         val shown = IncomingCallNotification.shownStartMs(this, cancel.dmGroupId)
-        val applies = core?.pushCallCancelled(cancel.dmGroupId, cancel.startedAtMs) ?: true
+        val applies = core?.callCancelled(cancel.dmGroupId, cancel.startedAtMs) ?: true
         if (applies && (start == null || shown == null || shown <= start)) {
             IncomingCallNotification.withdraw(this, cancel.dmGroupId)
             RingTokens.put(cancel.dmGroupId, null)
         }
-        val inThatCall = (core?.voice()?.room as? VoiceRoom.Dm)?.dmGroupId == cancel.dmGroupId
+        val inThatCall = core?.inCall(cancel.dmGroupId) == true
         if (cancel.reason == CallCancelReason.ENDED && !inThatCall) {
             IncomingCallNotification.showMissed(this, cancel.dmGroupId, cancel.callerName)
+        }
+    }
+
+    private fun sessionCancelCore(): CancelCore? {
+        val core = SemaphoreHost.current()?.host?.core() ?: return null
+        return object : CancelCore {
+            override fun callCancelled(dmGroupId: String, startedAtMs: ULong?) =
+                core.pushCallCancelled(dmGroupId, startedAtMs)
+
+            override fun inCall(dmGroupId: String) =
+                (core.voice().room as? VoiceRoom.Dm)?.dmGroupId == dmGroupId
         }
     }
 

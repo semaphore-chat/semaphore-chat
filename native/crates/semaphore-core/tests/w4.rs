@@ -4196,3 +4196,28 @@ async fn a_late_cancel_of_an_earlier_call_lets_the_answered_one_ring_again() {
     answering_that_fails(&mut rig, |rig| assert!(!cancel_at(rig, start - 20_000))).await;
     assert!(rig.core.incoming_call().is_some());
 }
+
+/// The cancel's push overtakes its call's socket event (a lagging socket).
+#[tokio::test]
+async fn a_named_cancel_keeps_its_calls_late_socket_event_quiet() {
+    for rang_first in [false, true] {
+        let mut rig = signed_in().await;
+        rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+        let start = 1_000_000;
+        if rang_first {
+            rig.core
+                .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+            rig.settle().await;
+        }
+        assert!(cancel_at(&rig, start));
+        rig.settle().await;
+        rig.core.ingest(started_at(DM, "bob", start));
+        let events = rig.settle().await;
+        assert_eq!(rig.core.incoming_call(), None, "{rang_first}");
+        assert!(cues(&events).is_empty(), "{rang_first}");
+        // The next call rings.
+        rig.core.ingest(started_at(DM, "bob", start + 5_000));
+        rig.settle().await;
+        assert!(rig.core.incoming_call().is_some(), "{rang_first}");
+    }
+}

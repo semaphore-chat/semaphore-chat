@@ -43,7 +43,7 @@ describe('VoicePresenceService', () => {
     srem: jest.fn().mockReturnThis(),
     del: jest.fn().mockReturnThis(),
     scard: jest.fn().mockReturnThis(),
-    get: jest.fn().mockReturnThis(),
+    mget: jest.fn().mockReturnThis(),
     exec: jest.fn().mockResolvedValue([
       [null, 'OK'],
       [null, 1],
@@ -1110,20 +1110,21 @@ describe('VoicePresenceService', () => {
           isDeafened: false,
         }),
       );
-      // DEL, SREM members, SREM user DMs, SCARD, GET call start
+      // DEL, SREM members, SREM user DMs, SCARD, MGET call id and start
       mockMulti.exec.mockResolvedValueOnce([
         [null, 1],
         [null, 1],
         [null, 1],
         [null, 0],
-        [null, '1700000000000'],
+        [null, ['call-1', 'call-1:1700000000000']],
       ]);
 
       await service.leaveDmVoice(dmGroupId, userId);
 
-      expect(mockMulti.get).toHaveBeenCalledWith(
+      expect(mockMulti.mget).toHaveBeenCalledWith([
+        `dm_voice_presence:call_id:${dmGroupId}`,
         `dm_voice_presence:call_start:${dmGroupId}`,
-      );
+      ]);
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
         startedAt: 1_700_000_000_000,
@@ -1237,7 +1238,12 @@ describe('VoicePresenceService', () => {
       memberOfDm();
       inCall(caller);
       mockRedis.sadd.mockResolvedValue(1);
-      mockRedis.get.mockResolvedValue('1700000000000');
+      const presenceRead = mockRedis.mget.getMockImplementation();
+      mockRedis.mget.mockImplementation((keys: string[]) =>
+        keys[1] === `dm_voice_presence:call_start:${dmGroupId}`
+          ? Promise.resolve(['call-1', 'call-1:1700000000000'])
+          : presenceRead!(keys),
+      );
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
         isGroup: false,
       });
@@ -1508,7 +1514,7 @@ describe('VoicePresenceService', () => {
       )?.[1].startedAt;
       expect(mockMulti.set).toHaveBeenCalledWith(
         `dm_voice_presence:call_start:${dmGroupId}`,
-        startedAt,
+        `${idWrite![1]}:${startedAt}`,
         'EX',
         86_400,
       );
@@ -1532,13 +1538,7 @@ describe('VoicePresenceService', () => {
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
         id: dmGroupId,
       });
-      mockRedis.get.mockImplementation((key: string) =>
-        Promise.resolve(
-          key === `dm_voice_presence:call_start:${dmGroupId}`
-            ? '1700000000000'
-            : null,
-        ),
-      );
+      mockRedis.mget.mockResolvedValueOnce(['call-1', 'call-1:1700000000000']);
       mockDatabaseService.user.findUnique.mockResolvedValue(mockUser);
       mockMulti.exec.mockResolvedValueOnce([
         [null, 'OK'],
@@ -1622,6 +1622,7 @@ describe('VoicePresenceService', () => {
           srem: jest.fn(),
           del: jest.fn(),
           scard: jest.fn(),
+          mget: jest.fn().mockReturnThis(),
           get: jest.fn(),
           exec: jest.fn(),
         };
@@ -1999,10 +2000,12 @@ describe('VoicePresenceService', () => {
 
       mockRedis.smembers.mockResolvedValue(['user-1']);
       mockRedis.mget.mockResolvedValue([null]);
-      // The cleanup SREM removed the last member, and nothing is left
+      // The cleanup SREM removed the last member, nothing is left, and MGET
+      // reads the call's id and start
       mockMulti.exec.mockResolvedValueOnce([
         [null, 1],
         [null, 0],
+        [null, ['call-1', 'call-1:1700000000000']],
       ]);
 
       const result = await service.getDmPresence(dmGroupId);
@@ -2024,6 +2027,36 @@ describe('VoicePresenceService', () => {
       );
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
+        startedAt: 1_700_000_000_000,
+      });
+    });
+
+    it.each([
+      // An old backend started this call: it wrote the id, not the start
+      ['another call', ['call-2', 'call-1:1700000000000'], {}],
+      // The id expires first, long before a long call ends
+      [
+        'an expired id',
+        [null, 'call-1:1700000000000'],
+        { startedAt: 1_700_000_000_000 },
+      ],
+      ['no start', ['call-1', null], {}],
+    ])('names the ended call with %s stored', async (_, stored, named) => {
+      const dmGroupId = 'dm-stored';
+
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValueOnce([null]);
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 1],
+        [null, 0],
+        [null, stored],
+      ]);
+
+      await service.getDmPresence(dmGroupId);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
+        dmGroupId,
+        ...named,
       });
     });
   });
