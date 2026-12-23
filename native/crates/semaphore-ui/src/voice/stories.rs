@@ -176,7 +176,7 @@ pub(super) fn stage_entity(
 }
 
 /// The stage with only what `model` says is watched.
-fn stage_entity_as_is(
+pub(super) fn stage_entity_as_is(
     model: VoiceStageModel,
     window: &mut Window,
     cx: &mut App,

@@ -40,6 +40,11 @@ pub enum ParticipantMenuEvent {
         identity: String,
         percent: u32,
     },
+    /// "Mute soundboard" was checked or unchecked, on this device: `Core::set_soundboard_muted`.
+    MuteSoundboard {
+        user_id: String,
+        muted: bool,
+    },
     /// The screen share slider moved: `Core::set_screen_share_volume`.
     SetScreenShareVolume {
         identity: String,
@@ -90,6 +95,8 @@ pub struct ParticipantMenuModel {
     pub volume_percent: u32,
     /// The same for the audio of their screen share, 0 to 200.
     pub screen_share_volume_percent: u32,
+    /// Their soundboard sounds are muted on this device.
+    pub soundboard_muted: bool,
     /// `Core::voice_moderation_caps(channel_id)`. Server mute is shown only in your own call.
     pub caps: VoiceModerationCaps,
     /// A channel room in a community: moderation only makes sense there.
@@ -105,6 +112,11 @@ impl ParticipantMenuModel {
 
     pub fn shows_server_mute(&self) -> bool {
         self.others() && self.in_channel && self.caps.can_server_mute
+    }
+
+    /// "Mute soundboard": for someone else in a channel room; a DM has no soundboard.
+    pub fn shows_soundboard_mute(&self) -> bool {
+        self.others() && self.in_channel
     }
 
     /// The share's own slider shows only while their screen share carries audio, as on the web.
@@ -257,6 +269,7 @@ impl ParticipantMenu {
         }
         ids.extend(["participant-local-mute", "participant-volume-block"]);
         let rows = [
+            (model.shows_soundboard_mute(), "participant-soundboard-mute"),
             (
                 self.screen_share_slider.is_some() && model.shows_screen_share_volume(),
                 "participant-share-volume-block",
@@ -587,6 +600,47 @@ impl ParticipantMenu {
         extend(row).test_support().into_any_element()
     }
 
+    /// A checkbox row. It stays open, as Discord's do, so the tick shows.
+    fn soundboard_mute(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let sem = cx.sem().clone();
+        let muted = self.model.soundboard_muted;
+        let check = sem.role.accent_text;
+        let fold = cx.listener(|menu: &mut Self, hovered: &bool, _, cx| {
+            if *hovered {
+                menu.fold_soon(cx);
+            }
+        });
+        self.item_with(
+            "participant-soundboard-mute",
+            LoungeIcon::Music,
+            (sem.role.text_secondary, sem.role.text),
+            "Mute soundboard",
+            cx,
+            |menu, _, cx| {
+                let muted = !menu.model.soundboard_muted;
+                menu.model.soundboard_muted = muted;
+                cx.emit(ParticipantMenuEvent::MuteSoundboard {
+                    user_id: menu.model.participant.user.id.clone(),
+                    muted,
+                });
+                cx.notify();
+            },
+            move |row| {
+                row.role(Role::MenuItemCheckBox)
+                    .aria_toggled(if muted {
+                        gpui_kit::accesskit::Toggled::True
+                    } else {
+                        gpui_kit::accesskit::Toggled::False
+                    })
+                    .child(div().flex_1())
+                    .when(muted, |row| {
+                        row.child(Icon::new(LoungeIcon::Check).size(16.).color(check))
+                    })
+                    .on_hover(fold)
+            },
+        )
+    }
+
     fn divider(cx: &App) -> impl IntoElement {
         div().my(px(8.)).h(px(1.)).bg(cx.sem().role.hairline)
     }
@@ -707,6 +761,9 @@ impl ParticipantMenu {
                         cx,
                     )),
             );
+        if model.shows_soundboard_mute() {
+            list = list.child(self.soundboard_mute(cx));
+        }
         let share_slider = self
             .screen_share_slider
             .clone()
@@ -956,7 +1013,16 @@ mod tests {
             },
             in_channel,
             moderation: VoiceMenuModeration::default(),
+            soundboard_muted: false,
         }
+    }
+
+    #[test]
+    fn mute_soundboard_shows_for_others_in_a_channel_only() {
+        assert!(model(false, true, false, false).shows_soundboard_mute());
+        assert!(!model(true, true, false, false).shows_soundboard_mute());
+        // A DM has no soundboard.
+        assert!(!model(false, false, false, false).shows_soundboard_mute());
     }
 
     #[test]
@@ -1172,6 +1238,7 @@ mod key_tests {
         rig(cx, 900., |window, cx| {
             ParticipantMenu::new(
                 ParticipantMenuModel {
+                    soundboard_muted: false,
                     participant: ParticipantView {
                         identity: "u2".into(),
                         ..ParticipantView::default()
