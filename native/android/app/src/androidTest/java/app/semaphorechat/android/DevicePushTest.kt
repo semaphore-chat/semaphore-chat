@@ -33,6 +33,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.ConnectText
+import app.semaphorechat.android.screens.FriendsText
 import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.LoungeTags
@@ -428,6 +429,11 @@ class DevicePushTest {
                 }
                 until("Friends") { session.model.navigator.top == Route.Friends }
                 assertEquals(FriendsTab.Pending, session.model.store.friends.model.value.tab)
+                // Back on screen, the app re-checks how to deliver, which starts the service again:
+                // let that finish before the teardown stops it.
+                waitFor(hasText(FriendsText.ADD_FRIEND).or(hasContentDescription(FriendsText.ADD_FRIEND)))
+                until("the background connection again") { ConnectionService.running }
+                compose.waitForIdle()
             } finally {
                 if (pending) runCatching { controlFor(server, "friend_request", """{"senderId":"$sender","kind":"cancel"}""") }
             }
