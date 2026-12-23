@@ -1264,9 +1264,9 @@ async fn a_member_list_with_no_source_yet_is_loading_and_reads_nothing() {
     assert_eq!(rig.backend.w4.count("private_members"), 0);
 }
 
-#[tokio::test]
-async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_them_again() {
-    let mut rig = owner_with(|rig| {
+/// The owner in a community whose channel is restricted, seen by `sam` alone.
+async fn restricted_channel() -> Rig {
+    let rig = owner_with(|rig| {
         rig.backend
             .channels
             .lock()
@@ -1289,6 +1289,36 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
                       "status": null },
         }] }),
     );
+    rig
+}
+
+#[tokio::test]
+async fn a_deleted_channel_forgets_its_viewers() {
+    let mut rig = restricted_channel().await;
+    rig.core.channels(COMMUNITY.into());
+    rig.core.member_source(CHANNEL.into());
+    rig.settle().await;
+    rig.core.channel_members(CHANNEL.into());
+    rig.settle().await;
+    assert!(rig.core.channel_member_ids(CHANNEL.into()).is_some());
+
+    rig.core.ingest(event(
+        "channelDeleted",
+        json!({ "communityId": COMMUNITY, "channelId": CHANNEL }),
+    ));
+    rig.settle().await;
+    // The same id is listed again: nothing of the old channel's answers for it.
+    rig.core.ingest(event(
+        "channelCreated",
+        json!({ "communityId": COMMUNITY, "channel": channel_json(true) }),
+    ));
+    rig.settle().await;
+    assert_eq!(rig.core.channel_member_ids(CHANNEL.into()), None);
+}
+
+#[tokio::test]
+async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_them_again() {
+    let mut rig = restricted_channel().await;
     rig.core.channels(COMMUNITY.into());
     rig.core.member_source(CHANNEL.into());
     rig.settle().await;
