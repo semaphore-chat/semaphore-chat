@@ -8,7 +8,8 @@ use super::incoming::{
 };
 use super::menu::{ParticipantMenu, ParticipantMenuModel, VoiceMenuModeration};
 use super::soundboard::SoundboardBar;
-use super::stories::{camera, model, person, stage_entity};
+use super::stories::{camera, model, person, stage_entity, stage_entity_as_is};
+use super::{QualityLevel, VoiceStageModel};
 use crate::kit::{Variant, text};
 use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
@@ -803,6 +804,45 @@ fn sound_badges(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_entity(call, window, cx).into()
 }
 
+/// One person playing a sound on a tile that also has the stage's own marks or buttons at its top
+/// left: their camera alone, a camera not watched, and a poor connection.
+fn sounding(camera_on: bool) -> VoiceStageModel {
+    let mut person = person(1);
+    person.muted = true;
+    person.camera = camera_on.then(|| camera(1)).flatten();
+    let user_id = person.user.id.clone();
+    let mut call = model(vec![person]);
+    call.voice.sounds_playing = vec![PlayingSoundView {
+        play_id: "play-1".into(),
+        user_id,
+        name: "A sound with a really long name that goes on and on".into(),
+        emoji: Some("\u{1f4ef}".into()),
+    }];
+    call
+}
+
+fn sound_badge_camera_alone(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_entity(sounding(true), window, cx).into()
+}
+
+fn sound_badge_unwatched(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_entity_as_is(sounding(true), window, cx).into()
+}
+
+fn sound_badge_poor_connection(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sounding(false);
+    let identity = call.voice.participants[0].identity.clone();
+    call.quality.insert(identity, QualityLevel::Poor);
+    stage_entity(call, window, cx).into()
+}
+
+/// The sound was deleted while it plays: Stop stays.
+fn soundboard_deleted_stop(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut view = board(LoadState::Ready, some_sounds());
+    view.playing = Some("deleted".into());
+    soundboard_story(view, window, cx)
+}
+
 fn menu_soundboard_muted(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     menu_story_with(
         person(2),
@@ -1022,6 +1062,13 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-soundboard-cannot-speak", soundboard_cannot_speak),
         Story::new("voice-soundboard-long-stop", soundboard_long_stop),
         Story::new("voice-sound-badges", sound_badges),
+        Story::new("voice-sound-badge-camera-alone", sound_badge_camera_alone),
+        Story::new("voice-sound-badge-unwatched", sound_badge_unwatched),
+        Story::new(
+            "voice-sound-badge-poor-connection",
+            sound_badge_poor_connection,
+        ),
+        Story::new("voice-soundboard-deleted-stop", soundboard_deleted_stop),
         Story::new("voice-debug-disconnected", debug_disconnected),
         Story::new("voice-debug-connecting", debug_connecting),
         Story::new("voice-debug-connected", debug_connected),

@@ -867,7 +867,40 @@ impl VoiceStage {
         let buttons = self.tile_buttons(tile, place, cx);
         let wraps = place == Place::Strip && narrow;
         let volume = self.volume_control(tile, place, narrow, cx);
-        let mut card = div()
+        let trouble = quality.is_trouble().then(|| {
+            tipped_mark(
+                SharedString::from(format!("tile-{key}-quality")),
+                quality_bars(quality, &sem),
+                quality_title(quality),
+            )
+            .test_support()
+            .p(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .bg(sem.role.surface)
+        });
+        // The words of the press it stands for, the tile's own name.
+        let watch_mark = placeholder.then(|| {
+            tipped_mark(
+                SharedString::from(format!("tile-{key}-watch-mark")),
+                Icon::new(LoungeIcon::Eye)
+                    .size(ICON_MD)
+                    .color(sem.role.text_secondary),
+                tile_label(tile),
+            )
+            .test_support()
+            .p(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .bg(sem.role.surface)
+        });
+        // In the narrow strip the marks and buttons wrap inside the tile instead of running
+        // past it.
+        let controls = [
+            watch_mark.map(IntoElement::into_any_element),
+            trouble.map(IntoElement::into_any_element),
+            buttons.map(IntoElement::into_any_element),
+        ];
+        media = media.controls(controls.into_iter().flatten(), wraps);
+        let card = div()
             .id(SharedString::from(format!("tile-{key}")))
             .test_support()
             .relative()
@@ -895,48 +928,6 @@ impl VoiceStage {
                 controller.open_participant_menu(identity.clone(), event.position);
             })
             .child(media);
-        let trouble = quality.is_trouble().then(|| {
-            tipped_mark(
-                SharedString::from(format!("tile-{key}-quality")),
-                quality_bars(quality, &sem),
-                quality_title(quality),
-            )
-            .test_support()
-            .p(px(SPACE_XS))
-            .rounded(px(RADIUS_SM))
-            .bg(sem.role.surface)
-        });
-        // The words of the press it stands for, the tile's own name.
-        let watch_mark = placeholder.then(|| {
-            tipped_mark(
-                SharedString::from(format!("tile-{key}-watch-mark")),
-                Icon::new(LoungeIcon::Eye)
-                    .size(ICON_MD)
-                    .color(sem.role.text_secondary),
-                tile_label(tile),
-            )
-            .test_support()
-            .p(px(SPACE_XS))
-            .rounded(px(RADIUS_SM))
-            .bg(sem.role.surface)
-        });
-        if trouble.is_some() || watch_mark.is_some() || buttons.is_some() {
-            // In the narrow strip the marks and buttons wrap inside the tile instead of running
-            // past it.
-            card = card.child(
-                div()
-                    .absolute()
-                    .top(px(SPACE_SM))
-                    .left(px(SPACE_SM))
-                    .when(wraps, |row| row.right(px(SPACE_SM)).flex_wrap())
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_XS))
-                    .children(watch_mark)
-                    .children(trouble)
-                    .children(buttons),
-            );
-        }
         card.children(volume.map(|volume| {
             div()
                 .absolute()

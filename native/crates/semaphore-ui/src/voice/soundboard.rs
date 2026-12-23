@@ -58,11 +58,20 @@ fn sound_tile(
     } else {
         format!("Play {}", sound.name)
     };
+    let label = if disabled {
+        format!("{label}, unavailable")
+    } else {
+        label
+    };
+    let ring = sem.role.focus;
     div()
         .id(SharedString::from(format!("sound-{}", sound.id)))
         .test_support()
         .role(Role::Button)
         .aria_label(label)
+        // Enter and Space press a focused tile, as a click does.
+        .tab_index(0)
+        .focus_visible(move |style| style.border_2().border_color(ring))
         .min_w_0()
         .h(px(64.))
         .px(px(4.))
@@ -216,9 +225,12 @@ pub fn soundboard_popover(
                 .text_color(sem.role.text_secondary)
         }))
         .child(body)
-        .children(stoppable(view).map(|sound| {
+        .children(view.playing.as_deref().map(|playing| {
             let stop = actions.on_stop.clone();
-            Button::new("soundboard-stop", format!("Stop {}", sound.name))
+            // Deleted while it plays, it has no name left, as on the web.
+            let name = view.sounds.iter().find(|sound| sound.id == playing);
+            let name = name.map_or("sound", |sound| sound.name.as_str());
+            Button::new("soundboard-stop", format!("Stop {name}"))
                 .soft()
                 // The popover is painted in the surface colour.
                 .on_surface(Surface::Surface)
@@ -226,12 +238,6 @@ pub fn soundboard_popover(
                 .full_width()
                 .on_click(move |_, window, cx| stop(window, cx))
         }))
-}
-
-/// My sound that is playing, which Stop ends.
-pub fn stoppable(view: &SoundboardView) -> Option<&SoundboardSound> {
-    let playing = view.playing.as_deref()?;
-    view.sounds.iter().find(|sound| sound.id == playing)
 }
 
 /// The soundboard as the bar shows it. `view` is `Some` in a channel call (the button shows) and

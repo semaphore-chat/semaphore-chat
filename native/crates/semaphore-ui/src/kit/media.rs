@@ -198,6 +198,8 @@ pub struct MediaTile {
     speaking: bool,
     sound: Option<(SharedString, SharedString)>,
     status: Vec<MediaStatus>,
+    controls: Vec<AnyElement>,
+    controls_wrap: bool,
     avatar_file: Option<SharedString>,
     on: Option<Surface>,
     fit: Option<VideoFit>,
@@ -213,6 +215,8 @@ impl MediaTile {
             speaking: false,
             sound: None,
             status: Vec::new(),
+            controls: Vec::new(),
+            controls_wrap: false,
             avatar_file: None,
             on: None,
             fit: None,
@@ -239,6 +243,14 @@ impl MediaTile {
     /// The marks in the top corner (deafened, muted), also said in the tile's name.
     pub fn status(mut self, status: impl IntoIterator<Item = MediaStatus>) -> Self {
         self.status = status.into_iter().collect();
+        self
+    }
+
+    /// The screen's own marks and buttons at the top left, in one row before the sound's chip.
+    /// With `wrap` (a small tile) the row wraps inside the tile.
+    pub fn controls(mut self, controls: impl IntoIterator<Item = AnyElement>, wrap: bool) -> Self {
+        self.controls = controls.into_iter().collect();
+        self.controls_wrap = wrap;
         self
     }
 
@@ -290,24 +302,18 @@ impl RenderOnce for MediaTile {
             name.push_str(", playing ");
             name.push_str(sound);
         }
-        // Opaque, clear of the status marks in the other corner.
+        // Opaque, and shrinks to what the row leaves it.
         let sound = self.sound.map(|(emoji, sound)| {
-            div()
-                .absolute()
-                .top(px(SPACE_SM))
-                .left(px(SPACE_SM))
-                .flex()
-                .max_w(relative(0.6))
-                .child(
-                    label_text(format!("{emoji} {sound}").into())
-                        .id("media-sound")
-                        .test_support()
-                        .px(px(SPACE_SM))
-                        .py(px(SPACE_XS))
-                        .rounded(px(RADIUS_SM))
-                        .bg(sem.role.surface)
-                        .text_color(sem.role.text),
-                )
+            div().flex().min_w_0().child(
+                label_text(format!("{emoji} {sound}").into())
+                    .id("media-sound")
+                    .test_support()
+                    .px(px(SPACE_SM))
+                    .py(px(SPACE_XS))
+                    .rounded(px(RADIUS_SM))
+                    .bg(sem.role.surface)
+                    .text_color(sem.role.text),
+            )
         });
         let initials_from: SharedString = shown_name(&self.label).to_owned().into();
         let video = self.video.filter(|_| self.kind != MediaKind::Avatar);
@@ -318,9 +324,7 @@ impl RenderOnce for MediaTile {
             div()
                 .id("media-status")
                 .test_support()
-                .absolute()
-                .top(px(SPACE_SM))
-                .right(px(SPACE_SM))
+                .flex_none()
                 .flex()
                 .items_center()
                 .gap(px(SPACE_XS))
@@ -341,6 +345,35 @@ impl RenderOnce for MediaTile {
                         mark.label(),
                     )
                 }))
+        });
+
+        // One row along the top, so nothing in it is drawn over anything else: the screen's
+        // controls, the sound's chip, and the marks at the far end.
+        let top = (!self.controls.is_empty() || sound.is_some() || status.is_some()).then(|| {
+            div()
+                .absolute()
+                .top(px(SPACE_SM))
+                .left(px(SPACE_SM))
+                .right(px(SPACE_SM))
+                .flex()
+                .items_start()
+                .gap(px(SPACE_XS))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .items_center()
+                        .gap(px(SPACE_XS))
+                        .when(self.controls_wrap, |row| row.flex_wrap())
+                        .children(
+                            self.controls
+                                .into_iter()
+                                .map(|control| div().flex_none().child(control)),
+                        )
+                        .children(sound),
+                )
+                .children(status)
         });
 
         let body: AnyElement = match video {
@@ -450,8 +483,7 @@ impl RenderOnce for MediaTile {
                     .child(SurfaceScope::new(on.inside_fill(), body)),
             )
             // After the frame, so it reads over any picture; before the ring, which is outside.
-            .children(status)
-            .children(sound)
+            .children(top)
             // Last, so nothing in the tile (the corner masks) is ever painted over it.
             .when(self.speaking, |root| {
                 root.children(ring(sem.role.positive, behind))
