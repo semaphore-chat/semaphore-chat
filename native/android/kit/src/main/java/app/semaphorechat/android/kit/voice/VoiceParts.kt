@@ -26,7 +26,7 @@ data class VoiceParticipant(
     val video: VideoSurface? = null,
     /** The sid of their screen share, while they share: it gets a tile of its own. */
     val screenTrack: String? = null,
-    /** Their screen's frames, once subscribed. Always null for yourself: your share is not drawn. */
+    /** Their screen's frames, once subscribed. */
     val screenVideo: VideoSurface? = null,
     /** Their avatar file id: the tile draws it in place of the initials once it has loaded. */
     val picture: String? = null,
@@ -113,8 +113,8 @@ const val MUTED_BY_MODERATOR = "Muted by a moderator"
 /** The flip button's name, shown while your camera is on. */
 const val SWITCH_CAMERA = "Switch camera"
 
-/** The name a share tile shows: "Sharing your screen" for yours, or "Sam's screen". */
-fun VoiceParticipant.screenName(): String = if (self) "Sharing your screen" else "$name's screen"
+/** The name a share tile shows: "Sam's screen". */
+fun VoiceParticipant.screenName(): String = "$name's screen"
 
 
 /** One video tile on screen, as core's `VideoDemand` needs it (the app maps the fields). */

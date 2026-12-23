@@ -7,7 +7,7 @@ The native Android client (epic #848): a Jetpack Compose app over the client cor
 It connects to a server, signs in (and restores the session next start), shows the communities
 and their channels, reads and writes in a text channel (attachments, mentions, live messages,
 the typing line and "Jump to latest"), notifies (UnifiedPush, or a connection service), joins voice
-with video and screen share, and has the inbox: direct messages and group conversations beside the
+with video, shows other people's screen shares, and has the inbox: direct messages and group conversations beside the
 mentions (All / Messages / Mentions), each conversation a chat over the inbox (D10 PR 1).
 
 The app is licensed AGPL-3.0-only, like the rest of the workspace: see `LICENSE.md` at the
@@ -595,38 +595,25 @@ either (two runs, 200 joins), so a clean run is a regression check; `LiveKitPatc
 ANDROID_TEST_CLASS=app.semaphorechat.android.DevicePublishLoopTest native/scripts/android-device-test.sh
 ```
 
-## Screen share
+## Screen shares
 
-The Share button in a call asks the system for consent every time
-(`MediaProjectionManager.createScreenCaptureIntent()`; Android 14 lets one consent start one
-share). A yes leaves the consent in `voice/ScreenConsent.kt` and asks core to share; the engine
-takes the consent once and calls the LiveKit SDK's `setScreenShareEnabled`. The SDK's own
-`ScreenCaptureService` (type `mediaProjection`, merged from its manifest) holds the share in the
-foreground with our "Sharing your screen" notification, whose "Stop sharing" goes to
-`CallService`. A cancelled dialog changes nothing.
+The phone watches other people's screen shares and does not share its own: there is no button,
+capture code, `mediaProjection` permission or service (the manifest removes the ones the LiveKit
+SDK's manifest asks for). A share under your own name, from another device, gets no tile.
 
-- **Video only.** The SDK can only send share audio mixed into the mic, which would break replay
-  clips and the share-volume slider. A separate share-audio track follows after a spike.
-- **Size and rate:** what the desktop asks by default, 1080p at 30 fps (`ShareCapture.kt`, with
-  the desktop engine's bitrate formula); the frame keeps the screen's shape.
-- **Ending.** The system's "Stop sharing", a revoked consent or the projection ending for any other
-  reason reach the engine as the SDK's `onStop`; the engine reports the share off and core turns
-  it off and stops the replay buffer.
-- **Rejoins.** The SDK's own reconnect republishes the same share (with a new sid, which restarts
-  the replay buffer). A full rejoin of a dropped room does not: the old room's end stops the
-  projection and its consent cannot start another, so the call comes back without the share, as
-  on Discord mobile. Share again to continue.
+- **In a call**, share tiles come first in the grid, and a sharer's own tile says **Live**: a tap
+  of either watches the share and opens it large. Under the large share, the other shares lead the
+  strip, so a tap moves between them. A share's Fullscreen button shows it alone in landscape.
+- **Noticing one.** The line under the call's name and on the call bar says "Sam is live" (or how
+  many are), in words TalkBack announces; nothing is covered.
+- **From elsewhere**, the call bar opens the call. The community home's card of the room you are
+  in lists who is live; a tap opens the call with that share large. The server does not say who is
+  sharing in a room you are not in, so that card only says who is there; join, then watch.
 - **Replay retry.** `VoiceStore` keeps one timer for core's `replay_retry_at_ms` and calls
   `retry_replay()` at it, as the desktop host does.
-- **Other people's shares** are tiles of their own, letterboxed; a press shows one large with
-  everyone in a strip under it. An immersive landscape view is a follow-up.
 
-`DeviceVoiceTest.screenSharePublishesSurvivesRotationAndStops` gives the consent through the
-`PROJECT_MEDIA` app-op (on the emulator's Android 14 image it answers without the dialog; the
-dialog itself cannot be pressed from the instrumentation, where `uiautomator dump` refuses to
-run), checks LiveKit lists our `SCREEN_SHARE` track, rotates the emulator and checks the share
-stays published for 5 s, then stops it. The real dialog, and the system's own "Stop sharing", are
-checked by hand on a phone.
+`DeviceVoiceTest.watchingAnotherParticipantsShareOpensItLarge` publishes a share from a second
+room in the test itself and watches it from the app.
 
 ### Voice & video settings
 

@@ -93,7 +93,6 @@ class OwnPermissionsTest : MockE2ETest() {
         assertFalse("the mic is taken", granted!!.canPublishMicrophone)
         assertTrue("the rest is not", granted.canPublish)
         assertTrue("the camera is allowed", granted.canPublishCamera)
-        assertFalse("a source that is not listed is not", granted.canPublishScreen)
     }
 
     /**

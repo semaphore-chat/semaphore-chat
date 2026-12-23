@@ -69,10 +69,8 @@ import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalShare
-import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.SemaphoreCore
-import uniffi.semaphore.ShareResolution
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.ViewKey
 import uniffi.semaphore.VoiceEnded
@@ -127,11 +125,6 @@ interface VoiceCore {
     fun setWatchedStreams(watched: List<WatchedStream>) = Unit
 
     suspend fun setCamera(on: Boolean)
-
-    /** Shares the screen with the consent the activity left for the engine. */
-    suspend fun startScreenShare(request: ScreenShareRequest)
-
-    suspend fun stopScreenShare()
 
     /** Asks the server again for the replay start it refused (`VoiceView.replay_retry_at_ms`). */
     fun retryReplay()
@@ -199,10 +192,6 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
     override fun setWatchedStreams(watched: List<WatchedStream>) = core.setWatchedStreams(watched)
 
     override suspend fun setCamera(on: Boolean) = core.setCamera(on)
-
-    override suspend fun startScreenShare(request: ScreenShareRequest) = core.startScreenShare(request)
-
-    override suspend fun stopScreenShare() = core.stopScreenShare()
 
     override fun retryReplay() = core.retryReplay()
 
@@ -579,8 +568,9 @@ fun voiceCallModel(
                 video = participant.camera
                     ?.takeIf { participant.isSelf || cameraWatched }
                     ?.let { videoSurface(it.trackSid) },
-                screenTrack = participant.screenShare?.trackSid,
-                // Our own share is never drawn: a preview of the screen would only mirror itself.
+                // The phone does not share: a share under our own name (another device, or state left
+                // over from an update) is not ours to show or control.
+                screenTrack = participant.screenShare?.takeIf { !participant.isSelf }?.trackSid,
                 screenVideo = participant.screenShare
                     ?.takeIf { !participant.isSelf && screenWatched }
                     ?.let { videoSurface(it.trackSid) },
@@ -589,7 +579,7 @@ fun voiceCallModel(
                 picture = participant.user.avatarFileId,
                 volumePercent = participant.volumePercent.toInt(),
                 streamVolumePercent = participant.screenShareVolumePercent.toInt(),
-                shareAudio = participant.screenShare != null && participant.screenShareAudio,
+                shareAudio = !participant.isSelf && participant.screenShare != null && participant.screenShareAudio,
                 quality = callQuality(participant.quality),
                 // The first, as desktop's tile: a newer play replaces a person's older one.
                 sound = view.soundsPlaying.firstOrNull { it.userId == participant.user.id }
@@ -611,28 +601,11 @@ fun voiceCallModel(
         micAllowed = micAllowed,
         cameraOn = view.local.camera == LocalShare.On,
         cameraAllowed = cameraAllowed,
-        sharing = view.local.screen == LocalShare.On,
-        shareStarting = view.local.screen == LocalShare.Starting,
-        mayShare = view.local.mayShare,
-        shareError = (view.local.screen as? LocalShare.Failed)?.message,
         waitingFor = waitingFor.takeIf { view.room is VoiceRoom.Dm },
         onHold = onHold && view.room is VoiceRoom.Dm,
         hasSoundboard = view.room is VoiceRoom.Channel,
     )
 }
-
-/**
- * What a share from Android asks core for: the desktop's default size and rate (1080p at 30 fps,
- * `ShareSettings::default` in `semaphore-app/src/settings.rs`), and never audio. The SDK can
- * only send share audio mixed into the mic, which would break replay clips and the share-volume
- * slider; a separate share-audio track follows later.
- */
-val ANDROID_SHARE_REQUEST = ScreenShareRequest(
-    sourceId = null,
-    resolution = ShareResolution.P1080,
-    fps = 30u,
-    audio = false,
-)
 
 /**
  * How long a replay retry waits at least when core said its time had not come (the wall clock
@@ -1177,25 +1150,6 @@ class VoiceStore(
     private suspend fun setCamera(on: Boolean) {
         runCatching { core.setCamera(on) }
         refresh()
-    }
-
-    /**
-     * The system's capture dialog said yes and left its consent for the engine
-     * ([app.semaphorechat.android.voice.ScreenConsent]): share the screen. Core shows the share
-     * starting, then on, or failed with why.
-     */
-    fun startScreenShare() {
-        work.launch {
-            runCatching { core.startScreenShare(ANDROID_SHARE_REQUEST) }
-            refresh()
-        }
-    }
-
-    fun stopScreenShare() {
-        work.launch {
-            runCatching { core.stopScreenShare() }
-            refresh()
-        }
     }
 
     /**

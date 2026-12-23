@@ -104,11 +104,8 @@ class DeviceVoiceTest {
         /** How long the demo's subscription must hold. */
         const val SUBSCRIBED_STABLE_MS = 2_000L
 
-        /** How long the consent and the share's publish may take. */
-        const val SHARE_WAIT_MS = 30_000L
-
-        /** How long the share must stay published after a rotation. */
-        const val SHARE_HELD_MS = 5_000L
+        /** How long the camera must stay published after a rotation. */
+        const val CAMERA_HELD_MS = 5_000L
 
         const val TAG = "DeviceVoiceTest"
 
@@ -541,106 +538,46 @@ class DeviceVoiceTest {
     }
 
     /**
-     * Our screen share, against real LiveKit: the system's consent is given through the
-     * PROJECT_MEDIA app-op (see [awaitConsent]), the SCREEN_SHARE track reaches the server, it
-     * stays published after a rotation (Android 14 refuses a second virtual display per
-     * projection, so a capture that rebuilt its display on a resize would stop here), and the
-     * Stop button unpublishes it.
+     * Our camera through a rotation, against real LiveKit: it stays published for a while after
+     * the turn (a capture or a publish that breaks on the resize stops then), and the button
+     * still turns it off.
      */
     @Test
-    fun screenSharePublishesSurvivesRotationAndStops() {
+    fun cameraStaysPublishedThroughARotation() {
         val server = requireArgument("server")
         assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
-        val packageName = context.packageName
+        InstrumentationRegistry.getInstrumentation().uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.CAMERA)
         val scenario = joinSquadUp(server)
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn on camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn on camera")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.camera == LocalShare.On }
+            assertNotNull("LiveKit lists our CAMERA track. Room: ${liveKit.describe(room)}", awaitPublishedCamera())
 
-            // The app-op lets a consent through without its dialog on some builds. Its buttons are
-            // not pressed: if the dialog shows anyway, the share never starts and the assertions
-            // below fail with the dialog named in the message.
-            Log.i(TAG, "appops: " + shell("appops set $packageName PROJECT_MEDIA allow").trim())
-            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Share your screen"), DeviceSignIn.timeoutMs)
-            compose.onNode(hasContentDescription("Share your screen")).whenStill(compose).performClick()
-            val dialog = awaitConsent { core.voice().local.screen != LocalShare.Off }
-            Log.i(TAG, "consent: $dialog")
-            DeviceUi.waitUntil(compose, SHARE_WAIT_MS) {
-                core.voice().local.screen.let { it == LocalShare.On || it is LocalShare.Failed }
-            }
-            assertEquals(
-                "the share is on after the consent ($dialog). Engine errors: ${engineErrors()}",
-                LocalShare.On,
-                core.voice().local.screen,
-            )
-            val tracks = core.voice().local.screenTracks
-            assertNotNull("core has the share's tracks for the replay", tracks)
-            assertNull("video only: no audio track", tracks!!.audioSid)
-
-            val published = awaitScreenTrack(present = true)
-            assertNotNull("LiveKit lists our SCREEN_SHARE track. Room: ${liveKit.describe(room)}", published)
-            Log.i(TAG, "share before rotation: ${published!!.optInt("width")}x${published.optInt("height")}")
-
-            // Rotate: the capture changes its format on the same projection.
             shell("settings put system accelerometer_rotation 0")
             shell("settings put system user_rotation 1")
             try {
                 DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { rotation(scenario) == Surface.ROTATION_90 }
-                // Held for a while after the turn: a capture that breaks on the resize stops then.
-                val held = shareHeld(core, SHARE_HELD_MS)
-                assertTrue(
-                    "the share stays published for ${SHARE_HELD_MS / 1000}s after a rotation ($held). " +
-                        "Engine errors: ${engineErrors()}; projection log: ${projectionLog()}",
-                    held == null,
-                )
-                val after = awaitScreenTrack(present = true)
-                Log.i(TAG, "share after rotation: ${after?.optInt("width")}x${after?.optInt("height")}")
+                val until = System.currentTimeMillis() + CAMERA_HELD_MS
+                while (System.currentTimeMillis() < until) {
+                    assertEquals("the camera stays on. Engine errors: ${engineErrors()}", LocalShare.On, core.voice().local.camera)
+                    assertNotNull("and published", LiveKitAdmin.cameraTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity }))
+                    Thread.sleep(250)
+                }
             } finally {
                 shell("settings put system user_rotation 0")
                 shell("settings put system accelerometer_rotation 1")
             }
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { rotation(scenario) == Surface.ROTATION_0 }
 
-            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Stop sharing your screen"), DeviceSignIn.timeoutMs)
-            compose.onNode(hasContentDescription("Stop sharing your screen")).whenStill(compose).performClick()
-            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.screen == LocalShare.Off }
-            assertNull("LiveKit no longer lists our SCREEN_SHARE track", awaitScreenTrack(present = false))
-            // Core shows the share off as soon as it is asked to stop; the sids go with the engine's
-            // next report, after the SDK has unpublished, which can land after the server dropped
-            // the track. Waited for, not read once.
-            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.screenTracks == null }
-            assertNull("core's share tracks are gone", core.voice().local.screenTracks)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Turn off camera"), DeviceSignIn.timeoutMs)
+            compose.onNode(hasContentDescription("Turn off camera")).whenStill(compose).performClick()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().local.camera == LocalShare.Off }
         } finally {
-            shell("appops set $packageName PROJECT_MEDIA default")
             leaveAndClose(scenario)
         }
-    }
-
-    /**
-     * Waits, bounded, for the consent to come back through the PROJECT_MEDIA app-op, which
-     * answers it without the dialog on the emulator's Android 14 image. The dialog itself cannot be
-     * pressed from here: `uiautomator dump` refuses to run inside an instrumentation that already
-     * holds the UiAutomation ("already registered"). Returns how it went, for the failure message.
-     */
-    private fun awaitConsent(done: () -> Boolean): String {
-        val deadline = System.currentTimeMillis() + SHARE_WAIT_MS
-        while (System.currentTimeMillis() < deadline) {
-            if (done()) return "consent returned by the app-op, no dialog"
-            Thread.sleep(250)
-        }
-        return "no consent within ${SHARE_WAIT_MS / 1000}s: the system's dialog showed and the app-op did not answer it"
-    }
-
-    /** Our SCREEN_SHARE track on the server once it is [present] (or gone), bounded. */
-    private fun awaitScreenTrack(present: Boolean): JSONObject? {
-        val deadline = System.currentTimeMillis() + SHARE_WAIT_MS
-        var track: JSONObject? = null
-        while (System.currentTimeMillis() < deadline) {
-            track = LiveKitAdmin.screenTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
-            if ((track != null) == present) return track
-            Thread.sleep(250)
-        }
-        return track
     }
 
     /** The activity's display rotation now. */
@@ -650,26 +587,6 @@ class DeviceVoiceTest {
         scenario.onActivity { rotation = it.windowManager.defaultDisplay.rotation }
         return rotation
     }
-
-    /**
-     * Polls, for [ms], that the share stays on in core and published at the server; returns what
-     * broke first, or null when it held throughout.
-     */
-    private fun shareHeld(core: uniffi.semaphore.SemaphoreCore, ms: Long): String? {
-        val until = System.currentTimeMillis() + ms
-        while (System.currentTimeMillis() < until) {
-            if (core.voice().local.screen != LocalShare.On) return "core says ${core.voice().local.screen}"
-            val track = LiveKitAdmin.screenTrack(liveKit.participants(room).firstOrNull { it.optString("identity") == identity })
-            if (track == null) return "LiveKit lists no SCREEN_SHARE track"
-            Thread.sleep(250)
-        }
-        return null
-    }
-
-    /** What the system and WebRTC logged about the projection. */
-    private fun projectionLog(): String =
-        shell("logcat -d -s MediaProjection:* MediaProjectionManagerService:* ScreenCapturerAndroid:* AndroidRuntime:E")
-            .lines().takeLast(30).joinToString(" | ").ifEmpty { "none logged" }
 
     /**
      * A full reconnect, as when the server's node dies and it no longer knows us, on the real server

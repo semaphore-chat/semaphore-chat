@@ -113,7 +113,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | DMs | Friends: list, requests, add, remove | done (the inbox's Friends entry with a requests badge; Online / All / Pending / Blocked; Add friend by username; Remove on the profile. A request from another person raises one silent alert, with Accept and Decline, that opens Friends > Pending and goes when the request ends; a switch turns it off: #1251) | `screens/FriendsScreen.kt`, `app/FriendsStore.kt`, `app/FriendsHosts.kt` | #1174 |
 | DMs | Block / unblock | done (Block on the profile, behind a confirm; Unblock there and on the Blocked tab) | `screens/FriendsScreen.kt` (`ProfileFriendButtons`), `app/FriendsHosts.kt` | #1174 |
 
-### Voice, video, screen share, replay
+### Voice, video, screen shares, replay
 
 | Area | Feature | Status | Pointer | Issue |
 |---|---|---|---|---|
@@ -123,6 +123,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Video tiles, screen-share tile | done | `kit/kit/voice/ParticipantGrid.kt:117`, `kit/kit/voice/ScreenShareTile.kt:57` | |
 | Voice | Immersive landscape view of a share | done: the focused share's Fullscreen button shows it alone in landscape with the bars hidden, an overlay of controls that hides itself, and Back or the share ending back to the large view | `screens/VoiceScreens.kt` (`FullscreenShare`), `app/FullscreenWindow.kt` | #994 |
 | Voice | Watch / Stop watching (opt-in streams) | done: a camera or share downloads nothing until Watch (tile button, tap on a share, or the options sheet); Stop watching in the sheet, the large view and fullscreen; core's `track_reception` decides, and a watched picture off screen is paused, not dropped | `app/voice/SubscriptionPolicy.kt`, `app/voice/CallWatches.kt`, `kit/kit/voice/ParticipantGrid.kt` | #1125 |
+| Voice | Finding shares | done: Live marks on tiles and on the current room's card, "Sam is live" in the call's status line and call bar, moving between shares under the large one; who is live in a room you are not in is missing (the server does not send it) | `kit/voice/ParticipantGrid.kt`, `screens/VoiceScreens.kt`, `screens/LoungeScreens.kt` | |
 | Voice | Persistent call bar elsewhere in the app | done | `kit/kit/voice/CallBar.kt:52` | |
 | Voice | Rejoin and recovery after network loss | done | `app/voice/Rejoin.kt` | |
 | Voice | Connection quality indicator | done: your bars always in the call's header (and on the call bar when poor); a tile's only when poor or lost | `kit/kit/voice/QualityBars.kt`, `screens/VoiceScreens.kt` | #1183 |
@@ -139,13 +140,11 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | Voice | Who played a sound, "Mute soundboard" per person | done: a chip on their tile while the sound plays (emoji and name, the emoji alone on a narrow tile), and "Mute soundboard" in someone else's sheet in a channel call | `kit/voice/ParticipantGrid.kt`, `screens/ParticipantSheet.kt`, `app/ParticipantVolumes.kt` | #1309 |
 | Voice | Join/leave and mute cues | done: core's cues in the call's audio (voice-communication usage, no focus); nothing after the call (no disconnected or call-ended sound); Settings > Voice & video > Call sounds (no deafen cue anywhere yet) | `app/CallCues.kt` | #1183 |
 | Voice | Camera publish | done | `app/CallService.kt:73` | |
-| Voice | Screen share publish | done | `app/voice/ScreenConsent.kt:16`, `app/VoiceStore.kt:119` | |
-| Voice | Share audio as its own track | missing | — | #995 |
+| Voice | Screen share publish | n/a: the phone only watches shares | — | |
 | Voice | Replay capture, trim, share; clip library | missing (FFI replay calls unused but `retry_replay`) | — | #1184 |
 | Voice | Voice diagnostics sheet, join-failure report | done: Call options › Call details (engine stats through `MediaEngineHost.diagnostics`, Copy report); classified failed-join alert with Retry and Details; core sends the join-failure report | `screens/CallDetails.kt`, `app/voice/StatsSummary.kt` | #1185 |
 | Voice | Keep awake during a call | done | `app/KeepAwake.kt:24` | |
-| Voice | Call notification with mute / camera / stop share | done (Android only) | `app/CallNotification.kt:101` | |
-| Voice | Screen source picker | n/a: Android's MediaProjection consent picks | `app/voice/ScreenConsent.kt:16` | |
+| Voice | Call notification with mute / camera | done (Android only) | `app/CallNotification.kt:101` | |
 
 ### Presence
 
@@ -352,7 +351,7 @@ All call units touch `VoiceScreens.kt` and `VoiceStore.kt`: run them one after a
 | 19 | Participant sheet: volumes, mute for me, moderator mute/remove | #1181 | after 1 (profile from the sheet) |
 | 20 | Cues and connection quality | #1183 | — |
 | 21 | Soundboard | #1182 | — |
-| 22 | Immersive landscape share; share audio track | #994, #995 | — |
+| 22 | Immersive landscape view of a share | #994 | — |
 | 23 | Telecom for DM calls | #1008 | `IncomingCall*.kt`, `CallService.kt`; parallel with 17–22 |
 | 24 | Diagnostics sheet | #1185 | — |
 | 25 | Replay capture and clip library | #1184 | after 3 (player) and 1 (clips on the profile) |

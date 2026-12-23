@@ -34,10 +34,7 @@ import uniffi.semaphore.MediaLocal
 import uniffi.semaphore.MediaParticipant
 import uniffi.semaphore.MediaReport
 import uniffi.semaphore.MediaStatus
-import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.SemaphoreCore
-import uniffi.semaphore.ShareStarted
-import uniffi.semaphore.ShareTracks
 import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
 import uniffi.semaphore.VideoTrackView
@@ -169,18 +166,6 @@ class LiveKitMediaEngine(
     /** The push-to-talk button is held; the gate opens only while it is. */
     private var pttHeld = false
 
-    /**
-     * Our screen share is published. Unlike the camera, a rejoin does not bring it back: the
-     * system's consent starts one projection only, and the old room's end stops it.
-     */
-    private var screenOn = false
-
-    /**
-     * Which share [screenOn] belongs to. A share's `onStop` arrives on its own, late or twice (our
-     * own stop fires it too); only the current share's may turn the screen off.
-     */
-    private var shareGeneration = 0
-
     /** The tiles on screen, as core last said. */
     private var videoDemands: List<VideoDemand> = emptyList()
 
@@ -290,8 +275,6 @@ class LiveKitMediaEngine(
     }
 
     override suspend fun connect(url: String, token: String, call: ULong) = onEngine {
-        // A consent from a previous call's dialog cannot start a projection for this one.
-        ScreenConsent.clear()
         leaving = false
         synchronized(micGate) { askedLeave = false }
         rejoin?.cancel()
@@ -311,7 +294,6 @@ class LiveKitMediaEngine(
         applyMicGate()
         pttHeld = false
         gateway.setPushToTalk(false)
-        endShare()
         endSound()
         endEventSounds()
         videoDemands = emptyList()
@@ -347,8 +329,6 @@ class LiveKitMediaEngine(
     }
 
     private fun leave() {
-        // The call ends: no share is left to start with a consent from its dialog.
-        ScreenConsent.clear()
         leaving = true
         rejoin?.cancel()
         rejoin = null
@@ -366,7 +346,6 @@ class LiveKitMediaEngine(
         applyMicGate()
         pttHeld = false
         gateway.setPushToTalk(false)
-        endShare()
         endSound()
         endEventSounds()
         trackPlayable = false
@@ -633,87 +612,6 @@ class LiveKitMediaEngine(
                 publish()
             }
         }
-        if (!permissions.canPublishScreen) {
-            val sharing = screenOn
-            // Also for one still starting, which then stops itself.
-            endShare()
-            if (sharing) {
-                launchEngine("the screen share could not be stopped") {
-                    if (!screenOn) gateway.stopScreenShare()
-                    publish()
-                }
-            }
-        }
-    }
-
-    /**
-     * Shares the screen with the consent the activity left in [ScreenConsent], at the request's
-     * size and rate. Video only: the SDK can only send share audio mixed into the mic, so a
-     * request with audio shares the screen and says the audio failed. A share already running is
-     * replaced. A start this refuses before the room takes the consent drops it, and a stop that
-     * lands while the publish runs unpublishes what the room published.
-     */
-    override suspend fun startScreenShare(request: ScreenShareRequest): ShareStarted = onEngine {
-        if (call == null || link !is Link.Connected) {
-            // A share that never starts must not keep a consent: it would start the next one.
-            ScreenConsent.clear()
-            throw MediaException.Unavailable(what = "screen share (not in a call)")
-        }
-        gateway.screenShareUnavailable()?.let {
-            ScreenConsent.clear()
-            throw MediaException.Unavailable(what = it)
-        }
-        if (screenOn) {
-            endShare()
-            runCatching { gateway.stopScreenShare() }
-        }
-        val generation = ++shareGeneration
-        try {
-            gateway.startScreenShare(ShareCapture.of(request.resolution, request.fps)) {
-                launchEngine("the end of a screen share was not handled") { shareStopped(generation) }
-            }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failed: Exception) {
-            throw MediaException.Failed(reason = failed.message ?: failed.javaClass.simpleName)
-        }
-        // The share may have ended while it started (the projection stopped at once, or the user
-        // pressed Stop before the publish returned). The SDK may have published it after that
-        // stop, so unpublish it here, uncancellably: the share the user stopped must not stay on.
-        if (generation != shareGeneration) {
-            withContext(NonCancellable) { runCatching { gateway.stopScreenShare() } }
-            throw MediaException.Failed(reason = "the screen share stopped as it started")
-        }
-        screenOn = true
-        publish()
-        if (request.audio) {
-            ShareStarted.Failed(message = "Sharing your screen's audio isn't supported on Android yet")
-        } else {
-            ShareStarted.NotAsked
-        }
-    }
-
-    override suspend fun stopScreenShare() = onEngine {
-        endShare()
-        // Always asked of the room, even with nothing published: the SDK takes the same per-source
-        // lock as a start in flight, waits for it, and unpublishes what it published. A stop that
-        // lands before `screenOn` is set (the publish is still running) only reaches the SDK here.
-        // Uncancellable, as the camera's off: a caller that gives up does not leave it running.
-        withContext(NonCancellable) { gateway.stopScreenShare() }
-        publish()
-    }
-
-    /** The share [generation] ended on its own: the system stopped it, or the room took it. */
-    private fun shareStopped(generation: Int) {
-        if (generation != shareGeneration) return
-        endShare()
-        publish()
-    }
-
-    /** Forgets the share; a late `onStop` from it then does nothing. */
-    private fun endShare() {
-        screenOn = false
-        shareGeneration++
     }
 
     /**
@@ -931,9 +829,6 @@ class LiveKitMediaEngine(
                 if (leaving) {
                     link = Link.Disconnected(event.reason)
                 } else if (event.rejoinable && canRejoin(event)) {
-                    // The room's end stopped the share's projection, and its consent cannot start
-                    // another: the rejoin comes back without it, and core shows it ended.
-                    endShare()
                     endSound()
                     endSettle()
                     startRejoin()
@@ -1055,8 +950,6 @@ class LiveKitMediaEngine(
         val joined = call ?: return
         roomUp = false
         applyMicGate()
-        // The dropped room ended the share's projection, so its consent cannot start another.
-        ScreenConsent.clear()
         rejoin?.cancel()
         rejoin = launchEngine("the rejoin of call $joined stopped") {
             var attempt = 1u
@@ -1214,8 +1107,6 @@ class LiveKitMediaEngine(
      */
     private fun rejoinForMic() {
         micRejoined = true
-        // As for a drop: the share's projection ends with the room.
-        endShare()
         endSound()
         endSettle()
         gateway.disconnect()
@@ -1422,8 +1313,6 @@ class LiveKitMediaEngine(
             (cameraOn && (!roomSettled(snapshot) || (cameraCalls > 0 && cameraKept)))
 
     private fun report(snapshot: RoomGateway.Snapshot): MediaReport {
-        // Our share as the room has it: its sid changes when the SDK republishes it after a reconnect.
-        val screen = snapshot.localScreen?.takeIf { screenOn }
         // Under push to talk our ring follows the mic's own level, as desktop's does, rather than
         // the server's active speaker (which lags): held and above the threshold.
         val selfSpeaking = if (settings.inputMode == InputMode.PushToTalk) {
@@ -1440,7 +1329,7 @@ class LiveKitMediaEngine(
             muted = muted || deafened,
             deafened = deafened,
             camera = snapshot.localCamera?.cameraView(),
-            screenShare = screen?.cameraView(),
+            screenShare = null,
             screenShareAudio = false,
             quality = snapshot.localQuality,
             serverMuted = false,
@@ -1470,14 +1359,13 @@ class LiveKitMediaEngine(
             participants = listOf(self) + others,
             local = MediaLocal(
                 cameraOn = cameraShown(snapshot),
-                screenOn = screenOn,
+                screenOn = false,
                 screenAudioOn = false,
                 screenAudioError = null,
                 mayCamera = snapshot.permissions.canPublishCamera,
-                mayShare = snapshot.permissions.canPublishScreen,
+                mayShare = false,
                 maySpeak = snapshot.permissions.canPublishMicrophone,
-                // Video only: no audio sid, so core's replay never waits for one.
-                screenTracks = screen?.let { ShareTracks(videoSid = it.sid, audioSid = null) },
+                screenTracks = null,
                 soundboard = sound,
             ),
         )

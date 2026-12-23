@@ -386,9 +386,6 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
             Labelled("Watched, waiting for the first frame") {
                 ScreenShareTile(VideoParticipant.copy(screenTrack = "screen-1", screenWatched = true), Modifier.fillMaxWidth().height(120.dp), onClick = none)
             }
-            Labelled("Your own share") {
-                ScreenShareTile(VideoParticipant.copy(self = true, screenTrack = "screen-2"), Modifier.fillMaxWidth().height(120.dp))
-            }
             Labelled("Focused") {
                 ScreenShareTile(
                     VideoParticipant.copy(screenTrack = "screen-3", screenVideo = FakeVideoSurface, screenWatched = true),

@@ -15,7 +15,6 @@ import app.semaphorechat.android.kit.voice.shownName
 import app.semaphorechat.android.kit.voice.CallTile
 import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.callTiles
-import app.semaphorechat.android.kit.voice.screenDescription
 import app.semaphorechat.android.kit.voice.screenName
 import app.semaphorechat.android.kit.voice.shareTileAction
 import app.semaphorechat.android.kit.voice.tileDemand
@@ -35,7 +34,7 @@ class VoiceModelsTest {
     @Test
     fun aShareIsATileRightAfterItsSharer() {
         assertEquals(
-            listOf("person:u-me", "screen:u-me", "person:u-sam", "screen:u-sam", "person:u-noor"),
+            listOf("person:u-me", "person:u-sam", "screen:u-sam", "person:u-noor"),
             callTiles(listOf(me, sam, noor)).map { it.key },
         )
         assertEquals("the bucket counts the share tiles too", GridBucket.Many, gridBucket(callTiles(listOf(me, sam, noor)).size))
@@ -44,7 +43,6 @@ class VoiceModelsTest {
     @Test
     fun onlySomeoneElsesWatchedStreamsAreDemanded() {
         val watched = sam.copy(cameraWatched = true, screenWatched = true)
-        assertNull("our own share is never subscribed", tileDemand(CallTile.Screen(me.copy(screenWatched = true)), 100, 100))
         assertEquals(VideoTileRequest("s-sam", 100, 50, focused = true), tileDemand(CallTile.Screen(watched), 100, 50, focused = true))
         assertEquals(VideoTileRequest("c-sam", 10, 10), tileDemand(CallTile.Person(watched), 10, 10))
         assertNull("an avatar demands nothing", tileDemand(CallTile.Person(noor), 10, 10))
@@ -66,25 +64,9 @@ class VoiceModelsTest {
 
     @Test
     fun shareTilesSayWhoseScreenItIs() {
-        assertEquals("Sharing your screen", me.screenName())
-        assertEquals("You're sharing your screen", me.screenDescription())
         assertEquals("Sam's screen", sam.screenName())
         assertEquals("View large", shareTileAction(focused = false))
         assertEquals("Back to all tiles", shareTileAction(focused = true))
-    }
-
-    @Test
-    fun theShareButtonFollowsTheCall() {
-        val call = VoiceCallModel("Lounge", CallStatus.Connected, emptyList())
-        assertEquals("Share your screen", shareButtonLabel(call))
-        assertEquals("Off", shareButtonState(call))
-        assertEquals(true, shareButtonEnabled(call))
-        assertEquals(false, shareButtonEnabled(call.copy(status = CallStatus.Connecting)))
-        assertEquals(false, shareButtonEnabled(call.copy(mayShare = false)))
-        assertEquals("a share can always be stopped", true, shareButtonEnabled(call.copy(mayShare = false, sharing = true)))
-        assertEquals("Stop sharing your screen", shareButtonLabel(call.copy(sharing = true)))
-        assertEquals("the call's own error first", "gone", callErrorLine(call.copy(error = "gone", shareError = "x")))
-        assertNull(callErrorLine(call))
     }
 
     @Test

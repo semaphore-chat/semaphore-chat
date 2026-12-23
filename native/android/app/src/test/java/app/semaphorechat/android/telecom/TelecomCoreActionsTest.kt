@@ -29,7 +29,6 @@ import org.robolectric.annotation.Config
 import uniffi.semaphore.LocalMediaView
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ReplayState
-import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.ShareVideoCodec
 import uniffi.semaphore.VoicePreJoinView
 import uniffi.semaphore.VideoDemand
@@ -71,10 +70,6 @@ class TelecomCoreActionsTest {
         override fun setVideoDemands(demands: List<VideoDemand>) = Unit
 
         override suspend fun setCamera(on: Boolean) = Unit
-
-        override suspend fun startScreenShare(request: ScreenShareRequest) = Unit
-
-        override suspend fun stopScreenShare() = Unit
 
         override fun retryReplay() = Unit
 

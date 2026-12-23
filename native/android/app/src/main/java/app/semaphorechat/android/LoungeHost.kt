@@ -358,7 +358,6 @@ internal class LoungeCalls(
     val onCamera: () -> Unit,
     val onOutput: () -> Unit,
     val onMore: () -> Unit,
-    val onShare: () -> Unit,
     val onSoundboard: (() -> Unit)?,
     val onDmCall: (String, String, Boolean) -> Unit,
 )
@@ -430,7 +429,6 @@ internal fun LoungeDetail(
                 onOutput = calls.onOutput,
                 onLeave = calls.voice::leave,
                 onVideoTiles = calls.voice::setVideoDemands,
-                onShare = calls.onShare,
                 participants = calls.participantActions,
                 onMore = calls.onMore,
                 onPushToTalk = calls.voice::setPushToTalkHeld,
@@ -521,7 +519,6 @@ internal fun LoungeDetail(
                 onOutput = calls.onOutput,
                 onLeave = calls.voice::leave,
                 onVideoTiles = calls.voice::setVideoDemands,
-                onShare = calls.onShare,
                 participants = calls.participantActions,
                 onMore = calls.onMore,
                 onSoundboard = calls.onSoundboard,

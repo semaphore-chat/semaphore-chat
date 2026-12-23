@@ -101,8 +101,8 @@ class CallCuesRobolectricTest {
         assertEquals(CallSoundsModel(), CallSoundsStore(PrefsCallSoundsStorage(prefs)).settings.value)
         val store = CallSoundsStore(PrefsCallSoundsStorage(prefs))
         store.setRow(CallSoundRow.JoinLeave, false)
-        store.setRow(CallSoundRow.ShareFailed, false)
-        store.setRow(CallSoundRow.ShareFailed, true)
+        store.setRow(CallSoundRow.Connected, false)
+        store.setRow(CallSoundRow.Connected, true)
         store.setEnabled(false)
         assertEquals(
             CallSoundsModel(enabled = false, off = setOf(CallSoundRow.JoinLeave)),
@@ -125,14 +125,11 @@ class CallCuesRobolectricTest {
             "cue_user_left.wav" to "desc-fourth.wav",
             "cue_mic_muted.wav" to "desc-step.wav",
             "cue_mic_unmuted.wav" to "asc-step.wav",
-            "cue_share_started.wav" to "asc-major-third.wav",
-            "cue_share_stopped.wav" to "desc-major-third.wav",
-            "cue_share_failed.wav" to "pluck-high.wav",
         ).forEach { (bundled, original) ->
             val bytes = File(res, bundled).readBytes()
             assertArrayEquals(bundled, File(root, "frontend/public/sounds/$original").readBytes(), bytes)
             assertArrayEquals(bundled, File(desktop, original).readBytes(), bytes)
         }
-        assertEquals(8, SoundPoolCuePlayer.CUE_FILES.size)
+        assertEquals(5, SoundPoolCuePlayer.CUE_FILES.size)
     }
 }

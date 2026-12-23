@@ -240,7 +240,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
     // The section's last group, by itself: below the fold of the whole section.
     Story("settings-voice-call-sounds") { CallSounds(CallSoundsModel()) },
     Story("settings-voice-call-sounds-some-off") {
-        CallSounds(CallSoundsModel(off = setOf(CallSoundRow.JoinLeave, CallSoundRow.ShareFailed)))
+        CallSounds(CallSoundsModel(off = setOf(CallSoundRow.JoinLeave, CallSoundRow.Connected)))
     },
     Story("settings-voice-call-sounds-off") { CallSounds(CallSoundsModel(enabled = false)) },
     Story("settings-voice-changed") {

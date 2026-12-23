@@ -30,9 +30,6 @@ class CallCuesTest {
             SoundCue.CONNECTED to R.raw.cue_connected,
             SoundCue.MIC_MUTED to R.raw.cue_mic_muted,
             SoundCue.MIC_UNMUTED to R.raw.cue_mic_unmuted,
-            SoundCue.SCREEN_SHARE_STARTED to R.raw.cue_share_started,
-            SoundCue.SCREEN_SHARE_STOPPED to R.raw.cue_share_stopped,
-            SoundCue.SCREEN_SHARE_FAILED to R.raw.cue_share_failed,
         )
         SoundCue.entries.forEach { cue -> assertEquals(cue.name, expected[cue], cueToPlay(cue, on, inCall = true)) }
         // The phone's own ringtone rings; and nothing plays once a call is over (its audio goes
@@ -50,9 +47,9 @@ class CallCuesTest {
         assertEquals(CallSoundRow.Connected, cueRow(SoundCue.CONNECTED))
         assertEquals(CallSoundRow.MicMuted, cueRow(SoundCue.MIC_MUTED))
         assertEquals(CallSoundRow.MicUnmuted, cueRow(SoundCue.MIC_UNMUTED))
-        assertEquals(CallSoundRow.ShareStarted, cueRow(SoundCue.SCREEN_SHARE_STARTED))
-        assertEquals(CallSoundRow.ShareStopped, cueRow(SoundCue.SCREEN_SHARE_STOPPED))
-        assertEquals(CallSoundRow.ShareFailed, cueRow(SoundCue.SCREEN_SHARE_FAILED))
+        assertNull(cueRow(SoundCue.SCREEN_SHARE_STARTED))
+        assertNull(cueRow(SoundCue.SCREEN_SHARE_STOPPED))
+        assertNull(cueRow(SoundCue.SCREEN_SHARE_FAILED))
         assertEquals("connection", CallSoundRow.Connected.key)
     }
 

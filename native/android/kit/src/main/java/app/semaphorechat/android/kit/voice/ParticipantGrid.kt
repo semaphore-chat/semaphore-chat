@@ -127,7 +127,8 @@ sealed interface CallTile {
 
 /** The grid's tiles: each person, then their screen share right after them while they share. */
 fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap { person ->
-    if (person.screenTrack != null) listOf(CallTile.Person(person), CallTile.Screen(person)) else listOf(CallTile.Person(person))
+    // Never your own: the phone does not share, whatever another device of yours does.
+    if (person.screenTrack != null && !person.self) listOf(CallTile.Person(person), CallTile.Screen(person)) else listOf(CallTile.Person(person))
 }
 
 /**
@@ -139,7 +140,7 @@ fun callTiles(people: List<VoiceParticipant>): List<CallTile> = people.flatMap {
  * button until watched, then as a [VideoTile]; someone sharing their screen has a [ScreenShareTile]
  * after theirs that says Watch stream until watched. [onWatch] is a Watch press (their id and the
  * stream). The watched tiles on screen are reported through [onVideoTiles] (physical pixels), so
- * core receives those and pauses the other watched ones. Your own share is never subscribed. A
+ * core receives those and pauses the other watched ones. A
  * press of someone's share calls [onOpenShare] with their id (the screen watches it first if it
  * isn't). A press of a person's tile, or a long press of any tile, calls [onOpenPerson] with their
  * id (their options sheet, as Discord's mobile call has it).
@@ -205,7 +206,7 @@ fun ParticipantGrid(
 
 /**
  * The demand a tile on screen makes: a watched camera's (or our own), a watched share's of someone
- * else; none for an avatar, a stream not watched, or our own share. Core receives whatever a tile
+ * else; none for an avatar or a stream not watched. Core receives whatever a tile
  * demands, so an unwatched stream must never be demanded: nothing downloads before Watch.
  */
 fun tileDemand(tile: CallTile, widthPx: Int, heightPx: Int, focused: Boolean = false): VideoTileRequest? = when (tile) {
@@ -213,7 +214,7 @@ fun tileDemand(tile: CallTile, widthPx: Int, heightPx: Int, focused: Boolean = f
         ?.takeIf { tile.person.self || tile.person.cameraWatched }
         ?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
     is CallTile.Screen -> tile.person.screenTrack
-        ?.takeIf { !tile.person.self && tile.person.screenWatched }
+        ?.takeIf { tile.person.screenWatched }
         ?.let { VideoTileRequest(it, widthPx, heightPx, focused) }
 }
 
@@ -273,7 +274,7 @@ private fun CallTileView(
                 compact = bucket == GridBucket.Crowd,
                 // Watch stream and opening it large are one press (the screen watches it first).
                 clickLabel = if (watching) shareTileAction(focused = false) else WatchText.watchScreen(person.name),
-                onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
+                onClick = onOpenShare?.let { open -> { open(person.id) } },
                 onLongClick = onOpenPerson?.let { open -> { open(person.id) } },
             )
         }

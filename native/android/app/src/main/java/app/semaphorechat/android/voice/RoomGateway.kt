@@ -131,13 +131,12 @@ interface RoomGateway {
      * What the room lets us publish. A server mute keeps [canPublish] for a member who may still
      * share video, and takes only the microphone out of the allowed sources: [canPublishMicrophone]
      * says whether the mic (and with it the soundboard, mixed into it) may go out. In the same way
-     * [canPublishCamera] and [canPublishScreen] can go while the mic stays.
+     * [canPublishCamera] can go while the mic stays.
      */
     data class Permissions(
         val canPublish: Boolean,
         val canPublishMicrophone: Boolean = canPublish,
         val canPublishCamera: Boolean = canPublish,
-        val canPublishScreen: Boolean = canPublish,
     ) {
         companion object {
             /**
@@ -150,7 +149,6 @@ interface RoomGateway {
                     canPublish = canPublish,
                     canPublishMicrophone = may("MICROPHONE"),
                     canPublishCamera = may("CAMERA"),
-                    canPublishScreen = may("SCREEN_SHARE"),
                 )
             }
         }
@@ -225,14 +223,12 @@ interface RoomGateway {
         val permissions: Permissions,
         val participants: List<Participant>,
         /**
-         * The room is up and not reconnecting. Otherwise [localCamera] and [localScreen] say
+         * The room is up and not reconnecting. Otherwise [localCamera] says
          * nothing: a reconnect takes our publications down and puts them back later.
          */
         val connected: Boolean,
         /** Our own published camera, if it is on. */
         val localCamera: VideoPublication? = null,
-        /** Our own published screen share, while one runs. */
-        val localScreen: VideoPublication? = null,
     )
 
     /** Every change to the room. The engine listens for the life of the engine. */
@@ -289,23 +285,6 @@ interface RoomGateway {
      * at all. The engine turns this into `MediaError.Unavailable`.
      */
     fun cameraUnavailable(): String?
-
-    /**
-     * Why a screen share cannot start now, or null: no consent from the system's dialog is
-     * waiting. The engine turns this into `MediaError.Unavailable`.
-     */
-    fun screenShareUnavailable(): String?
-
-    /**
-     * Takes the waiting consent and publishes the screen, video only, at [capture]'s size and
-     * rate. Returns once it is published; throws when it could not be. [onStop] runs once when
-     * this share ends for any reason after it was asked for: our own [stopScreenShare], the system
-     * stopping the projection, the room going away, or a start that failed.
-     */
-    suspend fun startScreenShare(capture: ShareCapture, onStop: () -> Unit)
-
-    /** Unpublishes the screen share (a share is unpublished, never muted). */
-    suspend fun stopScreenShare()
 
     /** The room as it is now. */
     fun snapshot(): Snapshot

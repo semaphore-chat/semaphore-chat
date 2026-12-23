@@ -92,8 +92,6 @@ object VoiceCallText {
     const val DEAFENED = "Deafened"
     const val HEARING = "Hearing"
     const val CAMERA = "Camera"
-    const val SHARE = "Share"
-    const val SHARING = "Sharing"
     const val RESUME = "Resume"
     const val LEAVE_CALL = "Leave call"
     const val LEAVE = "Leave"
@@ -111,7 +109,7 @@ const val FULLSCREEN_CONTROLS_MS = 3_000L
 /**
  * The voice room while you are in it, or joining (the web's `RoomCall` and `RoomControls`): the
  * room's name and status on top with the audio output beside them (as Discord has it), the people
- * and their screen shares as a grid, then mute, deafen, camera, share and leave, and the error
+ * and their screen shares as a grid, then mute, deafen, camera and leave, and the error
  * line when core has one. The controls come up as soon as the call exists; while it connects only
  * Leave works.
  *
@@ -132,7 +130,6 @@ fun VoiceCallScreen(
     onLeave: () -> Unit,
     modifier: Modifier = Modifier,
     onVideoTiles: (List<VideoTileRequest>) -> Unit = {},
-    onShare: () -> Unit = {},
     focusedShare: String? = null,
     participants: ParticipantActions = ParticipantActions(),
     /** The overflow (Call options); none without it. */
@@ -247,7 +244,7 @@ fun VoiceCallScreen(
                     )
                 }
             }
-            CallControls(model, onMute, onDeafen, onCamera, onShare, onLeave, onPushToTalk, onResume)
+            CallControls(model, onMute, onDeafen, onCamera, onLeave, onPushToTalk, onResume)
         }
         ParticipantSheet(model, participants)
     }
@@ -508,7 +505,6 @@ private fun CallControls(
     onMute: () -> Unit,
     onDeafen: () -> Unit,
     onCamera: () -> Unit,
-    onShare: () -> Unit,
     onLeave: () -> Unit,
     onPushToTalk: (Boolean) -> Unit,
     onResume: () -> Unit,
@@ -582,15 +578,6 @@ private fun CallControls(
             stateDescription = cameraButtonState(model),
             enabled = ready,
             onClick = onCamera,
-        )
-        CallControlButton(
-            icon = Icons.ScreenShare,
-            label = shareButtonLabel(model),
-            caption = if (model.sharing) VoiceCallText.SHARING else VoiceCallText.SHARE,
-            style = if (model.sharing) CallControlStyle.Active else CallControlStyle.Normal,
-            stateDescription = shareButtonState(model),
-            enabled = shareButtonEnabled(model),
-            onClick = onShare,
         )
         CallControlButton(
             icon = Icons.PhoneOff,

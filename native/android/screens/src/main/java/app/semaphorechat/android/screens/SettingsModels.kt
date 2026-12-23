@@ -521,9 +521,6 @@ enum class CallSoundRow(val key: String, val label: String) {
     Connected("connection", "You join a call"),
     MicMuted("mic-muted", "Mic muted"),
     MicUnmuted("mic-unmuted", "Mic unmuted"),
-    ShareStarted("share-started", "Screen share started"),
-    ShareStopped("share-stopped", "Screen share stopped"),
-    ShareFailed("share-failed", "Screen share failed"),
     ;
 
     companion object {
