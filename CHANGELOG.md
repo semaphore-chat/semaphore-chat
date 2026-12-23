@@ -26,7 +26,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 - **Push notifications now end with the session that turned them on.** Signing out, revoking a session, a password change or a ban ends them. Subscriptions from before this release get a session the next time the app is opened; revoking any one session before then drops them, and those devices subscribe again when next opened. (#1457)
 - **Deleting messages, channels, communities or accounts now removes their files too.** (#1466)
 - **No new environment variables.**
-- **If you run your own LiveKit server, upgrade it to v1.14.1** ([release notes](https://github.com/livekit/livekit/releases/tag/v1.14.1)); 1.14.0 is a LiveKit security release. Upgrading Semaphore Chat does not do this for you. LiveKit 1.13 keeps working. (#1531)
+- **If you run your own LiveKit server, upgrade it to v1.14.1** ([release notes](https://github.com/livekit/livekit/releases/tag/v1.14.1)); 1.14.0 is a LiveKit security release. Upgrading Semaphore Chat does not do this for you. LiveKit 1.13 keeps working. Do it after this release is running and the native desktop apps have updated: with LiveKit 1.14, a small screen share (under 960 pixels wide) from native desktop 0.14.1 or older stays blank for viewers whose browser can't play H.264. (#1531)
 - **Update the server before the apps.** Soundboard events, friend request alerts, the server's per-type upload limits and "Mark all as read" in one step need this server.
 
 ### Upgrade notes
@@ -50,7 +50,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 5. Tell your users that the web app looks different. **Settings > Appearance** switches back to the old design until the next release, which removes it.
 6. During a rolling upgrade, an old backend can still create settings with the new design off for an account that has none; those users can turn it on in Settings.
 7. Drafts saved in the web app before this release are dropped once, on the first load. (#1452)
-8. With LiveKit from the Compose file, set the image to `livekit/livekit-server:v1.14.1` and restart it when nobody is in a call.
+8. Last, with LiveKit from the Compose file, set the image to `livekit/livekit-server:v1.14.1` and restart it when nobody is in a call.
 9. Optional: messages deleted before this release may have left their files behind. The `orphaned-files` script lists them, and deletes them when you ask it to; see [Orphaned files](https://docs.semaphorechat.app/operations/orphaned-files/). (#1466)
 
 ### Security
