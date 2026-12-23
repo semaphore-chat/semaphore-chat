@@ -59,6 +59,7 @@ import { useLoungeLinks } from '../../links';
 import { useScreenChrome, type LoungeScreenProps } from '../../screen';
 import { ChatHeader } from './ChatHeader';
 import { ChatList } from './ChatList';
+import { ChatUnreadBar } from './ChatUnreadBar';
 import { ChatRowContext, type ChatRowShared } from './ChatRow';
 import { ChatComposer } from './ChatComposer';
 import { MessageActionsSheet, type ActionsMenuPlacement } from './MessageActionsSheet';
@@ -726,6 +727,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
         }
         state={state}
         list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} /> : undefined}
+        unread={face === 'list' && conversation.unreadBar ? <ChatUnreadBar bar={conversation.unreadBar} escape={threadId === null} /> : undefined}
         typing={<TypingLine names={typingNames} />}
         jump={
           face === 'list' && conversation.jump.shown ? (

@@ -17,6 +17,9 @@ import { useAutoMarkNotificationsRead } from '../../hooks/useAutoMarkNotificatio
 import { useCurrentUser } from '../../hooks/useCurrentUser';
 import { useMessageListAnnouncer } from '../../hooks/useMessageListAnnouncer';
 import { useTypingUsers } from '../../hooks/useTypingUsers';
+import { useQueryClient } from '@tanstack/react-query';
+import { markConversationRead } from '../../utils/markConversationRead';
+import { unreadBarLabel, unreadBarShown, type DividerPosition } from './unreadBar';
 import type { Message } from '../../types/message.type';
 import { useChannelChat } from './useChannelChat';
 import { chatTargetContext, chatTargetId, chatTargetIds, resolveChatTarget, type ChatTargetArgs } from './chatTarget';
@@ -45,6 +48,15 @@ export interface ConversationJump {
   onJump: () => void;
 }
 
+export interface ConversationUnreadBar {
+  /** "12 new messages since 3:42 PM". */
+  label: string;
+  /** To the first unread message: scrolled to when loaded, else the window around the last read one is loaded. */
+  onJump: () => void;
+  /** The divider goes and the conversation is read to its newest. True when a read mark had to be sent. */
+  onMarkRead: () => Promise<boolean>;
+}
+
 export interface Conversation {
   me: string;
   /** Oldest first, as the list core renders them. */
@@ -70,8 +82,11 @@ export interface Conversation {
     resetKey: string;
     onAtBottomChange: (atBottom: boolean) => void;
     onVisibleRangeChange: (startIndex: number, endIndex: number) => void;
+    onUnreadDividerPosition?: (position: DividerPosition) => void;
   };
   jump: ConversationJump;
+  /** The bar over the list while the first unread message is above it, else null. */
+  unreadBar: ConversationUnreadBar | null;
   /** Who is typing (user ids, not the reader). */
   typingUserIds: string[];
   /** The polite announcement of new messages while away from the bottom. */
@@ -88,7 +103,8 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
 
   useAutoMarkNotificationsRead(chatTargetContext(target));
 
-  const { messagesHookResult } = useChannelChat(target, { chatPath });
+  const { messagesHookResult, jumpToMessage } = useChannelChat(target, { chatPath });
+  const queryClient = useQueryClient();
   const {
     messages,
     isLoading,
@@ -131,7 +147,8 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
 
   useAnchoredModeTransition({ mode, atBottom, hasNewer, isLoadingNewer, jumpToPresent });
 
-  const { handleDetachedJumpToPresent, handleVisibleRangeChange, unreadCount, lastReadIndex } = useReadMarks({
+  const { handleDetachedJumpToPresent, handleVisibleRangeChange, unreadCount, lastReadIndex, marker, clearMarker } = useReadMarks({
+    keepMarker: true,
     orderedMessages,
     isLoading,
     ...ids,
@@ -167,6 +184,43 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
   });
   const typingUserIds = useTypingUsers({ ...ids, currentUserId: me });
 
+  // Where the list says the unread divider is, and whether it has been on screen.
+  const [divider, setDivider] = useState<{ key: string; position: DividerPosition; seen: boolean } | null>(null);
+  const onUnreadDividerPosition = useCallback(
+    (position: DividerPosition) =>
+      setDivider((previous) => {
+        const before = previous?.key === contextKey ? previous : null;
+        const seen = position === 'visible' || (before?.seen ?? false);
+        // Unchanged on most scroll events: keep the same object, so nothing re-renders.
+        return before?.position === position && before.seen === seen ? before : { key: contextKey, position, seen };
+      }),
+    [contextKey],
+  );
+  const here = divider?.key === contextKey ? divider : null;
+  const unreadBar: ConversationUnreadBar | null =
+    !!marker &&
+    !covered &&
+    !isLoading &&
+    unreadBarShown({
+      count: marker.unreadCount,
+      lastReadIndex,
+      length: orderedMessages.length,
+      position: here?.position ?? null,
+      seen: here?.seen ?? false,
+    })
+      ? (() => {
+          const first = lastReadIndex === -1 ? undefined : orderedMessages[lastReadIndex + 1];
+          return {
+            label: unreadBarLabel(marker.unreadCount, first?.sentAt),
+            onJump: () => (first ? listRef.current?.scrollToMessage(first.id) : jumpToMessage(marker.lastReadMessageId)),
+            onMarkRead: () => {
+              clearMarker();
+              return markConversationRead(queryClient, target.kind, contextKey);
+            },
+          };
+        })()
+      : null;
+
   // The old chat's three buttons, in its order: back to the present from a jump, back to the live edge from a
   // detached window (#404), or down to the bottom.
   const jump: ConversationJump =
@@ -198,8 +252,10 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
       resetKey: contextKey,
       onAtBottomChange: setAtBottom,
       onVisibleRangeChange,
+      onUnreadDividerPosition,
     },
     jump,
+    unreadBar,
     typingUserIds,
     announcement: covered ? '' : announcement,
   };

@@ -111,6 +111,7 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
       onVisibleRangeChange: () => undefined,
     },
     jump: { shown: false, newCount: 0, onJump: () => undefined },
+    unreadBar: null,
     typingUserIds: [],
     announcement: '',
     ...overrides,
@@ -329,6 +330,22 @@ describe('ChannelChat (the new shell’s chat, read side)', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Jump to latest, 3 new messages' }));
     expect(onJump).toHaveBeenCalledTimes(1);
+  });
+
+  it('the unread bar jumps, and Mark as read or Escape clears it', async () => {
+    const onJump = vi.fn();
+    const onMarkRead = vi.fn(() => Promise.resolve(true));
+    conversation.current = makeConversation({
+      orderedMessages: [createMessage({ id: 'm-1' })],
+      unreadBar: { label: '12 new messages since 3:42 PM', onJump, onMarkRead },
+    });
+    const { user } = setup();
+    await user.click(screen.getByRole('button', { name: '12 new messages since 3:42 PM' }));
+    expect(onJump).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Escape}');
+    expect(onMarkRead).toHaveBeenCalledTimes(2);
   });
 
   it('the typing line names who is typing', () => {

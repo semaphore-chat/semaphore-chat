@@ -4,6 +4,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { createTestWrapper } from '../../test-utils/wrappers';
 import { createMessage } from '../../test-utils/factories';
 import type { Message } from '../../../types/message.type';
 
@@ -44,7 +46,7 @@ describe('useConversation: "N new" follows the live edge only', () => {
   it('after a ?highlight= jump newer pages are not new; back at the present a live arrival is', () => {
     const history = Array.from({ length: 5 }, (_, i) => msg(`h-${i}`));
     hook.result = result('anchored', history);
-    const { result: conv, rerender } = renderHook(() => useConversation({ communityId: 'c-1', channelId: 'ch-1' }));
+    const { result: conv, rerender } = renderHook(() => useConversation({ communityId: 'c-1', channelId: 'ch-1' }), { wrapper: createTestWrapper({ queryClient: new QueryClient() }) });
     act(() => conv.current.list.onAtBottomChange(false));
 
     // Scrolling toward the present loads a newer page into the anchored window.
@@ -68,7 +70,7 @@ describe('useConversation: "N new" follows the live edge only', () => {
   it('a detached window (deep history in normal mode) counts nothing', () => {
     const page = Array.from({ length: 3 }, (_, i) => msg(`d-${i}`));
     hook.result = result('normal', page, { isDetachedFromPresent: true });
-    const { result: conv, rerender } = renderHook(() => useConversation({ communityId: 'c-1', channelId: 'ch-1' }));
+    const { result: conv, rerender } = renderHook(() => useConversation({ communityId: 'c-1', channelId: 'ch-1' }), { wrapper: createTestWrapper({ queryClient: new QueryClient() }) });
     act(() => conv.current.list.onAtBottomChange(false));
     hook.result = result('normal', [...page, msg('d-3')], { isDetachedFromPresent: true });
     rerender();

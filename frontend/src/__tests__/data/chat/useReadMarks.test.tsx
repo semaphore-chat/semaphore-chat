@@ -197,4 +197,50 @@ describe('useReadMarks', () => {
     act(() => result.current.handleDetachedJumpToPresent());
     expect(resetToPresent).toHaveBeenCalledTimes(1);
   });
+
+  describe('keepMarker: the held unread divider', () => {
+    const ordered = () => [createMessage({ id: 'a' }), createMessage({ id: 'b' }), createMessage({ id: 'c' })];
+    const entry = (more: Partial<UnreadCountDto>) =>
+      ({ channelId: CHANNEL, unreadCount: 2, mentionCount: 0, lastReadMessageId: 'a', ...more }) as UnreadCountDto;
+
+    it('stays where it was at open while the read mark moves on, until cleared', () => {
+      seedUnread([entry({})]);
+      const messages = ordered();
+      const { result } = renderReadMarks({ orderedMessages: messages, keepMarker: true });
+
+      act(() => result.current.handleVisibleRangeChange(0, 2));
+      expect(unread()![0]).toMatchObject({ unreadCount: 0, lastReadMessageId: 'c' });
+      expect(result.current).toMatchObject({ unreadCount: 2, lastReadIndex: 0, marker: { lastReadMessageId: 'a', unreadCount: 2 } });
+
+      act(() => result.current.clearMarker());
+      expect(result.current).toMatchObject({ unreadCount: 0, marker: null });
+    });
+
+    it('holds nothing when nothing was unread at open, and a later arrival is not held', () => {
+      seedUnread([entry({ unreadCount: 0, lastReadMessageId: 'c' })]);
+      const { result } = renderReadMarks({ orderedMessages: ordered(), keepMarker: true });
+      act(() => {
+        seedUnread([entry({ unreadCount: 1, lastReadMessageId: 'b' })]);
+      });
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.marker).toBeNull();
+    });
+
+    it('takes the next conversation\'s own on a switch', () => {
+      seedUnread([entry({}), entry({ channelId: 'channel-2', unreadCount: 1, lastReadMessageId: 'b' })]);
+      const messages = ordered();
+      const { result, rerender } = renderReadMarks({ orderedMessages: messages, keepMarker: true });
+      rerender({ orderedMessages: messages, keepMarker: true, channelId: 'channel-2', contextKey: 'channel-2' });
+      expect(result.current.marker).toEqual({ lastReadMessageId: 'b', unreadCount: 1 });
+    });
+
+    it('without it the divider follows the read receipts', () => {
+      seedUnread([entry({})]);
+      const { result } = renderReadMarks({ orderedMessages: ordered() });
+      act(() => result.current.handleVisibleRangeChange(0, 2));
+      act(() => vi.advanceTimersByTime(1));
+      expect(result.current.marker).toBeNull();
+      expect(result.current.unreadCount).toBe(0);
+    });
+  });
 });

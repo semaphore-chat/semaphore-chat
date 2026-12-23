@@ -22,7 +22,7 @@ LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
-UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
+UnreadBar (web and Android so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
 The Android app's Compose kit (`native/android/kit`) has the pieces its first
 screens need, with the same names and options in Compose's style (enums for
@@ -1942,7 +1942,9 @@ ellipsis. A tap anywhere else on it goes to the first unread message: its name
 is the label, and its action "Jump to the first unread message". It shows while
 the unread divider (ListSeparator `unread`) is above the screen or not loaded,
 until the reader has been at the newest message or marks the conversation
-read: reading on below the divider, it takes them back to it. The label is "1 new message since 3:42 PM", "12
+read: reading on below the divider, it takes them back to it. On the web,
+where a conversation opens at its newest message, it goes for good once the
+divider has been on screen. The label is "1 new message since 3:42 PM", "12
 new messages since Yesterday", or "40 new messages" when the first unread
 message is not loaded, with the time as a list writes it.
 
@@ -1953,7 +1955,8 @@ message is not loaded, with the time as a list writes it.
 |`onMarkRead`|function|none (required)|Mark the conversation read to its newest message; the divider goes.|
 
 Stories: `kit-unread-bar` (Android: dark, light and tinted, short and long
-labels). Android kit only so far: the web and GPUI kits are #1238.
+labels); web: `kit-unread-bar--states`, `--states-light`, `--states-tinted`.
+Web and Android so far: the GPUI kit is #1238.
 
 ### SeenLine
 

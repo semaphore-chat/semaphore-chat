@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { Message } from "../../types/message.type";
 import { useMessageVisibility } from "../../hooks/useMessageVisibility";
 import { isOptimisticMessageId } from "../../utils/messageCacheUpdaters";
@@ -21,6 +21,18 @@ export interface UseReadMarksOptions {
   /** The list's scroll-to-bottom and pinned state, read at scroll time (latest values). */
   scrollToBottomRef: RefObject<() => void>;
   atBottomRef: RefObject<boolean>;
+
+  /**
+   * Hold the unread divider where it was when the conversation opened (as the desktop app does): read marks then
+   * move on without it, until `clearMarker` or a switch. Off (the classic shell), it follows the read receipts.
+   */
+  keepMarker?: boolean;
+}
+
+/** The held unread divider: what was unread when the conversation opened. */
+export interface UnreadMarker {
+  lastReadMessageId: string;
+  unreadCount: number;
 }
 
 export interface UseReadMarksResult {
@@ -32,6 +44,10 @@ export interface UseReadMarksResult {
   unreadCount: number;
   /** Render-order index of the last read message (the unread divider goes after it), or -1. */
   lastReadIndex: number;
+  /** With `keepMarker`: the held divider, or null (nothing unread at open, or cleared). */
+  marker: UnreadMarker | null;
+  /** Take the held divider away (Mark as read). */
+  clearMarker: () => void;
 }
 
 /** An optimistic row the server hasn't confirmed yet (its id is temporary). */
@@ -55,6 +71,7 @@ export function useReadMarks({
   resetToPresent,
   scrollToBottomRef,
   atBottomRef,
+  keepMarker = false,
 }: UseReadMarksOptions): UseReadMarksResult {
   const handleDetachedJumpToPresent = useCallback(() => {
     void resetToPresent?.();
@@ -175,9 +192,26 @@ export function useReadMarks({
   }, [orderedMessages, markAsRead]);
 
   // Read receipts - determine where to show unread divider
-  const { lastReadMessageId: getLastReadMessageId, unreadCount: getUnreadCount } = useReadReceipts();
-  const lastReadMessageId = getLastReadMessageId(contextKey);
-  const unreadCount = getUnreadCount(contextKey);
+  const { lastReadMessageId: getLastReadMessageId, unreadCount: getUnreadCount, allUnreadCounts } = useReadReceipts();
+  const liveLastReadMessageId = getLastReadMessageId(contextKey);
+  const liveUnreadCount = getUnreadCount(contextKey);
+
+  // Taken once per conversation, during the first render that has the counts: before the list reports what is in
+  // view and marks it read.
+  const [held, setHeld] = useState<{ key?: string; marker: UnreadMarker | null } | null>(null);
+  if (keepMarker && allUnreadCounts !== undefined && (held === null || held.key !== contextKey)) {
+    setHeld({
+      key: contextKey,
+      marker:
+        liveUnreadCount > 0 && liveLastReadMessageId
+          ? { lastReadMessageId: liveLastReadMessageId, unreadCount: liveUnreadCount }
+          : null,
+    });
+  }
+  const marker = keepMarker && held !== null && held.key === contextKey ? held.marker : null;
+  const clearMarker = useCallback(() => setHeld({ key: contextKey, marker: null }), [contextKey]);
+  const lastReadMessageId = marker?.lastReadMessageId ?? liveLastReadMessageId;
+  const unreadCount = marker?.unreadCount ?? liveUnreadCount;
 
   // Find the index of the last read message in the chronological (oldest-first)
   // render order; the divider goes right after it, before the first unread.
@@ -186,5 +220,5 @@ export function useReadMarks({
     return orderedMessages.findIndex((msg) => msg.id === lastReadMessageId);
   }, [orderedMessages, lastReadMessageId]);
 
-  return { handleDetachedJumpToPresent, handleVisibleRangeChange, unreadCount, lastReadIndex };
+  return { handleDetachedJumpToPresent, handleVisibleRangeChange, unreadCount, lastReadIndex, marker, clearMarker };
 }

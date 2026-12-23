@@ -128,6 +128,7 @@ function makeConversation(): Conversation {
       onVisibleRangeChange: () => undefined,
     },
     jump: { shown: false, newCount: 0, onJump: () => undefined },
+    unreadBar: null,
     typingUserIds: [],
     announcement: '',
   };
