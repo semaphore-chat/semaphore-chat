@@ -36,7 +36,7 @@ vi.mock('../../utils/logger', () => ({
 }));
 
 import { useCallPeople, useVoiceRoomPeople, useJoinVoiceRoom, toVoiceRoomPerson } from '../../data/voiceRoom';
-import { handleVoiceUserJoined } from '../../socket-hub/handlers/voiceHandlers';
+import { handleVoiceUserJoined, handleVoiceUserUpdated } from '../../socket-hub/handlers/voiceHandlers';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { SpeakingContext } from '../../contexts/SpeakingContextDef';
 import { logger } from '../../utils/logger';
@@ -135,14 +135,17 @@ describe('useVoiceRoomPeople', () => {
     expect(result.current.people[1].deafened).toBe(true);
   });
 
-  it('reads LiveKit when you are in the room: you, the others, speaking and server mute', async () => {
-    const presence = vi.fn(() => HttpResponse.json({ channelId: 'vc-1', users: [], count: 0 }));
-    server.use(http.get(`${BASE}/api/channels/vc-1/voice-presence`, presence));
+  it('reads LiveKit when you are in the room: you, the others and speaking', async () => {
+    server.use(
+      http.get(`${BASE}/api/channels/vc-1/voice-presence`, () =>
+        HttpResponse.json({ channelId: 'vc-1', users: [presenceUser('u-1', 'Dropbear')], count: 1 }),
+      ),
+    );
     const lk = fakeRoom({ identity: 'me', name: 'Me' }, [
       { identity: 'u-1', name: 'Dropbear', metadata: JSON.stringify({ isDeafened: true }) },
     ]);
     voice.state = { isConnected: true, currentChannelId: 'vc-1', room: lk };
-    const { wrapper, eventBus } = setup(new Map([['u-1', true], ['me', false]]));
+    const { wrapper } = setup(new Map([['u-1', true], ['me', false]]));
     const { result } = renderHook(() => useVoiceRoomPeople(room), { wrapper });
 
     await waitFor(() => expect(result.current.people).toHaveLength(2));
@@ -154,23 +157,45 @@ describe('useVoiceRoomPeople', () => {
       { id: 'u-1', name: 'Dropbear', avatarFileId: 'avatar-u-1', deafened: true, serverMuted: false },
     ]);
     expect([...result.current.speaking]).toEqual(['u-1']);
-    // LiveKit is the source here: the server's presence is never asked
-    expect(presence).not.toHaveBeenCalled();
-
-    // A moderator mutes u-1: the socket event carries it (LiveKit metadata does not)
-    act(() => {
-      eventBus.emit(ServerEvents.VOICE_CHANNEL_USER_UPDATED, {
-        channelId: 'vc-1',
-        userId: 'u-1',
-        user: { id: 'u-1', isServerMuted: true },
-      } as never);
-    });
-    expect(result.current.people[1].serverMuted).toBe(true);
 
     // Someone joins LiveKit (debounced)
     lk.remoteParticipants.set('u-2', { identity: 'u-2', name: 'Pri' });
     act(() => lk.emit('participantConnected'));
     await waitFor(() => expect(result.current.people.map((p) => p.id)).toEqual(['me', 'u-1', 'u-2']));
+  });
+
+  it('marks who the server has muted, muted before you joined or while you are there', async () => {
+    server.use(
+      http.get(`${BASE}/api/channels/vc-1/voice-presence`, () =>
+        HttpResponse.json({
+          channelId: 'vc-1',
+          users: [{ ...presenceUser('u-1', 'Dropbear'), isServerMuted: true }, presenceUser('me', 'Me')],
+          count: 2,
+        }),
+      ),
+    );
+    const lk = fakeRoom({ identity: 'me', name: 'Me' }, [{ identity: 'u-1', name: 'Dropbear' }]);
+    voice.state = { isConnected: true, currentChannelId: 'vc-1', room: lk };
+    const { wrapper, queryClient } = setup();
+    const { result } = renderHook(() => useVoiceRoomPeople(room), { wrapper });
+    const muted = () => result.current.people.filter((p) => p.serverMuted).map((p) => p.id);
+
+    await waitFor(() => expect(muted()).toEqual(['u-1']));
+    expect(result.current.users.find((u) => u.id === 'u-1')?.isServerMuted).toBe(true);
+
+    act(() => {
+      handleVoiceUserUpdated(
+        { channelId: 'vc-1', userId: 'me', user: { id: 'me', username: 'me', isServerMuted: true } } as never,
+        queryClient,
+      );
+    });
+    await waitFor(() => expect(muted()).toEqual(['me', 'u-1']));
+
+    // A rebuild of the list (someone joins, leaves or deafens) keeps the marks
+    lk.remoteParticipants.set('u-2', { identity: 'u-2', name: 'Pri' });
+    act(() => lk.emit('participantConnected'));
+    await waitFor(() => expect(result.current.people).toHaveLength(3));
+    expect(muted()).toEqual(['me', 'u-1']);
   });
 
   it('maps the presence DTO to a person (display name, else username)', () => {
