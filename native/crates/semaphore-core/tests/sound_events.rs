@@ -243,6 +243,47 @@ async fn volume_zero_and_a_muted_person_show_the_badge_and_fetch_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_mute_of_my_own_account_never_reaches_the_engine() {
+    let rig = joined(NEW, 100).await;
+    rig.core.set_soundboard_muted(ME.into(), true);
+    assert_eq!(
+        calls(&rig, "board-muted"),
+        [format!("board-muted {ME} false")]
+    );
+    assert!(rig.core.soundboard_muted().contains(ME), "still kept");
+    answer_play(&rig, "event");
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), [format!("event {PLAY} {ME} f1 3")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mute_of_my_account_from_before_the_sign_in_is_taken_back_when_i_play() {
+    let prepared = prepared(NEW);
+    // The device's kept mutes are handed over before anyone is signed in.
+    prepared.core.set_soundboard_muted(ME.into(), true);
+    let mut rig = prepared.signed_in().await;
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    rig.core.soundboard(COMMUNITY.into());
+    let core = rig.core.clone();
+    tokio::spawn(async move { core.drive().await });
+    wait(100).await;
+    answer_play(&rig, "event");
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    assert_eq!(
+        calls(&rig, "board-muted"),
+        [
+            format!("board-muted {ME} true"),
+            format!("board-muted {ME} false")
+        ]
+    );
+    assert_eq!(calls(&rig, "event"), [format!("event {PLAY} {ME} f1 3")]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_sound_not_ready_in_two_seconds_is_dropped() {
     let rig = joined(NEW, 0).await;
     rig.core.set_soundboard_volume(100);

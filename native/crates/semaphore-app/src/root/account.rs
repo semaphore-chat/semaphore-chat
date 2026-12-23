@@ -1870,7 +1870,9 @@ fn failure(what: &str, error: &CoreError) -> String {
         CoreError::Failed { message } => format!("{what}: {message}"),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
         cancelled @ CoreError::Cancelled { .. } => format!("{what}: {cancelled}"),
-        CoreError::Refused { message, .. } => message.clone(),
+        CoreError::Refused { message, .. } | CoreError::RoleChanged { message, .. } => {
+            message.clone()
+        }
     }
 }
 

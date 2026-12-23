@@ -24,6 +24,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route("/api/roles/my/community/{communityId}", get(my_roles))
         .route("/api/roles/community/{communityId}", get(list).post(create))
         .route("/api/roles/community/{communityId}/reorder", patch(reorder))
+        .route("/api/roles/community/{communityId}/styles", get(styles))
         .route(
             "/api/roles/community/{communityId}/reset-defaults",
             post(reset_defaults),
@@ -59,6 +60,7 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/roles/community/{communityId}") => "RolesController_getCommunityRoles",
         ("POST", "/api/roles/community/{communityId}") => "RolesController_createCommunityRole",
         ("PATCH", "/api/roles/community/{communityId}/reorder") => "RolesController_reorderRoles",
+        ("GET", "/api/roles/community/{communityId}/styles") => "RolesController_getRoleStyles",
         ("POST", "/api/roles/community/{communityId}/reset-defaults") => {
             "RolesController_resetDefaultCommunityRoles"
         }
@@ -327,6 +329,88 @@ async fn user_roles(
     reply(&inner, result)
 }
 
+async fn styles(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    if rbac::old_role_server(&inner) {
+        return inner.error(404, "NOT_FOUND", "Cannot GET", false);
+    }
+    let me = actor(&inner, &headers);
+    let result = rbac::guard(&inner, &me, &community_id, &["READ_MEMBER"]).and_then(|()| {
+        community_or_404(&inner, &community_id, |state, _| {
+            let mut roles: Vec<&RoleDto> = state
+                .roles
+                .iter()
+                .filter(|role| !(role.is_default && role.name == "Member"))
+                .filter(|role| role.colour.is_some() || role.hoist == Some(true))
+                .collect();
+            roles.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
+            let roles: Vec<Value> = roles
+                .into_iter()
+                .map(|role| {
+                    let holders: Vec<&String> = state
+                        .holders
+                        .iter()
+                        .filter(|(_, held)| held.contains(&role.id))
+                        .map(|(user, _)| user)
+                        .collect();
+                    json!({
+                        "id": role.id,
+                        "name": role.name,
+                        "position": role.position,
+                        "colour": role.colour,
+                        "hoist": role.hoist == Some(true),
+                        "userIds": holders,
+                    })
+                })
+                .collect();
+            Ok(json_response(StatusCode::OK, json!({ "roles": roles })))
+        })
+    });
+    reply(&inner, result)
+}
+
+/// `IsRoleColour`: absent, null or `#rrggbb`, stored lower case.
+fn role_colour(body: &Value, field: &str) -> Result<Option<Option<String>>, Refusal> {
+    match body.get(field) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(colour))
+            if colour.len() == 7
+                && colour.starts_with('#')
+                && colour[1..].bytes().all(|b| b.is_ascii_hexdigit()) =>
+        {
+            Ok(Some(Some(colour.to_ascii_lowercase())))
+        }
+        Some(_) => Err(refuse(
+            400,
+            "BAD_REQUEST",
+            format!("{field} must be #rrggbb or null"),
+        )),
+    }
+}
+
+/// `fieldToStore`: what to write, given what is stored, what the editor started from and what it
+/// sends.
+fn to_store<T: PartialEq>(
+    stored: &T,
+    base: Option<T>,
+    next: Option<T>,
+) -> Result<Option<T>, Refusal> {
+    let Some(next) = next else { return Ok(None) };
+    match base {
+        Some(base) if base == next => Ok(None),
+        Some(base) if base != *stored && next != *stored => Err(refuse(
+            409,
+            "CONFLICT",
+            "The role changed, reload and try again",
+        )),
+        _ => Ok(Some(next)),
+    }
+}
+
 // ----- Roles -------------------------------------------------------------------------------------
 
 async fn create(
@@ -357,6 +441,9 @@ async fn create(
                 ));
             }
             invalid_actions(&actions)?;
+            let old = rbac::old_role_server(&inner);
+            let colour = role_colour(&body, "colour")?.flatten().filter(|_| !old);
+            let hoist = (!old).then(|| body["hoist"].as_bool().unwrap_or(false));
             let st = standing(owner, state, &me);
             st.holds(&actions)?;
             let position = match body["position"].as_i64() {
@@ -386,6 +473,8 @@ async fn create(
                 id
             };
             let role = RoleDto {
+                colour,
+                hoist,
                 actions: actions.iter().map(|name| rbac::action(name)).collect(),
                 created_at: now,
                 id,
@@ -475,7 +564,34 @@ async fn update(
                     format!("Role with name \"{name}\" already exists in this community"),
                 ));
             }
+            let (mut colour, mut hoist) = (None, None);
+            if !rbac::old_role_server(&inner) {
+                let next = role_colour(&body, "colour")?;
+                let next_hoist = body["hoist"].as_bool();
+                if existing.is_default
+                    && existing.name == "Member"
+                    && (next.as_ref().is_some_and(Option::is_some) || next_hoist == Some(true))
+                {
+                    return Err(refuse(
+                        400,
+                        "BAD_REQUEST",
+                        "The Member role has no colour and is not shown separately",
+                    ));
+                }
+                colour = to_store(&existing.colour, role_colour(&body, "baseColour")?, next)?;
+                hoist = to_store(
+                    &(existing.hoist == Some(true)),
+                    body["baseHoist"].as_bool(),
+                    next_hoist,
+                )?;
+            }
             let role = &mut state.roles[index];
+            if let Some(colour) = colour {
+                role.colour = colour;
+            }
+            if let Some(hoist) = hoist {
+                role.hoist = Some(hoist);
+            }
             if let Some(name) = name {
                 role.name = name;
             }

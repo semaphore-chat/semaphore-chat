@@ -94,11 +94,6 @@ class SoundboardMixer {
         done.onEnd()
     }
 
-    /** The playout's hook, for the SDK's `AudioProcessorOptions.renderPreProcessor`. */
-    val renderProcessor: AudioProcessorInterface = FrameProcessor("semaphore-soundboard") { frame, count, rate ->
-        mixRender(frame, count, rate)
-    }
-
     companion object {
         /**
          * Adds [clip] from [place] into [frame][0 until count], resampled to [rate] by linear

@@ -90,6 +90,20 @@ class CommunitySettingsScreensTest {
     }
 
     @Test
+    fun everyMemberMarksAllAsReadAndOpensNotificationSettings() {
+        var marked = 0
+        var notifications = 0
+        lounge(CommunityMenuModel.of(CommunityRights()), CommunityMenuActions(onMarkRead = { marked++ }, onNotifications = { notifications++ }))
+        rule.onNodeWithContentDescription(LoungeText.menuLabel("Lumen Studio")).performClick()
+        rule.onNodeWithText(LoungeText.MARK_ALL_READ).performClick()
+        rule.onNodeWithTag("community-leave").assertDoesNotExist()
+        rule.onNodeWithContentDescription(LoungeText.menuLabel("Lumen Studio")).performClick()
+        rule.onNodeWithTag(CommunitySettingsTags.MENU_NOTIFICATIONS).performClick()
+        assertEquals(1, marked)
+        assertEquals(1, notifications)
+    }
+
+    @Test
     fun theSheetCopiesAndSharesAndOffersANewLinkOnlyOnceChanged() {
         val copied = mutableListOf<String>()
         val shared = mutableListOf<String>()

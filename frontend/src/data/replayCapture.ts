@@ -22,6 +22,7 @@ import {
 import { downloadBlob } from '../utils/format';
 import { getApiUrl } from '../config/env';
 import { getAccessToken } from '../utils/tokenService';
+import { fetchWithSession } from '../utils/authenticatedFetch';
 import { showNotice } from '../contexts/noticeChannel';
 import type { Channel } from '../types/channel.type';
 import type { DirectMessageGroup } from '../types/direct-message.type';
@@ -109,13 +110,12 @@ export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptur
   // Downloads the replay via blob (with authentication). The file type
   // follows the response: MP4 for an H.264 share, WebM for an older one.
   const downloadReplay = async (url: string, signal: AbortSignal) => {
-    const token = getAccessToken();
-    if (!token) {
+    if (!getAccessToken()) {
       throw new Error('Not authenticated');
     }
 
     const response = await retryOnceIfReplayBusy(
-      () => fetch(getApiUrl(url), { headers: { Authorization: `Bearer ${token}` }, signal }),
+      () => fetchWithSession(getApiUrl(url), { signal }),
       (r) => r,
       onBusy,
       { signal },

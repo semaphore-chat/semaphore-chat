@@ -327,14 +327,17 @@ impl CommunityAdmin {
 /// What a refused change says: the server's words, else what failed.
 fn message(what: &str, error: &CoreError) -> String {
     match error {
-        CoreError::Failed { message } | CoreError::Refused { message, .. }
+        CoreError::Failed { message }
+        | CoreError::Refused { message, .. }
+        | CoreError::RoleChanged { message, .. }
             if !message.trim().is_empty() =>
         {
             message.clone()
         }
-        CoreError::Failed { .. } | CoreError::Refused { .. } | CoreError::Cancelled { .. } => {
-            what.to_owned()
-        }
+        CoreError::Failed { .. }
+        | CoreError::Refused { .. }
+        | CoreError::RoleChanged { .. }
+        | CoreError::Cancelled { .. } => what.to_owned(),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
     }
 }

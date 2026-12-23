@@ -8,7 +8,7 @@ use semaphore_core::commands::overwrites::{
 };
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessMatrix, AccessPreview, AdminOp, BanDuration, BanListView,
-    BanRequest, BanRow, ChannelOverwritesView, ChannelPreset, CommunityCaps,
+    BanRequest, BanRow, ChannelOverwritesView, ChannelPreset, ColourChange, CommunityCaps,
     CommunityPermissionsView, ControlLock, DetectedPreset, LoadState, LockReason, MatrixGroup,
     MatrixRow, MemberRolesView, ModerationActionKind, ModerationLogRow, ModerationLogView,
     ModerationTargetView, NotAllowed, OverrideState, OverwriteRoleOption, OverwriteRow,
@@ -32,6 +32,8 @@ pub struct RoleRow {
     pub position: i32,
     pub is_default: bool,
     pub actions: Vec<String>,
+    pub colour: Option<String>,
+    pub hoist: Option<bool>,
     pub editable: bool,
     pub deletable: bool,
     pub assignable: bool,
@@ -57,6 +59,17 @@ pub struct RolePatch {
     pub name: Option<String>,
     pub actions: Option<Vec<String>>,
     pub base_actions: Option<Vec<String>>,
+    pub colour: ColourChange,
+    pub base_colour: ColourChange,
+    pub hoist: Option<bool>,
+    pub base_hoist: Option<bool>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ColourChange {
+    Keep,
+    Clear,
+    Set { value: String },
 }
 
 #[uniffi::remote(Record)]
@@ -76,6 +89,8 @@ pub struct RolesView {
 pub struct RoleDraft {
     pub name: String,
     pub actions: Vec<String>,
+    pub colour: Option<String>,
+    pub hoist: bool,
 }
 
 #[uniffi::remote(Record)]

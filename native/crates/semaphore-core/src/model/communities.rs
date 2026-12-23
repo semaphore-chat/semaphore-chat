@@ -71,11 +71,14 @@ pub struct EmojiView {
     pub file_id: String,
 }
 
-/// A member's highest role other than the community's default. Lower positions rank higher.
+/// A community role a member holds, other than the default "Member" one. Lower positions rank higher.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayRole {
+    pub id: String,
     pub name: String,
     pub position: i32,
+    /// The stored `#rrggbb`, for a role pill's dot; never drawn as is (`role_colour`).
+    pub colour: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -85,7 +88,11 @@ pub struct MemberView {
     pub online: bool,
     /// Online, but idle: the server shows them away.
     pub idle: bool,
+    /// Their highest role that is shown separately: the member list's group.
     pub display_role: Option<DisplayRole>,
+    /// The stored colour (`#rrggbb`) of their highest coloured role, whether or not they are
+    /// online. A UI passes it through `role_colour`, and draws offline names without it.
+    pub colour: Option<String>,
     /// Every role they hold but the default Member one, highest first (the profile's "Roles").
     pub roles: Vec<DisplayRole>,
     /// W5: when they joined the community (`MembershipResponseDto.joinedAt`).
@@ -97,6 +104,11 @@ pub struct MemberList {
     pub members: Vec<MemberView>,
     /// The community has more members than core reads (1000), so this isn't all of them.
     pub truncated: bool,
+    /// How many members are online, as the server counts them; `None` when it can't say (a server
+    /// older than the list, or no right to read it).
+    pub online_total: Option<u32>,
+    /// The server left some online members out of its list (it sends at most 1000).
+    pub online_truncated: bool,
 }
 
 /// The rail's counters.

@@ -21,6 +21,11 @@ pub struct RoleRow {
     pub is_default: bool,
     /// Wire names, unknown ones included.
     pub actions: Vec<String>,
+    /// The stored `#rrggbb`, if the role has a colour.
+    pub colour: Option<String>,
+    /// Shown as its own group in the member list. `None`: the server has no such fields, so a UI
+    /// offers neither the colour nor this.
+    pub hoist: Option<bool>,
     /// This user may rename it and change its actions (within `RolesView::grantable`).
     pub editable: bool,
     pub deletable: bool,
@@ -62,6 +67,27 @@ pub struct RolePatch {
     /// The actions the editor opened with, sent with `actions`: the server then applies only the
     /// difference, keeping changes made meanwhile. Servers before the field replace the list.
     pub base_actions: Option<Vec<String>>,
+    /// The role's colour, when the editor changes it.
+    pub colour: ColourChange,
+    /// The colour the editor opened with (`Clear`: it had none), sent with `colour`: the server
+    /// refuses the save if someone else changed it meanwhile (`CoreError::RoleChanged`). `Keep`:
+    /// the role core last read.
+    pub base_colour: ColourChange,
+    pub hoist: Option<bool>,
+    /// The `hoist` the editor opened with, as `base_colour`.
+    pub base_hoist: Option<bool>,
+}
+
+/// A role colour in an edit.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum ColourChange {
+    /// Not said: left as it is.
+    #[default]
+    Keep,
+    /// No colour.
+    Clear,
+    /// `#rrggbb`.
+    Set { value: String },
 }
 
 /// `Core::roles`. `ViewKey::Roles { community_id }` says when to read again.
@@ -86,6 +112,9 @@ pub struct RolesView {
 pub struct RoleDraft {
     pub name: String,
     pub actions: Vec<String>,
+    /// `#rrggbb`.
+    pub colour: Option<String>,
+    pub hoist: bool,
 }
 
 /// One group of the permission matrix, in the web's order (`frontend/src/constants/rbacActions.ts`).

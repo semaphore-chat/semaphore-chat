@@ -59,6 +59,22 @@ impl CommunitiesBackend for HttpBackend {
         rpc!(self, c => c.membership_controller_find_all_for_community(community_id, token, limit))
     }
 
+    async fn membership_controller_find_online(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::OnlineMembersDto> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.membership_controller_find_online(community_id))
+    }
+
+    async fn presence_controller_get_community_presence(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::CommunityPresenceResponseDto> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.presence_controller_get_community_presence(community_id))
+    }
+
     async fn membership_controller_find_viewers_for_channel(
         &self,
         channel_id: String,

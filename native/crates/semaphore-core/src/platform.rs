@@ -25,6 +25,14 @@ pub enum CoreError {
     /// it is. `code` is the server's `ErrorCode` (`MESSAGE_TOO_LONG`), kept verbatim.
     #[error("{message}")]
     Refused { code: String, message: String },
+    /// A role save the server refused (409) because the role changed while it was edited. The
+    /// values are those saved now.
+    #[error("{message}")]
+    RoleChanged {
+        message: String,
+        colour: Option<String>,
+        hoist: Option<bool>,
+    },
 }
 
 /// How far a conversation was read: the newest message read, and when its reader read it (not when

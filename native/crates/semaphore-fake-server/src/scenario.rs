@@ -352,11 +352,24 @@ impl Scenario {
             .map(|(id, value)| (id, (value.unread_count, value.mention_count)))
             .collect();
 
+        // A server with role display groups every role but Member until told otherwise, as its
+        // migration does. `"oldRoleServer": true` is one without the field.
+        let mut memberships = raw.memberships_by_community;
+        if raw.extra.get("oldRoleServer") != Some(&serde_json::Value::Bool(true)) {
+            for role in memberships
+                .values_mut()
+                .flatten()
+                .flat_map(|member| member.roles.iter_mut())
+            {
+                role.hoist
+                    .get_or_insert(!(role.is_default && role.name == "Member"));
+            }
+        }
         Ok(Self {
             me: raw.me,
             users: raw.users,
             communities: raw.communities,
-            memberships: raw.memberships_by_community,
+            memberships,
             channel_messages,
             dm_messages,
             threads,

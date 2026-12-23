@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.telecom.TelecomCallController
+import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.LoungeSettler
@@ -1014,6 +1015,20 @@ class AppModel(
      */
     private fun forgetLeave(keep: (String) -> Boolean) = communityLeaveState.update {
         if (it == null || keep(it.communityId)) it else null
+    }
+
+    /**
+     * The community menu's "Mark all as read". Core marks it in one request and ignores a second
+     * tap while it runs; [onFailed] is given a failure's line, on [scope].
+     */
+    fun markCommunityRead(communityId: String, onFailed: (String) -> Unit) {
+        scope.launch {
+            try {
+                core.markCommunityRead(communityId)
+            } catch (failure: CoreException) {
+                onFailed(failureText(failure, LoungeText.MARK_ALL_FAILED))
+            }
+        }
     }
 
     /** This user is in a call in [communityId]: leaving ends it, and the question says so. */

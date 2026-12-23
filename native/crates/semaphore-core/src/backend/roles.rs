@@ -28,6 +28,12 @@ pub trait RolesBackend: Send + Sync {
     ) -> BackendResult<wire::RoleDto> {
         Err(unsupported("creating a role"))
     }
+    async fn roles_controller_get_role_styles(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<wire::CommunityRoleStylesDto> {
+        Err(unsupported("reading role styles"))
+    }
     /// `actions` replaces the whole list.
     async fn roles_controller_update_role(
         &self,

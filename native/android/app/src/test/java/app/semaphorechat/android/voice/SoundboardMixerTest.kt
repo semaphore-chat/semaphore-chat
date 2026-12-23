@@ -94,7 +94,7 @@ class SoundboardMixerTest {
     fun thePlayoutHookWritesTheMixIntoTheSdksBufferAtTheRateItWasGiven() {
         val mixer = SoundboardMixer()
         mixer.play(clip(100f, 200f, 300f, 400f, rate = 32_000)) {}
-        val processor = mixer.renderProcessor
+        val processor = soundRenderProcessor(mixer, EventSounds())
         processor.initializeAudioProcessing(16_000, 1)
         val buffer = ByteBuffer.allocateDirect(4 * 4).order(ByteOrder.nativeOrder())
         processor.processAudio(1, 2, buffer)
@@ -106,7 +106,7 @@ class SoundboardMixerTest {
 
     @Test
     fun withNothingPlayingTheSdksBufferIsLeftAlone() {
-        val processor = SoundboardMixer().renderProcessor
+        val processor = soundRenderProcessor(SoundboardMixer(), EventSounds())
         val buffer = ByteBuffer.allocateDirect(4 * 2).order(ByteOrder.nativeOrder())
         buffer.asFloatBuffer().put(floatArrayOf(3f, 4f))
         processor.processAudio(1, 2, buffer)

@@ -68,6 +68,8 @@ services:
       - /app/frontend/node_modules
       - /app/shared/node_modules
       - ./backend:/spec:ro
+      # Tables the web's tests share with the native clients'.
+      - ./native/fixtures:/app/native/fixtures:ro
     working_dir: /app/frontend
     depends_on:
       - backend
