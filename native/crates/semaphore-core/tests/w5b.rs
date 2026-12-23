@@ -7,8 +7,9 @@ mod common;
 use common::w5b::{refusal, role_json, user_roles_json};
 use common::*;
 use semaphore_core::model::{
-    BanDuration, BanRequest, ChannelPreset, CommunityCaps, LoadState, NotAllowed, OverwriteRow,
-    OverwriteTarget, OverwritesDraft, RemovalCause, RoleDraft, RolePatch, ViewKey, VoiceStatus,
+    BanDuration, BanRequest, ChannelPreset, CommunityCaps, LoadState, NotAllowed, OverrideState,
+    OverwriteRow, OverwriteTarget, OverwritesDraft, RemovalCause, RoleDraft, RolePatch, ViewKey,
+    VoiceStatus,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
 use serde_json::{Value, json};
@@ -778,6 +779,52 @@ async fn overrides_are_replaced_whole_and_named_from_the_roles() {
         sent,
         "replace_overwrites chan {\"overwrites\":[{\"allow\":[],\"deny\":[\"SPEAK\"],\"targetType\":\"EVERYONE\"}],\"preset\":\"CUSTOM\"}"
     );
+}
+
+#[tokio::test]
+async fn a_conflicting_access_save_says_so_and_the_draft_rebases_onto_theirs() {
+    let mut rig = owner_with(|rig| {
+        rig.backend.channels.lock().unwrap().push(json!({
+            "id": CHANNEL, "name": "general", "communityId": COMMUNITY, "type": "TEXT",
+            "position": 0, "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        }))
+    })
+    .await;
+    script_me(&rig, &[]);
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    let stored = |revision: &str| {
+        json!({ "channelId": CHANNEL, "preset": "NORMAL", "overwrites": [],
+            "revision": revision, "isPrivate": false,
+            "overridableActions": ["READ_CHANNEL", "CREATE_MESSAGE"] })
+    };
+    rig.backend.w5b.answer("overwrites chan", stored("r1"));
+    rig.core.channel_overwrites(CHANNEL.into());
+    rig.settle().await;
+    let draft = rig.core.access_draft(CHANNEL.into()).expect("loaded");
+    let draft =
+        rig.core
+            .set_access_override(draft, None, "CREATE_MESSAGE".into(), OverrideState::Deny);
+    assert!(rig.core.access_preview(draft.clone()).dirty);
+
+    rig.backend
+        .w5b
+        .fail_next("replace_overwrites", refusal(409, "reload"));
+    rig.backend.w5b.answer("overwrites chan", stored("r2"));
+    let error = rig
+        .core
+        .save_channel_access(draft.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("Someone else changed"),
+        "{error}"
+    );
+    rig.settle().await;
+    let rebased = rig.core.rebase_access_draft(draft.clone());
+    assert_eq!(rebased.base.revision.as_deref(), Some("r2"));
+    assert_eq!(rebased.rows, draft.rows);
 }
 
 // --- Being moderated ---

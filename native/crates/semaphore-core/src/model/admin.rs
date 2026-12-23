@@ -215,6 +215,20 @@ pub struct PrivateMembersView {
 pub struct ChannelMembersView {
     pub state: LoadState,
     pub members: Vec<MemberView>,
+    /// More people see the channel than core reads.
+    pub truncated: bool,
+}
+
+/// `Core::member_source`: whose members a channel's member list shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum MemberSource {
+    /// Not known yet: list nobody.
+    #[default]
+    Pending,
+    /// Everyone sees the channel: `Core::members`.
+    Community,
+    /// The channel is restricted: `Core::channel_members`.
+    Channel,
 }
 
 /// A mention group (`@group`), as the list shows it.

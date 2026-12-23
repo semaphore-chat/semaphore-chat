@@ -708,7 +708,7 @@ async fn overrides_are_replaced_whole_and_checked_like_the_backend() {
     assert_eq!(status, 400);
     assert_eq!(
         body["message"],
-        "READ_CHANNEL can't be overwritten per channel"
+        "EVERYONE can’t be allowed or denied View: make the channel private instead"
     );
     let (status, body) = put(
         &client,
@@ -756,6 +756,69 @@ async fn overrides_work_on_a_channel_made_at_runtime() {
         "/api/channels/00000000-0000-4000-8000-00000000dead/overwrites",
     )
     .await;
+    assert_eq!(status, 404);
+}
+
+/// View entries, the private switch in the same save and who sees the channel afterwards; and a
+/// server before View entries, which knows none of it.
+#[tokio::test]
+async fn view_and_privacy_are_saved_together_and_older_servers_refuse_them() {
+    let (_server, client, base) = showcase().await;
+    let general = id("cc-general");
+    let path = format!("/api/channels/{general}/overwrites");
+    let viewers = format!("/api/membership/channel/{general}/viewers");
+    let (_, body) = get(&client, &base, &path).await;
+    assert_eq!(body["isPrivate"], false);
+    assert!(
+        body["overridableActions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("READ_CHANNEL"))
+    );
+    let (_, everyone) = get(&client, &base, &viewers).await;
+    let everyone = everyone["members"].as_array().unwrap().len();
+
+    let change = |expected_private: bool| {
+        json!({ "preset": "CUSTOM", "includesView": true, "isPrivate": true,
+            "expectedIsPrivate": expected_private, "overwrites": [
+                { "targetType": "ROLE", "roleId": role("role-moderator-c-couch"),
+                  "allow": ["READ_CHANNEL"], "deny": [] }
+            ] })
+    };
+    // Loaded before the channel's privacy changed: nothing is saved.
+    let (status, body) = put(&client, &base, &path, change(true)).await;
+    assert_eq!(status, 409, "{body}");
+    let (status, body) = put(&client, &base, &path, change(false)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["isPrivate"], true);
+    let (_, seen) = get(&client, &base, &viewers).await;
+    assert!(seen["members"].as_array().unwrap().len() <= everyone);
+
+    // An old web client's save (no `includesView`) keeps the View entries.
+    let (status, body) = put(
+        &client,
+        &base,
+        &path,
+        json!({ "preset": "NORMAL", "overwrites": [] }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["overwrites"][0]["allow"], json!(["READ_CHANNEL"]));
+
+    let (status, _) = post(
+        &client,
+        &base,
+        "/__control/legacy_channel_permissions",
+        json!({ "on": true }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, body) = get(&client, &base, &path).await;
+    assert!(body.get("overridableActions").is_none(), "{body}");
+    assert!(body.get("isPrivate").is_none(), "{body}");
+    let (status, _) = put(&client, &base, &path, change(true)).await;
+    assert_eq!(status, 400);
+    let (status, _) = get(&client, &base, &viewers).await;
     assert_eq!(status, 404);
 }
 

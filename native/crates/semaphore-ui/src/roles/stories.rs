@@ -614,6 +614,10 @@ fn overwrites(
         revision: Some("revision-1".into()),
         rereading: false,
         op: op(actions),
+        overridable_actions: None,
+        is_private: false,
+        can_view: true,
+        voice: false,
     }
 }
 

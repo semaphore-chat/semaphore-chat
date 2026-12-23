@@ -953,6 +953,10 @@ fn overrides_view(editable: bool, actions: Vec<AdminActionState>) -> ChannelOver
         op: op(actions),
         revision: None,
         rereading: false,
+        overridable_actions: None,
+        is_private: false,
+        can_view: true,
+        voice: false,
     }
 }
 

@@ -42,6 +42,7 @@ pub mod messages;
 pub(crate) mod moderation;
 pub(crate) mod notify;
 pub mod onboarding;
+pub mod overwrites;
 mod permissions;
 mod profile;
 mod queries;
@@ -491,6 +492,9 @@ impl State {
             }
             keys::MEMBERS => {
                 self.view_changed(ViewKey::Members { community_id: id });
+            }
+            community_admin::admin_keys::VIEWERS => {
+                self.view_changed(ViewKey::PrivateMembers { channel_id: id });
             }
             keys::PRESENCE => {
                 self.members_changed(None);

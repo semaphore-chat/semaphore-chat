@@ -672,6 +672,14 @@ mod tests {
         ) -> BackendResult<wire::PaginatedMembershipsResponseDto> {
             unreachable!("the test never lists members")
         }
+        async fn membership_controller_find_viewers_for_channel(
+            &self,
+            _channel_id: String,
+            _limit: Option<i64>,
+            _continuation_token: Option<String>,
+        ) -> BackendResult<wire::PaginatedMembershipsResponseDto> {
+            unreachable!("the test never lists members")
+        }
         async fn presence_controller_get_bulk_presence(
             &self,
         ) -> BackendResult<wire::BulkPresenceResponseDto> {
