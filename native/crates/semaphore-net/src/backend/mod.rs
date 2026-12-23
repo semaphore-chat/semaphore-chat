@@ -184,6 +184,7 @@ fn error_kind(error: &CoreError) -> &'static str {
         CoreError::Failed { .. } => "failed",
         CoreError::Cancelled { .. } => "cancelled",
         CoreError::Refused { .. } => "refused",
+        CoreError::RoleChanged { .. } => "role changed",
     }
 }
 

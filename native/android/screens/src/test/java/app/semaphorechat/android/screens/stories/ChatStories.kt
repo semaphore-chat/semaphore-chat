@@ -2,6 +2,13 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.screens.LocalAuthorColours
+import app.semaphorechat.android.kit.stories.WithRoleColours
+import app.semaphorechat.android.kit.stories.STORY_BLUE
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.STORY_GREEN
+import app.semaphorechat.android.kit.stories.STORY_ORANGE
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -226,6 +233,16 @@ private fun ThreadChat(
 }
 
 val CHAT_STORIES: List<Story> = listOf(
+    // Names and quoted names in role colours; the row that mentions the reader draws them in `text`.
+    Story("screen-chat-role-colours") {
+        WithRoleColours {
+            CompositionLocalProvider(
+                LocalAuthorColours provides mapOf("u-sam" to STORY_BLUE, "u-priya" to STORY_PINK, "u-noor" to STORY_GREEN, "u-ivan" to STORY_ORANGE),
+            ) {
+                Chat(ready(CONVERSATION.map { if (it.replyTo != null) it.copy(replyTo = it.replyTo?.copy(authorId = "u-priya")) else it }, atStart = true))
+            }
+        }
+    },
     Story("screen-chat-loading") { Chat(ChatModel()) },
     Story("screen-chat-failed") { Chat(ChatModel(face = ChatFace.Failed("Can't reach the server. Check your connection and try again."))) },
     Story("screen-chat-empty") { Chat(ready(emptyList(), atStart = true)) },

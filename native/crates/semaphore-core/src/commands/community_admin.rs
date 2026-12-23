@@ -32,6 +32,7 @@ use std::sync::Arc;
 use crate::backend::{BackendError, BackendResult, FileUpload, UploadProgress, UploadSource};
 use crate::cache::{CacheValue, QueryKey, keys};
 use crate::client::{Core, Effect, Services, State, user_view};
+use crate::commands::role_styles::MemberContext;
 use crate::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, ChannelDraft,
     ChannelKind, ChannelMembersView, ChannelMove, CommunityPatch, CommunitySettingsView,
@@ -1507,6 +1508,34 @@ impl Core {
         self.write(|state, _| state.member_source(&channel_id).0)
     }
 
+    /// The people `channel_members` lists, while that list is held and nothing has marked it to
+    /// be read again. A UI that keeps the last list it drew (through a repeated read of the
+    /// styles or presence) shows it only while these are the same people.
+    pub fn channel_member_ids(&self, channel_id: String) -> Option<HashSet<String>> {
+        self.write(|state, _| {
+            let (source, viewers) = state.member_source(&channel_id);
+            if source != MemberSource::Channel {
+                return None;
+            }
+            let op = if viewers {
+                k::VIEWERS
+            } else {
+                k::PRIVATE_MEMBERS
+            };
+            let key = keys::scoped(op, &channel_id);
+            if state.cache.get(&key)?.stale {
+                return None;
+            }
+            if viewers {
+                let pages = state.cache.members(&key)?;
+                Some(pages.members.iter().map(|m| m.user_id.clone()).collect())
+            } else {
+                let members = state.w5a_private_members(&key)?;
+                Some(members.iter().map(|m| m.user_id.clone()).collect())
+            }
+        })
+    }
+
     /// A restricted channel's members for the members list, joined with presence: the people who
     /// see it, with their roles. From a server too old to say who that is, a private channel's
     /// member list, without roles, so it groups only Online and Offline. `Failed` if the list or
@@ -1547,6 +1576,21 @@ impl Core {
                 _ => LoadState::Ready,
             };
             let me_id = state.me_id().to_owned();
+            let community_id = state.community_of_channel(&channel_id);
+            let styles = community_id
+                .as_deref()
+                .and_then(|community_id| state.styles_of(community_id));
+            // As `Core::members`: groups don't move after the first draw.
+            let load = match &community_id {
+                Some(community_id)
+                    if viewers
+                        && load == LoadState::Ready
+                        && state.member_extras_pending(community_id) =>
+                {
+                    LoadState::Loading
+                }
+                _ => load,
+            };
             let presence = state.cache.presence(&presence_key);
             let mut truncated = false;
             let members = if viewers {
@@ -1558,7 +1602,20 @@ impl Core {
                         pages
                             .members
                             .iter()
-                            .map(|member| state.member_view(member, presence, &me_id))
+                            .map(|member| {
+                                state.member_view(
+                                    &member.user_id,
+                                    member.user.as_ref(),
+                                    &member.roles,
+                                    member.joined_at.as_millisecond(),
+                                    &MemberContext {
+                                        me_id: &me_id,
+                                        presence,
+                                        styles: styles.as_deref(),
+                                        listed_idle: None,
+                                    },
+                                )
+                            })
                             .collect()
                     })
                     .unwrap_or_default()
@@ -1586,6 +1643,10 @@ impl Core {
                                     idle: presence
                                         .is_some_and(|presence| presence.is_idle(&member.user_id)),
                                     display_role: None,
+                                    colour: styles
+                                        .as_deref()
+                                        .and_then(|styles| styles.colour(&member.user_id))
+                                        .cloned(),
                                     roles: Vec::new(),
                                     joined_at_ms: Some(member.joined_at.as_millisecond()),
                                 }

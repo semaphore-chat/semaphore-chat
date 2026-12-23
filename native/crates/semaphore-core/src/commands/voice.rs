@@ -4,10 +4,10 @@ use crate::backend::BackendError;
 use crate::cache::keys;
 use crate::client::{Core, Effect, JoinFailureReport, State};
 use crate::model::{
-    JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView, ScreenShareRequest,
-    ShareVideoCodec, ShareVp8Reason, SoundCue, UserView, VideoDemand, ViewKey, VoiceEndReason,
-    VoiceEnded, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView, VoiceRoom,
-    VoiceStatus, VoiceView, WatchedStream,
+    CAMERA_NOT_ALLOWED, JoinFailure, JoinFailureClass, LocalMediaView, LocalShare, ParticipantView,
+    ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue, UserView, VideoDemand, ViewKey,
+    VoiceEndReason, VoiceEnded, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps,
+    VoicePreJoinView, VoiceRoom, VoiceStatus, VoiceView, WatchedStream,
 };
 use crate::platform::{CoreError, CoreEvent, MicStart};
 use crate::resync::unavailable;
@@ -810,6 +810,8 @@ impl Core {
                 return None;
             }
             state.camera_ask += 1;
+            // Only what is reported from here on is about this attempt.
+            state.camera_new_failure = None;
             state.voice.local.camera = if on {
                 LocalShare::Starting
             } else {
@@ -831,12 +833,13 @@ impl Core {
             }
             if state.camera_ask == ask {
                 state.voice.local.camera = match (&result, on) {
-                    (Ok(()), true) => LocalShare::On,
+                    // It can be lost between the engine starting it and the answer.
+                    (Ok(()), true) => state.camera_new_failure.take().unwrap_or(LocalShare::On),
                     (Ok(()), false) => LocalShare::Off,
                     (Err(error), _) => failed(error),
                 };
                 state.view_changed(ViewKey::Voice);
-                if result.is_ok() {
+                if result.is_ok() && (!on || state.voice.local.camera == LocalShare::On) {
                     state.push_event(CoreEvent::Sound {
                         cue: if on {
                             SoundCue::CameraOn
@@ -1133,6 +1136,19 @@ impl Core {
             // before a start finished doesn't turn the start off.
             let before = state.media.as_ref().map(|media| media.local.clone());
             let mut stopped_on_its_own = false;
+            // A camera the engine took away counts even if it never reported it on: reports
+            // coalesce, and one can come before the start has answered. One it had already
+            // reported is from before.
+            let failure = matches!(media.local.camera, LocalShare::Failed { .. })
+                .then(|| media.local.camera.clone());
+            let newly_failed =
+                failure.is_some() && before.as_ref().map(|local| &local.camera) != failure.as_ref();
+            if newly_failed && state.voice.local.camera == LocalShare::On {
+                state.voice.local.camera = media.local.camera.clone();
+            }
+            if newly_failed || failure.is_none() {
+                state.camera_new_failure = failure;
+            }
             if let Some(before) = before {
                 let local = &mut state.voice.local;
                 if ended(&local.camera, &before.camera, &media.local.camera) {
@@ -1146,6 +1162,13 @@ impl Core {
                     // It ended on its own (the window closed, the system's "stop sharing").
                     stopped_on_its_own = true;
                 }
+            }
+            // The right to send video is back: that reason no longer holds.
+            let withdrawn = LocalShare::Failed {
+                message: CAMERA_NOT_ALLOWED.into(),
+            };
+            if media.local.may_camera && state.voice.local.camera == withdrawn {
+                state.voice.local.camera = LocalShare::Off;
             }
             if stopped_on_its_own {
                 state.push_event(CoreEvent::Sound {

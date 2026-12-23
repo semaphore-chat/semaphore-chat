@@ -2,6 +2,12 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.screens.LocalAuthorColours
+import app.semaphorechat.android.kit.stories.WithRoleColours
+import app.semaphorechat.android.kit.stories.STORY_BLUE
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.STORY_GREEN
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.ChatFormat
@@ -43,6 +49,13 @@ private fun Search(model: SearchModel) = SearchScreen(model, FORMAT, SearchActio
 private val TYPED = SearchModel(query = "friday")
 
 val SEARCH_STORIES: List<Story> = listOf(
+    Story("screen-search-role-colours") {
+        WithRoleColours {
+            CompositionLocalProvider(LocalAuthorColours provides mapOf("u-ana" to STORY_PINK, "u-kofi" to STORY_GREEN, "u-long" to STORY_BLUE)) {
+                Search(TYPED.copy(face = SearchFace.Results(listOf(LONG) + HITS)))
+            }
+        }
+    },
     Story("screen-search-idle") { Search(SearchModel()) },
     Story("screen-search-searching") { Search(TYPED.copy(face = SearchFace.Searching)) },
     Story("screen-search-results") { Search(TYPED.copy(face = SearchFace.Results(HITS))) },

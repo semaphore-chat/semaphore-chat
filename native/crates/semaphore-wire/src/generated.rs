@@ -1840,6 +1840,12 @@ pub mod types {
         pub id: ::std::string::String,
         pub name: ::std::string::String,
     }
+    ///`CommunityRoleStylesDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct CommunityRoleStylesDto {
+        ///The roles that have a colour or are shown separately, and no others, highest rank first (position, then id). A role that loses both drops off the list.
+        pub roles: ::std::vec::Vec<RoleStyleDto>,
+    }
     ///`CommunityRolesResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CommunityRolesResponseDto {
@@ -2569,10 +2575,68 @@ pub mod types {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct CreateRoleDto {
         pub actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
+        ///Name colour; null or missing for none. Community roles only.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub colour: ::std::option::Option<CreateRoleDtoColour>,
+        ///Show the role's online members as their own group. Community roles only.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub hoist: ::std::option::Option<bool>,
         pub name: CreateRoleDtoName,
         ///Position for ordering (lower = higher priority)
         #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
         pub position: ::std::option::Option<::std::num::NonZeroU64>,
+    }
+    ///Name colour; null or missing for none. Community roles only.
+    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+    #[serde(transparent)]
+    pub struct CreateRoleDtoColour(::std::string::String);
+    impl ::std::ops::Deref for CreateRoleDtoColour {
+        type Target = ::std::string::String;
+        fn deref(&self) -> &::std::string::String {
+            &self.0
+        }
+    }
+    impl ::std::convert::From<CreateRoleDtoColour> for ::std::string::String {
+        fn from(value: CreateRoleDtoColour) -> Self {
+            value.0
+        }
+    }
+    impl ::std::str::FromStr for CreateRoleDtoColour {
+        type Err = self::error::ConversionError;
+        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            static PATTERN: ::std::sync::LazyLock<::regress::Regex> =
+                ::std::sync::LazyLock::new(|| ::regress::Regex::new("^#[0-9a-fA-F]{6}$").unwrap());
+            if PATTERN.find(value).is_none() {
+                return Err("doesn't match pattern \"^#[0-9a-fA-F]{6}$\"".into());
+            }
+            Ok(Self(value.to_string()))
+        }
+    }
+    impl ::std::convert::TryFrom<&str> for CreateRoleDtoColour {
+        type Error = self::error::ConversionError;
+        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl ::std::convert::TryFrom<::std::string::String> for CreateRoleDtoColour {
+        type Error = self::error::ConversionError;
+        fn try_from(
+            value: ::std::string::String,
+        ) -> ::std::result::Result<Self, self::error::ConversionError> {
+            value.parse()
+        }
+    }
+    impl<'de> ::serde::Deserialize<'de> for CreateRoleDtoColour {
+        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+        where
+            D: ::serde::Deserializer<'de>,
+        {
+            ::std::string::String::deserialize(deserializer)?
+                .parse()
+                .map_err(|e: self::error::ConversionError| {
+                    <D::Error as ::serde::de::Error>::custom(e.to_string())
+                })
+        }
     }
     ///`CreateRoleDtoName`
     #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
@@ -4985,6 +5049,26 @@ pub mod types {
         pub direct_message_group_id: ::std::option::Option<::std::string::String>,
         pub scope: semaphore_wire::enums::NotificationsReadScope,
     }
+    ///`OnlineMemberDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OnlineMemberDto {
+        ///Online, but away. Still counted as online.
+        pub idle: bool,
+        #[serde(rename = "joinedAt")]
+        pub joined_at: ::jiff::Timestamp,
+        pub user: UserEntity,
+        #[serde(rename = "userId")]
+        pub user_id: ::std::string::String,
+    }
+    ///`OnlineMembersDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct OnlineMembersDto {
+        ///At most 1000. Holders of a role shown separately come first, by the rank of their highest such role; then by shown name. Roles are not repeated here: see the role styles.
+        pub members: ::std::vec::Vec<OnlineMemberDto>,
+        ///How many members are online, including any left out.
+        pub total: i64,
+        pub truncated: bool,
+    }
     ///`PaginatedMembershipsResponseDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct PaginatedMembershipsResponseDto {
@@ -6180,13 +6264,33 @@ pub mod types {
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct RoleDto {
         pub actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
+        ///Name colour as chosen (lower-case #rrggbb), or null. Clients adjust it for contrast before drawing it.
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub colour: ::std::option::Option<::std::string::String>,
         #[serde(rename = "createdAt")]
         pub created_at: ::jiff::Timestamp,
+        ///Whether the role's online members are shown as their own group in the member list. Missing on a server older than this field (below the contract's floor): None.
+        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
+        pub hoist: ::std::option::Option<bool>,
         pub id: ::std::string::String,
         #[serde(rename = "isDefault")]
         pub is_default: bool,
         pub name: ::std::string::String,
         pub position: i64,
+    }
+    ///`RoleStyleDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct RoleStyleDto {
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub colour: ::std::option::Option<::std::string::String>,
+        pub hoist: bool,
+        pub id: ::std::string::String,
+        pub name: ::std::string::String,
+        ///Lower is higher in rank.
+        pub position: i64,
+        ///Who holds the role.
+        #[serde(rename = "userIds")]
+        pub user_ids: ::std::vec::Vec<::std::string::String>,
     }
     ///`RoleUnassignedPayloadDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
@@ -8185,77 +8289,6 @@ pub mod types {
         }
     }
     impl<'de> ::serde::Deserialize<'de> for UpdateProfileDtoStatus {
-        fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
-        where
-            D: ::serde::Deserializer<'de>,
-        {
-            ::std::string::String::deserialize(deserializer)?
-                .parse()
-                .map_err(|e: self::error::ConversionError| {
-                    <D::Error as ::serde::de::Error>::custom(e.to_string())
-                })
-        }
-    }
-    ///`UpdateRoleDto`
-    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
-    pub struct UpdateRoleDto {
-        #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
-        pub actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
-        ///The actions the editor started from. When sent, only the difference between it and `actions` is applied to what is stored, so changes made meanwhile are kept.
-        #[serde(
-            rename = "baseActions",
-            default,
-            skip_serializing_if = "::std::vec::Vec::is_empty"
-        )]
-        pub base_actions: ::std::vec::Vec<semaphore_wire::enums::RbacAction>,
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub name: ::std::option::Option<UpdateRoleDtoName>,
-        ///Position for ordering (lower = higher priority)
-        #[serde(skip_serializing_if = "::std::option::Option::is_none", default)]
-        pub position: ::std::option::Option<::std::num::NonZeroU64>,
-    }
-    ///`UpdateRoleDtoName`
-    #[derive(::serde::Serialize, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-    #[serde(transparent)]
-    pub struct UpdateRoleDtoName(::std::string::String);
-    impl ::std::ops::Deref for UpdateRoleDtoName {
-        type Target = ::std::string::String;
-        fn deref(&self) -> &::std::string::String {
-            &self.0
-        }
-    }
-    impl ::std::convert::From<UpdateRoleDtoName> for ::std::string::String {
-        fn from(value: UpdateRoleDtoName) -> Self {
-            value.0
-        }
-    }
-    impl ::std::str::FromStr for UpdateRoleDtoName {
-        type Err = self::error::ConversionError;
-        fn from_str(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            if value.chars().count() > 50usize {
-                return Err("longer than 50 characters".into());
-            }
-            if value.chars().count() < 1usize {
-                return Err("shorter than 1 characters".into());
-            }
-            Ok(Self(value.to_string()))
-        }
-    }
-    impl ::std::convert::TryFrom<&str> for UpdateRoleDtoName {
-        type Error = self::error::ConversionError;
-        fn try_from(value: &str) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl ::std::convert::TryFrom<::std::string::String> for UpdateRoleDtoName {
-        type Error = self::error::ConversionError;
-        fn try_from(
-            value: ::std::string::String,
-        ) -> ::std::result::Result<Self, self::error::ConversionError> {
-            value.parse()
-        }
-    }
-    impl<'de> ::serde::Deserialize<'de> for UpdateRoleDtoName {
         fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
         where
             D: ::serde::Deserializer<'de>,

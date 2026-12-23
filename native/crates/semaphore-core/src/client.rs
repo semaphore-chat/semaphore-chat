@@ -17,14 +17,15 @@ use crate::backend::{Backend, BackendError};
 use crate::cache::{QueryCache, QueryKey, keys};
 use crate::lifecycle::{ConnectionState, NetworkState, ResyncPlan};
 use crate::model::{
-    Conversation, JoinFailureClass, SessionState, SignOutReason, UserView, ViewKey, VoiceView,
+    Conversation, JoinFailureClass, LocalShare, SessionState, SignOutReason, UserView, ViewKey,
+    VoiceView,
 };
 use crate::platform::{Clock, CoreEvent, EventSink, MediaEngine};
 use crate::realtime::Realtime;
 use crate::retry::FailedQueries;
 use crate::send::PendingSend;
 use crate::store::{LoadTarget, Presence, Window, channel_ref, project};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -51,6 +52,8 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// Ask again for online member lists, once their turn comes (`commands::role_styles`).
+    RefetchOnline,
     /// Send the words kept on the device to a server that has gained the dictionary, in this
     /// session (`commands::dictionary`).
     UploadDeviceDictionary(u64),
@@ -160,6 +163,12 @@ pub(crate) struct State {
     pub failed_queries: FailedQueries,
     /// Seeds the retry jitter: this core's start time, so clients that failed together spread out.
     pub retry_seed: u64,
+    pub online_refetch: crate::commands::role_styles::OnlineRefetch,
+    /// Role styles and online lists that have failed this session: a member list drawn without
+    /// them doesn't go back to waiting when they are asked again.
+    pub failed_extras: HashSet<QueryKey>,
+    /// Each community's role styles, indexed (`commands::role_styles`).
+    pub style_indexes: HashMap<String, Arc<crate::commands::role_styles::StyleIndex>>,
     /// Why the last session ended. Cleared by the next sign-in.
     pub sign_out_reason: Option<SignOutReason>,
     /// Why the server said it is ending the live session (`sessionTerminated`), until the session
@@ -240,6 +249,9 @@ pub(crate) struct State {
     /// Numbers the camera and screen share commands, so one that finishes after a newer one
     /// changes nothing.
     pub camera_ask: u64,
+    /// A camera failure the engine newly reported, the latest report still saying so: a start
+    /// that answers afterwards shows it.
+    pub camera_new_failure: Option<LocalShare>,
     pub screen_ask: u64,
     pub connection: ConnectionState,
     pub network: NetworkState,
@@ -268,6 +280,9 @@ impl State {
             fetching: HashMap::new(),
             failed_queries: FailedQueries::default(),
             retry_seed: 0,
+            online_refetch: Default::default(),
+            failed_extras: Default::default(),
+            style_indexes: Default::default(),
             sign_out_reason: None,
             termination: None,
             sign_in_attempt: 0,
@@ -308,6 +323,7 @@ impl State {
             call: 0,
             call_ended_early: None,
             camera_ask: 0,
+            camera_new_failure: None,
             screen_ask: 0,
             connection: ConnectionState::Disconnected,
             network: NetworkState::Available,
@@ -914,6 +930,7 @@ impl Core {
     async fn run_effect(&self, effect: Effect) {
         match effect {
             Effect::FetchQuery(key) => self.fetch_query(key).await,
+            Effect::RefetchOnline => self.refetch_online().await,
             Effect::UploadDeviceDictionary(epoch) => self.upload_device_dictionary(epoch).await,
             Effect::ResyncWindow(conversation) => self.resync_window(conversation).await,
             Effect::ResetWindow(conversation, target) => {

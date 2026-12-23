@@ -341,23 +341,25 @@ impl SearchPanel {
         label.push_str(&format!(": {words}"));
         let id = result_id(hit);
         let view = cx.entity().downgrade();
-        let list_row = ListRow::new(
-            SharedString::from(id.clone()),
-            format!("{name}{place} · {when}"),
-        )
-        .size(RowSize::Lg)
-        .secondary(words)
-        .leading(
-            Avatar::new(name.clone())
-                .colour(person_colour(Some(&row.author.id)))
-                .file(row.author.avatar_file_id.as_deref())
-                .size(AvatarSize::Md)
-                .decorative(true),
-        )
-        .label(label)
-        .on_click(move |_, cx| {
-            view.update(cx, |panel, cx| panel.jump(index, cx)).ok();
-        });
+        let colour = cx
+            .sem()
+            .role_colour(self.author_colours.get(&row.author.id).map(String::as_str));
+        let list_row = ListRow::new(SharedString::from(id.clone()), name.clone())
+            .primary_colour(colour)
+            .primary_suffix(format!("{place} · {when}"))
+            .size(RowSize::Lg)
+            .secondary(words)
+            .leading(
+                Avatar::new(name.clone())
+                    .colour(person_colour(Some(&row.author.id)))
+                    .file(row.author.avatar_file_id.as_deref())
+                    .size(AvatarSize::Md)
+                    .decorative(true),
+            )
+            .label(label)
+            .on_click(move |_, cx| {
+                view.update(cx, |panel, cx| panel.jump(index, cx)).ok();
+            });
         focused(list_row, rows, &id, cx)
     }
 

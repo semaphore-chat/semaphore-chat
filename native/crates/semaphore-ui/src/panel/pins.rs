@@ -170,7 +170,12 @@ impl PinsPanel {
         let jump_id = message_id.clone();
         let parent = pin.parent_message_id.clone();
         let view = cx.entity().downgrade();
-        let mut list_row = ListRow::new(SharedString::from(id.clone()), format!("{name} · {when}"))
+        let colour = cx
+            .sem()
+            .role_colour(self.author_colours.get(&row.author.id).map(String::as_str));
+        let mut list_row = ListRow::new(SharedString::from(id.clone()), name.clone())
+            .primary_colour(colour)
+            .primary_suffix(format!(" · {when}"))
             .size(RowSize::Lg)
             .secondary(secondary.clone())
             .leading(avatar)

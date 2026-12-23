@@ -566,7 +566,7 @@ abstract class LiveKitPatch : TransformAction<LiveKitPatch.Parameters> {
             } else {
                 "livekit-android is $version, but native/android/livekit-patch patches $patched. " +
                     "Port the patch to $version, or drop each patched file whose fix $version has " +
-                    "(livekit/client-sdk-android#1091, #1296): native/android/README.md, \"LiveKit patch\"."
+                    "(livekit/client-sdk-android#1091 and #1097, #1296): native/android/README.md, \"LiveKit patch\"."
             }
     }
 }

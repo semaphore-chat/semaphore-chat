@@ -7,9 +7,9 @@
 # 1. What changed: the `## [X.Y.Z]` section of CHANGELOG.md when there is one (the release
 #    procedure writes it before tagging), else <changes-file> (release.yml passes GitHub's
 #    generated notes when it publishes, a commit list in a dry run).
-# 2. Downloads: the Electron files, the container images and the Helm chart.
-# 3. The native section (native/scripts/release-notes.sh --section), when the release ships
-#    native.
+# 2. The native apps (native/scripts/release-notes.sh --section), when the release ships them.
+# 3. The container images and the Helm chart.
+# 4. The older Electron app's files.
 # Run from the repository root.
 set -euo pipefail
 
@@ -35,11 +35,19 @@ else
   cat "$changes"
 fi
 
+if [ -n "$native" ]; then
+  echo
+  cat "$native"
+fi
+
 cat <<EOF
 
-## Downloads
+## Server
 
-### Desktop app (Electron)
+- Images, tagged \`$version\`: \`$image-backend\`, \`$image-frontend\` and \`$image-recorder\`
+- Helm chart: \`oci://ghcr.io/${repo,,}/charts/semaphore-chat\`, version \`$version\`
+
+## Older desktop app (Electron)
 
 | Platform | Download |
 |---|---|
@@ -49,14 +57,4 @@ cat <<EOF
 | Fedora, openSUSE | \`semaphore-chat-$version.x86_64.rpm\` |
 
 Installed copies update themselves (\`latest.yml\`, \`latest-linux.yml\`).
-
-### Server
-
-- Images, tagged \`$version\`: \`$image-backend\`, \`$image-frontend\` and \`$image-recorder\`
-- Helm chart: \`oci://ghcr.io/${repo,,}/charts/semaphore-chat\`, version \`$version\`
 EOF
-
-if [ -n "$native" ]; then
-  echo
-  cat "$native"
-fi

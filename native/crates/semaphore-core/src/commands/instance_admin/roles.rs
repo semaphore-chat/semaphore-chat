@@ -380,6 +380,8 @@ impl Core {
             actions,
             name,
             position: None,
+            colour: None,
+            hoist: None,
         };
         let (services, epoch, change) = self.w5a_begin(&view, "creating an instance role")?;
         let result = services
@@ -430,7 +432,7 @@ impl Core {
             Ok(checked) => checked,
             Err(error) => return self.w5a_refuse(&view, error),
         };
-        let name = match wire::UpdateRoleDtoName::try_from(name) {
+        let name = match wire::CreateRoleDtoName::try_from(name) {
             Ok(name) => name,
             Err(_) => {
                 return self.w5a_refuse(&view, invalid("Role name must not exceed 50 characters"));
@@ -449,8 +451,8 @@ impl Core {
         let body = wire::UpdateRoleDto {
             base_actions: base_actions(&actions, draft.base_actions.as_deref()),
             actions,
-            name: renamed.then_some(name),
-            position: None,
+            name: renamed.then(|| name.to_string()),
+            ..wire::UpdateRoleDto::default()
         };
         let (services, epoch, change) = self.w5a_begin(&view, "changing an instance role")?;
         let result = services

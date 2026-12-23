@@ -80,6 +80,10 @@ fun RoleSettingsHost(model: AppModel, route: Route.RoleSettings) {
         RoleEditActions(
             onName = { store.setName(id, it) },
             onAction = { action, on -> store.setAction(id, action, on) },
+            onColour = { store.setColour(id, it) },
+            onHoist = { store.setHoist(id, it) },
+            onColourInvalid = { store.setColourInvalid(id, it) },
+            onUseTheirs = { store.useTheirs(id) },
             onReset = { store.resetEdits(id) },
             onSave = { store.save(id) },
             onFlag = { store.flag(id) },

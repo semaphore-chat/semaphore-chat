@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.voice
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import app.semaphorechat.android.kit.voice.VideoSurface
 import kotlinx.coroutines.flow.Flow
 import uniffi.semaphore.ConnectionQuality
@@ -27,7 +29,11 @@ interface VoiceEngineControls {
     /** Switches to the other camera; the choice lasts for the call. */
     fun switchCamera() {}
 
+    /** The mic could not be published, so it shows off; false again at the next mute or unmute. */
+    val micUnpublished: StateFlow<Boolean> get() = NEVER
+
     companion object {
+        private val NEVER: StateFlow<Boolean> = MutableStateFlow(false)
         val None = object : VoiceEngineControls {}
     }
 }
@@ -238,8 +244,20 @@ interface RoomGateway {
     /** Leaves the room. */
     fun disconnect()
 
+    /**
+     * Whether the connection can carry a request now. False during a quick reconnect too, which
+     * the room's state and events say nothing about.
+     */
+    fun connectionUp(): Boolean = true
+
     /** Publishes or stops the mic. */
     suspend fun setMicrophoneEnabled(on: Boolean)
+
+    /**
+     * Whether what the mic captures may go out. Closed, only silence does, from the next frame on:
+     * this is our own audio path, apart from [setMicrophoneEnabled]. From any thread.
+     */
+    fun setMicOpen(open: Boolean)
 
     /** The push-to-talk button's gate, on the audio thread's side of the processor. */
     fun setPushToTalk(held: Boolean)

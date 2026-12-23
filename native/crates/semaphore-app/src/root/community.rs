@@ -327,14 +327,17 @@ impl CommunityAdmin {
 /// What a refused change says: the server's words, else what failed.
 fn message(what: &str, error: &CoreError) -> String {
     match error {
-        CoreError::Failed { message } | CoreError::Refused { message, .. }
+        CoreError::Failed { message }
+        | CoreError::Refused { message, .. }
+        | CoreError::RoleChanged { message, .. }
             if !message.trim().is_empty() =>
         {
             message.clone()
         }
-        CoreError::Failed { .. } | CoreError::Refused { .. } | CoreError::Cancelled { .. } => {
-            what.to_owned()
-        }
+        CoreError::Failed { .. }
+        | CoreError::Refused { .. }
+        | CoreError::RoleChanged { .. }
+        | CoreError::Cancelled { .. } => what.to_owned(),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
     }
 }
@@ -1188,18 +1191,24 @@ fn apply_feed(
         }
         Feed::Members => {
             let tab = screen.read(cx).members();
-            let members = core.members(id);
-            tab.update(cx, |tab, cx| tab.set_members(members, cx));
+            // None while core reads the styles or online list again: what is drawn stays.
+            if let Some(members) = core.members(id) {
+                tab.update(cx, |tab, cx| tab.set_members(Some(members), cx));
+            }
         }
         Feed::PrivateCandidates => {
             let tab = screen.read(cx).private_channels();
-            let members = core.members(id);
-            tab.update(cx, |tab, cx| tab.set_members(members, cx));
+            // None while core reads the styles or online list again: what is drawn stays.
+            if let Some(members) = core.members(id) {
+                tab.update(cx, |tab, cx| tab.set_members(Some(members), cx));
+            }
         }
         Feed::GroupCandidates => {
             let tab = screen.read(cx).mention_groups();
-            let members = core.members(id);
-            tab.update(cx, |tab, cx| tab.set_members(members, cx));
+            // None while core reads the styles or online list again: what is drawn stays.
+            if let Some(members) = core.members(id) {
+                tab.update(cx, |tab, cx| tab.set_members(Some(members), cx));
+            }
         }
         Feed::PrivateMembers(channel_id) => {
             let tab = screen.read(cx).private_channels();

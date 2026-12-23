@@ -14,12 +14,10 @@
  * One `window` keydown listener in the bubble phase, so every more specific handler runs first and anything it
  * handled (`defaultPrevented`) is left alone.
  */
-import { useCallback, useContext, useEffect, useRef, useState, type JSX } from 'react';
+import { useCallback, useEffect, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, ESCAPE_PRIORITY, KeyCap, Stack, Text, useAnnounce, useScreenEscape, useWidthRange } from '../../../kit';
-import { VoiceStateContext } from '../../../contexts/VoiceContext';
-import { useVoiceSettings } from '../../../hooks/useVoiceSettings';
 import { useTouchFirst } from '../../../data/touchFirst';
 import { useCommunityChannels } from '../../../data/channels';
 import { useUnreadSummary } from '../../../data/unread';
@@ -40,6 +38,7 @@ import { markConversationRead } from '../../../utils/markConversationRead';
 import { isMacPlatform } from '../../../utils/platform';
 import { logger } from '../../../utils/logger';
 import { useLoungeLinks } from '../links';
+import { usePushToTalkKey } from '../usePushToTalkKey';
 
 /** The community's text channels in the left island's order, the open one, and how to go to one. */
 interface NavSource {
@@ -96,25 +95,12 @@ export function LoungeShortcuts({ communityId, channelId }: LoungeShortcutsProps
   sheetOpenRef.current = sheetOpen;
   const announceRef = useRef(announce);
   announceRef.current = announce;
-  // The push-to-talk key's code while it applies, and the code of the key being pressed (for the Escape step, which
-  // is not handed the event).
-  const voiceConnected = useContext(VoiceStateContext)?.isConnected ?? false;
-  const { isPushToTalk, pushToTalkKey } = useVoiceSettings();
-  const pttKeyRef = useRef<string | null>(null);
-  pttKeyRef.current = voiceConnected && isPushToTalk ? pushToTalkKey : null;
-  const pressedCode = useRef<string | null>(null);
-  useEffect(() => {
-    const note = (event: KeyboardEvent) => {
-      pressedCode.current = event.code;
-    };
-    window.addEventListener('keydown', note, true);
-    return () => window.removeEventListener('keydown', note, true);
-  }, []);
+  const { keyRef: pttKeyRef, isPressed: isPttPress } = usePushToTalkKey();
 
   // The last step of the Escape chain: mark the open channel read.
   useScreenEscape(() => {
     if (channelId === null) return false;
-    if (pttKeyRef.current !== null && pressedCode.current === pttKeyRef.current) return false;
+    if (isPttPress()) return false;
     markConversationRead(queryClient, 'channel', channelId)
       .then((marked) => {
         if (marked) announceRef.current('Marked as read');
@@ -175,7 +161,7 @@ export function LoungeShortcuts({ communityId, channelId }: LoungeShortcutsProps
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, []);
+  }, [pttKeyRef]);
 
   const closeSheet = useCallback(() => setSheetOpen(false), []);
   return (

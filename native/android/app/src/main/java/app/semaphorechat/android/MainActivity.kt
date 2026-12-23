@@ -359,6 +359,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     val joinError by voice.joinError.collectOnMain()
     val details by voice.details.collectOnMain()
     val downgraded by voice.micDowngraded.collectOnMain()
+    val micUnpublished by voice.micUnpublished.collectOnMain()
     val inboxCounts by model.store.inbox.counts.collectOnMain()
     val ring by model.ringing.collectOnMain()
     val callRoom by voice.room.collectOnMain()
@@ -774,8 +775,9 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
                     )
                 }
             }
-            // The mic foreground type was refused after the service started: the call listens.
-            if (current != null && downgraded) {
+            // The mic foreground type was refused after the service started, or the mic could not be
+            // published: the call listens.
+            if (current != null && (downgraded || micUnpublished)) {
                 Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
             }
             if (route !is Route.Voice && route !is Route.DmCall) {

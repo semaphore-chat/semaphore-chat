@@ -641,6 +641,7 @@ async fn an_action_this_build_does_not_know_survives_a_save() {
                         .collect(),
                 ),
                 base_actions: None,
+                ..RolePatch::default()
             },
         )
         .await
@@ -677,6 +678,7 @@ async fn a_refused_save_keeps_the_servers_message_on_the_view() {
             RoleDraft {
                 name: "New".into(),
                 actions: vec!["BAN_USER".into()],
+                ..RoleDraft::default()
             },
         )
         .await;
@@ -1299,6 +1301,10 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
             .channel_mention_candidates(COMMUNITY.into(), CHANNEL.into(), "@sa".into());
     let people: Vec<_> = offered.iter().map(|c| c.insert_text.as_str()).collect();
     assert_eq!(people, ["@sam"], "the channel's viewers, not the community");
+    assert_eq!(
+        rig.core.channel_member_ids(CHANNEL.into()),
+        Some(["sam".to_owned()].into())
+    );
     rig.core.ingest(event(
         "roleUpdated",
         json!({ "communityId": COMMUNITY, "roleId": "moderator", "roleName": "moderator" }),
@@ -1320,6 +1326,11 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
             LoadState::Failed { .. }
         ),
         "a refusal is a failure, not the community's list"
+    );
+    assert_eq!(
+        rig.core.channel_member_ids(CHANNEL.into()),
+        None,
+        "a list that may be out of date vouches for nobody"
     );
 }
 
@@ -1657,6 +1668,7 @@ async fn a_role_name_is_one_to_fifty_characters_once_trimmed() {
                 RoleDraft {
                     name: (*name).to_owned(),
                     actions: vec!["KICK_USER".into()],
+                    ..RoleDraft::default()
                 },
             )
             .await;

@@ -22,7 +22,7 @@ pub mod stories_impl;
 use crate::kit::PhonePane;
 use crate::kit::tipped_mark;
 use frame::pane_for;
-pub use source::{CoreSource, Load, MemberRow, RailCounts, ShellSource};
+pub use source::{CoreSource, Load, MemberPage, MemberRow, OnlineCount, RailCounts, ShellSource};
 
 use crate::kit::{Icon, IconButton, Menu, MenuCloseReason, MenuItem, on_core_event};
 use crate::nav::{NavModel, Route};

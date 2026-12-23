@@ -139,6 +139,8 @@ data class TextChannelItem(
     val icon: ChannelIcon = ChannelIcon.Hash,
     val unread: Boolean = false,
     val mentions: Int = 0,
+    /** Its level is Nothing: dimmed, with no unread mark (a mention keeps its badge). */
+    val muted: Boolean = false,
 )
 
 data class PersonItem(val id: String, val name: String, val speaking: Boolean = false, val avatarFileId: String? = null)

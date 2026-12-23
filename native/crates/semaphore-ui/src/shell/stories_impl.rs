@@ -7,7 +7,7 @@ use crate::kit::{
     spacing, text,
 };
 use crate::stories::{Story, StoryEnv};
-use semaphore_core::model::CommunityCaps;
+use semaphore_core::model::{CommunityCaps, DisplayRole};
 use semaphore_core::model::{Conversation, ListOp, MessageRow};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -487,6 +487,28 @@ fn private_members(fixture: &mut Fixture) {
     fixture.channel_members.insert(channel_id, members);
 }
 
+/// [`private_members`], with role colours: one viewer under a role of their own, one without.
+fn private_members_coloured(fixture: &mut Fixture) {
+    private_members(fixture);
+    for rows in fixture.channel_members.values_mut() {
+        if let Some(first) = rows.first_mut() {
+            first.colour = Some("#e03131".into());
+            first.display_role = Some(DisplayRole {
+                id: "role-raiders".into(),
+                name: "Raiders".into(),
+                position: 1,
+                colour: first.colour.clone(),
+            });
+            first.online = true;
+        }
+        if let Some(second) = rows.get_mut(1) {
+            second.colour = Some("#1971c2".into());
+            second.display_role = None;
+            second.online = true;
+        }
+    }
+}
+
 fn mark_unread(fixture: &mut Fixture) {
     let community = fixture.first_community();
     if let Some(channel) = fixture.channel_named(&community, "resources") {
@@ -797,6 +819,13 @@ pub fn stories() -> Vec<Story> {
             members_open: true,
             phone_content: true,
             edit: private_members,
+        ),
+        shell_story!(
+            "shell-members-private-colours",
+            channel: Some("resources"),
+            members_open: true,
+            phone_content: true,
+            edit: private_members_coloured,
         ),
         shell_story!(
             "shell-members-private-failed",

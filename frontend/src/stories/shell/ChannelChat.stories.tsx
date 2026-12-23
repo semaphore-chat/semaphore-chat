@@ -376,6 +376,42 @@ export const ManyMessages = story({
   ],
 });
 
+/** Forty messages, the first of which were read: the unread divider is above the view, so the bar shows. */
+const unreadCounts = (lastReadMessageId: string, unreadCount: number) =>
+  http.get('/api/read-receipts/unread-counts', () =>
+    HttpResponse.json([
+      { channelId: CHANNEL, communityId: LOUNGE_COMMUNITY_ID, channelType: 'TEXT', unreadCount, mentionCount: 0, lastReadMessageId },
+    ]),
+  );
+/** Mark as read sends its read mark; without an answer the bar comes back with a toast. */
+const markReadHandler = http.post('/api/read-receipts/mark-read', () => HttpResponse.json({}));
+const numberedHandler = http.get(messagesPath, () => HttpResponse.json({ messages: [...NUMBERED].reverse(), continuationToken: undefined }));
+
+/** The first unread message is above the view: "34 new messages since …" over the list. */
+export const UnreadAbove = story({ handlers: [numberedHandler, markReadHandler, unreadCounts(NUMBERED[5].id, 34)] });
+
+/** The same, light. */
+export const UnreadAboveLight = story({ mode: 'light', handlers: [numberedHandler, markReadHandler, unreadCounts(NUMBERED[5].id, 34)] });
+
+/** The first unread message is older than what is loaded: the count alone, and a press loads the window around it. */
+export const UnreadNotLoaded = story({
+  handlers: [
+    http.get(messagesPath, ({ request }) =>
+      // The newest twenty; the older page asked for near the top stays empty, so the last read one is never loaded.
+      HttpResponse.json(
+        new URL(request.url).searchParams.get('continuationToken') === 'older'
+          ? { messages: [], continuationToken: undefined }
+          : { messages: NUMBERED.slice(-20).reverse(), continuationToken: 'older' },
+      ),
+    ),
+    http.get(`${messagesPath}/around/:messageId`, () =>
+      HttpResponse.json({ messages: NUMBERED.slice(0, 30).reverse(), newerContinuationToken: 'newer' }),
+    ),
+    markReadHandler,
+    unreadCounts(NUMBERED[5].id, 34),
+  ],
+});
+
 /** Still loading the messages: skeleton rows. */
 export const Loading = story({
   handlers: [

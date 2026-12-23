@@ -4,6 +4,10 @@ package app.semaphorechat.android.screens.stories
 
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.WithRoleColours
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.STORY_GREEN
+import app.semaphorechat.android.kit.stories.STORY_BLUE
 import app.semaphorechat.android.kit.stories.WithImages
 import app.semaphorechat.android.screens.ChatActions
 import app.semaphorechat.android.screens.ChatFace
@@ -45,6 +49,17 @@ private val PRIVATE = listOf(
     MemberItem("u-alex", "Alex", online = true, status = "Shipping the beta"),
     MemberItem("u-priya", "Priya Raman", online = true),
     MemberItem("u-ivan", "Ivan", online = false),
+)
+
+private const val LONG_ONE = "Priya Raman With A Very Long Display Name"
+
+private val COLOURED = listOf(
+    MemberItem("u-alex", "Alex", role = "Admin", roleId = "admin", rolePosition = 1, online = true, colour = STORY_PINK, status = "Shipping the beta"),
+    MemberItem("u-priya", LONG_ONE, role = "Admin", roleId = "admin", rolePosition = 1, online = true, colour = STORY_PINK),
+    MemberItem("u-sam", "Sam", role = "Moderator", roleId = "mods", rolePosition = 2, online = true, colour = STORY_GREEN),
+    MemberItem("u-noor", "Noor", online = true, colour = STORY_BLUE),
+    MemberItem("u-diego", "Diego", online = true),
+    MemberItem("u-ivan", "Ivan", role = "Moderator", roleId = "mods", rolePosition = 2, online = false, colour = STORY_GREEN),
 )
 
 private const val LONG_NAME = "Someone With A Display Name Long Enough To Never Fit On One Phone Row"
@@ -139,6 +154,12 @@ val MEMBERS_STORIES: List<Story> = listOf(
             ),
         )
     },
+    // Role groups with coloured names (an offline one stays dim), and a cut online list.
+    Story("screen-members-role-colours") { WithRoleColours { Members(MembersModel(Load.Ready(COLOURED), onlineTotal = 5)) } },
+    Story("screen-members-online-cut") {
+        WithRoleColours { Members(MembersModel(Load.Ready(COLOURED), truncated = true, onlineTotal = 1_240, onlineTruncated = true)) }
+    },
+    Story("screen-members-offline-cut") { Members(MembersModel(Load.Ready(MIXED), truncated = true, onlineTotal = 5)) },
     Story("screen-chat-header-members") { UnderChannel() },
     Story("screen-community-home-online") { Home(online = 12) },
     Story("screen-community-home-members") { Home(online = null) },

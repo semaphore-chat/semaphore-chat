@@ -232,6 +232,19 @@ pub struct FakeBackend {
     /// The next connection-info read fails with this (a join that fails before the engine
     /// connects), while set.
     pub connection_info_error: Mutex<Option<BackendError>>,
+    /// Role colours (#1285): the styles and online answers, `None` as an older server's 404, or
+    /// an error while set. Calls are counted in `w5b`.
+    pub role_styles: Mutex<Option<Value>>,
+    pub online_members: Mutex<Option<Value>>,
+    pub role_styles_error: Mutex<Option<BackendError>>,
+    /// Who `GET /presence/community` lists.
+    pub community_online: Mutex<Vec<String>>,
+    /// The next styles read waits for this.
+    pub styles_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next online-members read waits for this.
+    pub online_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next `GET /presence/community` fails with this.
+    pub community_presence_error: Mutex<Option<BackendError>>,
     pub page_requests: AtomicU64,
     /// Holds the next page until this fires, to test what happens while one is in flight.
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
@@ -629,6 +642,38 @@ impl CommunitiesBackend for FakeBackend {
             return Err(error);
         }
         decoded(Value::Array(counts))
+    }
+
+    async fn membership_controller_find_online(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::OnlineMembersDto> {
+        self.w5b.note(format!("online {id}"));
+        // What the server held when asked, even if the answer is slow.
+        let answer = self.online_members.lock().unwrap().clone();
+        let gate = self.online_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        match answer {
+            Some(value) => decoded(value),
+            None => Err(w5b::refusal(404, "Cannot GET")),
+        }
+    }
+
+    async fn presence_controller_get_community_presence(
+        &self,
+        id: String,
+    ) -> BackendResult<wire::CommunityPresenceResponseDto> {
+        self.w5b.note(format!("community_presence {id}"));
+        if let Some(error) = self.community_presence_error.lock().unwrap().take() {
+            return Err(error);
+        }
+        let online = self.community_online.lock().unwrap().clone();
+        decoded(json!({
+            "communityId": id, "onlineCount": online.len(), "memberCount": 2000,
+            "onlineUserIds": online, "idleUserIds": [],
+        }))
     }
 
     async fn membership_controller_find_viewers_for_channel(

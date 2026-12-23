@@ -6,7 +6,7 @@
 
 use super::behaviour::overlay::bounds_probe;
 use super::chat::is_context_menu_key;
-use super::overlays::{state_over, type_text};
+use super::overlays::{state_over, type_box, type_text};
 use super::{Action, Icon, Spinner, Surface, SurfaceScope};
 use crate::theme::{Sem, SemTheme};
 use gpui_kit::base;
@@ -151,6 +151,8 @@ pub struct ListRow {
     trailing_label: Option<SharedString>,
     muted: bool,
     disabled: bool,
+    primary_colour: Option<Hsla>,
+    primary_suffix: Option<SharedString>,
     label: Option<SharedString>,
     chevron: bool,
     busy: bool,
@@ -179,6 +181,8 @@ impl ListRow {
             trailing_label: None,
             muted: false,
             disabled: false,
+            primary_colour: None,
+            primary_suffix: None,
             label: None,
             chevron: false,
             busy: false,
@@ -233,6 +237,19 @@ impl ListRow {
     /// What the trailing slot means, in the row's name: "2 mentions", "admin".
     pub fn trailing_label(mut self, label: impl Into<SharedString>) -> Self {
         self.trailing_label = Some(label.into());
+        self
+    }
+
+    /// A person's role colour on the main line (`Sem::role_colour`). Not drawn on a selected,
+    /// muted or disabled row.
+    pub fn primary_colour(mut self, colour: Option<Hsla>) -> Self {
+        self.primary_colour = colour;
+        self
+    }
+
+    /// The rest of the main line in the row's own ink (" · 14:05" after a coloured name).
+    pub fn primary_suffix(mut self, suffix: impl Into<SharedString>) -> Self {
+        self.primary_suffix = Some(suffix.into());
         self
     }
 
@@ -310,8 +327,14 @@ impl RenderOnce for ListRow {
             RowSize::Md => (CONTROL_MD, RADIUS_FULL),
             RowSize::Lg => (CONTROL_MD + SPACE_XS, RADIUS_CARD),
         };
+        // The whole main line, and the part of it the role colour is for.
+        let named = self.primary.len();
+        let primary: SharedString = match &self.primary_suffix {
+            Some(suffix) => format!("{}{suffix}", self.primary).into(),
+            None => self.primary.clone(),
+        };
         let (name, description) = row_name(
-            &self.primary,
+            &primary,
             self.secondary.as_deref(),
             self.label.as_deref().filter(|_| interactive),
             self.unread && !self.selected,
@@ -322,6 +345,16 @@ impl RenderOnce for ListRow {
         } else {
             t::TEXT_BODY
         };
+        let primary_ink = self
+            .primary_colour
+            .filter(|_| !(self.selected || self.muted || self.disabled))
+            .map(|colour| {
+                let style = HighlightStyle {
+                    color: Some(colour),
+                    ..HighlightStyle::default()
+                };
+                (0..named, style)
+            });
         let has_trailing = self.trailing.is_some();
         let trailing_share = trailing_share(self.cap_trailing);
         let end = if working {
@@ -361,7 +394,8 @@ impl RenderOnce for ListRow {
                 .flex()
                 .flex_col()
                 .child(
-                    type_text(weight, self.primary.clone())
+                    type_box(weight)
+                        .child(StyledText::new(primary).with_highlights(primary_ink))
                         .truncate()
                         .text_color(paint.primary),
                 )
