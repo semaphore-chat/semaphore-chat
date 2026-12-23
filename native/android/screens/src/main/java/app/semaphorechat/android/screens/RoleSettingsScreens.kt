@@ -10,6 +10,10 @@ package app.semaphorechat.android.screens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import app.semaphorechat.android.design.Icons
@@ -20,6 +24,10 @@ import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Button
 import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Card
+import app.semaphorechat.android.kit.ColourDot
+import app.semaphorechat.android.kit.ColourField
+import app.semaphorechat.android.kit.ColourSwatch
+import app.semaphorechat.android.kit.NameColourPreview
 import app.semaphorechat.android.kit.ConfirmDialog
 import app.semaphorechat.android.kit.ConfirmTone
 import app.semaphorechat.android.kit.Icon
@@ -98,7 +106,11 @@ private fun RoleRows(info: RolesInfo, model: RolesPageModel, actions: RolesPageA
                 ListRow(
                     role.name,
                     secondary = RoleText.permissions(role.actions.size),
-                    leading = { Icon(if (role.editable) Icons.ShieldUser else Icons.Lock, size = IconSize.Md) },
+                    // A coloured role's dot takes the icon's place; its row still opens View or Edit.
+                    leading = {
+                        val colour = role.colour
+                        if (colour != null) ColourDot(colour) else Icon(if (role.editable) Icons.ShieldUser else Icons.Lock, size = IconSize.Md)
+                    },
                     trailingLabel = if (role.isDefault) RoleText.DEFAULT_TAG else null,
                     trailing = { Icon(Icons.EllipsisVertical, size = IconSize.Md) },
                     busy = model.moving == role.id,
@@ -219,12 +231,13 @@ fun RoleEditScreen(form: Load<RoleEditForm>, actions: RoleEditActions, onBack: (
             {
                 UnsavedBar(
                     text = current.saveError ?: when {
-                        current.nameError != null || current.actionsError != null -> SettingsText.FIX_FIELDS
+                        current.nameError != null || current.actionsError != null || current.colourInvalid -> SettingsText.FIX_FIELDS
                         current.flagged -> SettingsText.CAREFUL
                         current.creating -> RoleText.CREATE_HINT
                         else -> SettingsText.unsaved(current.changes)
                     },
-                    danger = current.saveError != null || current.nameError != null || current.actionsError != null || current.flagged,
+                    danger = current.saveError != null || current.nameError != null || current.actionsError != null ||
+                        current.colourInvalid || current.flagged,
                     saving = current.saving,
                     onReset = actions.onReset,
                     onSave = actions.onSave,
@@ -259,6 +272,47 @@ fun RoleEditScreen(form: Load<RoleEditForm>, actions: RoleEditActions, onBack: (
     )
 }
 
+/** The name colour, how it will look on both themes, and whether the role's members show separately. */
+@Composable
+private fun RoleAppearance(form: RoleEditForm, actions: RoleEditActions, editable: Boolean) {
+    val swatches = remember { ROLE_COLOUR_NAMES.zip(Tokens.People.Colours) { name, colour -> ColourSwatch(hexOf(colour), name) } }
+    SettingsGroup(RoleText.APPEARANCE) {
+        Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            form.stale?.let {
+                Alert(
+                    AlertSeverity.Danger,
+                    "${RoleText.CHANGED_ELSEWHERE}\n${RoleText.nowSaved(it)}",
+                    action = AlertAction(RoleText.USE_THEIRS, actions.onUseTheirs),
+                )
+            }
+            key(form.resets) {
+                ColourField(
+                    RoleText.NAME_COLOUR,
+                    form.draft.colour,
+                    actions.onColour,
+                    swatches,
+                    noneLabel = RoleText.NO_COLOUR,
+                    helper = RoleText.COLOUR_HELP,
+                    enabled = editable,
+                    onInvalidChange = actions.onColourInvalid,
+                    modifier = Modifier.testTag(RoleSettingsTags.COLOUR),
+                )
+            }
+            NameColourPreview(form.draft.name.trim().ifEmpty { RoleText.NEW }, form.draft.colour)
+            Switch(
+                form.draft.hoist,
+                actions.onHoist,
+                label = RoleText.HOIST,
+                enabled = editable,
+                modifier = Modifier.testTag(RoleSettingsTags.HOIST),
+            )
+        }
+    }
+}
+
+/** `#rrggbb` of a ready-made colour. */
+private fun hexOf(colour: Color): String = "#%06x".format(colour.toArgb() and 0xFFFFFF)
+
 @Composable
 private fun RoleEditFields(form: RoleEditForm, actions: RoleEditActions) {
     val editable = form.readOnly == null && !form.saving
@@ -284,6 +338,7 @@ private fun RoleEditFields(form: RoleEditForm, actions: RoleEditActions) {
         enabled = editable && !form.nameLocked,
         modifier = Modifier.testTag(RoleSettingsTags.EDIT_NAME),
     )
+    if (form.showDisplay) RoleAppearance(form, actions, editable)
     form.actionsError?.let { Alert(AlertSeverity.Danger, it) }
     form.groups.forEach { group ->
         SettingsGroup(RoleText.groupLabel(group.id)) {

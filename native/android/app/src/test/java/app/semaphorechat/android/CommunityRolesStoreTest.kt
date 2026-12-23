@@ -15,6 +15,7 @@ import app.semaphorechat.android.screens.RoleEditForm
 import app.semaphorechat.android.screens.RoleItem
 import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.RolesInfo
+import app.semaphorechat.android.screens.StoredDisplay
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -39,6 +40,10 @@ import uniffi.semaphore.ViewKey
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CommunityRolesStoreTest {
+    private val BLUE = "#6fb1f5"
+    private val PINK = "#ff8fb8"
+    private val GREEN = "#5fd49a"
+
     private class FakeBackend : RolesBackend {
         var rights: CommunityRights? = CommunityRights(createRole = true, updateRole = true, deleteRole = true)
         /** What core's list shows. */
@@ -97,8 +102,9 @@ class CommunityRolesStoreTest {
             calls += what
         }
 
-        override suspend fun createRole(communityId: String, name: String, actions: List<String>): String {
+        override suspend fun createRole(communityId: String, name: String, actions: List<String>, colour: String?, hoist: Boolean): String {
             call("create $name $actions")
+            createdDisplay = colour to hoist
             server = server.dropLast(1) + role("new", name, *actions.toTypedArray()) + server.last()
             return "new"
         }
@@ -107,10 +113,37 @@ class CommunityRolesStoreTest {
         /** The server's answer: it kept another admin's changes. */
         var merged = false
 
-        override suspend fun updateRole(communityId: String, roleId: String, name: String?, actions: List<String>?, baseActions: List<String>?): Boolean {
+        var createdDisplay: Pair<String?, Boolean>? = null
+        /** Every update's colour and grouping. */
+        val displays = mutableListOf<DisplayChanges>()
+        /** The next update is refused because someone else changed the role. */
+        var refusal: CoreException.RoleChanged? = null
+
+        override suspend fun updateRole(
+            communityId: String,
+            roleId: String,
+            name: String?,
+            actions: List<String>?,
+            baseActions: List<String>?,
+            display: DisplayChanges,
+        ): Boolean {
+            displays += display
+            refusal?.let {
+                refusal = null
+                server = server.map { role -> if (role.id == roleId) role.copy(colour = it.colour, hoist = it.hoist) else role }
+                throw it
+            }
             call("update $roleId $name $actions")
             base = baseActions
-            server = server.map { if (it.id == roleId) it.copy(name = name ?: it.name, actions = actions ?: it.actions) else it }
+            server = server.map {
+                if (it.id != roleId) return@map it
+                it.copy(
+                    name = name ?: it.name,
+                    actions = actions ?: it.actions,
+                    colour = if (display.colourChanged) display.colour else it.colour,
+                    hoist = display.hoist ?: it.hoist,
+                )
+            }
             return merged
         }
         override suspend fun deleteRole(communityId: String, roleId: String) {
@@ -127,6 +160,122 @@ class CommunityRolesStoreTest {
             fun role(id: String, name: String, vararg actions: String) =
                 RoleItem(id, name, actions.toList(), editable = true, deletable = true, canMoveUp = true, canMoveDown = true)
         }
+    }
+
+    /** A server with colour and grouping: Crew blue and not shown separately. */
+    private fun coloured() = FakeBackend().apply {
+        shown = shown.map { if (it.id == "crew") it.copy(colour = BLUE, hoist = false) else it.copy(hoist = false) }
+        server = shown
+    }
+
+    @Test
+    fun colourAndGroupingSaveWithTheirBasesAndCountAsUnsaved() = runTest {
+        val core = coloured()
+        val store = store(core)
+        store.openEditor("crew")
+        assertTrue(store.form("crew").showDisplay)
+        store.setColour("crew", null)
+        store.setHoist("crew", true)
+        assertEquals(2, store.form("crew").changes)
+        store.save("crew")
+        advanceUntilIdle()
+        assertEquals(DisplayChanges(colourChanged = true, colour = null, baseColour = BLUE, hoist = true, baseHoist = false), core.displays.single())
+        core.land()
+        store.read()
+        assertEquals(RoleText.SAVED, store.form("crew").notice)
+        assertFalse(store.form("crew").dirty)
+    }
+
+    @Test
+    fun aRefusedSaveKeepsTheUsersEditsShowsWhatIsSavedAndOffersIt() = runTest {
+        val core = coloured()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setColour("crew", PINK)
+        core.refusal = CoreException.RoleChanged("This role changed", GREEN, true)
+        store.save("crew")
+        advanceUntilIdle()
+        core.land()
+        store.read()
+        var form = store.form("crew")
+        assertEquals(StoredDisplay(GREEN, true), form.stale)
+        assertNull(form.saveError)
+        // The colour the user chose stays; the grouping they left alone follows.
+        assertEquals(PINK, form.draft.colour)
+        assertTrue(form.draft.hoist)
+        assertEquals(1, form.changes)
+        store.useTheirs("crew")
+        form = store.form("crew")
+        assertNull(form.stale)
+        assertEquals(GREEN, form.draft.colour)
+        assertFalse(form.dirty)
+    }
+
+    @Test
+    fun savingAgainAfterARefusalSendsWhatIsSavedAsTheBase() = runTest {
+        val core = coloured()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setColour("crew", PINK)
+        core.refusal = CoreException.RoleChanged("This role changed", GREEN, false)
+        store.save("crew")
+        advanceUntilIdle()
+        core.land()
+        store.read()
+        store.save("crew")
+        advanceUntilIdle()
+        assertEquals(DisplayChanges(colourChanged = true, colour = PINK, baseColour = GREEN), core.displays.last())
+    }
+
+    @Test
+    fun aRefusalThatMovedNeitherIsAnOrdinaryFailure() = runTest {
+        val core = coloured()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setColour("crew", PINK)
+        core.refusal = CoreException.RoleChanged("This role changed", BLUE, false)
+        store.save("crew")
+        advanceUntilIdle()
+        assertNull(store.form("crew").stale)
+        assertEquals("This role changed", store.form("crew").saveError)
+    }
+
+    @Test
+    fun anOlderServerAndMemberHaveNoColourOrGrouping() = runTest {
+        val old = store(FakeBackend())
+        assertFalse(old.form("crew").showDisplay)
+        assertFalse(old.form(null).showDisplay)
+        val new = store(coloured())
+        assertFalse(new.form("member").showDisplay)
+        assertTrue(new.form(null).showDisplay)
+    }
+
+    @Test
+    fun aHexThatIsNoColourHoldsTheSave() = runTest {
+        val core = coloured()
+        val store = store(core)
+        store.openEditor("crew")
+        store.setHoist("crew", true)
+        store.setColourInvalid("crew", true)
+        store.save("crew")
+        advanceUntilIdle()
+        assertTrue(core.displays.isEmpty())
+        store.resetEdits("crew")
+        assertEquals(1, store.form("crew").resets)
+    }
+
+    @Test
+    fun createRoleSendsTheChosenColourAndGrouping() = runTest {
+        val core = coloured()
+        val store = store(core)
+        store.openEditor(null)
+        store.setName(null, "Hosts")
+        store.setAction(null, "SPEAK", true)
+        store.setColour(null, PINK)
+        store.setHoist(null, true)
+        store.save(null)
+        advanceUntilIdle()
+        assertEquals(PINK to true, core.createdDisplay)
     }
 
     private fun TestScope.store(core: FakeBackend = FakeBackend()) = CommunityRolesStore("c1", core, this).also { it.read() }

@@ -561,8 +561,13 @@ calls `onChange`; until then it says "Enter a colour like #8e75ff." An empty
 field is not an error. A value from outside (a swatch, a reset) replaces the
 text. `parseHex` (from the kit) is the same parsing for other code.
 
-Web kit only so far; the native kit has not caught up (see
-[Extending the system](extending.md#the-native-kit-is-catching-up)).
+On the web and Android; the desktop kit has not caught up (see
+[Extending the system](extending.md#the-native-kit-is-catching-up)). Android's
+takes `value` as a colour or none, `noneLabel` for the "no colour" choice and
+`onInvalidChange`, and its swatches are 48 dp targets. Its stories are
+`kit-colour-field` (preset, none, custom, invalid, disabled). Beside it,
+`NameColourPreview` draws a name in a colour on the dark and light themes, and
+`ColourDot` marks a role in a list (`kit-role-colour`).
 
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,

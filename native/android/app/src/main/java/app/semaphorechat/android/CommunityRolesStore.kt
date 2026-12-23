@@ -19,6 +19,7 @@ import app.semaphorechat.android.screens.RoleItem
 import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.RolesInfo
 import app.semaphorechat.android.screens.RolesPageModel
+import app.semaphorechat.android.screens.StoredDisplay
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.movedRoleOrder
 import app.semaphorechat.android.screens.permissionGroups
@@ -48,12 +49,20 @@ interface RolesBackend {
     fun roles(communityId: String): RolesRead
     fun catalog(): List<PermissionGroupItem>
     /** The new role's id. */
-    suspend fun createRole(communityId: String, name: String, actions: List<String>): String
+    suspend fun createRole(communityId: String, name: String, actions: List<String>, colour: String? = null, hoist: Boolean = false): String
     /**
      * Null fields aren't sent. [baseActions] are those the editor opened with, sent with [actions].
-     * True when the server kept changes another admin made meanwhile.
+     * True when the server kept changes another admin made meanwhile. [display] is the colour and
+     * grouping; a save refused because they changed meanwhile is `CoreException.RoleChanged`.
      */
-    suspend fun updateRole(communityId: String, roleId: String, name: String?, actions: List<String>?, baseActions: List<String>?): Boolean
+    suspend fun updateRole(
+        communityId: String,
+        roleId: String,
+        name: String?,
+        actions: List<String>?,
+        baseActions: List<String>?,
+        display: DisplayChanges = DisplayChanges(),
+    ): Boolean
     suspend fun deleteRole(communityId: String, roleId: String)
     /** Every role but Member, highest first. */
     suspend fun reorderRoles(communityId: String, roleIds: List<String>)
@@ -65,17 +74,46 @@ class CoreRoles(private val core: SemaphoreCoreInterface) : RolesBackend {
     override fun rights(communityId: String) = communityRights(core.communityPermissions(communityId))
     override fun roles(communityId: String) = core.roles(communityId).let { RolesRead(rolesInfo(it), rolesFailure(it)) }
     override fun catalog() = core.permissionCatalog().map { PermissionGroupItem(it.id, it.actions) }
-    override suspend fun createRole(communityId: String, name: String, actions: List<String>) =
-        core.createRole(communityId, CoreRoleDraft(name, actions, colour = null, hoist = false))
-    override suspend fun updateRole(communityId: String, roleId: String, name: String?, actions: List<String>?, baseActions: List<String>?) =
-        core.updateRole(
-            communityId,
-            roleId,
-            RolePatch(name, actions, baseActions, colour = ColourChange.Keep, baseColour = ColourChange.Keep, hoist = null, baseHoist = null),
-        )
+    override suspend fun createRole(communityId: String, name: String, actions: List<String>, colour: String?, hoist: Boolean) =
+        core.createRole(communityId, CoreRoleDraft(name, actions, colour = colour, hoist = hoist))
+    override suspend fun updateRole(
+        communityId: String,
+        roleId: String,
+        name: String?,
+        actions: List<String>?,
+        baseActions: List<String>?,
+        display: DisplayChanges,
+    ) = core.updateRole(
+        communityId,
+        roleId,
+        RolePatch(
+            name,
+            actions,
+            baseActions,
+            colour = colourChange(display.colourChanged, display.colour),
+            baseColour = colourChange(display.colourChanged, display.baseColour),
+            hoist = display.hoist,
+            baseHoist = display.baseHoist,
+        ),
+    )
     override suspend fun deleteRole(communityId: String, roleId: String) = core.deleteRole(communityId, roleId)
     override suspend fun reorderRoles(communityId: String, roleIds: List<String>) = core.reorderRoles(communityId, roleIds)
     override suspend fun resetDefaultRoles(communityId: String) = core.resetDefaultRoles(communityId)
+}
+
+/** The colour and grouping a save sends, with what the editor opened with. Nothing changed: nothing sent. */
+data class DisplayChanges(
+    val colourChanged: Boolean = false,
+    val colour: String? = null,
+    val baseColour: String? = null,
+    val hoist: Boolean? = null,
+    val baseHoist: Boolean? = null,
+)
+
+private fun colourChange(changed: Boolean, colour: String?): ColourChange = when {
+    !changed -> ColourChange.Keep
+    colour == null -> ColourChange.Clear
+    else -> ColourChange.Set(colour)
 }
 
 /**
@@ -117,6 +155,8 @@ fun roleItem(row: RoleRow) = RoleItem(
     deleteBlocked = row.deleteBlocked?.let(::roleBlock),
     assignable = row.assignable,
     assignBlocked = row.assignBlocked?.let(::roleBlock),
+    colour = row.colour,
+    hoist = row.hoist,
 )
 
 private fun roleBlock(block: CoreRoleBlock) = when (block) {
@@ -143,6 +183,15 @@ data class RoleEditState(
     /** The role as it was when the save went: core's list changing from it ends the wait. */
     val before: RoleItem? = null,
     val saveError: String? = null,
+    /**
+     * A save was refused because the role's colour or grouping changed meanwhile: [base] is what
+     * is saved now, and the draft holds the user's own changes over it.
+     */
+    val stale: Boolean = false,
+    /** The hex field holds something that is not a colour. */
+    val colourInvalid: Boolean = false,
+    /** Counts Reset, so the hex field drops what was typed. */
+    val resets: Int = 0,
     val flagged: Boolean = false,
     val notice: String? = null,
     val confirmDelete: Boolean = false,
@@ -230,6 +279,11 @@ data class RolesAdminState(
                 readOnly = readOnly,
                 nameError = if (edit.tried && role?.isDefault != true) roleNameError(draft.name, others) else null,
                 actionsError = if (edit.tried && draft.actions.isEmpty()) RoleText.NO_ACTIONS else null,
+                // Member has neither, and an older server would drop both without saying so.
+                showDisplay = if (role == null) info.roles.any { it.hoist != null } else !role.fixed && role.hoist != null,
+                colourInvalid = edit.colourInvalid,
+                resets = edit.resets,
+                stale = (edit.base?.takeIf { edit.draft != null && edit.stale })?.let { StoredDisplay(it.colour, it.hoist) },
                 changes = changes,
                 saving = edit.saving || edit.landing,
                 saveError = edit.saveError,
@@ -308,11 +362,12 @@ class CommunityRolesStore(
             val before = edit.before
             when {
                 // Back to what it started from: nothing is unsaved, and it follows the role again.
-                !edit.landing -> if (!edit.saving && draft != null && draft == edit.base) edit.copy(draft = null, base = null) else edit
+                !edit.landing -> if (!edit.saving && draft != null && draft == edit.base) edit.copy(draft = null, base = null, stale = false) else edit
                 role == null || draft == null || roleChanges(role, draft).count == 0 ->
                     edit.copy(landing = false, before = null, draft = null, base = null, tried = false, notice = RoleText.SAVED)
                 // Someone else's version landed: the draft stays, unsaved, to check and save again.
-                before != null && (role.name != before.name || role.actions.toSet() != before.actions.toSet()) ->
+                before != null && (role.name != before.name || role.actions.toSet() != before.actions.toSet() ||
+                    role.colour != before.colour || role.hoist != before.hoist) ->
                     edit.copy(landing = false, before = null, saveError = RoleText.CHANGED_WHILE_SAVING)
                 failure != null -> edit.copy(landing = false, before = null, saveError = RoleText.recheckFailed(failure))
                 else -> edit
@@ -480,8 +535,28 @@ class CommunityRolesStore(
         if (saved != null && !saved.editable) edit else edit.edited(draft.toggle(action, on, grantable))
     }
 
+    fun setColour(roleId: String?, colour: String?) = editWith(roleId) { _, saved, edit, draft ->
+        if (saved != null && !saved.editable) edit else edit.edited(draft.copy(colour = colour))
+    }
+
+    fun setHoist(roleId: String?, hoist: Boolean) = editWith(roleId) { _, saved, edit, draft ->
+        if (saved != null && !saved.editable) edit else edit.edited(draft.copy(hoist = hoist))
+    }
+
+    fun setColourInvalid(roleId: String?, invalid: Boolean) = edit(roleId) { edit, _ -> edit.copy(colourInvalid = invalid) }
+
+    /** After a refused save: the user's colour and grouping give way to what is saved now. */
+    fun useTheirs(roleId: String?) = edit(roleId) { edit, draft ->
+        val base = edit.base
+        if (base == null || edit.saving || edit.landing) {
+            edit
+        } else {
+            edit.copy(draft = draft.copy(colour = base.colour, hoist = base.hoist), stale = false, saveError = null)
+        }
+    }
+
     fun resetEdits(roleId: String?) = edit(roleId) { edit, _ ->
-        if (edit.saving || edit.landing) edit else edit.copy(draft = null, base = null, tried = false, saveError = null, flagged = false)
+        if (edit.saving || edit.landing) edit else edit.copy(draft = null, base = null, tried = false, saveError = null, flagged = false, stale = false, resets = edit.resets + 1)
     }
 
     /** Back with unsaved changes: the bar says so, and the page stays. */
@@ -492,6 +567,8 @@ class CommunityRolesStore(
         var send: RoleDraft? = null
         var patch: RoleChanges? = null
         var baseActions: List<String>? = null
+        var display = DisplayChanges()
+        var sentBase: RoleDraft? = null
         state.update { current ->
             val edit = current.edit?.takeIf { it.roleId == roleId } ?: return@update current
             if (edit.saving || edit.landing) return@update current
@@ -500,37 +577,48 @@ class CommunityRolesStore(
             val draft = edit.draft ?: return@update current
             val others = info.roles.filter { it.id != roleId }.map { it.name }
             val nameOk = saved?.isDefault == true || roleNameError(draft.name, others) == null
-            if (!nameOk || draft.actions.isEmpty()) return@update current.copy(edit = edit.copy(tried = true, flagged = false))
+            if (!nameOk || draft.actions.isEmpty() || edit.colourInvalid) return@update current.copy(edit = edit.copy(tried = true, flagged = false))
             if (saved != null) {
                 val base = edit.base ?: RoleDraft.of(saved)
                 val changes = roleChanges(saved, draft, base)
                 if (changes.count == 0) return@update current
                 patch = changes
                 baseActions = changes.actions?.let { base.actions.sorted() }
+                display = DisplayChanges(
+                    colourChanged = changes.colourChanged,
+                    colour = changes.colour,
+                    baseColour = base.colour,
+                    hoist = changes.hoist,
+                    baseHoist = changes.hoist?.let { base.hoist },
+                )
+                sentBase = base
             }
             send = draft
-            current.copy(edit = edit.copy(tried = true, saving = true, saveError = null, flagged = false, before = saved))
+            current.copy(edit = edit.copy(tried = true, saving = true, saveError = null, stale = false, flagged = false, before = saved))
         }
         val draft = send ?: return
         scope.launch {
             var created: String? = null
             var merged = false
+            var changed: CoreException.RoleChanged? = null
             val error = try {
                 if (roleId == null) {
-                    created = backend.createRole(communityId, draft.name.trim(), draft.actions.sorted())
+                    created = backend.createRole(communityId, draft.name.trim(), draft.actions.sorted(), draft.colour, draft.hoist)
                 } else {
                     val (name, actions) = patch!!
-                    merged = backend.updateRole(communityId, roleId, name, actions, baseActions)
+                    merged = backend.updateRole(communityId, roleId, name, actions, baseActions, display)
                 }
                 null
             } catch (failure: CoreException) {
+                changed = failure as? CoreException.RoleChanged
                 failureText(failure, if (roleId == null) RoleText.CREATE_FAILED else RoleText.SAVE_FAILED)
             }
             state.update { current ->
                 val edit = current.edit?.takeIf { it.roleId == roleId } ?: return@update current
                 current.copy(
                     edit = when {
-                        error != null -> edit.copy(saving = false, saveError = error)
+                        error != null -> overStored(edit, sentBase, changed)
+                            ?: edit.copy(saving = false, saveError = error)
                         roleId == null -> edit.copy(saving = false, created = created)
                         // The role isn't what was sent: nothing to wait for, the list's version shows.
                         merged -> edit.copy(saving = false, draft = null, base = null, tried = false, notice = RoleText.MERGED)
@@ -540,6 +628,29 @@ class CommunityRolesStore(
             }
             read()
         }
+    }
+
+    /**
+     * The editor after a save refused because the colour or grouping changed meanwhile: what is
+     * saved now becomes the base, the user's own changes stay, and what they left alone follows.
+     * Null when neither moved from [base]: the refusal is about something else.
+     */
+    private fun overStored(edit: RoleEditState, base: RoleDraft?, refusal: CoreException.RoleChanged?): RoleEditState? {
+        val draft = edit.draft
+        if (refusal == null || base == null || draft == null) return null
+        val colour = refusal.colour
+        val hoist = refusal.hoist ?: base.hoist
+        if (colour == base.colour && hoist == base.hoist) return null
+        return edit.copy(
+            saving = false,
+            before = null,
+            stale = true,
+            base = base.copy(colour = colour, hoist = hoist),
+            draft = draft.copy(
+                colour = if (draft.colour == base.colour) colour else draft.colour,
+                hoist = if (draft.hoist == base.hoist) hoist else draft.hoist,
+            ),
+        )
     }
 
     fun askDeleteEdited(roleId: String) = edit(roleId) { edit, _ -> edit.copy(confirmDelete = true, deleteError = null) }

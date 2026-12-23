@@ -9,6 +9,9 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -171,5 +174,41 @@ class RoleSettingsScreensTest {
         rule.onNodeWithText(RoleText.CREATE).performClick()
         assertEquals(1, saved)
         rule.onNodeWithTag(RoleSettingsTags.EDIT_DELETE).assertDoesNotExist()
+    }
+
+    @Test
+    fun theColourChoicesAreNamedAndSelectedAndARefusedSaveOffersTheirs() {
+        val role = roles[1].copy(colour = "#ff8fb8", hoist = true)
+        val chosen = mutableListOf<String?>()
+        var theirs = 0
+        show {
+            RoleEditScreen(
+                Load.Ready(
+                    RoleEditForm(
+                        role = role,
+                        draft = RoleDraft.of(role),
+                        groups = emptyList(),
+                        showDisplay = true,
+                        stale = StoredDisplay("#5fd49a", false),
+                    ),
+                ),
+                RoleEditActions(onColour = { chosen += it }, onUseTheirs = { theirs++ }),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithContentDescription("Pink").performScrollTo().assertIsSelected()
+        rule.onNodeWithContentDescription("Green").assertIsNotSelected().performClick()
+        rule.onNodeWithContentDescription(RoleText.NO_COLOUR).performClick()
+        assertEquals(listOf<String?>("#5fd49a", null), chosen)
+        rule.onNodeWithText(RoleText.nowSaved(StoredDisplay("#5fd49a", false)), substring = true).assertExists()
+        rule.onNodeWithText(RoleText.USE_THEIRS).performScrollTo().performClick()
+        assertEquals(1, theirs)
+    }
+
+    @Test
+    fun aRoleWithoutColourSupportHasNoAppearance() {
+        show { RoleEditScreen(Load.Ready(RoleEditForm(role = roles[1], draft = RoleDraft.of(roles[1]), groups = emptyList())), RoleEditActions(), onBack = {}) }
+        rule.onNodeWithText(RoleText.NAME_COLOUR).assertDoesNotExist()
+        rule.onNodeWithTag(RoleSettingsTags.HOIST).assertDoesNotExist()
     }
 }

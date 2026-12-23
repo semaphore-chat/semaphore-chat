@@ -144,7 +144,9 @@ fun PinsSheet(open: Boolean, model: PinsModel, format: ChatFormat, actions: Pins
 @Composable
 private fun PinRow(pin: PinItem, canUnpin: Boolean, format: ChatFormat, actions: PinsActions) {
     ListRow(
-        "${pin.author} · ${format.listTime(pin.sentAtMs)}",
+        pin.author,
+        primarySuffix = "· ${format.listTime(pin.sentAtMs)}",
+        primaryColour = authorColour(pin.authorId),
         secondary = PinsText.secondary(pin),
         size = ListRowSize.Lg,
         leading = {

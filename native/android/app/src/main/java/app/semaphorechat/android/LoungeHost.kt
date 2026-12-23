@@ -43,6 +43,7 @@ import app.semaphorechat.android.kit.chat.LocalViewerPictures
 import app.semaphorechat.android.kit.chat.MediaItem
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.LocalAuthorColours
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatActions
@@ -769,7 +770,10 @@ private fun ConversationChat(
     // Pictures from other sites reach the chat only while the Privacy setting allows them: off,
     // the cards keep their words, GIFs show as links, and nothing is asked for.
     val remotePictures = gatedRemotePictures(session.model.pictures, session.model.remoteContent?.allowed)
+    // Names in a channel or thread take their role colour; a DM's (no community) don't.
+    val authorColours by remember(composer.community) { model.store.authorColours(composer.community) }.collectOnMain()
     CompositionLocalProvider(
+        LocalAuthorColours provides authorColours,
         LocalAttachmentImages provides session.images,
         LocalRemotePictures provides remotePictures,
         LocalViewerPictures provides session.viewerPictures,

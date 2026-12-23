@@ -5,6 +5,13 @@ package app.semaphorechat.android.screens.stories
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.StoredDisplay
+import app.semaphorechat.android.kit.stories.WithRoleColours
+import app.semaphorechat.android.kit.stories.STORY_PURPLE
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.STORY_ORANGE
+import app.semaphorechat.android.kit.stories.STORY_GREEN
+import app.semaphorechat.android.kit.stories.STORY_BLUE
 import app.semaphorechat.android.screens.PermissionGroupItem
 import app.semaphorechat.android.screens.RoleBlock
 import app.semaphorechat.android.screens.RoleDraft
@@ -66,6 +73,17 @@ private val LONG = OWNER.copy(
         deletable = true,
         canMoveUp = true,
     ) + (1..8).map { RoleItem("extra-$it", "Team $it", MEMBER_ACTIONS, editable = true, deletable = true, canMoveUp = true, canMoveDown = true) } + ROLES.last(),
+)
+
+private val COLOURED = OWNER.copy(
+    roles = ROLES.map {
+        when (it.id) {
+            "admin" -> it.copy(colour = STORY_PINK, hoist = true)
+            "mods" -> it.copy(colour = STORY_GREEN, hoist = true)
+            "crew" -> it.copy(colour = STORY_BLUE, hoist = false)
+            else -> it.copy(hoist = false)
+        }
+    },
 )
 
 private fun page(roles: Load<RolesInfo> = Load.Ready(OWNER)) = RolesPageModel(roles)
@@ -135,6 +153,32 @@ val ROLE_SETTINGS_STORIES: List<Story> = listOf(
     Story("role-edit-long") { Edit(form(LONG.roles[4])) },
     Story("role-edit-delete") { Edit(form().copy(confirmDelete = true)) },
     Story("role-edit-deleting") { Edit(form().copy(confirmDelete = true, deleting = true)) },
+
+    // Colour and grouping: the roles list's dots; the editor with, without, refused and invalid.
+    Story("role-settings-colours") { WithRoleColours { Roles(page(Load.Ready(COLOURED))) } },
+    Story("role-edit-colour") {
+        WithRoleColours { Edit(form(CREW.copy(colour = STORY_GREEN, hoist = true)).copy(showDisplay = true)) }
+    },
+    Story("role-edit-colour-none") { WithRoleColours { Edit(form(CREW.copy(hoist = false)).copy(showDisplay = true)) } },
+    Story("role-edit-colour-edited") {
+        WithRoleColours {
+            Edit(form(CREW.copy(hoist = false), draft = RoleDraft.of(CREW).copy(colour = STORY_PINK, hoist = true)).copy(showDisplay = true, changes = 2))
+        }
+    },
+    Story("role-edit-colour-stale") {
+        WithRoleColours {
+            Edit(
+                form(CREW.copy(colour = STORY_BLUE, hoist = true), draft = RoleDraft.of(CREW).copy(colour = STORY_PINK, hoist = true))
+                    .copy(showDisplay = true, changes = 1, stale = StoredDisplay(STORY_BLUE, true)),
+            )
+        }
+    },
+    Story("role-edit-colour-read-only") {
+        WithRoleColours { Edit(form(MOD.roles[0].copy(colour = STORY_ORANGE, hoist = true), MOD).copy(showDisplay = true)) }
+    },
+    Story("role-edit-colour-long") {
+        WithRoleColours { Edit(form(LONG.roles[4].copy(colour = STORY_PURPLE, hoist = true)).copy(showDisplay = true)) }
+    },
 
     Story("role-create") { Edit(form(null)) },
     Story("role-create-typed") { Edit(form(null, draft = RoleDraft("Event hosts", setOf("CREATE_MESSAGE", "PIN_MESSAGE")))) },

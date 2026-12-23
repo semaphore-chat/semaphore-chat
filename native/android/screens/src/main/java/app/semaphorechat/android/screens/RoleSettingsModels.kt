@@ -30,6 +30,10 @@ data class RoleItem(
     /** The user may give it and take it (UPDATE_MEMBER, ranked below theirs, nothing they lack). */
     val assignable: Boolean = false,
     val assignBlocked: RoleBlock? = null,
+    /** The stored name colour (`#rrggbb`), or none. */
+    val colour: String? = null,
+    /** Members show separately in the member list; null on a server without colour and grouping. */
+    val hoist: Boolean? = null,
 )
 
 /** A permission group of the editor (core's `PermissionGroup`): its id and its actions, in order. */
@@ -92,9 +96,14 @@ fun permissionGroups(catalog: List<PermissionGroupItem>, held: Collection<String
 }
 
 /** A role being made ([RoleDraft.name] blank, no actions) or edited. */
-data class RoleDraft(val name: String = "", val actions: Set<String> = emptySet()) {
+data class RoleDraft(
+    val name: String = "",
+    val actions: Set<String> = emptySet(),
+    val colour: String? = null,
+    val hoist: Boolean = false,
+) {
     companion object {
-        fun of(role: RoleItem) = RoleDraft(role.name, role.actions.toSet())
+        fun of(role: RoleItem) = RoleDraft(role.name, role.actions.toSet(), role.colour, role.hoist == true)
     }
 
     /** [action] on or off; one the user can't grant stays as it is. */
@@ -110,8 +119,16 @@ data class RoleDraft(val name: String = "", val actions: Set<String> = emptySet(
  * set did. Changed means from [base], what the editor opened with: not from [saved], the role as it
  * is now, which another admin may have changed meanwhile.
  */
-data class RoleChanges(val name: String?, val actions: List<String>?) {
-    val count: Int get() = listOfNotNull(name, actions).size
+data class RoleChanges(
+    val name: String?,
+    val actions: List<String>?,
+    /** The colour changed; [colour] is what it became, null for none. */
+    val colourChanged: Boolean = false,
+    val colour: String? = null,
+    /** The grouping as it became, or null when it didn't change. */
+    val hoist: Boolean? = null,
+) {
+    val count: Int get() = listOfNotNull(name, actions, hoist).size + if (colourChanged) 1 else 0
 }
 
 fun roleChanges(saved: RoleItem, draft: RoleDraft, base: RoleDraft = RoleDraft.of(saved)): RoleChanges {
@@ -120,6 +137,9 @@ fun roleChanges(saved: RoleItem, draft: RoleDraft, base: RoleDraft = RoleDraft.o
         // A default role's name never goes: the server refuses renaming one.
         name = name.takeIf { !saved.isDefault && it != base.name },
         actions = draft.actions.takeIf { it != base.actions }?.sorted(),
+        colourChanged = draft.colour != base.colour,
+        colour = draft.colour.takeIf { it != base.colour },
+        hoist = draft.hoist.takeIf { it != base.hoist },
     )
 }
 
@@ -206,6 +226,14 @@ data class RoleEditForm(
     val confirmDelete: Boolean = false,
     val deleting: Boolean = false,
     val deleteError: String? = null,
+    /** The role has a name colour and grouping here (not Member, nor on an older server). */
+    val showDisplay: Boolean = false,
+    /** The hex field holds something that is not a colour: Save waits. */
+    val colourInvalid: Boolean = false,
+    /** A new value starts the hex field afresh (Reset). */
+    val resets: Int = 0,
+    /** A save was refused because they changed meanwhile: what is saved now. */
+    val stale: StoredDisplay? = null,
 ) {
     val creating: Boolean get() = role == null
 
@@ -214,6 +242,12 @@ data class RoleEditForm(
 
     val nameLocked: Boolean get() = role?.isDefault == true
 }
+
+/** A role's colour and grouping as they are saved. */
+data class StoredDisplay(val colour: String?, val hoist: Boolean)
+
+/** The names of the nine ready-made colours, the people colours in their order. */
+val ROLE_COLOUR_NAMES = listOf("Pink", "Orange", "Gold", "Lime", "Green", "Teal", "Blue", "Periwinkle", "Purple")
 
 class RoleEditActions(
     val onName: (String) -> Unit = {},
@@ -227,9 +261,25 @@ class RoleEditActions(
     val onConfirmDelete: () -> Unit = {},
     val onCancelDelete: () -> Unit = {},
     val onRetry: () -> Unit = {},
+    val onColour: (String?) -> Unit = {},
+    val onHoist: (Boolean) -> Unit = {},
+    val onColourInvalid: (Boolean) -> Unit = {},
+    /** After a refused save: take what is saved now. */
+    val onUseTheirs: () -> Unit = {},
 )
 
 object RoleText {
+    const val APPEARANCE = "Appearance"
+    const val NAME_COLOUR = "Name colour"
+    const val NO_COLOUR = "No colour"
+    const val COLOUR_HELP = "Adjusted where needed so it stays readable on each theme."
+    const val HOIST = "Show members separately in the member list"
+    const val CHANGED_ELSEWHERE = "Someone else changed this role's colour or grouping. Saving again replaces their change with yours."
+    const val USE_THEIRS = "Use theirs"
+
+    fun nowSaved(stored: StoredDisplay) =
+        "Now saved: ${stored.colour ?: "no colour"}, ${if (stored.hoist) "shown separately" else "not shown separately"}."
+
     const val CREATE = "Create role"
     const val NEW = "New role"
     const val NAME = "Role name"
@@ -388,6 +438,8 @@ object RoleSettingsTags {
     const val EDIT_DELETE = "role-edit-delete"
     const val MEMBERS = "roles-members"
     const val EDIT_MEMBERS = "role-edit-members"
+    const val COLOUR = "role-colour"
+    const val HOIST = "role-hoist"
 
     fun row(id: String) = "roles-row-$id"
     fun action(action: String) = "role-action-$action"

@@ -2,6 +2,12 @@
 
 package app.semaphorechat.android.screens.stories
 
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.screens.LocalAuthorColours
+import app.semaphorechat.android.kit.stories.WithRoleColours
+import app.semaphorechat.android.kit.stories.STORY_BLUE
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.STORY_GREEN
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.Story
 import app.semaphorechat.android.screens.ChatActions
@@ -53,6 +59,13 @@ private fun Pins(model: PinsModel) {
 }
 
 val PINS_STORIES: List<Story> = listOf(
+    Story("screen-pins-role-colours") {
+        WithRoleColours {
+            CompositionLocalProvider(LocalAuthorColours provides mapOf("u-ana" to STORY_PINK, "u-kofi" to STORY_GREEN, "u-long" to STORY_BLUE)) {
+                Pins(PinsModel(Load.Ready(listOf(LONG) + PINS), canUnpin = true))
+            }
+        }
+    },
     Story("screen-pins") { Pins(PinsModel(Load.Ready(PINS))) },
     Story("screen-pins-can-unpin") { Pins(PinsModel(Load.Ready(PINS), canUnpin = true)) },
     Story("screen-pins-loading") { Pins(PinsModel(Load.Loading)) },

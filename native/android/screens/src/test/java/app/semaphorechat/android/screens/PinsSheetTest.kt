@@ -39,7 +39,9 @@ class PinsSheetTest {
         sheet(PinsModel(Load.Ready(listOf(pin))), PinsActions(onJump = { jumped += it }))
         rule.onNodeWithText(PinsText.TITLE).assertExists()
         rule.onNodeWithText("Read the doc · 2 files").assertExists()
-        rule.onNodeWithText("Ana · ${format.listTime(pin.sentAtMs)}").assertExists()
+        // The name is its own text, so its role colour doesn't take the time with it.
+        rule.onNodeWithText("Ana").assertExists()
+        rule.onNodeWithText("· ${format.listTime(pin.sentAtMs)}").assertExists()
         rule.onNodeWithContentDescription(PinsText.unpin("Ana")).assertDoesNotExist()
         rule.onNodeWithText("Read the doc · 2 files").performClick()
         assertEquals(listOf(pin), jumped)
