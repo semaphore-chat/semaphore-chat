@@ -13,6 +13,8 @@ enum class ChannelPage(val section: CommunitySection) {
     Members(CommunitySection.PrivateChannels),
     Webhooks(CommunitySection.Channels),
     Permissions(CommunitySection.Channels),
+    /** Over [Permissions], on the same draft. */
+    AdvancedPermissions(CommunitySection.Channels),
 }
 
 /** A channel's kind as the settings name it: a text channel or a voice room. */
@@ -133,17 +135,6 @@ fun canOpenChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean =
     rights.update || canDeleteChannel(channel, rights) || canManageMembers(channel, rights) || canManageWebhooks(channel, rights) ||
         canManagePermissions(channel)
 
-/** The Private switch's line once it has been moved off the saved state (the desktop's words); null: not moved. */
-fun privateMovedNote(channel: ChannelAdminItem, draftPrivate: Boolean): String? = when {
-    draftPrivate == channel.isPrivate -> null
-    !draftPrivate -> ChannelText.PRIVATE_MOVED_OFF
-    channel.name == "general" -> ChannelText.PRIVATE_MOVED_ON_GENERAL
-    else -> ChannelText.PRIVATE_MOVED_ON
-}
-
-/** Privacy changes with UPDATE_CHANNEL and the channel's MANAGE_CHANNEL_PERMISSIONS. */
-fun canChangePrivacy(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.update && channel.managePermissions == true
-
 /** Delete channel is offered with DELETE_CHANNEL, never on `general` (the web's `canDeleteChannel`). */
 fun canDeleteChannel(channel: ChannelAdminItem, rights: ChannelRights): Boolean = rights.delete && channel.name != "general"
 
@@ -228,10 +219,10 @@ class ChannelsPageActions(
 
 // ----- Edit channel ----------------------------------------------------------------------------------
 
-/** What Edit channel changes: the name, slowmode and privacy (the type is fixed once made). */
-data class ChannelEdits(val name: String, val slowmodeSeconds: Int, val isPrivate: Boolean) {
+/** What Edit channel changes: the name and slowmode (the type is fixed once made; privacy is on Permissions). */
+data class ChannelEdits(val name: String, val slowmodeSeconds: Int) {
     companion object {
-        fun of(channel: ChannelAdminItem) = ChannelEdits(channel.name, channel.slowmodeSeconds, channel.isPrivate)
+        fun of(channel: ChannelAdminItem) = ChannelEdits(channel.name, channel.slowmodeSeconds)
     }
 }
 
@@ -240,7 +231,6 @@ fun channelChanges(saved: ChannelAdminItem, draft: ChannelEdits): Int =
     listOf(
         draft.name.trim() != saved.name,
         draft.slowmodeSeconds != saved.slowmodeSeconds,
-        draft.isPrivate != saved.isPrivate,
     ).count { it }
 
 /** Edit channel: the draft over the saved channel, and what the bar and the delete question need. */
@@ -268,15 +258,11 @@ data class ChannelEditForm(
     val deleteError: String? = null,
 ) {
     val dirty: Boolean get() = changes > 0
-
-    /** Private can change with UPDATE_CHANNEL and the channel's MANAGE_CHANNEL_PERMISSIONS. */
-    val canChangePrivate: Boolean get() = canEdit && channel.managePermissions == true
 }
 
 class ChannelEditActions(
     val onName: (String) -> Unit = {},
     val onSlowmode: (Int) -> Unit = {},
-    val onPrivate: (Boolean) -> Unit = {},
     val onReset: () -> Unit = {},
     val onSave: () -> Unit = {},
     val onFlag: () -> Unit = {},
@@ -303,12 +289,6 @@ object ChannelText {
     const val VOICE_DESCRIPTION = "Talk, share video and your screen."
     const val PRIVATE = "Private channel"
     const val PRIVATE_DESCRIPTION = "Only members you add can see it."
-    const val PRIVATE_MOVED_ON = "Only you and people already on its member list keep access. Add others under Private channels."
-    const val PRIVATE_MOVED_ON_GENERAL =
-        "Only you and people already on its member list keep access, and new members aren't added any more. Add others under Private channels."
-    const val PRIVATE_MOVED_OFF = "Everyone in the community will see it, including its past messages."
-    const val PRIVATE_LOCKED = "You can't change who sees this channel."
-    const val PRIVATE_CHECKING = "Checking your permissions…"
     const val NAME_EMPTY = "Enter a name for the channel."
     const val NAME_LONG = "Use at most ${ChannelLimits.NAME} characters."
     const val CREATE_FAILED = "Couldn't create the channel. Try again."

@@ -1153,17 +1153,33 @@ impl Core {
         })
     }
 
-    /// What the draft amounts to: the set a save writes, who sees the channel, the locks.
-    pub fn access_preview(&self, draft: AccessDraft) -> AccessPreview {
-        self.with_access(&draft.channel_id, AccessPreview::default(), |context| {
-            context.preview(&draft)
+    /// A stored row names a role that hasn't arrived: the editor says [`ROLE_LOADING`] and
+    /// nothing is edited or saved.
+    pub fn access_role_loading(&self, channel_id: String) -> bool {
+        self.write(|state, _| {
+            state
+                .access_context(&channel_id)
+                .is_some_and(|(context, _)| context.role_unknown)
         })
     }
 
-    /// The advanced editor for one target (`None`: @everyone).
-    pub fn access_matrix(&self, draft: AccessDraft, role_id: Option<String>) -> AccessMatrix {
-        self.with_access(&draft.channel_id, AccessMatrix::default(), |context| {
-            context.matrix(&draft, role_id.as_deref())
+    /// What the draft amounts to: the set a save writes, who sees the channel, the locks.
+    /// `None` while that isn't known (not loaded, or a role still loading): the draft may well
+    /// have changes.
+    pub fn access_preview(&self, draft: AccessDraft) -> Option<AccessPreview> {
+        self.with_access(&draft.channel_id, None, |context| {
+            Some(context.preview(&draft))
+        })
+    }
+
+    /// The advanced editor for one target (`None`: @everyone). `None` as `access_preview`.
+    pub fn access_matrix(
+        &self,
+        draft: AccessDraft,
+        role_id: Option<String>,
+    ) -> Option<AccessMatrix> {
+        self.with_access(&draft.channel_id, None, |context| {
+            Some(context.matrix(&draft, role_id.as_deref()))
         })
     }
 

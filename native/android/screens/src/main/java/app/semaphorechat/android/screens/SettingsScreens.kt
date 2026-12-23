@@ -199,10 +199,12 @@ internal fun SettingsFrame(
     onBack: () -> Unit,
     dirty: Boolean = false,
     onFlag: () -> Unit = {},
+    /** False where Back keeps the unsaved changes (a page over the one that owns them). */
+    holdBack: Boolean = true,
     bar: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    BackHandler(enabled = dirty, onBack = onFlag)
+    BackHandler(enabled = dirty && holdBack, onBack = onFlag)
     val guard = LocalSettingsGuard.current
     val route = LocalSettingsRoute.current
     val latest by rememberUpdatedState(dirty to onFlag)
@@ -226,7 +228,7 @@ internal fun SettingsFrame(
             padding = if (inPane) SurfacePadding.None else SurfacePadding.Md,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
-                if (showBack) IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (dirty) onFlag else onBack)
+                if (showBack) IconButton(Icons.ArrowLeft, label = SettingsText.BACK, onClick = if (dirty && holdBack) onFlag else onBack)
                 Box(Modifier.weight(1f)) { Text(title, variant = TextVariant.Title, heading = true, truncate = true) }
             }
             Column(

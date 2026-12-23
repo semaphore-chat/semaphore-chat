@@ -19,6 +19,15 @@ use gpui_kit::*;
 use semaphore_core::commands::overwrites::{VIEW, target_of};
 use semaphore_core::model::{AccessPreview, MatrixRow, OverrideState};
 
+/// Who the save keeps allowed, for one role or several.
+pub(crate) fn kept_for(names: &[String]) -> String {
+    let rank = if names.len() == 1 { "ranks" } else { "rank" };
+    format!(
+        "Kept for {}, which {rank} at or above yours.",
+        names.join(", ")
+    )
+}
+
 fn tri(state: OverrideState) -> TriStateValue {
     match state {
         OverrideState::Allow => TriStateValue::Allow,
@@ -301,10 +310,7 @@ impl ChannelOverrides {
                 )
             })
             .when(!kept.is_empty(), |root| {
-                root.child(caption(format!(
-                    "Kept for {}, which rank at or above yours.",
-                    kept.join(", ")
-                )))
+                root.child(caption(kept_for(&kept)))
             })
             .child(
                 div().flex().child(

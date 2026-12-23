@@ -120,3 +120,20 @@ def person_colour(user_id):
         return None
     colours = PARAMS['people']['colours']
     return colours[fnv1a32(user_id.encode('utf-8')) % len(colours)]
+
+
+# A community role's name colour. The role stores the hex its admin chose, which is never drawn as is:
+# `role_colour` moves its lightness until it reads on the viewer's own theme.
+# design/vectors/role-colour.json is generated from it.
+ROLE_SURFACES = ('ground', 'surface', 'fill')
+
+
+def role_colour(colour, palette, mode):
+    """`colour` (`#rrggbb`, either case) as `#rrggbb` with at least 4.5:1 on the ground, surface and
+    fill of `palette` (a `derive` result), lighter in dark mode and darker in light mode, keeping
+    hue. None for anything else: the caller uses `text`. For text and dots only, never a background."""
+    direction = {'dark': 1, 'light': -1}[mode]
+    if not isinstance(colour, str) or not re.fullmatch(r'#[0-9a-fA-F]{6}', colour):
+        return None
+    surfaces = [parse(palette[name]) for name in ROLE_SURFACES]
+    return hexs(ensure(*to_oklch(parse(colour)), surfaces, 4.5, direction))

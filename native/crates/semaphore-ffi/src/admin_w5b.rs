@@ -2,16 +2,28 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
+use semaphore_core::commands::overwrites::{
+    ACCESS_CONFLICT_NOTHING_LEFT, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
+    SAVED_PERMISSIONS_NOT_CHANNEL,
+};
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessMatrix, AccessPreview, AdminOp, BanDuration, BanListView,
-    BanRequest, BanRow, BuiltPreset, ChannelOverwritesView, ChannelPreset, CommunityCaps,
+    BanRequest, BanRow, ChannelOverwritesView, ChannelPreset, CommunityCaps,
     CommunityPermissionsView, ControlLock, DetectedPreset, LoadState, LockReason, MatrixGroup,
     MatrixRow, MemberRolesView, ModerationActionKind, ModerationLogRow, ModerationLogView,
     ModerationTargetView, NotAllowed, OverrideState, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, OverwritesDraft, PermissionGroup, PresetAccess, RemovalCause, RoleBlock,
-    RoleDraft, RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest,
-    TimeoutRow, UserView, ViewRole,
+    OverwriteTarget, PermissionGroup, PresetAccess, RemovalCause, RoleBlock, RoleDraft,
+    RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest, TimeoutRow,
+    UserView, ViewRole,
 };
+
+#[derive(uniffi::Record)]
+pub struct AccessTexts {
+    pub conflict_nothing_left: String,
+    pub role_loading: String,
+    pub saved_channel_not_permissions: String,
+    pub saved_permissions_not_channel: String,
+}
 
 #[uniffi::remote(Record)]
 pub struct RoleRow {
@@ -135,13 +147,6 @@ pub struct PresetAccess {
 }
 
 #[uniffi::remote(Record)]
-pub struct BuiltPreset {
-    pub preset: ChannelPreset,
-    pub overwrites: Vec<OverwriteRow>,
-    pub auto_allowed_role_ids: Vec<String>,
-}
-
-#[uniffi::remote(Record)]
 pub struct ChannelOverwritesView {
     pub state: LoadState,
     pub channel_id: String,
@@ -254,13 +259,6 @@ pub struct AccessPreview {
     pub hides_me: bool,
     pub view_roles: Vec<ViewRole>,
     pub kept_on_list: Option<u32>,
-}
-
-#[uniffi::remote(Record)]
-pub struct OverwritesDraft {
-    pub preset: ChannelPreset,
-    pub overwrites: Vec<OverwriteRow>,
-    pub expected_revision: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -522,42 +520,42 @@ impl SemaphoreCore {
         self.sync(move |core| core.channel_overwrites(channel_id))
     }
 
-    pub fn build_preset(
-        &self,
-        channel_id: String,
-        preset: ChannelPreset,
-        post_role_ids: Vec<String>,
-        members_can_attach: bool,
-    ) -> BuiltPreset {
-        self.sync(move |core| {
-            core.build_preset(channel_id, preset, post_role_ids, members_can_attach)
-        })
-    }
-
-    pub async fn replace_channel_overwrites(
-        &self,
-        channel_id: String,
-        draft: OverwritesDraft,
-    ) -> Result<(), CoreError> {
-        self.run(
-            move |core| async move { core.replace_channel_overwrites(channel_id, draft).await },
-        )
-        .await
-    }
-
     pub fn access_draft(&self, channel_id: String) -> Option<AccessDraft> {
         self.sync(move |core| core.access_draft(channel_id))
+    }
+
+    pub fn access_role_loading(&self, channel_id: String) -> bool {
+        self.sync(move |core| core.access_role_loading(channel_id))
+    }
+
+    /// "Try again" on the channel permissions editor.
+    pub fn retry_access(&self, channel_id: String) {
+        self.sync(move |core| core.retry_access(channel_id))
+    }
+
+    /// Core's sentences for the channel permissions editor.
+    pub fn access_texts(&self) -> AccessTexts {
+        AccessTexts {
+            conflict_nothing_left: ACCESS_CONFLICT_NOTHING_LEFT.into(),
+            role_loading: ROLE_LOADING.into(),
+            saved_channel_not_permissions: SAVED_CHANNEL_NOT_PERMISSIONS.into(),
+            saved_permissions_not_channel: SAVED_PERMISSIONS_NOT_CHANNEL.into(),
+        }
     }
 
     pub fn rebase_access_draft(&self, draft: AccessDraft) -> AccessDraft {
         self.sync(move |core| core.rebase_access_draft(draft))
     }
 
-    pub fn access_preview(&self, draft: AccessDraft) -> AccessPreview {
+    pub fn access_preview(&self, draft: AccessDraft) -> Option<AccessPreview> {
         self.sync(move |core| core.access_preview(draft))
     }
 
-    pub fn access_matrix(&self, draft: AccessDraft, role_id: Option<String>) -> AccessMatrix {
+    pub fn access_matrix(
+        &self,
+        draft: AccessDraft,
+        role_id: Option<String>,
+    ) -> Option<AccessMatrix> {
         self.sync(move |core| core.access_matrix(draft, role_id))
     }
 
