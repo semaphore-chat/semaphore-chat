@@ -129,7 +129,10 @@ class FakeRoomGateway : RoomGateway {
     private val speaking = mutableSetOf<String>()
     private val participants = LinkedHashMap<String, FakeParticipant>()
 
-    class FakeTrack(override val screenShareAudio: Boolean) : RoomGateway.AudioTrack {
+    class FakeTrack(
+        override val screenShareAudio: Boolean,
+        override val soundboard: Boolean = false,
+    ) : RoomGateway.AudioTrack {
         var enabled = true
             private set
         var volume = 1.0
@@ -207,12 +210,12 @@ class FakeRoomGateway : RoomGateway {
     }
 
     /** Publishes a track from [identity] and tells the engine about it. */
-    fun subscribe(identity: String, screenShareAudio: Boolean = false): FakeTrack {
+    fun subscribe(identity: String, screenShareAudio: Boolean = false, soundboard: Boolean = false): FakeTrack {
         val participant = participants.getOrPut(identity) { FakeParticipant(identity, identity) }
-        val track = FakeTrack(screenShareAudio)
+        val track = FakeTrack(screenShareAudio, soundboard)
         // As the gateway does, before the engine hears of it.
         track.setEnabled(playback.enabled)
-        track.setVolume(playback.volume(identity, screenShareAudio))
+        track.setVolume(playback.volume(identity, screenShareAudio, soundboard))
         participant.tracks += track
         emit(RoomGateway.Event.TrackSubscribed(identity, track))
         return track
@@ -302,7 +305,9 @@ class FakeRoomGateway : RoomGateway {
 
     val spoken = mutableListOf<Spoken>()
 
-    override val eventSounds = EventSounds { clip, gain -> Spoken(clip, gain).also { spoken += it } }
+    /** The clock the event sounds follow, in ms. */
+    var soundClock = 0L
+    override val eventSounds = EventSounds({ soundClock }) { clip, gain -> Spoken(clip, gain).also { spoken += it } }
 
     /** One frame of the playout, as WebRTC would ask for: what the event sounds put in it. */
     fun playout(): FloatArray = FloatArray(4).also { eventSounds.mix(it, it.size, 48_000) }

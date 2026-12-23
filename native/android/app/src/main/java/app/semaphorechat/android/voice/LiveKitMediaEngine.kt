@@ -723,8 +723,12 @@ class LiveKitMediaEngine(
             identity,
             launchEngine("a soundboard sound was not ended") {
                 delay(FALLBACK_MS)
-                gateway.eventSounds.fallBack(playId)
-                delay((clip.durationMs - FALLBACK_MS + TAIL_MS).coerceAtLeast(0))
+                if (gateway.eventSounds.fallBack(playId)) {
+                    // Its own track starts now, from the top.
+                    delay(clip.durationMs + FALLBACK_TAIL_MS)
+                } else {
+                    delay((clip.durationMs - FALLBACK_MS + TAIL_MS).coerceAtLeast(0))
+                }
                 endEventSound(playId)
             },
         )
@@ -1101,31 +1105,21 @@ class LiveKitMediaEngine(
     private fun applyAudio() {
         val output = settings.outputVolume.toDouble() / 100.0
         val soundboard = soundboardVolume.toInt() / 100.0
-        gateway.setPlayback(
-            RoomGateway.Playback(
-                enabled = !deafened,
-                micVolumes = volumes.mapValues { volume(it.value) * output },
-                shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
-                defaultVolume = output,
-                soundboardVolume = output * soundboard,
-                soundboardTracks = soundboard,
-                soundboardMuted = soundboardMuted.toSet(),
-            ),
+        val playback = RoomGateway.Playback(
+            enabled = !deafened,
+            micVolumes = volumes.mapValues { volume(it.value) * output },
+            shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
+            defaultVolume = output,
+            soundboardVolume = output * soundboard,
+            soundboardTracks = soundboard,
+            soundboardMuted = soundboardMuted.toSet(),
         )
+        gateway.setPlayback(playback)
         eventSounds.forEach { (playId, sound) -> gateway.eventSounds.setGain(playId, eventGain(sound.identity)) }
         for (participant in gateway.snapshot().participants) {
-            val micVolume = volume(volumes[participant.identity]) * output
-            val shareVolume = volume(screenShareVolumes[participant.identity]) * output
             for (track in participant.audioTracks) {
-                track.setEnabled(!deafened)
-                track.setVolume(
-                    when {
-                        track.screenShareAudio -> shareVolume
-                        !track.soundboard -> micVolume
-                        participant.identity in soundboardMuted -> 0.0
-                        else -> micVolume * soundboard
-                    },
-                )
+                track.setEnabled(playback.enabled)
+                track.setVolume(playback.volume(participant.identity, track.screenShareAudio, track.soundboard))
             }
         }
     }
@@ -1273,6 +1267,12 @@ class LiveKitMediaEngine(
 
         /** A sound is kept this much past its length, for a late start in the playout. */
         const val TAIL_MS = 200L
+
+        /**
+         * The same for a sound on its own track, past its start: the output's delay is still to
+         * come, a Bluetooth headset's being a few hundred ms.
+         */
+        const val FALLBACK_TAIL_MS = 600L
 
         /** Decoded samples kept at once, across sounds: about 24 MB of floats. */
         const val KEPT_SAMPLES = 6_000_000L

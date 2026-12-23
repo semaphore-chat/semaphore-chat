@@ -294,8 +294,10 @@ class SoundboardEngineTest {
         advanceTimeBy(101)
         assertEquals(1, gateway.spoken.size)
         assertEquals("the playout starting late adds nothing", 0f, gateway.playout()[0])
-        advanceTimeBy(1_200)
+        advanceTimeBy(1_500)
         assertEquals(1, gateway.spoken.size)
+        assertFalse("its tail counts from its own start", gateway.spoken.single().stopped)
+        advanceTimeBy(200)
         assertTrue(gateway.spoken.single().stopped)
     }
 
@@ -388,7 +390,7 @@ class SoundboardEngineTest {
 
     @Test
     fun theNinthSoundReplacesTheOldest() {
-        val sounds = EventSounds { _, _ -> error("no track of its own here") }
+        val sounds = EventSounds(speaker = { _, _ -> error("no track of its own here") })
         repeat(EventSounds.MAX + 1) { sounds.play("p$it", SoundboardClip(floatArrayOf(1f, 1f), 48_000), 1f) }
         val frame = FloatArray(1)
         sounds.mix(frame, 1, 48_000)
@@ -406,5 +408,39 @@ class SoundboardEngineTest {
         assertEquals(0.0, gateway.playback.volume("loud", screenShareAudio = false, soundboard = true), 1e-9)
         assertEquals(1.0, gateway.playback.volume("loud", screenShareAudio = false), 1e-9)
         assertEquals(0.4, gateway.playback.soundboardVolume, 1e-9)
+    }
+
+    @Test
+    fun aSoundThePlayoutLeftResumesWhereItShouldBeOrHasEnded() {
+        var now = 0L
+        val sounds = EventSounds({ now }, speaker = { _, _ -> error("no track of its own here") })
+        // Two seconds at 1 kHz, each sample its own place.
+        sounds.play("p1", SoundboardClip(FloatArray(2_000) { it.toFloat() }, 1_000), 1f)
+        fun frame() = FloatArray(10).also { sounds.mix(it, it.size, 1_000) }
+        assertEquals(0f, frame()[0])
+        // A burst of frames ahead of the clock, or a little behind it, plays on in order.
+        now += 200
+        assertEquals(10f, frame()[0])
+        now += 800
+        assertEquals("where it should be by now", 1_000f, frame()[0])
+        now += 5_000
+        assertEquals("over", 0f, frame()[5])
+    }
+
+    @Test
+    fun aSoundboardTrackFollowsTheSoundboardsVolumeAndMute() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = joined(gateway)
+        val board = gateway.subscribe("them", soundboard = true)
+        val voice = gateway.subscribe("them")
+        engine.setSoundboardVolume(40u)
+        engine.setParticipantVolume("them", 50u)
+        runCurrent()
+        assertEquals(0.2, board.volume, 1e-9)
+        assertEquals(0.5, voice.volume, 1e-9)
+        engine.setSoundboardMuted("them", true)
+        runCurrent()
+        assertEquals(0.0, board.volume, 1e-9)
+        assertEquals(0.5, voice.volume, 1e-9)
     }
 }

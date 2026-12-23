@@ -117,6 +117,9 @@ class DeviceVoiceTest {
         /** How long a soundboard sound may take to be heard, and then to stop being heard. */
         const val SOUND_WAIT_MS = 8_000L
 
+        /** Past a 1 s sound and the server's word on who speaks during it. */
+        const val SPEAKER_UPDATE_MS = 4_000L
+
         /** A Visualizer's silence, in millibels. */
         const val SILENT_MB = -9_600
 
@@ -720,8 +723,10 @@ class DeviceVoiceTest {
                 if (!live) Thread.sleep(250)
             }
             assertTrue("LiveKit lists our mic unmuted. Room: ${liveKit.describe(room)}; ${engineErrors()}", live)
-            // Heard, not only listed: the emulator's mic is silent, so a soundboard sound goes
-            // into the published track and LiveKit must report us speaking.
+            // Heard, not only listed: the emulator's mic is silent, so a soundboard sound is sent
+            // the old way (the server answers `track`, as with an old client in the call), mixed
+            // into the published track, and LiveKit must report us speaking.
+            control(server, "sound_carrier", """{"carrier":"track"}""")
             compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
             DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
             compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
@@ -732,6 +737,7 @@ class DeviceVoiceTest {
             failure = thrown
             throw thrown
         } finally {
+            control(server, "sound_carrier", """{"carrier":"event"}""")
             closeSoundboardAndLeave(scenario, failure)
         }
     }
@@ -823,14 +829,15 @@ class DeviceVoiceTest {
     }
 
     /**
-     * The soundboard (#1182) in a real call: the header's button opens the community's sounds, a
-     * press of Airhorn (1 s of a 440 Hz tone) goes into our mic, and LiveKit reports us speaking
-     * while it plays and not after, with the emulator's microphone silent. The same press plays it
-     * on our side through the call's playout: with the demo turned down to 0, the output mix is
-     * silent until the sound, as a Visualizer on it measures.
+     * The soundboard in a real call (#1182, #1309): the header's button opens the community's
+     * sounds, and a press of Airhorn (1 s of a 440 Hz tone) plays it on this phone, as a
+     * Visualizer on the output mix measures with the demo turned down to 0. The server sends
+     * sound events, so nothing goes into our mic: LiveKit never reports us speaking, with the
+     * emulator's microphone silent. With the demo in the call the playout carries it; a muted mic
+     * changes nothing.
      */
     @Test
-    fun soundboardPlaysIntoTheCallAndHere() {
+    fun soundboardPlaysHereAndNotIntoTheMic() {
         val server = requireArgument("server")
         assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
 
@@ -843,49 +850,17 @@ class DeviceVoiceTest {
             awaitPublishedMic()
             awaitDemoMic()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { session.subscribedAudioTracks(demo) >= 1 }
-            fun speaking() = core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
             // Only our own sound on the playout: the demo's voice is turned down to nothing.
             core.setParticipantVolume(demo, 0u)
-            val visualizer = android.media.audiofx.Visualizer(0).apply {
-                enabled = false
-                measurementMode = android.media.audiofx.Visualizer.MEASUREMENT_MODE_PEAK_RMS
-                enabled = true
-            }
-            try {
-                fun peakOver(ms: Long, until: () -> Boolean = { false }): Int {
-                    val measured = android.media.audiofx.Visualizer.MeasurementPeakRms()
-                    var peak = SILENT_MB
-                    val end = System.currentTimeMillis() + ms
-                    while (System.currentTimeMillis() < end && !until()) {
-                        visualizer.getMeasurementPeakRms(measured)
-                        peak = maxOf(peak, measured.mPeak)
-                        Thread.sleep(50)
-                    }
-                    return peak
-                }
-                // The join chime and the demo's voice (until its volume of 0 lands) still play out
-                // after joining: wait, bounded, for a quiet half second before the sound.
-                val quietBy = System.currentTimeMillis() + SOUND_WAIT_MS
-                var quiet = peakOver(500)
-                while (quiet > QUIET_MB && System.currentTimeMillis() < quietBy) quiet = peakOver(500)
-                assertFalse("silent mic, nothing playing: LiveKit hears no one from us", speaking())
+            withOutputMix { mix ->
+                openSoundboard()
+                assertAirhornIsHeardHereOnly(mix, "unmuted", ownTracks = 0)
 
-                compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
-                DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
-                compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
-
-                // The playout is measured over the whole sound: from the tap until LiveKit has heard
-                // us speak and then stop, and a moment after.
-                var heard = false
-                val playing = peakOver(SOUND_WAIT_MS) { speaking().also { if (it) heard = true }.not() && heard }
-                val tail = peakOver(500)
-                assertTrue("LiveKit reports us speaking while Airhorn plays. Engine errors: ${engineErrors()}", heard)
-                DeviceUi.waitUntil(compose, SOUND_WAIT_MS) { !speaking() }
-                assertFalse("and not once it has played out", speaking())
-                assertTrue("before the sound our playout is silent: $quiet mB", quiet <= QUIET_MB)
-                assertTrue("our own playout carries the sound: ${maxOf(playing, tail)} mB", maxOf(playing, tail) > HEARD_MB)
-            } finally {
-                visualizer.release()
+                closeSoundboard()
+                compose.onNode(hasContentDescription("Mute")).whenStill(compose).performClick()
+                DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().muted }
+                openSoundboard()
+                assertAirhornIsHeardHereOnly(mix, "muted", ownTracks = 0)
             }
         } catch (thrown: Throwable) {
             failure = thrown
@@ -893,6 +868,99 @@ class DeviceVoiceTest {
         } finally {
             closeSoundboardAndLeave(scenario, failure)
         }
+    }
+
+    /**
+     * Alone in a call (AFK, where nothing publishes) WebRTC plays nothing, so the sound goes on a
+     * track of its own; the log line says which path it took.
+     */
+    @Test
+    fun soundboardPlaysHereWhenAloneInTheCall() {
+        val server = requireArgument("server")
+        assumeTrue("native/scripts/android-device-test.sh passes the LiveKit stack", room.isNotEmpty() && identity.isNotEmpty())
+
+        val scenario = joinSquadUp(server, voiceRoom = 1)
+        var failure: Throwable? = null
+        try {
+            val core = checkNotNull(SemaphoreHost.current()).host.core()
+            DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
+            assertEquals("no one else is here", 1, core.voice().participants.size)
+            withOutputMix { mix ->
+                openSoundboard()
+                assertAirhornIsHeardHereOnly(mix, "alone", ownTracks = 1)
+            }
+        } catch (thrown: Throwable) {
+            failure = thrown
+            throw thrown
+        } finally {
+            closeSoundboardAndLeave(scenario, failure)
+        }
+    }
+
+    private fun openSoundboard() {
+        compose.onNode(hasContentDescription(CallSoundboardText.OPEN)).whenStill(compose).performClick()
+        DeviceUi.waitUntilAtLeastOneExists(compose, hasContentDescription("Play Airhorn"), DeviceSignIn.timeoutMs)
+    }
+
+    private fun closeSoundboard() {
+        compose.onNode(hasContentDescription("Close")).whenStill(compose).performClick()
+        DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) {
+            compose.onAllNodes(hasContentDescription("Play Airhorn")).fetchSemanticsNodes().isEmpty()
+        }
+    }
+
+    private fun withOutputMix(body: (android.media.audiofx.Visualizer) -> Unit) {
+        val visualizer = android.media.audiofx.Visualizer(0).apply {
+            enabled = false
+            measurementMode = android.media.audiofx.Visualizer.MEASUREMENT_MODE_PEAK_RMS
+            enabled = true
+        }
+        try {
+            body(visualizer)
+        } finally {
+            visualizer.release()
+        }
+    }
+
+    /**
+     * Presses Airhorn on the open sheet: the output mix, quiet before, carries it, on [ownTracks]
+     * tracks of its own (0: the call's playout took it), and LiveKit never hears us speak.
+     */
+    private fun assertAirhornIsHeardHereOnly(mix: android.media.audiofx.Visualizer, case: String, ownTracks: Int) {
+        val core = checkNotNull(SemaphoreHost.current()).host.core()
+        fun speaking() = core.voice().participants.firstOrNull { it.isSelf }?.speaking == true
+        fun played() = shell("logcat -d -s SemaphoreVoice:I").lines().count { "plays on its own track" in it }
+        val measured = android.media.audiofx.Visualizer.MeasurementPeakRms()
+        var spoke = false
+        fun peakOver(ms: Long): Int {
+            var peak = SILENT_MB
+            val end = System.currentTimeMillis() + ms
+            while (System.currentTimeMillis() < end) {
+                mix.getMeasurementPeakRms(measured)
+                peak = maxOf(peak, measured.mPeak)
+                spoke = spoke || speaking()
+                Thread.sleep(50)
+            }
+            return peak
+        }
+        // Chimes, the last sound and the demo's voice (until its volume of 0 lands) still play
+        // out: wait, bounded, for a quiet half second before the sound.
+        val quietBy = System.currentTimeMillis() + SOUND_WAIT_MS
+        var quiet = peakOver(500)
+        while (quiet > QUIET_MB && System.currentTimeMillis() < quietBy) quiet = peakOver(500)
+        assertTrue("$case: before the sound the output is silent: $quiet mB", quiet <= QUIET_MB)
+        val before = played()
+        spoke = false
+
+        compose.onNode(hasContentDescription("Play Airhorn")).whenStill(compose).performClick()
+
+        // The whole sound and a while after, for LiveKit's speaker updates to have come.
+        val peak = peakOver(SPEAKER_UPDATE_MS)
+        val tracks = played() - before
+        Log.i(TAG, "soundboard $case: peak $peak mB, $tracks track(s) of its own")
+        assertTrue("$case: we hear it: $peak mB. Engine errors: ${engineErrors()}", peak > HEARD_MB)
+        assertEquals("$case: the path it played on", ownTracks, tracks)
+        assertFalse("$case: nothing went into our mic", spoke)
     }
 
     /**
@@ -913,14 +981,14 @@ class DeviceVoiceTest {
         }
     }
 
-    /** Signs in, opens Couch Co-op, joins Squad Up's call and waits for the call screen. */
-    private fun joinSquadUp(server: String): ActivityScenario<MainActivity> {
+    /** Signs in, opens Couch Co-op, joins Squad Up's call (or AFK's) and waits for the call screen. */
+    private fun joinSquadUp(server: String, voiceRoom: Int = 0): ActivityScenario<MainActivity> {
         val scenario = ActivityScenario.launch(MainActivity::class.java)
         DeviceSignIn.signIn(compose, server)
         DeviceUi.waitUntilAtLeastOneExists(compose, hasText(LoungeText.VOICE), DeviceSignIn.timeoutMs)
         DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Squad Up"), DeviceSignIn.timeoutMs)
-        // The first voice room's Join button (Squad Up is above AFK).
-        compose.onAllNodes(hasText("Join") and hasClickAction())[0].whenStill(compose).performClick()
+        // The first voice room's Join button is Squad Up's (the default); AFK is below it.
+        compose.onAllNodes(hasText("Join") and hasClickAction())[voiceRoom].whenStill(compose).performClick()
         DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Join voice"), DeviceSignIn.timeoutMs)
         compose.onAllNodes(hasText("Join voice") and hasClickAction())[0].whenStill(compose).performClick()
         DeviceUi.waitUntilAtLeastOneExists(compose, hasText("Connected"), DeviceSignIn.timeoutMs)
