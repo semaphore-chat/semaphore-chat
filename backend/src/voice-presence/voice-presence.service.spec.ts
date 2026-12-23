@@ -1100,6 +1100,16 @@ describe('VoicePresenceService', () => {
     });
 
     it('says which call ended, read in the same transaction as the leave', async () => {
+      const dmGroupId = 'dm-which';
+      const userId = 'user-123';
+      mockRedis.get.mockResolvedValueOnce(
+        JSON.stringify({
+          id: userId,
+          username: 'testuser',
+          joinedAt: new Date().toISOString(),
+          isDeafened: false,
+        }),
+      );
       // DEL, SREM members, SREM user DMs, SCARD, GET call start
       mockMulti.exec.mockResolvedValueOnce([
         [null, 1],
@@ -1227,6 +1237,7 @@ describe('VoicePresenceService', () => {
       memberOfDm();
       inCall(caller);
       mockRedis.sadd.mockResolvedValue(1);
+      mockRedis.get.mockResolvedValue('1700000000000');
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
         isGroup: false,
       });
@@ -1249,6 +1260,7 @@ describe('VoicePresenceService', () => {
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_DECLINED, {
         dmGroupId,
         userId: guest,
+        startedAt: 1_700_000_000_000,
       });
     });
 
@@ -1610,6 +1622,7 @@ describe('VoicePresenceService', () => {
           srem: jest.fn(),
           del: jest.fn(),
           scard: jest.fn(),
+          get: jest.fn(),
           exec: jest.fn(),
         };
         chain.set.mockImplementation(() => {

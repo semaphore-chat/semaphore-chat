@@ -440,7 +440,7 @@ async fn another_dms_answer_finishing_does_not_take_this_dms_answer() {
 async fn a_failed_answer_does_not_ring_when_a_cancel_push_came_meanwhile() {
     let mut rig = ringing(DM, "bob").await;
     answering_that_fails(&mut rig, |rig| {
-        rig.core.push_call_cancelled(DM.into(), None)
+        rig.core.push_call_cancelled(DM.into(), None);
     })
     .await;
     assert_eq!(rig.core.incoming_call(), None);
@@ -883,7 +883,9 @@ async fn a_late_end_of_the_call_before_does_not_silence_a_new_one() {
                 late,
                 json!({ "dmGroupId": DM, "userId": "me", "isGroup": false }),
             )),
-            _ => rig.core.push_call_cancelled(DM.into(), None),
+            _ => {
+                rig.core.push_call_cancelled(DM.into(), None);
+            }
         }
         rig.settle().await;
         assert_eq!(rig.core.incoming_call(), None, "{late} stops what rings");
