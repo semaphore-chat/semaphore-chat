@@ -33,7 +33,11 @@ struct Reader {
 /// A server with `len` messages (`m-0` the oldest) in the channel, `unread` of them after
 /// `last_read`, and another channel with messages of its own, all read.
 pub(crate) fn fake_server(len: usize, last_read: usize, unread: usize) -> Rig {
-    let rig = Rig::new();
+    fake_server_on(Rig::new(), len, last_read, unread)
+}
+
+/// [`fake_server`] over a rig of the caller's, such as one with a media engine.
+pub(crate) fn fake_server_on(rig: Rig, len: usize, last_read: usize, unread: usize) -> Rig {
     for id in [CHANNEL, OTHER] {
         rig.backend.channels.lock().unwrap().push(json!({
             "id": id, "name": id, "communityId": "comm", "type": "TEXT", "position": 1,

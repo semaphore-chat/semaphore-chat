@@ -25,7 +25,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::slider::{SliderEvent, SliderState, SliderValue};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use semaphore_core::model::{LocalShare, ParticipantView, VoiceStatus};
+use semaphore_core::model::{LocalShare, ParticipantView, PlayingSoundView, VoiceStatus};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
     BORDER_HAIRLINE, ICON_MD, RADIUS_CARD, RADIUS_FULL, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
@@ -813,6 +813,9 @@ impl VoiceStage {
         .speaking(speaking)
         .avatar_file(tile.participant.user.avatar_file_id.as_deref())
         .status(tile_marks(tile));
+        if let Some(sound) = tile_sound(tile, &self.model.voice.sounds_playing) {
+            media = media.sound(sound.emoji.as_deref(), &sound.name);
+        }
         if let Some(sid) = tile.track_sid() {
             let sid = sid.to_owned();
             let frames = self.frames.clone();
@@ -864,7 +867,40 @@ impl VoiceStage {
         let buttons = self.tile_buttons(tile, place, cx);
         let wraps = place == Place::Strip && narrow;
         let volume = self.volume_control(tile, place, narrow, cx);
-        let mut card = div()
+        let trouble = quality.is_trouble().then(|| {
+            tipped_mark(
+                SharedString::from(format!("tile-{key}-quality")),
+                quality_bars(quality, &sem),
+                quality_title(quality),
+            )
+            .test_support()
+            .p(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .bg(sem.role.surface)
+        });
+        // The words of the press it stands for, the tile's own name.
+        let watch_mark = placeholder.then(|| {
+            tipped_mark(
+                SharedString::from(format!("tile-{key}-watch-mark")),
+                Icon::new(LoungeIcon::Eye)
+                    .size(ICON_MD)
+                    .color(sem.role.text_secondary),
+                tile_label(tile),
+            )
+            .test_support()
+            .p(px(SPACE_XS))
+            .rounded(px(RADIUS_SM))
+            .bg(sem.role.surface)
+        });
+        // In the narrow strip the marks and buttons wrap inside the tile instead of running
+        // past it.
+        let controls = [
+            watch_mark.map(IntoElement::into_any_element),
+            trouble.map(IntoElement::into_any_element),
+            buttons.map(IntoElement::into_any_element),
+        ];
+        media = media.controls(controls.into_iter().flatten(), wraps);
+        let card = div()
             .id(SharedString::from(format!("tile-{key}")))
             .test_support()
             .relative()
@@ -892,48 +928,6 @@ impl VoiceStage {
                 controller.open_participant_menu(identity.clone(), event.position);
             })
             .child(media);
-        let trouble = quality.is_trouble().then(|| {
-            tipped_mark(
-                SharedString::from(format!("tile-{key}-quality")),
-                quality_bars(quality, &sem),
-                quality_title(quality),
-            )
-            .test_support()
-            .p(px(SPACE_XS))
-            .rounded(px(RADIUS_SM))
-            .bg(sem.role.surface)
-        });
-        // The words of the press it stands for, the tile's own name.
-        let watch_mark = placeholder.then(|| {
-            tipped_mark(
-                SharedString::from(format!("tile-{key}-watch-mark")),
-                Icon::new(LoungeIcon::Eye)
-                    .size(ICON_MD)
-                    .color(sem.role.text_secondary),
-                tile_label(tile),
-            )
-            .test_support()
-            .p(px(SPACE_XS))
-            .rounded(px(RADIUS_SM))
-            .bg(sem.role.surface)
-        });
-        if trouble.is_some() || watch_mark.is_some() || buttons.is_some() {
-            // In the narrow strip the marks and buttons wrap inside the tile instead of running
-            // past it.
-            card = card.child(
-                div()
-                    .absolute()
-                    .top(px(SPACE_SM))
-                    .left(px(SPACE_SM))
-                    .when(wraps, |row| row.right(px(SPACE_SM)).flex_wrap())
-                    .flex()
-                    .items_center()
-                    .gap(px(SPACE_XS))
-                    .children(watch_mark)
-                    .children(trouble)
-                    .children(buttons),
-            );
-        }
         card.children(volume.map(|volume| {
             div()
                 .absolute()
@@ -1849,6 +1843,19 @@ pub(crate) fn tile_speaks(tile: &Tile) -> bool {
     tile.participant.speaking && tile.stream() != Some(StreamKind::Screen)
 }
 
+/// The sound on this tile: its person's, on their camera or avatar, not their shared screen.
+pub(crate) fn tile_sound<'a>(
+    tile: &Tile,
+    playing: &'a [PlayingSoundView],
+) -> Option<&'a PlayingSoundView> {
+    if tile.stream() == Some(StreamKind::Screen) {
+        return None;
+    }
+    playing
+        .iter()
+        .find(|sound| sound.user_id == tile.participant.user.id)
+}
+
 fn tile_label(tile: &Tile) -> String {
     if let TileContent::Placeholder(kind) = tile.content {
         let what = match kind {
@@ -2305,6 +2312,25 @@ mod badge_tests {
             width: 1,
             height: 1,
         }
+    }
+
+    #[test]
+    fn a_sound_badges_its_persons_tiles_but_not_their_share() {
+        let playing = [PlayingSoundView {
+            play_id: "p".into(),
+            user_id: "u".into(),
+            name: "Airhorn".into(),
+            emoji: None,
+        }];
+        let tile = |content, user: &str| {
+            let mut tile = tile_of(content, false, false, "a");
+            tile.participant.user.id = user.into();
+            tile
+        };
+        assert!(tile_sound(&tile(TileContent::Avatar, "u"), &playing).is_some());
+        assert!(tile_sound(&tile(TileContent::Camera(track()), "u"), &playing).is_some());
+        assert!(tile_sound(&tile(TileContent::Screen(track()), "u"), &playing).is_none());
+        assert!(tile_sound(&tile(TileContent::Avatar, "other"), &playing).is_none());
     }
 
     #[test]

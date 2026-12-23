@@ -136,7 +136,7 @@ export function AdvancedPermissions({
       )}
       {keptNames.length > 0 && (
         <Text tone="secondary" as="p">
-          <span style={{ overflowWrap: 'anywhere' }}>{`Kept for ${keptNames.join(', ')}, which rank at or above yours.`}</span>
+          <span style={{ overflowWrap: 'anywhere' }}>{`Kept for ${keptNames.join(', ')}, which ${keptNames.length === 1 ? 'ranks' : 'rank'} at or above yours.`}</span>
         </Text>
       )}
       <Stack gap="sm" direction="row">

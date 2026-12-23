@@ -276,7 +276,7 @@ impl Default for ShareQuality {
 
 /// What the voice and video tab shows and edits. The owner keeps it in the app's local settings
 /// and applies it to the media engine.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VoiceVideoState {
     pub processing: Processing,
     pub mic_quality: MicQuality,
@@ -293,6 +293,26 @@ pub struct VoiceVideoState {
     pub openh264: bool,
     /// Settings › Voice & video › Video encoder: the encoder's stable id, or `None` for Automatic.
     pub video_encoder: Option<String>,
+    /// How loud soundboard sounds play here, 0 (off) to 100.
+    pub soundboard_volume: u8,
+}
+
+impl Default for VoiceVideoState {
+    fn default() -> Self {
+        Self {
+            processing: Processing::default(),
+            mic_quality: MicQuality::default(),
+            input_mode: InputMode::default(),
+            ptt_key: None,
+            input_device: None,
+            output_device: None,
+            camera: None,
+            share: ShareQuality::default(),
+            openh264: false,
+            video_encoder: None,
+            soundboard_volume: 100,
+        }
+    }
 }
 
 /// One encoder the Video encoder setting offers: the id the app stores, and its plain name.
@@ -420,6 +440,7 @@ pub struct VoiceVideoSettings {
     output_rows: Vec<voice::DeviceRow>,
     camera_rows: Vec<voice::DeviceRow>,
     threshold: Entity<SliderState>,
+    soundboard: Entity<SliderState>,
     _subscriptions: Vec<Subscription>,
 }
 

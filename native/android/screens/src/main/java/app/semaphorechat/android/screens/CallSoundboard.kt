@@ -21,6 +21,8 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
+import app.semaphorechat.android.kit.Button
+import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Spinner
 import app.semaphorechat.android.kit.Text
@@ -44,8 +46,10 @@ data class CallSoundboardModel(
     val starting: String? = null,
     /** Why the last press didn't play, in the words core (or the server) gave. */
     val error: String? = null,
-    /** Why nothing can be played now (muted, deafened, not allowed to speak), or null. */
+    /** Why nothing can be played now (deafened, not allowed to speak), or null. */
     val blocked: String? = null,
+    /** The server said to wait: the tiles are off for a moment, with no words, as on desktop. */
+    val cooling: Boolean = false,
     /** CREATE_SOUNDBOARD_SOUND: the empty soundboard says where sounds are added. */
     val canAdd: Boolean = false,
 )
@@ -55,6 +59,7 @@ object CallSoundboardText {
     const val OPEN = "Soundboard"
     const val EMPTY = "No sounds yet."
     const val EMPTY_ADD = "Add them in Community settings > Soundboard."
+    const val STOP = "Stop sound"
     const val RETRY = "Try again"
     const val FAILED = "That sound didn't play."
     const val NOT_IN_CALL = "Join the call to play sounds."
@@ -117,7 +122,7 @@ fun ColumnScope.CallSoundboardContent(
                 if (model.canAdd) Text(CallSoundboardText.EMPTY_ADD, variant = TextVariant.Meta, tone = TextTone.Secondary)
             }
         } else {
-            val busy = model.starting != null
+            val busy = model.starting != null || model.cooling
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(TILE_MIN),
                 modifier = Modifier.fillMaxWidth().heightIn(max = GRID_MAX).testTag(CallSoundboardText.GRID_TAG),
@@ -137,6 +142,11 @@ fun ColumnScope.CallSoundboardContent(
                 }
             }
         }
+    }
+    // Its tile is gone (the sound was deleted while it played): it can still be stopped.
+    val sounds = model.sounds
+    if (model.playing != null && sounds is Load.Ready && sounds.value.none { it.id == model.playing }) {
+        Button(CallSoundboardText.STOP, onClick = onStop, variant = ButtonVariant.Soft, fullWidth = true)
     }
 }
 

@@ -14,6 +14,7 @@
 
 use crate::cache::{CacheValue, NotificationPages, QueryKey, keys};
 use crate::client::{Core, Effect, State};
+use crate::commands::queries::route_missing;
 use crate::model::{
     ChannelNotifyLevelView, Conversation, FriendRequestAlert, LoadState, MessageLink,
     NotificationKind, NotificationList, NotificationRow, NotificationSettings,
@@ -23,6 +24,7 @@ use crate::model::{
 use crate::notify::{NotifyInput, Verdict, decide, friend_request_skip};
 use crate::platform::{CoreError, CoreEvent, ReadMark};
 use crate::resync::unavailable;
+use crate::retry::RetryClass;
 use crate::store::{channel_ref, span_input};
 use crate::text::spans_to_text;
 use semaphore_wire::enums::{NotificationLevel, NotificationSoundType, NotificationType};
@@ -1389,17 +1391,23 @@ impl Core {
         })
     }
 
-    /// Asks for the level of each text channel in the community's cached list, `LEVEL_PACE` apart
-    /// (the server's rate limits), once per community per session. Another community's call stops
-    /// this one. Does nothing until the channel list is in.
+    /// Reads the level of each text channel in the community's cached list, once per community per
+    /// session: all of them in one request, or on a server without it one channel at a time,
+    /// `LEVEL_PACE` apart (the server's rate limits), which another community's call stops. Does
+    /// nothing until the channel list is in.
     pub async fn load_channel_levels(&self, community_id: String) {
-        let begun = self.write(|state, _| {
+        // The one request's failure, waited out like any query's (every community's, as it's one
+        // request).
+        let bulk = keys::op(keys::CHANNEL_LEVEL);
+        let begun = self.write(|state, now| {
             let loading = state.w2.levels_loading.as_ref();
             if loading.is_some_and(|(id, _)| *id == community_id) {
                 return None;
             }
             state.w2.levels_loading = None;
-            if state.w2.levels_loaded.contains(&community_id) {
+            if state.w2.levels_loaded.contains(&community_id)
+                || state.failed_queries.waiting(&bulk, now)
+            {
                 return None;
             }
             let channels: Vec<String> = state
@@ -1425,6 +1433,63 @@ impl Core {
                     .as_ref()
                     .is_some_and(|(_, now)| *now == load)
         };
+        let wanted = |state: &State, id: &str| {
+            let key = keys::scoped(keys::CHANNEL_LEVEL, id);
+            state.cache.get(&key).is_none() && !state.fetching.contains_key(&key)
+        };
+        let any = self.read(|state| channels.iter().any(|id| wanted(state, id)));
+        let services = self.services();
+        if any && let Some(services) = services {
+            self.write(|state, _| state.ensure_query(keys::op(keys::NOTIFY_SETTINGS)));
+            match services
+                .backend
+                .notifications_controller_get_channel_overrides()
+                .await
+            {
+                Ok(overrides) => {
+                    self.write(|state, now| {
+                        if state.session_epoch != epoch {
+                            return;
+                        }
+                        state.failed_queries.remove(&bulk);
+                        for channel_id in &channels {
+                            // Known since, or being read: that answer is the newer one.
+                            if !wanted(state, channel_id) {
+                                continue;
+                            }
+                            let level = overrides
+                                .iter()
+                                .find(|row| row.channel_id == *channel_id)
+                                .cloned();
+                            let key = keys::scoped(keys::CHANNEL_LEVEL, channel_id);
+                            state
+                                .cache
+                                .set(key.clone(), CacheValue::ChannelLevel(level), now);
+                            state.failed_queries.remove(&key);
+                            state.view_changed(ViewKey::ChannelNotifyLevel {
+                                channel_id: channel_id.clone(),
+                            });
+                        }
+                    });
+                }
+                Err(error) if route_missing(&error) => {}
+                Err(error) => {
+                    let class = RetryClass::of(&error);
+                    self.backend_failed(error);
+                    // Not loaded: a call after the wait asks again.
+                    self.write(|state, now| {
+                        if state.session_epoch == epoch {
+                            let seed = state.retry_seed;
+                            state.failed_queries.record(bulk, None, class, now, seed);
+                        }
+                        if current(state) {
+                            state.w2.levels_loading = None;
+                        }
+                    });
+                    return;
+                }
+            }
+        }
         for channel_id in channels {
             let asked = self.write(|state, _| {
                 if !current(state) {

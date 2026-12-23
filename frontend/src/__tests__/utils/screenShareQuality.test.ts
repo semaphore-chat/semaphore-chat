@@ -76,14 +76,19 @@ describe('computeScreenSharePublishOptions', () => {
     for (const l of o.screenShareSimulcastLayers) expect(l.encoding.maxFramerate).toBe(15);
   });
 
-  it('uses a single half-size lower layer for small captures', () => {
-    const o = computeScreenSharePublishOptions(800, 600, 30);
-    expect(o.screenShareSimulcastLayers).toHaveLength(1);
-    expect(o.screenShareSimulcastLayers[0]).toMatchObject({
-      width: 400,
-      height: 300,
-      encoding: { maxFramerate: 30 },
-    });
+  it.each([
+    ['959 px wide', 959, 540, false],
+    ['960 px wide', 960, 540, true],
+    ['portrait, 959 px tall', 540, 959, false],
+    ['portrait, 960 px tall', 540, 960, true],
+    ['under 480 px', 400, 300, false],
+  ])('%s: simulcast only from 960 px on the long side', (_name, w, h, simulcast) => {
+    const o = computeScreenSharePublishOptions(w, h, 30);
+    expect(o.simulcast).toBe(simulcast);
+    expect(o.screenShareSimulcastLayers).toHaveLength(simulcast ? 2 : 0);
+    // The rest does not depend on the threshold.
+    expect(o.backupCodec).toEqual({ codec: 'vp8' });
+    expect(o.screenShareEncoding.maxBitrate).toBe(bitrate(w, h, 30));
   });
 
   it('keeps layer dimensions even', () => {

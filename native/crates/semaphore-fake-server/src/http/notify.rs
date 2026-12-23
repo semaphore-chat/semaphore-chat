@@ -31,6 +31,7 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             "/api/notifications/settings",
             get(settings).put(update_settings),
         )
+        .route("/api/notifications/channel-overrides", get(list_overrides))
         .route(
             "/api/notifications/channels/{channelId}/override",
             get(get_override).put(set_override).delete(delete_override),
@@ -47,6 +48,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         }
         ("GET", "/api/notifications/settings") => "NotificationsController_getSettings",
         ("PUT", "/api/notifications/settings") => "NotificationsController_updateSettings",
+        ("GET", "/api/notifications/channel-overrides") => {
+            "NotificationsController_getChannelOverrides"
+        }
         ("GET", "/api/notifications/channels/{channelId}/override") => {
             "NotificationsController_getChannelOverride"
         }
@@ -268,6 +272,30 @@ async fn update_settings(State(inner): State<Arc<Inner>>, body: Bytes) -> Respon
 
 fn channel_known(inner: &Inner, id: &str) -> bool {
     inner.scenario.channel(id).is_some()
+}
+
+/// Every override of mine, in channels I can still see.
+async fn list_overrides(State(inner): State<Arc<Inner>>) -> Response {
+    if let Some(response) = super::missing_route(&inner, "GET /api/notifications/channel-overrides")
+    {
+        return response;
+    }
+    let me = inner.scenario.me.id.clone();
+    let mine: Vec<ChannelNotificationOverrideDto> = lock(&inner.data)
+        .social
+        .overrides
+        .iter()
+        .filter(|row| row.user_id == me)
+        .cloned()
+        .collect();
+    let seen: Vec<_> = mine
+        .into_iter()
+        .filter(|row| crate::admin::can_view(&inner, &row.channel_id, &me))
+        .collect();
+    json_response(
+        StatusCode::OK,
+        serde_json::to_value(seen).expect("overrides serialize"),
+    )
 }
 
 /// The override, or `200` with an empty body when there is none (the backend returns `null`).

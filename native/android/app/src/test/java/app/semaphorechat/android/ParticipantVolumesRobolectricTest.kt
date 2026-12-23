@@ -37,6 +37,18 @@ class ParticipantVolumesRobolectricTest {
     }
 
     @Test
+    fun aMutedSoundboardIsKeptPerDeviceAndUnmutingForgetsIt() {
+        val storage = PrefsParticipantVolumes(context)
+        storage.saveSoundboardMuted("u-sam", true)
+        storage.saveSoundboardMuted("u-ann", true)
+        storage.saveSoundboardMuted("u-ann", false)
+        assertEquals(setOf("u-sam"), PrefsParticipantVolumes(context).soundboardMuted())
+        // Not a volume: no account sees it as one.
+        assertEquals(ParticipantVolumes(), PrefsParticipantVolumes(context).load(A))
+        assertFalse(prefs.contains("soundboard_muted|u-ann"))
+    }
+
+    @Test
     fun nothingStoredIsNoVolumes() {
         assertEquals(ParticipantVolumes(), PrefsParticipantVolumes(context).load(A))
     }
