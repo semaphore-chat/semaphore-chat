@@ -684,6 +684,10 @@ model Role {
   position    Int           @default(50)
   actions     RbacActions[] @default([])
   createdAt   DateTime      @default(now())
+  /// Name colour as stored: lower-case #rrggbb, or none. Clients adjust it for contrast.
+  colour      String?
+  /// Show the role's online members as their own group in the member list
+  hoist       Boolean       @default(false)
 
   UserRoles UserRoles[]
 
@@ -704,6 +708,7 @@ model UserRoles {
   role           Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
 
   @@unique([userId, communityId, roleId])
+  @@index([communityId, roleId])
 }
 
 model DirectMessageGroup {
