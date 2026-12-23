@@ -6,7 +6,9 @@
 
 use super::display::rgb_token;
 use super::stories_lists_overlays::view;
-use super::{MediaKind, MediaTile, MediaViewer, MediaViewerItem, VideoFit, media_step};
+use super::{
+    MediaKind, MediaStatus, MediaTile, MediaViewer, MediaViewerItem, VideoFit, media_step,
+};
 use crate::stories::Story;
 use crate::theme::{self, SemTheme, ThemeInput};
 use gpui_kit::prelude::*;
@@ -197,6 +199,24 @@ fn speaking_body(cx: &App) -> Vec<AnyElement> {
             any(with_video("s-camera", "dropbear", MediaKind::Camera, 140.).speaking(true)),
             any(with_video("s-screen", "pri's screen", MediaKind::Screen, 30.).speaking(true)),
             any(tile("s-avatar", "dropbear", MediaKind::Avatar).speaking(true)),
+        ])],
+    )]
+}
+
+fn sound_body(cx: &App) -> Vec<AnyElement> {
+    vec![row(
+        "Playing a soundboard sound: with an emoji, without one, a long name beside the status marks",
+        cx,
+        vec![grid(vec![
+            any(with_video("p-camera", "dropbear", MediaKind::Camera, 140.)
+                .sound(Some("\u{1f4ef}"), "Airhorn")),
+            any(tile("p-avatar", "pri", MediaKind::Avatar).sound(None, "Bruh")),
+            any(tile("p-long", "dropbear", MediaKind::Avatar)
+                .sound(
+                    Some("\u{1f3ba}"),
+                    "A sound with a really long name that goes on and on",
+                )
+                .status([MediaStatus::ServerMuted, MediaStatus::Deafened])),
         ])],
     )]
 }
@@ -493,6 +513,8 @@ pub fn stories() -> Vec<Story> {
         story!("kit-media-tile--kinds-tinted", Tinted, kinds_body),
         story!("kit-media-tile--speaking", Dark, speaking_body),
         story!("kit-media-tile--speaking-light", Light, speaking_body),
+        story!("kit-media-tile--sound", Dark, sound_body),
+        story!("kit-media-tile--sound-light", Light, sound_body),
         story!(
             "kit-media-tile--speaking-cropped",
             Dark,

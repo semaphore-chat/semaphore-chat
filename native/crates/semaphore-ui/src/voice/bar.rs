@@ -123,6 +123,7 @@ pub(crate) fn soundboard_anchor(
 ) -> impl IntoElement + use<> {
     let play = controller.clone();
     let retry = controller.clone();
+    let stop = controller.clone();
     let close = controller;
     div().absolute().top_0().right_0().child(
         deferred(
@@ -133,6 +134,7 @@ pub(crate) fn soundboard_anchor(
                     view,
                     SoundboardActions {
                         on_play: Rc::new(move |id, _, _| play.play_sound(id)),
+                        on_stop: Rc::new(move |_, _| stop.stop_sound()),
                         on_retry: Rc::new(move |_, _| retry.retry_soundboard()),
                         on_close: Rc::new(move |_, _| close.toggle_soundboard(false)),
                     },
@@ -533,7 +535,10 @@ mod mic_tests {
     use crate::voice::{CANNOT_SPEAK_REASON, PttState, TileDemand};
     use core::prelude::v1::test;
     use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    use semaphore_core::model::{LocalMediaView, VoiceRoom, VoiceView};
+    use semaphore_core::model::{
+        LoadState, LocalMediaView, SoundboardBlocked, SoundboardSound, SoundboardView, VoiceRoom,
+        VoiceView,
+    };
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
@@ -550,6 +555,12 @@ mod mic_tests {
             self.0.lock().unwrap().push(format!("muted {muted}"));
         }
         fn set_deafened(&self, _: bool) {}
+        fn play_sound(&self, sound_id: String) {
+            self.0.lock().unwrap().push(format!("play {sound_id}"));
+        }
+        fn stop_sound(&self) {
+            self.0.lock().unwrap().push("stop".into());
+        }
         fn leave(&self) {}
         fn set_video_demands(&self, _: Vec<TileDemand>) {}
     }
@@ -597,6 +608,68 @@ mod mic_tests {
             }))
         });
         (rig, recorder)
+    }
+
+    fn board_rig(
+        cx: &mut TestAppContext,
+        blocked: Option<SoundboardBlocked>,
+        cooldown_until_ms: Option<u64>,
+    ) -> (Rig<Host, ()>, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder::default());
+        let controller: Arc<dyn VoiceController> = recorder.clone();
+        let soundboard = SoundboardBar {
+            view: Some(SoundboardView {
+                community_id: "c".into(),
+                state: LoadState::Ready,
+                sounds: vec![SoundboardSound {
+                    id: "s1".into(),
+                    name: "Airhorn".into(),
+                    emoji: None,
+                    file_id: "f".into(),
+                }],
+                playing: Some("s1".into()),
+                blocked,
+                cooldown_until_ms,
+                error: None,
+            }),
+            open: true,
+        };
+        let model = stage(VoiceStatus::Connected, true);
+        let rig = rig(cx, 900., move |_, _| {
+            let (model, controller, soundboard) =
+                (model.clone(), controller.clone(), soundboard.clone());
+            Host(Box::new(move |_, cx| {
+                div()
+                    .pt(px(500.))
+                    .child(voice_bar(
+                        &model,
+                        &soundboard,
+                        false,
+                        controller.clone(),
+                        cx,
+                    ))
+                    .into_any_element()
+            }))
+        });
+        (rig, recorder)
+    }
+
+    #[gpui_kit::test]
+    fn the_board_plays_and_stops(cx: &mut TestAppContext) {
+        let (rig, recorder) = board_rig(cx, None, None);
+        rig.click(cx, "sound-s1");
+        rig.click(cx, "soundboard-stop");
+        assert_eq!(recorder.calls(), ["play s1", "stop"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_blocked_or_cooling_board_plays_nothing_but_still_stops(cx: &mut TestAppContext) {
+        for (blocked, cooldown) in [(Some(SoundboardBlocked::Deafened), None), (None, Some(1))] {
+            let (rig, recorder) = board_rig(cx, blocked, cooldown);
+            rig.click(cx, "sound-s1");
+            rig.click(cx, "soundboard-stop");
+            assert_eq!(recorder.calls(), ["stop"]);
+        }
     }
 
     fn look(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> (String, Option<String>) {

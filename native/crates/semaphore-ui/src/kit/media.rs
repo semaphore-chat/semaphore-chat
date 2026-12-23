@@ -196,6 +196,7 @@ pub struct MediaTile {
     label: SharedString,
     kind: MediaKind,
     speaking: bool,
+    sound: Option<(SharedString, SharedString)>,
     status: Vec<MediaStatus>,
     avatar_file: Option<SharedString>,
     on: Option<Surface>,
@@ -210,6 +211,7 @@ impl MediaTile {
             label: label.into(),
             kind,
             speaking: false,
+            sound: None,
             status: Vec::new(),
             avatar_file: None,
             on: None,
@@ -221,6 +223,16 @@ impl MediaTile {
     /// Someone is talking: the speaking ring, and ", speaking" in the name.
     pub fn speaking(mut self, speaking: bool) -> Self {
         self.speaking = speaking;
+        self
+    }
+
+    /// The soundboard sound the person is playing: its emoji (a speaker without one) and name on a
+    /// chip in the top-left corner, and ", playing <name>" in the tile's name.
+    pub fn sound(mut self, emoji: Option<&str>, name: &str) -> Self {
+        let emoji = emoji
+            .filter(|emoji| !emoji.trim().is_empty())
+            .unwrap_or("\u{1f50a}");
+        self.sound = Some((emoji.to_owned().into(), name.to_owned().into()));
         self
     }
 
@@ -273,7 +285,30 @@ impl RenderOnce for MediaTile {
         let sem = cx.sem().clone();
         let on = Surface::or_current(self.on, cx);
         let behind = tint_base(&sem, on);
-        let name = media_tile_status_label(&self.label, self.speaking, &self.status);
+        let mut name = media_tile_status_label(&self.label, self.speaking, &self.status);
+        if let Some((_, sound)) = &self.sound {
+            name.push_str(", playing ");
+            name.push_str(sound);
+        }
+        // Opaque, clear of the status marks in the other corner.
+        let sound = self.sound.map(|(emoji, sound)| {
+            div()
+                .absolute()
+                .top(px(SPACE_SM))
+                .left(px(SPACE_SM))
+                .flex()
+                .max_w(relative(0.6))
+                .child(
+                    label_text(format!("{emoji} {sound}").into())
+                        .id("media-sound")
+                        .test_support()
+                        .px(px(SPACE_SM))
+                        .py(px(SPACE_XS))
+                        .rounded(px(RADIUS_SM))
+                        .bg(sem.role.surface)
+                        .text_color(sem.role.text),
+                )
+        });
         let initials_from: SharedString = shown_name(&self.label).to_owned().into();
         let video = self.video.filter(|_| self.kind != MediaKind::Avatar);
         // A blank label is named "Unknown user" but draws no line or chip: an empty one would only
@@ -416,6 +451,7 @@ impl RenderOnce for MediaTile {
             )
             // After the frame, so it reads over any picture; before the ring, which is outside.
             .children(status)
+            .children(sound)
             // Last, so nothing in the tile (the corner masks) is ever painted over it.
             .when(self.speaking, |root| {
                 root.children(ring(sem.role.positive, behind))

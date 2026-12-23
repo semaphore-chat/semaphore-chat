@@ -594,6 +594,13 @@ pub fn stories() -> Vec<Story> {
             };
             voice_story(VoiceVideoState::default(), devices, None, window, cx)
         }),
+        Story::new("settings-voice-soundboard-off", |_, window, cx| {
+            let state = VoiceVideoState {
+                soundboard_volume: 0,
+                ..sample_voice()
+            };
+            voice_story(state, sample_devices(), None, window, cx)
+        }),
         Story::new("settings-voice-long-devices", |_, window, cx| {
             let state = VoiceVideoState {
                 input_device: Some("mic-long".into()),

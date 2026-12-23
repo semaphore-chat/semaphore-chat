@@ -175,6 +175,13 @@ impl VoiceVideoSettings {
                 .step(1.)
                 .default_value(0.)
         });
+        let soundboard = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(100.)
+                .step(1.)
+                .default_value(100.)
+        });
         let capture_focus = cx.focus_handle();
         let subscriptions = vec![
             cx.subscribe_in(&quality, window, |this, _, event, _, cx| {
@@ -215,6 +222,16 @@ impl VoiceVideoSettings {
                     });
                 }
             }),
+            cx.subscribe_in(&soundboard, window, |this, _, event, _, cx| {
+                let (SliderEvent::Change(value) | SliderEvent::Release(value)) = event;
+                let SliderValue::Single(value) = value else {
+                    return;
+                };
+                let value = value.round().clamp(0., 100.) as u8;
+                if this.state.soundboard_volume != value {
+                    this.change(cx, |state| state.soundboard_volume = value);
+                }
+            }),
             cx.on_blur(&capture_focus, window, |this, _, cx| {
                 if this.capturing {
                     this.capturing = false;
@@ -244,6 +261,7 @@ impl VoiceVideoSettings {
             output_rows: Vec::new(),
             camera_rows: Vec::new(),
             threshold,
+            soundboard,
             _subscriptions: subscriptions,
         };
         this.sync(window, cx);
@@ -388,6 +406,12 @@ impl VoiceVideoSettings {
                 select.set_selected_index(Some(IndexPath::default().row(index)), window, cx);
             });
         }
+        let soundboard = f32::from(self.state.soundboard_volume);
+        self.soundboard.update(cx, |slider, cx| {
+            if slider.value() != SliderValue::Single(soundboard) {
+                slider.set_value(soundboard, window, cx);
+            }
+        });
         let threshold = f32::from(self.last_threshold);
         self.threshold.update(cx, |slider, cx| {
             if slider.value() != SliderValue::Single(threshold) {
@@ -550,6 +574,7 @@ impl Render for VoiceVideoSettings {
             .child(self.processing(cx))
             .child(self.quality_section(cx))
             .child(self.devices_section(cx))
+            .child(self.soundboard_section(cx))
             .child(self.share(cx));
         tab_page(
             "voice-settings",
@@ -748,6 +773,18 @@ impl VoiceVideoSettings {
                 .disabled(empty)
                 .into_any_element(),
         }
+    }
+
+    fn soundboard_section(&self, cx: &mut Context<Self>) -> Div {
+        section("Soundboard", cx).child(
+            Slider::new(&self.soundboard, "Soundboard volume").format_value(|value| {
+                if value <= 0. {
+                    "Off".into()
+                } else {
+                    format!("{}%", value.round()).into()
+                }
+            }),
+        )
     }
 
     fn devices_section(&self, cx: &mut Context<Self>) -> Div {
