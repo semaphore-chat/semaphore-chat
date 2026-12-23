@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } fr
 import { screen, within } from '@testing-library/react';
 import { AppFrame, Button, Dock, DockItem, TextField, ThreeIslands, type ThreeIslandsProps } from '../../../kit';
 import { renderWithKit } from '../../test-utils/renderWithKit';
+import { cssRulesFor } from '../../test-utils/cssRulesFor';
 import { WIDTH, mockViewport } from './matchMedia';
 import { fakeVisualViewport } from './visualViewport';
 
@@ -460,5 +461,19 @@ describe('ThreeIslands: focus follows the shown pane', () => {
     await view.user.click(screen.getByRole('textbox', { name: 'Message' }));
     await viewport.setWidth(WIDTH.compact);
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+  });
+});
+
+describe('ThreeIslands: the right column width', () => {
+  // jsdom lays nothing out: the columns are read from the grid's rules.
+  const columns = () => cssRulesFor(screen.getByRole('complementary').parentElement!.parentElement!);
+
+  it('is the usual column, and the wider one with rightWide (a thread)', () => {
+    mockViewport(WIDTH.wide);
+    const view = renderWithKit(chat());
+    expect(columns()).toContain('minmax(0, 1fr) 264px');
+    expect(columns()).not.toContain('400px');
+    view.rerender(chat({ rightWide: true }));
+    expect(columns()).toContain('minmax(0, 1fr) 400px');
   });
 });

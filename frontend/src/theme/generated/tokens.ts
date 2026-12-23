@@ -79,6 +79,7 @@ export const tokens = {
     messageGutter: 62,
     leftColumn: 288,
     rightColumn: 264,
+    threadColumn: 400,
     dock: 60,
     dialogSm: 400,
     dialogMd: 560,

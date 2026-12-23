@@ -218,6 +218,8 @@ export interface RightPanel {
   readonly label: string;
   /** The content brings its own header, scrolling and padding (a thread: its list and composer). */
   readonly fill?: boolean;
+  /** A conversation to write in (a thread): the right island is wider for it (the kit's `rightWide`). */
+  readonly wide?: boolean;
   /** The frame asks the screen to close the panel: Escape at wide, or the Sheet's Escape, scrim or Close below. */
   readonly onClose: () => void;
   /**

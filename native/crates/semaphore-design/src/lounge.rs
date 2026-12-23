@@ -210,6 +210,9 @@ pub const LAYOUT_LEFT_COLUMN: f32 = 288.0;
 /// `layout.rightColumn`, px.
 pub const LAYOUT_RIGHT_COLUMN: f32 = 264.0;
 
+/// `layout.threadColumn`, px.
+pub const LAYOUT_THREAD_COLUMN: f32 = 400.0;
+
 /// `layout.dock`, px.
 pub const LAYOUT_DOCK: f32 = 60.0;
 

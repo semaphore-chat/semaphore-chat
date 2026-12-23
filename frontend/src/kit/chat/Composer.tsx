@@ -190,6 +190,13 @@ const Row = styled('div')({
   minWidth: 0,
 });
 
+/**
+ * Under this width (the field box's own, inside its padding, not the window's) the text takes a row of its own above
+ * the buttons: beside them it would get too little to write in. A side panel or a 320 px phone is this narrow.
+ */
+const STACKED_BELOW = 252;
+const STACKED = `@container kit-composer (max-width: ${STACKED_BELOW - 0.02}px)`;
+
 /** The pill the field and its in-field buttons sit in. At one line it is a full pill (`island` is half its height). */
 const FieldBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface }>(({ theme, $on }) => {
   const { palette } = kitTheme(theme);
@@ -198,7 +205,10 @@ const FieldBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Sur
     minWidth: 0,
     display: 'flex',
     alignItems: 'flex-end',
+    flexWrap: 'wrap',
     gap: `${tokens.space.xs}px`,
+    containerType: 'inline-size',
+    containerName: 'kit-composer',
     boxSizing: 'border-box',
     minHeight: `${tokens.control.lg}px`,
     padding: `${tokens.space.xs}px`,
@@ -212,8 +222,10 @@ const Input = styled(InputBase)(({ theme }) => {
   const { palette } = kitTheme(theme);
   const text = tokens.text.body;
   return {
-    flex: '1 1 auto',
+    // A zero basis: beside the buttons the field takes what they leave and never wraps under them.
+    flex: '1 1 0',
     minWidth: 0,
+    [STACKED]: { order: -1, flexBasis: '100%' },
     // Centres one line on the in-field buttons: (button height - line height) / 2 above and below.
     padding: `${(tokens.control.md - text.line) / 2}px ${tokens.space.sm}px`,
     color: palette.text,
@@ -226,10 +238,21 @@ const Input = styled(InputBase)(({ theme }) => {
       resize: 'none',
       color: 'inherit',
       overflowWrap: 'anywhere',
-      '&::placeholder': { color: palette.textDim, opacity: 1 },
+      '&::placeholder': { color: palette.textDim, opacity: 1, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' },
+      // The placeholder is one line, cut with an ellipsis. The autosize measures it as if it wrapped, so the
+      // empty field's height is set here.
+      '&:placeholder-shown': {
+        height: `${text.line}px !important`,
+        overflow: 'hidden',
+        whiteSpace: 'nowrap',
+        textOverflow: 'ellipsis',
+      },
     },
   };
 });
+
+/** Stacked: pushes the buttons after the field to the end of their row. */
+const Spacer = styled('span')({ display: 'none', [STACKED]: { display: 'block', flex: '1 1 0' } });
 
 const Strip = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface }>(({ theme, $on }) => {
   const { palette } = kitTheme(theme);
@@ -503,6 +526,7 @@ export function Composer({
                         },
                 }}
               />
+              <Spacer aria-hidden />
               {emoji}
             </SurfaceContext>
           </FieldBox>

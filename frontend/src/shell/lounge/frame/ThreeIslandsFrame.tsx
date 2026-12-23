@@ -252,6 +252,7 @@ const ThreeIslandsBody = memo(function ThreeIslandsBody({
             onRightClose={panel !== null ? closePanel : () => setRightChoice(false)}
             onRightExited={() => setClosing(null)}
             rightFill={shownPanel?.fill === true}
+            rightWide={shownPanel?.wide === true}
             callBar={callShown && !stageHasCall ? <ShellCall /> : undefined}
             phonePane={stage ? 'centre' : screen.phonePane}
           />
