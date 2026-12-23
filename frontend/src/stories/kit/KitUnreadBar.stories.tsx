@@ -25,7 +25,7 @@ const Body = () => (
       <Region>{bar('1 new message since 3:42 PM')}</Region>
     </Row>
     <Row label="Many">
-      <Region>{bar('128 new messages since Yesterday')}</Region>
+      <Region>{bar('128 new messages since yesterday')}</Region>
     </Row>
     <Row label="First unread not loaded">
       <Region>{bar('40 new messages')}</Region>
