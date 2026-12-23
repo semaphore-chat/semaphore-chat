@@ -6,6 +6,7 @@ import {
   channelAnchoredMessagesQueryKey,
   dmAnchoredMessagesQueryKey,
 } from "../utils/messageQueryKeys";
+import { showNotice } from "../contexts/noticeChannel";
 import { getHttpStatus } from "../utils/httpError";
 
 export const useJumpToMessage = (
@@ -135,9 +136,16 @@ export const useJumpToMessage = (
   // page is not that: what is loaded stays.
   const jumpFailed = !!anchoredResult.error && anchoredResult.messages.length === 0;
   useEffect(() => {
-    if (mode !== "anchored" || !jumpFailed) return;
+    if (mode !== "anchored" || !jumpFailed || !id || !anchorMessageId) return;
+    if (getHttpStatus(anchoredResult.error) === 404) showNotice("That message is no longer here", "info");
+    queryClient.removeQueries({
+      queryKey:
+        type === "channel"
+          ? channelAnchoredMessagesQueryKey(id, anchorMessageId)
+          : dmAnchoredMessagesQueryKey(id, anchorMessageId),
+    });
     setAnchorMessageId(undefined);
-  }, [mode, jumpFailed]);
+  }, [mode, jumpFailed, id, anchorMessageId, anchoredResult.error, type, queryClient]);
 
   const activeResult = mode === "anchored" && !jumpFailed ? anchoredResult : normalResult;
   const effectiveMode = mode === "anchored" && !jumpFailed ? "anchored" : "normal";

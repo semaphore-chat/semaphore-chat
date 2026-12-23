@@ -423,6 +423,16 @@ function Uploading(): null {
 }
 export const UploadTiles = story({ extra: <Uploading /> });
 
+/** A jump (search, pin, notification) to a message that was deleted: the app's notice says so. */
+export const JumpToDeleted = story({
+  search: '?highlight=deleted-message',
+  handlers: [
+    http.get(`/api/messages/channel/${CHANNEL}/around/:messageId`, () =>
+      HttpResponse.json({ statusCode: 404, message: 'Message not found' }, { status: 404 }),
+    ),
+  ],
+});
+
 /** Forty messages, the first of which were read: the unread divider is above the view, so the bar shows. */
 const unreadCounts = (lastReadMessageId: string, unreadCount: number) =>
   http.get('/api/read-receipts/unread-counts', () =>

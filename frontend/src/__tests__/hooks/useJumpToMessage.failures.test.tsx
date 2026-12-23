@@ -1,4 +1,4 @@
-/** A failed older page keeps what is loaded. */
+/** A failed older page keeps what is loaded; a jump to a message that is gone says so. */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
 import { QueryClientProvider } from '@tanstack/react-query';
@@ -6,7 +6,9 @@ import React from 'react';
 import { useJumpToMessage } from '../../hooks/useJumpToMessage';
 import { createMessage, createTestQueryClient } from '../test-utils';
 import { messagesControllerFindAllForChannel, messagesControllerFindAroundForChannel } from '../../api-client/sdk.gen';
+import { showNotice } from '../../contexts/noticeChannel';
 
+vi.mock('../../contexts/noticeChannel', () => ({ showNotice: vi.fn() }));
 vi.mock('../../api-client/sdk.gen', () => ({
   messagesControllerFindAllForChannel: vi.fn(),
   messagesControllerFindAllForGroup: vi.fn(),
@@ -54,4 +56,12 @@ describe('useJumpToMessage failures', () => {
     expect(result.current.error).toBeNull();
   });
 
+  it('a jump to a deleted message says so and shows the latest messages', async () => {
+    list.mockResolvedValue(latest as never);
+    around.mockRejectedValue({ statusCode: 404, message: 'Message not found' });
+    const { result } = renderHook(() => useJumpToMessage('channel', 'c1', 'gone'), { wrapper: wrapper() });
+    await waitFor(() => expect(showNotice).toHaveBeenCalledWith('That message is no longer here', 'info'));
+    expect(result.current.mode).toBe('normal');
+    expect(showNotice).toHaveBeenCalledTimes(1);
+  });
 });
