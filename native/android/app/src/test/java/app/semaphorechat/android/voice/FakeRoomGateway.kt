@@ -288,11 +288,11 @@ class FakeRoomGateway : RoomGateway {
     }
 
     /** The clips that played on a track of their own, the playout not having taken them. */
-    class Spoken(val clip: SoundboardClip, var gain: Float) : ClipVoice {
+    class Spoken(val clip: SoundboardClip, var heard: Float) : ClipVoice {
         var stopped = false
 
         override fun setGain(gain: Float) {
-            this.gain = gain
+            heard = gain
         }
 
         override fun stop() {
