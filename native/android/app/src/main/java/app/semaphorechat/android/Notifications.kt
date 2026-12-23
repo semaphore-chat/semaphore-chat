@@ -69,6 +69,9 @@ interface Notifier {
      */
     fun friendRequest(alert: FriendRequestAlert) = Unit
 
+    /** The requests are on screen (Friends > Pending): their alerts go. */
+    fun friendRequestsSeen() = Unit
+
     object None : Notifier {
         override fun show(notification: OsNotification) = Unit
         override fun withdraw(tag: String) = Unit
@@ -541,10 +544,7 @@ class AndroidNotifier(
             .setAutoCancel(true)
             .setContentIntent(tap(alert.tag, extras))
         // Actions only for a known account: their intents say whose they are.
-        if (whose != null) {
-            builder.addAction(NotificationActions.friendAction(context, alert.friendshipId, accept = true, whose))
-            builder.addAction(NotificationActions.friendAction(context, alert.friendshipId, accept = false, whose))
-        }
+        if (whose != null) addFriendActions(builder, alert.friendshipId, whose)
         try {
             manager.notify(alert.tag, 0, builder.build())
             gone.remove(alert.tag)
@@ -557,9 +557,29 @@ class AndroidNotifier(
     }
 
     /** Accept or Decline didn't go: the request's notification stays and says so, silently. */
-    override fun friendRequestFailed(tag: String, text: String): Unit = synchronized(LOCK) {
-        val active = showing(tag) ?: return@synchronized
-        repost(tag, NotificationCompat.Builder(context, active.notification).setContentText(text))
+    /** Accept or Decline is on its way: the buttons go, silently, so only one answer is sent. */
+    override fun friendRequestSending(action: FriendAction): Unit = synchronized(LOCK) {
+        val active = showing(action.tag) ?: return@synchronized
+        repost(action.tag, NotificationCompat.Builder(context, active.notification).clearActions())
+    }
+
+    /** Accept or Decline didn't go: the request's notification stays, says so and offers them again. */
+    override fun friendRequestFailed(action: FriendAction, text: String): Unit = synchronized(LOCK) {
+        val active = showing(action.tag) ?: return@synchronized
+        val builder = NotificationCompat.Builder(context, active.notification).setContentText(text).clearActions()
+        action.owner?.let { addFriendActions(builder, action.friendshipId, it) }
+        repost(action.tag, builder)
+    }
+
+    private fun addFriendActions(builder: NotificationCompat.Builder, friendshipId: String, whose: PushOwner) {
+        builder.addAction(NotificationActions.friendAction(context, friendshipId, accept = true, whose))
+        builder.addAction(NotificationActions.friendAction(context, friendshipId, accept = false, whose))
+    }
+
+    /** The ledger's too: one posted a moment ago may not be listed yet. */
+    override fun friendRequestsSeen(): Unit = synchronized(LOCK) {
+        val active = listed(manager).mapNotNull { it.tag }.filter { it.startsWith(FRIEND_REQUEST_TAG_PREFIX) }
+        (FriendRequestLedger.all(context) + active).distinct().forEach(::cancel)
     }
 
     /** The reply joins the conversation's notification, silently, and its spinner stops. */

@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.app.Service
 import androidx.core.app.NotificationCompat
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +20,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -178,13 +180,59 @@ class FriendRequestNotifierRobolectricTest {
     fun aRefusedAnswerIsSaidOnTheNotification() {
         val notifier = notifier()
         notifier.friendRequest(alert())
-        notifier.friendRequestFailed(alert().tag, "Something went wrong")
+        val accept = FriendAction(id(1), true, me)
+        notifier.friendRequestFailed(accept, "Something went wrong")
         val shown = checkNotNull(posted())
         assertEquals("Something went wrong", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
         assertEquals(2, shown.actions.size)
         notifier.withdraw(alert().tag)
-        notifier.friendRequestFailed(alert().tag, "Something went wrong")
+        notifier.friendRequestFailed(accept, "Something went wrong")
         assertNull("nothing to update, nothing posted", posted())
+    }
+
+    @Test
+    fun aTapTakesTheButtonsSilentlyAndAFailureBringsThemBack() {
+        val notifier = notifier()
+        notifier.friendRequest(alert())
+        notifier.friendRequestSending(FriendAction(id(1), true, me))
+        val sending = checkNotNull(posted())
+        assertTrue("no buttons while it is sent", sending.actions.isNullOrEmpty())
+        assertEquals("Sent you a friend request", sending.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertEquals("silently", Notification.GROUP_ALERT_SUMMARY, sending.groupAlertBehavior)
+        notifier.friendRequestFailed(FriendAction(id(1), true, me), "Something went wrong")
+        val back = checkNotNull(posted()).actions
+        assertEquals(listOf("Accept", "Decline"), back.map { it.title.toString() })
+        val parsed = back.map { action ->
+            val intent = shadowOf(action.actionIntent).savedIntent
+            NotificationActions.parseFriend(intent.action, intent.extras)
+        }
+        assertEquals(listOf(FriendAction(id(1), true, me), FriendAction(id(1), false, me)), parsed)
+    }
+
+    @Test
+    fun theRequestsOnScreenTakeEveryRequestsAlertAndNothingElse() {
+        val notifier = notifier()
+        notifier.friendRequest(alert(1))
+        notifier.friendRequest(alert(2))
+        TestNotification.post(app)
+        notifier().friendRequestsSeen()
+        assertNull(posted(1))
+        assertNull(posted(2))
+        assertEquals(listOf(TestNotification.TAG), manager.activeNotifications.map { it.tag })
+        notifier.friendRequest(alert(1))
+        assertNull("and a redelivery stays down", posted(1))
+    }
+
+    @Test
+    fun theRedeliveredTapRestoresTheButtonsAndSendsNothing() {
+        notifier().friendRequest(alert())
+        notifier().friendRequestSending(FriendAction(id(1), true, me))
+        val intent = NotificationActions.friendIntent(app, id(1), true, me)
+        val service = Robolectric.buildService(NotificationActionService::class.java).create().get()
+        service.onStartCommand(intent, Service.START_FLAG_REDELIVERY, 1)
+        assertEquals(2, checkNotNull(posted()).actions?.size)
+        assertEquals(SHARE_NOT_CONNECTED, checkNotNull(posted()).extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        assertTrue(shadowOf(service).isStoppedBySelf)
     }
 
     @Test

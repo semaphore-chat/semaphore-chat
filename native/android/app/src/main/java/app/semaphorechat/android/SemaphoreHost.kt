@@ -55,6 +55,13 @@ const val BROWSER_SIGN_IN_LINK = "app.semaphorechat.android://sign-in"
 
 private const val TAG = "SemaphoreHost"
 
+/**
+ * The started host's core, told that nothing is on screen. Core's "focused" is a conversation on
+ * screen, which a screen sets when it shows one. It starts as true, so a process with no window
+ * would raise no friend request alert.
+ */
+internal fun unfocusedCore(started: MobileHost) = started.core().also { it.setFocused(false) }
+
 object SemaphoreHost {
     private val lock = Mutex()
 
@@ -431,10 +438,7 @@ object SemaphoreHost {
             events,
             engine,
         )
-        val core = started.core()
-        // Core's "focused" is a conversation on screen, which a screen sets when it shows one. It
-        // starts as true, so a process with no window would raise no friend request alert.
-        core.setFocused(false)
+        val core = unfocusedCore(started)
         mediaCore.core = core
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))

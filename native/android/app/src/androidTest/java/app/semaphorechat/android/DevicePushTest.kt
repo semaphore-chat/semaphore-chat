@@ -49,6 +49,8 @@ import java.net.URI
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
+import uniffi.semaphore.FriendRequestAlert
+import uniffi.semaphore.UserView
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -417,6 +419,12 @@ class DevicePushTest {
                 send()
                 until("the second request's notification") { friendRequests().size == 1 }
                 val second = friendRequests().single().notification
+                // Another one's, which only Friends > Pending showing takes down.
+                val other = UUID.randomUUID().toString()
+                AndroidNotifier(context).friendRequest(
+                    FriendRequestAlert(other, "friend-request:$other", "Ada", "Sent you a friend request", UserView(sender, "ada", "Ada", null), 0),
+                )
+                until("both alerts") { friendRequests().size == 2 }
                 instrumentation.uiAutomation.adoptShellPermissionIdentity()
                 try {
                     val options = ActivityOptions.makeBasic()
@@ -429,6 +437,7 @@ class DevicePushTest {
                 }
                 until("Friends") { session.model.navigator.top == Route.Friends }
                 assertEquals(FriendsTab.Pending, session.model.store.friends.model.value.tab)
+                until("Pending on screen takes every request's alert") { friendRequests().isEmpty() }
                 // Back on screen, the app re-checks how to deliver, which starts the service again:
                 // let that finish before the teardown stops it.
                 waitFor(hasText(FriendsText.ADD_FRIEND).or(hasContentDescription(FriendsText.ADD_FRIEND)))

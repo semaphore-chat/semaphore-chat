@@ -224,8 +224,11 @@ interface ActionNotifier {
     /** Another account's notification, or an answered request's: it goes. */
     fun withdraw(tag: String)
 
-    /** Accept or Decline didn't go: the request's notification stays and says [text]. */
-    fun friendRequestFailed(tag: String, text: String)
+    /** Accept or Decline is on its way: the request's notification loses its buttons, silently. */
+    fun friendRequestSending(action: FriendAction)
+
+    /** It didn't go: the request's notification stays, says [text] and has its buttons again. */
+    fun friendRequestFailed(action: FriendAction, text: String)
 }
 
 enum class ReplyFailure { NOT_SIGNED_IN, NOT_SENT }
@@ -247,17 +250,26 @@ class NotificationActionHandler(
     }
 
     /**
-     * Accepts or declines the request. Answered, or no longer there to answer (404, 409): the
-     * notification goes. Any other failure keeps it, with the shared failure text.
+     * Accepts or declines the request. Its buttons go while that runs. Answered, or a refused
+     * answer (403, 404, 409): the notification goes. Any other failure, or being cancelled, keeps
+     * it with its buttons and says what happened.
      */
-    suspend fun friend(action: FriendAction): Boolean {
+    suspend fun friend(action: FriendAction): Boolean = try {
+        notifier.friendRequestSending(action)
+        answer(action)
+    } catch (cancelled: CancellationException) {
+        withContext(NonCancellable) { notifier.friendRequestFailed(action, SHARE_NOT_CONNECTED) }
+        throw cancelled
+    }
+
+    private suspend fun answer(action: FriendAction): Boolean {
         val core = try {
             coreFor(action.tag, action.owner)
         } catch (_: NotYours) {
             return false
         }
         if (core == null) {
-            notifier.friendRequestFailed(action.tag, SERVER_ERROR_FALLBACK)
+            notifier.friendRequestFailed(action, SHARE_NOT_CONNECTED)
             return false
         }
         try {
@@ -265,8 +277,10 @@ class NotificationActionHandler(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failed: Exception) {
-            if (httpStatus(failed) !in GONE) {
-                notifier.friendRequestFailed(action.tag, SERVER_ERROR_FALLBACK)
+            val status = httpStatus(failed)
+            if (status !in GONE) {
+                // No status: no server answered.
+                notifier.friendRequestFailed(action, if (status == null) SHARE_NOT_CONNECTED else SERVER_ERROR_FALLBACK)
                 return false
             }
         }
@@ -379,8 +393,8 @@ class NotificationActionHandler(
         const val SEND_TIMEOUT_MS = 60_000L
         const val POLL_MS = 250L
 
-        /** The statuses of a request that is no longer there to answer. */
-        private val GONE = setOf(404, 409)
+        /** The statuses of a refused answer: asking again would not change it. */
+        private val GONE = setOf(403, 404, 409)
 
         /** Core's code for a send the session's end cleared (`send::session_ended`). */
         const val SESSION_ENDED = "SESSION_ENDED"

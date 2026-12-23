@@ -1095,7 +1095,8 @@ class AppFlowJvmTest {
     }
 
     private class Replies : ActionNotifier {
-        override fun friendRequestFailed(tag: String, text: String) = Unit
+        override fun friendRequestSending(action: FriendAction) = Unit
+        override fun friendRequestFailed(action: FriendAction, text: String) = Unit
         val sent = CopyOnWriteArrayList<String>()
         val failed = CopyOnWriteArrayList<ReplyFailure>()
         override fun replied(target: ActionTarget, text: String) {

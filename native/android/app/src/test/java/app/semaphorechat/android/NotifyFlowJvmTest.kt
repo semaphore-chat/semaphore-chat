@@ -25,6 +25,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
+import uniffi.semaphore.LoadState
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.NotificationKind
@@ -236,13 +237,14 @@ class NotifyFlowJvmTest {
         fun cancel() = control("friend_request", """{"senderId":"$sender","kind":"cancel"}""")
         var pending = false
         try {
-            val core = host.core()
+            // As SemaphoreHost does at its start.
+            val core = unfocusedCore(host)
             CoreStore(core, scope, pipe.events, notifier = notifier, inForeground = onScreen::get)
-            // As SemaphoreHost does at its start: core assumes a focused window until told.
-            core.setFocused(false)
             runBlocking { core.signIn(server!!, "me", "pw") }
-            until("sign-in and the socket") {
-                core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED
+            until("sign-in, the socket and the settings") {
+                core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED &&
+                    // Not loaded yet, core holds an alert and a cancel drops it before the screen gate.
+                    core.notificationSettings().state == LoadState.Ready
             }
 
             // On screen: nothing. Its cancel's withdrawal shows it was handled.
@@ -256,8 +258,6 @@ class NotifyFlowJvmTest {
             onScreen.set(false)
             send()
             pending = true
-            runCatching { until("the alert") { notifier.requests.isNotEmpty() } }
-                .onFailure { println("DEBUG ${core.notificationSettings()} ${core.connection()} ${notifier.withdrawn}") }
             until("the alert") { notifier.requests.isNotEmpty() }
             val alert = notifier.requests.single()
             assertEquals("friend-request:${alert.friendshipId}", alert.tag)
