@@ -1000,8 +1000,9 @@ fn action_stories() -> Vec<Story> {
             actions_story(
                 MEMBER,
                 |list, _, cx| {
+                    let after = fixture::actions().into_iter().find(|row| row.seq == 3);
                     let marker = UnreadMarker {
-                        after_message_id: String::new(),
+                        after_message_id: after.and_then(|row| row.id).unwrap_or_default(),
                         after_seq: Some(3),
                         unread_count: 3,
                         mention_count: 1,
