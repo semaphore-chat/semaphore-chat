@@ -1271,6 +1271,12 @@ impl LiveKitEngine {
         self.inner.delay_mic_publish_ms.store(ms, Ordering::SeqCst);
     }
 
+    /// Tests: event sounds asked for or playing now.
+    #[doc(hidden)]
+    pub fn event_sounds_for_test(&self) -> usize {
+        lock(&self.inner.event_sounds).len()
+    }
+
     /// Tests: a mic the room took away is taken down here too, and nothing is still at it.
     #[doc(hidden)]
     pub fn mic_withdrawn_for_test(&self) -> bool {

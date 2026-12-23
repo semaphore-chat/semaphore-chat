@@ -847,6 +847,104 @@ async fn a_server_mute_holds_against_every_local_change_from_any_thread() {
     .await;
 }
 
+/// #1309: an event's sound is heard here only, whatever the mic does, and publishes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_sound_is_heard_here_alone_and_publishes_no_track() {
+    let url = server!();
+    let room = room_name("eventsound");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    let b = Peer::join(&url, &room, "b", 743.0).await;
+    eventually("b hears a", WAIT, || b.tap.rms_at(523.0) > HEARD_RMS).await;
+    a.engine.set_muted(true);
+    let play = |id: &str, seconds| {
+        a.engine.play_sound_event(
+            id.into(),
+            "b".into(),
+            format!("file-{seconds}"),
+            tone_wav(SOUND_HZ, seconds),
+            5_000,
+        )
+    };
+    let heard = || a.tap.rms_at(SOUND_HZ) > HEARD_RMS;
+    let silent = || a.tap.rms_at(SOUND_HZ) < SILENT_RMS;
+
+    assert_eq!(play("p1", 20.0).await.expect("plays"), Some(20_000));
+    eventually("a hears it", WAIT, heard).await;
+    assert!(b.tap.rms_at(SOUND_HZ) < SILENT_RMS, "nothing was sent");
+    assert!(server_api::track_sids(&url, &room, "a", "UNKNOWN").is_empty());
+    assert_eq!(a.snapshot().voice.local.soundboard, None);
+
+    a.engine.set_deafened(true);
+    eventually("deafened", WAIT, silent).await;
+    a.engine.set_deafened(false);
+    eventually("back where it is", WAIT, heard).await;
+    a.engine.set_soundboard_muted("b".into(), true);
+    eventually("their soundboard muted", WAIT, silent).await;
+    assert!(a.tap.rms_at(743.0) > HEARD_RMS, "their voice stays");
+    a.engine.set_soundboard_muted("b".into(), false);
+    a.engine.set_soundboard_volume(0);
+    eventually("volume 0", WAIT, silent).await;
+    assert!(a.tap.rms_at(743.0) > HEARD_RMS);
+    a.engine.set_soundboard_volume(100);
+    a.engine.set_participant_volume("b", 0);
+    eventually("muted for me", WAIT, silent).await;
+    a.engine.set_participant_volume("b", 100);
+    eventually("heard again", WAIT, heard).await;
+
+    a.engine.stop_sound_event("p1".into());
+    eventually("stopped", WAIT, silent).await;
+    assert_eq!(a.engine.event_sounds_for_test(), 0);
+
+    // Many short ones leave nothing behind, and a stopped or late one never starts.
+    for n in 0..30 {
+        play(&format!("short-{n}"), 0.1).await.expect("plays");
+    }
+    eventually("they end by themselves", WAIT, || {
+        a.engine.event_sounds_for_test() == 0
+    })
+    .await;
+    let (played, ()) = tokio::join!(play("stopped", 3.0), async {
+        a.engine.stop_sound_event("stopped".into());
+    });
+    assert_eq!(played.expect("cancelled, not failed"), None);
+    assert!(
+        a.engine
+            .play_sound_event(
+                "junk".into(),
+                "b".into(),
+                "junk".into(),
+                b"junk".to_vec(),
+                5_000
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        a.engine
+            .play_sound_event(
+                "long".into(),
+                "b".into(),
+                "long".into(),
+                tone_wav(SOUND_HZ, 31.0),
+                5_000
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(a.engine.event_sounds_for_test(), 0);
+
+    // Alone in the call, it is still heard; leaving ends it, and nothing starts after.
+    b.engine.disconnect().await;
+    eventually("alone", WAIT, || a.snapshot().voice.participants.len() == 1).await;
+    play("p2", 20.0).await.expect("plays");
+    eventually("heard alone", WAIT, heard).await;
+    a.engine.disconnect().await;
+    assert_eq!(a.engine.event_sounds_for_test(), 0);
+    eventually("leaving silences it", WAIT, silent).await;
+    assert_eq!(play("p3", 1.0).await.expect("no call, no sound"), None);
+    assert_eq!(a.engine.event_sounds_for_test(), 0);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_sound_that_is_still_starting_cancels_it() {
     let url = server!();
