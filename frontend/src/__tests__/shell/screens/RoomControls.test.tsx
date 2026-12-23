@@ -209,6 +209,39 @@ describe('RoomControlsView: the mic a reconnect left off', () => {
   });
 });
 
+describe('RoomControlsView while reconnecting', () => {
+  const reconnecting = () => fakeCallBarModel({ phase: 'reconnecting', reconnectAttempt: 1 });
+
+  it('camera and share are unavailable, say why, and a press asks them to say so', async () => {
+    const camera = { on: false, toggle: vi.fn() };
+    const share = { on: false, toggle: vi.fn() };
+    const { user } = renderWithKit(<RoomControlsView model={reconnecting()} camera={camera} share={share} />);
+    for (const name of ['Turn camera on', 'Share your screen']) {
+      const button = screen.getByRole('button', { name });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription('Unavailable while reconnecting');
+      await user.click(button);
+    }
+    // The voice layer answers each with its notice (toggleCameraUnified, toggleScreenShareUnified)
+    expect(camera.toggle).toHaveBeenCalledTimes(1);
+    expect(share.toggle).toHaveBeenCalledTimes(1);
+  });
+
+  it('on a phone the More row for sharing is off and says why', () => {
+    layout.range = 'phone';
+    renderWithKit(
+      <RoomControlsView
+        model={reconnecting()}
+        share={{ on: false, toggle: noop }}
+        more={[{ id: 'share', label: 'Share your screen', icon: 'ScreenShare', onSelect: noop }]}
+        moreOpen
+      />,
+    );
+    expect(screen.getByRole('button', { name: /share your screen/i })).toBeDisabled();
+    expect(screen.getByText('Unavailable while reconnecting')).toBeInTheDocument();
+  });
+});
+
 describe('RoomControlsView: Capture replay', () => {
   it('is offered only while a capture control is given, and opens it', () => {
     layout.range = 'wide';

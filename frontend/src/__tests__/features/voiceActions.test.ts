@@ -917,6 +917,53 @@ describe('voiceActions', () => {
     });
   });
 
+  describe('saying why the camera or a share did not start', () => {
+    const error = (name: string, message = 'x') => Object.assign(new Error(message), { name });
+
+    it.each([
+      ['NotAllowedError', "Couldn't open your camera. Check the browser's permission and try again."],
+      ['NotFoundError', 'No camera found.'],
+      ['NotReadableError', "Couldn't open your camera."],
+    ])('camera %s', async (name, message) => {
+      mockLocalParticipant.setCameraEnabled.mockRejectedValueOnce(error(name));
+      const deps = createMockDeps();
+      await expect(toggleCameraUnified(deps)).rejects.toThrow();
+      expect(deps.showNotification).toHaveBeenCalledExactlyOnceWith(message, 'error');
+    });
+
+    it('a cancelled share picker stays silent', async () => {
+      vi.mocked(publishScreenShare).mockRejectedValueOnce(error('NotAllowedError', 'Permission denied'));
+      const deps = createMockDeps();
+      await expect(toggleScreenShareUnified(deps)).rejects.toThrow();
+      expect(deps.showNotification).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        error('NotAllowedError', 'Permission denied by system'),
+        "Couldn't share your screen. Check the browser's and the system's permission.",
+      ],
+      [error('InvalidStateError', 'getDisplayMedia() requires transient activation'), "Couldn't share your screen."],
+    ])('a refused share says so (%s)', async (refused, message) => {
+      vi.mocked(publishScreenShare).mockRejectedValueOnce(refused);
+      const deps = createMockDeps();
+      await expect(toggleScreenShareUnified(deps)).rejects.toThrow();
+      expect(deps.showNotification).toHaveBeenCalledExactlyOnceWith(message, 'error');
+    });
+
+    it.each([
+      ['camera', toggleCameraUnified],
+      ['share', toggleScreenShareUnified],
+    ])('a %s press while reconnecting says so', async (_what, toggle) => {
+      const deps = createMockDeps({ room: { ...mockRoomInstance, state: 'reconnecting' } });
+      await expect(toggle(deps)).rejects.toThrow('Room is not connected');
+      expect(deps.showNotification).toHaveBeenCalledExactlyOnceWith(
+        "You're reconnecting. Try again once you're back in the call.",
+        'error',
+      );
+    });
+  });
+
   describe('device change handling (#346)', () => {
     const params = {
       channelId: 'ch-1',
