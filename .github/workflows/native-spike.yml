@@ -179,6 +179,22 @@ jobs:
           name: native-results
           path: native/results/
 
+  # native/fixtures/cache against a fresh export of the web client at contract/PIN: a fixture
+  # edited by hand, or a pin moved without a re-export, fails here. Its own job: it needs only the
+  # frontend image, and reports without waiting for the Rust build.
+  cache-vectors:
+    name: Cache vectors match the pinned web client
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # export-web.sh checks out the pinned commit.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check
+        run: native/scripts/gen-cache-vectors.sh --check
+
   core-mobile:
     name: semaphore-core on Android and iOS
     runs-on: ubuntu-latest

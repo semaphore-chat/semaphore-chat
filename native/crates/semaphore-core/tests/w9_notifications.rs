@@ -236,3 +236,34 @@ async fn a_thread_reads_no_notifications() {
     rig.core.run_until_idle().await;
     assert_eq!(read_ids(&rig), before);
 }
+
+/// The mention badge is bumped at once, and the server's count then has the last word: a read that
+/// had already counted the row would otherwise leave it counted twice.
+#[tokio::test]
+async fn an_unread_mention_reads_the_unread_counts_again() {
+    let rig = rig_with(vec![]).await;
+    rig.core.run_until_idle().await;
+    let reads = rig
+        .backend
+        .unread_requests
+        .load(std::sync::atomic::Ordering::SeqCst);
+    rig.core.ingest(RealtimeEvent::Event {
+        name: "newNotification".into(),
+        payload: json!({
+            "notificationId": "n-9", "type": "USER_MENTION", "messageId": "msg-9",
+            "channelId": "elsewhere", "communityId": "comm", "channelName": "random",
+            "authorId": "u-ava",
+            "author": { "id": "u-ava", "username": "ava", "displayName": "Ava", "avatarUrl": null },
+            "createdAt": "2026-09-22T18:00:00.000Z", "read": false,
+            "message": { "id": "msg-9", "channelId": "elsewhere",
+                "spans": [{ "type": "PLAINTEXT", "text": "look" }] },
+        }),
+    });
+    rig.core.run_until_idle().await;
+    assert_eq!(
+        rig.backend
+            .unread_requests
+            .load(std::sync::atomic::Ordering::SeqCst),
+        reads + 1
+    );
+}

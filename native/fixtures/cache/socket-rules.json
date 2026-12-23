@@ -1,5 +1,41 @@
 {
   "events": {
+    "aliasGroupCreated": {
+      "invalidate": [
+        "aliasGroupsControllerGetAliasGroup",
+        "aliasGroupsControllerGetCommunityAliasGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "aliasGroupDeleted": {
+      "invalidate": [
+        "aliasGroupsControllerGetAliasGroup",
+        "aliasGroupsControllerGetCommunityAliasGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "aliasGroupMembersUpdated": {
+      "invalidate": [
+        "aliasGroupsControllerGetAliasGroup",
+        "aliasGroupsControllerGetCommunityAliasGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "aliasGroupUpdated": {
+      "invalidate": [
+        "aliasGroupsControllerGetAliasGroup",
+        "aliasGroupsControllerGetCommunityAliasGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "channelCreated": {
       "invalidate": [
         "channelsControllerFindAllForCommunity"
@@ -33,6 +69,7 @@
         "channelPermissionsControllerListChannelPermissions",
         "channelsControllerFindAllForCommunity",
         "channelsControllerFindOne:id",
+        "membershipControllerFindViewersForChannel",
         "voicePresenceControllerGetChannelPresence:channelId"
       ],
       "remove": [],
@@ -72,6 +109,22 @@
       "reset": [],
       "set": []
     },
+    "customEmojiCreated": {
+      "invalidate": [
+        "customEmojiControllerListCommunityEmojis:communityId"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "customEmojiDeleted": {
+      "invalidate": [
+        "customEmojiControllerListCommunityEmojis:communityId"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "deleteMessage": {
       "invalidate": [],
       "remove": [
@@ -82,6 +135,51 @@
         "messagesControllerFindAllForChannel:channelId",
         "messagesControllerFindAllForGroup:groupId"
       ]
+    },
+    "desktopSignIn": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "dmGroupCreated": {
+      "invalidate": [
+        "directMessagesControllerFindDmGroup",
+        "directMessagesControllerFindUserDmGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "dmGroupMemberAdded": {
+      "invalidate": [
+        "directMessagesControllerFindDmGroup",
+        "directMessagesControllerFindUserDmGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "dmGroupMemberLeft": {
+      "invalidate": [
+        "directMessagesControllerFindDmGroup",
+        "directMessagesControllerFindUserDmGroups"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "dmVoiceCallDeclined": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "dmVoiceCallEnded": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
     },
     "dmVoiceCallStarted": {
       "invalidate": [
@@ -123,9 +221,88 @@
       "reset": [],
       "set": []
     },
+    "friendRemoved": {
+      "invalidate": [
+        "friendsControllerGetFriends",
+        "friendsControllerGetFriendshipStatus",
+        "friendsControllerGetPendingRequests"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "friendRequestAccepted": {
+      "invalidate": [
+        "friendsControllerGetFriends",
+        "friendsControllerGetFriendshipStatus",
+        "friendsControllerGetPendingRequests"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "friendRequestCancelled": {
+      "invalidate": [
+        "friendsControllerGetFriends",
+        "friendsControllerGetFriendshipStatus",
+        "friendsControllerGetPendingRequests"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "friendRequestDeclined": {
+      "invalidate": [
+        "friendsControllerGetFriends",
+        "friendsControllerGetFriendshipStatus",
+        "friendsControllerGetPendingRequests"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "friendRequestNotify": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "friendRequestSent": {
+      "invalidate": [
+        "friendsControllerGetFriends",
+        "friendsControllerGetFriendshipStatus",
+        "friendsControllerGetPendingRequests"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "instanceRolesUpdated": {
+      "invalidate": [
+        "rolesControllerGetMyInstanceRoles"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "memberAddedToCommunity": {
       "invalidate": [
-        "communityControllerFindAllMine"
+        "communityControllerFindAllMine",
+        "membershipControllerFindOnline:communityId",
+        "rolesControllerGetRoleStyles:communityId"
+      ],
+      "remove": [],
+      "reset": [
+        "membershipControllerFindOnline:communityId",
+        "rolesControllerGetRoleStyles:communityId"
+      ],
+      "set": []
+    },
+    "memberLeftCommunity": {
+      "invalidate": [
+        "channelsControllerFindAllForCommunity:communityId",
+        "communityControllerFindAllMine",
+        "communityControllerFindOne:id"
       ],
       "remove": [],
       "reset": [],
@@ -182,7 +359,9 @@
       ]
     },
     "newNotification": {
-      "invalidate": [],
+      "invalidate": [
+        "readReceiptsControllerGetUnreadCounts"
+      ],
       "remove": [],
       "reset": [],
       "set": [
@@ -199,18 +378,61 @@
         "threadsControllerGetReplies:parentMessageId"
       ]
     },
+    "notificationDismissed": {
+      "invalidate": [
+        "notificationsControllerGetNotifications",
+        "notificationsControllerGetUnreadCount",
+        "readReceiptsControllerGetUnreadCounts"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "notificationRead": {
-      "invalidate": [],
+      "invalidate": [
+        "notificationsControllerGetUnreadCount"
+      ],
       "remove": [],
       "reset": [],
       "set": [
-        "notificationsControllerGetNotifications",
-        "notificationsControllerGetUnreadCount"
+        "notificationsControllerGetNotifications"
       ]
     },
     "notificationSettingsUpdated": {
       "invalidate": [
         "notificationsControllerGetSettings"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "notificationsRead": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "privateChannelAdded": {
+      "invalidate": [
+        "channelPermissionsControllerGetMyChannelPermissions",
+        "channelPermissionsControllerGetMyCommunityChannelPermissions",
+        "channelPermissionsControllerGetOverwrites",
+        "channelPermissionsControllerListChannelPermissions",
+        "channelsControllerFindAllForCommunity:communityId",
+        "channelsControllerGetMentionableChannels"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "privateChannelRemoved": {
+      "invalidate": [
+        "channelPermissionsControllerGetMyChannelPermissions",
+        "channelPermissionsControllerGetMyCommunityChannelPermissions",
+        "channelPermissionsControllerGetOverwrites",
+        "channelPermissionsControllerListChannelPermissions",
+        "channelsControllerFindAllForCommunity:communityId",
+        "channelsControllerGetMentionableChannels"
       ],
       "remove": [],
       "reset": [],
@@ -237,7 +459,9 @@
       ]
     },
     "readReceiptUpdated": {
-      "invalidate": [],
+      "invalidate": [
+        "readReceiptsControllerGetDmPeerReads:directMessageGroupId"
+      ],
       "remove": [],
       "reset": [],
       "set": [
@@ -257,27 +481,49 @@
       "reset": [],
       "set": []
     },
+    "replayClipFailed": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "replayClipReady": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "roleAssigned": {
       "invalidate": [
         "channelPermissionsControllerGetMyChannelPermissions",
         "channelPermissionsControllerGetMyCommunityChannelPermissions",
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
+        "channelsControllerFindAllForCommunity",
         "membershipControllerFindAllForCommunity",
-        "membershipControllerGetMembers",
+        "membershipControllerFindOne",
+        "membershipControllerFindOnline:communityId",
+        "membershipControllerFindViewersForChannel",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
+        "rolesControllerGetRoleStyles:communityId",
         "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
-      "reset": [],
+      "reset": [
+        "membershipControllerFindOnline:communityId",
+        "rolesControllerGetRoleStyles:communityId"
+      ],
       "set": []
     },
     "roleCreated": {
       "invalidate": [
         "membershipControllerFindAllForCommunity",
-        "rolesControllerGetCommunityRoles"
+        "membershipControllerFindOne",
+        "membershipControllerFindViewersForChannel",
+        "rolesControllerGetCommunityRoles",
+        "rolesControllerGetRoleStyles"
       ],
       "remove": [],
       "reset": [],
@@ -290,9 +536,12 @@
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
         "membershipControllerFindAllForCommunity",
+        "membershipControllerFindOne",
+        "membershipControllerFindViewersForChannel",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
+        "rolesControllerGetRoleStyles",
         "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
@@ -305,15 +554,22 @@
         "channelPermissionsControllerGetMyCommunityChannelPermissions",
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
+        "channelsControllerFindAllForCommunity",
         "membershipControllerFindAllForCommunity",
-        "membershipControllerGetMembers",
+        "membershipControllerFindOne",
+        "membershipControllerFindOnline:communityId",
+        "membershipControllerFindViewersForChannel",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
+        "rolesControllerGetRoleStyles:communityId",
         "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
-      "reset": [],
+      "reset": [
+        "membershipControllerFindOnline:communityId",
+        "rolesControllerGetRoleStyles:communityId"
+      ],
       "set": []
     },
     "roleUpdated": {
@@ -323,9 +579,12 @@
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
         "membershipControllerFindAllForCommunity",
+        "membershipControllerFindOne",
+        "membershipControllerFindViewersForChannel",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
+        "rolesControllerGetRoleStyles",
         "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
@@ -333,6 +592,34 @@
       "set": []
     },
     "sessionTerminated": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "soundboardSoundCreated": {
+      "invalidate": [
+        "soundboardControllerListCommunitySounds:communityId"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "soundboardSoundDeleted": {
+      "invalidate": [
+        "soundboardControllerListCommunitySounds:communityId"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "soundboardSoundPlayed": {
+      "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "soundboardSoundStopped": {
       "invalidate": [],
       "remove": [],
       "reset": [],
@@ -353,7 +640,10 @@
         "channelPermissionsControllerGetMyCommunityChannelPermissions",
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
-        "membershipControllerGetMembers",
+        "membershipControllerFindAllForCommunity",
+        "moderationControllerGetBanList",
+        "moderationControllerGetModerationLogs",
+        "moderationControllerGetTimeoutList",
         "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
@@ -378,7 +668,20 @@
     "userBanned": {
       "invalidate": [
         "communityControllerFindAllMine",
-        "membershipControllerGetMembers"
+        "membershipControllerFindAllForCommunity",
+        "membershipControllerFindOne",
+        "membershipControllerFindViewersForChannel",
+        "moderationControllerGetBanList",
+        "moderationControllerGetModerationLogs"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "userBlocksChanged": {
+      "invalidate": [
+        "userControllerGetBlockedUsers",
+        "userControllerIsUserBlocked"
       ],
       "remove": [],
       "reset": [],
@@ -387,7 +690,11 @@
     "userKicked": {
       "invalidate": [
         "communityControllerFindAllMine",
-        "membershipControllerGetMembers"
+        "membershipControllerFindAllForCommunity",
+        "membershipControllerFindOne",
+        "membershipControllerFindViewersForChannel",
+        "moderationControllerGetBanList",
+        "moderationControllerGetModerationLogs"
       ],
       "remove": [],
       "reset": [],
@@ -426,7 +733,10 @@
         "channelPermissionsControllerGetMyCommunityChannelPermissions",
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
-        "membershipControllerGetMembers",
+        "membershipControllerFindAllForCommunity",
+        "moderationControllerGetBanList",
+        "moderationControllerGetModerationLogs",
+        "moderationControllerGetTimeoutList",
         "moderationControllerGetTimeoutStatus"
       ],
       "remove": [],
@@ -435,6 +745,15 @@
     },
     "userTyping": {
       "invalidate": [],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "userUnbanned": {
+      "invalidate": [
+        "moderationControllerGetBanList",
+        "moderationControllerGetModerationLogs"
+      ],
       "remove": [],
       "reset": [],
       "set": []
@@ -474,6 +793,22 @@
       "set": [
         "voicePresenceControllerGetChannelPresence:channelId"
       ]
+    },
+    "webhookCreated": {
+      "invalidate": [
+        "webhooksControllerFindAllForChannel:channelId"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
+    "webhookDeleted": {
+      "invalidate": [
+        "webhooksControllerFindAllForChannel:channelId"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
     }
   },
   "reconnect": {
@@ -484,6 +819,8 @@
       "notificationsControllerGetNotifications",
       "notificationsControllerGetSettings",
       "notificationsControllerGetUnreadCount",
+      "presenceControllerGetBulkPresence",
+      "presenceControllerGetCommunityPresence",
       "readReceiptsControllerGetDmPeerReads",
       "readReceiptsControllerGetUnreadCounts",
       "voicePresenceControllerGetChannelPresence"

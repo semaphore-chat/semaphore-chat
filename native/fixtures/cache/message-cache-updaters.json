@@ -2329,6 +2329,162 @@
       "args": [
         {
           "pageParams": [
+            null,
+            "token-1"
+          ],
+          "pages": [
+            {
+              "messages": [
+                {
+                  "attachments": [],
+                  "authorId": "user-1",
+                  "channelId": "channel-1",
+                  "deletedAt": null,
+                  "directMessageGroupId": null,
+                  "editedAt": null,
+                  "id": "new-1",
+                  "lastReplyAt": null,
+                  "linkPreviews": null,
+                  "parentMessageId": null,
+                  "pendingAttachments": 0,
+                  "pinned": false,
+                  "pinnedAt": null,
+                  "pinnedBy": null,
+                  "reactions": [],
+                  "replyCount": 0,
+                  "replyTo": null,
+                  "replyToId": null,
+                  "sentAt": "2026-09-22T18:00:00.000Z",
+                  "spans": [],
+                  "webhook": null
+                }
+              ]
+            },
+            {
+              "messages": [
+                {
+                  "attachments": [],
+                  "authorId": "user-1",
+                  "channelId": "channel-1",
+                  "clientId": "pending-old",
+                  "deletedAt": null,
+                  "directMessageGroupId": null,
+                  "editedAt": null,
+                  "id": "old-1",
+                  "lastReplyAt": null,
+                  "linkPreviews": null,
+                  "parentMessageId": null,
+                  "pendingAttachments": 0,
+                  "pinned": false,
+                  "pinnedAt": null,
+                  "pinnedBy": null,
+                  "reactions": [],
+                  "replyCount": 0,
+                  "replyTo": null,
+                  "replyToId": null,
+                  "sentAt": "2026-09-22T18:00:00.000Z",
+                  "spans": [],
+                  "webhook": null
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "attachments": [],
+          "authorId": "user-1",
+          "channelId": "channel-1",
+          "deletedAt": null,
+          "directMessageGroupId": null,
+          "editedAt": null,
+          "id": "old-1",
+          "lastReplyAt": null,
+          "linkPreviews": null,
+          "parentMessageId": null,
+          "pendingAttachments": 0,
+          "pinned": true,
+          "pinnedAt": null,
+          "pinnedBy": null,
+          "reactions": [],
+          "replyCount": 0,
+          "replyTo": null,
+          "replyToId": null,
+          "sentAt": "2026-09-22T18:00:00.000Z",
+          "spans": [],
+          "webhook": null
+        }
+      ],
+      "op": "prependOrReconcileOptimistic",
+      "result": {
+        "pageParams": [
+          null,
+          "token-1"
+        ],
+        "pages": [
+          {
+            "messages": [
+              {
+                "attachments": [],
+                "authorId": "user-1",
+                "channelId": "channel-1",
+                "deletedAt": null,
+                "directMessageGroupId": null,
+                "editedAt": null,
+                "id": "new-1",
+                "lastReplyAt": null,
+                "linkPreviews": null,
+                "parentMessageId": null,
+                "pendingAttachments": 0,
+                "pinned": false,
+                "pinnedAt": null,
+                "pinnedBy": null,
+                "reactions": [],
+                "replyCount": 0,
+                "replyTo": null,
+                "replyToId": null,
+                "sentAt": "2026-09-22T18:00:00.000Z",
+                "spans": [],
+                "webhook": null
+              }
+            ]
+          },
+          {
+            "messages": [
+              {
+                "attachments": [],
+                "authorId": "user-1",
+                "channelId": "channel-1",
+                "clientId": "pending-old",
+                "deletedAt": null,
+                "directMessageGroupId": null,
+                "editedAt": null,
+                "id": "old-1",
+                "lastReplyAt": null,
+                "linkPreviews": null,
+                "parentMessageId": null,
+                "pendingAttachments": 0,
+                "pinned": true,
+                "pinnedAt": null,
+                "pinnedBy": null,
+                "reactions": [],
+                "replyCount": 0,
+                "replyTo": null,
+                "replyToId": null,
+                "sentAt": "2026-09-22T18:00:00.000Z",
+                "spans": [],
+                "webhook": null
+              }
+            ]
+          }
+        ]
+      },
+      "sameRef": false,
+      "test": "prependOrReconcileOptimistic > merges into a row on a later page instead of adding a second one"
+    },
+    {
+      "args": [
+        {
+          "pageParams": [
             null
           ],
           "pages": [

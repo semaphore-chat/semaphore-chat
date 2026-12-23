@@ -29,6 +29,8 @@ pub const RECONNECT_INVALIDATES: &[&str] = &[
     "notificationsControllerGetNotifications",
     "notificationsControllerGetSettings",
     "notificationsControllerGetUnreadCount",
+    "presenceControllerGetBulkPresence",
+    "presenceControllerGetCommunityPresence",
     "readReceiptsControllerGetDmPeerReads",
     "readReceiptsControllerGetUnreadCounts",
     "voicePresenceControllerGetChannelPresence",
@@ -37,7 +39,6 @@ pub const RECONNECT_INVALIDATES: &[&str] = &[
 /// What the web keeps fresh some other way, and this client caches: both miss events during a gap.
 const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
     keys::MEMBERS,
-    keys::PRESENCE,
     // Role and membership events patch or refetch these; a gap may have hidden some.
     keys::ROLE_STYLES,
     keys::ONLINE_MEMBERS,
