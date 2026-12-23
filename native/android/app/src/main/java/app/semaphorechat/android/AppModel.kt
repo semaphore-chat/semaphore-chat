@@ -1007,6 +1007,20 @@ class AppModel(
         if (it == null || keep(it.communityId)) it else null
     }
 
+    /**
+     * The community menu's "Mark all as read". Core marks it in one request and ignores a second
+     * tap while it runs; [onFailed] is told of a failure, on [scope].
+     */
+    fun markCommunityRead(communityId: String, onFailed: () -> Unit) {
+        scope.launch {
+            try {
+                core.markCommunityRead(communityId)
+            } catch (_: CoreException) {
+                onFailed()
+            }
+        }
+    }
+
     /** This user is in a call in [communityId]: leaving ends it, and the question says so. */
     fun inCallIn(communityId: String): Boolean =
         (core.voice().room as? VoiceRoom.Channel)?.communityId == communityId

@@ -1499,7 +1499,27 @@ async fn dms_friends_and_notifications_match_openapi_and_socket_events() {
         Some(schemas.component("ChannelNotificationOverrideDto")),
     )
     .await;
+    check(
+        M::GET,
+        "/api/notifications/channel-overrides".into(),
+        None,
+        200,
+        Some(schemas.array_of("ChannelNotificationOverrideDto")),
+    )
+    .await;
     check(M::DELETE, override_path, None, 204, None).await;
+    // `cc-general` holds a message by now, so something moves or the list is empty.
+    check(
+        M::POST,
+        format!(
+            "/api/read-receipts/communities/{}/mark-read",
+            semaphore_fake_server::entity_uuid("cc")
+        ),
+        None,
+        200,
+        Some(schemas.array_of("ChannelReadPositionDto")),
+    )
+    .await;
 
     // Socket events. Priya's DM and mention reach me as new notifications; me reads a DM.
     let mut priya = connect_as(&base, &id("u-priya")).await;

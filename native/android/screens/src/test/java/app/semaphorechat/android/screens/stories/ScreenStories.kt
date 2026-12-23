@@ -121,7 +121,7 @@ private fun Lounge(
     leaveActions = CommunityLeaveActions(none, none, none),
     menuOpenAtStart = menuOpen,
     menu = menu,
-    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none),
+    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none, onMarkRead = none, onNotifications = none),
 )
 
 /** The server's refusal when the owner leaves (`MembershipService.remove`). */
@@ -330,7 +330,7 @@ internal fun WideLounge(
     onOpenMembers = none,
     onAddCommunity = {},
     leaveActions = CommunityLeaveActions(none, none, none),
-    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none),
+    menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none, onMarkRead = none, onNotifications = none),
     selectedChannelId = selectedChannelId,
     centre = centre,
     phonePane = phonePane,

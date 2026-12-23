@@ -55,6 +55,9 @@ class CommunityLeaveJvmTest {
 
     private class Harness(val answer: CompletableDeferred<Unit>) {
         val calls = AtomicInteger()
+        val marked = AtomicReference(emptyList<String>())
+        /** What Mark all as read throws, when set. */
+        val markFailure = AtomicReference<CoreException?>(null)
         val pipe = EventPipe()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val rows = AtomicReference(listOf(row("c-lumen", "Lumen Studio"), row("c-trail", "Trailheads")))
@@ -62,6 +65,10 @@ class CommunityLeaveJvmTest {
             override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
             override fun loadState(view: ViewKey): LoadState = LoadState.Ready
             override fun communities(): List<CommunityRow> = rows.get()
+            override suspend fun markCommunityRead(communityId: String) {
+                marked.set(marked.get() + communityId)
+                markFailure.get()?.let { throw it }
+            }
             override suspend fun leaveCommunity(communityId: String) {
                 calls.incrementAndGet()
                 answer.await()
@@ -152,6 +159,22 @@ class CommunityLeaveJvmTest {
         // Only a refusal's words show; a technical failure keeps the friendly fallback.
         assertEquals(null, coreErrorText(CoreException.Failed("CLIENT_UNREACHABLE (0): error sending request")))
         assertEquals("nope", coreErrorText(CoreException.Refused("X", "nope")))
+    }
+
+    @Test
+    fun markAllAsReadAsksCoreAndTellsOnlyOfAFailure() {
+        val run = Harness(CompletableDeferred())
+        try {
+            val failures = AtomicInteger()
+            run.model.markCommunityRead("c-lumen") { failures.incrementAndGet() }
+            until("asked") { run.marked.get() == listOf("c-lumen") }
+            run.markFailure.set(CoreException.Refused("FORBIDDEN", "No."))
+            run.model.markCommunityRead("c-trail") { failures.incrementAndGet() }
+            until("told") { failures.get() == 1 }
+            assertEquals(listOf("c-lumen", "c-trail"), run.marked.get())
+        } finally {
+            run.close()
+        }
     }
 
     private companion object {

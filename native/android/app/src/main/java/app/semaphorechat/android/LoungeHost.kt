@@ -43,6 +43,8 @@ import app.semaphorechat.android.kit.chat.LocalViewerPictures
 import app.semaphorechat.android.kit.chat.MediaItem
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.SettingsSection
+import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatActions
@@ -150,6 +152,14 @@ internal fun LoungeLeft(
             val channelAdmin = route.id?.takeIf { canCreateChannel }?.let { rememberCommunityChannels(model, it) }
             val menuActions = remember(admin, channelAdmin, home?.community?.name) {
                 CommunityMenuActions(
+                    onMarkRead = route.id?.let { id ->
+                        {
+                            model.markCommunityRead(id) {
+                                Toast.makeText(context.applicationContext, LoungeText.MARK_ALL_FAILED, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onNotifications = { model.openSettingsSection(SettingsSection.Notifications) },
                     onInvite = admin?.let { store -> { store.openSheet(home?.community?.name.orEmpty()) } },
                     onSettings = admin?.let { store -> { model.navigator.openCommunitySettings(store.communityId) } },
                     onCreateChannel = channelAdmin?.let { store -> { store.openCreate(CreateOrigin.Home) } },

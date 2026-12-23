@@ -8,6 +8,7 @@ use semaphore_core::model::{
     NotificationSettingsPatch, NotifyLevel, NotifySound, ViewKey,
 };
 use semaphore_core::platform::{CoreError, CoreEvent};
+use semaphore_wire::enums::ErrorCode;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
@@ -2296,4 +2297,66 @@ async fn another_community_stops_the_channel_levels_loading() {
     first.await.unwrap();
     assert_eq!(after(&rig, 1000).await, 2, "a, then d");
     assert_eq!(rig.core.channel_notify_level_known("b".into()), None);
+}
+
+fn override_json(channel: &str, level: &str) -> Value {
+    json!({
+        "id": format!("o-{channel}"), "userId": "me", "channelId": channel, "level": level,
+        "createdAt": "2026-09-22T18:00:00.000Z", "updatedAt": "2026-09-22T18:00:00.000Z",
+    })
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_levels_come_in_one_request() {
+    let rig = with_channels(&[("one", &["a", "b", "c"])]).await;
+    rig.backend.w2.answer(
+        "channel_overrides",
+        json!([
+            override_json("b", "none"),
+            override_json("elsewhere", "all")
+        ]),
+    );
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(after(&rig, 0).await, 0, "none asked for one by one");
+    assert_eq!(rig.backend.w2.count("channel_overrides"), 1);
+    let level = |id: &str| rig.core.channel_notify_level_known(id.into()).unwrap();
+    assert_eq!(level("b").effective, NotifyLevel::Muted);
+    assert_eq!(level("a").level, None);
+    assert_eq!(level("c").effective, NotifyLevel::Mentions);
+
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(
+        rig.backend.w2.count("channel_overrides"),
+        1,
+        "once a session"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_read_of_the_channel_levels_is_asked_again() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    rig.backend.w2.fail_next(
+        "channel_overrides",
+        api_error(500, ErrorCode::Unknown("X".into()), "boom"),
+    );
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(after(&rig, 0).await, 0, "not an older server");
+    assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
+
+    rig.core.load_channel_levels("one".into()).await;
+    assert!(rig.core.channel_notify_level_known("a".into()).is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn channel_levels_answered_after_sign_out_leave_nothing_behind() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    let release = rig.backend.w2.hold("channel_overrides");
+    tokio::join!(rig.core.load_channel_levels("one".into()), async {
+        tokio::task::yield_now().await;
+        rig.core.sign_out().await.unwrap();
+        release.send(()).unwrap();
+    });
+    assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
 }

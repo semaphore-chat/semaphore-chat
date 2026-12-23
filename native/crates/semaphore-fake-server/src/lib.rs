@@ -96,6 +96,9 @@ pub(crate) struct Faults {
     /// `legacy_appearance`: appearance settings answer as a server before v0.11.0, without
     /// `loadRemoteContent`, and an update drops it.
     pub legacy_appearance: bool,
+    /// `legacy_bulk_reads`: no community mark-read and no channel-overrides list, as a server
+    /// before them (Nest's 404 for the route).
+    pub legacy_bulk_reads: bool,
     /// `large_images`: the generated image of every full file (not thumbnails, not uploads) is
     /// this many pixels square, as originals users upload are: avatars and attachments without a
     /// thumbnail at a size nothing draws them at.

@@ -6,6 +6,7 @@ use common::*;
 use semaphore_core::links::parse_message_link;
 use semaphore_core::model::{Conversation, LoadState, MessageLink, SearchScope, ViewKey};
 use semaphore_core::platform::{CoreError, CoreEvent};
+use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::events::MARK_AS_READ;
 use serde_json::json;
 use std::sync::atomic::Ordering;
@@ -1548,6 +1549,133 @@ async fn a_thread_opens_whole_with_no_divider() {
     assert_eq!(rig.core.unread_marker(thread()), None);
 }
 
+/// `CHANNEL` (2 unread, 1 mention) and `other` (2 unread) in `comm`, neither open.
+async fn unread_community() -> Rig {
+    let rig = Rig::new();
+    let channel_in = |id: &str, position: i64| {
+        json!({
+            "id": id, "name": id, "communityId": "comm", "type": "TEXT", "position": position,
+            "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        })
+    };
+    *rig.backend.channels.lock().unwrap() = vec![channel_in(CHANNEL, 1), channel_in("other", 2)];
+    let mut unread = counts("m-3", 2, 1);
+    let mut second = counts("o-0", 2, 0).remove(0);
+    second["channelId"] = json!("other");
+    unread.push(second);
+    *rig.backend.unread.lock().unwrap() = unread;
+    let rig = rig.signed_in().await;
+    rig.core.channels("comm".into());
+    rig.core.run_until_idle().await;
+    rig
+}
+
+fn positions() -> serde_json::Value {
+    json!([
+        { "channelId": CHANNEL, "lastReadMessageId": "m-4", "lastReadAt": "2026-09-22T19:00:00.000Z" },
+        { "channelId": "other", "lastReadMessageId": "o-1", "lastReadAt": "2026-09-22T19:00:00.000Z" },
+    ])
+}
+
+/// Each channel's `(unread, mentions)` as the list shows it.
+fn badges(rig: &Rig) -> Vec<(u32, u32)> {
+    rig.core
+        .channels("comm".into())
+        .into_iter()
+        .map(|row| (row.unread_count, row.mention_count))
+        .collect()
+}
+
+#[tokio::test]
+async fn mark_community_read_is_one_request_and_reads_the_counts_again() {
+    let rig = unread_community().await;
+    assert_eq!(badges(&rig), [(2, 1), (2, 0)]);
+    rig.backend.w2.answer("mark_community", positions());
+    let reads = rig.backend.unread_requests.load(Ordering::SeqCst);
+    // The answer alone moves the counts: the read after it is held off.
+    *rig.backend.unread_error.lock().unwrap() = Some(unavailable_error());
+
+    rig.core.mark_community_read("comm".into()).await.unwrap();
+    assert_eq!(badges(&rig), [(0, 0), (0, 0)]);
+    assert_eq!(rig.backend.w2.count("mark_community"), 1);
+    assert!(read_marks(&rig).is_empty(), "no mark per channel");
+    rig.core.run_until_idle().await;
+    assert!(rig.backend.unread_requests.load(Ordering::SeqCst) > reads);
+}
+
+#[tokio::test]
+async fn a_message_arriving_while_a_community_is_marked_stays_unread() {
+    let rig = unread_community().await;
+    rig.backend.w2.answer("mark_community", positions());
+    let release = rig.backend.w2.hold("mark_community");
+    *rig.backend.unread_error.lock().unwrap() = Some(unavailable_error());
+    let (result, ()) = tokio::join!(rig.core.mark_community_read("comm".into()), async {
+        tokio::task::yield_now().await;
+        rig.core.ingest(new_message("m-9", "someone", "meanwhile"));
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+    assert_eq!(badges(&rig), [(1, 0), (0, 0)]);
+}
+
+#[tokio::test]
+async fn a_read_receipt_ahead_of_the_answer_is_not_taken_off_twice() {
+    let rig = unread_community().await;
+    rig.backend.w2.answer("mark_community", positions());
+    let release = rig.backend.w2.hold("mark_community");
+    *rig.backend.unread_error.lock().unwrap() = Some(unavailable_error());
+    let (result, ()) = tokio::join!(rig.core.mark_community_read("comm".into()), async {
+        tokio::task::yield_now().await;
+        rig.core.ingest(event(
+            "readReceiptUpdated",
+            json!({
+                "channelId": CHANNEL, "directMessageGroupId": null,
+                "lastReadMessageId": "m-4", "lastReadAt": "2026-09-22T19:00:00.000Z",
+            }),
+        ));
+        rig.core.ingest(new_message("m-9", "someone", "meanwhile"));
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+    assert_eq!(badges(&rig), [(1, 0), (0, 0)]);
+}
+
+/// A 403, and a 404 about the community rather than the route: neither is an older server.
+#[tokio::test]
+async fn a_refused_community_read_marks_nothing() {
+    for status in [403, 404] {
+        let rig = unread_community().await;
+        rig.backend.w2.fail_next(
+            "mark_community",
+            api_error(
+                status,
+                ErrorCode::Unknown("NOPE".into()),
+                "Community not found",
+            ),
+        );
+        let error = rig.core.mark_community_read("comm".into()).await;
+        assert!(matches!(error, Err(CoreError::Refused { .. })), "{error:?}");
+        assert!(read_marks(&rig).is_empty());
+        rig.core.run_until_idle().await;
+        assert_eq!(badges(&rig), [(2, 1), (2, 0)]);
+    }
+}
+
+#[tokio::test]
+async fn a_community_read_answered_after_sign_out_does_nothing() {
+    let rig = unread_community().await;
+    rig.backend.w2.answer("mark_community", positions());
+    let release = rig.backend.w2.hold("mark_community");
+    let (result, ()) = tokio::join!(rig.core.mark_community_read("comm".into()), async {
+        tokio::task::yield_now().await;
+        rig.core.sign_out().await.unwrap();
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+    assert!(read_marks(&rig).is_empty());
+}
+
 #[tokio::test]
 async fn mark_community_read_marks_each_unread_channel_and_no_other() {
     let rig = Rig::new();
@@ -1565,6 +1693,7 @@ async fn mark_community_read_marks_each_unread_channel_and_no_other() {
     rig.core.run_until_idle().await;
 
     rig.core.mark_community_read("comm".into()).await.unwrap();
+    assert_eq!(rig.backend.w2.count("mark_community"), 1, "asked first");
     assert_eq!(
         read_marks(&rig),
         vec![(CHANNEL.to_owned(), "m-4".to_owned())]

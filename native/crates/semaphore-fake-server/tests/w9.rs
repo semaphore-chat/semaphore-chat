@@ -509,3 +509,64 @@ async fn marking_a_channel_read_records_the_callers_watermark() {
     assert_eq!(readers[0].user_id, pri);
     assert_eq!(readers[0].username, "pri");
 }
+
+// --- Bulk read and overrides -------------------------------------------------------------------
+
+/// The community mark-read moves each unread channel once, the overrides list has the caller's
+/// own, and `legacy_bulk_reads` answers both as a server before them does.
+#[tokio::test]
+async fn a_community_is_marked_read_in_one_request_and_an_old_server_lacks_the_route() {
+    let (_server, client, base) = showcase().await;
+    let community = semaphore_fake_server::entity_uuid("cc");
+    let mark = format!("/api/read-receipts/communities/{community}/mark-read");
+    let overrides = "/api/notifications/channel-overrides";
+
+    let (status, body) = post(&client, &base, &mark, json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    let moved: Vec<wire::ChannelReadPositionDto> = decode(&body);
+    assert!(!moved.is_empty());
+    let (status, body) = post(&client, &base, &mark, json!({})).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body, json!([]), "nothing left to move");
+
+    let channel = semaphore_fake_server::entity_uuid("cc-general");
+    let (status, body) = request(
+        &client,
+        reqwest::Method::PUT,
+        &base,
+        &format!("/api/notifications/channels/{channel}/override"),
+        Some(json!({ "level": "none" })),
+        true,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body) = get(&client, &base, overrides).await;
+    assert_eq!(status, 200, "{body}");
+    let rows: Vec<wire::ChannelNotificationOverrideDto> = decode(&body);
+    assert!(
+        rows.iter()
+            .any(|row| row.channel_id == channel && row.level == "none")
+    );
+
+    post(
+        &client,
+        &base,
+        "/__control/legacy_bulk_reads",
+        json!({ "on": true }),
+    )
+    .await;
+    let (status, body) = post(&client, &base, &mark, json!({})).await;
+    assert_eq!(status, 404, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Cannot POST /"))
+    );
+    let (status, body) = get(&client, &base, overrides).await;
+    assert_eq!(status, 404, "{body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Cannot GET /"))
+    );
+}

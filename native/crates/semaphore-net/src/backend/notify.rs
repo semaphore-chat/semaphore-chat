@@ -126,6 +126,12 @@ impl NotifyBackend for HttpBackend {
         })
     }
 
+    async fn notifications_controller_get_channel_overrides(
+        &self,
+    ) -> BackendResult<Vec<wire::ChannelNotificationOverrideDto>> {
+        rpc!(self, c => c.notifications_controller_get_channel_overrides())
+    }
+
     async fn notifications_controller_set_channel_override(
         &self,
         channel_id: String,

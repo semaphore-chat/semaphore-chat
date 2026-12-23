@@ -878,6 +878,19 @@ impl MessagesBackend for FakeBackend {
         Err(not_found())
     }
 
+    async fn read_receipts_controller_mark_community_as_read(
+        &self,
+        community_id: String,
+    ) -> BackendResult<Vec<wire::ChannelReadPositionDto>> {
+        self.w2
+            .run_newer(
+                "mark_community",
+                &[&community_id],
+                "POST /api/read-receipts/communities/mark-read",
+            )
+            .await
+    }
+
     async fn read_receipts_controller_get_dm_peer_reads(
         &self,
         dm_group_id: String,

@@ -1,18 +1,21 @@
 //! Conversations: opening, paging, sending, reactions, read state and typing.
 
+use super::queries::route_missing;
 use super::reading::OPEN_COUNTS_WAIT_MS;
 use super::{Step, Want};
 use crate::cache::keys;
-use crate::client::Core;
+use crate::client::{Core, State};
 use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, MessageDraft, SendState};
-use crate::platform::CoreError;
+use crate::platform::{CoreError, ReadMark};
 use crate::resync::unavailable;
 use crate::send::is_optimistic_id;
 use crate::store::{LoadTarget, Presence, SendStatus};
 use semaphore_wire::enums::MessagePageDirection;
 use semaphore_wire::events::{MARK_AS_READ, TYPING_START, TYPING_STOP};
+use semaphore_wire::types as wire;
 use serde_json::json;
+use std::collections::HashMap;
 
 /// Why a conversation's first page didn't load: the list shows a different face for each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,6 +78,62 @@ impl Drop for MarkingCommunity {
                 state.reading.marking_communities.remove(&self.community_id);
             }
         });
+    }
+}
+
+impl State {
+    /// Each channel's unread and mention counts, by id.
+    fn channel_counts(&self) -> HashMap<String, (i64, i64)> {
+        self.cache
+            .unread_counts(&keys::op(keys::UNREAD))
+            .into_iter()
+            .flatten()
+            .filter_map(|count| {
+                let id = count.channel_id.clone()?;
+                Some((id, (count.unread_count, count.mention_count)))
+            })
+            .collect()
+    }
+
+    /// The community request's answer, laid over the counts. A channel already at the answered
+    /// position had its `readReceiptUpdated` first: what it counts now arrived since. Otherwise
+    /// only what was counted when the request left (`before`) is taken off.
+    fn community_read(
+        &mut self,
+        before: &HashMap<String, (i64, i64)>,
+        positions: &[wire::ChannelReadPositionDto],
+    ) {
+        let key = keys::op(keys::UNREAD);
+        self.note_direct_update(&key);
+        for position in positions {
+            let Some(count) = self.cache.unread_counts_mut(&key).and_then(|counts| {
+                counts
+                    .iter_mut()
+                    .find(|count| count.channel_id.as_ref() == Some(&position.channel_id))
+            }) else {
+                continue;
+            };
+            if count.last_read_message_id.as_ref() == Some(&position.last_read_message_id) {
+                continue;
+            }
+            let (unread, mentions) = before
+                .get(&position.channel_id)
+                .copied()
+                .unwrap_or_default();
+            count.unread_count = (count.unread_count - unread).max(0);
+            count.mention_count = (count.mention_count - mentions).max(0);
+            count.last_read_at = Some(position.last_read_at);
+            count.last_read_message_id = Some(position.last_read_message_id.clone());
+            self.unread_views_changed(&position.channel_id);
+            let conversation = Conversation::Channel {
+                id: position.channel_id.clone(),
+            };
+            let mark = ReadMark {
+                message_id: position.last_read_message_id.clone(),
+                at_ms: position.last_read_at.as_millisecond(),
+            };
+            self.w2_on_context_read(&conversation, &mark);
+        }
     }
 }
 
@@ -520,11 +579,17 @@ impl Core {
         }
     }
 
-    /// "Mark all as read" for a community: every channel of the cached list with unread messages,
-    /// each as [`Core::mark_conversation_read`], `MARK_PACE` apart to stay under the server's rate
-    /// limits. One that fails doesn't stop the rest; the first error is returned. Stops when the
-    /// session ends. Does nothing while the community is already being marked.
+    /// "Mark all as read" for a community, in one request. The counts drop by what was unread
+    /// when it left, so a message that arrives meanwhile stays unread; then they and the
+    /// notifications are read again. A refusal is returned.
+    ///
+    /// A server without the request: every channel of the cached list with unread messages, each
+    /// as [`Core::mark_conversation_read`], `MARK_PACE` apart to stay under the server's rate
+    /// limits. One that fails doesn't stop the rest; the first error is returned.
+    ///
+    /// Stops when the session ends. Does nothing while the community is already being marked.
     pub async fn mark_community_read(&self, community_id: String) -> Result<(), CoreError> {
+        let services = self.services().ok_or_else(|| unavailable("read marks"))?;
         let begun = self.write(|state, _| {
             if !state
                 .reading
@@ -548,10 +613,47 @@ impl Core {
         };
         let _marking = MarkingCommunity {
             core: self.clone(),
-            community_id,
+            community_id: community_id.clone(),
             epoch,
         };
         let _turn = self.mark_turn().lock().await;
+        if self.read(|state| state.session_epoch) != epoch {
+            return Ok(());
+        }
+        let before = self.read(|state| state.channel_counts());
+        let result = services
+            .backend
+            .read_receipts_controller_mark_community_as_read(community_id)
+            .await;
+        if self.read(|state| state.session_epoch) != epoch {
+            return Ok(());
+        }
+        let result = match result {
+            Err(error) if route_missing(&error) => {
+                return self.mark_channels_read(channels, epoch).await;
+            }
+            Err(error) => Err(self.backend_refused(error)),
+            Ok(positions) => {
+                self.write(|state, _| state.community_read(&before, &positions));
+                Ok(())
+            }
+        };
+        // The server read notifications too, and says nothing about those of a channel whose
+        // position didn't move.
+        self.write(|state, _| {
+            if state.session_epoch != epoch {
+                return;
+            }
+            for name in [keys::UNREAD, keys::NOTIFICATIONS] {
+                state.invalidate(&keys::op(name));
+            }
+            state.recount_notifications();
+        });
+        result
+    }
+
+    /// Each channel marked on its own, for a server without the community request.
+    async fn mark_channels_read(&self, channels: Vec<String>, epoch: u64) -> Result<(), CoreError> {
         let mut failed = None;
         for id in channels {
             if self.read(|state| state.session_epoch) != epoch {
