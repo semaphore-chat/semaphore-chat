@@ -420,7 +420,10 @@ impl MediaEngine for ForeignMedia {
     }
 
     fn set_soundboard_volume(&self, percent: u32) {
-        logged("set_soundboard_volume", self.0.set_soundboard_volume(percent));
+        logged(
+            "set_soundboard_volume",
+            self.0.set_soundboard_volume(percent),
+        );
     }
 
     fn set_soundboard_muted(&self, identity: String, muted: bool) {
@@ -619,11 +622,7 @@ mod tests {
             Ok(())
         }
 
-        fn set_soundboard_muted(
-            &self,
-            _identity: String,
-            _muted: bool,
-        ) -> Result<(), MediaError> {
+        fn set_soundboard_muted(&self, _identity: String, _muted: bool) -> Result<(), MediaError> {
             Ok(())
         }
 
