@@ -24,6 +24,8 @@ import { useReaderScroll } from "./useReaderScroll";
 const LOAD_MORE_INDEX_PROXIMITY = 8;
 /** How close to the end (in item indices) triggers a newer-page load (anchored mode). */
 const LOAD_NEWER_INDEX_PROXIMITY = 8;
+/** Loads asked for without a scroll that may go by with nothing landing. */
+const AUTO_LOAD_TRIES = 3;
 /** Distance from the bottom (px) within which the list is considered pinned. */
 const BOTTOM_PIN_THRESHOLD_PX = 40;
 /** Growth (px) of a rendered row that counts as growing (ignores sub-pixel layout noise). */
@@ -164,6 +166,10 @@ export interface MessageListCoreProps {
  *   disambiguated via bounded-prefix content membership (`isCapEvictionAppend`,
  *   next to `isPrepend`'s definition) so `shift` still stays false for the
  *   append.
+ * - **Pagination is a condition, not an event**: a page is wanted while the reader is near that edge (or
+ *   everything fits), there is one, none is loading and the last did not fail. It is checked on scroll, and
+ *   without one after positioning, after rows and the viewport are measured, when a page lands and on retry.
+ *   A hidden or zero-height list asks for nothing.
  * - **Older pagination**: near the top of the visible range, `onLoadMore` fires.
  * - **Newer pagination (anchored)**: near the end of the visible range,
  *   `onLoadNewer` fires (mirrors the older-load trigger; in-flight-guarded).
@@ -564,9 +570,12 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         top < handle.scrollOffset - 1 ? 'above' : top >= handle.scrollOffset + handle.viewportSize ? 'below' : 'visible',
       );
     }, []);
+    // Asks for the next page without a scroll (see the module doc); set below, where the loading lives.
+    const checkPagesRef = useRef<() => void>(() => {});
     const settle = useCallback(() => {
       settledRef.current = true;
       requestAnimationFrame(reportDivider);
+      checkPagesRef.current();
     }, [reportDivider]);
     useEffect(() => {
       reportDivider();
@@ -639,6 +648,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         }
         reportRangeIfFits();
         reportDivider();
+        checkPagesRef.current();
       });
       rowObserverRef.current = observer;
       // Rows that mounted before the observer existed.
@@ -708,6 +718,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           return;
         }
         if (pinnedRef.current) scrollToBottomRef.current();
+        checkPagesRef.current();
       });
       observer.observe(container);
       return () => {
@@ -843,6 +854,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             if (readerSeq === readerScrollSeqRef.current) goToRow(0, "start");
             pinnedRef.current = fits();
             onAtBottomChange?.(pinnedRef.current);
+            settle();
           });
         });
         positioningRafsRef.current = [raf1, 0];
@@ -959,6 +971,92 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       }
     }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange, goToRow, readerScrollSeqRef, settle]);
 
+    // ── Pages (see the module doc) ──
+    const wantsNewer = mode === 'anchored' || startAt === 'start';
+    const canLoadOlder = !isLoadingMore && !olderFailed && !!continuationToken && !!onLoadMore;
+    const canLoadNewer = wantsNewer && !isLoadingNewer && !newerFailed && !!hasNewer && !!onLoadNewer;
+    const pagesRef = useRef({ canLoadOlder, canLoadNewer, onLoadMore, onLoadNewer, oldestKey: '', newestKey: '' });
+    pagesRef.current = {
+      canLoadOlder,
+      canLoadNewer,
+      onLoadMore,
+      onLoadNewer,
+      oldestKey: `${oldestId}|${continuationToken}`,
+      newestKey: `${newestId}`,
+    };
+    // A request that changes nothing is not repeated for ever: a few goes at one page, then the reader has to ask.
+    const olderTriesRef = useRef({ key: '', count: 0 });
+    const newerTriesRef = useRef({ key: '', count: 0 });
+
+    const loadOlder = useCallback(() => {
+      const load = pagesRef.current.onLoadMore;
+      if (loadOlderInFlightRef.current || !load) return;
+      loadOlderInFlightRef.current = true;
+      void load().finally(() => {
+        loadOlderInFlightRef.current = false;
+        checkPagesRef.current();
+      });
+    }, []);
+    const loadNewer = useCallback(() => {
+      const load = pagesRef.current.onLoadNewer;
+      if (loadNewerInFlightRef.current || !load) return;
+      loadNewerInFlightRef.current = true;
+      void load().finally(() => {
+        loadNewerInFlightRef.current = false;
+        checkPagesRef.current();
+      });
+    }, []);
+
+    const checkPages = useCallback(() => {
+      const handle = vlistRef.current;
+      const count = orderedMessagesRef.current.length;
+      if (!handle || !settledRef.current || count === 0 || handledViewportHeightRef.current === 0) return;
+      const pages = pagesRef.current;
+      const { scrollSize, viewportSize, scrollOffset } = handle;
+      if (viewportSize <= 0 || !(pages.canLoadOlder || pages.canLoadNewer)) return;
+      const fits = scrollSize - viewportSize < 1;
+      const startIndex = fits ? 0 : handle.findItemIndex(scrollOffset);
+      const endIndex = fits ? count - 1 : handle.findItemIndex(scrollOffset + viewportSize);
+      const attempt = (tries: { key: string; count: number }, key: string, load: () => void) => {
+        if (tries.key !== key) Object.assign(tries, { key, count: 0 });
+        if (tries.count >= AUTO_LOAD_TRIES) return;
+        tries.count += 1;
+        load();
+      };
+      if (pages.canLoadOlder && !loadOlderInFlightRef.current && startIndex <= LOAD_MORE_INDEX_PROXIMITY) {
+        attempt(olderTriesRef.current, pages.oldestKey, loadOlder);
+      }
+      if (pages.canLoadNewer && !loadNewerInFlightRef.current && endIndex >= count - 1 - LOAD_NEWER_INDEX_PROXIMITY) {
+        attempt(newerTriesRef.current, pages.newestKey, loadNewer);
+      }
+    }, [loadOlder, loadNewer]);
+
+    // Deferred two frames, so that virtua has placed what just landed: before that the list still looks as if it
+    // were at the top, and every page would ask for the next.
+    const checkRafsRef = useRef<[number, number]>([0, 0]);
+    checkPagesRef.current = () => {
+      cancelAnimationFrame(checkRafsRef.current[0]);
+      cancelAnimationFrame(checkRafsRef.current[1]);
+      checkRafsRef.current[0] = requestAnimationFrame(() => {
+        checkRafsRef.current[1] = requestAnimationFrame(checkPages);
+      });
+    };
+    useEffect(() => {
+      const frames = checkRafsRef.current;
+      return () => {
+        cancelAnimationFrame(frames[0]);
+        cancelAnimationFrame(frames[1]);
+      };
+    }, []);
+    useEffect(() => {
+      checkPagesRef.current();
+    }, [len, oldestId, newestId, canLoadOlder, canLoadNewer, continuationToken, resetKey, mode]);
+
+    const retryPage = useCallback(
+      (edge: 'top' | 'bottom') => (edge === 'top' ? loadOlder() : loadNewer()),
+      [loadOlder, loadNewer],
+    );
+
     const handleScroll = useCallback(
       (offset: number) => {
         const handle = vlistRef.current;
@@ -992,59 +1090,22 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         onVisibleRangeChange?.(startIndex, endIndex);
         reportDivider();
 
-        // Older-page load: near the top, not already loading, more to fetch.
-        // The in-flight ref covers the window between this call and the next
-        // render with isLoadingMore=true.
-        if (
-          initialPositionedRef.current &&
-          startIndex <= LOAD_MORE_INDEX_PROXIMITY &&
-          !isLoadingMore &&
-          !olderFailed &&
-          !loadOlderInFlightRef.current &&
-          continuationToken &&
-          onLoadMore
-        ) {
-          loadOlderInFlightRef.current = true;
-          void onLoadMore().finally(() => {
-            loadOlderInFlightRef.current = false;
-          });
-        }
-
-        // Newer-page load (anchored mode): near the end, not already loading,
-        // more to fetch. Mirrors the older-load trigger above.
-        if (
-          initialPositionedRef.current &&
-          (mode === 'anchored' || startAt === 'start') &&
-          endIndex >= len - 1 - LOAD_NEWER_INDEX_PROXIMITY &&
-          !isLoadingNewer &&
-          !newerFailed &&
-          !loadNewerInFlightRef.current &&
-          hasNewer &&
-          onLoadNewer
-        ) {
-          loadNewerInFlightRef.current = true;
-          void onLoadNewer().finally(() => {
-            loadNewerInFlightRef.current = false;
-          });
+        // The reader moved: a page near either edge is asked for afresh.
+        if (initialPositionedRef.current) {
+          const pages = pagesRef.current;
+          if (pages.canLoadOlder && startIndex <= LOAD_MORE_INDEX_PROXIMITY) loadOlder();
+          if (pages.canLoadNewer && endIndex >= len - 1 - LOAD_NEWER_INDEX_PROXIMITY) loadNewer();
         }
       },
       [
-        isLoadingMore,
-        olderFailed,
-        newerFailed,
-        continuationToken,
-        onLoadMore,
         onAtBottomChange,
         onVisibleRangeChange,
-        mode,
-        isLoadingNewer,
-        hasNewer,
-        onLoadNewer,
         len,
-        startAt,
         getScroller,
         noteScroll,
         reportDivider,
+        loadOlder,
+        loadNewer,
       ],
     );
 
@@ -1080,7 +1141,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             with an aria-label, one listitem per row, correctly conveys
             "a list of messages" without those false guarantees. */}
         {/* A failed page takes its own room beside the list (not over it): a short list could not scroll out from under. */}
-        {olderFailed && !isLoadingMore && renderLoadFailed?.('top', () => void onLoadMore?.())}
+        {olderFailed && !isLoadingMore && renderLoadFailed?.('top', () => retryPage('top'))}
         <VList
           ref={vlistRef}
           role="list"
@@ -1143,7 +1204,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             );
           })}
         </VList>
-        {newerFailed && !isLoadingNewer && renderLoadFailed?.('bottom', () => void onLoadNewer?.())}
+        {newerFailed && !isLoadingNewer && renderLoadFailed?.('bottom', () => retryPage('bottom'))}
         {/* Page-load indicators: a thin bar pinned to the edge the page is
             loading into, absolutely positioned so it takes no layout space
             (an in-flow placeholder would resize the VList mid-scroll). The
