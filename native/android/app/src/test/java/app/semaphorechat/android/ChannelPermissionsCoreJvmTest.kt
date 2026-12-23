@@ -14,7 +14,6 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
-import uniffi.semaphore.ChannelDraft
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
@@ -62,9 +61,12 @@ class ChannelPermissionsCoreJvmTest {
         try {
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("sign-in") { core.session() is SessionState.SignedIn }
-            val id = runBlocking { core.createChannel(community, ChannelDraft("perms-jvm", ChannelKind.TEXT, false, 0u)) }
+            // One no other test reads: the fake server is theirs too.
+            until("the channels") { core.channels(community).any { it.kind == ChannelKind.TEXT } }
+            val row = core.channels(community).last { it.kind == ChannelKind.TEXT && !it.isPrivate && it.name != "general" }
+            val id = row.id
             made = id
-            val channel = ChannelAdminItem(id, "perms-jvm", managePermissions = true)
+            val channel = ChannelAdminItem(id, row.name, managePermissions = true)
             val backend = CoreChannelPermissions(core)
             val mine = ChannelPermissionsStore(id, community, backend, scope)
             val theirs = ChannelPermissionsStore(id, community, backend, scope)
@@ -96,7 +98,14 @@ class ChannelPermissionsCoreJvmTest {
                     now.access!!.viewRoles.first { it.id == role.id }.checked
             }
         } finally {
-            runCatching { made?.let { runBlocking { core.deleteChannel(it) } } }
+            // Left as it was found: public, with no overrides.
+            runCatching {
+                made?.let { id ->
+                    core.accessDraft(id)?.let {
+                        runBlocking { core.saveChannelAccess(it.copy(isPrivate = false, view = emptyList(), rows = emptyList())) }
+                    }
+                }
+            }
             scope.cancel()
             host.shutdown()
         }
