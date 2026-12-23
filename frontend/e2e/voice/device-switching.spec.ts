@@ -31,6 +31,7 @@ import {
   listAudioInputs,
   getLocalMicDeviceId,
   switchMic,
+  callControls,
   TEST_USER,
   type Participant,
 } from '../fixtures/voice.fixture';
@@ -46,8 +47,8 @@ test.describe('PR #351 — live mic device switching', () => {
     // joinVoiceChannel returns once the Room is `connected`; the app's join then enables the mic and applies the
     // saved device preferences (switchActiveDevice('audioinput', 'default')). A switch made before that is undone by
     // it (seen 2026-11-16: the test switched at +40 ms, the join re-applied 'default' at +80 ms). Wait for the join
-    // to finish: the bar says "Voice Connected" only then, and the mic is published.
-    await expect(p.page.getByText('Voice Connected', { exact: true })).toBeVisible({ timeout: 30_000 });
+    // to finish: the stage shows the call's controls only then ("Joining…" before), and the mic is published.
+    await expect(callControls(p.page).getByRole('button', { name: 'Leave call' })).toBeVisible({ timeout: 30_000 });
     await expect
       .poll(() => getLocalMicDeviceId(p), { timeout: 15_000, message: 'the mic was never published' })
       .not.toBeNull();

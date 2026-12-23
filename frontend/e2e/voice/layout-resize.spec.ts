@@ -1,8 +1,7 @@
 /**
  * A call survives every layout change: resizing the window across the 1200 px
- * (desktop / tablet), 768 px (tablet / phone) and 600 px breakpoints swaps the
- * layout component, but must not touch the call. Asserted against real
- * LiveKit:
+ * (wide / compact) and 600 px (compact / phone) breakpoints, on the room's
+ * stage, must not touch the call. Asserted against real LiveKit:
  *
  *   - the same Room object (a tag set on window.__lkRoom survives),
  *   - no new getUserMedia call (the microphone is not requested again),
@@ -10,6 +9,11 @@
  *     one for B's mic and one for the silent soundboard track B publishes about
  *     a second after joining, tagged only once both are there,
  *   - audio keeps flowing both ways.
+ *
+ * On the stage wide and compact are the same arrangement (the frame's columns
+ * only differ with a right island, which the stage has none of), so what can be
+ * seen to change is the phone layout. The chat screen's three arrangements in a
+ * call are lounge-pieces V9.
  *
  * Before the voice session layer (Layout.tsx → VoiceSessionLayer), each layout
  * mounted its own AudioRenderer, so every breakpoint re-created the audio
@@ -24,10 +28,13 @@ import {
   closeParticipant,
   waitForAudioFlow,
   waitForRemoteAudioElements,
+  callControls,
   TEST_USER,
   TEST_USER_2,
   type Participant,
 } from '../fixtures/voice.fixture';
+import { API_BASE } from '../fixtures/auth.fixture';
+import { goTo } from '../fixtures/lounge';
 
 test.describe.configure({ mode: 'serial' });
 
@@ -53,13 +60,23 @@ function countGetUserMedia() {
   };
 }
 
-/** Which layout is on screen: the desktop one has the shortcut announcer, the phone one the voice-bar slot. */
-async function currentLayout(p: Participant): Promise<'desktop' | 'tablet' | 'phone'> {
-  return p.page.evaluate(() => {
-    if (document.querySelector('[data-testid="mobile-voice-bar-slot"]')) return 'phone';
-    if (document.querySelector('[data-testid="shortcut-announcer"]')) return 'desktop';
-    return 'tablet';
-  });
+/** Which layout the stage's controls are in: a phone has More (and no room for the rest). */
+async function currentLayout(p: Participant): Promise<'phone' | 'wider'> {
+  const more = callControls(p.page).getByRole('button', { name: 'More', exact: true });
+  return (await more.isVisible()) ? 'phone' : 'wider';
+}
+
+/** The path of the seeded text channel `general` in the community of the room `p` is in. */
+async function textChannelPath(p: Participant): Promise<string> {
+  const headers = { Authorization: `Bearer ${p.accessToken}` };
+  const room = await p.context.request.get(`${API_BASE}/channels/${p.channelId}`, { headers });
+  expect(room.ok(), `GET /channels/${p.channelId}: ${room.status()}`).toBe(true);
+  const { communityId } = (await room.json()) as { communityId: string };
+  const list = await p.context.request.get(`${API_BASE}/channels/community/${communityId}`, { headers });
+  expect(list.ok(), `GET /channels/community/${communityId}: ${list.status()}`).toBe(true);
+  const general = ((await list.json()) as Array<{ id: string; name: string }>).find((c) => c.name === 'general');
+  expect(general, 'the seeded general channel').toBeDefined();
+  return `/community/${communityId}/channel/${general!.id}`;
 }
 
 test.describe('Layout changes mid-call', () => {
@@ -71,7 +88,7 @@ test.describe('Layout changes mid-call', () => {
     a = b = undefined as unknown as Participant;
   });
 
-  test('resizing across 1200, 768 and 600 px keeps the Room, the mic and the audio element', async () => {
+  test('resizing across 1200 and 600 px keeps the Room, the mic and the audio element', async () => {
     a = await launchParticipant(TEST_USER, 'sample-a.wav');
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
@@ -81,7 +98,7 @@ test.describe('Layout changes mid-call', () => {
     await joinVoiceChannel(b, CH);
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
-    expect(await currentLayout(a)).toBe('desktop');
+    expect(await currentLayout(a)).toBe('wider');
 
     // Tag what must survive: the Room object, the remote audio elements. Only
     // once B's soundboard track has its element too: it can land after audio
@@ -98,10 +115,10 @@ test.describe('Layout changes mid-call', () => {
     expect(before.gum).toBeGreaterThan(0);
 
     for (const [width, layout] of [
-      [1000, 'tablet'], // crosses 1200
-      [700, 'phone'], // crosses 768
-      [390, 'phone'], // crosses 600 (the same layout today; the new design's phone range starts here)
-      [1440, 'desktop'], // all the way back
+      [1000, 'wider'], // crosses 1200 (compact)
+      [700, 'wider'], // still compact
+      [390, 'phone'], // crosses 600
+      [1440, 'wider'], // all the way back
     ] as const) {
       await a.page.setViewportSize({ width, height: HEIGHT });
       await expect.poll(() => currentLayout(a), { message: `layout at ${width}px` }).toBe(layout);
@@ -134,7 +151,9 @@ test.describe('Layout changes mid-call', () => {
     }
   });
 
-  test('a touch hold-to-talk held while the layout changes ends with the mic off', async () => {
+  // The control being held changes under the finger in both places: on the stage it turns from hold-to-talk into
+  // a toggle; off the stage the whole call bar is rebuilt (it moves to the left column).
+  for (const where of ['stage', 'call bar'] as const) test(`a touch hold-to-talk held while the layout changes ends with the mic off (${where})`, async () => {
     a = await launchParticipant(TEST_USER, 'sample-a.wav');
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
@@ -153,7 +172,9 @@ test.describe('Layout changes mid-call', () => {
 
     // Phone layout: hold the mic button down.
     await a.page.setViewportSize({ width: 390, height: HEIGHT });
-    const hold = a.page.getByRole('button', { name: 'Hold to talk' }).first();
+    if (where === 'call bar') await goTo(a.page, await textChannelPath(a));
+    const controls = where === 'stage' ? callControls(a.page) : a.page.getByTestId('lounge-call-bar');
+    const hold = controls.getByRole('button', { name: 'Hold to talk' });
     await expect(hold).toBeVisible();
     const box = (await hold.boundingBox())!;
     await a.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -161,11 +182,12 @@ test.describe('Layout changes mid-call', () => {
     await expect.poll(micOn, { message: 'holding transmits' }).toBe(true);
     await waitForAudioFlow(b, a);
 
-    // The layout changes under the finger: that bar (and the button holding the
-    // pointer capture) leaves the page, so its pointerup never comes. The mic
-    // must still end off, not stay live with nothing held.
+    // The layout changes under the finger: the control holding the pointer is
+    // replaced, so its pointerup never comes. The mic must still end off, not
+    // stay live with nothing held.
     await a.page.setViewportSize({ width: 1440, height: HEIGHT });
-    await expect.poll(() => currentLayout(a)).toBe('desktop');
+    await expect(hold).toHaveCount(0);
+    if (where === 'stage') await expect.poll(() => currentLayout(a)).toBe('wider');
     await expect.poll(micOn, { message: 'the mic is released when the holding bar goes away' }).toBe(false);
     await a.page.mouse.up();
     expect(await micOn()).toBe(false);

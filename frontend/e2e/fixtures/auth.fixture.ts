@@ -30,16 +30,21 @@ export async function pinClassicShell(context: BrowserContext): Promise<void> {
   });
 }
 
+/** The account's new-design switch, through the API. */
+export async function setNewDesign(context: BrowserContext, token: string, newDesign: boolean): Promise<void> {
+  const res = await context.request.patch(`${API_BASE}/appearance-settings`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { newDesign },
+  });
+  if (!res.ok()) throw new Error(`PATCH appearance-settings: ${res.status()} ${await res.text()}`);
+}
+
 /**
  * The classic shell as a user who turned the new design off has it: the account setting, and this browser's copy of
  * it. It changes the account, so only for a user that no other spec shares (a fresh one, or the voice stack's).
  */
 export async function turnOffNewDesign(context: BrowserContext, token: string): Promise<void> {
-  const res = await context.request.patch(`${API_BASE}/appearance-settings`, {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { newDesign: false },
-  });
-  if (!res.ok()) throw new Error(`PATCH appearance-settings: ${res.status()} ${await res.text()}`);
+  await setNewDesign(context, token, false);
   await context.addInitScript(() => {
     try {
       if (!localStorage.getItem('semaphore-theme')) {
