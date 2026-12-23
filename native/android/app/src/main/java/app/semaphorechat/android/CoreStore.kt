@@ -765,8 +765,8 @@ class CoreStore(
      * a new visit, and its list, if kept, is forgotten. Says nothing about what is on screen now.
      */
     fun leave(conversation: Conversation) {
-        core.closeConversation(conversation)
-        synchronized(conversations) { conversations.entries.firstOrNull { it.key == conversation }?.value }?.forget()
+        val list = synchronized(conversations) { conversations.entries.firstOrNull { it.key == conversation }?.value }
+        if (list != null) list.forget() else core.closeConversation(conversation)
     }
 
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */
@@ -848,7 +848,7 @@ class CoreStore(
                 notifier.clearAll()
                 onSessionEnded()
             }
-            synchronized(conversations) { conversations.clear() }
+            synchronized(conversations) { conversations.values.toList().also { conversations.clear() } }.forEach { it.retire() }
             synchronized(searches) { searches.clear() }
             // The members are the old account's (and so is who looked online): back to loading,
             // which the next account's bursts read afresh. Reset, not removed, so a screen still
