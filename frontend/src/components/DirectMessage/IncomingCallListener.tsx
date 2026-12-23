@@ -18,6 +18,7 @@ import type { DirectMessageGroup } from "../../types/direct-message.type";
 import { playSound, stopSound, Sounds } from "../../hooks/useSound";
 import { VoiceEndReason, VoiceSessionType } from "../../contexts/VoiceContext";
 import {
+  DM_CALL_ALERT_TAG_PREFIX,
   callEndStopsMyRinging,
   declineEndsMyCall,
   declineStopsMyRinging,
@@ -37,18 +38,19 @@ export const IncomingCallListener: React.FC = () => {
   const navigate = useNavigate();
   // The desktop notification of the call that is ringing.
   const alertRef = useRef<{ dmGroupId: string; shown: Promise<Notification | null> } | null>(null);
-  const closeAlert = useCallback(() => {
+  /** Closes it, or only if it is about `dmGroupId`: a second call may have put its own up already. */
+  const closeAlert = useCallback((dmGroupId?: string) => {
     const alert = alertRef.current;
-    if (!alert) return;
+    if (!alert || (dmGroupId && alert.dmGroupId !== dmGroupId)) return;
     alertRef.current = null;
     void Promise.resolve(alert.shown).then((notification) => notification?.close());
-    getElectronAPI()?.clearNotifications?.(`dm-call-${alert.dmGroupId}`);
+    getElectronAPI()?.clearNotifications?.(`${DM_CALL_ALERT_TAG_PREFIX}${alert.dmGroupId}`);
   }, []);
   // Every way a ring ends (answer, decline, hang-up, timeout, answered elsewhere) changes `incomingCall`.
   const ringingDmId = incomingCall?.dmGroupId;
   useEffect(() => {
     if (!ringingDmId) return;
-    return closeAlert;
+    return () => closeAlert(ringingDmId);
   }, [ringingDmId, closeAlert]);
   const ringIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -140,7 +142,7 @@ export const IncomingCallListener: React.FC = () => {
         shown: showNotification({
           title: `${callerName} is calling`,
           body: "Incoming voice call",
-          tag: `dm-call-${payload.dmGroupId}`,
+          tag: `${DM_CALL_ALERT_TAG_PREFIX}${payload.dmGroupId}`,
           requireInteraction: true,
           onClick: () => {
             window.focus();

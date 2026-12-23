@@ -9,7 +9,8 @@ import {
   dmVoicePresenceControllerGetDmPresenceQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 import type { DmVoicePresenceResponseDto } from '../../api-client';
-import { createDmGroup, createDmGroupMember } from '../test-utils';
+import { createDmGroup, createDmGroupMember, createFakeElectronAPI } from '../test-utils';
+import { setElectronAPIOverride } from '../../utils/electronBridge';
 import { VoiceEndReason, VoiceSessionType } from '../../contexts/VoiceContext';
 import type { DirectMessageGroup } from '../../types/direct-message.type';
 
@@ -469,6 +470,33 @@ describe('IncomingCallListener', () => {
       view.rerender(<IncomingCallListener />);
       await act(async () => {});
       expect(notification.close).toHaveBeenCalled();
+    });
+
+    it("a second call's notification stays when it takes over the ring, and closes when that ends", async () => {
+      const [first, second] = [{ close: vi.fn() }, { close: vi.fn() }];
+      vi.mocked(showNotification)
+        .mockResolvedValueOnce(first as never)
+        .mockResolvedValueOnce(second as never);
+      const clearNotifications = vi.fn();
+      setElectronAPIOverride(createFakeElectronAPI({ clearNotifications }));
+      const view = renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      call.incomingCall = ringing;
+      view.rerender(<IncomingCallListener />);
+
+      fireCall({ dmGroupId: 'dm-2' });
+      call.incomingCall = { ...ringing, dmGroupId: 'dm-2' };
+      view.rerender(<IncomingCallListener />);
+      await act(async () => {});
+      expect(first.close).toHaveBeenCalled();
+      expect(second.close).not.toHaveBeenCalled();
+      expect(clearNotifications.mock.calls).toEqual([['dm-call-dm-1']]);
+
+      call.incomingCall = null;
+      view.rerender(<IncomingCallListener />);
+      await act(async () => {});
+      expect(second.close).toHaveBeenCalled();
+      expect(clearNotifications).toHaveBeenLastCalledWith('dm-call-dm-2');
     });
 
     it('is not raised while the window is visible and focused', () => {
