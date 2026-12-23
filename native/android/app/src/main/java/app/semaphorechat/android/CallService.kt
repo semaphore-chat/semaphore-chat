@@ -154,6 +154,12 @@ open class CallService : Service() {
             end()
             return START_NOT_STICKY
         }
+        // A late tap on a notification of a service that has stopped: nothing left to act on, and
+        // this instance, made for the tap, must not stay.
+        if (!running && intent?.action in TAP_ACTIONS) {
+            end()
+            return START_NOT_STICKY
+        }
         when (intent?.action) {
             ACTION_LEAVE -> {
                 AppLog.i(TAG, "leave asked")
@@ -411,6 +417,9 @@ open class CallService : Service() {
         const val ACTION_STOP = "app.semaphorechat.android.action.CALL_STOP"
         const val ACTION_STOP_SHARE = "app.semaphorechat.android.action.CALL_STOP_SHARE"
         const val ACTION_RESUME = "app.semaphorechat.android.action.CALL_RESUME"
+
+        /** The notification buttons that act on a running call. */
+        private val TAP_ACTIONS = setOf(ACTION_TOGGLE_MUTE, ACTION_RESUME, ACTION_CAMERA_OFF, ACTION_STOP_SHARE)
 
         const val EXTRA_ROOM = "room"
         const val EXTRA_MIC_ALLOWED = "mic_allowed"

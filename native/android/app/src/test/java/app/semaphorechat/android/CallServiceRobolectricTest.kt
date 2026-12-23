@@ -419,6 +419,22 @@ class CallServiceRobolectricTest {
     }
 
     @Test
+    fun aLateTapOnAStoppedServiceLeavesNothingStarted() {
+        for (action in listOf(
+            CallService.ACTION_TOGGLE_MUTE,
+            CallService.ACTION_RESUME,
+            CallService.ACTION_CAMERA_OFF,
+            CallService.ACTION_STOP_SHARE,
+        )) {
+            val service = build()
+            service.onStartCommand(actionIntent(action), 0, 1)
+            idle()
+            assertTrue(action, shadowOf(service).isStoppedBySelf)
+        }
+        assertEquals(0, controls.mutes.size + controls.resumes + controls.shareStops)
+    }
+
+    @Test
     fun leaveActionLeaves() {
         val service = build()
         service.onStartCommand(startIntent(), 0, 1)
