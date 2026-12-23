@@ -53,6 +53,15 @@ export function indexRoleStyles(answer: CommunityRoleStylesDto): RoleStyles {
   return styles;
 }
 
+/**
+ * A 404 or a 403 is not asked again when the list is opened again; anything else was passing and is. For a query with
+ * no answer only: one with data is asked by its staleness.
+ */
+export function retryOnMountUnlessRefused(query: { state: { error: unknown } }): boolean {
+  const status = getHttpStatus(query.state.error);
+  return status !== 403 && status !== 404;
+}
+
 /** Retry once what a retry can fix (network, 5xx); a 4xx is the answer. */
 export function retryUnlessClientError(failureCount: number, error: unknown): boolean {
   if (failureCount >= 1) return false;
@@ -66,7 +75,7 @@ function roleStylesOptions(communityId: string) {
     // Events keep it right; a reconnect invalidates it.
     staleTime: Infinity,
     retry: retryUnlessClientError,
-    retryOnMount: false,
+    retryOnMount: retryOnMountUnlessRefused,
     refetchOnWindowFocus: false as const,
   };
 }
@@ -78,7 +87,8 @@ export function useRoleStyles(communityId: string | undefined, enabled = true) {
     enabled: enabled && !!communityId,
     select: indexRoleStyles,
   });
-  return { styles: query.data, isPending: query.isPending && query.fetchStatus !== 'idle' };
+  // The first load only: a later retry of a failed one must not take a drawn list back to its skeleton.
+  return { styles: query.data, isPending: !query.isFetched && query.fetchStatus === 'fetching' };
 }
 
 /**

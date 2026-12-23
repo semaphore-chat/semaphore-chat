@@ -31,7 +31,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import { membershipControllerFindAllForCommunity, membershipControllerFindViewersForChannel } from '../api-client/sdk.gen';
 import type { MembershipResponseDto, OnlineMembersDto, PaginatedMembershipsResponseDto, RoleDto } from '../api-client/types.gen';
-import { retryUnlessClientError, useRoleStyles, type RoleStyles } from './roleStyles';
+import { retryOnMountUnlessRefused, retryUnlessClientError, useRoleStyles, type RoleStyles } from './roleStyles';
 import { channelViewersQueryKey, communityMembersQueryKey, MEMBER_LIST_PAGE_SIZE } from '../utils/membershipQueryKeys';
 import { getHttpStatus } from '../utils/httpError';
 import { useChannelPermissions } from '../hooks/useChannelPermissions';
@@ -444,6 +444,9 @@ export function compareOnlineThenName(
   return compareMemberNames(a.name, b.name);
 }
 
+/** One collator for every comparison: `localeCompare` with options builds one each time, ~70 times slower. */
+const byNameIgnoringCase = new Intl.Collator(undefined, { sensitivity: 'accent' }).compare;
+
 /**
  * Pure: the island's groups, Discord's way. One group per role shown separately, titled as the role is named, in the
  * roles' order (position, then id), holding the **online** members whose display role it is; "Online" for the online
@@ -452,7 +455,7 @@ export function compareOnlineThenName(
  */
 export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberGroup[]; loadedAroundCount: number } {
   const byName = (a: MemberSummary, b: MemberSummary) =>
-    a.name.localeCompare(b.name, undefined, { sensitivity: 'accent' }) || a.id.localeCompare(b.id);
+    byNameIgnoringCase(a.name, b.name) || a.id.localeCompare(b.id);
   const roles = new Map<string, { title: string; position: number; members: MemberSummary[] }>();
   const online: MemberSummary[] = [];
   const offline: MemberSummary[] = [];
@@ -483,7 +486,7 @@ export function useOnlineMembers(communityId: string | undefined, enabled = true
     enabled: enabled && !!communityId,
     staleTime: 60_000,
     retry: retryUnlessClientError,
-    retryOnMount: false,
+    retryOnMount: retryOnMountUnlessRefused,
   });
 }
 
@@ -572,11 +575,12 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
 
   // The styles and the online list are waited for (or the groups would move under the reader), but neither failing
   // is an error: the loaded pages still list everyone.
-  const onlinePending = viewersOf === null && online.isPending && online.fetchStatus !== 'idle';
+  const onlinePending = viewersOf === null && !online.isFetched && online.fetchStatus === 'fetching';
+  const waiting = stylesPending || onlinePending;
   const status: QueryStatus =
     pages.status === 'error' || presence.status === 'error'
       ? 'error'
-      : pages.status === 'pending' || stylesPending || onlinePending || (presence.status === 'pending' && presence.fetchStatus !== 'idle')
+      : pages.status === 'pending' || waiting || (presence.status === 'pending' && presence.fetchStatus !== 'idle')
         ? 'pending'
         : 'success';
   const { refetch: refetchPresence, error: presenceError } = presence;
@@ -612,7 +616,11 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
     loadingMore: pages.loadingMore,
     status,
     refetch,
-    pagesQuery: pages.query,
+    // The load face is built from this query, so pages that answered first read as still loading.
+    pagesQuery:
+      waiting && pages.query.status === 'success'
+        ? ({ ...pages.query, status: 'pending', data: undefined, fetchStatus: 'fetching' } as unknown as UseQueryResult<unknown>)
+        : pages.query,
   };
 }
 

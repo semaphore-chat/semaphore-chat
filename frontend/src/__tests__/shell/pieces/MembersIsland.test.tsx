@@ -303,6 +303,33 @@ const groupOf = (name: string) =>
   screen.getByRole('button', { name: new RegExp(`^${name}\\b`) }).closest('[data-kit-list-row]')?.parentElement?.querySelector('h3')?.textContent;
 
 describe('MembersIslandConnected', () => {
+  it.each([
+    ['the online list', '/api/membership/community/c-1/online'],
+    ['the role styles', '/api/roles/community/c-1/styles'],
+  ])('keeps the skeleton until %s has answered, so nobody moves', async (_name, path) => {
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    let asked = false;
+    server.use(
+      http.get(`${BASE}/api/membership/community/c-1`, () =>
+        HttpResponse.json({ members: [{ id: 'm-1', userId: 'u-1', communityId: 'c-1', joinedAt: '2026-01-01T00:00:00Z', roles: [], user: { id: 'u-1', username: 'early', displayName: null } }] }),
+      ),
+      http.get(`${BASE}/api/channels/community/c-1`, () => HttpResponse.json([])),
+      http.get(`${BASE}${path}`, async () => {
+        asked = true;
+        await held;
+        return HttpResponse.json({ statusCode: 404 }, { status: 404 });
+      }),
+    );
+    const { queryClient } = renderConnected();
+    await waitFor(() => expect(asked).toBe(true));
+    await waitFor(() => expect(queryClient.getQueryState(communityMembersQueryKey('c-1'))?.status).toBe('success'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByText('early')).toBeNull();
+    release();
+    expect(await screen.findByText('early')).toBeInTheDocument();
+  });
+
   it('groups by role (online members of each, by name), then Online, then Offline (every offline member, role or not), each by name', async () => {
     const people = [
       ['u-z', 'zara', 'off', null],
@@ -437,6 +464,11 @@ describe('MembersIsland groups past 100 (#1285)', () => {
     await user.click(screen.getByRole('button', { name: 'Show more Online members' }));
     expect(screen.getByText('p129')).toBeInTheDocument();
     expect(onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it('says so also when everyone shown is in a role group', () => {
+    renderView({ groups: grouped(HOSTS), shownOnline: 1000 });
+    expect(screen.getByText('Showing 1,000 online members')).toBeInTheDocument();
   });
 
   it('says how many online members a cut list shows, under the true count', () => {

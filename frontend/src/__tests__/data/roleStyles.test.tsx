@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderHook, waitFor, act } from '@testing-library/react';
+import { QueryObserver } from '@tanstack/react-query';
 import { QueryClient } from '@tanstack/react-query';
 import { http, HttpResponse } from 'msw';
 import { server } from '../msw/server';
@@ -17,6 +18,7 @@ import { indexRoleStyles, useAuthorColour, useRoleStyles } from '../../data/role
 import { joinOnlineMembers, computeDisplayRole, computeColourRole } from '../../data/members';
 import {
   dropMember,
+  invalidateRoleStyles,
   patchOnlineOffline,
   patchOnlinePresence,
   resetOnlineRefetch,
@@ -25,8 +27,10 @@ import {
 } from '../../socket-hub/handlers/roleStylesCache';
 import {
   membershipControllerFindOnlineQueryKey,
+  presenceControllerGetCommunityPresenceQueryKey,
   rolesControllerGetRoleStylesQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
+import { communityMembersQueryKey } from '../../utils/membershipQueryKeys';
 import type { OnlineMembersDto, RoleStyleDto } from '../../api-client/types.gen';
 
 const BASE = 'http://localhost:3000';
@@ -117,6 +121,49 @@ describe('useRoleStyles / useAuthorColour', () => {
     expect(asked).toBe(1);
   });
 
+  it.each([500, 429])('after a passing %i, opening the list again asks again', async (status) => {
+    let failing = true;
+    server.use(
+      http.get(`${BASE}/api/roles/community/c-1/styles`, () => {
+        return failing ? HttpResponse.json({ statusCode: status }, { status }) : HttpResponse.json(STYLES);
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    const wrapper = createTestWrapper({ queryClient });
+    const first = renderHook(() => useRoleStyles('c-1'), { wrapper });
+    await waitFor(() => expect(queryClient.getQueryState(stylesKey)?.status).toBe('error'), { timeout: 4000 });
+    first.unmount();
+    failing = false;
+    const second = renderHook(() => useRoleStyles('c-1'), { wrapper });
+    await waitFor(() => expect(second.result.current.styles?.colourOf('u1')).toBe('#ff0000'));
+  });
+
+  it('a role event during the very first load asks again', async () => {
+    let asked = 0;
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    server.use(
+      http.get(`${BASE}/api/roles/community/c-1/styles`, async () => {
+        asked += 1;
+        if (asked > 1) return HttpResponse.json(STYLES);
+        await held;
+        return HttpResponse.json({ roles: [] });
+      }),
+    );
+    const queryClient = createTestQueryClient();
+    const { result } = renderHook(() => useRoleStyles('c-1'), { wrapper: createTestWrapper({ queryClient }) });
+    await waitFor(() => expect(asked).toBe(1));
+    act(() => invalidateRoleStyles(queryClient));
+    release();
+    await waitFor(() => expect(result.current.styles?.colourOf('u1')).toBe('#ff0000'));
+    expect(asked).toBe(2);
+  });
+
+  it('an online answer that is not a list (an HTML page with a 200) lists the pages alone', async () => {
+    const paged = [{ user: { id: 'u1' }, roles: [] }] as never;
+    expect(joinOnlineMembers(paged, '<!doctype html>' as never, { u1: true }, []).memberships).toBe(paged);
+  });
+
   it('asks nothing outside a community', async () => {
     const queryClient = createTestQueryClient();
     const { result } = renderHook(() => useAuthorColour('', 'u1'), { wrapper: createTestWrapper({ queryClient }) });
@@ -138,6 +185,24 @@ describe('role styles and online caches', () => {
 
   const holders = () => queryClient.getQueryData<typeof STYLES>(stylesKey)!.roles.map((r) => r.userIds);
   const list = () => queryClient.getQueryData<OnlineMembersDto>(onlineKey)!;
+
+  it.each([
+    ['styles', stylesKey],
+    ['online', onlineKey],
+  ])('a stale %s cache that is not on screen stays stale, and keeps its age, through events', async (_name, key) => {
+    vi.setSystemTime(1_000);
+    queryClient.setQueryData(key, key === stylesKey ? STYLES : online('u1', 'u2'));
+    await queryClient.invalidateQueries({ queryKey: key });
+    vi.setSystemTime(60_000);
+    const stale = () => [queryClient.getQueryState(key)!.isInvalidated, queryClient.getQueryState(key)!.dataUpdatedAt];
+    // Nothing to change in it
+    setRoleHolder(queryClient, { communityId: 'c-1', roleId: 'plain', userId: 'u5' }, true);
+    patchOnlineOffline(queryClient, 'nobody');
+    expect(stale()).toEqual([true, 1_000]);
+    // Something to change in it
+    dropMember(queryClient, 'c-1', 'u1');
+    expect(stale()).toEqual([true, 1_000]);
+  });
 
   it('assign and unassign patch the holders; an unlisted role changes nothing', () => {
     const before = queryClient.getQueryData(stylesKey);
@@ -164,19 +229,68 @@ describe('role styles and online caches', () => {
     expect(spy).not.toHaveBeenCalled();
   });
 
-  it('unknown people are fetched at most once per 10 s, after a random delay', () => {
+  const presenceKey = presenceControllerGetCommunityPresenceQueryKey({ path: { communityId: 'c-1' } });
+  const inCommunity = (...ids: string[]) => queryClient.setQueryData(presenceKey, { onlineUserIds: ids, onlineCount: ids.length, memberCount: 9 });
+  const onlineRefetched = () => queryClient.getQueryState(onlineKey)!.isInvalidated;
+
+  it('someone who is not of this community never refetches the list', async () => {
+    inCommunity('u1', 'u2');
+    patchOnlinePresence(queryClient, 'stranger', false);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(onlineRefetched()).toBe(false);
+  });
+
+  it('a loaded member or one in the community ids refetches it', async () => {
+    inCommunity('u1', 'u2', 'u7');
+    patchOnlinePresence(queryClient, 'u7', false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onlineRefetched()).toBe(true);
+
+    queryClient.setQueryData(onlineKey, online('u1'));
+    queryClient.setQueryData(communityMembersQueryKey('c-1'), { pages: [{ members: [{ userId: 'u6', user: { id: 'u6' } }] }], pageParams: [''] });
+    patchOnlinePresence(queryClient, 'u6', false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onlineRefetched()).toBe(true);
+  });
+
+  it('the community ids are asked again before someone is called a stranger', async () => {
+    let ids = ['u1'];
+    const observer = new QueryObserver(queryClient, {
+      queryKey: presenceKey,
+      queryFn: () => Promise.resolve({ onlineUserIds: ids, onlineCount: ids.length, memberCount: 9 }),
+      staleTime: Infinity,
+    });
+    const stop = observer.subscribe(() => undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    ids = ['u1', 'u7'];
+    patchOnlinePresence(queryClient, 'u7', false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onlineRefetched()).toBe(true);
+    stop();
+  });
+
+  it('a truncated list is not refetched for someone coming online', async () => {
+    inCommunity('u1', 'u2', 'u7');
+    queryClient.setQueryData(onlineKey, { ...online('u1'), truncated: true });
+    patchOnlinePresence(queryClient, 'u7', false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onlineRefetched()).toBe(false);
+  });
+
+  it('unknown people are fetched at most once per 10 s, after a random delay', async () => {
+    inCommunity('u8', 'u9');
     const spy = vi.spyOn(queryClient, 'invalidateQueries');
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.5);
     patchOnlinePresence(queryClient, 'u8', false);
     patchOnlinePresence(queryClient, 'u9', false);
-    vi.advanceTimersByTime(2_499);
+    await vi.advanceTimersByTimeAsync(2_499);
     expect(spy).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(spy).toHaveBeenCalledTimes(1);
     scheduleOnlineRefetch(queryClient);
-    vi.advanceTimersByTime(12_499);
+    await vi.advanceTimersByTimeAsync(12_499);
     expect(spy).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(1);
+    await vi.advanceTimersByTimeAsync(1);
     expect(spy).toHaveBeenCalledTimes(2);
     random.mockRestore();
   });

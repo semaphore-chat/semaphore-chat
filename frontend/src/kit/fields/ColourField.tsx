@@ -153,7 +153,14 @@ export function ColourField({
   }, [invalid, onInvalidChange]);
   /** Blur or Enter: a valid colour (the three-digit shorthand too) that differs from the current one is the choice. */
   const commitText = () => {
-    if (typedColour && typedColour !== current) choose(typedColour);
+    if (typedColour) {
+      if (typedColour !== current) choose(typedColour);
+      return;
+    }
+    if (text.trim() !== '') return;
+    // Emptied: that is "no colour" where there is such a choice, else the colour comes back.
+    if (noneLabel === undefined) setText(current);
+    else if (current !== '') choose(null);
   };
 
   return (
@@ -175,6 +182,8 @@ export function ColourField({
                 disabled={disabled}
                 aria-label={swatch.label}
                 onChange={() => choose(colour)}
+                // A checked radio sends no change: a click on it still drops whatever the field holds.
+                onClick={() => setText(colour)}
               />
               <SwatchMark aria-hidden="true" $colour={colour} $on={on} $ink={inkOn(colour)}>
                 {on && <Icon name="Check" size="md" tone="inherit" />}
@@ -191,10 +200,8 @@ export function ColourField({
               checked={current === ''}
               disabled={disabled}
               aria-label={noneLabel}
-              onChange={() => {
-                setText('');
-                choose(null);
-              }}
+              onChange={() => choose(null)}
+              onClick={() => setText('')}
             />
             <SwatchMark aria-hidden="true" $colour={palette.fill} $on={current === ''} $ink={palette.text}>
               {/* Struck whether chosen or not: the ring marks the choice, the mark says what it is. */}

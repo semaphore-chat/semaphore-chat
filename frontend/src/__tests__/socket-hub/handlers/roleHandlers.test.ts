@@ -83,7 +83,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(11);
+      expect(invalidateSpy).toHaveBeenCalledTimes(13);
     });
   });
 
@@ -95,7 +95,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(11);
+      expect(invalidateSpy).toHaveBeenCalledTimes(13);
     });
   });
 

@@ -132,6 +132,17 @@ describe('ColourField', () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it('without "no colour", emptying the field puts the colour back on blur', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<Controlled onChange={onChange} />);
+    const field = screen.getByRole('textbox', { name: 'Colour (hex)' });
+    await user.clear(field);
+    await user.tab();
+    expect(field).toHaveValue('#0d9488');
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
   it('an empty field is not an error', async () => {
     const user = userEvent.setup();
     renderWithKit(<Controlled />);
@@ -176,6 +187,32 @@ describe('ColourField with a no-colour choice', () => {
     expect(onChange).toHaveBeenLastCalledWith(null);
     expect(none).toBeChecked();
     expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toHaveValue('');
+  });
+
+  it.each([['blur'], ['Enter']])('emptying the field is "no colour" on %s', async (how) => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<WithNone onChange={onChange} />);
+    await user.click(screen.getByRole('radio', { name: 'Rose' }));
+    await user.clear(screen.getByRole('textbox', { name: 'Colour (hex)' }));
+    if (how === 'blur') await user.tab();
+    else await user.keyboard('{Enter}');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(screen.getByRole('radio', { name: 'No colour' })).toBeChecked();
+  });
+
+  it.each([['No colour'], ['Rose']])('choosing %s again drops invalid text', async (name) => {
+    const onInvalidChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<WithNone onChange={() => {}} onInvalidChange={onInvalidChange} />);
+    const radio = screen.getByRole('radio', { name });
+    await user.click(radio);
+    const field = screen.getByRole('textbox', { name: 'Colour (hex)' });
+    await user.clear(field);
+    await user.type(field, '#12');
+    await user.click(radio);
+    expect(field).toHaveValue(name === 'Rose' ? '#f43f5e' : '');
+    expect(onInvalidChange).toHaveBeenLastCalledWith(false);
   });
 
   it('says when the field starts and stops being invalid', async () => {

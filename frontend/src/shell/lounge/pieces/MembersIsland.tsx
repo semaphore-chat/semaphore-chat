@@ -160,6 +160,11 @@ export function MembersIsland({
         errorTitle="Couldn't load members"
       >
         <Stack gap="lg">
+          {shownOnline !== null && (
+            <Text variant="meta" tone="secondary" as="p">
+              {`Showing ${shownOnline.toLocaleString('en-US')} online members`}
+            </Text>
+          )}
           <div {...list.listProps}>
             <Stack gap="lg">
             {visible.map(({ key, title, members, shown, count }) => {
@@ -169,11 +174,6 @@ export function MembersIsland({
                   <Text variant="section" tone="secondary" as="h3">
                     {`${title} — ${(count ?? members.length).toLocaleString()}`}
                   </Text>
-                  {key === 'online' && shownOnline !== null && (
-                    <Text variant="meta" tone="secondary" as="p">
-                      {`Showing ${shownOnline.toLocaleString('en-US')} online members`}
-                    </Text>
-                  )}
                   {shown.map((member) => (
                     <MemberRow key={member.id} member={member} now={minute} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} onActions={onOpenActions} />
                   ))}

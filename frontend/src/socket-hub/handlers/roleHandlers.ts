@@ -4,7 +4,7 @@ import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
 import { invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { userControllerGetProfileQueryKey } from '../../api-client/@tanstack/react-query.gen';
-import { invalidateRoleStyles, refetchOnlineIfUnknown, setRoleHolder } from './roleStylesCache';
+import { invalidateRoleStyles, refetchOnlineIfUnknown, refreshForReader, setRoleHolder } from './roleStylesCache';
 
 /** Which channels `userId` sees may have changed: only their own client refetches the list. */
 function invalidateOwnChannels(queryClient: QueryClient, userId: string) {
@@ -72,6 +72,7 @@ export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASS
   invalidateMembershipQueries(queryClient);
   setRoleHolder(queryClient, payload, true);
   refetchOnlineIfUnknown(queryClient, payload.communityId, payload.userId);
+  refreshForReader(queryClient, payload.communityId, payload.userId);
 };
 
 export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_UNASSIGNED> = (
@@ -85,6 +86,7 @@ export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_U
   invalidateChannelPermissionQueries(queryClient);
   invalidateMembershipQueries(queryClient);
   setRoleHolder(queryClient, payload, false);
+  refreshForReader(queryClient, payload.communityId, payload.userId);
 };
 
 /**

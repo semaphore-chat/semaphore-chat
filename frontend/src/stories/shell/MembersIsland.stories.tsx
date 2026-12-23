@@ -158,3 +158,6 @@ export const Truncated = () => (
     aroundCount={4210}
   />
 );
+
+/** A cut list whose members shown are all in role groups: no "Online" heading, the line stays above the groups. */
+export const TruncatedRoleGroupsOnly = () => <Members groups={groupedMembers(HOSTS)} shownOnline={1000} aroundCount={4210} />;

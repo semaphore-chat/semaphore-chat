@@ -659,3 +659,18 @@ describe('useCommunityMembers with role styles and the online list (#1285)', () 
     expect(inGroup(result.current, 'offline').every((m) => m.colour === null)).toBe(true);
   });
 });
+
+describe('groupMembers ordering cost (#1285)', () => {
+  it('compares names with one shared collator, not a fresh one for every pair', () => {
+    const spy = vi.spyOn(String.prototype, 'localeCompare');
+    const entry = (id: string, name: string) => ({
+      summary: { id, name, presence: 'online', role: null } as MemberSummary,
+      rolePosition: null,
+      roleId: null,
+    });
+    const { groups } = groupMembers([entry('3', 'bob'), entry('1', 'Zed'), entry('2', 'alice')]);
+    expect(groups[0].members.map((m) => m.name)).toEqual(['alice', 'bob', 'Zed']);
+    expect(spy.mock.calls.filter((call) => call.length > 1)).toEqual([]);
+    spy.mockRestore();
+  });
+});
