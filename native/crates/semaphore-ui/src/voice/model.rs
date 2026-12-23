@@ -454,19 +454,30 @@ pub fn screen_label_for(look: ShareLook, timed_out_until: Option<&str>) -> Strin
     }
 }
 
+/// Why the camera or the screen share is off, when it failed: the bar's line at every width.
+pub fn bar_failure(model: &VoiceStageModel) -> Option<String> {
+    let local = &model.voice.local;
+    // While we may not send it, a mute or timeout says more than how it went.
+    let silenced = model.voice.server_muted || cannot_speak(&model.voice);
+    [
+        ("Camera", &local.camera, local.may_camera),
+        ("Screen share", &local.screen, local.may_share),
+    ]
+    .into_iter()
+    .find_map(|(what, share, may)| match share {
+        LocalShare::Failed { message } if may || !silenced => {
+            Some(format!("{what} failed: {message}"))
+        }
+        _ => None,
+    })
+}
+
 /// The line under the channel's name: a failure first, then what we're sending.
 pub fn bar_subtitle(model: &VoiceStageModel) -> String {
+    if let Some(failure) = bar_failure(model) {
+        return failure;
+    }
     let local = &model.voice.local;
-    // While video isn't allowed, a mute or timeout says more than how the camera went.
-    let silenced = !local.may_camera && (model.voice.server_muted || cannot_speak(&model.voice));
-    if let LocalShare::Failed { message } = &local.camera
-        && !silenced
-    {
-        return format!("Camera failed: {message}");
-    }
-    if let LocalShare::Failed { message } = &local.screen {
-        return format!("Screen share failed: {message}");
-    }
     match (&local.screen, &local.screen_audio) {
         (LocalShare::On, LocalShare::Failed { message }) => {
             return format!("Sharing your screen (audio failed: {message})");
@@ -1520,6 +1531,17 @@ mod tests {
         assert_eq!(bar_subtitle(&model), "Muted by a moderator");
         model.voice.local.may_camera = true;
         assert_eq!(bar_subtitle(&model), camera);
+        // The screen share's failure follows the same rule.
+        model.voice.local.camera = LocalShare::Off;
+        model.voice.local.screen = LocalShare::Failed {
+            message: "you can't share your screen in this channel".into(),
+        };
+        assert_eq!(bar_subtitle(&model), "Muted by a moderator");
+        model.voice.local.may_share = true;
+        assert_eq!(
+            bar_subtitle(&model),
+            "Screen share failed: you can't share your screen in this channel"
+        );
     }
 
     #[test]
