@@ -18,17 +18,14 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.BrowserSignIn
 import app.semaphorechat.android.screens.BrowserSignInText
 import app.semaphorechat.android.screens.Route
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
@@ -76,24 +73,9 @@ class DeviceBrowserSignInTest {
         return value!!
     }
 
-    /** The fake server's control API over a plain socket; its JSON answer. */
-    private fun control(server: String, name: String, json: String): String {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name: $response", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
-            return response.substringAfter("\r\n\r\n")
-        }
-    }
+    /** The fake server's control API ([fakeControl]). */
+    private fun control(server: String, name: String, json: String): String =
+        fakeControl(server, name, json)
 
     /** What the browser does with the page's `intent:` URL: a VIEW intent for the app's package. */
     private fun amStart(link: String) {

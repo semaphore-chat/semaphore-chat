@@ -2136,6 +2136,82 @@ async fn w4_voice_routes_match_openapi_and_socket_events() {
     )
     .await;
 
+    // Playing and stopping in a call (#1309).
+    let play = format!("/api/soundboard/channel/{squad}/play");
+    let stop = format!("/api/soundboard/channel/{squad}/stop");
+    let (sound, _) = semaphore_fake_server::FakeServer::sound_ids(&id("c-couch"), "Airhorn");
+    check(
+        M::POST,
+        play.clone(),
+        Some(("PlaySoundboardSoundDto", json!({ "soundId": sound }))),
+        409,
+        error(),
+    )
+    .await;
+    check(
+        M::POST,
+        format!("/api/channels/{squad}/voice-presence/join"),
+        None,
+        201,
+        Some(schemas.component("RefreshPresenceResponseDto")),
+    )
+    .await;
+    let played = check(
+        M::POST,
+        play.clone(),
+        Some((
+            "PlaySoundboardSoundDto",
+            json!({ "soundId": sound, "canSendTrack": true }),
+        )),
+        201,
+        Some(schemas.component("SoundboardSoundPlayedPayloadDto")),
+    )
+    .await;
+    assert_eq!(played["carrier"], "event");
+    check(
+        M::POST,
+        play,
+        Some((
+            "PlaySoundboardSoundDto",
+            json!({ "soundId": id("nothing") }),
+        )),
+        404,
+        error(),
+    )
+    .await;
+    check(
+        M::POST,
+        stop,
+        Some((
+            "StopSoundboardSoundDto",
+            json!({ "playId": played["playId"] }),
+        )),
+        204,
+        None,
+    )
+    .await;
+    let got = heard(
+        &server,
+        &mut me,
+        &[
+            "voiceChannelUserJoined",
+            "soundboardSoundPlayed",
+            "soundboardSoundStopped",
+        ],
+    )
+    .await;
+    check_events(&got);
+    // Out again: the replay part below joins for itself.
+    check(
+        M::POST,
+        format!("/api/channels/{squad}/voice-presence/leave"),
+        None,
+        201,
+        Some(schemas.component("RefreshPresenceResponseDto")),
+    )
+    .await;
+    check_events(&heard(&server, &mut me, &["voiceChannelUserLeft"]).await);
+
     // The replay buffer, in a channel call.
     check(
         M::POST,

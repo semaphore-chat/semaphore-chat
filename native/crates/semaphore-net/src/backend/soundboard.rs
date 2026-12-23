@@ -16,4 +16,22 @@ impl SoundboardBackend for HttpBackend {
         let community_id = community_id.as_str();
         rpc!(self, c => c.soundboard_controller_list_community_sounds(community_id))
     }
+
+    async fn soundboard_controller_play_sound(
+        &self,
+        channel_id: String,
+        body: wire::PlaySoundboardSoundDto,
+    ) -> BackendResult<wire::SoundboardSoundPlayedPayloadDto> {
+        let (channel_id, body) = (channel_id.as_str(), &body);
+        rpc!(self, c => c.soundboard_controller_play_sound(channel_id, body))
+    }
+
+    async fn soundboard_controller_stop_sound(
+        &self,
+        channel_id: String,
+        body: wire::StopSoundboardSoundDto,
+    ) -> BackendResult<()> {
+        let (channel_id, body) = (channel_id.as_str(), &body);
+        rpc!(self, c => c.soundboard_controller_stop_sound(channel_id, body))
+    }
 }
