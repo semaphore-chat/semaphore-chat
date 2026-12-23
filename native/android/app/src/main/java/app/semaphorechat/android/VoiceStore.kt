@@ -822,13 +822,15 @@ class VoiceStore(
      */
     private data class DmJoin(val room: DmCallRef, val name: String, val video: Boolean, val answer: Boolean = false)
 
-    @Volatile
     private var dmJoin: DmJoin? = null
 
-    /** Whether that DM's call is joined, being joined, or waiting for the permission dialog. */
+    /**
+     * Whether that DM's call is joined or being joined. One that only waits for the permission
+     * dialog doesn't count: its answer may never come (the activity closed), so a press replaces it.
+     */
     fun holdsDm(dmGroupId: String): Boolean {
         val room = DmCallRef(dmGroupId)
-        return this.room.value == room || attempt.value?.room == room || dmJoin?.room == room
+        return this.room.value == room || attempt.value?.room == room
     }
 
     /** What the failed-join alert's Retry tries again: a join (with its DM, if any), or a retry. */
@@ -1115,6 +1117,8 @@ class VoiceStore(
                 runCatching { AppLog.i("SemaphoreVoice", "a DM call join is already on its way") }
                 return@launch
             }
+            // A press the dialog never answered gives way to this one.
+            pendingJoinMuted = null
             prejoinState.value = null
             prejoinRoom = null
             dmJoin = DmJoin(DmCallRef(dmGroupId), name, video, answer)

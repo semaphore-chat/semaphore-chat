@@ -503,6 +503,27 @@ class VoiceStoreTest {
     }
 
     @Test
+    fun aPressWhosePermissionDialogNeverAnsweredGivesWayToANewOne() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = firstTime)
+        runCurrent()
+        // The activity went away with the dialog up; the DM rings.
+        assertFalse("an Answer is not taken for the forgotten press", voice.holdsDm("dm-priya"))
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        voice.leave()
+        runCurrent()
+        voice.openPrejoin("c-couch", "vc-squad", micDenied = false)
+        runCurrent()
+        voice.permissionResult(micGranted = true)
+        runCurrent()
+        assertEquals("the old dialog's answer joins nothing", 0, core.joins.size)
+        assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
     fun anAnswerThatCannotBeCheckedJoinsNothingAndRetryChecksAgain() = runTest {
         val core = FakeVoiceCore(view = disconnected()).apply { others = null }
         val platform = FakePlatform()
