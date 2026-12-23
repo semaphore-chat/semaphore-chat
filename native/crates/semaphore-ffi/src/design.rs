@@ -157,10 +157,9 @@ mod tests {
 
     #[test]
     fn role_colour_reproduces_every_shared_vector() {
-        let vectors: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../../design/vectors/role-colour.json"
-        ))
-        .unwrap();
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../design/vectors/role-colour.json"))
+                .unwrap();
         let cases = vectors.as_array().unwrap();
         assert_eq!(cases.len(), 36);
         for case in cases {

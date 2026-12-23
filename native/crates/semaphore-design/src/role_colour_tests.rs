@@ -14,7 +14,10 @@ fn every_shared_vector_matches_and_reads_on_every_surface() {
             let got = role_colour(stored, &palette, mode).expect("#rrggbb");
             assert_eq!(got.0, want, "{stored} on {base} {mode:?} {intensity:?}");
             for under in [palette.ground, palette.surface, palette.fill] {
-                assert!(contrast_ratio(got, under) >= 4.5, "{stored} on {base} {mode:?}");
+                assert!(
+                    contrast_ratio(got, under) >= 4.5,
+                    "{stored} on {base} {mode:?}"
+                );
             }
         }
     }
@@ -27,7 +30,15 @@ fn bad_input_gives_nothing() {
         Mode::Dark,
         crate::Intensity::Minimal,
     );
-    for bad in ["", "#fff", "red", "#12345g", "#8E75FF00", "8E75FF", " #8E75FF"] {
+    for bad in [
+        "",
+        "#fff",
+        "red",
+        "#12345g",
+        "#8E75FF00",
+        "8E75FF",
+        " #8E75FF",
+    ] {
         assert_eq!(role_colour(bad, &palette, Mode::Dark), None, "{bad:?}");
     }
 }
