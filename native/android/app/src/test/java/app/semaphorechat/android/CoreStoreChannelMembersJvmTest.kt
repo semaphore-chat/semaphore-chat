@@ -85,6 +85,8 @@ class CoreStoreChannelMembersJvmTest {
         val retries = AtomicInteger()
         /** Public channels hidden from some role. */
         val restricted = AtomicReference<Set<String>>(emptySet())
+        /** Core doesn't know yet which list is the channel's. */
+        val sourceUnknown = AtomicReference(false)
         val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("me", "me", null, null)))
     }
 
@@ -104,6 +106,7 @@ class CoreStoreChannelMembersJvmTest {
         override fun membersPresence(): LoadState = world.presence.get()
         override fun memberSource(channelId: String): MemberSource {
             val row = world.rows.get().first { it.id == channelId }
+            if (world.sourceUnknown.get()) return MemberSource.PENDING
             return if (row.isPrivate || channelId in world.restricted.get()) MemberSource.CHANNEL else MemberSource.COMMUNITY
         }
         override fun channelMembers(channelId: String): ChannelMembersView {
@@ -166,6 +169,24 @@ class CoreStoreChannelMembersJvmTest {
     fun aPublicChannelHiddenFromARoleShowsOnlyWhoSeesIt() {
         world.restricted.set(setOf("general"))
         assertEquals(listOf("me", "friend"), ids("general"))
+    }
+
+    @Test
+    fun aCutOffChannelListSaysItIsCutOff() {
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")), truncated = true))
+        assertTrue(store.watchChannelMembers(community, "secret").value.truncated)
+    }
+
+    @Test
+    fun whileItIsntKnownWhichListIsTheChannelsTheSheetIsASkeletonThenTheList() {
+        world.sourceUnknown.set(true)
+        val state = store.watchChannelMembers(community, "general")
+        assertTrue(state.value.members is Load.Loading)
+        assertEquals(0, world.privateReads.get())
+        world.sourceUnknown.set(false)
+        world.restricted.set(setOf("general"))
+        pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Channels(community)))
+        until("the channel's list") { ids(state) == listOf("me", "friend") }
     }
 
     @Test

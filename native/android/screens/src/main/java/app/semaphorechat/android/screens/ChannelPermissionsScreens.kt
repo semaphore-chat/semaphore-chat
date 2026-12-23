@@ -86,12 +86,12 @@ private fun PermissionsFrame(
     onBack: () -> Unit,
     content: @Composable (ChannelPermissionsInfo, AccessModel) -> Unit,
 ) {
-    val dirty = model.dirty
+    // A save not yet answered holds Back too: a refusal has to be seen.
+    val dirty = model.dirty || model.saving
     SettingsFrame(
         title = title,
         onBack = onBack,
-        // A save on its way doesn't hold Back: the server has it.
-        dirty = dirty && !model.saving,
+        dirty = dirty,
         holdBack = holdBack,
         onFlag = actions.onFlag,
         bar = if (dirty) {
@@ -120,7 +120,12 @@ private fun PermissionsFrame(
             )
             model.roleLoading != null -> Alert(AlertSeverity.Info, model.roleLoading, action = AlertAction(InviteText.TRY_AGAIN, actions.onRetry))
             info is Load.Ready && access != null -> content(info.value, access)
-            else -> SectionSkeleton(ChannelPermissionsText.LOADING, rows = 4)
+            else -> {
+                if (model.dirty) {
+                    Alert(AlertSeverity.Info, ChannelPermissionsText.DRAFT_KEPT, action = AlertAction(InviteText.TRY_AGAIN, actions.onRetry))
+                }
+                SectionSkeleton(ChannelPermissionsText.LOADING, rows = 4)
+            }
         }
     }
 }

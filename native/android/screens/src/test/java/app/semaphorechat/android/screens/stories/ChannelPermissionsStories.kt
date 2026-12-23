@@ -153,6 +153,10 @@ val CHANNEL_PERMISSIONS_STORIES: List<Story> = listOf(
     Story("channel-permissions-failed") {
         Page(ChannelPermissionsModel(GENERAL, Load.Failed("The server didn't answer. Check your connection.")))
     },
+    Story("channel-permissions-failed-draft") {
+        Page(ChannelPermissionsModel(GENERAL, Load.Failed("The server didn't answer. Check your connection."), unsaved = true))
+    },
+    Story("channel-permissions-loading-draft") { Page(ChannelPermissionsModel(GENERAL, unsaved = true)) },
     Story("channel-permissions-role-loading") { Page(page().copy(roleLoading = "A new role is still loading.")) },
     Story("channel-permissions-read-only-preset") { Page(page(READ_ONLY, INFO_STORED, NEWS)) },
     Story("channel-permissions-announcement-draft") {

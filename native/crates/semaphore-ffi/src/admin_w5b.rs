@@ -547,11 +547,15 @@ impl SemaphoreCore {
         self.sync(move |core| core.rebase_access_draft(draft))
     }
 
-    pub fn access_preview(&self, draft: AccessDraft) -> AccessPreview {
+    pub fn access_preview(&self, draft: AccessDraft) -> Option<AccessPreview> {
         self.sync(move |core| core.access_preview(draft))
     }
 
-    pub fn access_matrix(&self, draft: AccessDraft, role_id: Option<String>) -> AccessMatrix {
+    pub fn access_matrix(
+        &self,
+        draft: AccessDraft,
+        role_id: Option<String>,
+    ) -> Option<AccessMatrix> {
         self.sync(move |core| core.access_matrix(draft, role_id))
     }
 

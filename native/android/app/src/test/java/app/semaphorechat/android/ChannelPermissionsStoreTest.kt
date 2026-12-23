@@ -29,6 +29,8 @@ import uniffi.semaphore.CoreException
 import uniffi.semaphore.DetectedPreset
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.OverrideState
+import uniffi.semaphore.OverwriteRow
+import uniffi.semaphore.OverwriteTarget
 import uniffi.semaphore.OverwriteRoleOption
 import uniffi.semaphore.PresetAccess
 import uniffi.semaphore.ViewKey
@@ -52,10 +54,14 @@ class ChannelPermissionsStoreTest {
         var gate: CompletableDeferred<Unit>? = null
         val saves = mutableListOf<AccessDraft>()
         var retries = 0
+        var storedRows = emptyList<OverwriteRow>()
+
+        /** Core can't judge a draft (a role arrived between the reads). */
+        var unknown = false
         var targets = mutableListOf<String?>()
 
         fun base() = AccessBase(
-            "rev-$revision", storedPrivate, storedPrivate, emptyList(),
+            "rev-$revision", storedPrivate, storedPrivate, storedRows,
             DetectedPreset(storedPreset, emptyList(), true), storedPreset,
         )
 
@@ -85,12 +91,13 @@ class ChannelPermissionsStoreTest {
         private fun dirty(draft: AccessDraft) = draft.preset != draft.base.detected.preset ||
             (draft.isPrivate ?: draft.base.isPrivate) != draft.base.isPrivate || draft.rows != null || draft.view.isNotEmpty()
 
-        override fun preview(draft: AccessDraft) = AccessPreview(
+        override fun preview(draft: AccessDraft) = if (unknown) null else AccessPreview(
             draft.preset, emptyList(), emptyList(), dirty(draft), draft.isPrivate ?: draft.base.isPrivate,
             draft.isPrivate != null, false, true, emptyList(), emptyList(), emptyList(), false, emptyList(), null,
         )
 
-        override fun matrix(draft: AccessDraft, roleId: String?): AccessMatrix {
+        override fun matrix(draft: AccessDraft, roleId: String?): AccessMatrix? {
+            if (unknown) return null
             targets += roleId
             return AccessMatrix(roleId.takeIf { it != "gone" }, emptyList(), false, false)
         }
@@ -305,7 +312,7 @@ class ChannelPermissionsStoreTest {
         core.load = LoadState.Failed(uniffi.semaphore.ErrorView("X", "No answer.", false, null))
         store.reread()
         assertTrue(store.page.info is Load.Failed)
-        assertFalse(store.page.dirty)
+        assertTrue(store.page.dirty)
         core.load = LoadState.Ready
         store.reread()
         assertEquals(PresetCard.ReadOnly, store.choice.card)
@@ -327,6 +334,71 @@ class ChannelPermissionsStoreTest {
     }
 
     @Test
+    fun aKeptDraftStillHoldsBackAndShowsWhileThePageCantShowIt() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.load = LoadState.Failed(uniffi.semaphore.ErrorView("X", "No answer.", false, null))
+        store.reread()
+        assertTrue(store.page.dirty)
+        assertFalse(store.page.canSave)
+        core.load = LoadState.Ready
+        core.roleLoading = true
+        store.reread()
+        assertTrue(store.page.dirty)
+        assertFalse(store.page.canSave)
+        // Reset still drops it.
+        store.reset()
+        assertFalse(store.page.dirty)
+    }
+
+    @Test
+    fun aDraftCoreCantJudgeJustNowIsKept() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.unknown = true
+        store.reread()
+        assertEquals(ChannelPreset.READ_ONLY, store.model.value.draft?.preset)
+        assertTrue(store.page.dirty)
+        core.unknown = false
+        store.reread()
+        assertEquals(PresetCard.ReadOnly, store.choice.card)
+    }
+
+    @Test
+    fun anotherAdminsSaveShowsNextToOurOwnFailure() = runTest {
+        val core = FakeBackend().apply { gate = CompletableDeferred() }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.fails = CoreException.Failed("Server error.")
+        store.save()
+        runCurrent()
+        core.storedPrivate = true
+        core.revision = 2
+        store.reread()
+        assertFalse(store.page.changedElsewhere)
+        core.gate!!.complete(Unit)
+        advanceUntilIdle()
+        assertEquals("Server error.", store.page.saveError)
+        assertTrue(store.page.changedElsewhere)
+    }
+
+    @Test
+    fun aRenamedRoleIsNotAPermissionChange() = runTest {
+        fun row(name: String) = OverwriteRow(OverwriteTarget.Role("mods", name), listOf("SPEAK"), emptyList(), false)
+        val core = FakeBackend().apply { storedRows = listOf(row("Mods")) }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.storedRows = listOf(row("Moderators"))
+        store.reread()
+        assertFalse(store.page.changedElsewhere)
+        core.storedRows = listOf(row("Moderators").copy(allow = emptyList(), deny = listOf("SPEAK")))
+        store.reread()
+        assertTrue(store.page.changedElsewhere)
+    }
+
+    @Test
     fun onlyItsOwnViewsReadItAgain() = runTest {
         val core = FakeBackend()
         val store = store(core)
@@ -335,5 +407,15 @@ class ChannelPermissionsStoreTest {
         assertEquals(PresetCard.Normal, store.choice.card)
         store.refresh(setOf(ViewKey.Roles("k1")), requested = false)
         assertEquals(PresetCard.ReadOnly, store.choice.card)
+        // The channel's privacy on an older server, and who can view it.
+        core.storedPreset = ChannelPreset.ANNOUNCEMENT
+        store.refresh(setOf(ViewKey.Channels("other"), ViewKey.PrivateMembers("other")), requested = false)
+        assertEquals(PresetCard.ReadOnly, store.choice.card)
+        store.refresh(setOf(ViewKey.Channels("k1")), requested = false)
+        assertEquals(PresetCard.Announcement, store.choice.card)
+        // Whether the user is on the private list.
+        core.storedPreset = ChannelPreset.NORMAL
+        store.refresh(setOf(ViewKey.PrivateMembers("c1")), requested = false)
+        assertEquals(PresetCard.Normal, store.choice.card)
     }
 }

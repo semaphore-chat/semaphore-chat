@@ -27,7 +27,10 @@ import androidx.compose.ui.test.performScrollTo
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import app.semaphorechat.android.design.Tokens
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -177,6 +180,58 @@ class ChannelPermissionsScreensTest {
         rule.onNodeWithContentDescription(SettingsText.BACK).performClick()
         assertEquals(1, back)
         assertEquals(1, flagged)
+    }
+
+    @Test
+    fun backIsHeldUntilTheSaveIsAnswered() {
+        var back = 0
+        var flagged = 0
+        // Core may hold the new set before the answer, so the draft no longer reads as changed.
+        show {
+            ChannelPermissionsScreen(model().copy(saving = true), ChannelPermissionsActions(onFlag = { flagged++ }), onBack = { back++ })
+        }
+        rule.onNodeWithContentDescription(SettingsText.BACK).performClick()
+        assertEquals(0, back)
+        assertEquals(1, flagged)
+        rule.onNodeWithTag(SettingsTags.SAVE).assertExists()
+    }
+
+    private fun aKeptDraft(info: Load<ChannelPermissionsInfo>) {
+        var flagged = 0
+        var retried = 0
+        show {
+            ChannelPermissionsScreen(
+                ChannelPermissionsModel(general, info, unsaved = true),
+                ChannelPermissionsActions(onFlag = { flagged++ }, onRetry = { retried++ }),
+                onBack = { throw AssertionError("left with a kept draft") },
+            )
+        }
+        rule.onNodeWithContentDescription(SettingsText.BACK).performClick()
+        rule.onNodeWithText(InviteText.TRY_AGAIN).performClick()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTags.RESET).assertIsEnabled()
+        assertEquals(1, flagged)
+        assertEquals(1, retried)
+    }
+
+    @Test
+    fun aKeptDraftHoldsBackOnAFailedPage() = aKeptDraft(Load.Failed("No answer."))
+
+    @Test
+    fun aKeptDraftHoldsBackOnALoadingPage() = aKeptDraft(Load.Loading)
+
+    @Test
+    fun theAdvancedRowLinesUpWithTheRowsAboveIt() {
+        show { ChannelPermissionsScreen(model(), ChannelPermissionsActions(), onBack = {}) }
+        fun left(text: String) = rule.onNodeWithText(text, useUnmergedTree = true).performScrollTo().getUnclippedBoundsInRoot().left
+        val gap = left(ChannelPermissionsText.ADVANCED) - left(ChannelPermissionsText.PRIVATE)
+        assertTrue("indented by $gap", gap <= Tokens.Space.Xs)
+    }
+
+    @Test
+    fun whoIsKeptReadsRightForOneRoleAndForSeveral() {
+        assertEquals("Kept for Admin, which ranks at or above yours.", ChannelPermissionsText.keptFor(listOf("Admin")))
+        assertEquals("Kept for Admin, Owner, which rank at or above yours.", ChannelPermissionsText.keptFor(listOf("Admin", "Owner")))
     }
 
     private fun showRefused(readingAgain: Boolean) = show {

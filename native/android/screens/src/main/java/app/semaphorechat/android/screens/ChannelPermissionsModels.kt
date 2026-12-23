@@ -274,15 +274,17 @@ data class ChannelPermissionsModel(
     val readingAgain: Boolean = false,
     /** Someone else changed the stored set under an unsaved draft. */
     val changedElsewhere: Boolean = false,
+    /** The kept draft has changes, also while the page can't show or judge it. */
+    val unsaved: Boolean = false,
 ) {
     private val ready: ChannelPermissionsInfo? get() = (info as? Load.Ready)?.value
 
-    val dirty: Boolean get() = ready != null && roleLoading == null && access?.dirty == true
+    val dirty: Boolean get() = if (ready != null && roleLoading == null && access != null) access.dirty else unsaved
 
     /** The controls change the draft now. */
     val editable: Boolean get() = ready?.editable == true && !saving
 
-    val canSave: Boolean get() = dirty && editable && !readingAgain && access?.hidesMe != true
+    val canSave: Boolean get() = roleLoading == null && access?.dirty == true && editable && !readingAgain && !access.hidesMe
 }
 
 class ChannelPermissionsActions(
@@ -308,6 +310,7 @@ object ChannelPermissionsText {
     const val ROW = "Who can post, react and attach files"
     const val PRESET = "Channel preset"
     const val LOADING = "Loading permissions"
+    const val DRAFT_KEPT = "Your changes are kept. Waiting for this channel's permissions."
     const val LOAD_FAILED = "Couldn't load this channel's permissions."
     const val READ_ONLY = "You need Manage channel permissions to change these."
     const val PRIVATE = "Private channel"
@@ -357,7 +360,8 @@ object ChannelPermissionsText {
         if (channel.name.isEmpty()) "Who can post, react and attach files here." else "Who can post, react and attach files in ${channelLabel(channel)}."
 
     fun hiddenSettings(everyone: Boolean) = "${if (everyone) EVERYONE else "This role"} also has settings this app can't show."
-    fun keptFor(names: List<String>) = "Kept for ${names.joinToString(", ")}, which rank at or above yours."
+    fun keptFor(names: List<String>) =
+        "Kept for ${names.joinToString(", ")}, which ${if (names.size == 1) "ranks" else "rank"} at or above yours."
     fun allowAboveWarning(role: String, names: List<String>) =
         "People ranked at or above you who also have $role would lose this, so the save would be refused. It can be allowed for ${nameList(names)} too."
 

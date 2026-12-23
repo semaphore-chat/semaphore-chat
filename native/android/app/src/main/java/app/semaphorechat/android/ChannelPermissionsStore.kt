@@ -32,6 +32,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AccessBase
 import uniffi.semaphore.AccessDraft
 import uniffi.semaphore.AccessMatrix
 import uniffi.semaphore.AccessPreview
@@ -51,8 +52,9 @@ import uniffi.semaphore.ViewKey
 interface ChannelPermissionsBackend {
     fun read(communityId: String, channelId: String): PermissionsRead
     fun texts(): AccessTexts
-    fun preview(draft: AccessDraft): AccessPreview
-    fun matrix(draft: AccessDraft, roleId: String?): AccessMatrix
+    /** Null while core can't judge the draft (a role still loading): it may well have changes. */
+    fun preview(draft: AccessDraft): AccessPreview?
+    fun matrix(draft: AccessDraft, roleId: String?): AccessMatrix?
     /** The draft moved onto what is stored now: what the user didn't change follows it. */
     fun rebase(draft: AccessDraft): AccessDraft
     fun setOverride(draft: AccessDraft, roleId: String?, action: String, state: OverrideState): AccessDraft
@@ -128,6 +130,8 @@ data class ChannelPermissionsState(
     val changedElsewhere: Boolean = false,
     /** Core's sentence for a refusal after which theirs already has every change. */
     val nothingLeft: String = "",
+    /** The kept draft has changes, as core last judged it: it holds even while the page can't show it. */
+    val unsaved: Boolean = false,
 ) {
     fun page(channel: ChannelAdminItem): ChannelPermissionsModel {
         val readingAgain = conflict != null && rereading
@@ -143,8 +147,9 @@ data class ChannelPermissionsState(
             notice = notice,
             conflict = conflict?.let { if (!readingAgain && access?.dirty == false) nothingLeft else it },
             readingAgain = readingAgain,
-            // A save refused for that reason says it already.
-            changedElsewhere = changedElsewhere && saveError == null && conflict == null,
+            // A refused save shows theirs itself; our own save on its way may be what changed it.
+            changedElsewhere = changedElsewhere && conflict == null && !saving,
+            unsaved = unsaved,
         )
     }
 }
@@ -191,26 +196,28 @@ class ChannelPermissionsStore(
         // It can't be edited just now: the draft is kept for when it can.
         val stored = read.stored ?: return next.copy(info = Load.Loading)
         val shown = next.copy(roleLoading = null)
-        val draft = shown.draft
-        if (draft == null || !backend.preview(draft).dirty) return shown.copy(draft = stored, changedElsewhere = false)
+        val draft = shown.draft ?: return shown.copy(draft = stored, changedElsewhere = false)
+        // Core can't judge it just now: it may have changes, so it stays.
+        val preview = backend.preview(draft) ?: return shown
+        if (!preview.dirty) return shown.copy(draft = stored, changedElsewhere = false)
         val moved = draft.base != stored.base
         return if ((shown.conflict != null || shown.halfSaved) && !read.rereading && moved && !shown.saving) {
             shown.copy(draft = backend.rebase(draft), changedElsewhere = false)
         } else {
             // Not while our own save is on its way: core has the new set before it answers.
-            shown.copy(changedElsewhere = !shown.saving && moved && (draft.base.rows != stored.base.rows || draft.base.isPrivate != stored.base.isPrivate))
+            shown.copy(changedElsewhere = !shown.saving && moved && draft.base.permissions() != stored.base.permissions())
         }
     }
 
     /** [current] with what core makes of its draft. */
     private fun judged(current: ChannelPermissionsState): ChannelPermissionsState {
-        val draft = current.draft
-        if (draft == null || current.roleLoading != null || current.info !is Load.Ready) {
-            return current.copy(access = null, matrix = null)
-        }
-        val preview = backend.preview(draft)
-        val matrix = backend.matrix(draft, current.target)
+        val draft = current.draft ?: return current.copy(access = null, matrix = null, unsaved = false)
+        if (current.roleLoading != null || current.info !is Load.Ready) return current.copy(access = null, matrix = null)
+        // Unknown (a role arrived since the read): what shows stays until core says more.
+        val preview = backend.preview(draft) ?: return current
+        val matrix = backend.matrix(draft, current.target) ?: return current
         return current.copy(
+            unsaved = preview.dirty,
             access = accessModel(draft, preview),
             // A role deleted meanwhile falls back to @everyone.
             target = matrix.roleId,
@@ -222,6 +229,10 @@ class ChannelPermissionsStore(
         val mine = views.any {
             (it is ViewKey.ChannelOverwrites && it.channelId == channelId) ||
                 (it is ViewKey.Roles && it.communityId == communityId) ||
+                // The privacy on an older server, and who can view the channel.
+                (it is ViewKey.Channels && it.communityId == communityId) ||
+                // Whether the user is on the private list.
+                (it is ViewKey.PrivateMembers && it.channelId == channelId) ||
                 (it is ViewKey.CommunityPermissions && it.communityId == communityId)
         }
         if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
@@ -242,7 +253,7 @@ class ChannelPermissionsStore(
         val next = change(info, draft)
         if (next == draft) return@synchronized
         // Theirs chosen: the refusal is over, and doesn't return with a later edit.
-        val theirs = !current.rereading && !backend.preview(next).dirty
+        val theirs = !current.rereading && backend.preview(next)?.dirty != true
         state.value = judged(
             current.copy(
                 draft = next,
@@ -335,7 +346,7 @@ class ChannelPermissionsStore(
                 val current = state.value
                 state.value = if (error == null) {
                     // Core has the saved set now: the draft follows it.
-                    current.copy(saving = false, draft = null, notice = ChannelPermissionsText.SAVED)
+                    current.copy(saving = false, draft = null, flagged = false, notice = ChannelPermissionsText.SAVED)
                 } else {
                     current.copy(
                         saving = false,
@@ -373,6 +384,10 @@ private fun overrideRow(row: OverwriteRow) = OverrideRow(
     allow = row.allow,
     deny = row.deny,
 )
+
+/** What a stored set says, without the role names: a renamed role isn't a change of permissions. */
+private fun AccessBase.permissions() =
+    isPrivate to rows.map { Triple((it.target as? OverwriteTarget.Role)?.roleId, it.allow.toSet(), it.deny.toSet()) }.toSet()
 
 /** The draft as the simple page's choice. */
 private fun choiceOf(draft: AccessDraft) =
