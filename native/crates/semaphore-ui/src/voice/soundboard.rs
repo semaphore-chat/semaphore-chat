@@ -4,7 +4,7 @@
 //! The bar draws both from `VoiceStageModel::soundboard` and `soundboard_open`; the clicks go to
 //! `VoiceController::{toggle_soundboard, play_sound, retry_soundboard}`.
 
-use crate::kit::{Alert, Button, ButtonSize, Severity, Spinner, Variant, text};
+use crate::kit::{Alert, Button, ButtonSize, Severity, Spinner, Surface, Variant, text};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -220,6 +220,8 @@ pub fn soundboard_popover(
             let stop = actions.on_stop.clone();
             Button::new("soundboard-stop", format!("Stop {}", sound.name))
                 .soft()
+                // The popover is painted in the surface colour.
+                .on_surface(Surface::Surface)
                 .size(ButtonSize::Sm)
                 .full_width()
                 .on_click(move |_, window, cx| stop(window, cx))
