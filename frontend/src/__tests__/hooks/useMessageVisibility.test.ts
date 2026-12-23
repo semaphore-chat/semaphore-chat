@@ -424,7 +424,7 @@ describe('useMessageVisibility', () => {
       expect(data![0].mentionCount).toBe(0);
       expect(data![0].lastReadMessageId).toBe('msg-2');
 
-      act(() => vi.advanceTimersByTime(1000));
+      // Sent at once: the focus also refetches the counts, which must not come back unread
       expect(mockSocket.emit).toHaveBeenCalledWith(ClientEvents.MARK_AS_READ, {
         lastReadMessageId: 'msg-2',
         channelId: 'ch-1',
