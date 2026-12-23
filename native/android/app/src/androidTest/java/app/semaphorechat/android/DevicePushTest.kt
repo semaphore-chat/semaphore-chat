@@ -437,10 +437,10 @@ class DevicePushTest {
                 }
                 until("Friends") { session.model.navigator.top == Route.Friends }
                 assertEquals(FriendsTab.Pending, session.model.store.friends.model.value.tab)
-                until("Pending on screen takes every request's alert") { friendRequests().isEmpty() }
                 // Back on screen, the app re-checks how to deliver, which starts the service again:
                 // let that finish before the teardown stops it.
                 waitFor(hasText(FriendsText.ADD_FRIEND).or(hasContentDescription(FriendsText.ADD_FRIEND)))
+                until("Pending on screen takes every request's alert") { friendRequests().isEmpty() }
                 until("the background connection again") { ConnectionService.running }
                 compose.waitForIdle()
             } finally {
