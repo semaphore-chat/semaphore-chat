@@ -1407,3 +1407,44 @@ fn the_list_foot_is_left_out_under_a_cover(cx: &mut TestAppContext) {
         assert!(window.try_find_by_label("the foot").is_none());
     });
 }
+
+// ---------------------------------------------------------------------------------------------
+// UnreadBar
+
+#[gpui_kit::test]
+fn the_unread_bar_jumps_and_marks_read_by_pointer_and_keys(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |log, _, _| {
+        div()
+            .relative()
+            .w(px(280.))
+            .h(px(160.))
+            .child(super::UnreadBar::new(
+                "bar",
+                "128000 new messages since Nov 3, 2025 and then some",
+                note(log, "jump"),
+                note(log, "read"),
+            ))
+            .into_any_element()
+    });
+    let mark = || ElementId::NamedChild(std::sync::Arc::new("bar".into()), "mark-read".into());
+    rig.with(cx, |_, window, cx| {
+        let bar = window.find("bar").bounds();
+        let button = window.find(mark()).bounds();
+        assert!(
+            button.right() <= bar.right() && button.left() > bar.left(),
+            "a long label gives way to the button: {button:?} in {bar:?}"
+        );
+        window.click("bar", cx);
+        window.click(mark(), cx);
+    });
+    assert_eq!(logged(&log), ["jump", "read"]);
+
+    press_on(
+        &rig,
+        cx,
+        "128000 new messages since Nov 3, 2025 and then some",
+        "enter",
+    );
+    press_on(&rig, cx, "Mark as read", "space");
+    assert_eq!(logged(&log), ["jump", "read", "jump", "read"]);
+}

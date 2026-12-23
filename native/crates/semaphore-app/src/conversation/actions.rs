@@ -7,6 +7,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreError;
 use semaphore_core::cache::keys;
+use semaphore_core::commands::messages::{OpenFailure, open_failure};
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, Conversation, MessageDraft, MessageRow,
 };
@@ -254,6 +255,35 @@ impl ConversationPane {
                             core.jump_to_present(conversation).await,
                         );
                     });
+                }
+            }
+            MessageListEvent::JumpToUnread { message_id } => {
+                if which == Which::Main
+                    && let Some(conversation) = paged
+                {
+                    self.exec.run(
+                        window,
+                        cx,
+                        async move { core.open_conversation_at(conversation, message_id).await },
+                        |this, result, _, cx| {
+                            let Err(error) = result else { return };
+                            if open_failure(&error) == OpenFailure::NotFound {
+                                log::warn!("going to the first unread message failed: {error}");
+                                this.notice = Some(
+                                    "Couldn't find your last read message. It may have been deleted."
+                                        .into(),
+                                );
+                                cx.notify();
+                            } else {
+                                this.report("going to the first unread message", &error, cx);
+                            }
+                        },
+                    );
+                }
+            }
+            MessageListEvent::MarkRead => {
+                if which == Which::Main {
+                    self.mark_read(window, cx);
                 }
             }
             MessageListEvent::HoldRows(range) => {

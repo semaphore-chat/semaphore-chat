@@ -4,11 +4,14 @@ use super::fixture::{self, Body, NOW_MS};
 use super::format::TimeFormat;
 use super::media::NoMedia;
 use super::selection::{Pos, Selection};
-use super::view::{ListData, ListOptions, ListStatus, MessageList, MessageListEvent, init};
+use super::view::{
+    ListData, ListOptions, ListStatus, MessageList, MessageListEvent, RowStep, init,
+};
 use super::{ListPermissions, MessageAction};
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{ListOp, MessageRow, UnreadMarker};
+use semaphore_design::lounge::{CONTROL_MD, SPACE_XS};
 use std::cell::RefCell;
 use std::prelude::v1::test;
 use std::rc::Rc;
@@ -491,6 +494,56 @@ fn the_row_after_the_divider_shows_its_name_again(cx: &mut TestAppContext) {
         !grouped(&view, cx),
         "the divider between them starts a new run"
     );
+}
+
+#[gpui_kit::test]
+fn a_row_reached_by_moving_up_is_not_under_the_unread_bar(cx: &mut TestAppContext) {
+    // One-line rows of one run: all but the run's first are as short as a row gets.
+    let rows: Vec<MessageRow> = (1..=60)
+        .map(|seq| {
+            let sam = fixture::user("u-sam", "sam", None);
+            let sent = NOW_MS - 60_000 + seq * 100;
+            fixture::message(seq, sam, sent, Body::default().text("a line"))
+        })
+        .collect();
+    let first = rows[0].clone();
+    let seqs: Vec<i64> = rows.iter().map(|row| row.seq).collect();
+    let (view, cx, _) = open_rows(cx, rows);
+    let marker = UnreadMarker {
+        after_message_id: first.id.clone().unwrap(),
+        after_seq: Some(first.seq),
+        unread_count: 59,
+        mention_count: 0,
+    };
+    view.update(cx, |list, cx| list.set_unread_marker(Some(&marker), cx));
+    view.update(cx, |list, cx| {
+        list.scroll_to_seq(seqs[30], 0.);
+        cx.notify();
+    });
+    draw(cx);
+    draw(cx);
+    assert!(view.read_with(cx, |view, _| view.unread_bar_label().is_some()));
+
+    let under = SPACE_XS + CONTROL_MD;
+    for at in (10..=30).rev() {
+        cx.update(|window, cx| {
+            view.update(cx, |list, cx| {
+                list.move_row_focus(seqs[at], RowStep::Previous, window, cx)
+            });
+        });
+        draw(cx);
+        draw(cx);
+        let row = seqs[at - 1];
+        let top = view.read_with(cx, |view, _| {
+            view.painted_blocks()
+                .iter()
+                .filter(|(seq, _)| *seq == row)
+                .map(|(_, bounds)| bounds.top())
+                .reduce(|a, b| a.min(b))
+        });
+        let top = top.expect("the focused row is drawn");
+        assert!(top >= px(under), "row {} at {top:?}", at - 1);
+    }
 }
 
 #[gpui_kit::test]

@@ -78,6 +78,7 @@ pub use chat::{
     LINK_CARD_BANNER_RATIO, LinkCard, MentionKind, MentionSegment, MessageQuote, MessageRow,
     MessageSegment, MessageState, MessageText, OpenActionsRequest, PastedFile, PlayerSlot,
     ReactionChip, RowFocus, RowTabScope, SegmentStyle, Suggestion, SuggestionList, TypingLine,
+    UnreadBar,
 };
 pub use colour::{
     COLOUR_INVALID, ColourDot, ColourField, ColourFieldEvent, ColourSwatch, NameColourPreview,

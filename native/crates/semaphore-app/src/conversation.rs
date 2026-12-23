@@ -1004,11 +1004,11 @@ impl ConversationPane {
                         cx.notify();
                     }
                 }
-                // The divider's row may have just arrived.
+                // The divider's row may have just arrived, gone, or come back.
                 if self
                     .list
                     .as_ref()
-                    .is_some_and(|list| list.read(cx).unread_divider().is_none())
+                    .is_some_and(|list| !list.read(cx).unread_row_loaded())
                 {
                     self.refresh_unread(cx);
                 }
@@ -1229,6 +1229,12 @@ impl ConversationPane {
             self.close_side_by_hand(cx);
             return;
         }
+        self.mark_read(window, cx);
+    }
+
+    /// Escape and the unread bar's "Mark as read": read to the newest message, whatever is on
+    /// screen, and the divider and the bar go.
+    pub(crate) fn mark_read(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(conversation) = self.conversation.clone() else {
             return;
         };
@@ -1237,7 +1243,14 @@ impl ConversationPane {
         self.exec.run(
             window,
             cx,
-            async move { core.mark_conversation_read(conversation).await },
+            async move {
+                let marked = core.mark_conversation_read(conversation.clone()).await;
+                // `Ok(false)`: already read elsewhere, so the divider is out of date too.
+                if marked.is_ok() {
+                    core.clear_unread_marker(conversation);
+                }
+                marked
+            },
             |this, result, _, cx| match result {
                 Ok(true) => {
                     this.announce.say("Marked as read");

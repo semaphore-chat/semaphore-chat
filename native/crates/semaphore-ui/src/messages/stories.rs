@@ -837,6 +837,19 @@ const MODERATOR: ListPermissions = ListPermissions {
 
 type Setup = fn(&mut MessageList, &mut Window, &mut Context<MessageList>);
 
+fn unread_bar_story(
+    rows: Vec<MessageRow>,
+    marker: UnreadMarker,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let view = actions_story_rows(rows, MEMBER, |_, _, _| {}, window, cx);
+    if let Ok(list) = view.clone().downcast::<MessageList>() {
+        list.update(cx, |list, cx| list.set_unread_marker(Some(&marker), cx));
+    }
+    view
+}
+
 /// The action fixture with `permissions`, then whatever `setup` opens or hovers.
 fn actions_story(
     permissions: ListPermissions,
@@ -987,8 +1000,9 @@ fn action_stories() -> Vec<Story> {
             actions_story(
                 MEMBER,
                 |list, _, cx| {
+                    let after = fixture::actions().into_iter().find(|row| row.seq == 3);
                     let marker = UnreadMarker {
-                        after_message_id: String::new(),
+                        after_message_id: after.and_then(|row| row.id).unwrap_or_default(),
                         after_seq: Some(3),
                         unread_count: 3,
                         mention_count: 1,
@@ -998,6 +1012,27 @@ fn action_stories() -> Vec<Story> {
                 window,
                 cx,
             )
+        }),
+        Story::new("messages-unread-bar", |_, window, cx| {
+            // At the newest of a long history, the first unread far above.
+            let rows = crate::messages::synth::rows(1, 60);
+            let first = rows.first().expect("rows");
+            let marker = UnreadMarker {
+                after_message_id: first.id.clone().unwrap_or_default(),
+                after_seq: Some(first.seq),
+                unread_count: 12,
+                mention_count: 0,
+            };
+            unread_bar_story(rows, marker, window, cx)
+        }),
+        Story::new("messages-unread-bar-unloaded", |_, window, cx| {
+            let marker = UnreadMarker {
+                after_message_id: "before-these-rows".into(),
+                after_seq: None,
+                unread_count: 40,
+                mention_count: 0,
+            };
+            unread_bar_story(crate::messages::synth::rows(1, 60), marker, window, cx)
         }),
         Story::new("messages-highlight", |_, window, cx| {
             actions_story(

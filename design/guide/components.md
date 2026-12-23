@@ -22,7 +22,7 @@ LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
-UnreadBar (web and Android so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
+UnreadBar, SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
 The Android app's Compose kit (`native/android/kit`) has the pieces its first
 screens need, with the same names and options in Compose's style (enums for
@@ -1546,7 +1546,7 @@ drafts, mentions and sending.
 
 The native kit (`native/crates/semaphore-ui/src/kit/chat/`) has MessageRow,
 ChatPane, MessageText, ListSeparator, ReactionChip, JumpToLatest, MessageQuote,
-AttachmentTile, LinkCard, TypingLine, Composer and SuggestionList, with the
+AttachmentTile, LinkCard, TypingLine, Composer, UnreadBar and SuggestionList, with the
 same names, props and words (B7 parts 1 to 3; each piece's **Native** note says
 where it differs). The pure
 rules are shared Rust: `semaphore_design::chat` (counts, the typing line, the
@@ -1958,8 +1958,11 @@ read: reading on below the divider, it takes them back to it. On the web,
 where a conversation opens at its newest message, it goes for good once the
 divider has been on screen; Escape takes the divider away too, whether or not
 the bar is showing. The label is "1 new message since 3:42 PM", "12
-new messages since yesterday", or "40 new messages" when the first unread
-message is not loaded, with the time as a list writes it.
+new messages since yesterday", or "40 new messages" when the time of the first
+unread message is not known, with the time as a list writes it ("Yesterday" in
+lower case here). The GPUI list remembers that time once it has had the
+message's place, so it shows the bar only while the message is above the rows on
+screen, also after the last one read is deleted or unloaded.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -1968,8 +1971,9 @@ message is not loaded, with the time as a list writes it.
 |`onMarkRead`|function|none (required)|Mark the conversation read to its newest message; the divider goes.|
 
 Stories: `kit-unread-bar` (Android: dark, light and tinted, short and long
-labels); web: `kit-unread-bar--states`, `--states-light`, `--states-tinted`.
-Web and Android so far: the GPUI kit is #1238.
+labels); web `kit-unread-bar--states`, `--states-light`, `--states-tinted`;
+native `kit-unread-bar-states` (dark, light and tinted), `messages-unread-bar`
+and `messages-unread-bar-unloaded`.
 
 ### SeenLine
 
