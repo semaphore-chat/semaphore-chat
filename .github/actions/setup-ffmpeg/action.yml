@@ -1,0 +1,68 @@
+name: Set up ffmpeg
+description: >-
+  Puts a pinned, checksum-verified static ffmpeg and ffprobe on PATH. ubuntu-latest ships neither, and
+  apt-get stalls on the runners often enough to fail whole runs.
+
+# eugeneware/ffmpeg-static release b6.1.1 hosts johnvansickle.com's fully static linux-x64 FFmpeg 7.0.2 (the
+# tag names the npm package line, not the FFmpeg version). It has what the thumbnail path uses (native H.264
+# decoder, scale filter, mjpeg encoder, image2 muxer) and the external codec libraries of Ubuntu's build. The
+# production backend image (node:24-alpine) ships Alpine's ffmpeg 8.x.
+#
+# Bumping the release means updating both SHA-256s below. They are of the uncompressed binaries, not of the
+# .gz assets whose digest GitHub shows.
+runs:
+  using: composite
+  steps:
+    # The assets and checksums are linux-x64 only: fail before a restore could hand them to another arch.
+    - name: Check runner is linux-x64
+      shell: bash
+      run: |
+        if [ "${RUNNER_OS}-${RUNNER_ARCH}" != "Linux-X64" ]; then
+          echo "::error::Static ffmpeg pin is linux-x64 only (runner is ${RUNNER_OS}-${RUNNER_ARCH})"
+          exit 1
+        fi
+
+    - name: Restore static ffmpeg from cache
+      id: cache
+      uses: actions/cache@v6
+      with:
+        path: ~/.cache/ffmpeg-static
+        key: ffmpeg-static-linux-x64-b6.1.1
+
+    - name: Download static ffmpeg
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        set -euo pipefail
+        dir="$HOME/.cache/ffmpeg-static"
+        base="https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1"
+        mkdir -p "$dir"
+        for bin in ffmpeg ffprobe; do
+          curl -fsSL --retry 3 -o "$dir/$bin.gz" "$base/$bin-linux-x64.gz"
+          gunzip -f "$dir/$bin.gz"
+        done
+
+    # Verified on every run, cache hit or not (a failed check also keeps a bad download out of the cache, which
+    # is saved on job success only). Only the two binaries go into a fresh directory on PATH, never the restored
+    # cache directory, so nothing else in it can shadow a command in later steps.
+    - name: Verify and install static ffmpeg
+      shell: bash
+      run: |
+        set -euo pipefail
+        src="$HOME/.cache/ffmpeg-static"
+        bin="$RUNNER_TEMP/ffmpeg-static-bin"
+        rm -rf "$bin"
+        mkdir -p "$bin"
+        cp "$src/ffmpeg" "$src/ffprobe" "$bin/"
+        echo "e7e7fb30477f717e6f55f9180a70386c62677ef8a4d4d1a5d948f4098aa3eb99  $bin/ffmpeg" | sha256sum -c -
+        echo "4f231a1960d83e403d08f7971e271707bec278a9ae18e21b8b5b03186668450d  $bin/ffprobe" | sha256sum -c -
+        chmod 0755 "$bin/ffmpeg" "$bin/ffprobe"
+        echo "$bin" >> "$GITHUB_PATH"
+
+    # pipefail, so that a missing binary fails here and not later as a confusing assertion.
+    - name: Verify ffmpeg is available
+      shell: bash
+      run: |
+        set -euo pipefail
+        ffmpeg -version | head -1
+        ffprobe -version | head -1
