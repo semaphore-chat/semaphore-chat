@@ -845,7 +845,7 @@ class CoreStore(
                 notifier.clearAll()
                 onSessionEnded()
             }
-            synchronized(conversations) { conversations.clear() }
+            synchronized(conversations) { conversations.values.toList().also { conversations.clear() } }.forEach { it.retire() }
             synchronized(searches) { searches.clear() }
             // The members are the old account's (and so is who looked online): back to loading,
             // which the next account's bursts read afresh. Reset, not removed, so a screen still

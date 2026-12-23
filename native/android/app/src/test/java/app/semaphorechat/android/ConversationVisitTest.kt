@@ -72,6 +72,8 @@ class ConversationVisitTest {
         private val next = AtomicInteger()
         var marker: UnreadMarker? = null
         var liveEdge = true
+        var signedIn = true
+        var onClose: () -> Unit = {}
 
         private suspend fun answer() {
             val at = next.getAndIncrement()
@@ -79,7 +81,8 @@ class ConversationVisitTest {
         }
 
         val core: SemaphoreCoreInterface = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
-            override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+            override fun session(): SessionState =
+                if (signedIn) SessionState.SignedIn(UserView("u-me", "me", null, null)) else SessionState.SignedOut
             override fun unreadMarker(conversation: Conversation): UnreadMarker? = marker
             override fun atLiveEdge(conversation: Conversation): Boolean = liveEdge
             override suspend fun openConversationUnread(conversation: Conversation) {
@@ -92,6 +95,7 @@ class ConversationVisitTest {
             }
             override fun closeConversation(conversation: Conversation) {
                 calls += "close"
+                onClose()
             }
             override fun coverConversation(conversation: Conversation) {
                 calls += "cover"
@@ -438,6 +442,99 @@ class ConversationVisitTest {
         it.lists.leave(channel)
         repeat(KEPT_CONVERSATIONS) { n -> it.lists.conversation(Conversation.Thread("q$n")) }
         assertTrue(it.lists.conversation(channel) !== again)
+    }
+
+    /** The list is dropped only once the late open's close is done, not while it is on its way. */
+    @Test
+    fun aListIsKeptWhileItsLateOpenClosesTheConversation() {
+        val core = Core()
+        val old = CompletableDeferred<Unit>()
+        core.answers += old
+        val chat = store(core)
+        chat.open()
+        chat.leave()
+        var keptAtClose: Boolean? = null
+        core.onClose = { keptAtClose = chat.kept }
+        old.complete(Unit)
+        assertEquals(true, keptAtClose)
+        assertEquals(false, chat.kept)
+    }
+
+    /** Signed out and in again with an open on its way: it must not close the new session's chat. */
+    @Test
+    fun anOpenFromBeforeASignOutNeitherClosesNorCovers() {
+        for (leftFirst in listOf(true, false)) {
+            val core = Core()
+            val old = CompletableDeferred<Unit>()
+            core.answers += old
+            val it = Listed(core)
+            it.chat.open()
+            if (leftFirst) it.chat.leave()
+            core.signedIn = false
+            it.ops()
+            core.signedIn = true
+            val again = it.lists.conversation(channel)
+            assertTrue(again !== it.chat)
+            again.open()
+            core.calls.clear()
+            old.complete(Unit)
+            assertEquals("left first: $leftFirst", emptyList<String>(), core.calls)
+        }
+    }
+
+    /** A late open refilled the rows of a chat that was left, and core is closed: they are not "held". */
+    @Test
+    fun aWantedMessageInRowsALateOpenLeftBehindIsReadAgain() {
+        val core = Core()
+        val old = CompletableDeferred<Unit>()
+        core.answers += old
+        val chat = store(core)
+        chat.open()
+        chat.leave()
+        chat.rows(1, 2)
+        old.complete(Unit)
+        core.calls.clear()
+        chat.focus("id1")
+        assertEquals(listOf("at id1", "cover"), core.calls)
+    }
+
+    /** The one visit with no screen: a thread's channel, read around its parent after it was left. */
+    @Test
+    fun aWantedMessageAfterLeavingStartsAVisit() {
+        val it = Listed()
+        it.chat.open()
+        it.reset(1, 2)
+        it.landed(1)
+        it.chat.leave()
+        it.core.calls.clear()
+        it.chat.focus("id1")
+        assertEquals(listOf("at id1", "cover"), it.core.calls)
+        it.reset(1, 2)
+        it.landed(2, Landing.Message("id1"))
+        assertEquals(ChatFace.Ready, it.state.face)
+        assertEquals(2L, it.state.landing)
+        assertEquals(2, it.state.messages.size)
+    }
+
+    /** No reset and no landing come with a failure: it must still show, and Retry recover. */
+    @Test
+    fun anOpenThatFailsAfterLeavingAndComingBackShowsTheFailure() {
+        val core = Core()
+        core.answers += CompletableDeferred(Unit)
+        core.answers += refused()
+        val it = Listed(core)
+        it.chat.open()
+        it.reset(1)
+        it.landed(1)
+        it.chat.leave()
+        it.chat.open()
+        assertTrue(it.state.face is ChatFace.Failed)
+        it.chat.open()
+        assertEquals(ChatFace.Loading, it.state.face)
+        it.reset(1, 2)
+        it.landed(2)
+        assertEquals(ChatFace.Ready, it.state.face)
+        assertEquals(2, it.state.messages.size)
     }
 
     @org.junit.After

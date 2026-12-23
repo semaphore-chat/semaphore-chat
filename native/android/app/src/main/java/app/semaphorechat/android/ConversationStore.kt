@@ -382,6 +382,8 @@ class ConversationStore(
      * would show it "ready" and empty (#1522). The next visit always starts with a reset.
      */
     private var awaitingReset = false
+    /** Dropped by CoreStore with its session ([retire]). Under [lock]. */
+    private var retired = false
     /** Opens and jumps on their way in core. Written under [lock]. */
     @Volatile
     private var opening = 0
@@ -551,8 +553,15 @@ class ConversationStore(
             // messages would never count as unread or notify. Left meanwhile, it is left again: the
             // open may have reached core after the close.
             synchronized(lock) {
-                opening--
-                if (left) core.closeConversation(conversation) else if (!displayed) core.coverConversation(conversation)
+                try {
+                    // A retired list's open is another session's: the chat may be a newer list's.
+                    if (!retired) {
+                        if (left) core.closeConversation(conversation) else if (!displayed) core.coverConversation(conversation)
+                    }
+                } finally {
+                    // Last: until the close is done the list must stay [kept].
+                    opening--
+                }
             }
             if (failure == null) return@launch
             onCollector {
@@ -592,7 +601,8 @@ class ConversationStore(
     fun focus(messageId: String) {
         val fetch = synchronized(lock) {
             wanted = messageId
-            val held = rows.any { it.id == messageId }
+            // Rows a late open left in a chat that was left aren't held: core has it closed.
+            val held = !left && rows.any { it.id == messageId }
             publish()
             !held
         }
@@ -756,6 +766,12 @@ class ConversationStore(
         listState.requestScrollToItem(0)
         publish()
     }
+
+    /**
+     * CoreStore dropped this list with its session: an open still on its way no longer closes or
+     * covers the conversation.
+     */
+    fun retire() = synchronized(lock) { retired = true }
 
     /** The screen's word on whether the newest row is in view, for the landing numbered [landing]. */
     fun atNewest(landing: Long, at: Boolean) = core.setAtNewest(conversation, landing.toULong(), at)
