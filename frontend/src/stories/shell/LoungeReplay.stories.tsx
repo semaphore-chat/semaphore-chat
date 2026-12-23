@@ -1,0 +1,242 @@
+/**
+ * The new design's replay features: the capture dialog (in a call) with each destination and state, its custom trim,
+ * and the clip library (your own, and another person's public clips, which is read only).
+ */
+import { useState, type JSX } from 'react';
+import { delay, http, HttpResponse, type HttpHandler } from 'msw';
+import { Button, Icon, Stack } from '../../kit';
+import CaptureDialog from '../../shell/lounge/pieces/replay/CaptureDialog';
+import { ClipLibrary } from '../../shell/lounge/pieces/replay/ClipLibrary';
+import { CaptureUnavailable, ClipsUnavailable } from '../../shell/lounge/pieces/replay/unavailable';
+import { ReplayTrimView } from '../../shell/lounge/pieces/replay/ReplayTrim';
+import { AdaptiveDialog } from '../../shell/lounge/pieces/channelAdmin/AdaptiveDialog';
+import type { ModeName } from '../../theme/derive/derivePalette';
+import { defineComponent } from '../fixtures/componentStory';
+import { useDriver, wait } from '../fixtures/edge/chat';
+import { KitStage } from '../fixtures/kitStory';
+import { bigCommunityScenario } from '../fixtures/scenarios';
+
+const noop = () => undefined;
+const COMMUNITY = bigCommunityScenario.communities[0]!.id;
+
+const clip = (i: number, filename = `replay-${i}.mp4`, isPublic = i % 2 === 0) => ({
+  id: `clip-${i}`,
+  fileId: `file-${i}`,
+  channelId: null,
+  durationSeconds: 30 * i,
+  isPublic,
+  capturedAt: `2026-03-${String((i % 28) + 1).padStart(2, '0')}T15:30:00Z`,
+  downloadUrl: `/file/file-${i}`,
+  sizeBytes: 12_000_000 * i,
+  filename,
+});
+
+const TWO = [clip(2, 'boss-fight.mp4'), clip(3, 'the-joke.mp4', false)];
+const MANY = Array.from({ length: 11 }, (_, i) => clip(i + 1));
+const LONG = [
+  clip(4, 'replay-2026-03-05_Friday-game-night_that-one-ridiculous-comeback-in-the-final-round_take-two.mp4'),
+  clip(1, `${'a'.repeat(90)}.webm`),
+];
+
+const clips = (list: unknown[]): HttpHandler[] => [
+  http.get('/api/livekit/clips', () => HttpResponse.json(list)),
+  http.get('/api/livekit/clips/user/:userId', () => HttpResponse.json(list)),
+];
+const pendingClips = [
+  http.get('/api/livekit/clips', async () => {
+    await delay('infinite');
+    return HttpResponse.json([]);
+  }),
+];
+const failedClips = [http.get('/api/livekit/clips', () => HttpResponse.json({ message: 'no' }, { status: 500 }))];
+
+const captureRoutes = (answer: 'ok' | 'pending' | 'failed' | 'busy'): HttpHandler[] => [
+  http.post('/api/livekit/replay/capture-async', async () => {
+    if (answer === 'pending') await delay('infinite');
+    if (answer === 'failed') return HttpResponse.json({ statusCode: 404, message: 'No active replay session' }, { status: 404 });
+    if (answer === 'busy')
+      return HttpResponse.json({ statusCode: 503, message: 'Replay is busy' }, { status: 503, headers: { 'Retry-After': '60' } });
+    return HttpResponse.json({ jobId: 'job-1' }, { status: 202 });
+  }),
+  http.get('/api/channels/community/:id', () =>
+    HttpResponse.json([
+      { id: 'ch-1', name: 'general', type: 'TEXT' },
+      { id: 'ch-2', name: 'clips-and-highlights-from-friday-nights', type: 'TEXT' },
+    ]),
+  ),
+  http.get('/api/direct-messages', () =>
+    HttpResponse.json([{ id: 'dm-1', members: [{ user: { username: 'aiko' } }, { user: { username: 'dropbear' } }] }]),
+  ),
+  http.post('/api/livekit/clips/:id/share', () => HttpResponse.json({ messageId: 'm' })),
+  http.get('/api/community/mine', () => HttpResponse.json([{ id: COMMUNITY, name: 'Squad' }])),
+];
+
+/** Clicks each in turn, by role and name (a radio is named by its label), waiting for it to show. */
+function Press({ names }: { names: string[] }): null {
+  useDriver([
+    ...names.flatMap((name) => [
+      () => {
+        const named = (element: Element) => {
+          const id = element.getAttribute('aria-labelledby');
+          return (element.getAttribute('aria-label') ?? (id ? document.getElementById(id)?.textContent : element.textContent)) === name;
+        };
+        const target = Array.from(document.querySelectorAll<HTMLElement>('button, input[type="radio"]')).find(named);
+        target?.click();
+        return target !== undefined;
+      },
+      wait(400),
+    ]),
+  ]);
+  return null;
+}
+
+const dialogStory = ({
+  mode = 'dark',
+  answer = 'ok',
+  press = [],
+  community = true,
+  extra = [],
+}: {
+  mode?: ModeName;
+  answer?: 'ok' | 'pending' | 'failed' | 'busy';
+  press?: string[];
+  community?: boolean;
+  extra?: HttpHandler[];
+} = {}) =>
+  defineComponent(
+    bigCommunityScenario,
+    () => (
+      <KitStage mode={mode}>
+        <CaptureDialog open communityId={community ? COMMUNITY : undefined} onClose={noop} />
+        <Press names={press} />
+      </KitStage>
+    ),
+    { maxWidth: false, extraHandlers: [...extra, ...captureRoutes(answer)] },
+  );
+
+const libraryStory = (handlers: HttpHandler[], { own = true, mode = 'dark' as ModeName, press = [] as string[] } = {}) =>
+  defineComponent(
+    bigCommunityScenario,
+    () => (
+      <KitStage mode={mode}>
+        <div style={{ width: '100%' }}>
+          <ClipLibrary userId={bigCommunityScenario.me.id} own={own} />
+        </div>
+        <Press names={press} />
+      </KitStage>
+    ),
+    { maxWidth: false, extraHandlers: [...handlers, ...captureRoutes('ok')] },
+  );
+
+/** A fake trim state: a story cannot play a snapshot, so the video box stays blank. */
+function TrimDialog({ mode = 'dark', error = null }: { mode?: ModeName; error?: string | null }): JSX.Element {
+  const [loop, setLoop] = useState(false);
+  const [range, setRange] = useState({ start: 60, end: 120 });
+  return (
+    <KitStage mode={mode}>
+      <AdaptiveDialog
+        open
+        onClose={noop}
+        title="Capture Replay"
+        size="md"
+        actions={
+          <>
+            <Button variant="ghost" onClick={noop}>
+              Cancel
+            </Button>
+            <Button variant="primary" startIcon={<Icon name="ImagePlay" size="sm" />} onClick={noop}>
+              Capture
+            </Button>
+          </>
+        }
+      >
+        <Stack gap="md">
+          <ReplayTrimView
+            trim={{
+              videoRef: { current: null },
+              sessionLoading: false,
+              hasActiveSession: true,
+              isLoading: false,
+              error,
+              isPlaying: false,
+              currentTime: 0,
+              loopEnabled: loop,
+              setLoopEnabled: setLoop,
+              startTime: range.start,
+              endTime: range.end,
+              maxDuration: 120,
+              setStart: (start) => setRange((r) => ({ ...r, start: Math.min(start, r.end - 1) })),
+              setEnd: (end) => setRange((r) => ({ ...r, end: Math.max(end, r.start + 1) })),
+              seek: noop,
+              playSelection: noop,
+              togglePlay: noop,
+              jumpToStart: noop,
+              jumpToEnd: noop,
+              retry: noop,
+              refresh: noop,
+              resnapshot: noop,
+            }}
+          />
+        </Stack>
+      </AdaptiveDialog>
+    </KitStage>
+  );
+}
+
+export default { title: 'Shell/LoungeReplay' };
+
+export const Capture = dialogStory();
+export const CaptureLight = dialogStory({ mode: 'light' });
+/** A DM call: no channel to post in. */
+export const CaptureInDm = dialogStory({ community: false });
+export const CaptureToChannel = dialogStory({ press: ['Share to channel'] });
+export const CaptureChannelMissing = dialogStory({ press: ['Share to channel', 'Capture'] });
+export const CaptureToDm = dialogStory({ press: ['Share to DM'] });
+export const CaptureDownload = dialogStory({ press: ['Download only'] });
+export const Capturing = dialogStory({ answer: 'pending', press: ['Capture'] });
+/** The server has nothing recorded: its message, and the dialog stays. */
+export const CaptureFailed = dialogStory({ answer: 'failed', press: ['Capture'] });
+export const CaptureServerBusy = dialogStory({ answer: 'busy', press: ['Capture'] });
+export const TrimNotRecording = dialogStory({
+  press: ['Custom Trim'],
+  extra: [http.get('/api/livekit/replay/session-info', () => HttpResponse.json({ hasActiveSession: false }))],
+});
+export const TrimWarmingUp = dialogStory({
+  press: ['Custom Trim'],
+  extra: [
+    http.get('/api/livekit/replay/session-info', () => HttpResponse.json({ hasActiveSession: true })),
+    http.post('/api/livekit/replay/preview/snapshot', () =>
+      HttpResponse.json({ snapshotId: 's', durationSeconds: 0, bufferStartTime: new Date(0).toISOString() }),
+    ),
+  ],
+});
+export const TrimReady = () => <TrimDialog />;
+export const TrimReadyLight = () => <TrimDialog mode="light" />;
+export const TrimPreviewFailed = () => <TrimDialog error="Could not load the video preview. Please try again." />;
+
+/** A piece whose chunk could not be loaded: in the dialog's place, and under a profile. */
+export const CaptureCouldNotLoad = () => (
+  <KitStage mode="dark">
+    <CaptureUnavailable open onClose={noop} onRetry={noop} />
+  </KitStage>
+);
+export const ClipsCouldNotLoad = () => (
+  <KitStage mode="dark">
+    <div style={{ width: '100%', maxWidth: 480 }}>
+      <ClipsUnavailable onRetry={noop} />
+    </div>
+  </KitStage>
+);
+
+export const Library = libraryStory(clips(TWO));
+export const LibraryLight = libraryStory(clips(TWO), { mode: 'light' });
+export const LibraryMany = libraryStory(clips(MANY));
+export const LibraryLongNames = libraryStory(clips(LONG));
+export const LibraryEmpty = libraryStory(clips([]));
+export const LibraryLoading = libraryStory(pendingClips);
+export const LibraryLoadFailed = libraryStory(failedClips);
+export const LibraryDeleteConfirm = libraryStory(clips(TWO), { press: ['Delete boss-fight.mp4'] });
+export const LibraryShare = libraryStory(clips(TWO), { press: ['Share boss-fight.mp4'] });
+export const LibraryShareDm = libraryStory(clips(TWO), { press: ['Share boss-fight.mp4', 'Share to DM'] });
+/** Another person's public clips: play and download only. With none there is nothing to show. */
+export const LibraryReadOnly = libraryStory(clips(TWO), { own: false });

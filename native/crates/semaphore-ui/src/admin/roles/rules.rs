@@ -165,6 +165,8 @@ impl Draft {
         InstanceRoleDraft {
             name: clean_name(&self.name).to_owned(),
             actions,
+            base_name: self.original_name.clone(),
+            base_actions: (!self.is_new()).then(|| self.original_actions.iter().cloned().collect()),
         }
     }
 

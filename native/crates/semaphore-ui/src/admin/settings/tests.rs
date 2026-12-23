@@ -232,6 +232,7 @@ fn settings_save_waits_for_its_change(cx: &mut TestAppContext) {
             action: action(),
             seq: 1,
             error: None,
+            merged: false,
         }],
     );
     rig.with(cx, |view, _, cx| {

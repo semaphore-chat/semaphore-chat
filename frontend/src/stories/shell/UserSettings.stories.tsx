@@ -306,6 +306,28 @@ export const PrivacyOldServer = settingsStory('privacy', {
 });
 
 /** Sessions: this device, three others, and "Sign out of all other devices". */
+/** Settings > Clips: your replay clips. */
+export const Clips = settingsStory('clips', {
+  handlers: [
+    http.get('/api/livekit/clips', () =>
+      HttpResponse.json(
+        [1, 2, 3].map((i) => ({
+          id: `clip-${i}`,
+          fileId: `file-${i}`,
+          channelId: null,
+          durationSeconds: 45 * i,
+          isPublic: i === 1,
+          capturedAt: '2026-03-05T15:30:00Z',
+          downloadUrl: `/file/file-${i}`,
+          sizeBytes: 18_000_000 * i,
+          filename: `replay-${i}.mp4`,
+        })),
+      ),
+    ),
+  ],
+});
+export const ClipsEmpty = settingsStory('clips', { handlers: [http.get('/api/livekit/clips', () => HttpResponse.json([]))] });
+
 export const Sessions = settingsStory('sessions');
 
 /** Sessions, light. */

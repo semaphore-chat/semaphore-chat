@@ -15,10 +15,20 @@ struct Schemas {
 
 impl Schemas {
     fn load() -> Self {
-        Self {
-            root: serde_json::from_str(include_str!("../../../contract/openapi.json"))
-                .expect("openapi.json is valid JSON"),
+        let mut root: Value = serde_json::from_str(include_str!("../../../contract/openapi.json"))
+            .expect("openapi.json is valid JSON");
+        // Listed by contracts pinned before the backend hid them, never sent by any server
+        // (`tools/gen-api/src/spec.rs`).
+        let upload = &mut root["components"]["schemas"]["FileUploadResponseDto"];
+        for field in ["storagePath", "thumbnailPath"] {
+            if let Some(properties) = upload["properties"].as_object_mut() {
+                properties.remove(field);
+            }
+            if let Some(required) = upload["required"].as_array_mut() {
+                required.retain(|name| name != field);
+            }
         }
+        Self { root }
     }
 
     fn resolve(&self, reference: &str) -> Value {
@@ -544,8 +554,8 @@ async fn every_implemented_route_matches_openapi() {
         assert_eq!(&first[..8], b"\x89PNG\r\n\x1a\n", "{path} is a PNG");
     }
 
-    // The upload's own answer, whose `hasThumbnail` the contract makes required (the thumbnail
-    // path itself is never sent). A document has none, as `FileUploadService` answers.
+    // The upload's own answer, whose `hasThumbnail` the contract makes required. The storage
+    // paths are never sent. A document has no thumbnail, as `FileUploadService` answers.
     let (status, record) =
         upload_file(&client, &base, "notes.txt", "text/plain", b"contract").await;
     assert_eq!(status, 201, "{record}");
@@ -556,7 +566,8 @@ async fn every_implemented_route_matches_openapi() {
         "upload",
     );
     assert_eq!(record["hasThumbnail"], false, "{record}");
-    assert!(record["thumbnailPath"].is_null(), "{record}");
+    assert!(record.get("storagePath").is_none(), "{record}");
+    assert!(record.get("thumbnailPath").is_none(), "{record}");
 
     // Errors use ErrorResponseDto too.
     let (status, body) = request(

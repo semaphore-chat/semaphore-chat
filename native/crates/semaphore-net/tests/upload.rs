@@ -181,8 +181,8 @@ fn json_record() -> String {
         "id": "0000f11e-0000-4000-8000-000000000001", "checksum": "c", "deletedAt": null,
         "fileCommunityId": null, "fileMessageId": "m", "fileType": "VIDEO", "fileUserId": null,
         "filename": "clip.mp4", "mimeType": "video/mp4", "resourceType": "MESSAGE_ATTACHMENT",
-        "size": 1, "hasThumbnail": false, "storagePath": "s", "storageType": "LOCAL",
-        "thumbnailPath": null, "uploadedAt": "2026-09-22T18:00:00.000Z", "uploadedById": null,
+        "size": 1, "hasThumbnail": false, "storageType": "LOCAL",
+        "uploadedAt": "2026-09-22T18:00:00.000Z", "uploadedById": null,
     })
     .to_string()
 }

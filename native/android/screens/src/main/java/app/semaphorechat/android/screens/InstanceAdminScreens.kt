@@ -961,6 +961,7 @@ fun InstanceRolesScreen(page: InstanceRolesPage, rights: InstanceRights, actions
         if (!rights.rolesWrite) {
             Text(InstanceAdminText.joinPermission(InstanceAdminText.PERM_UPDATE_SETTINGS), variant = TextVariant.Meta, tone = TextTone.Secondary)
         }
+        page.notice?.let { Alert(AlertSeverity.Success, it) }
         when (val rows = page.rows) {
             Load.Loading -> SectionSkeleton(InstanceAdminText.ROLE_LOADING, 4)
             is Load.Failed -> Alert(

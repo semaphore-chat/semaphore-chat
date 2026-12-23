@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { AttachmentTile, MessageRow, MessageText, Stack } from '../../kit';
+import { AttachmentTile, Card, MessageRow, MessageText, Stack } from '../../kit';
 import { ChatColumn, OnPalette } from './kitChatFixtures';
 import { PALETTES, noop, text } from './kitChatData';
 
@@ -174,6 +174,19 @@ const Media = () => (
       attachments={<AttachmentTile kind="image" name="GIF" src={picture(480, 270, '#FFA366')} remote onOpen={noop} />}
     />
   </ChatColumn>
+);
+
+/** `fill`: a video in a card takes its whole width at 16:9, before Play and playing. */
+export const VideoFill = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <ChatColumn width={480}>
+      <Card>
+        <AttachmentTile kind="video" name="replay.mp4" fill onOpen={noop} />
+        <AttachmentTile kind="video" name="loading.mp4" fill onOpen={noop} busy />
+        <AttachmentTile kind="video" name="playing.mp4" fill src="data:video/mp4;base64," poster={picture(1280, 720, '#FF8FB8')} onOpen={noop} />
+      </Card>
+    </ChatColumn>
+  </OnPalette>
 );
 
 export const MediaStates = () => (

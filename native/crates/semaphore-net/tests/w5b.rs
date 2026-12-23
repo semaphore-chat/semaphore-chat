@@ -373,6 +373,7 @@ async fn a_role_save_and_an_override_replace_round_trip() {
             RolePatch {
                 name: None,
                 actions: Some(actions),
+                base_actions: None,
             },
         )
         .await
@@ -408,6 +409,7 @@ async fn a_role_save_and_an_override_replace_round_trip() {
                         role_missing: false,
                     },
                 ],
+                expected_revision: None,
             },
         )
         .await
@@ -439,6 +441,7 @@ async fn a_role_save_and_an_override_replace_round_trip() {
                     deny: vec![],
                     role_missing: false,
                 }],
+                expected_revision: None,
             },
         )
         .await;
@@ -450,5 +453,102 @@ async fn a_role_save_and_an_override_replace_round_trip() {
             .error
             .map(|error| error.message),
         Some("READ_CHANNEL can't be overwritten per channel".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn two_admins_editing_at_once_keep_both_changes_or_are_told() {
+    let server = server().await;
+    let me = signed_in(&server, "me").await;
+    let couch = id("c-couch");
+    let general = id("cc-general");
+    me.core.channels(couch.clone());
+    until("channels", || !me.core.channels(couch.clone()).is_empty()).await;
+    me.core.roles(couch.clone());
+    until("roles", || {
+        me.core.roles(couch.clone()).state == LoadState::Ready
+    })
+    .await;
+    let opened = me
+        .core
+        .roles(couch.clone())
+        .roles
+        .into_iter()
+        .find(|role| role.name == "Moderator")
+        .unwrap();
+    let edit = |add: &str| {
+        let mut actions = opened.actions.clone();
+        actions.push(add.to_owned());
+        RolePatch {
+            name: None,
+            actions: Some(actions),
+            base_actions: Some(opened.actions.clone()),
+        }
+    };
+    let merged = me
+        .core
+        .update_role(couch.clone(), opened.id.clone(), edit("BAN_USER"))
+        .await
+        .unwrap();
+    assert!(!merged, "nothing changed meanwhile");
+    // A second editor, opened before that save.
+    let merged = me
+        .core
+        .update_role(couch.clone(), opened.id.clone(), edit("MANAGE_EMOJIS"))
+        .await
+        .unwrap();
+    assert!(merged, "the first change was kept");
+    let outcome = me.core.roles(couch.clone()).op.finished;
+    assert!(outcome.last().is_some_and(|done| done.merged));
+    until("both changes", || {
+        me.core.roles(couch.clone()).roles.iter().any(|role| {
+            role.id == opened.id
+                && ["BAN_USER", "MANAGE_EMOJIS"]
+                    .iter()
+                    .all(|action| role.actions.iter().any(|held| held == action))
+        })
+    })
+    .await;
+
+    me.core.channel_overwrites(general.clone());
+    until("the overrides", || {
+        me.core.channel_overwrites(general.clone()).state == LoadState::Ready
+    })
+    .await;
+    let opened = me.core.channel_overwrites(general.clone()).revision;
+    assert!(opened.is_some());
+    let draft = |action: &str| OverwritesDraft {
+        preset: ChannelPreset::Custom,
+        overwrites: vec![OverwriteRow {
+            target: OverwriteTarget::Everyone,
+            allow: vec![],
+            deny: vec![action.into()],
+            role_missing: false,
+        }],
+        expected_revision: opened.clone(),
+    };
+    me.core
+        .replace_channel_overwrites(general.clone(), draft("CREATE_MESSAGE"))
+        .await
+        .unwrap();
+    let saved = me.core.channel_overwrites(general.clone()).revision;
+    assert_ne!(saved, opened, "the answer is the stored set at once");
+    let refused = me
+        .core
+        .replace_channel_overwrites(general.clone(), draft("ATTACH_FILES"))
+        .await;
+    assert!(refused.is_err());
+    let error = me
+        .core
+        .channel_overwrites(general.clone())
+        .op
+        .error
+        .unwrap();
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        (
+            "CONFLICT",
+            "Someone else changed this channel's permissions. Saving again replaces their changes with yours."
+        )
     );
 }

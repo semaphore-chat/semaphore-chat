@@ -6,8 +6,8 @@
 use super::common::{locked_note, phone};
 use super::list::{RolesEvent, RolesPanel};
 use super::rules::{
-    NameError, OTHER_GROUP, RoleDraftState, Tri, check_role_name, clean_name, failure, group_label,
-    label_of, matrix_groups, patch_is_empty, permissions_count, role_action, running,
+    NameError, OTHER_GROUP, RoleDraftState, Tri, check_role_name, clean_name, edit_block, failure,
+    group_label, label_of, matrix_groups, patch_is_empty, permissions_count, role_action, running,
 };
 use crate::community_settings::common::settings_page;
 use crate::kit::{
@@ -179,6 +179,37 @@ impl RolesPanel {
                 .update(cx, |field, cx| field.set_value(query, window, cx));
         }
         cx.notify();
+    }
+
+    /// An editor nothing was changed in follows its role: what it opened on may have been an
+    /// old read.
+    pub(crate) fn follow_role(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let Some(role) = self
+            .view
+            .roles
+            .iter()
+            .find(|role| Some(&role.id) == editor.role_id.as_ref())
+        else {
+            return;
+        };
+        let fresh = RoleDraftState::edit(role);
+        if editor.draft.is_dirty()
+            || (fresh.original_name == editor.draft.original_name
+                && fresh.original_actions == editor.draft.original_actions)
+        {
+            return;
+        }
+        let name = fresh.name.clone();
+        editor.draft = fresh;
+        editor.read_only = edit_block(role);
+        editor.is_default = role.is_default;
+        editor
+            .field
+            .clone()
+            .update(cx, |field, cx| field.set_value(name, window, cx));
     }
 
     /// Save pressed.

@@ -47,7 +47,6 @@ interface UploadedFile {
   resourceType: ResourceType;
   resourceId: string | null;
   storageType: string;
-  storagePath: string;
   deletedAt: string | null;
 }
 

@@ -1,14 +1,7 @@
 /* eslint-disable react-refresh/only-export-components */
-import React, { createContext, useContext } from "react";
+import React, { useContext } from "react";
+import { ReplayBufferContext } from "./replayBufferActive";
 import { useReplayBuffer } from "../hooks/useReplayBuffer";
-
-interface ReplayBufferContextType {
-  isReplayBufferActive: boolean;
-}
-
-const ReplayBufferContext = createContext<ReplayBufferContextType | undefined>(
-  undefined
-);
 
 export const useReplayBufferState = () => {
   const context = useContext(ReplayBufferContext);
