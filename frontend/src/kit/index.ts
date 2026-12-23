@@ -182,6 +182,8 @@ export type {
 } from './chat/Composer';
 export { JumpToLatest } from './chat/JumpToLatest';
 export type { JumpToLatestProps } from './chat/JumpToLatest';
+export { UnreadBar } from './chat/UnreadBar';
+export type { UnreadBarProps } from './chat/UnreadBar';
 export { ChatPane } from './chat/ChatPane';
 export type { ChatPaneCallSize, ChatPaneDropZone, ChatPaneProps } from './chat/ChatPane';
 export { CALL_RATIO_MAX, CALL_RATIO_MIN, clampCallRatio } from './chat/callRatio';

@@ -128,5 +128,13 @@ function useChatData(target: ChatTarget, { onPinnedThreadReply, chatPath: chatPa
     navigate(`${chatPath}?highlight=${target.highlight}`, navOptions);
   };
 
-  return { pinnedMessages, userMentions, channelMentions, messagesHookResult, jumpToPinnedMessage };
+  /** Jump to any message of this conversation (`?highlight=`), keeping the rest of the query. */
+  const jumpToMessage = (messageId: string) => {
+    navigate(`${chatPath}${searchWith(searchParams, "highlight", messageId)}`, {
+      replace: true,
+      state: locationStateRef.current,
+    });
+  };
+
+  return { pinnedMessages, userMentions, channelMentions, messagesHookResult, jumpToPinnedMessage, jumpToMessage };
 }

@@ -46,6 +46,16 @@ describe('markConversationRead', () => {
     expect(sdk.markAsRead).not.toHaveBeenCalled();
   });
 
+  it('with force sends the mark even when the cached counts say nothing is unread (the unread bar)', async () => {
+    const qc = client(0);
+    qc.setQueryData(unreadKey, [{ channelId: 'ch-1', unreadCount: 0, mentionCount: 0 }]);
+    qc.setQueryData(channelMessagesQueryKey('ch-1'), { pages: [{ messages: [{ id: 'm-new' }] }], pageParams: [''] });
+    await expect(markConversationRead(qc, 'channel', 'ch-1', { force: true })).resolves.toBe(true);
+    expect(sdk.markAsRead).toHaveBeenCalledWith(
+      expect.objectContaining({ body: { lastReadMessageId: 'm-new', channelId: 'ch-1' } }),
+    );
+  });
+
   it('marks the newest confirmed cached message read and clears the counts', async () => {
     const qc = client(3);
     qc.setQueryData(channelMessagesQueryKey('ch-1'), {
