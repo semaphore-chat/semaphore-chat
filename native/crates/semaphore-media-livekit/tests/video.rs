@@ -1312,31 +1312,103 @@ async fn a_share_reports_its_new_tracks_after_the_sdks_full_reconnect() {
     .await;
 }
 
-/// The camera is turned off while the SDK, reconnecting, has it down to publish it again: it must
-/// not come back with nothing behind it.
+/// A camera stopped while the SDK, reconnecting, had it down to publish it again comes back with
+/// nothing behind it: it is taken down.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_camera_stopped_while_the_sdk_republishes_it_stays_off() {
+async fn a_camera_the_sdk_brings_back_after_a_stop_is_taken_down() {
     let url = server!();
     let room = room_name("sdkstop");
     let me = Peer::join(&url, &room, "sender").await;
     me.engine.set_camera(true).await.unwrap();
-    me.engine.sdk_reconnect_for_test(true).await;
-    let started = Instant::now();
-    while me.me().camera.is_some() {
-        assert!(
-            started.elapsed() < WAIT,
-            "the SDK never took the camera down"
-        );
-        tokio::time::sleep(Duration::from_micros(200)).await;
-    }
     me.engine.set_camera(false).await.unwrap();
-    eventually("the SDK has reconnected", WAIT, || {
-        me.engine.sdk_reconnects_for_test() == 1
-    })
-    .await;
+    me.engine.publish_stray_video_for_test(false).await;
+    me.engine.sdk_reconnect_for_test(false).await;
     eventually("the server has no camera of ours", WAIT, || {
         me.me().camera.is_none()
             && server_api::track_sids(&url, &room, "sender", "CAMERA").is_empty()
     })
     .await;
+}
+
+/// The same with the camera turned on again meanwhile: only the one running now stays, and is
+/// still the one reported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_turned_off_and_on_during_the_sdks_reconnect_is_published_once() {
+    let url = server!();
+    let room = room_name("sdkoffon");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    let published = || server_api::track_sids(&url, &room, "sender", "CAMERA");
+    eventually("the server has our camera", WAIT, || published().len() == 1).await;
+    let ours = published();
+    me.engine.publish_stray_video_for_test(false).await;
+    eventually("the server has both", WAIT, || published().len() == 2).await;
+    me.engine.sdk_reconnect_for_test(false).await;
+    eventually("only the running camera is left", WAIT, || {
+        published() == ours
+    })
+    .await;
+    camera_stays_on(&url, &room, &me).await;
+    assert_eq!(published(), ours);
+    assert_eq!(
+        me.me().camera.map(|camera| camera.track_sid),
+        ours.first().cloned()
+    );
+}
+
+/// The right to send video goes, comes back and goes again while the camera is being published
+/// anew: what lands afterwards belongs to nothing, and is taken down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_taken_away_while_it_is_published_anew_is_not_left_published() {
+    let url = server!();
+    let room = room_name("anewgone");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    let hold = me.engine.hold_for_test(TestPoint::Republish);
+    me.engine.publish_anew_for_test(false);
+    reached("the camera's publish", hold.entered).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    eventually("the camera is taken away", WAIT, || {
+        me.sources.last_camera().unwrap().stopped()
+    })
+    .await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE", "CAMERA"]);
+    camera_right_is(&me, true).await;
+    hold.release.send(()).unwrap();
+    // Long enough for the publish to land.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    eventually("the server has no camera of ours", WAIT, || {
+        me.me().camera.is_none()
+            && server_api::track_sids(&url, &room, "sender", "CAMERA").is_empty()
+    })
+    .await;
+}
+
+/// A rejoin's publish of the share that the server never answers, the network having dropped
+/// again, refuses nothing: the SDK's own reconnect publishes it.
+async fn a_share_left_unanswered_in_a_rejoin_is_published_later(audio: bool) {
+    let url = server!();
+    let room = room_name(if audio {
+        "unansweredaudio"
+    } else {
+        "unanswered"
+    });
+    let me = sharing(&url, &room).await;
+    me.engine.leave_next_republish_unanswered_for_test(audio);
+    me.engine.drop_room_for_test();
+    rejoined(&me).await;
+    assert_eq!(me.snapshot().voice.local.screen, LocalShare::On);
+    assert_eq!(me.snapshot().voice.local.screen_audio, LocalShare::On);
+    me.engine.sdk_reconnect_for_test(false).await;
+    share_stays_on(&url, &room, &me).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screen_left_unanswered_in_a_rejoin_is_published_later() {
+    a_share_left_unanswered_in_a_rejoin_is_published_later(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn share_audio_left_unanswered_in_a_rejoin_is_published_later() {
+    a_share_left_unanswered_in_a_rejoin_is_published_later(true).await;
 }

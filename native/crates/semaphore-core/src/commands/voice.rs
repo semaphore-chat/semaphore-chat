@@ -213,7 +213,6 @@ fn wanted(share: &LocalShare) -> bool {
     matches!(share, LocalShare::On | LocalShare::Starting)
 }
 
-/// The engine was sending it, isn't now, and core still thinks it's on.
 /// A failure in `now` that the engine's report `before` didn't have. One it had already reported
 /// is from before.
 fn newly_failed(before: Option<&LocalShare>, now: &LocalShare) -> bool {
@@ -230,6 +229,7 @@ fn keep_failure(kept: &mut Option<LocalShare>, before: Option<&LocalShare>, now:
     }
 }
 
+/// The engine was sending it, isn't now, and core still thinks it's on.
 fn ended(core: &LocalShare, before: &LocalShare, now: &LocalShare) -> bool {
     *core == LocalShare::On && *before == LocalShare::On && *now != LocalShare::On
 }
@@ -889,6 +889,7 @@ impl Core {
             }
             state.screen_ask += 1;
             state.screen_new_failure = None;
+            state.screen_audio_new_failure = None;
             state.voice.local.screen = LocalShare::Starting;
             state.voice.local.screen_codec = ShareVideoCodec::H264;
             state.voice.local.screen_vp8_reason = None;
@@ -913,6 +914,7 @@ impl Core {
             if state.screen_ask == ask {
                 // It can be lost between the engine starting it and the answer.
                 let lost = state.screen_new_failure.take();
+                let audio_lost = state.screen_audio_new_failure.take();
                 let local = &mut state.voice.local;
                 let cue = match &result {
                     Ok(_) if let Some(lost) = lost => {
@@ -928,13 +930,13 @@ impl Core {
                         local.screen_vp8_reason = started.vp8_reason;
                         local.screen_audio = match &started.audio {
                             None => LocalShare::Off,
-                            Some(Ok(())) => LocalShare::On,
+                            Some(Ok(())) => audio_lost.unwrap_or(LocalShare::On),
                             Some(Err(message)) => LocalShare::Failed {
                                 message: message.clone(),
                             },
                         };
                         // Shared, but its audio didn't start: the web's error sound after it.
-                        if matches!(started.audio, Some(Err(_))) {
+                        if matches!(local.screen_audio, LocalShare::Failed { .. }) {
                             vec![SoundCue::ScreenShareStarted, SoundCue::ScreenShareFailed]
                         } else {
                             vec![SoundCue::ScreenShareStarted]
@@ -1199,6 +1201,11 @@ impl Core {
                 &mut state.screen_new_failure,
                 screen_before,
                 &media.local.screen,
+            );
+            keep_failure(
+                &mut state.screen_audio_new_failure,
+                audio_before,
+                &media.local.screen_audio,
             );
             // The right to send it is back: that reason no longer holds.
             for (shown, may, why) in [

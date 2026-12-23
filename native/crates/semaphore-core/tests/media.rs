@@ -955,6 +955,27 @@ async fn share_audio_that_fails_after_the_start_says_so() {
     assert_eq!(shown.screen_audio, failed("the call refused it"));
 }
 
+/// The audio is published behind the start's back, so its refusal can be reported first.
+#[tokio::test]
+async fn share_audio_refused_while_the_share_is_starting_says_so() {
+    let rig = in_call(&["me"]).await;
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *rig.media.hold_screen.lock().unwrap() = Some(hold);
+    let core = rig.core.clone();
+    let start = tokio::spawn(async move { core.start_screen_share(share(true)).await });
+    while local(&rig).screen != LocalShare::Starting {
+        tokio::task::yield_now().await;
+    }
+    let mut report = sending(false, true);
+    report.local.screen_audio = failed("the call refused it");
+    rig.core.ingest_media(CALL, report);
+    release.send(()).unwrap();
+    start.await.unwrap().unwrap();
+    let shown = local(&rig);
+    assert_eq!(shown.screen, LocalShare::On);
+    assert_eq!(shown.screen_audio, failed("the call refused it"));
+}
+
 #[tokio::test]
 async fn what_the_room_allows_comes_from_the_engine() {
     let rig = in_call(&["me"]).await;

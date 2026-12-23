@@ -254,6 +254,8 @@ pub(crate) struct State {
     pub camera_new_failure: Option<LocalShare>,
     /// The same for the screen share.
     pub screen_new_failure: Option<LocalShare>,
+    /// And for the screen share's audio.
+    pub screen_audio_new_failure: Option<LocalShare>,
     pub screen_ask: u64,
     pub connection: ConnectionState,
     pub network: NetworkState,
@@ -327,6 +329,7 @@ impl State {
             camera_ask: 0,
             camera_new_failure: None,
             screen_new_failure: None,
+            screen_audio_new_failure: None,
             screen_ask: 0,
             connection: ConnectionState::Disconnected,
             network: NetworkState::Available,
