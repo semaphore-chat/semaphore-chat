@@ -314,6 +314,8 @@ export function withCommunityCount(scenario: Scenario, total: number, seed = 'ed
       createdAt,
       isDefault: true,
       position: 1,
+      colour: null,
+      hoist: false,
     };
     rolesByCommunity[id] = [ownerRole];
     membershipsByCommunity[id] = [
