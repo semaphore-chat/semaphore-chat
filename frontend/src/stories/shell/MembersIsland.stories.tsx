@@ -106,3 +106,55 @@ export const Empty = () => <Members groups={[]} state={ready(true)} aroundCount=
 
 /** The members failed to load: Try again. */
 export const LoadError = () => <Members state={failed()} aroundCount={null} />;
+
+const PINK = '#FF8FB8';
+const AMBER = '#E0C060';
+const TEAL = '#5ED1D1';
+
+/** Role colours and groups apart (#1285): Admin grouped and coloured; a coloured role with no group (pri, Online); a grouped role with no colour. */
+export const RoleColours = () => (
+  <Members
+    groups={groupedMembers([
+      { ...HOSTS[0], colour: PINK },
+      ...HOSTS.slice(1),
+      ...AROUND.map((m) => (m.id === 'u-pri' ? { ...m, role: 'Regulars', colour: TEAL, roleGrouped: false } : m)),
+      ...AWAY,
+    ])}
+    aroundCount={9}
+  />
+);
+
+/** The same, light: each colour is moved until it reads. Black and white stored colours turn grey in one of the modes. */
+export const RoleColoursLight = () => (
+  <Members
+    mode="light"
+    groups={groupedMembers([
+      { ...HOSTS[0], colour: '#ffff66' },
+      { ...HOSTS[1], colour: '#ffffff' },
+      { ...HOSTS[2], colour: '#000080' },
+      ...AROUND.map((m, i) => (i < 2 ? { ...m, role: 'Regulars', colour: i === 0 ? AMBER : '#000000', roleGrouped: false } : m)),
+      ...AWAY,
+    ])}
+  />
+);
+
+/** A long coloured role and name. */
+export const RoleColoursLongName = () => (
+  <Members
+    groups={groupedMembers([
+      { ...HOSTS[0], name: 'Samira-the-longest-username-on-this-instance', role: 'Keepers of the very long role name indeed', colour: PINK },
+      ...AROUND,
+    ])}
+  />
+);
+
+const crowd = manyMembers(330);
+
+/** More than 100 in a group: the first 100 rows, then "Show more". The online list is cut too: the true count and a line. */
+export const Truncated = () => (
+  <Members
+    groups={crowd.groups.map((group) => (group.key === 'online' ? { ...group, count: 4200 } : group))}
+    shownOnline={1000}
+    aroundCount={4210}
+  />
+);

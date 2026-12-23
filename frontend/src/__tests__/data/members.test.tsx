@@ -625,3 +625,36 @@ describe('useProfileMembership', () => {
     expect(result.current).toEqual({ pending: false });
   });
 });
+
+describe('useCommunityMembers with role styles and the online list (#1285)', () => {
+  it('groups and colours a late joiner who is not on the loaded page, and counts a truncated list', async () => {
+    const late = membership(150);
+    server.use(
+      memberPages(150),
+      bulkPresence({ 'user-1': true, 'user-150': true }),
+      noRooms(),
+      communityPresence({ onlineUserIds: ['user-1', 'user-150'], onlineCount: 2000, memberCount: 3000 }),
+      http.get(`${BASE}/api/roles/community/c-1/styles`, () =>
+        HttpResponse.json({
+          roles: [{ id: 'r-mod', name: 'mod', position: 5, colour: '#ff0000', hoist: true, userIds: ['user-150'] }],
+        }),
+      ),
+      http.get(`${BASE}/api/membership/community/c-1/online`, () =>
+        HttpResponse.json({
+          total: 2000,
+          truncated: true,
+          members: [late, membership(1)].map((m) => ({ userId: m.userId, joinedAt: m.joinedAt, idle: false, user: m.user })),
+        }),
+      ),
+    );
+    const { result } = renderHook(() => useCommunityMembers('c-1'), {
+      wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+    });
+    await waitFor(() => expect(inGroup(result.current, 'role:r-mod').map((m) => m.id)).toEqual(['user-150']));
+    expect(inGroup(result.current, 'role:r-mod')[0].colour).toBe('#ff0000');
+    expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-1']);
+    await waitFor(() => expect(result.current.groups.find((g) => g.key === 'online')?.count).toBe(1999));
+    expect(result.current.shownOnline).toBe(2);
+    expect(inGroup(result.current, 'offline').every((m) => m.colour === null)).toBe(true);
+  });
+});

@@ -426,3 +426,22 @@ describe('MembersIslandConnected', () => {
     expect(touched.map(([file]) => file)).toContain('file-150');
   });
 });
+
+describe('MembersIsland groups past 100 (#1285)', () => {
+  const crowd = grouped(Array.from({ length: 130 }, (_, i) => m(`u-${i}`, `p${String(i).padStart(3, '0')}`)));
+
+  it('mounts 100 rows of a group, "Show more" adds the rest, and the heading keeps the full count', async () => {
+    const { user, onLoadMore } = renderView({ groups: crowd });
+    expect(screen.getByRole('heading', { name: 'Online — 130' })).toBeInTheDocument();
+    expect(screen.queryByText('p100')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Show more Online members' }));
+    expect(screen.getByText('p129')).toBeInTheDocument();
+    expect(onLoadMore).not.toHaveBeenCalled();
+  });
+
+  it('says how many online members a cut list shows, under the true count', () => {
+    renderView({ groups: [{ ...crowd[0], count: 4200 }], shownOnline: 1000 });
+    expect(screen.getByRole('heading', { name: 'Online — 4,200' })).toBeInTheDocument();
+    expect(screen.getByText('Showing 1,000 online members')).toBeInTheDocument();
+  });
+});
