@@ -133,6 +133,25 @@ describe('Message effects by kind (e2e)', () => {
     return false;
   }
 
+  const follow = (who: Who, parent: string) =>
+    http()
+      .post(`/api/threads/${parent}/subscribe`)
+      .set('Authorization', auth(who))
+      .expect(204);
+
+  /** Waits until a query waits on a lock taken by a ThreadSubscriber insert. */
+  async function blockedOnThreadSubscriber() {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const [{ count }] = await db.$queryRaw<{ count: bigint }[]>`
+        SELECT count(*) FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'
+          AND query LIKE 'INSERT INTO%"ThreadSubscriber"%'`;
+      if (count > 0) return;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error('the reply never waited for the follow');
+  }
+
   const previewQueued = (messageId: string) =>
     (previews.mock.calls as unknown[][]).some(
       (call) => (call[1] as { messageId: string }).messageId === messageId,
@@ -283,6 +302,93 @@ describe('Message effects by kind (e2e)', () => {
       .expect(204);
     const second = await reply('replier', parent);
     expect(await notified(second)).toEqual([]);
+  });
+
+  it('subscribes the parent author on the first reply to a followed message', async () => {
+    const parent = await inChannel('author');
+    await follow('member', parent);
+    const message = await reply('replier', parent);
+    expect(await notified(message)).toEqual([
+      'author THREAD_REPLY',
+      'member THREAD_REPLY',
+    ]);
+  });
+
+  it('accepts a first reply while the parent author is following', async () => {
+    const parent = await inChannel('author');
+    let message: Promise<string> | undefined;
+    // The follow is committed only once the reply is waiting on it
+    await db.$transaction(
+      async (tx) => {
+        await tx.threadSubscriber.create({
+          data: { userId: id.author, parentMessageId: parent },
+        });
+        message = reply('replier', parent);
+        message.catch(() => undefined);
+        await blockedOnThreadSubscriber();
+      },
+      { timeout: 15_000 },
+    );
+    expect(await notified(await message!)).toEqual(['author THREAD_REPLY']);
+  });
+
+  it('keeps a thread mention unread when the channel or DM is read', async () => {
+    for (const send of [inChannel, inDm]) {
+      const parent = await send('author');
+      await fannedOut(parent);
+      const inThread = await reply('replier', parent, mention('member'));
+      await notified(inThread);
+      const inTimeline = await send('replier', mention('member'));
+      await notified(inTimeline);
+
+      await http()
+        .post('/api/read-receipts/mark-read')
+        .set('Authorization', auth('member'))
+        .send({
+          lastReadMessageId: inTimeline,
+          ...(send === inChannel
+            ? { channelId }
+            : { directMessageGroupId: group }),
+        })
+        .expect(200);
+
+      const rows = await db.notification.findMany({
+        where: { userId: id.member, messageId: { in: [inThread, inTimeline] } },
+      });
+      expect(
+        Object.fromEntries(rows.map((r) => [r.messageId, r.read])),
+      ).toEqual({ [inThread]: false, [inTimeline]: true });
+    }
+  });
+
+  it('keeps a thread mention unread when the whole community is read', async () => {
+    const parent = await inChannel('author');
+    const inThread = await reply('replier', parent, mention('member'));
+    await notified(inThread);
+
+    await http()
+      .post(`/api/read-receipts/communities/${communityId}/mark-read`)
+      .set('Authorization', auth('member'))
+      .expect(200);
+
+    const row = await db.notification.findFirstOrThrow({
+      where: { userId: id.member, messageId: inThread },
+    });
+    expect(row.read).toBe(false);
+  });
+
+  it('does not tell a subscriber about replies from someone they blocked', async () => {
+    const parent = await inChannel('author');
+    await follow('member', parent);
+    await db.userBlock.create({
+      data: { blockerId: id.member, blockedId: id.replier },
+    });
+    try {
+      const message = await reply('replier', parent);
+      expect(await notified(message)).toEqual(['author THREAD_REPLY']);
+    } finally {
+      await db.userBlock.deleteMany({ where: { blockerId: id.member } });
+    }
   });
 
   it('does not subscribe an author who replies to their own message', async () => {

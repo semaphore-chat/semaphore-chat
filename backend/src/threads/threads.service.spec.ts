@@ -676,7 +676,7 @@ describe('ThreadsService', () => {
   describe("the parent author's subscription", () => {
     const dto = { parentMessageId: 'parent-1', spans: [] } as any;
 
-    const arrange = (replyCount: number, subscribers = 0) => {
+    const arrange = (replyCount: number) => {
       mockDatabase.message.findUnique.mockResolvedValue(
         MessageFactory.build({
           id: 'parent-1',
@@ -695,30 +695,45 @@ describe('ThreadsService', () => {
         } as any),
       );
       mockDatabase.message.update.mockResolvedValue({ replyCount });
-      mockDatabase.threadSubscriber.count.mockResolvedValue(subscribers);
     };
 
-    it('subscribes them on the first reply', async () => {
+    it('subscribes them on the first reply, whoever follows the thread', async () => {
       arrange(1);
+      mockDatabase.threadSubscriber.count.mockResolvedValue(1);
 
       await service.createThreadReply(dto, 'replier');
 
-      expect(mockDatabase.threadSubscriber.create).toHaveBeenCalledWith({
-        data: { userId: 'parent-author', parentMessageId: 'parent-1' },
+      // Skipping duplicates: they may be pressing Follow right now
+      expect(mockDatabase.threadSubscriber.createMany).toHaveBeenCalledWith({
+        data: [{ userId: 'parent-author', parentMessageId: 'parent-1' }],
+        skipDuplicates: true,
       });
     });
 
     it.each([
-      ['on a later reply', 2, 0, 'replier'],
-      ['when the thread had replies before', 1, 1, 'replier'],
-      ['when they reply themselves', 1, 0, 'parent-author'],
-    ])('does not %s', async (_name, replyCount, subscribers, replier) => {
-      arrange(replyCount, subscribers);
+      ['on a later reply', 2, 'replier'],
+      ['when they reply themselves', 1, 'parent-author'],
+    ])('does not %s', async (_name, replyCount, replier) => {
+      arrange(replyCount);
 
       await service.createThreadReply(dto, replier);
 
-      expect(mockDatabase.threadSubscriber.create).not.toHaveBeenCalled();
+      expect(mockDatabase.threadSubscriber.createMany).not.toHaveBeenCalled();
     });
+
+    it.each(['a-replier', 'z-replier'])(
+      'locks both User rows in id order (%s)',
+      async (replier) => {
+        arrange(2);
+
+        await service.createThreadReply(dto, replier);
+
+        const locked = mockDatabase.$queryRaw.mock.calls.map(
+          (call: unknown[]) => call[1],
+        );
+        expect(locked).toEqual(['parent-author', replier].sort());
+      },
+    );
   });
 
   describe('getThreadReplies', () => {

@@ -2284,6 +2284,7 @@ describe('NotificationsService', () => {
           read: false,
           channelId: 'channel-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'] },
+          parentMessageId: null,
         },
         data: { read: true },
       });
@@ -2309,6 +2310,7 @@ describe('NotificationsService', () => {
           read: false,
           directMessageGroupId: 'dm-group-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] },
+          parentMessageId: null,
         },
         data: { read: true },
       });
@@ -2441,6 +2443,7 @@ describe('NotificationsService', () => {
           type: {
             in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'],
           },
+          parentMessageId: null,
         },
         data: { read: true },
         select: { channelId: true },
@@ -4043,6 +4046,44 @@ describe('NotificationsService', () => {
         ['user-1', 'user-2'],
       );
       expect(channelAccessService.viewerUserIds).not.toHaveBeenCalled();
+    });
+
+    it('drops channel thread subscribers who blocked the reply author', async () => {
+      mockDatabase.threadSubscriber.findMany.mockResolvedValue([
+        { userId: 'subscriber-1' },
+        { userId: 'subscriber-2' },
+      ]);
+      channelAccessService.filterViewers.mockResolvedValue([
+        'subscriber-1',
+        'subscriber-2',
+      ]);
+      mockDatabase.userBlock.findMany.mockResolvedValue([
+        { blockerId: 'subscriber-1' },
+      ]);
+      const notify = jest
+        .spyOn(service as any, 'createNotificationIfAllowed')
+        .mockResolvedValue(undefined);
+
+      await service.processMessageForNotifications({
+        id: 'reply-1',
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        authorId: 'author-1',
+        parentMessageId: 'parent-1',
+        deletedAt: null,
+        spans: [],
+      } as never);
+
+      expect(mockDatabase.userBlock.findMany).toHaveBeenCalledWith({
+        where: {
+          blockedId: 'author-1',
+          blockerId: { in: ['subscriber-1', 'subscriber-2'] },
+        },
+        select: { blockerId: true },
+      });
+      expect(notify.mock.calls.map((call) => call[0])).toEqual([
+        'subscriber-2',
+      ]);
     });
 
     it('checks thread-reply subscribers with filterViewers', async () => {

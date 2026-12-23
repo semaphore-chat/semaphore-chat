@@ -284,14 +284,18 @@ export class ThreadsService {
 
     // Use transaction to ensure atomicity
     const insert = async (tx: Prisma.TransactionClient) => {
-      // The parent's author may be subscribed below. Their User row before the
-      // message rows (channel-lock.util): deleting an account locks it first.
-      const parentAuthorId =
-        parent.authorId &&
-        parent.authorId !== authorId &&
-        (await lockUserShared(tx, parent.authorId))
-          ? parent.authorId
-          : null;
+      // The parent's author may be subscribed below. The User rows before the
+      // message rows (channel-lock.util): deleting an account locks its row
+      // first. In id order, as a role change locks the owners' rows.
+      const userIds = [authorId];
+      if (parent.authorId && parent.authorId !== authorId) {
+        userIds.push(parent.authorId);
+      }
+      let parentAuthorId: string | null = null;
+      for (const userId of userIds.sort()) {
+        const exists = await lockUserShared(tx, userId);
+        if (exists && userId !== authorId) parentAuthorId = userId;
+      }
 
       // Create the reply message
       const reply = await tx.message.create({
@@ -329,17 +333,14 @@ export class ThreadsService {
         select: { replyCount: true },
       });
 
-      // The first reply subscribes the parent's author. A thread that already
-      // has subscribers had replies before (all since deleted), and its author
-      // may have left it. The parent's row lock, taken above, orders two
-      // first replies.
-      if (
-        parentAuthorId &&
-        replyCount === 1 &&
-        (await tx.threadSubscriber.count({ where: { parentMessageId } })) === 0
-      ) {
-        await tx.threadSubscriber.create({
-          data: { userId: parentAuthorId, parentMessageId },
+      // The first reply subscribes the parent's author, who may have followed
+      // the thread already (or be doing so right now). Deleting every reply
+      // brings the count back to zero, so an author who left is subscribed
+      // again by the next one.
+      if (parentAuthorId && replyCount === 1) {
+        await tx.threadSubscriber.createMany({
+          data: [{ userId: parentAuthorId, parentMessageId }],
+          skipDuplicates: true,
         });
       }
 

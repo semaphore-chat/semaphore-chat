@@ -84,7 +84,10 @@ export type NotificationAccess = Awaited<
   ReturnType<NotificationsService['accessFilter']>
 >;
 
-/** What reading a channel marks read (thread replies notify separately). */
+/**
+ * What reading a channel marks read, outside its threads: a thread reply is not
+ * in the channel's timeline.
+ */
 const CHANNEL_READ_TYPES: NotificationType[] = [
   NotificationType.USER_MENTION,
   NotificationType.SPECIAL_MENTION,
@@ -252,15 +255,23 @@ export class NotificationsService {
       });
     if (!message.authorId) return members.map((m) => m.userId);
 
+    return this.withoutBlockersOf(
+      message.authorId,
+      members.map((m) => m.userId),
+    );
+  }
+
+  /** `userIds` without those who blocked `authorId`. */
+  private async withoutBlockersOf(
+    authorId: string,
+    userIds: string[],
+  ): Promise<string[]> {
     const blockers = await this.databaseService.userBlock.findMany({
-      where: {
-        blockedId: message.authorId,
-        blockerId: { in: members.map((m) => m.userId) },
-      },
+      where: { blockedId: authorId, blockerId: { in: userIds } },
       select: { blockerId: true },
     });
     const blocked = new Set(blockers.map((b) => b.blockerId));
-    return members.map((m) => m.userId).filter((id) => !blocked.has(id));
+    return userIds.filter((id) => !blocked.has(id));
   }
 
   /** Memoized ChannelAccessService.viewerUserIds for one message. */
@@ -631,8 +642,7 @@ export class NotificationsService {
     }
 
     // Check channel-specific settings. A muted channel is quiet in its threads
-    // too: people are subscribed to a thread by writing in it or starting it,
-    // not by asking to hear from a channel they muted.
+    // too, followed ones included (native core does the same).
     if (channelId) {
       const channelOverride = await this.getChannelOverride(userId, channelId);
       const level = channelOverride?.level ?? settings.defaultChannelLevel;
@@ -1144,6 +1154,7 @@ export class NotificationsService {
         read: false,
         ...(channelId ? { channelId } : { directMessageGroupId }),
         type: { in: mentionTypes },
+        parentMessageId: null,
       },
       data: { read: true },
     });
@@ -1191,6 +1202,7 @@ export class NotificationsService {
         read: false,
         channelId: { in: channelIds },
         type: { in: CHANNEL_READ_TYPES },
+        parentMessageId: null,
       },
       data: { read: true },
       select: { channelId: true },
@@ -1424,12 +1436,16 @@ export class NotificationsService {
     if (userIds.length === 0) return;
 
     // Channel threads: only subscribers who can still see the channel
-    // (ChannelAccessService); a subscription can outlive access.
+    // (ChannelAccessService; a subscription can outlive access) and haven't
+    // blocked the reply's author.
     if (reply.channelId) {
       const allowed = new Set(
         await this.channelAccessService.filterViewers(reply.channelId, userIds),
       );
-      userIds = userIds.filter((id) => allowed.has(id));
+      userIds = await this.withoutBlockersOf(
+        reply.authorId,
+        userIds.filter((id) => allowed.has(id)),
+      );
     } else if (reply.directMessageGroupId) {
       // DM threads: only current members of the group who haven't blocked
       userIds = await this.dmRecipients(reply, userIds);
