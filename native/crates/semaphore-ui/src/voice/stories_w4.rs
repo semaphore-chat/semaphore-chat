@@ -18,9 +18,8 @@ use gpui_kit::*;
 use semaphore_core::model::{
     CAMERA_NOT_ALLOWED, ConnectionQuality, ErrorView, IncomingCallView, JoinFailure,
     JoinFailureClass, LoadState, LocalShare, MediaDiagnostics, ParticipantView, PlayingSoundView,
-    SoundboardBlocked, SoundboardSound,
-    SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceModerationCaps,
-    VoiceStatus, VoiceView,
+    SoundboardBlocked, SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent,
+    VoiceDiagnosticsView, VoiceModerationCaps, VoiceStatus, VoiceView,
 };
 use std::rc::Rc;
 
