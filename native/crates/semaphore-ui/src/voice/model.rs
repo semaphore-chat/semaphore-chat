@@ -455,7 +455,11 @@ pub fn screen_label_for(look: ShareLook, timed_out_until: Option<&str>) -> Strin
 /// The line under the channel's name: a failure first, then what we're sending.
 pub fn bar_subtitle(model: &VoiceStageModel) -> String {
     let local = &model.voice.local;
-    if let LocalShare::Failed { message } = &local.camera {
+    // While video isn't allowed, a mute or timeout says more than how the camera went.
+    let silenced = !local.may_camera && (model.voice.server_muted || cannot_speak(&model.voice));
+    if let LocalShare::Failed { message } = &local.camera
+        && !silenced
+    {
         return format!("Camera failed: {message}");
     }
     if let LocalShare::Failed { message } = &local.screen {
@@ -1482,6 +1486,38 @@ mod tests {
             message: "no camera".into(),
         };
         assert_eq!(bar_subtitle(&model), "Camera failed: no camera");
+    }
+
+    /// While video isn't allowed, why nobody hears you beats why the camera went.
+    #[test]
+    fn a_mute_or_timeout_wins_over_a_camera_failure_while_video_is_not_allowed() {
+        let mut model = VoiceStageModel {
+            voice: VoiceView {
+                status: VoiceStatus::Connected,
+                local: LocalMediaView {
+                    camera: LocalShare::Failed {
+                        message: "you can't use video in this channel".into(),
+                    },
+                    may_speak: true,
+                    ..LocalMediaView::default()
+                },
+                ..VoiceView::default()
+            },
+            ..VoiceStageModel::default()
+        };
+        let camera = "Camera failed: you can't use video in this channel";
+        // Only the video right is gone: the camera line is the news.
+        assert_eq!(bar_subtitle(&model), camera);
+        model.voice.local.may_speak = false;
+        model.timed_out_until = Some("3:40 PM".into());
+        assert_eq!(
+            bar_subtitle(&model),
+            "Timed out: you can listen until 3:40 PM"
+        );
+        model.voice.server_muted = true;
+        assert_eq!(bar_subtitle(&model), "Muted by a moderator");
+        model.voice.local.may_camera = true;
+        assert_eq!(bar_subtitle(&model), camera);
     }
 
     #[test]

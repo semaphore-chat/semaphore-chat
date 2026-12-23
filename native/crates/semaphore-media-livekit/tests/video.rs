@@ -20,7 +20,7 @@ use semaphore_media_livekit::audio::virtual_io::VirtualIo;
 use semaphore_media_livekit::openh264;
 use semaphore_media_livekit::testing::{FakeSystemAudio, FakeVideoSources};
 use semaphore_media_livekit::{
-    EngineOptions, LiveKitEngine, MediaSnapshot, VideoFrameRef, VideoSink,
+    EngineOptions, LiveKitEngine, MediaSnapshot, TestPoint, VideoFrameRef, VideoSink,
 };
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -599,7 +599,10 @@ async fn a_camera_whose_right_is_withdrawn_is_turned_off_and_says_so() {
         me.snapshot().voice.local.may_camera
     })
     .await;
-    assert_ne!(me.snapshot().voice.local.camera, LocalShare::On);
+    eventually("the withdrawal's failure is gone", WAIT, || {
+        me.snapshot().voice.local.camera == LocalShare::Off
+    })
+    .await;
     me.engine.set_camera(true).await.expect("a retry starts");
     assert_eq!(me.snapshot().voice.local.camera, LocalShare::On);
 }
@@ -624,6 +627,143 @@ async fn a_camera_the_sdk_cannot_publish_again_is_turned_off_and_says_so() {
     me.engine.set_camera(true).await.unwrap();
     me.engine.reconnect_without_camera_for_test().await;
     camera_is_off_saying(&url, &room, &me, "the camera was not published again").await;
+}
+
+/// Waits until the room we are in says `allowed` about our camera.
+async fn camera_right_is(me: &Peer, allowed: bool) {
+    eventually("the room hears of the camera right", WAIT, || {
+        me.engine.may_camera_for_test() == allowed
+    })
+    .await;
+}
+
+/// Camera on, then a rejoin held just before it publishes the camera again.
+async fn rejoin_held_before_the_camera(
+    url: &str,
+    room: &str,
+) -> (Peer, tokio::sync::oneshot::Sender<()>) {
+    let me = Peer::join(url, room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    let hold = me.engine.hold_for_test(TestPoint::Republish);
+    me.engine.drop_room_for_test();
+    tokio::time::timeout(WAIT, hold.entered)
+        .await
+        .expect("the rejoin reaches the camera")
+        .unwrap();
+    (me, hold.release)
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejoin_without_the_camera_right_says_that() {
+    let url = server!();
+    let room = room_name("rejoinrevoked");
+    let (me, release) = rejoin_held_before_the_camera(&url, &room).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    camera_right_is(&me, false).await;
+    release.send(()).unwrap();
+    camera_is_off_saying(&url, &room, &me, "you can't use video in this channel").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_withdrawn_and_given_back_during_a_rejoin_keeps_the_camera() {
+    let url = server!();
+    let room = room_name("rejoinback");
+    let (me, release) = rejoin_held_before_the_camera(&url, &room).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    camera_right_is(&me, false).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE", "CAMERA"]);
+    camera_right_is(&me, true).await;
+    release.send(()).unwrap();
+    eventually("we rejoined", WAIT, || me.snapshot().rejoins == 1).await;
+    camera_stays_on(&url, &room, &me).await;
+}
+
+/// The camera is on, its device open and the server has it, and all that holds for a while.
+async fn camera_stays_on(url: &str, room: &str, me: &Peer) {
+    let published = || server_api::track_sids(url, room, "sender", "CAMERA").len() == 1;
+    eventually("the server has our camera", WAIT, || {
+        published() && me.snapshot().voice.local.camera == LocalShare::On
+    })
+    .await;
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        assert_eq!(me.snapshot().voice.local.camera, LocalShare::On);
+        assert!(!me.sources.last_camera().unwrap().stopped());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eventually("the server still has our camera", WAIT, published).await;
+    assert_eq!(me.sources.cameras.lock().unwrap().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_right_withdrawn_during_a_start_fails_the_start() {
+    let url = server!();
+    let room = room_name("startrevoked");
+    let me = Arc::new(Peer::join(&url, &room, "sender").await);
+    let hold = me.engine.hold_for_test(TestPoint::CameraPublished);
+    let starting = me.clone();
+    let start = tokio::spawn(async move { starting.engine.set_camera(true).await });
+    tokio::time::timeout(WAIT, hold.entered)
+        .await
+        .expect("the camera is published")
+        .unwrap();
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    eventually("the camera is taken away", WAIT, || {
+        me.sources.last_camera().unwrap().stopped()
+    })
+    .await;
+    hold.release.send(()).unwrap();
+    let error = start.await.unwrap().unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("you can't use video in this channel"),
+        "{error}"
+    );
+    camera_is_off_saying(&url, &room, &me, "you can't use video in this channel").await;
+}
+
+/// The SDK's own reconnect, quick or full, republishes the camera, which stays on and is seen.
+async fn the_camera_survives_the_sdks_reconnect(full: bool) {
+    let url = server!();
+    let room = room_name(if full { "sdkfull" } else { "sdksignal" });
+    let me = Peer::join(&url, &room, "sender").await;
+    let viewer = Peer::join(&url, &room, "viewer").await;
+    me.engine.set_camera(true).await.unwrap();
+    eventually("the viewer sees our camera", WAIT, || {
+        viewer.person("sender").camera.is_some()
+    })
+    .await;
+    me.engine.sdk_reconnect_for_test(full).await;
+    eventually("the SDK has reconnected", WAIT, || {
+        me.engine.sdk_reconnects_for_test() == 1
+    })
+    .await;
+    camera_stays_on(&url, &room, &me).await;
+    assert_eq!(me.snapshot().rejoins, 0);
+    eventually("the viewer has our camera again", WAIT, || {
+        viewer.person("sender").camera.is_some_and(|camera| {
+            server_api::track_sids(&url, &room, "sender", "CAMERA").contains(&camera.track_sid)
+        })
+    })
+    .await;
+    let sid = viewer.person("sender").camera.unwrap().track_sid;
+    viewer.watch(&sid);
+    let before = viewer.frames.of(&sid).0;
+    eventually("frames arrive again", WAIT, || {
+        viewer.frames.of(&sid).0 > before + 10
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_survives_the_sdks_signal_reconnect() {
+    the_camera_survives_the_sdks_reconnect(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_survives_the_sdks_full_reconnect() {
+    the_camera_survives_the_sdks_reconnect(true).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

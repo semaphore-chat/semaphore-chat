@@ -15,9 +15,10 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    ConnectionQuality, ErrorView, IncomingCallView, JoinFailure, JoinFailureClass, LoadState,
-    MediaDiagnostics, ParticipantView, SoundboardSound, SoundboardView, UserView,
-    VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceModerationCaps, VoiceStatus, VoiceView,
+    CAMERA_NOT_ALLOWED, ConnectionQuality, ErrorView, IncomingCallView, JoinFailure,
+    JoinFailureClass, LoadState, LocalShare, MediaDiagnostics, ParticipantView, SoundboardSound,
+    SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceModerationCaps,
+    VoiceStatus, VoiceView,
 };
 use std::rc::Rc;
 
@@ -592,6 +593,30 @@ fn timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     stage_entity(call, window, cx).into()
 }
 
+/// The camera taken away with the right to video, the rest still allowed.
+fn camera_withdrawn(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.local.camera = LocalShare::Failed {
+        message: CAMERA_NOT_ALLOWED.into(),
+    };
+    call.voice.local.may_camera = false;
+    stage_entity(call, window, cx).into()
+}
+
+/// A timeout that took a running camera: the timeout is the line, not the camera.
+fn camera_timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    call.voice.muted = true;
+    call.voice.local.camera = LocalShare::Failed {
+        message: CAMERA_NOT_ALLOWED.into(),
+    };
+    call.voice.local.may_speak = false;
+    call.voice.local.may_camera = false;
+    call.voice.local.may_share = false;
+    call.timed_out_until = Some("3:40 PM".into());
+    stage_entity(call, window, cx).into()
+}
+
 fn server_muted_others(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut people: Vec<_> = (0..8).map(person).collect();
     people[1].server_muted = true;
@@ -924,6 +949,8 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-server-muted-me", server_muted_me),
         Story::new("voice-cannot-speak", cannot_speak),
         Story::new("voice-timed-out", timed_out),
+        Story::new("voice-camera-withdrawn", camera_withdrawn),
+        Story::new("voice-camera-timed-out", camera_timed_out),
         Story::new("voice-server-muted-others", server_muted_others),
         Story::new("voice-bar-recording", bar_recording),
         Story::new("voice-soundboard-closed", soundboard_closed),
