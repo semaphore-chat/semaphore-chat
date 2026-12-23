@@ -28,7 +28,7 @@ function patchStyles(
   communityId: string,
   patch: (data: CommunityRoleStylesDto) => CommunityRoleStylesDto,
 ): void {
-  queryClient.setQueriesData<CommunityRoleStylesDto>(stylesFilter(communityId), (old) => (old ? patch(old) : old));
+  queryClient.setQueriesData<CommunityRoleStylesDto>(stylesFilter(communityId), (old) => (Array.isArray(old?.roles) ? patch(old) : old));
   // An answer on its way may predate this event: ask again.
   if (queryClient.isFetching(stylesFilter(communityId)) > 0) void queryClient.invalidateQueries(stylesFilter(communityId));
 }
@@ -52,7 +52,7 @@ function patchOnline(
   communityId: string | undefined,
   patch: (data: OnlineMembersDto) => OnlineMembersDto,
 ): void {
-  queryClient.setQueriesData<OnlineMembersDto>(onlineFilter(communityId), (old) => (old ? patch(old) : old));
+  queryClient.setQueriesData<OnlineMembersDto>(onlineFilter(communityId), (old) => (Array.isArray(old?.members) ? patch(old) : old));
 }
 
 function without(data: OnlineMembersDto, userId: string): OnlineMembersDto {
@@ -87,7 +87,7 @@ export function patchOnlinePresence(queryClient: QueryClient, userId: string, id
     .findAll(onlineFilter())
     .some((query) => {
       const data = query.state.data as OnlineMembersDto | undefined;
-      return data !== undefined && !data.members.some((m) => m.userId === userId);
+      return Array.isArray(data?.members) && !data.members.some((m) => m.userId === userId);
     });
   if (unknown) scheduleOnlineRefetch(queryClient);
 }
@@ -99,7 +99,7 @@ export function refetchOnlineIfUnknown(queryClient: QueryClient, communityId: st
     .findAll(onlineFilter(communityId))
     .some((query) => {
       const data = query.state.data as OnlineMembersDto | undefined;
-      return data !== undefined && !data.members.some((m) => m.userId === userId);
+      return Array.isArray(data?.members) && !data.members.some((m) => m.userId === userId);
     });
   if (unknown) scheduleOnlineRefetch(queryClient);
 }

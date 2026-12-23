@@ -67,6 +67,10 @@ describe('indexRoleStyles', () => {
     expect(indexRoleStyles(STYLES)).toBe(styles);
   });
 
+  it('an answer that is not styles (an HTML page with a 200) is no styles', () => {
+    expect(indexRoleStyles('<!doctype html>' as never).colourOf('u1')).toBeNull();
+  });
+
   it('without the fields of a newer server every role groups and none colours', () => {
     const role = { id: 'r', name: 'r', position: 1, isDefault: false } as never;
     expect(computeDisplayRole([role])?.id).toBe('r');

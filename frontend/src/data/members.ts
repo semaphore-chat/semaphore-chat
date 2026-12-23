@@ -497,7 +497,7 @@ export function joinOnlineMembers(
   presence: Readonly<Record<string, boolean>> | undefined,
   idleUserIds: readonly string[] | undefined,
 ) {
-  if (!online) return { memberships, presence, idleUserIds };
+  if (!Array.isArray(online?.members)) return { memberships, presence, idleUserIds };
   const paged = new Set(memberships.map((m) => m.user?.id));
   const merged: Record<string, boolean> = { ...presence };
   const listed = new Set<string>();

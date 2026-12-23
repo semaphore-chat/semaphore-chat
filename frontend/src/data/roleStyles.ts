@@ -26,12 +26,15 @@ export interface RoleStyles {
 }
 
 const indexed = new WeakMap<CommunityRoleStylesDto, RoleStyles>();
+const NONE: CommunityRoleStylesDto = { roles: [] };
 
 /** One index per response, however many rows ask. */
-export function indexRoleStyles(data: CommunityRoleStylesDto): RoleStyles {
+export function indexRoleStyles(answer: CommunityRoleStylesDto): RoleStyles {
+  // Anything else a server or a proxy answers with a 200 (an app's HTML page) is no styles, not a crash.
+  const data = Array.isArray(answer?.roles) ? answer : NONE;
   const known = indexed.get(data);
   if (known) return known;
-  const roles = data.roles ?? [];
+  const roles = data.roles;
   const colours = new Map<string, RoleStyleDto>();
   const groups = new Map<string, RoleStyleDto>();
   for (const role of roles) {
