@@ -248,3 +248,16 @@ fn a_late_image_is_never_taller_than_what_it_draws() {
     assert_eq!(late_image_box(0., 10.), IMAGE_FALLBACK);
     assert_eq!(late_image_box(f64::NAN, 10.), IMAGE_FALLBACK);
 }
+
+#[test]
+fn unread_bar_text_says_how_many_and_since_when() {
+    assert_eq!(
+        unread_bar_text(1, Some("3:42 PM")),
+        "1 new message since 3:42 PM"
+    );
+    assert_eq!(
+        unread_bar_text(12, Some("Yesterday")),
+        "12 new messages since Yesterday"
+    );
+    assert_eq!(unread_bar_text(240, None), "240 new messages");
+}

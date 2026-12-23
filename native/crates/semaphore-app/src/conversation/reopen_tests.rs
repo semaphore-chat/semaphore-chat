@@ -687,3 +687,110 @@ fn a_failure_with_rows_on_screen_keeps_them(cx: &mut TestAppContext) {
     });
     assert_eq!(reader.status(cx), ListStatus::Ready);
 }
+
+// UnreadBar (#1238)
+
+impl Reader {
+    fn bar(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.list(cx)
+            .read_with(cx, |list, _| list.unread_bar_label())
+    }
+
+    fn click(&mut self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+        let id = id.into();
+        cx.update_window(self.pane.window, |_, window, cx| window.click(id, cx))
+            .expect("window");
+        self.pump(cx);
+    }
+
+    fn has_divider(&self, cx: &mut TestAppContext) -> bool {
+        self.list(cx)
+            .read_with(cx, |list, _| list.unread_divider().is_some())
+    }
+}
+
+fn mark_read_button() -> ElementId {
+    ElementId::NamedChild(Arc::new("unread-bar".into()), "mark-read".into())
+}
+
+#[gpui_kit::test]
+fn the_unread_bar_shows_below_the_divider_and_goes_back_to_it(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 80, 4, 75);
+    reader.open(cx, here());
+    assert_eq!(reader.bar(cx), None, "the divider is in view");
+
+    reader.scroll_up_to(cx, "m-20");
+    let label = reader.bar(cx).expect("the divider is above");
+    assert!(label.starts_with("75 new messages since "), "{label}");
+
+    reader.click(cx, "unread-bar");
+    assert!(reader.on_screen(cx, "m-4"));
+    assert_eq!(reader.bar(cx), None);
+    assert!(reader.marks().is_empty(), "{:?}", reader.marks());
+}
+
+#[gpui_kit::test]
+fn an_unloaded_first_unread_is_counted_without_a_time_and_loaded_on_a_press(
+    cx: &mut TestAppContext,
+) {
+    let mut reader = reader(cx, 200, 40, 159);
+    reader.open(cx, here());
+    reader.jump(cx, here(), "m-150");
+    assert_eq!(reader.bar(cx).as_deref(), Some("159 new messages"));
+
+    reader.click(cx, "unread-bar");
+    assert!(
+        reader.on_screen(cx, "m-40"),
+        "loaded around the first unread"
+    );
+    assert_eq!(reader.bar(cx), None);
+    assert!(reader.marks().is_empty(), "{:?}", reader.marks());
+}
+
+#[gpui_kit::test]
+fn mark_as_read_reads_to_the_newest_and_takes_the_bar_and_divider(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 80, 4, 75);
+    reader.open(cx, here());
+    reader.scroll_up_to(cx, "m-20");
+
+    reader.click(cx, mark_read_button());
+    assert_eq!(reader.marks(), ["m-79"]);
+    assert_eq!(reader.bar(cx), None);
+    assert!(!reader.has_divider(cx));
+    assert!(reader.on_screen(cx, "m-20"), "the reader isn't moved");
+}
+
+#[gpui_kit::test]
+fn escape_takes_the_bar_with_the_read(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 80, 4, 75);
+    reader.open(cx, here());
+    reader.scroll_up_to(cx, "m-20");
+    assert!(reader.bar(cx).is_some());
+
+    reader.pane_does(cx, |pane, window, cx| pane.escape(window, cx));
+    assert_eq!(reader.marks(), ["m-79"]);
+    assert_eq!(reader.bar(cx), None);
+    assert!(!reader.has_divider(cx));
+}
+
+#[gpui_kit::test]
+fn the_bar_is_done_once_the_reader_has_been_at_the_newest(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 80, 4, 75);
+    reader.open(cx, here());
+    for _ in 0..4 {
+        reader.jump_to_latest(cx);
+    }
+    assert_eq!(reader.marks().last().map(String::as_str), Some("m-79"));
+    reader.scroll_up_to(cx, "m-60");
+    assert_eq!(reader.bar(cx), None);
+}
+
+#[gpui_kit::test]
+fn the_bar_goes_with_the_conversation(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 80, 4, 75);
+    reader.open(cx, here());
+    reader.scroll_up_to(cx, "m-20");
+    assert!(reader.bar(cx).is_some());
+    reader.open(cx, there());
+    assert_eq!(reader.bar(cx), None);
+}

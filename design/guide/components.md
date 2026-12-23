@@ -22,7 +22,7 @@ LevelMeter, Skeleton, Alert, LoadState,
 Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
-UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
+UnreadBar (Android and native kits only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
 
 The Android app's Compose kit (`native/android/kit`) has the pieces its first
 screens need, with the same names and options in Compose's style (enums for
@@ -1534,7 +1534,7 @@ drafts, mentions and sending.
 
 The native kit (`native/crates/semaphore-ui/src/kit/chat/`) has MessageRow,
 ChatPane, MessageText, ListSeparator, ReactionChip, JumpToLatest, MessageQuote,
-AttachmentTile, LinkCard, TypingLine, Composer and SuggestionList, with the
+AttachmentTile, LinkCard, TypingLine, Composer, UnreadBar and SuggestionList, with the
 same names, props and words (B7 parts 1 to 3; each piece's **Native** note says
 where it differs). The pure
 rules are shared Rust: `semaphore_design::chat` (counts, the typing line, the

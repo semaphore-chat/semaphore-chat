@@ -256,6 +256,27 @@ impl ConversationPane {
                     });
                 }
             }
+            MessageListEvent::JumpToUnread { message_id } => {
+                if which == Which::Main
+                    && let Some(conversation) = paged
+                {
+                    self.exec.run(
+                        window,
+                        cx,
+                        async move { core.open_conversation_at(conversation, message_id).await },
+                        |this, result, _, cx| {
+                            if let Err(error) = result {
+                                this.report("going to the first unread message", &error, cx);
+                            }
+                        },
+                    );
+                }
+            }
+            MessageListEvent::MarkRead => {
+                if which == Which::Main {
+                    self.mark_read(window, cx);
+                }
+            }
             MessageListEvent::HoldRows(range) => {
                 if let Some(conversation) = paged {
                     core.hold_rows(conversation, range);

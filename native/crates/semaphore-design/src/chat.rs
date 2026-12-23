@@ -193,6 +193,25 @@ pub fn jump_text(new_count: u64) -> JumpText {
 }
 
 // ---------------------------------------------------------------------------------------------
+// UnreadBar
+
+/// The unread bar's button.
+pub const UNREAD_BAR_MARK_READ: &str = "Mark as read";
+
+/// What pressing the rest of the unread bar does, for a screen reader.
+pub const UNREAD_BAR_JUMP: &str = "Jump to the first unread message";
+
+/// The unread bar's words: "12 new messages since 3:42 PM". `since` is when the first unread
+/// message was sent, as a list writes it; `None` when that message isn't loaded.
+pub fn unread_bar_text(count: u64, since: Option<&str>) -> String {
+    let noun = if count == 1 { "message" } else { "messages" };
+    match since {
+        Some(since) => format!("{count} new {noun} since {since}"),
+        None => format!("{count} new {noun}"),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // Attachment boxes (`attachmentBox.ts`)
 
 /// The size of a box an image is drawn in, in pixels.

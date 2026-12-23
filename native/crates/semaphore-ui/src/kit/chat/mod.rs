@@ -1,5 +1,5 @@
 //! The chat pieces a conversation is built from (`frontend/src/kit/chat/`): MessageRow, ChatPane,
-//! MessageText, ReactionChip, MessageQuote, TypingLine, JumpToLatest, LinkCard, AttachmentTile,
+//! MessageText, ReactionChip, MessageQuote, TypingLine, JumpToLatest, UnreadBar, LinkCard, AttachmentTile,
 //! Composer and SuggestionList. They hold
 //! no chat logic: the screen brings the data. The pure rules (counts, words, boxes, which
 //! addresses stay in the app) are `semaphore_design::chat`; the web-link check is
@@ -30,6 +30,7 @@ mod tests_composer;
 mod tests_row;
 pub(crate) mod text;
 mod typing;
+mod unread;
 
 pub use attachment::{AttachmentKind, AttachmentTile, PlayerSlot};
 pub use composer::{
@@ -47,6 +48,7 @@ pub use tab_scope::RowTabScope;
 pub(crate) use text::{LRI, ListText, MENTION_PAD, PDI, Planned, planned, shown, unpaired_bidi};
 pub use text::{MentionKind, MentionSegment, MessageSegment, MessageText, SegmentStyle};
 pub use typing::TypingLine;
+pub use unread::UnreadBar;
 
 use gpui_kit::prelude::*;
 use gpui_kit::*;

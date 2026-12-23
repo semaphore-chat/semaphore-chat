@@ -8,7 +8,7 @@
 use super::{
     AttachmentKind, AttachmentTile, JumpToLatest, LinkCard, MentionKind, MentionSegment,
     MessageQuote, MessageRow, MessageSegment as S, MessageText, PlayerSlot, ReactionChip,
-    SegmentStyle, TypingLine,
+    SegmentStyle, TypingLine, UnreadBar,
 };
 use crate::kit::overlays::type_text;
 use crate::kit::{Icon, Island, LinearProgress, ListSeparator, Padding};
@@ -641,6 +641,71 @@ fn jump_body(_: &mut Window, cx: &mut App) -> AnyElement {
 }
 
 // ---------------------------------------------------------------------------------------------
+// UnreadBar
+
+fn unread_region(
+    id: &'static str,
+    width: f32,
+    count: u64,
+    since: Option<&str>,
+    cx: &App,
+) -> AnyElement {
+    let label = semaphore_design::chat::unread_bar_text(count, since);
+    chat_column(
+        id,
+        width,
+        vec![
+            div()
+                .relative()
+                .h(px(130.))
+                .overflow_hidden()
+                .child(row(
+                    "u1",
+                    "aiko",
+                    0xff8fb8,
+                    "8:19 PM",
+                    vec![words("u1b", "the older rows run under the bar")],
+                    cx,
+                ))
+                .child(row(
+                    "u2",
+                    "dropbear",
+                    0x5fd49a,
+                    "8:21 PM",
+                    vec![words("u2b", "which lies over them")],
+                    cx,
+                ))
+                .child(UnreadBar::new(id, label, |_, _| {}, |_, _| {}))
+                .into_any_element(),
+        ],
+    )
+}
+
+fn unread_body(_: &mut Window, cx: &mut App) -> AnyElement {
+    let states = [
+        ("Today", "unread-today", 360., 12, Some("3:42 PM")),
+        ("One, yesterday", "unread-one", 360., 1, Some("Yesterday")),
+        ("First unread not loaded", "unread-unloaded", 360., 40, None),
+        (
+            "Long label",
+            "unread-long",
+            360.,
+            128000,
+            Some("Nov 3, 2025"),
+        ),
+        ("Narrow", "unread-narrow", 240., 12, Some("3:42 PM")),
+    ];
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(SPACE_LG))
+        .children(states.map(|(name, id, width, count, since)| {
+            labelled(name, vec![unread_region(id, width, count, since, cx)], cx)
+        }))
+        .into_any_element()
+}
+
+// ---------------------------------------------------------------------------------------------
 // LinkCard
 
 pub(super) fn stack(children: Vec<AnyElement>) -> AnyElement {
@@ -1135,6 +1200,9 @@ pub fn stories() -> Vec<Story> {
         story!("kit-jump-to-latest-states", Dark, jump_body),
         story!("kit-jump-to-latest-states-light", Light, jump_body),
         story!("kit-jump-to-latest-states-tinted", Tinted, jump_body),
+        story!("kit-unread-bar-states", Dark, unread_body),
+        story!("kit-unread-bar-states-light", Light, unread_body),
+        story!("kit-unread-bar-states-tinted", Tinted, unread_body),
         story!("kit-link-card-states", Dark, link_card_body),
         story!("kit-link-card-states-light", Light, link_card_body),
         story!("kit-link-card-states-tinted", Tinted, link_card_body),

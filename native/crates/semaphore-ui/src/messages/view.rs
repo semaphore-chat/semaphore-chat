@@ -17,9 +17,10 @@ use super::selection::{self, Motion, Pos, Selection, Unit, UnitDrag};
 use super::store::{RowChange, RowStore};
 use super::text;
 use crate::kit::{
-    Button as KitButton, Dialog, JumpToLatest, Pill, PillSize, Surface, TextField, live_node,
-    text_state,
+    Button as KitButton, Dialog, JumpToLatest, Pill, PillSize, Surface, TextField, UnreadBar,
+    live_node, text_state,
 };
+use crate::shell::lounge::inbox::inbox_time;
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
 use gpui_kit::base::{AutoScroll, TestSupportExt as _};
@@ -28,7 +29,8 @@ use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{Landing, ListOp, MessageRow, ReactionUsers, SendState, UnreadMarker};
-use semaphore_design::lounge::{BREAKPOINT_PHONE, SPACE_XS};
+use semaphore_design::chat::unread_bar_text;
+use semaphore_design::lounge::{BREAKPOINT_PHONE, CONTROL_MD, SPACE_XS};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
@@ -162,6 +164,13 @@ pub enum MessageListEvent {
     RetrySend {
         client_nonce: String,
     },
+    /// The unread bar was pressed and the first unread message isn't loaded: the owner opens the
+    /// conversation at `message_id`, the last one read (`Core::open_conversation_at`).
+    JumpToUnread {
+        message_id: String,
+    },
+    /// The unread bar's "Mark as read": `Core::mark_conversation_read`, then the marker goes.
+    MarkRead,
     /// Throw a failed send away: `Core::discard_failed_send`.
     DiscardFailed {
         client_nonce: String,
@@ -234,7 +243,13 @@ pub enum Page {
 }
 
 /// The small "loading" pill over the list's top or bottom edge. Still: it asks for no frames.
-fn loading_page(page: Page) -> AnyElement {
+/// `under_bar` keeps the older page's words clear of the unread bar.
+fn loading_page(page: Page, under_bar: bool) -> AnyElement {
+    let top = if under_bar {
+        SPACE_XS + CONTROL_MD + SPACE_XS
+    } else {
+        SPACE_XS
+    };
     let (id, label) = match page {
         Page::Older => ("loading-older", "Loading older messages…"),
         Page::Newer => ("loading-newer", "Loading newer messages…"),
@@ -243,7 +258,7 @@ fn loading_page(page: Page) -> AnyElement {
         .absolute()
         .left_0()
         .right_0()
-        .when(page == Page::Older, |pill| pill.top(px(SPACE_XS)))
+        .when(page == Page::Older, |pill| pill.top(px(top)))
         .when(page == Page::Newer, |pill| pill.bottom(px(SPACE_XS)))
         .flex()
         .justify_center()
@@ -350,6 +365,12 @@ pub struct MessageList {
     new_while_away: u64,
     /// What "Jump to latest" was last drawn as (`jump_state`): the owner hears only of a change.
     jump_drawn: Option<u64>,
+    /// Core's unread marker, loaded or not: what the unread bar says.
+    marker: Option<UnreadMarker>,
+    /// The reader has been at the newest message since this marker came: the unread bar is done.
+    read_to_newest: bool,
+    /// Whether the unread bar is drawn, decided from what the last frame showed.
+    unread_bar: bool,
     animation_timer: Option<Task<()>>,
     /// What a screen reader hears about messages that arrive off the live edge (`announce`).
     announce: announce::Announcer,
@@ -643,6 +664,9 @@ impl MessageList {
             asked_newer: false,
             new_while_away: 0,
             jump_drawn: None,
+            marker: None,
+            read_to_newest: false,
+            unread_bar: false,
             animation_timer: None,
             announce: announce::Announcer::default(),
             announce_timer: None,
@@ -689,6 +713,15 @@ impl MessageList {
                 count: marker.unread_count,
             })
         });
+        let after = |marker: Option<&UnreadMarker>| marker.map(|m| m.after_message_id.clone());
+        if after(self.marker.as_ref()) != after(marker) {
+            self.read_to_newest = false;
+        }
+        if self.marker.as_ref() != marker {
+            self.marker = marker.cloned();
+            self.unread_bar &= marker.is_some();
+            cx.notify();
+        }
         let old = self.shared.unread.replace(divider);
         if old != divider {
             // The row the divider follows grows by it, and the one after it may lose its grouping.
@@ -710,6 +743,88 @@ impl MessageList {
 
     pub fn unread_divider(&self) -> Option<UnreadDivider> {
         self.shared.unread.get()
+    }
+
+    /// The index of the row the marker follows, if it is loaded.
+    fn marker_index(&self) -> Option<usize> {
+        let after_seq = self.marker.as_ref()?.after_seq?;
+        self.shared.rows.borrow().index_of(after_seq)
+    }
+
+    /// The unread bar shows while the divider is above the view or not loaded, until the reader
+    /// has been at the newest message.
+    fn update_unread_bar(&mut self, cx: &mut Context<Self>) {
+        if self.status != ListStatus::Ready {
+            return;
+        }
+        // Only a placed list says anything about where the reader has been.
+        if self.marker.is_some()
+            && self.landing.is_some()
+            && self.landing_drawn
+            && !self.detached
+            && !self.away_from_bottom()
+        {
+            self.read_to_newest = true;
+        }
+        let shown = self.marker.is_some()
+            && !self.read_to_newest
+            && self
+                .marker_index()
+                .is_none_or(|ix| self.list.item_is_above_viewport(ix) == Some(true));
+        if std::mem::replace(&mut self.unread_bar, shown) != shown {
+            cx.notify();
+        }
+    }
+
+    /// The unread bar's words while it shows. The time is the first unread message's, left out
+    /// while that message isn't loaded.
+    pub fn unread_bar_label(&self) -> Option<String> {
+        let marker = self.marker.as_ref().filter(|_| self.unread_bar)?;
+        let since = self.marker_index().and_then(|ix| {
+            let sent = self.shared.rows.borrow().get(ix + 1)?.sent_at_ms;
+            Some(inbox_time(&self.shared.time, sent))
+        });
+        Some(unread_bar_text(
+            u64::from(marker.unread_count),
+            since.as_deref(),
+        ))
+    }
+
+    /// To the first unread message: scrolls to the divider when its row is loaded, else asks the
+    /// owner for the rows around it. The list takes the focus the bar had.
+    fn jump_to_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(marker) = self.marker.clone() else {
+            return;
+        };
+        match marker.after_seq.filter(|_| self.marker_index().is_some()) {
+            Some(after_seq) => self.scroll_to_seq(after_seq, 0.),
+            None => cx.emit(MessageListEvent::JumpToUnread {
+                message_id: marker.after_message_id,
+            }),
+        }
+        window.focus(&self.focus, cx);
+        self.refresh_jump(cx);
+        cx.notify();
+    }
+
+    fn render_unread_bar(&self, cx: &mut Context<Self>) -> Option<UnreadBar> {
+        let label = self.unread_bar_label()?;
+        let (jump, read) = (cx.entity().downgrade(), cx.entity().downgrade());
+        Some(UnreadBar::new(
+            "unread-bar",
+            label,
+            move |window, cx| {
+                jump.update(cx, |list, cx| list.jump_to_unread(window, cx))
+                    .ok();
+            },
+            move |window, cx| {
+                read.update(cx, |list, cx| {
+                    window.focus(&list.focus, cx);
+                    cx.emit(MessageListEvent::MarkRead);
+                })
+                .ok();
+            },
+        ))
     }
 
     /// A labelled break under the row with `after_seq`: the thread's "No replies yet"/"N replies",
@@ -2070,6 +2185,7 @@ impl MessageList {
                 cx.emit(MessageListEvent::AtNewest { landing, at });
             }
         }
+        self.update_unread_bar(cx);
         self.arm_animation(cx);
     }
 
@@ -2263,9 +2379,13 @@ impl Render for MessageList {
                 .absolute()
                 .size_0(),
             )
-            .children(self.loading_older.then(|| loading_page(Page::Older)))
-            .children(self.loading_newer.then(|| loading_page(Page::Newer)))
+            .children(
+                self.loading_older
+                    .then(|| loading_page(Page::Older, self.unread_bar)),
+            )
+            .children(self.loading_newer.then(|| loading_page(Page::Newer, false)))
             .when(self.scrollbar, |root| root.vertical_scrollbar(&self.list))
+            .children(self.render_unread_bar(cx))
             .children(menu)
             .children(remove_dialog)
             .children(delete_thread_dialog)
