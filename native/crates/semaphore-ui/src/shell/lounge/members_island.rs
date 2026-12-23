@@ -324,11 +324,6 @@ impl RenderOnce for MembersIsland {
             window,
             cx,
         );
-        eprintln!(
-            "render pending={:?} focused={:?}",
-            limits.read(cx).focus,
-            window.focused(cx)
-        );
         if let Some(id) = limits.update(cx, |limits, _| limits.focus.take())
             && let Some((handle, _)) = rows.focus(&id)
         {
