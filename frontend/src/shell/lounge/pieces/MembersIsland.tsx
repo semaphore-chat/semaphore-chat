@@ -193,7 +193,8 @@ export function MembersIsland({
             <div>
               <Button
                 onClick={() => {
-                  if (offlineHidden) showMore('offline');
+                  // Raised with each page too, so the rows it brings are shown.
+                  showMore('offline');
                   if (!allLoaded) onLoadMore();
                 }}
                 loading={loadingMore}

@@ -121,6 +121,7 @@ describe('useCommunityMembers', () => {
       name: 'User 1',
       avatarFileId: 'file-1',
       role: null,
+      colour: null,
       presence: 'online',
       statusText: null,
       lastSeen: '2026-11-15T10:00:00Z',
