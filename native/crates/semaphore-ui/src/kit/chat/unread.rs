@@ -56,6 +56,7 @@ impl RenderOnce for UnreadBar {
             .flex_1()
             .min_w_0()
             .items_center()
+            .justify_start()
             .self_stretch()
             .pl(px(SPACE_MD))
             .cursor_pointer()

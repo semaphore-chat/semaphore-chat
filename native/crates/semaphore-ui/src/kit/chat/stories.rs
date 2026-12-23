@@ -657,22 +657,14 @@ fn unread_region(
         vec![
             div()
                 .relative()
-                .h(px(130.))
+                .h(px(64.))
                 .overflow_hidden()
                 .child(row(
                     "u1",
                     "aiko",
                     0xff8fb8,
                     "8:19 PM",
-                    vec![words("u1b", "the older rows run under the bar")],
-                    cx,
-                ))
-                .child(row(
-                    "u2",
-                    "dropbear",
-                    0x5fd49a,
-                    "8:21 PM",
-                    vec![words("u2b", "which lies over them")],
+                    vec![words("u1b", "the rows run under the bar")],
                     cx,
                 ))
                 .child(UnreadBar::new(id, label, |_, _| {}, |_, _| {}))

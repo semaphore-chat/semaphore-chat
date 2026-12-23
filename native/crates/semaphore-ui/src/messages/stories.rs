@@ -1014,7 +1014,7 @@ fn action_stories() -> Vec<Story> {
         }),
         Story::new("messages-unread-bar", |_, window, cx| {
             // At the newest of a long history, the first unread far above.
-            let rows = fixture::long_content();
+            let rows = crate::messages::synth::rows(1, 60);
             let first = rows.first().expect("rows");
             let marker = UnreadMarker {
                 after_message_id: first.id.clone().unwrap_or_default(),
@@ -1031,7 +1031,7 @@ fn action_stories() -> Vec<Story> {
                 unread_count: 40,
                 mention_count: 0,
             };
-            unread_bar_story(fixture::long_content(), marker, window, cx)
+            unread_bar_story(crate::messages::synth::rows(1, 60), marker, window, cx)
         }),
         Story::new("messages-highlight", |_, window, cx| {
             actions_story(
