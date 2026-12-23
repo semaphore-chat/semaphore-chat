@@ -87,6 +87,8 @@ describe('ModerationService', () => {
     createdAt: new Date(),
     isDefault: true,
     position: 10,
+    colour: null,
+    hoist: false,
   };
   const mockModeratorRole = {
     id: '2',
@@ -95,6 +97,8 @@ describe('ModerationService', () => {
     createdAt: new Date(),
     isDefault: true,
     position: 20,
+    colour: null,
+    hoist: false,
   };
   const mockMemberRole = {
     id: '3',
@@ -103,6 +107,8 @@ describe('ModerationService', () => {
     createdAt: new Date(),
     isDefault: true,
     position: 100,
+    colour: null,
+    hoist: false,
   };
 
   const createMockUserRoles = (roles: (typeof mockAdminRole)[]) => ({
@@ -255,6 +261,8 @@ describe('ModerationService', () => {
         createdAt: new Date(),
         isDefault: false,
         position: 10,
+        colour: null,
+        hoist: false,
       };
       const renamedAdminRole = {
         id: '1',
@@ -263,6 +271,8 @@ describe('ModerationService', () => {
         createdAt: new Date(),
         isDefault: true,
         position: 50,
+        colour: null,
+        hoist: false,
       };
       // Moderator has "Janitor" (10), target has "Community Admin" (50) → 10 < 50 → can moderate
       setupBanScaffold([janitorRole], [renamedAdminRole]);
@@ -281,6 +291,8 @@ describe('ModerationService', () => {
         createdAt: new Date(),
         isDefault: false,
         position: 10,
+        colour: null,
+        hoist: false,
       };
       const renamedAdminRole = {
         id: '1',
@@ -289,6 +301,8 @@ describe('ModerationService', () => {
         createdAt: new Date(),
         isDefault: true,
         position: 50,
+        colour: null,
+        hoist: false,
       };
       // Moderator has "Community Admin" (50), target has "Janitor" (10) → 50 > 10 → cannot moderate
       communityRolesService.getUserRolesForCommunity
