@@ -3,6 +3,7 @@
 //! account's and says when a pick changes it (`PaneEvent::RecentEmoji`).
 
 use super::AppRoot;
+use gpui_kit::*;
 
 impl AppRoot {
     /// The signed-in account's recent picks, for a new pane.
@@ -12,13 +13,17 @@ impl AppRoot {
             .unwrap_or_default()
     }
 
-    /// The account picked an emoji: its list, saved.
-    pub(super) fn remember_recent_emoji(&mut self, recent: Vec<String>) {
+    /// The account picked an emoji: its list, if that changed it, saved a moment later.
+    pub(super) fn remember_recent_emoji(&mut self, recent: Vec<String>, cx: &mut Context<Self>) {
         let Some(scope) = self.last_channel_scope() else {
             return;
         };
-        self.update_settings(|settings| {
+        if self.settings().recent_emoji.get(&scope) == Some(&recent) {
+            return;
+        }
+        self.settings.update_unsaved(|settings| {
             settings.recent_emoji.insert(scope, recent);
         });
+        self.save_settings_soon(cx);
     }
 }

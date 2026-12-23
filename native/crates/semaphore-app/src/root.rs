@@ -141,7 +141,7 @@ pub struct AppRoot {
     auth: Option<Entity<AuthScreen>>,
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
-    last_channel_save: Option<Task<()>>,
+    settings_save: Option<Task<()>>,
     call_memory: rejoin::CallMemory,
     /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
     call_refresh: Option<Task<()>>,
@@ -359,7 +359,7 @@ impl AppRoot {
             server: None,
             auth: None,
             shell: None,
-            last_channel_save: None,
+            settings_save: None,
             call_memory: Default::default(),
             call_refresh: None,
             pane: None,
@@ -1467,7 +1467,7 @@ impl AppRoot {
             return;
         }
         if let PaneEvent::RecentEmoji(recent) = event {
-            self.remember_recent_emoji(recent.clone());
+            self.remember_recent_emoji(recent.clone(), cx);
             return;
         }
         let Some(shell) = self.shell.clone() else {
