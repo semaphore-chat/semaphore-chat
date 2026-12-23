@@ -162,7 +162,11 @@ const MessageContainer: React.FC<MessageContainerProps> = ({
   // newer-direction pagination.
   const virtualListRef = useRef<VirtualMessageListHandle>(null);
   const [atBottom, setAtBottom] = useState(true);
-  useReportListAtPresent(contextKey, !isLoading && mode === "normal" && !isDetachedFromPresent && atBottom);
+  useReportListAtPresent(
+    contextKey,
+    !isLoading && !error && mode === "normal" && !isDetachedFromPresent && atBottom,
+    !!error,
+  );
   const scrollToBottom = useCallback(() => {
     virtualListRef.current?.scrollToBottom();
   }, []);

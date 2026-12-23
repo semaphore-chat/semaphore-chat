@@ -189,7 +189,7 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     contextKey,
     live: mode === 'normal' && !isDetachedFromPresent,
   });
-  useReportListAtPresent(contextKey, !isLoading && mode === 'normal' && !isDetachedFromPresent && atBottom);
+  useReportListAtPresent(contextKey, !isLoading && !error && mode === 'normal' && !isDetachedFromPresent && atBottom, !!error);
   const typingUserIds = useTypingUsers({ ...ids, currentUserId: me });
 
   // Where the list says the unread divider is, and whether it has been on screen.

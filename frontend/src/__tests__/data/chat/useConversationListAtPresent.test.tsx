@@ -21,7 +21,7 @@ vi.mock('../../../hooks/useTypingUsers', () => ({ useTypingUsers: () => [] }));
 vi.mock('../../../hooks/useAnchoredModeTransition', () => ({ useAnchoredModeTransition: () => undefined }));
 
 import { useConversation } from '../../../data/chat/useConversation';
-import { isNewMessageSeen, NOTHING_VIEWED, setViewedConversation } from '../../../utils/activeContextTracking';
+import { isNewMessageSeen, isViewedAndFocused, NOTHING_VIEWED, setViewedConversation } from '../../../utils/activeContextTracking';
 
 let minute = 0;
 const msg = (id: string) => createMessage({ id, authorId: 'other', sentAt: new Date(Date.UTC(2026, 10, 16, 9, minute++)).toISOString() });
@@ -49,6 +49,21 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 describe('useConversation: a new message counts as seen only at the live bottom (the unread bump)', () => {
   const seen = () => isNewMessageSeen({ channelId: 'ch-1' });
+
+  it('not when the load failed, and then the conversation is not on screen for alerts either', () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
+    hook.result = result('normal', [], { error: new Error('500') });
+    const { rerender, unmount } = renderHook(() => useConversation({ communityId: 'c-1', channelId: 'ch-1' }), { wrapper });
+    expect(seen()).toBe(false);
+    expect(isViewedAndFocused({ channelId: 'ch-1' })).toBe(false);
+    hook.result = result('normal', [msg('a')]);
+    rerender();
+    expect(seen()).toBe(true);
+    unmount();
+    setViewedConversation(NOTHING_VIEWED);
+    vi.restoreAllMocks();
+  });
 
   it('at the bottom yes; scrolled up, in an older window, detached or gone no', () => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);

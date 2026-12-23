@@ -4,7 +4,7 @@ import { renderWithProviders } from '../test-utils';
 import MessageContainer from '../../components/Message/MessageContainer';
 import { createMessage, resetFactoryCounter } from '../test-utils/factories';
 import { SpanType } from '../../types/message.type';
-import { isNewMessageSeen, NOTHING_VIEWED, setViewedConversation } from '../../utils/activeContextTracking';
+import { isNewMessageSeen, isViewedAndFocused, NOTHING_VIEWED, setViewedConversation } from '../../utils/activeContextTracking';
 
 // ── Mock child components ──────────────────────────────────────────────
 vi.mock('../../components/Message/MessageSkeleton', () => ({
@@ -323,6 +323,19 @@ describe('MessageContainer', () => {
       expect(isNewMessageSeen({ channelId: 'ch-1' })).toBe(false);
       atBottom(true);
       expect(isNewMessageSeen({ channelId: 'ch-1' })).toBe(true);
+      setViewedConversation(NOTHING_VIEWED);
+    });
+
+    it('a failed load is not on screen: no message is seen there', () => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
+      const { unmount } = renderWithProviders(
+        <MessageContainer {...defaultProps} channelId="ch-1" error={new Error('fail')} />,
+      );
+      expect(isNewMessageSeen({ channelId: 'ch-1' })).toBe(false);
+      expect(isViewedAndFocused({ channelId: 'ch-1' })).toBe(false);
+      unmount();
+      expect(isViewedAndFocused({ channelId: 'ch-1' })).toBe(true);
       setViewedConversation(NOTHING_VIEWED);
     });
 

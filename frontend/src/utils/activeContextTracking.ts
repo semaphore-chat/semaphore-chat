@@ -77,12 +77,23 @@ export function setListAtPresent(conversationId: string, at: boolean): void {
   else atPresent.delete(conversationId);
 }
 
+/** Conversations whose load failed: an error is shown in place of the messages. */
+const failed = new Set<string>();
+
+export function setListFailed(conversationId: string, value: boolean): void {
+  if (failed.has(conversationId) === value) return;
+  if (value) failed.add(conversationId);
+  else failed.delete(conversationId);
+  publish();
+}
+
 /** Whether the target is shown, whether or not the window has focus. */
 export function isOnScreen({ channelId, directMessageGroupId, parentMessageId }: ConversationTarget): boolean {
   const same =
     (!!channelId && viewed.channelId === channelId) ||
     (!!directMessageGroupId && viewed.directMessageGroupId === directMessageGroupId);
   if (!same) return false;
+  if (!parentMessageId && failed.has((channelId || directMessageGroupId)!)) return false;
   // A thread reply shows only in its open thread; anything else is hidden under a covering one.
   return parentMessageId ? parentMessageId === viewed.threadId : !viewed.threadCovers;
 }
