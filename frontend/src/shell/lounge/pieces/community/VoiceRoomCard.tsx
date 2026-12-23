@@ -25,6 +25,7 @@ import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
+import { CloseOnRouteChange } from '../moderation/CloseOnRouteChange';
 
 // The voice user menu loads when a person is first pressed.
 const RoomUserMenu = lazy(() => import('../../screens/room/RoomUserMenu').then((m) => ({ default: m.RoomUserMenu })));
@@ -268,12 +269,14 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
   );
   const editRoom = useCallback(() => onEdit?.(room), [onEdit, room]);
   // Kept after closing, so the layer can finish closing; each asking is a fresh one.
-  const [menu, setMenu] = useState<{ person: VoiceRoomPersonView; request: RowActionsRequest; open: boolean; asked: number } | null>(null);
+  const [menu, setMenu] = useState<{ person: VoiceRoomPersonView; request: RowActionsRequest; communityId: string; open: boolean; asked: number } | null>(null);
   const onPersonActions = useCallback(
     (person: VoiceRoomPersonView, request: RowActionsRequest) =>
-      setMenu((previous) => ({ person, request, open: true, asked: (previous?.asked ?? 0) + 1 })),
-    [],
+      setMenu((previous) => ({ person, request, communityId, open: true, asked: (previous?.asked ?? 0) + 1 })),
+    [communityId],
   );
+
+  const closeMenu = () => setMenu((current) => current && { ...current, open: false });
 
   return (
     <>
@@ -299,13 +302,14 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
           identity={menu.person.id}
           name={menu.person.name}
           avatarFileId={menu.person.avatarFileId ?? null}
-          communityId={communityId}
+          communityId={menu.communityId}
           inYourCall={youAreHere}
           deafened={menu.person.deafened}
           anchor={menu.request.anchor}
           point={menu.request.via === 'keyboard' ? undefined : { x: menu.request.x, y: menu.request.y }}
-          onClose={() => setMenu((current) => current && { ...current, open: false })}
+          onClose={closeMenu}
         />
+        {menu.open && <CloseOnRouteChange onChange={closeMenu} />}
       </Suspense>
     )}
     </>

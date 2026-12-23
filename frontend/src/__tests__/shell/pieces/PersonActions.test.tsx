@@ -3,7 +3,9 @@
  * on the owner and on someone already timed out; the dialogs' bodies as sent; and a refusal. The server is MSW.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
 import { renderWithProviders } from '../../test-utils';
@@ -223,5 +225,97 @@ describe('member row actions', () => {
     const sheet = await screen.findByRole('dialog', { name: 'Priya' });
     expect(await within(sheet).findByRole('button', { name: 'Ban' })).toBeInTheDocument();
     expect(within(sheet).getByRole('button', { name: 'View profile' })).toBeInTheDocument();
+  });
+});
+
+let go: (community: string) => void;
+let navigateTo: (path: string) => void;
+/** The frame's part: the route and the member list's community can change under an open menu. */
+function Frame() {
+  const [community, setCommunity] = useState('c-1');
+  const navigate = useNavigate();
+  go = setCommunity;
+  navigateTo = (path) => void navigate(path);
+  return <MembersIslandConnected communityId={community} />;
+}
+
+function renderFrame() {
+  server.use(
+    http.get(`${API}/community/c-1`, () => HttpResponse.json({ id: 'c-1', name: 'Couch Co-op', avatar: null })),
+    http.get(`${API}/roles/my/community/c-2`, () => HttpResponse.json({ roles: [role('Mods', 5, ALL)] })),
+    http.get(`${API}/membership/community/c-2`, () => HttpResponse.json({ members: [] })),
+    http.get(`${API}/membership/community/c-2/user/:userId`, () => HttpResponse.json({ userId: 'plain', roles: [MEMBER] })),
+    http.get(`${API}/moderation/timeout-status/c-2/:userId`, () => HttpResponse.json({ isTimedOut: false })),
+  );
+  return renderWithProviders(
+    <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+      <UserProfileContext value={{ openProfile, closeProfile: vi.fn() }}>
+        <ModerationHost>
+          <Frame />
+        </ModerationHost>
+        <ToastRegion />
+      </UserProfileContext>
+    </KitProvider>,
+  );
+}
+
+describe('a row menu and the community it was opened in', () => {
+  it('keeps its community when the list behind it shows another', async () => {
+    const { user: u } = renderFrame();
+    const menu = await open(u, 'Priya');
+    await settled(menu, ['View profile', 'Message', 'Kick', 'Time out', 'Ban']);
+    act(() => go('c-2'));
+    await u.click(within(menu).getByRole('menuitem', { name: 'Kick' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Kick Priya' });
+    expect(await within(dialog).findByText(/removed from Couch Co-op/)).toBeInTheDocument();
+    await u.click(within(dialog).getByRole('button', { name: 'Kick user' }));
+    await waitFor(() => expect(requests).toEqual([{ method: 'POST', path: 'kick/plain', body: {} }]));
+  });
+
+  it('closes when the route changes', async () => {
+    const { user: u } = renderFrame();
+    await open(u, 'Priya');
+    act(() => navigateTo('/community/c-2/channel/x'));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+
+  it.each([
+    ['Ban', 'Ban Priya', /removed from Couch Co-op and prevented/],
+    ['Time out', 'Time out Priya', /send messages in Couch Co-op/],
+  ])('the %s dialog names the community', async (item, title, words) => {
+    const { user: u } = renderFrame();
+    const menu = await open(u, 'Priya');
+    await u.click(await within(menu).findByRole('menuitem', { name: item }));
+    const dialog = await screen.findByRole('dialog', { name: title });
+    expect(await within(dialog).findByText(words)).toBeInTheDocument();
+  });
+
+  it('gives the row focus back after every dialog, not only the first', async () => {
+    const { user: u } = renderList();
+    for (let round = 0; round < 3; round++) {
+      const row = await screen.findByRole('button', { name: /^Priya/ });
+      row.focus();
+      await u.keyboard('{Shift>}{F10}{/Shift}');
+      const menu = await screen.findByRole('menu', { name: 'Options for Priya' });
+      await u.click(await within(menu).findByRole('menuitem', { name: 'Time out' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Time out Priya' });
+      await u.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      await waitFor(() => expect(row, `round ${round + 1}`).toHaveFocus());
+    }
+  });
+});
+
+describe('Remove timeout', () => {
+  it('is offered for someone timed out who now has your rank; a refusal shows the server’s words', async () => {
+    refuse = true;
+    server.use(http.get(`${API}/moderation/timeout-status/c-1/:userId`, () => HttpResponse.json({ isTimedOut: true })));
+    const { user: u } = renderList();
+    const menu = await open(u, 'Pat');
+    await settled(menu, ['View profile', 'Message', 'Remove timeout']);
+    await u.click(within(menu).getByRole('menuitem', { name: 'Remove timeout' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove timeout for Pat' });
+    await u.click(within(dialog).getByRole('button', { name: 'Remove timeout' }));
+    expect(await within(dialog).findByText('Cannot moderate peer')).toBeInTheDocument();
   });
 });

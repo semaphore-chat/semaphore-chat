@@ -9,7 +9,7 @@
  * it lands). A group that cannot be read (403/404) shows the failure, never a made-up list.
  */
 import { useCallback, useContext, useMemo, type JSX } from 'react';
-import { Avatar, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowActionsRequest, type RowFocus } from '../../../kit';
+import { Avatar, ListRow, Skeleton, Stack, Text, personColour, useListFocus, type RowFocus } from '../../../kit';
 import { useBulkPresence } from '../../../data/members';
 import { bulkPresenceOf, type PresencePayload, type UserPresence } from '../../../data/presence';
 import { toPublicProfile, useProfile } from '../../../data/profile';
@@ -22,6 +22,7 @@ import { UserProfileContext } from '../../../contexts/UserProfileContext';
 import { getDmOtherUser } from '../../../utils/dmHelpers';
 import { getHttpStatus } from '../../../utils/httpError';
 import type { LoungeScreenProps } from '../screen';
+import type { PersonActionsTarget } from './moderation/PersonActions';
 import { usePersonActions } from './moderation/usePersonActions';
 
 const personName = (user: { username: string; displayName?: string | null }) => user.displayName || user.username;
@@ -131,7 +132,7 @@ function GroupMemberList({
   );
   const list = useListFocus({ rows, selected: null });
   // A group has no community: the row's actions are View profile and Message.
-  const { ask, element } = usePersonActions(null);
+  const { ask, element } = usePersonActions();
   return (
     <Stack gap="lg">
       <Stack gap="xs">
@@ -160,7 +161,7 @@ interface MemberRowProps {
   presence: UserPresence;
   focus: RowFocus;
   onOpen?: (id: string) => void;
-  onActions(target: { userId: string; name: string; request: RowActionsRequest }): void;
+  onActions(target: PersonActionsTarget): void;
 }
 
 function MemberRow({ member, me, presence, focus, onOpen, onActions }: MemberRowProps): JSX.Element {
@@ -174,7 +175,7 @@ function MemberRow({ member, me, presence, focus, onOpen, onActions }: MemberRow
       muted={presence === 'offline'}
       leading={<Avatar decorative name={name} src={blobUrl ?? undefined} colour={personColour(member.id)} presence={presence} />}
       onClick={onOpen ? () => onOpen(member.id) : undefined}
-      onOpenActions={(request) => onActions({ userId: member.id, name, request })}
+      onOpenActions={(request) => onActions({ userId: member.id, name, request, communityId: null })}
       focus={focus}
     />
   );

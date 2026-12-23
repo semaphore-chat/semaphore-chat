@@ -3,7 +3,9 @@
  * you are not in it has profile, volume and moderation but no server mute, and its actions open the dialogs.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
 import { renderWithProviders } from '../../test-utils';
@@ -107,5 +109,33 @@ describe('a person listed under a voice room you are not in', () => {
     await waitFor(() => expect(within(menu).queryByRole('button', { name: 'Checking permissions…' })).toBeNull());
     expect(within(menu).queryByRole('button', { name: 'Kick' })).toBeNull();
     expect(within(menu).queryByRole('button', { name: 'Ban' })).toBeNull();
+  });
+});
+
+describe('the listed person’s menu and the community it was opened in', () => {
+  it('keeps its community, and closes when the route changes', async () => {
+    let go: (community: string) => void = () => undefined;
+    let navigateTo: (path: string) => void = () => undefined;
+    function Frame() {
+      const [community, setCommunity] = useState('c-1');
+      const navigate = useNavigate();
+      go = setCommunity;
+      navigateTo = (path) => void navigate(path);
+      return <VoiceRoomCardConnected room={{ id: 'ch-1', name: 'Lounge', type: 'VOICE' } as Channel} communityId={community} />;
+    }
+    const { user } = renderWithProviders(
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        <ModerationHost>
+          <Frame />
+        </ModerationHost>
+      </KitProvider>,
+    );
+    await user.click(person());
+    const menu = await screen.findByRole('dialog', { name: 'Options for bo' });
+    await within(menu).findByRole('button', { name: 'Kick' });
+    act(() => go('c-2'));
+    expect(within(menu).getByRole('button', { name: 'Kick' })).toBeInTheDocument();
+    act(() => navigateTo('/community/c-2/channel/x'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Options for bo' })).toBeNull());
   });
 });

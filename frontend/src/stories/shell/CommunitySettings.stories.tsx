@@ -892,6 +892,8 @@ const moderationTargetHandlers = [
   http.get('/api/moderation/timeout-status/:communityId/:userId', ({ params }) =>
     HttpResponse.json({ isTimedOut: params.userId === 'u-gracie' }),
   ),
+  // The list decides whether a row you don't outrank has anything to offer.
+  http.get('/api/moderation/timeouts/:communityId', () => HttpResponse.json([{ id: 't-gracie', userId: 'u-gracie' }])),
 ];
 
 const membersStory = (options: StoryOptions = {}) =>
@@ -1027,14 +1029,26 @@ export const MemberAddError = membersStory({ handlers: [failing('/api/users/sear
 export const MembersPhoneMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
 MembersPhoneMenu.meta = { viewports: ['phone'] };
 
-/** Remove someone: the question. */
-export const MemberRemove = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Remove from community')] });
+/** Remove someone, for who may not Kick (who may, removes by kicking): the question. */
+export const MemberRemove = membersStory({
+  actions: ADMIN.filter((action) => action !== 'KICK_USER'),
+  clicks: () => [click('button', 'More for dropbear'), wait(200), click('[role="menuitem"]', 'Remove from community')],
+});
 
 /** Someone below you: Kick, Time out and Ban under the other actions. */
 export const MembersModerationMenu = membersStory({ clicks: () => [click('button', 'More for dropbear')] });
 
 /** Someone timed out: Remove timeout stands in for Time out. */
 export const MembersTimedOutMenu = membersStory({ clicks: () => [click('button', 'More for Gracie Abernathy')] });
+
+/** Only the timeout permission, and someone of your rank who is timed out: their row releases them. */
+export const MembersReleaseOnlyMenu = membersStory({
+  actions: ['TIMEOUT_USER'],
+  handlers: [
+    membersHandler([roleMember(person(me.id, 'alexk', 'Alex Kim'), ['r-admin', 'r-member']), roleMember(person('u-gracie', 'gracie', 'Gracie Abernathy'), ['r-admin', 'r-member'])]),
+  ],
+  clicks: () => [click('button', 'More for Gracie Abernathy')],
+});
 
 /** The dialog's own chunk loads on the first moderation action. */
 const dialogShown: DriverStep = () => document.querySelector('[role="dialog"] textarea') !== null;

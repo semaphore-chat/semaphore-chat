@@ -43,8 +43,10 @@ import {
 import type { MembershipResponseDto, RoleDto } from '../../../../api-client/types.gen';
 import { useMemberModeration, useModerationRank, type ModerationOptions } from '../../../../data/memberModeration';
 import { moderationEntries } from '../../pieces/moderation/moderationEntries';
+import { CloseOnRouteChange } from '../../pieces/moderation/CloseOnRouteChange';
 import { ModerationHost } from '../../pieces/moderation/ModerationHost';
 import { useModerationRequest, type ModerationKind } from '../../pieces/moderation/moderationRequest';
+import { useCommunityTimeouts } from '../../../../data/communityModeration';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { getErrorMessage } from '../../../../utils/format';
 import { logger } from '../../../../utils/logger';
@@ -249,11 +251,12 @@ interface MemberRowProps {
   rights: MemberAdminRights;
   /** What the rank rule lets the reader do to this member. */
   allowed: ModerationOptions;
+  timedOut: boolean;
   onChangeRoles(member: MembershipResponseDto): void;
   onRemove(member: MembershipResponseDto): void;
 }
 
-function MemberRow({ communityId, member, rights, allowed, onChangeRoles, onRemove }: MemberRowProps): JSX.Element {
+function MemberRow({ communityId, member, rights, allowed, timedOut, onChangeRoles, onRemove }: MemberRowProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const phone = useWidthRange() === 'phone';
@@ -267,11 +270,13 @@ function MemberRow({ communityId, member, rights, allowed, onChangeRoles, onRemo
   const moderate = useModerationRequest();
   const moderation = useMemberModeration(communityId, member.userId, open);
   const actions = moderationEntries(moderation, (kind: ModerationKind) => moderate?.({ kind, communityId, userId: member.userId, name }));
-  const mayModerate = allowed.kick || allowed.timeout || allowed.ban;
+  const mayModerate = allowed.kick || allowed.timeout || allowed.ban || (allowed.removeTimeout && timedOut);
+  // "Remove from community" is another permission than Kick on the server: offered only where Kick is not.
+  const removable = rights.remove && allowed.outranks && !allowed.kick;
   const items: MenuEntry[] = [
     ...(rights.update ? [{ id: 'roles', label: 'Change roles', icon: 'Shield' as const, onSelect: () => onChangeRoles(member) }] : []),
-    ...(rights.remove ? [{ id: 'remove', label: 'Remove from community', icon: 'X' as const, onSelect: () => onRemove(member) }] : []),
-    ...((rights.update || rights.remove) && mayModerate && actions.length > 0 ? [{ id: 'divide', divider: true as const }] : []),
+    ...(removable ? [{ id: 'remove', label: 'Remove from community', icon: 'X' as const, onSelect: () => onRemove(member) }] : []),
+    ...((rights.update || removable) && mayModerate && actions.length > 0 ? [{ id: 'divide', divider: true as const }] : []),
     ...(mayModerate ? actions : []),
   ];
   return (
@@ -298,6 +303,7 @@ function MemberRow({ communityId, member, rights, allowed, onChangeRoles, onRemo
           </>
         }
       />
+      {open && <CloseOnRouteChange onChange={() => setOpen(false)} />}
       <Menu
         open={open}
         anchor={anchor}
@@ -325,6 +331,10 @@ function MembersList({ communityId, rights }: { communityId: string; rights: Mem
   const { remove } = useMemberAdmin(communityId);
   const toasts = useToasts();
   const rank = useModerationRank(communityId);
+  const rankOf = (member: MembershipResponseDto) => rank({ userId: member.userId, roles: member.roles, instanceRole: member.user?.role });
+  // Who is timed out decides whether a row you don't outrank has anything to offer.
+  const { timeouts } = useCommunityTimeouts(communityId, { enabled: members.some((member) => rankOf(member).removeTimeout) });
+  const timedOut = new Set(timeouts.map((timeout) => timeout.userId));
   const [search, setSearch] = useState('');
   const [adding, setAdding] = useState(false);
   const [assignee, setAssignee] = useState<MembershipResponseDto | null>(null);
@@ -377,7 +387,8 @@ function MembersList({ communityId, rights }: { communityId: string; rights: Mem
             communityId={communityId}
             member={member}
             rights={rights}
-            allowed={rank({ userId: member.userId, roles: member.roles, instanceRole: member.user?.role })}
+            allowed={rankOf(member)}
+            timedOut={timedOut.has(member.userId)}
             onChangeRoles={setAssignee}
             onRemove={(target) => {
               setRemoving(target);
@@ -421,7 +432,8 @@ function MembersList({ communityId, rights }: { communityId: string; rights: Mem
 export function MembersSection(props: { communityId: string; rights: MemberAdminRights }): JSX.Element {
   return (
     <ModerationHost>
-      <MembersList {...props} />
+      {/* Another community starts afresh: a menu or a confirm asked in one must not act in the next. */}
+      <MembersList key={props.communityId} {...props} />
     </ModerationHost>
   );
 }

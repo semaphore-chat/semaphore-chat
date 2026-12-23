@@ -16,7 +16,7 @@ const LONG_NAME = 'Maximilian Alexander von Extraordinarily-Long-Name of the Fou
 
 const ready = (over: Partial<MemberModeration['options']> = {}, timedOut = false): MemberModeration => ({
   status: 'ready',
-  options: { kick: true, timeout: true, ban: true, ...over },
+  options: { kick: true, timeout: true, ban: true, removeTimeout: true, outranks: true, ...over },
   timedOut,
 });
 
@@ -77,7 +77,7 @@ function ModerationDialogStory({ mode = 'dark', temporary = false, ...props }: D
   return (
     <KitStage mode={mode}>
       {temporary && <ClickOnMount find={findTemporary} />}
-      <ModerationDialogView open kind="ban" name="dropbear" busy={false} error={null} onConfirm={noop} onClose={noop} {...props} />
+      <ModerationDialogView open kind="ban" name="dropbear" community="Couch Co-op" busy={false} error={null} onConfirm={noop} onClose={noop} {...props} />
     </KitStage>
   );
 }
@@ -94,3 +94,8 @@ export const Sending = () => <ModerationDialogStory kind="kick" busy />;
 /** The server refused: its words, and the dialog stays. */
 export const Refused = () => <ModerationDialogStory kind="kick" error="Cannot kick a user with equal or higher role" />;
 export const LongNameDialog = () => <ModerationDialogStory kind="timeout" name={LONG_NAME} />;
+export const LongCommunityName = () => (
+  <ModerationDialogStory kind="kick" community="The Extraordinarily Long Community of Weekend Release Engineers and Friends" />
+);
+/** Lifting a timeout without outranking them. */
+export const ReleaseOnly = () => <Actions moderation={ready({ kick: false, timeout: false, ban: false, outranks: false }, true)} />;

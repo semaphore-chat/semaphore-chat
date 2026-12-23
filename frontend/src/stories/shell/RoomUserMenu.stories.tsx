@@ -81,6 +81,8 @@ export const AnotherPersonLight = () => <Menu mode="light" />;
 const moderation = (['kick', 'timeout', 'ban'] as const).map((id) => ({
   id,
   label: id === 'kick' ? 'Kick' : id === 'timeout' ? 'Time out' : 'Ban',
+  icon: id === 'kick' ? ('UserMinus' as const) : id === 'timeout' ? ('Timer' as const) : ('Ban' as const),
+  tone: id === 'ban' ? ('danger' as const) : undefined,
   onSelect: noop,
 }));
 
@@ -90,7 +92,7 @@ export const FullModeration = () => <Menu options={{ canServerMute: true, modera
 /** Someone in a room you are not in, timed out already: no server mute, Remove timeout. */
 export const ElsewhereTimedOut = () => (
   <Menu
-    options={{ moderation: [moderation[0], { id: 'remove-timeout', label: 'Remove timeout', onSelect: noop }, moderation[2]] }}
+    options={{ moderation: [moderation[0], { id: 'remove-timeout', label: 'Remove timeout', icon: 'TimerOff', onSelect: noop }, moderation[2]] }}
   />
 );
 

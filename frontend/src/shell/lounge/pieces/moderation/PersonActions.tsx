@@ -85,19 +85,19 @@ export interface PersonActionsTarget {
   userId: string;
   name: string;
   request: RowActionsRequest;
+  /** The community the row was in as they were asked for; null in a DM group: no moderation there. */
+  communityId: string | null;
 }
 
 export interface PersonActionsProps {
-  /** Null in a DM group: no moderation there. */
-  communityId: string | null;
   target: PersonActionsTarget;
   open: boolean;
   onOpenProfile?(userId: string): void;
   onClose(): void;
 }
 
-export function PersonActions({ communityId, target, open, onOpenProfile, onClose }: PersonActionsProps): JSX.Element {
-  const { userId, name, request } = target;
+export function PersonActions({ target, open, onOpenProfile, onClose }: PersonActionsProps): JSX.Element {
+  const { userId, name, request, communityId } = target;
   const touch = useTouchFirst(useWidthRange());
   const navigate = useNavigate();
   const toasts = useToasts();

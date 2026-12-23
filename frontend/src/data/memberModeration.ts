@@ -2,7 +2,7 @@
  * Who the reader may kick, time out or ban, one person at a time, by the server's rules (`ModerationService`): the
  * permission (`KICK_USER`, `TIMEOUT_USER`, `BAN_USER`), never yourself, never the instance owner, and a role strictly
  * above theirs (a lower position). The instance owner passes all but "yourself". Kick and time out need them to be a
- * member. Rules the client cannot see (who set a timeout) are the server's refusal, shown in the dialog.
+ * member. Lifting a timeout needs only `TIMEOUT_USER` and not being yourself. Rules the client cannot see (who set a timeout) are the server's refusal, shown in the dialog.
  *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
@@ -22,9 +22,19 @@ export interface ModerationOptions {
   kick: boolean;
   timeout: boolean;
   ban: boolean;
+  /** Lifting a timeout they are under: no rank rule against them (who set it is the server's to check). */
+  removeTimeout: boolean;
+  /** Your role is above theirs (or you are the instance owner): not yourself, not the owner. */
+  outranks: boolean;
 }
 
-export const NO_MODERATION: ModerationOptions = Object.freeze({ kick: false, timeout: false, ban: false });
+export const NO_MODERATION: ModerationOptions = Object.freeze({
+  kick: false,
+  timeout: false,
+  ban: false,
+  removeTimeout: false,
+  outranks: false,
+});
 
 /** A role's place: the lowest position is the highest rank; with no role, below everyone. */
 export function bestPosition(roles: readonly { position: number }[]): number {
@@ -42,7 +52,7 @@ export interface ModerationFacts {
 }
 
 /** The permissions held, before looking at the other person. */
-export function heldModeration(meIsOwner: boolean, myRoles: ModerationFacts['myRoles']): ModerationOptions {
+export function heldModeration(meIsOwner: boolean, myRoles: ModerationFacts['myRoles']): Pick<ModerationOptions, 'kick' | 'timeout' | 'ban'> {
   const holds = (action: string) => meIsOwner || myRoles.some((role) => role.actions.includes(action));
   return { kick: holds(RBAC_ACTIONS.KICK_USER), timeout: holds(RBAC_ACTIONS.TIMEOUT_USER), ban: holds(RBAC_ACTIONS.BAN_USER) };
 }
@@ -50,14 +60,16 @@ export function heldModeration(meIsOwner: boolean, myRoles: ModerationFacts['myR
 /** Pure: what the reader may do to one person. */
 export function moderationOptions({ isSelf, meIsOwner, myRoles, theirRoles, theyAreOwner }: ModerationFacts): ModerationOptions {
   if (isSelf) return NO_MODERATION;
-  if (!meIsOwner) {
-    if (theyAreOwner) return NO_MODERATION;
-    const mine = bestPosition(myRoles);
-    if (mine === Number.MAX_SAFE_INTEGER || mine >= bestPosition(theirRoles ?? [])) return NO_MODERATION;
-  }
   const held = heldModeration(meIsOwner, myRoles);
+  const removeTimeout = held.timeout;
+  if (!meIsOwner) {
+    const mine = bestPosition(myRoles);
+    if (theyAreOwner || mine === Number.MAX_SAFE_INTEGER || mine >= bestPosition(theirRoles ?? [])) {
+      return { ...NO_MODERATION, removeTimeout };
+    }
+  }
   const member = theirRoles !== null;
-  return { kick: member && held.kick, timeout: member && held.timeout, ban: held.ban };
+  return { kick: member && held.kick, timeout: member && held.timeout, ban: held.ban, removeTimeout, outranks: true };
 }
 
 export interface MemberModeration {
@@ -102,7 +114,7 @@ export function useMemberModeration(communityId: string | null, userId: string, 
     : NO_MODERATION;
   const timeout = useQuery({
     ...moderationControllerGetTimeoutStatusOptions({ path: { communityId: community, userId } }),
-    enabled: options.timeout,
+    enabled: options.removeTimeout,
     retry: false,
   });
 
@@ -110,7 +122,7 @@ export function useMemberModeration(communityId: string | null, userId: string, 
   if (!meIsOwner && mine.isPending) return { ...NOTHING, status: 'loading' };
   if (!mayAny) return NOTHING;
   if (them.isError || (membership.isError && !notMember)) return { ...NOTHING, status: 'error' };
-  if (!known || (options.timeout && timeout.isPending)) return { ...NOTHING, status: 'loading' };
+  if (!known || (options.removeTimeout && timeout.isPending)) return { ...NOTHING, status: 'loading' };
   return { status: 'ready', options, timedOut: timeout.data?.isTimedOut === true };
 }
 

@@ -25,9 +25,13 @@ export function moderationEntries(moderation: MemberModeration, onModerate: (kin
   });
   return [
     ...(options.kick ? [entry('kick', 'Kick', 'UserMinus')] : []),
-    ...(options.timeout
-      ? [timedOut ? entry('remove-timeout', 'Remove timeout', 'TimerOff') : entry('timeout', 'Time out', 'Timer')]
-      : []),
+    ...(timedOut
+      ? options.removeTimeout
+        ? [entry('remove-timeout', 'Remove timeout', 'TimerOff')]
+        : []
+      : options.timeout
+        ? [entry('timeout', 'Time out', 'Timer')]
+        : []),
     ...(options.ban ? [entry('ban', 'Ban', 'Ban', true)] : []),
   ];
 }

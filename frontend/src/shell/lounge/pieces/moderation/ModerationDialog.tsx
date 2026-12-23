@@ -5,8 +5,9 @@
  *
  * `ModerationDialogView` is the arrangement (stories and tests); the default export sends it.
  */
-import { useState, type JSX } from 'react';
+import { useEffect, useState, type JSX } from 'react';
 import { Alert, Button, Dialog, RadioGroup, Stack, Text, TextField, useToasts } from '../../../../kit';
+import { useCommunity } from '../../../../data/communities';
 import { useMemberAdmin } from '../../../../data/communityPeople';
 import {
   BAN_DURATIONS,
@@ -32,16 +33,14 @@ const WORDS: Record<ModerationKind, { title: (name: string) => string; confirm: 
   },
 };
 
-function description(kind: ModerationKind, permanent: boolean): string {
+function description(kind: ModerationKind, permanent: boolean, community: string): string {
   switch (kind) {
     case 'ban':
-      return permanent
-        ? 'This user will be removed from the community and prevented from rejoining.'
-        : 'This user will be removed from the community and prevented from rejoining until the ban expires.';
+      return `This user will be removed from ${community} and prevented from rejoining${permanent ? '' : ' until the ban expires'}.`;
     case 'kick':
-      return 'This user will be removed from the community but can rejoin if they have an invite link.';
+      return `This user will be removed from ${community} but can rejoin if they have an invite link.`;
     case 'timeout':
-      return 'This user will be unable to send messages in this community for the selected duration.';
+      return `This user will be unable to send messages in ${community} for the selected duration.`;
     case 'remove-timeout':
       return 'Are you sure you want to remove this timeout? The user will be able to send messages immediately.';
   }
@@ -59,6 +58,8 @@ export interface ModerationDialogViewProps {
   open: boolean;
   kind: ModerationKind;
   name: string;
+  /** The community's name, once known. */
+  community?: string;
   busy: boolean;
   /** The server's refusal. */
   error: string | null;
@@ -77,6 +78,12 @@ function Lengths({
   onChange(seconds: number): void;
   disabled: boolean;
 }): JSX.Element {
+  // The end if confirmed now: the dialog re-renders as that minute moves on.
+  const [, setMinute] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setMinute(Math.floor((Date.now() + seconds * 1000) / 60_000)), 1000);
+    return () => clearInterval(timer);
+  }, [seconds]);
   const until = new Date(Date.now() + seconds * 1000).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   return (
     <Stack gap="xs">
@@ -95,7 +102,7 @@ function Lengths({
   );
 }
 
-export function ModerationDialogView({ open, kind, name, busy, error, onConfirm, onClose }: ModerationDialogViewProps): JSX.Element {
+export function ModerationDialogView({ open, kind, name, community = 'this community', busy, error, onConfirm, onClose }: ModerationDialogViewProps): JSX.Element {
   const [reason, setReason] = useState('');
   const [permanent, setPermanent] = useState(true);
   const [banSeconds, setBanSeconds] = useState(DEFAULT_BAN_SECONDS);
@@ -115,7 +122,7 @@ export function ModerationDialogView({ open, kind, name, busy, error, onConfirm,
       onClose={close}
       size="md"
       title={words.title(name)}
-      description={description(kind, permanent)}
+      description={description(kind, permanent, community)}
       actions={
         <>
           <Button variant="ghost" aria-disabled={busy} onClick={close}>
@@ -169,6 +176,7 @@ export interface ModerationDialogProps {
 export default function ModerationDialog({ open, request, onClose }: ModerationDialogProps): JSX.Element {
   const { kind, communityId, userId, name } = request;
   const admin = useMemberAdmin(communityId);
+  const { community } = useCommunity(communityId);
   const toasts = useToasts();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -198,6 +206,7 @@ export default function ModerationDialog({ open, request, onClose }: ModerationD
       open={open}
       kind={kind}
       name={name}
+      community={community?.name}
       busy={busy}
       error={error}
       onConfirm={(values) => void send(values)}

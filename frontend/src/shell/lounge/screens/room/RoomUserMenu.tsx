@@ -16,10 +16,10 @@
 import { useState, type JSX } from 'react';
 import {
   Avatar,
-  Button,
   Checkbox,
   Icon,
   IconButton,
+  ListRow,
   Popover,
   Slider,
   Stack,
@@ -119,38 +119,35 @@ export function RoomUserMenuView({
           </>
         )}
 
-        <Button variant="ghost" size="md" fullWidth onClick={onViewProfile}>
-          View profile
-        </Button>
-
-        {!isLocal && canServerMute && (
-          <>
-            <Button variant="quietDanger" size="md" fullWidth onClick={onToggleServerMute}>
-              {serverMuted ? 'Server unmute' : 'Server mute'}
-            </Button>
-            {serverMuteFailed && (
-              <div role="alert">
-                <Text variant="meta" tone="danger">
-                  Couldn't mute {name}
-                </Text>
-              </div>
-            )}
-          </>
-        )}
-
-        {!isLocal &&
-          moderation.map((entry) => (
-            <Button
-              key={entry.id}
-              variant={entry.disabled || entry.id === 'remove-timeout' ? 'ghost' : 'quietDanger'}
-              size="md"
-              fullWidth
-              disabled={entry.disabled}
-              onClick={entry.onSelect}
-            >
-              {entry.label}
-            </Button>
-          ))}
+        <Stack gap="xs">
+          <ListRow primary="View profile" leading={<Icon name="User" />} onClick={onViewProfile} />
+          {!isLocal && canServerMute && (
+            <>
+              <ListRow
+                primary={serverMuted ? 'Server unmute' : 'Server mute'}
+                leading={<Icon name={serverMuted ? 'Mic' : 'MicOff'} />}
+                onClick={onToggleServerMute}
+              />
+              {serverMuteFailed && (
+                <div role="alert">
+                  <Text variant="meta" tone="danger">
+                    Couldn't mute {name}
+                  </Text>
+                </div>
+              )}
+            </>
+          )}
+          {!isLocal &&
+            moderation.map((entry) => (
+              <ListRow
+                key={entry.id}
+                primary={entry.label}
+                leading={entry.icon ? <Icon name={entry.icon} tone={entry.tone === 'danger' ? 'danger' : undefined} /> : undefined}
+                disabled={entry.disabled}
+                onClick={entry.onSelect}
+              />
+            ))}
+        </Stack>
       </Stack>
     </div>
   );

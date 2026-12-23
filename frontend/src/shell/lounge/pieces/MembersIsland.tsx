@@ -190,8 +190,8 @@ export function MembersIslandConnected({ communityId }: MembersIslandConnectedPr
     resetKey: communityId,
     isEmpty: noMemberships,
   });
-  const { ask, element } = usePersonActions(communityId);
-  const onOpenActions = useCallback((userId: string, name: string, request: RowActionsRequest) => ask({ userId, name, request }), [ask]);
+  const { ask, element } = usePersonActions();
+  const onOpenActions = useCallback((userId: string, name: string, request: RowActionsRequest) => ask({ userId, name, request, communityId }), [ask, communityId]);
   return (
     <>
       <MembersIsland
