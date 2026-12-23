@@ -566,7 +566,7 @@ impl Tile {
 
 /// The key of someone's tile for a stream, the same whether it's watched or not, so a pin or the
 /// rig's id survives Watch.
-fn stream_key(identity: &str, kind: StreamKind) -> String {
+pub(super) fn stream_key(identity: &str, kind: StreamKind) -> String {
     match kind {
         StreamKind::Camera => format!("{identity}-camera"),
         StreamKind::Screen => format!("{identity}-screen"),

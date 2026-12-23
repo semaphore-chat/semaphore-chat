@@ -13,15 +13,15 @@
 
 use super::display::{Avatar, AvatarSize, Icon, outset, shown_name, styled, weighted};
 use super::surface::{Surface, SurfaceScope, stand_out_fill, tint_base};
-use crate::kit::{focus_handle, outer_focus_ring, shows_focus, tipped_mark};
+use crate::kit::{focus_handle, focus_ring, shows_focus, tipped_mark};
 use crate::theme::SemTheme;
 use gpui_kit::base::{self, TestSupportExt as _};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{
-    BORDER_SELECTED, ICON_SM, RADIUS_CARD, RADIUS_SM, SPACE_MD, SPACE_SM, SPACE_XS,
-    TEXT_BODY_STRONG, TEXT_META,
+    BORDER_FOCUS, BORDER_FOCUS_OFFSET, BORDER_SELECTED, ICON_SM, RADIUS_CARD, RADIUS_SM, SPACE_MD,
+    SPACE_SM, SPACE_XS, TEXT_BODY_STRONG, TEXT_META,
 };
 
 /// What a tile shows.
@@ -619,9 +619,9 @@ impl RenderOnce for MediaTile {
             // The frame is the stand-out fill of its layer; what is drawn on it (the
             // avatar) sits one layer over.
             .child(SurfaceScope::new(on.inside_fill(), body));
-        // Clips the picture to the rounded corners; the ring outside is not clipped. After the
-        // frame, so it reads over any picture; before the ring, which is outside. The speaking
-        // ring comes last, so nothing in the tile (the corner masks) is ever painted over it.
+        // The frame clips the picture to the rounded corners. The speaking ring comes after it,
+        // outside, so nothing in the tile (the corner masks) is ever painted over it; the focus
+        // ring comes last.
         let mut parts: Vec<AnyElement> = vec![frame.into_any_element()];
         parts.extend(top.map(IntoElement::into_any_element));
         if self.speaking {
@@ -633,7 +633,14 @@ impl RenderOnce for MediaTile {
                     .focus
                     .unwrap_or_else(|| focus_handle(&self.id, window, cx));
                 if shows_focus(&focus, window) {
-                    parts.push(outer_focus_ring(&sem.roles, RADIUS_CARD).into_any_element());
+                    // The speaking ring sits where the focus ring would: while speaking, the
+                    // focus ring goes inside the edge, so both show.
+                    let offset = if self.speaking {
+                        -BORDER_FOCUS
+                    } else {
+                        BORDER_FOCUS_OFFSET
+                    };
+                    parts.push(focus_ring(&sem.roles, RADIUS_CARD, offset).into_any_element());
                 }
                 base::Button::new(self.id)
                     .track_focus(&focus)

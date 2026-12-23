@@ -1140,6 +1140,14 @@ fn watch_focused_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> Any
     watch_focused(env, window, cx)
 }
 
+/// A watched picture's tile with the focus while its person talks: the focus ring inside the edge,
+/// the speaking ring outside it.
+fn speaking_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = watch_model();
+    watch_everyone(&mut call);
+    tabbed(call, TABS_TO_SECOND_TILE, window, cx)
+}
+
 /// Stop watching, reached with Tab: the tile's buttons show without a pointer.
 fn button_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = watch_model();
@@ -1179,6 +1187,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-watch-focused", watch_focused),
         Story::new("voice-watch-focused-light", watch_focused_light),
         Story::new("voice-tile-button-focused", button_focused),
+        Story::new("voice-speaking-focused", speaking_focused),
         Story::new("voice-solo", solo),
         Story::new("voice-solo-light", solo_light),
         Story::new("voice-solo-long-name", solo_long_name),

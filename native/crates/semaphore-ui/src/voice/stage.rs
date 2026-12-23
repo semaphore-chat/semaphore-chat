@@ -10,7 +10,7 @@ use super::frames::{Fit, VideoFrames};
 use super::model::{
     CallViewPrefs, QualityLevel, StageLayout, StageMode, StageView, StreamKind, Tile, TileContent,
     TileDemand, TileFilter, VoiceController, VoiceStageModel, Watch, build_tiles, display_name,
-    filter_tiles, grid_columns, initial, stage_layout, tile_hue,
+    filter_tiles, grid_columns, initial, stage_layout, stream_key, tile_hue,
 };
 use super::offer::OfferRow;
 use super::soundboard::SoundboardBar;
@@ -497,7 +497,7 @@ impl VoiceStage {
         cx.notify();
     }
 
-    /// A press on a tile, where it is drawn: Watch (or Show) on a placeholder, otherwise the
+    /// A press on a tile, where it is drawn: Watch on a placeholder, otherwise the
     /// web's spotlight or pin.
     fn press(&mut self, tile: &Tile, place: Place, cx: &mut Context<Self>) {
         if !tile.is_shown() {
@@ -939,12 +939,8 @@ impl VoiceStage {
         .avatar_file(tile.participant.user.avatar_file_id.as_deref())
         .status(tile_marks(tile));
         if placeholder {
-            let hint = if tile.participant.is_self {
-                "Click to show"
-            } else {
-                "Click to watch"
-            };
-            media = media.watch(display_name(&tile.participant).to_owned(), hint);
+            // Only someone else's stream is a placeholder: yours, hidden, has no tile at all.
+            media = media.watch(display_name(&tile.participant).to_owned(), "Click to watch");
         }
         // A press is the tile's, by pointer or keyboard, except while it fills the window.
         let focus = (place != Place::Fill).then(|| self.stop(&tile.key, Part::Tile, cx));
@@ -1131,8 +1127,10 @@ impl VoiceStage {
         }
         let identity = participant.identity.clone();
         let percent = participant.screen_share_volume_percent;
+        // Like the tile's other buttons, the speaker shows while the tile has the focus.
         let hovered = matches!(place, Place::Alone | Place::Fill)
-            || self.hovered.as_deref() == Some(tile.key.as_str());
+            || self.hovered.as_deref() == Some(tile.key.as_str())
+            || self.focused_key.as_deref() == Some(tile.key.as_str());
         // Deafened, nothing is heard: the control says why and changes nothing, as on the web.
         let deafened = self.model.voice.deafened;
         let open = !deafened && self.volume_open.as_deref() == Some(identity.as_str());
@@ -1249,7 +1247,16 @@ impl VoiceStage {
         let holder = div()
             .id(SharedString::from(format!("tile-{key}-volume-holder")))
             .when(!chrome.button, |hidden| hidden.opacity(0.))
-            .child(speaker);
+            .child(speaker)
+            // Opacity can't be read back, so tests look for this.
+            .when(chrome.button, |holder| {
+                holder.child(
+                    div()
+                        .id(SharedString::from(format!("tile-{key}-volume-shown")))
+                        .test_support()
+                        .absolute(),
+                )
+            });
         // Deafened, the button's label (so its tooltip) is the reason.
         control = control.child(holder);
         Some(control.into_any_element())
@@ -2199,12 +2206,19 @@ impl Render for VoiceStage {
             self.hovered = None;
         }
         let focused = window.focused(cx);
+        // A screen share's speaker is its tile's too.
         self.focused_key = self
             .stops
             .borrow()
             .iter()
             .find(|(_, focus)| Some(*focus) == focused.as_ref())
-            .map(|((key, _), _)| key.clone());
+            .map(|((key, _), _)| key.clone())
+            .or_else(|| {
+                self.volume_focus
+                    .iter()
+                    .find(|(_, focus)| Some(*focus) == focused.as_ref())
+                    .map(|(identity, _)| stream_key(identity, StreamKind::Screen))
+            });
         self.drawn.borrow_mut().clear();
         let live: Vec<String> = tiles
             .iter()

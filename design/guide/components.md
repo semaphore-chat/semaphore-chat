@@ -875,7 +875,8 @@ widths as the web's.
 
 **Pressing a tile and watching a stream (native).** `.on_press(handler)` is the
 web's `onPress`: the whole tile is one button named by its label, pressed with a
-click, Enter or Space, with the focus ring while the keyboard is on it;
+click, Enter or Space, with the focus ring while the keyboard is on it (inside the
+edge while `speaking`, so both rings show);
 `.track_focus(handle)` lets the screen keep the focus on a tile it redraws
 elsewhere. `.watch(person, hint)` is for a `camera` or `screen` tile whose stream
 is not being received: the person's avatar, their name beside a camera or

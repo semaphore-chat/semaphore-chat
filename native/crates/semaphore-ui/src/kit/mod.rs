@@ -107,7 +107,7 @@ pub use list_separator::{ListSeparator, ListSeparatorVariant};
 pub use lists::{Align, ListRow, RowSize, Table, TableColumn, TableRow};
 pub use live::{HIDDEN_SIZE, LiveElement, Said, Speaker, live_node};
 pub use look::{ButtonVariant, ControlSize};
-pub(crate) use look::{focus_handle, outer_focus_ring, shows_focus};
+pub(crate) use look::{focus_handle, focus_ring, outer_focus_ring, shows_focus};
 pub use lounge::{
     Card, DOCK_FADE, Dock, DockDivider, DockEntry, DockItem, Island, Landmark, Padding, card_name,
     dock_fades, dock_item_name, reveal_scroll,

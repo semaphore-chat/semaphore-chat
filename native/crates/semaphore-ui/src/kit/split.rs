@@ -112,7 +112,10 @@ impl RenderOnce for SplitHandle {
                     return;
                 };
                 cx.stop_propagation();
-                if let Some(change) = &change {
+                // At a limit, a repeating key changes nothing.
+                if next != ratio
+                    && let Some(change) = &change
+                {
                     change(next, window, cx);
                 }
             })
@@ -187,6 +190,7 @@ mod tests {
 
     struct Host {
         ratio: f32,
+        changes: usize,
     }
 
     impl Render for Host {
@@ -203,6 +207,7 @@ mod tests {
                 .on_change(move |ratio, _, cx| {
                     host.update(cx, |host, cx| {
                         host.ratio = ratio;
+                        host.changes += 1;
                         cx.notify();
                     })
                     .ok();
@@ -221,7 +226,10 @@ mod tests {
         let (window, host) = cx.update(|cx| {
             let mut made = None;
             let handle = gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                let host = cx.new(|_| Host { ratio: 0.5 });
+                let host = cx.new(|_| Host {
+                    ratio: 0.5,
+                    changes: 0,
+                });
                 made = Some(host.clone());
                 host
             })
@@ -254,6 +262,8 @@ mod tests {
             press(cx, key);
             assert_eq!(cx.read(|cx| host.read(cx).ratio), ratio, "{key}");
         }
+        // The second "up" and "down" were at a limit: no change to report.
+        assert_eq!(cx.read(|cx| host.read(cx).changes), 4);
         let (name, value) = cx
             .update_window(window, |_, window, cx| {
                 window.render_frame(cx);

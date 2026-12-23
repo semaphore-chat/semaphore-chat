@@ -1757,13 +1757,9 @@ impl AppRoot {
                         start.set(Some((f32::from(b.top()), f32::from(b.size.height))));
                     }
                 })
-                // A key press is saved at once, as the drag's end is.
                 .on_change(move |ratio, _, cx| {
                     keyed
-                        .update(cx, |root, cx| {
-                            root.update_settings(|settings| settings.dm_stage_ratio = Some(ratio));
-                            cx.notify();
-                        })
+                        .update(cx, |root, cx| root.key_dm_stage_ratio(ratio, cx))
                         .ok();
                 }),
             )
@@ -1791,6 +1787,14 @@ impl AppRoot {
                 }
             })
             .into_any_element())
+    }
+
+    /// The divider moved by a key, which repeats while held: the write waits until it settles.
+    fn key_dm_stage_ratio(&mut self, ratio: f32, cx: &mut Context<Self>) {
+        self.settings
+            .update_unsaved(|settings| settings.dm_stage_ratio = Some(ratio));
+        self.save_settings_soon(cx);
+        cx.notify();
     }
 
     // ---- The bars' numbers. ----
@@ -2541,5 +2545,29 @@ mod tests {
             .is_none(),
             "closed once they leave your call"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_held_key_on_the_dm_divider_writes_once_when_it_settles(cx: &mut gpui_kit::TestAppContext) {
+        let dir = std::env::temp_dir().join(format!("semaphore-split-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rig = crate::root::inbox::tests::app_rig(cx, false);
+        rig.root.update(cx, |root, cx| {
+            root.settings = crate::settings::SettingsStore::load(&dir);
+            for ratio in [0.45, 0.4, 0.35] {
+                root.key_dm_stage_ratio(ratio, cx);
+            }
+        });
+        let saved = || {
+            crate::settings::SettingsStore::load(&dir)
+                .get()
+                .dm_stage_ratio
+        };
+        assert_eq!(saved(), None, "nothing written while the key repeats");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_secs(5));
+        cx.run_until_parked();
+        assert_eq!(saved(), Some(0.35));
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

@@ -1495,3 +1495,40 @@ fn alone_in_a_channel_the_link_can_be_copied_and_a_dm_has_none(cx: &mut TestAppC
     draw(cx, open.window);
     assert!(!has(cx, &open, "voice-copy-link"));
 }
+
+/// The speaker is one of its tile's buttons: it shows while the tile has the focus, and the focus
+/// on it keeps the others showing.
+#[gpui_kit::test]
+fn the_speaker_and_the_tile_buttons_show_together_for_the_keyboard(cx: &mut TestAppContext) {
+    let open = open_with(cx, watching(&two_shares(), &["pri"]));
+    draw(cx, open.window);
+    let fill_shown = |cx: &mut TestAppContext| {
+        cx.update_window(open.window, |_, window, _| {
+            // Unseen, the row sits at the tile's very corner.
+            window.find("tile-pri-screen-fill").bounds().top()
+                > window.find("tile-pri-screen").bounds().top()
+        })
+        .expect("window")
+    };
+    assert!(!has(cx, &open, "tile-pri-screen-volume-shown"));
+    assert!(!fill_shown(cx));
+    tab_to(cx, &open, "pri-screen Tile");
+    assert!(
+        has(cx, &open, "tile-pri-screen-volume-shown"),
+        "on the tile"
+    );
+    assert!(fill_shown(cx));
+    tab_to(cx, &open, "pri-screen Volume");
+    assert!(has(cx, &open, "tile-pri-screen-volume-shown"), "on it");
+    assert!(fill_shown(cx), "Fill stays beside the focused speaker");
+}
+
+#[gpui_kit::test]
+fn deafened_the_focused_speaker_is_still_seen(cx: &mut TestAppContext) {
+    let mut model = watching(&two_shares(), &["pri"]);
+    model.voice.deafened = true;
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    tab_to(cx, &open, "pri-screen Volume");
+    assert!(has(cx, &open, "tile-pri-screen-volume-shown"));
+}
