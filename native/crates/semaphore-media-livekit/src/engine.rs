@@ -60,8 +60,8 @@ use semaphore_core::CoreError;
 pub use semaphore_core::model::ConnectionQuality as ConnectionQualityView;
 use semaphore_core::model::{
     CAMERA_NOT_ALLOWED, LocalMediaView, LocalShare, MediaDiagnostics, ParticipantView,
-    ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat, ShareVp8Reason, UserView,
-    VideoTrackView, ViewKey, VoiceStatus, VoiceView, WatchedStream,
+    SCREEN_NOT_ALLOWED, ScreenShareRequest, ShareTracks, ShareVideoCodec, ShareVideoFormat,
+    ShareVp8Reason, UserView, VideoTrackView, ViewKey, VoiceStatus, VoiceView, WatchedStream,
 };
 use semaphore_core::platform::{CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted};
 use semaphore_core::reception::{Reception, RemoteSource, RemoteTrackInfo, reception};
@@ -462,8 +462,16 @@ pub enum TestPoint {
     Close,
     /// A rejoin is about to publish the camera or screen again.
     Republish,
-    /// A camera start has published, and is about to answer.
-    CameraPublished,
+    /// A camera or screen start is about to publish.
+    VideoPublish,
+    /// A camera or screen start has published, and is about to answer.
+    VideoPublished,
+    /// A share is about to publish its audio.
+    ShareAudioPublish,
+    /// A play is about to publish the soundboard's track.
+    SoundboardPublish,
+    /// `drop_room_for_test` has closed the room, and the rejoin is about to begin.
+    LostClosed,
 }
 
 /// Tests: one wait made by [`LiveKitEngine::hold_for_test`].
@@ -660,13 +668,17 @@ struct Inner {
     video_publish: tokio::sync::Mutex<()>,
     /// The screen share's system audio, while it runs. Outlives a `Room`, so a rejoin republishes.
     system_audio: Mutex<Option<SystemAudioShare>>,
+    /// One `settle_share_audio` at a time.
+    share_audio_publish: tokio::sync::Mutex<()>,
     /// 10 ms system audio frames dropped because the publisher fell behind, since the engine began.
     system_audio_dropped: Arc<AtomicU64>,
     video_sources: Arc<dyn VideoSources>,
     system_audio_capture: Option<Arc<dyn SystemAudioCapture>>,
     camera: Mutex<Option<LocalVideo>>,
-    /// Why the call took the camera away, until it is asked for again or the call ends.
+    /// Why the call took the camera or the screen away, until it is asked for again or the call
+    /// ends.
     camera_lost: Mutex<Option<&'static str>>,
+    screen_lost: Mutex<Option<&'static str>>,
     /// Tests: the SDK's `Reconnected` events so far.
     sdk_reconnects: AtomicU64,
     screen: Mutex<Option<LocalVideo>>,
@@ -712,8 +724,8 @@ struct Inner {
     /// Our publications a permission change refused, for `reconcile_mic` to take down: the server
     /// has dropped them, also when the right was back before the reconcile looked.
     refused: Mutex<Vec<TrackSid>>,
-    /// Tests: the next rejoin's camera publish fails.
-    fail_camera_republish: AtomicBool,
+    /// Tests: the next rejoin's publish of this one, the camera or the screen, fails.
+    fail_republish: Mutex<Option<TrackSource>>,
     /// Times the right to speak was lost: one during a mic publish means the server dropped it.
     mic_losses: AtomicU64,
     /// Mic publishes begun and under way, and publishes tests make fail (`*_for_test`).
@@ -789,7 +801,7 @@ fn event_input(play_id: &str) -> String {
 const SOUNDBOARD_MONITOR: &str = "\u{1}soundboard";
 
 struct SystemAudioShare {
-    /// Which share this is, so a publish that finishes late can tell it's for one that's gone.
+    /// Which share this is, so a publish that fails late stops no later share.
     id: u64,
     source: NativeAudioSource,
     /// Its publication's sid in the current room, for the replay buffer.
@@ -878,6 +890,7 @@ const CLOSE_WAIT: Duration = Duration::from_secs(3);
 const JOIN_ABANDONED: &str = "the call was left while joining";
 /// Why the camera went off by itself, as the Android app words it.
 const CAMERA_NOT_REPUBLISHED: &str = "the camera was not published again";
+const SCREEN_NOT_REPUBLISHED: &str = "the screen was not published again";
 
 const CALL_OVER: &str = "the call ended while it was starting";
 const FIRST_FRAME: Duration = Duration::from_secs(10);
@@ -954,11 +967,13 @@ impl LiveKitEngine {
                 captures_dropped: watch::channel(0).0,
                 video_publish: tokio::sync::Mutex::new(()),
                 system_audio: Mutex::new(None),
+                share_audio_publish: tokio::sync::Mutex::new(()),
                 system_audio_dropped: Arc::new(AtomicU64::new(0)),
                 video_sources: options.video_sources,
                 system_audio_capture: options.system_audio,
                 camera: Mutex::new(None),
                 camera_lost: Mutex::new(None),
+                screen_lost: Mutex::new(None),
                 sdk_reconnects: AtomicU64::new(0),
                 screen: Mutex::new(None),
                 local_ops: tokio::sync::Mutex::new(()),
@@ -982,7 +997,7 @@ impl LiveKitEngine {
                 server_muted: AtomicBool::new(false),
                 mic_reconcile: Mutex::new(Arc::new(tokio::sync::Mutex::new(()))),
                 refused: Mutex::new(Vec::new()),
-                fail_camera_republish: AtomicBool::new(false),
+                fail_republish: Mutex::new(None),
                 mic_losses: AtomicU64::new(0),
                 mic_publishes_started: AtomicU64::new(0),
                 mic_publishes_in_flight: AtomicU64::new(0),
@@ -1308,21 +1323,20 @@ impl LiveKitEngine {
             && gate.try_lock().is_ok()
     }
 
+    /// Tests: the next rejoin's publish of the camera (or the screen) fails.
     #[doc(hidden)]
-    pub fn fail_next_camera_republish_for_test(&self) {
-        self.inner
-            .fail_camera_republish
-            .store(true, Ordering::SeqCst);
+    pub fn fail_next_republish_for_test(&self, screen: bool) {
+        *lock(&self.inner.fail_republish) = Some(camera_or_screen(screen));
     }
 
-    /// Tests: the SDK reconnects and our camera isn't published afterwards, as when its own
-    /// republish fails.
+    /// Tests: the SDK reconnects and our camera (or screen) isn't published afterwards, as when
+    /// its own republish fails.
     #[doc(hidden)]
-    pub async fn reconnect_without_camera_for_test(&self) {
+    pub async fn reconnect_without_for_test(&self, screen: bool) {
         let inner = self.inner.clone();
         let task = self.inner.runtime.handle().spawn(async move {
             let room = inner.current_room().expect("in a call");
-            unpublish_source(&room, TrackSource::Camera).await;
+            unpublish_source(&room, camera_or_screen(screen)).await;
             room.simulate_scenario(livekit::SimulateScenario::SignalReconnect)
                 .await
                 .expect("the SDK reconnects");
@@ -1330,15 +1344,12 @@ impl LiveKitEngine {
         task.await.expect("the reconnect is asked for");
     }
 
-    /// Tests: what the room we're in says about our camera right now.
+    /// Tests: what the room we're in says about our camera (or screen) right now.
     #[doc(hidden)]
-    pub fn may_camera_for_test(&self) -> bool {
-        self.inner.current_room().is_some_and(|room| {
-            may_publish(
-                room.local_participant().permission().as_ref(),
-                ProtoSource::Camera,
-            )
-        })
+    pub fn may_send_for_test(&self, screen: bool) -> bool {
+        self.inner
+            .current_room()
+            .is_some_and(|room| may_send(&room, camera_or_screen(screen)))
     }
 
     /// Tests: has the SDK reconnect on its own, quickly or with a new peer connection.
@@ -1999,47 +2010,84 @@ impl Inner {
             pump,
         });
         *lock(&self.screen_audio_failed) = None;
-        if let Some(room) = self.current_room() {
-            let weak = self.me.clone();
-            self.runtime.handle().spawn(async move {
-                let published = publish_system_audio(&room, source, &sid).await;
-                if let Some(inner) = weak.upgrade() {
-                    inner.system_audio_published(id, &room, published).await;
-                }
-            });
-        }
+        self.settle_share_audio_in_background();
         Ok(())
     }
 
-    /// Share `id`'s audio track went out, or the room refused it: then the capture is pointless,
-    /// and the report says why. A result for a share that has since stopped or been replaced
-    /// touches nothing of the current one, and a track that went out for it comes down again.
-    async fn system_audio_published(
-        &self,
-        id: u64,
-        room: &Room,
-        published: Result<TrackSid, String>,
-    ) {
-        let current = lock(&self.system_audio)
+    /// Makes the room's share audio that of the share running now: takes down what an earlier one
+    /// left, and publishes this one's unless it is out. `anew`: the server dropped it, so what is
+    /// there is dead.
+    ///
+    /// A refusal ends the capture, and the report says why. A room that is gone refuses nothing:
+    /// the next one, or the SDK's own reconnect, brings this here again.
+    async fn settle_share_audio(&self, room: &Arc<Room>, anew: bool) {
+        let _one_at_a_time = self.share_audio_publish.lock().await;
+        if !self.is_current(room) {
+            return;
+        }
+        let share = lock(&self.system_audio)
             .as_ref()
-            .is_some_and(|share| share.id == id);
-        match (published, current) {
-            (Ok(_), true) => {}
-            (Ok(sid), false) => {
-                log::info!("taking down screen audio {sid} published for a share that's gone");
-                if let Err(error) = room.local_participant().unpublish_track(&sid).await {
-                    log::warn!("unpublishing stale screen audio failed: {error}");
-                }
-            }
-            (Err(error), false) => log::debug!("a gone share's audio wasn't published: {error}"),
-            (Err(error), true) => {
-                log::warn!("system audio publish failed: {error}");
-                self.stop_system_audio();
-                *lock(&self.screen_audio_failed) =
-                    Some(format!("the call refused the screen's audio: {error}"));
+            .map(|share| (share.id, share.source.clone(), share.sid.clone()));
+        let mut stale = publication_sids(room, TrackSource::ScreenshareAudio);
+        if let Some((_, _, sid)) = &share {
+            let mut sid = lock(sid);
+            // Out already, maybe under a new sid: the SDK's full reconnect gives it one.
+            let out = sid.take().filter(|_| !anew).and_then(|ours| {
+                let same = stale.iter().position(|sid| sid.to_string() == ours);
+                same.or((!stale.is_empty()).then_some(0))
+            });
+            *sid = out.map(|index| stale.remove(index).to_string());
+        }
+        for sid in stale {
+            if let Err(error) = room.local_participant().unpublish_track(&sid).await {
+                log::warn!("system audio unpublish failed: {error}");
             }
         }
+        let Some((id, source, sid)) = share else {
+            return;
+        };
+        if lock(&sid).is_some() {
+            return;
+        }
+        let publish = async {
+            self.held(TestPoint::ShareAudioPublish).await;
+            publish_system_audio(room, source).await
+        };
+        match self.while_in(room, publish).await {
+            // Should the share have stopped meanwhile, its stop is waiting to take this down.
+            Some(Ok(published)) => *lock(&sid) = Some(published.to_string()),
+            Some(Err(error)) if self.refused_by(room, &error) => {
+                log::warn!("system audio publish failed: {}", error.message);
+                let mut running = lock(&self.system_audio);
+                let refused = running.take_if(|share| share.id == id);
+                if let Some(share) = &refused {
+                    share.pump.abort();
+                    *lock(&self.screen_audio_failed) = Some(format!(
+                        "the call refused the screen's audio: {}",
+                        error.message
+                    ));
+                }
+                drop(running);
+                // Closes the capture, which can block: not under the lock.
+                drop(refused);
+            }
+            Some(Err(error)) => {
+                log::info!(
+                    "the screen's audio waits for the next room: {}",
+                    error.message
+                );
+            }
+            None => {}
+        }
         self.publish_snapshot();
+    }
+
+    fn settle_share_audio_in_background(&self) {
+        if let (Some(room), Some(this)) = (self.current_room(), self.me.upgrade()) {
+            self.runtime
+                .handle()
+                .spawn(async move { this.settle_share_audio(&room, false).await });
+        }
     }
 
     /// Stops the capture and unpublishes the track. Nothing is left in the OS audio graph.
@@ -2048,16 +2096,42 @@ impl Inner {
             return;
         };
         share.pump.abort();
-        if let Some(room) = self.current_room() {
-            self.runtime.handle().spawn(async move {
-                unpublish_system_audio(&room).await;
-            });
-        }
+        self.settle_share_audio_in_background();
     }
 
     /// How far ahead of the speakers the mixer is working right now.
     fn current_room(&self) -> Option<Arc<Room>> {
         self.room.read().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
+    fn is_current(&self, room: &Arc<Room>) -> bool {
+        self.current_room()
+            .is_some_and(|current| Arc::ptr_eq(&current, room))
+    }
+
+    /// Runs a publish into `room`, given up (`None`) once `room` is no longer the call's: in a
+    /// room that is gone it can hang for 10 s, and its result is about nothing any more. The next
+    /// room's setup publishes what is running.
+    async fn while_in<T>(
+        &self,
+        room: &Arc<Room>,
+        publish: impl std::future::Future<Output = T>,
+    ) -> Option<T> {
+        let mut room_changes = self.room_changes.subscribe();
+        if !self.is_current(room) {
+            return None;
+        }
+        tokio::select! {
+            biased;
+            _ = room_changes.changed() => None,
+            published = publish => Some(published),
+        }
+    }
+
+    /// Whether `error` is `room`'s answer, rather than a sign that it is going away: a closing
+    /// room is still the engine's until its close is done, and fails every publish.
+    fn refused_by(&self, room: &Arc<Room>, error: &PublishError) -> bool {
+        !error.room_closed && self.room_there(room)
     }
 
     fn set_room(&self, room: Option<Arc<Room>>) {
@@ -2437,13 +2511,7 @@ impl Inner {
         self.reconcile_mic(room).await?;
         self.send_deafen_metadata();
         self.apply_mic_state();
-        let system_audio = lock(&self.system_audio)
-            .as_ref()
-            .map(|share| (share.id, share.source.clone(), share.sid.clone()));
-        if let Some((id, source, sid)) = system_audio {
-            let published = publish_system_audio(room, source, &sid).await;
-            self.system_audio_published(id, room, published).await;
-        }
+        self.settle_share_audio(room, false).await;
         let soundboard = lock(&self.soundboard_source).clone();
         if let Some(source) = soundboard
             && let Err(error) = self.ensure_soundboard_track(room, source).await
@@ -2451,9 +2519,9 @@ impl Inner {
             log::warn!("republishing the soundboard failed: {error}");
         }
         // A rejoin puts the camera and the screen back.
-        for slot in [&self.camera, &self.screen] {
+        for kind in [TrackSource::Camera, TrackSource::Screenshare] {
             let publishing = self.video_publish.lock().await;
-            self.republish_video(room, slot, &publishing).await;
+            self.republish_video(room, kind, &publishing).await;
         }
         self.apply_reception(true);
         Ok(())
@@ -2463,19 +2531,18 @@ impl Inner {
     async fn republish_video(
         &self,
         room: &Arc<Room>,
-        slot: &Mutex<Option<LocalVideo>>,
+        kind: TrackSource,
         _publishing: &tokio::sync::MutexGuard<'_, ()>,
     ) {
-        let video = lock(slot).as_ref().map(|video| {
+        let video = lock(self.slot(kind)).as_ref().map(|video| {
             (
-                video.kind,
                 video.track_name(),
                 video.source.clone(),
                 video.options.clone(),
                 video.sid.clone(),
             )
         });
-        if let Some((kind, name, source, options, sid)) = video {
+        if let Some((name, source, options, sid)) = video {
             // A start that finished after this room was made has published into it already.
             if has_publication(room, kind) {
                 return;
@@ -2488,16 +2555,24 @@ impl Inner {
             self.held(TestPoint::Republish).await;
             // The right may have gone while we were away: that is the reason to give, and the
             // server would only refuse the publish.
-            if kind == TrackSource::Camera && self.camera_refused(room) {
-                self.lose_camera(CAMERA_NOT_ALLOWED);
+            if !may_send(room, kind) {
+                self.lose_video(kind, not_allowed(kind));
                 return;
             }
-            let published = if kind == TrackSource::Camera
-                && self.fail_camera_republish.swap(false, Ordering::SeqCst)
-            {
-                Err("the publish failed (test)".into())
+            let failing = lock(&self.fail_republish)
+                .take_if(|failing| *failing == kind)
+                .is_some();
+            let published = if failing {
+                Err(PublishError {
+                    message: "the publish failed (test)".into(),
+                    room_closed: false,
+                })
             } else {
-                publish_video(room, name, source, options.clone(), &sid).await
+                let publish = publish_video(room, name, source, options.clone(), &sid);
+                match self.while_in(room, publish).await {
+                    Some(published) => published,
+                    None => return,
+                }
             };
             match published {
                 Ok(publication) if requested_h264_screenshare(&options) => {
@@ -2519,39 +2594,39 @@ impl Inner {
                 }
                 Ok(_) => {}
                 Err(error) => {
-                    log::warn!("republishing {name} failed: {error}");
+                    log::warn!("republishing {name} failed: {}", error.message);
                     // A room that is gone too: the next one tries again.
-                    if kind == TrackSource::Camera && self.room_there(room) {
-                        self.lose_camera(if self.camera_refused(room) {
-                            CAMERA_NOT_ALLOWED
-                        } else {
-                            CAMERA_NOT_REPUBLISHED
-                        });
+                    if self.refused_by(room, &error) {
+                        self.lose_video(
+                            kind,
+                            if may_send(room, kind) {
+                                not_republished(kind)
+                            } else {
+                                not_allowed(kind)
+                            },
+                        );
                     }
                 }
             }
         }
     }
 
-    /// `room` does not let us send a camera.
-    fn camera_refused(&self, room: &Room) -> bool {
-        !may_publish(
-            room.local_participant().permission().as_ref(),
-            ProtoSource::Camera,
-        )
-    }
-
-    /// The server dropped our camera and lets us send one again: publish it anew.
-    fn publish_camera_anew_in_background(self: &Arc<Self>, room: &Arc<Room>) {
+    /// The server dropped our camera or screen and lets us send one again: publish it anew.
+    fn publish_anew_in_background(self: &Arc<Self>, room: &Arc<Room>, kind: TrackSource) {
         let (this, room) = (self.clone(), room.clone());
         tokio::spawn(async move {
-            // Held throughout: a reconnect's check must not see the gap.
-            let publishing = this.video_publish.lock().await;
-            if !this.room_there(&room) {
-                return;
+            {
+                // Held throughout: a reconnect's check must not see the gap.
+                let publishing = this.video_publish.lock().await;
+                if !this.room_there(&room) {
+                    return;
+                }
+                unpublish_source(&room, kind).await;
+                this.republish_video(&room, kind, &publishing).await;
             }
-            unpublish_source(&room, TrackSource::Camera).await;
-            this.republish_video(&room, &this.camera, &publishing).await;
+            if kind == TrackSource::Screenshare {
+                this.settle_share_audio(&room, true).await;
+            }
             this.publish_snapshot();
         });
     }
@@ -2738,7 +2813,11 @@ impl Inner {
             let event = tokio::select! {
                 event = events.recv() => event,
                 _ = leave.changed() => return RoomEnd::Left,
-                _ = self.lose_room.notified() => return close_lost(room, leave).await,
+                _ = self.lose_room.notified() => {
+                    let end = close_lost(room, leave).await;
+                    self.held(TestPoint::LostClosed).await;
+                    return end;
+                }
                 _ = stuck => {
                     log::warn!("the SDK has been reconnecting for {stuck_after:?}: rejoining instead");
                     return close_lost(room, leave).await;
@@ -2954,7 +3033,7 @@ impl Inner {
                     self.apply_reception(true);
                     // The new server session may have another idea of what we may publish.
                     self.reconcile_in_background(room);
-                    self.check_camera_in_background(room);
+                    self.check_video_in_background(room);
                 }
                 RoomEvent::ParticipantPermissionChanged {
                     participant,
@@ -3150,9 +3229,9 @@ impl Inner {
     /// before the (possibly slow) reconcile gets its turn.
     ///
     /// Goes by the event's permission, not the room's latest: the right can be back by now, but
-    /// the server has dropped the tracks all the same. The camera is the exception: events queue
-    /// while a rejoin sets the room up, so it is judged by the rights that hold now, and
-    /// published anew if the server may have dropped it.
+    /// the server has dropped the tracks all the same. The camera and the screen are the exception:
+    /// events queue while a rejoin sets the room up, so they are judged by the rights that hold
+    /// now, and published anew if the server may have dropped them.
     fn own_permission_changed(
         self: &Arc<Self>,
         room: &Arc<Room>,
@@ -3165,78 +3244,125 @@ impl Inner {
         }
         let local = room.local_participant();
         let mut refused = refused_publications(&local, permission);
-        let camera_withdrawn = !may_publish(permission, ProtoSource::Camera);
-        let camera_back = camera_withdrawn && !self.camera_refused(room);
-        if camera_back {
-            // Not the reconcile's to take down: it could take the one published anew.
-            refused.retain(|sid| {
-                local
-                    .track_publications()
-                    .get(sid)
-                    .is_none_or(|publication| publication.source() != TrackSource::Camera)
-            });
-        }
+        let withdrawn = [TrackSource::Camera, TrackSource::Screenshare]
+            .into_iter()
+            .filter(|kind| !may_publish_source(permission, *kind));
+        let (back, gone): (Vec<_>, Vec<_>) = withdrawn.partition(|kind| may_send(room, *kind));
+        // Not the reconcile's to take down: it could take the one published anew.
+        let publications = local.track_publications();
+        refused.retain(|sid| {
+            publications
+                .get(sid)
+                .is_none_or(|publication| match publication.source() {
+                    TrackSource::ScreenshareAudio => !back.contains(&TrackSource::Screenshare),
+                    source => !back.contains(&source),
+                })
+        });
         lock(&self.refused).extend(refused);
         if lost {
             self.lose_mic();
         }
-        if camera_back {
-            self.publish_camera_anew_in_background(room);
-        } else if camera_withdrawn {
+        for kind in back {
+            self.publish_anew_in_background(room, kind);
+        }
+        for kind in gone {
             // The reconcile below takes down its publication.
-            self.lose_camera(CAMERA_NOT_ALLOWED);
+            self.lose_video(kind, not_allowed(kind));
         }
         self.reconcile_in_background(room);
     }
 
     /// The room is still ours and connected: what it refuses, it refuses for good.
     fn room_there(&self, room: &Arc<Room>) -> bool {
-        room.connection_state() == ConnectionState::Connected
-            && self
-                .current_room()
-                .is_some_and(|current| Arc::ptr_eq(&current, room))
+        room.connection_state() == ConnectionState::Connected && self.is_current(room)
     }
 
-    /// The call takes the camera away: the device is released at once, and the report says why.
-    fn lose_camera(&self, why: &'static str) {
+    fn slot(&self, kind: TrackSource) -> &Mutex<Option<LocalVideo>> {
+        if kind == TrackSource::Camera {
+            &self.camera
+        } else {
+            &self.screen
+        }
+    }
+
+    fn lost(&self, kind: TrackSource) -> &Mutex<Option<&'static str>> {
+        if kind == TrackSource::Camera {
+            &self.camera_lost
+        } else {
+            &self.screen_lost
+        }
+    }
+
+    /// The call takes the camera or the screen away: the capture is released at once, and the
+    /// report says why.
+    fn lose_video(&self, kind: TrackSource, why: &'static str) {
         let video = {
-            let mut slot = lock(&self.camera);
+            let mut slot = lock(self.slot(kind));
             let video = slot.take();
             if video.is_some() {
-                *lock(&self.camera_lost) = Some(why);
+                *lock(self.lost(kind)) = Some(why);
             }
             video
         };
         let Some(video) = video else {
             return;
         };
-        log::info!("camera off: {why}");
+        log::info!("{kind:?} off: {why}");
         let sid = lock(&video.sid).take();
         drop(video);
+        if kind == TrackSource::Screenshare {
+            self.end_share();
+        }
         if let Some(sid) = sid {
             self.notify_track_ended(&sid);
         }
         self.publish_snapshot();
     }
 
-    /// After the SDK's own reconnect: it republishes our tracks itself, and only logs one that
-    /// fails. The right to send video can also have gone while we were away.
-    fn check_camera_in_background(self: &Arc<Self>, room: &Arc<Room>) {
+    /// What goes with a screen share, once its picture has.
+    fn end_share(&self) {
+        self.stop_system_audio();
+        *lock(&self.screen_audio_failed) = None;
+        *lock(&self.screen_codec_mismatch) = None;
+        *lock(&self.share_bitrate_log) = diagnostics::ShareBitrateLog::default();
+        *lock(&self.screen_codec) = None;
+    }
+
+    /// After the SDK's own reconnect. It republishes our tracks itself, under new sids after a
+    /// full one, and only logs one that fails; it also brings back one we stopped while it had it
+    /// down. The right to send video can have gone while we were away.
+    fn check_video_in_background(self: &Arc<Self>, room: &Arc<Room>) {
         let (this, room) = (self.clone(), room.clone());
         tokio::spawn(async move {
-            // A publish under way finishes first.
-            let _publishing = this.video_publish.lock().await;
-            if !this.room_there(&room) {
-                return;
+            {
+                // A publish under way finishes first.
+                let _publishing = this.video_publish.lock().await;
+                if !this.room_there(&room) {
+                    return;
+                }
+                for kind in [TrackSource::Camera, TrackSource::Screenshare] {
+                    let running = lock(this.slot(kind))
+                        .as_ref()
+                        .map(|video| video.sid.clone());
+                    let Some(sid) = running else {
+                        unpublish_source(&room, kind).await;
+                        continue;
+                    };
+                    if !may_send(&room, kind) {
+                        this.lose_video(kind, not_allowed(kind));
+                    } else if let Some(now) = publication_sids(&room, kind).first() {
+                        let now = now.to_string();
+                        let before = lock(&sid).replace(now.clone());
+                        if let Some(before) = before.filter(|before| *before != now) {
+                            this.notify_track_ended(&before);
+                        }
+                    } else {
+                        this.lose_video(kind, not_republished(kind));
+                    }
+                }
             }
-            if !may_publish(
-                room.local_participant().permission().as_ref(),
-                ProtoSource::Camera,
-            ) {
-                this.lose_camera(CAMERA_NOT_ALLOWED);
-            } else if !has_publication(&room, TrackSource::Camera) {
-                this.lose_camera(CAMERA_NOT_REPUBLISHED);
-            }
+            this.settle_share_audio(&room, false).await;
+            this.publish_snapshot();
         });
     }
 
@@ -4139,13 +4265,11 @@ async fn pump_system_audio(source: NativeAudioSource, mut frames: mpsc::Receiver
 }
 
 /// The web client's `SCREEN_SHARE_AUDIO_PUBLISH_OPTIONS`: 128 kbps, no DTX (it would gate quiet
-/// passages), RED on. Keeps the publication's sid in `sid`.
+/// passages), RED on.
 async fn publish_system_audio(
     room: &Room,
     source: NativeAudioSource,
-    sid: &Mutex<Option<String>>,
-) -> Result<TrackSid, String> {
-    *lock(sid) = None;
+) -> Result<TrackSid, PublishError> {
     let track =
         LocalAudioTrack::create_audio_track("screen_share_audio", RtcAudioSource::Native(source));
     let publication = room
@@ -4162,9 +4286,7 @@ async fn publish_system_audio(
                 ..Default::default()
             },
         )
-        .await
-        .map_err(|error| error.to_string())?;
-    *lock(sid) = Some(publication.sid().to_string());
+        .await?;
     Ok(publication.sid())
 }
 
@@ -4194,21 +4316,6 @@ fn soundboard_published(room: &Room) -> bool {
         .any(|publication| publication.name() == soundboard::TRACK_NAME)
 }
 
-async fn unpublish_system_audio(room: &Room) {
-    let local = room.local_participant();
-    let sids: Vec<_> = local
-        .track_publications()
-        .values()
-        .filter(|publication| publication.source() == TrackSource::ScreenshareAudio)
-        .map(|publication| publication.sid())
-        .collect();
-    for sid in sids {
-        if let Err(error) = local.unpublish_track(&sid).await {
-            log::warn!("system audio unpublish failed: {error}");
-        }
-    }
-}
-
 async fn pump_track_audio(track: RemoteAudioTrack, mut input: MixerInput) {
     let mut stream = NativeAudioStream::new(track.rtc_track(), SAMPLE_RATE as i32, 1);
     while let Some(frame) = stream.next().await {
@@ -4223,17 +4330,22 @@ impl Inner {
         self.soundboard_generation.load(Ordering::SeqCst)
     }
 
-    /// Publishes the `soundboard` track into `room` unless it's there already.
+    /// Publishes the `soundboard` track into `room` unless it's there already, or `room` goes
+    /// first: then the next one's setup does.
     async fn ensure_soundboard_track(
         &self,
-        room: &Room,
+        room: &Arc<Room>,
         source: NativeAudioSource,
     ) -> Result<(), String> {
         let _once = self.soundboard_publish.lock().await;
         if soundboard_published(room) {
             return Ok(());
         }
-        publish_soundboard(room, source).await
+        let publish = async {
+            self.held(TestPoint::SoundboardPublish).await;
+            publish_soundboard(room, source).await
+        };
+        self.while_in(room, publish).await.unwrap_or(Ok(()))
     }
 
     /// Stops what plays and cancels a play still starting. True if one was playing.
@@ -4547,9 +4659,7 @@ impl Inner {
             )
             .await
             .map_err(String::from)?;
-        self.go_live(&self.camera, video, &mut call_over)
-            .await
-            .map(|_| ())
+        self.go_live(video, &mut call_over).await.map(|_| ())
     }
 
     /// This call's screen share codec, with the reasons the decision needs: our own encoder, the
@@ -4724,6 +4834,7 @@ impl Inner {
         log::debug!("screen share start");
         self.stop_system_audio();
         *lock(&self.screen_audio_failed) = None;
+        *lock(&self.screen_lost) = None;
         self.stop_video(TrackSource::Screenshare).await;
         let room = self.current_room().ok_or("not in a call")?;
         let permission = room.local_participant().permission();
@@ -4842,7 +4953,7 @@ impl Inner {
                 .collect::<Vec<_>>()
                 .join(",")
         );
-        let negotiated = self.go_live(&self.screen, video, &mut call_over).await?;
+        let negotiated = self.go_live(video, &mut call_over).await?;
         // Whatever InitEncode recorded (settings, the MFT made, a failure) is
         // known now; the 10 s pump takes over from here.
         crate::encoder_log::drain();
@@ -4905,6 +5016,13 @@ impl Inner {
             *lock(&self.screen_codec) = None;
             return Err(CALL_OVER.into());
         }
+        // The same for a share the call took away meanwhile.
+        let lost = *lock(&self.screen_lost);
+        if let Some(why) = lost {
+            self.end_share();
+            self.publish_snapshot();
+            return Err(why.into());
+        }
         self.start_encoder_diagnostics_pump();
         self.publish_snapshot();
         log::debug!(
@@ -4926,11 +5044,8 @@ impl Inner {
             return;
         }
         log::debug!("screen share stop");
-        self.stop_system_audio();
-        *lock(&self.screen_audio_failed) = None;
-        *lock(&self.screen_codec_mismatch) = None;
-        *lock(&self.share_bitrate_log) = diagnostics::ShareBitrateLog::default();
-        *lock(&self.screen_codec) = None;
+        self.end_share();
+        *lock(&self.screen_lost) = None;
         self.stop_video(TrackSource::Screenshare).await;
     }
 
@@ -5083,10 +5198,11 @@ impl Inner {
     /// never say), for the caller to check against what it requested.
     async fn go_live(
         &self,
-        slot: &Mutex<Option<LocalVideo>>,
         video: LocalVideo,
         call_over: &mut watch::Receiver<u64>,
     ) -> Result<Option<String>, String> {
+        let kind = video.kind;
+        let slot = self.slot(kind);
         let (id, name, source, options, sid) = (
             video.id,
             video.track_name(),
@@ -5107,17 +5223,17 @@ impl Inner {
             }
             // The room as it is now, which a rejoin may have changed while the capture started.
             // With none, the rejoin under way publishes it.
-            let mut room_changes = self.room_changes.subscribe();
             match self.current_room() {
                 Some(room) => {
-                    // Into a room that is gone, a publish can hang for 10 s, and the rejoin's
-                    // republish waits for this lock.
+                    let publish = async {
+                        self.held(TestPoint::VideoPublish).await;
+                        publish_video(&room, name, source, options.clone(), &sid).await
+                    };
                     tokio::select! {
                         biased;
                         _ = call_over.changed() => return Err(CALL_OVER.into()),
-                        _ = room_changes.changed() => None,
-                        published = publish_video(&room, name, source, options.clone(), &sid) => {
-                            Some((room.clone(), published))
+                        published = self.while_in(&room, publish) => {
+                            published.map(|published| (room.clone(), published))
                         }
                     }
                 }
@@ -5131,35 +5247,27 @@ impl Inner {
                     None => None,
                 }
             }
-            Some((room, Err(error)))
-                if self
-                    .current_room()
-                    .is_some_and(|current| Arc::ptr_eq(&current, &room)) =>
-            {
+            Some((room, Err(error))) if self.refused_by(&room, &error) => {
                 let mut slot = lock(slot);
                 if slot.as_ref().is_some_and(|video| video.id == id) {
                     slot.take();
                 }
                 drop(slot);
                 self.publish_snapshot();
-                return Err(error);
+                return Err(error.message);
             }
-            // Published, or the room it failed in is gone and the next one publishes it.
+            // Published, or the room it failed in is going and the next one publishes it.
             _ => None,
         };
-        if std::ptr::eq(slot, &self.camera) {
-            self.held(TestPoint::CameraPublished).await;
-        }
+        self.held(TestPoint::VideoPublished).await;
         if ended(call_over) {
             return Err(CALL_OVER.into());
         }
-        let lost = *lock(&self.camera_lost);
-        if let Some(why) = lost
-            && std::ptr::eq(slot, &self.camera)
-        {
+        let lost = *lock(self.lost(kind));
+        if let Some(why) = lost {
             let _publishing = self.video_publish.lock().await;
             if let Some(room) = self.current_room() {
-                unpublish_source(&room, TrackSource::Camera).await;
+                unpublish_source(&room, kind).await;
             }
             self.publish_snapshot();
             return Err(why.into());
@@ -5170,11 +5278,7 @@ impl Inner {
 
     /// Unpublishes and stops one of them. Nothing happens if it isn't running.
     async fn stop_video(&self, kind: TrackSource) {
-        let slot = if kind == TrackSource::Camera {
-            &self.camera
-        } else {
-            &self.screen
-        };
+        let slot = self.slot(kind);
         let Some(video) = lock(slot).take() else {
             return;
         };
@@ -5204,6 +5308,7 @@ impl Inner {
         }
         *lock(&self.screen_codec) = None;
         *lock(&self.camera_lost) = None;
+        *lock(&self.screen_lost) = None;
         for slot in [&self.camera, &self.screen] {
             let video = lock(slot).take();
             if let Some(sid) = video.as_ref().and_then(|video| lock(&video.sid).take()) {
@@ -5215,33 +5320,19 @@ impl Inner {
     /// A capture stopped on its own. The screen's audio goes with it.
     async fn local_ended(self: Arc<Self>, kind: TrackSource, id: u64, why: String) {
         let _one_at_a_time = self.local_ops.lock().await;
-        let slot = if kind == TrackSource::Camera {
-            &self.camera
-        } else {
-            &self.screen
-        };
+        let slot = self.slot(kind);
         if lock(slot).as_ref().is_none_or(|video| video.id != id) {
             return;
         }
         log::info!("{kind:?} ended: {why}");
         if kind == TrackSource::Screenshare {
-            self.stop_system_audio();
-            *lock(&self.screen_audio_failed) = None;
-            *lock(&self.screen_codec_mismatch) = None;
-            *lock(&self.screen_codec) = None;
+            self.end_share();
         }
         self.stop_video(kind).await;
     }
 
     /// What we send, for the report: what runs, and what the room allows.
     fn local_media(&self, room: Option<&Room>) -> LocalMediaView {
-        let on = |running: bool| {
-            if running {
-                LocalShare::On
-            } else {
-                LocalShare::Off
-            }
-        };
         let permission = room.and_then(|room| room.local_participant().permission());
         let audio_sid = lock(&self.system_audio)
             .as_ref()
@@ -5263,26 +5354,27 @@ impl Inner {
         // behind the publication's back), why not H.264, and the top layer it encodes. Core
         // turns the encoders' failures into the replay state and the capture dialog's line.
         let codec = lock(&self.screen_codec);
-        let camera_running = lock(&self.camera).is_some();
-        let may_camera = room.is_some() && may_publish(permission.as_ref(), ProtoSource::Camera);
-        let camera = match *lock(&self.camera_lost) {
-            // A withdrawn right that is back is no longer why it is off.
-            Some(why) if !camera_running && !(why == CAMERA_NOT_ALLOWED && may_camera) => {
-                LocalShare::Failed {
+        let may = |kind| room.is_some() && may_publish_source(permission.as_ref(), kind);
+        let video = |kind| {
+            let running = lock(self.slot(kind)).is_some();
+            match *lock(self.lost(kind)) {
+                _ if running => LocalShare::On,
+                // A withdrawn right that is back is no longer why it is off.
+                Some(why) if !(why == not_allowed(kind) && may(kind)) => LocalShare::Failed {
                     message: why.into(),
-                }
+                },
+                _ => LocalShare::Off,
             }
-            _ => on(camera_running),
         };
         LocalMediaView {
-            camera,
-            screen: on(lock(&self.screen).is_some()),
+            camera: video(TrackSource::Camera),
+            screen: video(TrackSource::Screenshare),
             screen_codec: codec.map_or(ShareVideoCodec::H264, |codec| codec.codec),
             screen_vp8_reason: codec.and_then(|codec| codec.reason),
             screen_video: codec.and_then(|codec| codec.format),
             screen_audio,
-            may_camera,
-            may_share: room.is_some() && may_publish(permission.as_ref(), ProtoSource::ScreenShare),
+            may_camera: may(TrackSource::Camera),
+            may_share: may(TrackSource::Screenshare),
             may_speak: room.is_some() && may_publish(permission.as_ref(), ProtoSource::Microphone),
             screen_tracks,
             soundboard: lock(&self.soundboard)
@@ -5311,19 +5403,57 @@ impl Inner {
     }
 }
 
+/// Why a camera, screen or share audio publish failed.
+struct PublishError {
+    message: String,
+    /// The room is closed or closing, which says nothing about what was published.
+    room_closed: bool,
+}
+
+impl From<livekit::RoomError> for PublishError {
+    /// Read from the error's text: the SDK doesn't export the type to match on.
+    fn from(error: livekit::RoomError) -> Self {
+        let message = error.to_string();
+        Self {
+            room_closed: message.contains("engine is closed"),
+            message,
+        }
+    }
+}
+
+/// Whether the room lets us send `kind` right now.
+fn may_send(room: &Room, kind: TrackSource) -> bool {
+    may_publish_source(room.local_participant().permission().as_ref(), kind)
+}
+
+fn not_allowed(kind: TrackSource) -> &'static str {
+    if kind == TrackSource::Camera {
+        CAMERA_NOT_ALLOWED
+    } else {
+        SCREEN_NOT_ALLOWED
+    }
+}
+
+fn not_republished(kind: TrackSource) -> &'static str {
+    if kind == TrackSource::Camera {
+        CAMERA_NOT_REPUBLISHED
+    } else {
+        SCREEN_NOT_REPUBLISHED
+    }
+}
+
 async fn publish_video(
     room: &Room,
     name: &str,
     source: NativeVideoSource,
     options: TrackPublishOptions,
     sid: &Mutex<Option<String>>,
-) -> Result<LocalTrackPublication, String> {
+) -> Result<LocalTrackPublication, PublishError> {
     let track = LocalVideoTrack::create_video_track(name, RtcVideoSource::Native(source));
     let publication = room
         .local_participant()
         .publish_track(LocalTrack::Video(track), options)
-        .await
-        .map_err(|error| error.to_string())?;
+        .await?;
     *lock(sid) = Some(publication.sid().to_string());
     Ok(publication)
 }
@@ -5371,6 +5501,15 @@ fn outbound_video_mime(stats: &[livekit::webrtc::stats::RtcStats]) -> Option<Str
     })
 }
 
+/// For the `*_for_test` calls: `TrackSource` is the SDK's, which the tests don't see.
+fn camera_or_screen(screen: bool) -> TrackSource {
+    if screen {
+        TrackSource::Screenshare
+    } else {
+        TrackSource::Camera
+    }
+}
+
 fn has_mic_publication(room: &Room) -> bool {
     room.local_participant()
         .track_publications()
@@ -5379,10 +5518,16 @@ fn has_mic_publication(room: &Room) -> bool {
 }
 
 fn has_publication(room: &Room, source: TrackSource) -> bool {
+    !publication_sids(room, source).is_empty()
+}
+
+fn publication_sids(room: &Room, source: TrackSource) -> Vec<TrackSid> {
     room.local_participant()
         .track_publications()
         .values()
-        .any(|publication| publication.source() == source)
+        .filter(|publication| publication.source() == source)
+        .map(|publication| publication.sid())
+        .collect()
 }
 
 fn mic_permitted(room: &Room) -> bool {
@@ -5445,13 +5590,7 @@ async fn drop_refused_publications(
 
 async fn unpublish_source(room: &Room, source: TrackSource) {
     let local = room.local_participant();
-    let sids: Vec<_> = local
-        .track_publications()
-        .values()
-        .filter(|publication| publication.source() == source)
-        .map(|publication| publication.sid())
-        .collect();
-    for sid in sids {
+    for sid in publication_sids(room, source) {
         if let Err(error) = local.unpublish_track(&sid).await {
             log::warn!("unpublishing {source:?} failed: {error}");
         }

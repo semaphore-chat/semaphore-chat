@@ -3,8 +3,8 @@
 
 use super::connection::ConnectionBars;
 use super::model::{
-    ShareLook, VoiceController, VoiceStageModel, bar_subtitle, camera_label_for, cannot_speak,
-    mic_blocked_reason, screen_label_for, speak_blocked_reason,
+    ShareLook, VoiceController, VoiceStageModel, bar_failure, bar_subtitle, camera_label_for,
+    cannot_speak, mic_blocked_reason, screen_label_for, speak_blocked_reason,
 };
 use super::soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
 use crate::kit::{
@@ -242,21 +242,12 @@ pub(super) fn voice_bar(
                                 .truncate(),
                         )
                         .children(if narrow {
-                            // No room for the subtitle on a phone, but a server mute must say why
-                            // the mic is greyed: there's no hover to show a tooltip.
-                            let (reason, tone) = if voice.server_muted {
-                                (Some("Muted by a moderator".to_owned()), sem.role.danger)
-                            } else {
-                                (
-                                    cannot_speak(voice).then(|| {
-                                        speak_blocked_reason(model.timed_out_until.as_deref())
-                                    }),
-                                    sem.role.text_secondary,
-                                )
-                            };
-                            reason.map(|reason| {
-                                type_text(t::TEXT_META, reason)
-                                    .text_color(tone)
+                            narrow_line(model).map(|(line, tone)| {
+                                type_text(t::TEXT_META, line)
+                                    .text_color(match tone {
+                                        LineTone::Danger => sem.role.danger,
+                                        LineTone::Secondary => sem.role.text_secondary,
+                                    })
                                     .truncate()
                                     .into_any_element()
                             })
@@ -497,6 +488,30 @@ pub(super) fn voice_bar(
         )
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineTone {
+    Danger,
+    Secondary,
+}
+
+/// The line under the name on a phone. No room for the whole subtitle there, but a camera or share
+/// that failed must say so, and a server mute why the mic is greyed: there's no hover to show a
+/// tooltip.
+fn narrow_line(model: &VoiceStageModel) -> Option<(String, LineTone)> {
+    if let Some(failure) = bar_failure(model) {
+        return Some((failure, LineTone::Secondary));
+    }
+    if model.voice.server_muted {
+        return Some(("Muted by a moderator".into(), LineTone::Danger));
+    }
+    cannot_speak(&model.voice).then(|| {
+        (
+            speak_blocked_reason(model.timed_out_until.as_deref()),
+            LineTone::Secondary,
+        )
+    })
+}
+
 /// What the narrow bar's "more" says on hover while it wears the dot: which of the two it means.
 fn more_tip(sharing: bool, recording: bool) -> Option<String> {
     let words = "More call options";
@@ -632,6 +647,30 @@ mod mic_tests {
                 .try_find("tooltip")
                 .map(|tip| tip.label().unwrap_or_default().to_owned())
         })
+    }
+
+    #[test]
+    fn the_narrow_bar_says_why_the_camera_or_the_share_failed() {
+        let failed = |message: &str| semaphore_core::model::LocalShare::Failed {
+            message: message.into(),
+        };
+        let line = |model: &VoiceStageModel| narrow_line(model).map(|(line, _)| line);
+        let mut model = stage(VoiceStatus::Connected, true);
+        assert_eq!(narrow_line(&model), None);
+        model.voice.local.screen = failed("the picker was closed");
+        assert_eq!(
+            line(&model).as_deref(),
+            Some("Screen share failed: the picker was closed")
+        );
+        model.voice.local.camera = failed("no camera");
+        assert_eq!(line(&model).as_deref(), Some("Camera failed: no camera"));
+        assert_eq!(line(&model).unwrap(), bar_subtitle(&model));
+        // While neither may be sent, the mute is the line, in its own tone, as before.
+        model.voice.server_muted = true;
+        assert_eq!(
+            narrow_line(&model),
+            Some(("Muted by a moderator".into(), LineTone::Danger))
+        );
     }
 
     #[gpui_kit::test]

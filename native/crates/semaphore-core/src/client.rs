@@ -244,6 +244,8 @@ pub(crate) struct State {
     /// A camera failure the engine newly reported, the latest report still saying so: a start
     /// that answers afterwards shows it.
     pub camera_new_failure: Option<LocalShare>,
+    /// The same for the screen share.
+    pub screen_new_failure: Option<LocalShare>,
     pub screen_ask: u64,
     pub connection: ConnectionState,
     pub network: NetworkState,
@@ -313,6 +315,7 @@ impl State {
             call_ended_early: None,
             camera_ask: 0,
             camera_new_failure: None,
+            screen_new_failure: None,
             screen_ask: 0,
             connection: ConnectionState::Disconnected,
             network: NetworkState::Available,
