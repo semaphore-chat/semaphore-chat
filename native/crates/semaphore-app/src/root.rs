@@ -59,6 +59,7 @@ pub mod moderation;
 pub mod onboarding;
 pub mod openh264;
 pub mod prejoin;
+mod recent_emoji;
 pub mod rejoin;
 pub mod replay;
 pub mod roles;
@@ -1339,6 +1340,7 @@ impl AppRoot {
                 cx,
             )
             .with_clock(clock)
+            .with_recent_emoji(self.recent_emoji())
         });
         self.pane_subscription = Some(cx.subscribe_in(&pane, window, Self::on_pane_event));
         pane
@@ -1459,6 +1461,10 @@ impl AppRoot {
             self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx);
             return;
         }
+        if let PaneEvent::RecentEmoji(recent) = event {
+            self.remember_recent_emoji(recent.clone());
+            return;
+        }
         let Some(shell) = self.shell.clone() else {
             return;
         };
@@ -1493,7 +1499,7 @@ impl AppRoot {
                 shell.pinned_count = count;
                 cx.notify();
             }),
-            PaneEvent::OpenProfile { .. } => {}
+            PaneEvent::OpenProfile { .. } | PaneEvent::RecentEmoji(_) => {}
             PaneEvent::EnableThirdPartyMedia => self.media_set_third_party(true, cx),
             PaneEvent::FocusOpener => {
                 if matches!(shell.read(cx).nav().current(), Route::Channel { .. }) {

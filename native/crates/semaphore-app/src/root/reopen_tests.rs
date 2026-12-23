@@ -116,3 +116,59 @@ fn a_phones_channel_list_reads_nothing(cx: &mut TestAppContext) {
     app.arrives(cx, "new-1");
     assert_eq!(marks(&app.core), ["m-9"]);
 }
+
+/// #1243: a pick from the app's picker is kept for this server and account, and the next pane
+/// (after a restart or a sign-in) starts with it.
+#[gpui_kit::test]
+fn a_picked_emoji_is_recently_used_in_the_settings_and_in_the_next_pane(cx: &mut TestAppContext) {
+    use crate::conversation::PickFor;
+    use semaphore_core::backend::SessionBackend as _;
+
+    let mut app = app(cx, 900.);
+    app.app.root.read_with(cx, |root, _| {
+        let backend = &root.services.as_ref().expect("services").backend;
+        backend.set_server_url("https://a.example".into());
+    });
+    let pick = |app: &mut App, cx: &mut TestAppContext, keys: &[&str]| {
+        cx.update_window(app.app.window, |_, window, cx| {
+            let pane = app.app.root.read(cx).pane.clone().expect("the pane");
+            pane.update(cx, |pane, cx| {
+                let what = PickFor::React {
+                    message_id: "m-9".into(),
+                };
+                pane.open_picker(what, point(px(100.), px(100.)), window, cx)
+            });
+            window.render_frame(cx);
+            for key in keys {
+                window.press(key, cx);
+                window.render_frame(cx);
+            }
+        })
+        .expect("window");
+        app.pump(cx);
+    };
+    // The second of "Frequently Used", then the first again from there.
+    pick(&mut app, cx, &["right", "enter"]);
+    let kept = app.app.root.read_with(cx, |root, _| root.recent_emoji());
+    assert_eq!(kept, ["\u{1F44E}"]);
+    // The keyboard now starts on it, in "Recently used".
+    pick(&mut app, cx, &["enter"]);
+    pick(&mut app, cx, &["down", "enter"]);
+    let kept = app.app.root.read_with(cx, |root, _| root.recent_emoji());
+    assert_eq!(kept, ["\u{1F44D}", "\u{1F44E}"]);
+    app.app.root.read_with(cx, |root, _| {
+        assert_eq!(
+            root.settings().recent_emoji.values().collect::<Vec<_>>(),
+            [&kept]
+        );
+    });
+    let next = cx
+        .update_window(app.app.window, |_, window, cx| {
+            app.app.root.update(cx, |root, cx| {
+                let pane = root.build_pane(window, cx);
+                pane.read(cx).recent_emoji.clone()
+            })
+        })
+        .expect("window");
+    assert_eq!(next, kept);
+}
