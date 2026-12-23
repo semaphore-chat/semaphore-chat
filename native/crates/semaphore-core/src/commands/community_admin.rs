@@ -1508,6 +1508,34 @@ impl Core {
         self.write(|state, _| state.member_source(&channel_id).0)
     }
 
+    /// The people `channel_members` lists, while that list is held and nothing has marked it to
+    /// be read again. A UI that keeps the last list it drew (through a repeated read of the
+    /// styles or presence) shows it only while these are the same people.
+    pub fn channel_member_ids(&self, channel_id: String) -> Option<HashSet<String>> {
+        self.write(|state, _| {
+            let (source, viewers) = state.member_source(&channel_id);
+            if source != MemberSource::Channel {
+                return None;
+            }
+            let op = if viewers {
+                k::VIEWERS
+            } else {
+                k::PRIVATE_MEMBERS
+            };
+            let key = keys::scoped(op, &channel_id);
+            if state.cache.get(&key)?.stale {
+                return None;
+            }
+            if viewers {
+                let pages = state.cache.members(&key)?;
+                Some(pages.members.iter().map(|m| m.user_id.clone()).collect())
+            } else {
+                let members = state.w5a_private_members(&key)?;
+                Some(members.iter().map(|m| m.user_id.clone()).collect())
+            }
+        })
+    }
+
     /// A restricted channel's members for the members list, joined with presence: the people who
     /// see it, with their roles. From a server too old to say who that is, a private channel's
     /// member list, without roles, so it groups only Online and Offline. `Failed` if the list or

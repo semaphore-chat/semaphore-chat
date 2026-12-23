@@ -18,6 +18,11 @@ import androidx.compose.ui.Modifier
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
+import app.semaphorechat.android.kit.roleColour
+import app.semaphorechat.android.kit.NameColourPreview
+import app.semaphorechat.android.kit.ColourSwatch
+import app.semaphorechat.android.kit.ColourField
+import app.semaphorechat.android.kit.ColourDot
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
 import app.semaphorechat.android.kit.Avatar
@@ -390,6 +395,26 @@ val KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-colour-field") { WithRoleColours { ColourFieldStory(STORY_PINK) } },
+    Story("kit-colour-field-none") { WithRoleColours { ColourFieldStory(null) } },
+    Story("kit-colour-field-custom") { WithRoleColours { ColourFieldStory("#123abc") } },
+    Story("kit-colour-field-invalid") { WithRoleColours { ColourFieldStory("#12zz") } },
+    Story("kit-colour-field-disabled") { WithRoleColours { ColourFieldStory(STORY_BLUE, enabled = false) } },
+    // A role's colour: the pill's dot, a row's name with what follows it, and the dot in a list.
+    Story("kit-role-colour") {
+        WithRoleColours {
+            Column(Modifier.padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                Pill("Moderator", dotColour = roleColour(STORY_GREEN))
+                ListRow("Priya Raman", primaryColour = roleColour(STORY_PINK), secondary = "In a coloured role", primarySuffix = "· 8:19 PM")
+                ListRow(
+                    "Someone With A Display Name Long Enough To Never Fit On One Phone Row",
+                    primaryColour = roleColour(STORY_ORANGE),
+                    primarySuffix = "· Yesterday",
+                )
+                ListRow("Moderator", leading = { ColourDot(STORY_BLUE) })
+            }
+        }
+    },
     Story("kit-pill") {
         Page {
             PillTone.entries.forEach { tone ->
@@ -535,3 +560,25 @@ val KIT_STORIES: List<Story> = listOf(
         }
     },
 )
+
+@Composable
+private fun ColourFieldStory(value: String?, enabled: Boolean = true) {
+    Column(Modifier.padding(Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
+        ColourField(
+            "Name colour",
+            value,
+            onChange = {},
+            swatches = listOf(
+                ColourSwatch(STORY_PINK, "Pink"),
+                ColourSwatch(STORY_ORANGE, "Orange"),
+                ColourSwatch(STORY_GREEN, "Green"),
+                ColourSwatch(STORY_BLUE, "Blue"),
+                ColourSwatch(STORY_PURPLE, "Purple"),
+            ),
+            noneLabel = "No colour",
+            helper = "Adjusted where needed so it stays readable on each theme.",
+            enabled = enabled,
+        )
+        NameColourPreview("Photo walk crew", value)
+    }
+}

@@ -247,6 +247,7 @@ fn member(id: &str, name: &str) -> MemberSummary {
         name: name.into(),
         file: None,
         role: None,
+        colour: None,
         online: true,
         idle: false,
         status: None,
@@ -294,8 +295,11 @@ fn role_position(role: &str) -> i32 {
 /// Members as the island lists them: `group_summaries` over their roles.
 fn grouped(members: Vec<MemberSummary>) -> MemberGroups {
     group_summaries(members.into_iter().map(|member| {
-        let position = member.role.as_deref().map(role_position);
-        (member, position)
+        let rank = member
+            .role
+            .as_deref()
+            .map(|role| (role_position(role), role.to_owned()));
+        (member, rank)
     }))
 }
 
@@ -383,6 +387,43 @@ fn many_members(count: usize) -> MemberGroups {
     )
 }
 
+/// The mock-up with role colours, some picked badly on purpose (near black, near white): Admin
+/// is coloured and hoisted, "Event hosts" is hoisted only, aiko and chlo are coloured only, and
+/// offline Lena keeps the dim ink.
+fn coloured_people() -> Vec<MemberSummary> {
+    let mut people = mockup_people();
+    people.push(with(
+        member("u-tess", "Tess"),
+        Some("Event hosts"),
+        None,
+        None,
+    ));
+    for person in &mut people {
+        person.colour = match person.id.as_str() {
+            "u-samira" => Some("#e0564f"),
+            "u-dropbear" | "u-gracie" => Some("#6fb1f5"),
+            "u-aiko" => Some("#000080"),
+            "u-chlo" => Some("#fffff0"),
+            "u-pri" => Some("#c9a227"),
+            "u-lena" => Some("#6fb1f5"),
+            _ => None,
+        }
+        .map(Into::into);
+    }
+    people
+}
+
+/// More online than the server sends, with groups past the first hundred rows.
+fn truncated_members() -> Scene {
+    let mut groups = many_members(400);
+    groups.count_left_out(1234);
+    let mut scene = members(groups, Some(1234));
+    if let Some(members) = &mut scene.members {
+        members.online_truncated = true;
+    }
+    scene
+}
+
 // ---------------------------------------------------------------------------------------------
 // The scene a story shows
 
@@ -391,6 +432,7 @@ struct Members {
     groups: MemberGroups,
     around: Option<u32>,
     truncated: bool,
+    online_truncated: bool,
     face: Face,
 }
 
@@ -465,6 +507,7 @@ fn members_scene() -> Members {
         groups: mockup_members(),
         around: Some(9),
         truncated: false,
+        online_truncated: false,
         face: Face::Ready,
     }
 }
@@ -493,6 +536,7 @@ fn members(groups: MemberGroups, around: Option<u32>) -> Scene {
             groups,
             around,
             truncated: false,
+            online_truncated: false,
             face: Face::Ready,
         }),
         right_open: Some(true),
@@ -680,6 +724,7 @@ impl Render for Demo {
                     MembersIsland::new(members.groups.clone(), members.face.clone())
                         .around(members.around)
                         .truncated(members.truncated)
+                        .online_truncated(members.online_truncated)
                         .scroll(&self.right_scroll)
                         .on_profile(|_, _, _| {}),
                 )
@@ -1185,6 +1230,25 @@ pub fn stories() -> Vec<Story> {
             mockup_members(),
             Some(9)
         )),
+        story!("members-island-role-colours", || members(
+            grouped(coloured_people()),
+            Some(10)
+        )),
+        story!("members-island-role-colours-light", || Scene {
+            mode: Mode::Light,
+            ..members(grouped(coloured_people()), Some(10))
+        }),
+        story!("members-island-role-colours-long", || {
+            let mut people = coloured_people();
+            for person in &mut people {
+                if person.id == "u-samira" {
+                    person.name = LONG_NAME.into();
+                    person.role = Some("Very Long Role Name For Event Organisers".into());
+                }
+            }
+            members(grouped(people), Some(10))
+        }),
+        story!("members-island-online-truncated", truncated_members),
         story!("members-island-idle", || {
             // Idle people sit with the online ones: a role's group, the Online group, and with
             // a status line, a voice room or nothing under the name.

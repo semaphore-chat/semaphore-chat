@@ -9,6 +9,9 @@ mod behaviour;
 mod bus;
 pub(crate) mod chat;
 pub(crate) mod clipboard_keys;
+mod colour;
+#[cfg(test)]
+mod colour_tests;
 mod controls;
 mod display;
 #[cfg(feature = "stories")]
@@ -37,6 +40,8 @@ mod password_field_tests;
 mod sheet;
 #[cfg(feature = "stories")]
 mod stories;
+#[cfg(feature = "stories")]
+mod stories_colour;
 #[cfg(feature = "stories")]
 mod stories_controls;
 #[cfg(feature = "stories")]
@@ -73,6 +78,10 @@ pub use chat::{
     LINK_CARD_BANNER_RATIO, LinkCard, MentionKind, MentionSegment, MessageQuote, MessageRow,
     MessageSegment, MessageState, MessageText, OpenActionsRequest, PastedFile, PlayerSlot,
     ReactionChip, RowFocus, RowTabScope, SegmentStyle, Suggestion, SuggestionList, TypingLine,
+};
+pub use colour::{
+    COLOUR_INVALID, ColourDot, ColourField, ColourFieldEvent, ColourSwatch, NameColourPreview,
+    parse_hex, people_swatches,
 };
 pub use controls::{
     Button, ButtonSize, CheckState, Checkbox, IconButton, IconButtonVariant, KeyCap, Orientation,
@@ -134,6 +143,7 @@ pub fn stories() -> Vec<crate::stories::Story> {
     all.extend(display_stories::stories());
     all.extend(stories_lists_overlays::stories());
     all.extend(stories_controls::stories());
+    all.extend(stories_colour::stories());
     all.extend(stories_lounge::stories());
     all.extend(media_stories::stories());
     all.extend(behaviour::stories::stories());

@@ -2,6 +2,7 @@
 
 package app.semaphorechat.android.kit.stories
 
+import app.semaphorechat.android.kit.roleColour
 import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.kit.chat.RemotePicture
 import app.semaphorechat.android.kit.chat.LocalRemotePictures
@@ -329,6 +330,32 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 WithImages { MediaTile("img-wide", "moodboard.png", "2.1 MB", 320.dp, 180.dp, video = false, thumbnail = true, onOpen = {}) }
             })
             MessageRow("Sam", "u-sam", "8:25 PM", emptyList(), removed = true)
+        }
+    },
+    // Names in role colours; a mentioned row draws them in `text`.
+    Story("kit-message-row-role-colour") {
+        WithRoleColours {
+            ChatPage {
+                MessageRow("Priya Raman", "u-priya", "8:19 PM", words("Has anyone looked at the new brief yet?"), authorColour = roleColour(STORY_PINK))
+                MessageRow(
+                    "Sam",
+                    "u-sam",
+                    "8:21 PM",
+                    words("Yes, the type looks great."),
+                    authorColour = roleColour(STORY_BLUE),
+                    quote = MessageQuoteItem("Priya Raman", "Has anyone looked at the new brief yet?", authorColour = roleColour(STORY_PINK)),
+                )
+                MessageRow(
+                    "Noor",
+                    "u-noor",
+                    "8:22 PM",
+                    listOf(ChatPiece("Ping "), ChatPiece("@me", PieceKind.Mention(MentionTarget.User("u-me"), mine = true))),
+                    mentioned = true,
+                    authorColour = roleColour(STORY_GREEN),
+                    quote = MessageQuoteItem("Priya Raman", "Who can take it?", authorColour = roleColour(STORY_PINK)),
+                )
+                MessageRow("Someone With A Display Name Long Enough To Never Fit On One Phone Row", "u-long", "8:23 PM", words("Long name."), authorColour = roleColour(STORY_ORANGE))
+            }
         }
     },
     Story("kit-reaction-chip") {

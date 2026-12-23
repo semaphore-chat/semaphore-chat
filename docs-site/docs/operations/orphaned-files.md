@@ -20,6 +20,12 @@ In a development checkout, run `pnpm run build` first.
 
 It reads `FILE_UPLOAD_DEST`, `REPLAY_CLIPS_PATH` and, when `S3_BUCKET` is set, the S3 settings. Each line shows the storage type, size in bytes, last change and path or object key, followed by a total. The replay chunk directory (`REPLAY_SEGMENTS_PATH`) is not examined.
 
+## Unused avatars and banners
+
+Replacing or clearing a profile picture or banner deletes the previous file. Earlier versions kept it. The script lists those too, on lines starting with `picture`: avatars and banners that no profile, message, clip, emoji, sound or community uses.
+
+With `--delete` it marks the ones uploaded more than 7 days ago (`--min-age-days`) as deleted, and the running backend removes their files within 10 minutes. The limits on mostly orphaned storage below do not apply to these, because they come from the database.
+
 ## Delete them
 
 Take a backup first, and check the list. Then:

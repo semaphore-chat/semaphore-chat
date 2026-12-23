@@ -37,7 +37,13 @@ data class LinkCardModel(
 )
 
 /** The message a reply answers, shown above its words. */
-data class QuoteItem(val author: String, val text: String, val deleted: Boolean = false)
+data class QuoteItem(
+    val author: String,
+    val text: String,
+    val deleted: Boolean = false,
+    /** Whose message it is, for their name's role colour. */
+    val authorId: String? = null,
+)
 
 data class ChatMessage(
     /** Core's `seq`: the row's key, stable for as long as the row is in the list. */

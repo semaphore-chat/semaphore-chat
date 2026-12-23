@@ -14,8 +14,12 @@ use gpui_kit::component::{Theme, ThemeMode};
 use gpui_kit::*;
 use semaphore_core::model::AccentColor;
 use semaphore_design::lounge::STATE_HOVER_ON_FILL;
-use semaphore_design::{Intensity, Mode, Palette, Rgba as Token, derive_palette, parse_base};
+use semaphore_design::{
+    Intensity, Mode, Palette, Rgba as Token, derive_palette, parse_base, role_colour,
+};
 use std::borrow::Cow;
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 pub mod color;
 use color::{blend, hsla_of};
@@ -184,6 +188,30 @@ impl Default for Sem {
 }
 
 impl Sem {
+    /// A community role's stored colour as this theme draws it (`design/guide/tokens-and-colour.md`,
+    /// "Role colours"), worked out once per palette. `None` for no colour or a bad one: the caller
+    /// keeps its own ink. A screen never draws the stored hex.
+    pub fn role_colour(&self, hex: Option<&str>) -> Option<Hsla> {
+        type Cache = (ThemeInput, HashMap<String, Option<Hsla>>);
+        thread_local! {
+            static CACHE: RefCell<Option<Cache>> = const { RefCell::new(None) };
+        }
+        let hex = hex?;
+        CACHE.with_borrow_mut(|cache| {
+            let (input, colours) = cache.get_or_insert_with(|| (self.input, HashMap::new()));
+            if *input != self.input {
+                *input = self.input;
+                colours.clear();
+            }
+            if let Some(known) = colours.get(hex) {
+                return *known;
+            }
+            let drawn = role_colour(hex, &self.roles, self.input.mode).map(hsla_of);
+            colours.insert(hex.to_owned(), drawn);
+            drawn
+        })
+    }
+
     pub fn new(input: ThemeInput) -> Self {
         let p = derive_palette(input.base, input.mode, input.intensity);
         Self {

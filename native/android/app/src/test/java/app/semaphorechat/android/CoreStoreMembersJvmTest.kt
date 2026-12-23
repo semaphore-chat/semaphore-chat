@@ -23,6 +23,7 @@ import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.CoreEvent
+import uniffi.semaphore.DisplayRole
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberList
@@ -100,6 +101,43 @@ class CoreStoreMembersJvmTest {
             assertNotEquals(listOf("u-a", "u-friend-of-a"), ids())
             pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
             until("B's members") { ids() == listOf("u-b") }
+        } finally {
+            pipe.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun membersCarryTheirGroupsIdAndColoursFromCore() {
+        val role = DisplayRole("r-mods", "Moderator", 20, "#5fd49a")
+        val view = member("u-mod", online = true, idle = false).copy(displayRole = role, colour = "#ff8fb8", roles = listOf(role))
+        val model = CoreStore.membersOf(MemberList(listOf(view), truncated = true, onlineTotal = 1_200u, onlineTruncated = true), emptyList())
+        val item = (model.members as Load.Ready).value.single()
+        assertEquals("r-mods", item.roleId)
+        assertEquals("#ff8fb8", item.colour)
+        assertEquals(listOf<String?>("#5fd49a"), item.roleColours)
+        assertEquals(1_200, model.onlineTotal)
+        assertTrue(model.onlineTruncated)
+    }
+
+    @Test
+    fun authorColoursAreReadAgainWhenTheRoleStylesChange() {
+        val pipe = EventPipe()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val colours = AtomicReference(mapOf("u-a" to "#ff8fb8"))
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun session(): SessionState = SessionState.SignedIn(UserView("u-a", "a", null, null))
+            override fun authorColours(communityId: String): Map<String, String> = colours.get()
+        }
+        val store = CoreStore(core, scope, pipe.events)
+        try {
+            val state = store.authorColours("c-1")
+            until("the first map") { state.value == colours.get() }
+            colours.set(mapOf("u-a" to "#5fd49a"))
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.RoleStyles("c-1")))
+            until("the new map") { state.value == colours.get() }
+            // A DM has no community, so no colours.
+            assertEquals(emptyMap<String, String>(), store.authorColours(null).value)
         } finally {
             pipe.close()
             scope.cancel()

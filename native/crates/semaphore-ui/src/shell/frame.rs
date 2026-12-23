@@ -14,7 +14,8 @@ use super::lounge::{
     VoiceRoomCard,
 };
 use super::{
-    ChannelMenu, JOIN_REPEAT_GUARD, Load, RouteAsideProps, RouteSidebarProps, Shell, ShellEvent,
+    ChannelMenu, JOIN_REPEAT_GUARD, Load, MemberPage, OnlineCount, RouteAsideProps,
+    RouteSidebarProps, Shell, ShellEvent,
 };
 use crate::community_settings::rules::opens_settings;
 use crate::kit::{
@@ -36,6 +37,7 @@ use semaphore_core::model::{
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -76,9 +78,14 @@ fn shown_name(display: Option<&str>, username: &str) -> String {
 }
 
 /// The community's "N online": only once the list is in (even empty), never while loading or failed.
-pub(super) fn members_around(face: &Face, groups: &MemberGroups, truncated: bool) -> Option<u32> {
+pub(super) fn members_around(
+    face: &Face,
+    groups: &MemberGroups,
+    truncated: bool,
+    online: OnlineCount,
+) -> Option<u32> {
     if matches!(face, Face::Ready | Face::Empty) {
-        around_count(groups, truncated)
+        around_count(groups, truncated, online)
     } else {
         None
     }
@@ -251,13 +258,12 @@ impl Shell {
         &self,
         community_id: &str,
         right_beside: bool,
+        page: &MemberPage,
         cx: &mut Context<Self>,
     ) -> CommunityLeft {
         let community = self.community();
         let missing = matches!(self.source.communities(), Load::Ready(_)) && community.is_none();
         let channels = self.source.channels(community_id);
-        let members = self.source.members(community_id);
-        let truncated = self.source.members_truncated(community_id);
         let caps = self.source.community_caps(community_id);
         let voice = self.source.voice();
         let me = match self.source.session() {
@@ -272,8 +278,10 @@ impl Shell {
             }
             _ => Vec::new(),
         };
-        let around = match &members {
-            Load::Ready(list) => around_count(&group_members(list, &rows), truncated),
+        let around = match &page.rows {
+            Load::Ready(list) => {
+                around_count(&group_members(list, &rows), page.truncated, page.online)
+            }
             _ => None,
         };
 
@@ -693,46 +701,63 @@ impl Shell {
             })
     }
 
-    fn members_island(&self, community_id: &str, cx: &mut Context<Self>) -> MembersIsland {
+    fn members_island(
+        &self,
+        community_id: &str,
+        page: &MemberPage,
+        cx: &mut Context<Self>,
+    ) -> MembersIsland {
         let channel_id = self.nav.current().channel_id().map(str::to_owned);
-        // A restricted channel's members are those who see it: never the whole community. Until
-        // the channel list is in, or when listing it failed, there is no safe list to show.
+        // A restricted channel's members are those who see it: never the whole community, its
+        // list or its count. Until the channel list is in, or when listing it failed, there is no
+        // safe list to show.
+        // What the list holds: the whole community's, or a restricted channel's own.
+        let mut online = OnlineCount::default();
+        let mut scope = community_id.to_owned();
+        let own_page;
         let (channels, list, truncated) = match self.source.channels(community_id) {
-            Load::Loading => (Vec::new(), Load::Loading, false),
-            Load::Failed(error) => (Vec::new(), Load::Failed(error), false),
+            Load::Loading => (Vec::new(), Cow::Owned(Load::Loading), false),
+            Load::Failed(error) => (Vec::new(), Cow::Owned(Load::Failed(error)), false),
             Load::Ready(channels) => {
                 let source = channel_id
                     .as_deref()
                     .map(|id| (id, self.source.member_source(community_id, id)));
                 match source {
-                    Some((_, MemberSource::Pending)) => (channels, Load::Loading, false),
+                    Some((_, MemberSource::Pending)) => {
+                        (channels, Cow::Owned(Load::Loading), false)
+                    }
                     Some((id, MemberSource::Channel)) => {
-                        let truncated = self.source.channel_members_truncated(id);
-                        (channels, self.source.channel_members(id), truncated)
+                        scope = id.to_owned();
+                        own_page = self.source.channel_list(id);
+                        (channels, Cow::Borrowed(&own_page.rows), own_page.truncated)
                     }
                     Some((_, MemberSource::Community)) | None => {
-                        let truncated = self.source.members_truncated(community_id);
-                        let list = self.source.members(community_id);
-                        (channels, list, truncated)
+                        online = page.online;
+                        (channels, Cow::Borrowed(&page.rows), page.truncated)
                     }
                 }
             }
         };
-        let (groups, face) = match list {
+        let (mut groups, face) = match list.as_ref() {
             Load::Ready(rows) if rows.is_empty() => (Default::default(), Face::Empty),
-            Load::Ready(rows) => (group_members(&rows, &channels), Face::Ready),
+            Load::Ready(rows) => (group_members(rows, &channels), Face::Ready),
             Load::Loading => (Default::default(), Face::Loading),
             Load::Failed(error) => (
                 Default::default(),
-                Face::Error(error.message, Retry::new(self.retry(cx))),
+                Face::Error(error.message.clone(), Retry::new(self.retry(cx))),
             ),
         };
-        let around = members_around(&face, &groups, truncated);
+        if let Some(total) = online.total.filter(|_| online.truncated) {
+            groups.count_left_out(total);
+        }
+        let around = members_around(&face, &groups, truncated, online);
         let (profile, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
         let menu_community = community_id.to_owned();
         MembersIsland::new(groups, face)
             .around(around)
             .truncated(truncated)
+            .online_truncated(online.truncated)
+            .scope(scope)
             .scroll(&self.right_scroll)
             .on_profile(move |id, _, cx| {
                 let user_id = id.to_owned();
@@ -1173,9 +1198,15 @@ impl Render for Shell {
         let right_shown = island_panel.is_some() || members_shown || aside_shown;
         let right_beside = range.is_wide() && members_shown;
 
+        // Read once a frame: the left island's count and the members island share it.
+        let member_page = community_id
+            .as_deref()
+            .map(|id| self.source.member_list(id));
         let left = match &community_id {
             Some(id) if !community_settings => {
-                self.left_island(id, right_beside, cx).into_any_element()
+                let page = member_page.as_ref().expect("a community is open");
+                self.left_island(id, right_beside, page, cx)
+                    .into_any_element()
             }
             _ => self.inbox_left(window, cx),
         };
@@ -1272,9 +1303,9 @@ impl Render for Shell {
                 .right_label("Details");
         } else if let Some((element, label)) = aside {
             islands = islands.right(element).right_label(label);
-        } else if let Some(id) = &community_id {
+        } else if let (Some(id), Some(page)) = (&community_id, &member_page) {
             islands = islands
-                .right(self.members_island(id, cx))
+                .right(self.members_island(id, page, cx))
                 .right_label("Members");
         }
         if let Some(bar) = self.voice_bar.clone().and_then(|slot| slot(window, cx)) {

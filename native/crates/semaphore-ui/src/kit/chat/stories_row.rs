@@ -10,7 +10,7 @@ use super::{
     MessageSegment as S, MessageState, MessageText, ReactionChip, RowFocus, TypingLine,
 };
 use crate::kit::overlays::type_text;
-use crate::kit::{Button, ControlSize, IconButton, Island, ListSeparator, Padding};
+use crate::kit::{Button, ControlSize, IconButton, Island, ListRow, ListSeparator, Padding, Pill};
 use crate::stories::Story;
 use crate::theme::{self, SemTheme};
 use gpui_kit::prelude::*;
@@ -159,6 +159,63 @@ fn states_body(_: &mut Window, _: &mut App) -> AnyElement {
 const MANY: [&str; 16] = [
     "😂", "🔥", "👍", "🎉", "❤️", "😮", "😢", "🙏", "👀", "💯", "🚀", "🤔", "😅", "🍕", "🎮", "⭐",
 ];
+
+/// Role colours, some picked badly on purpose (navy, near white): on the name and the quote's
+/// author; a mentioned and a highlighted row keep the text ink; a long name with a coloured dot
+/// pill beside it in a list row.
+fn role_colours_body(_: &mut Window, cx: &mut App) -> AnyElement {
+    let ink = |hex: &str| cx.sem().role_colour(Some(hex));
+    let row = |id: &'static str, author: &'static str, hex: &str| {
+        MessageRow::new(id, author, "8:19 PM")
+            .author_colour(ink(hex))
+            .on_open_author(|_, _| {})
+    };
+    chat_column(
+        "row-role-colours",
+        640.,
+        vec![
+            row("c1", "aiko", "#e0564f")
+                .quote(
+                    MessageQuote::new("c1-quote", "dropbear", "navy, as stored")
+                        .author_colour(ink("#000080")),
+                )
+                .body(text("c1-body", "A red role."))
+                .into_any_element(),
+            row("c2", "dropbear", "#000080")
+                .body(text("c2-body", "A navy role, lifted until it reads."))
+                .into_any_element(),
+            row("c3", "gracie", "#fffff0")
+                .body(text("c3-body", "A near-white role."))
+                .into_any_element(),
+            row("c4", "chlo", "#e0564f")
+                .mentioned(true)
+                .body(text("c4-body", "Mentioned: the name is in the text ink."))
+                .into_any_element(),
+            row("c5", "kwam3", "#e0564f")
+                .highlighted(true)
+                .body(text("c5-body", "Highlighted: the same."))
+                .into_any_element(),
+            row(
+                "c6",
+                "A person with a name far too long to fit on one line next to the time it was sent",
+                "#c9a227",
+            )
+            .body(text("c6-body", "The coloured name gives way."))
+            .into_any_element(),
+            ListRow::new("c7", "aiko")
+                .primary_colour(ink("#e0564f"))
+                .primary_suffix(" \u{b7} 8:19 PM")
+                .into_any_element(),
+            div()
+                .flex()
+                .gap(px(8.))
+                .child(Pill::new("Admin").dot_colour(ink("#e0564f")))
+                .child(Pill::new("Navy crew").dot_colour(ink("#000080")))
+                .child(Pill::new("No colour"))
+                .into_any_element(),
+        ],
+    )
+}
 
 /// A post by an integration: its name with the tag after it, a follow-on post (no header, so no
 /// tag drawn), a very long name that gives way to the tag, and a pinned, edited one.
@@ -794,6 +851,12 @@ pub fn stories() -> Vec<Story> {
         story!("kit-message-row-states", Dark, states_body),
         story!("kit-message-row-states-light", Light, states_body),
         story!("kit-message-row-states-tinted", Tinted, states_body),
+        story!("kit-message-row-role-colours", Dark, role_colours_body),
+        story!(
+            "kit-message-row-role-colours-light",
+            Light,
+            role_colours_body
+        ),
         story!("kit-message-row-tag", Dark, tag_body),
         story!("kit-message-row-tag-light", Light, tag_body),
         story!("kit-message-row-long-content", Dark, long_body),

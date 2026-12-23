@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
@@ -36,6 +37,7 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.personColour
+import app.semaphorechat.android.kit.roleColour
 
 private const val SKELETON_ROWS = 8
 
@@ -56,11 +58,8 @@ fun MembersSheet(
     onLongPress: ((MemberItem) -> Unit)? = null,
 ) {
     Sheet(open = open, onClose = onClose, title = MembersText.TITLE) {
-        val ready = (model.members as? Load.Ready)?.value
         onlineCount(model)?.let { Text(MembersText.around(it), variant = TextVariant.Meta, tone = TextTone.Secondary) }
-        if (ready != null && model.truncated) {
-            Text(MembersText.showing(ready.size), variant = TextVariant.Meta, tone = TextTone.Secondary)
-        }
+        cutLine(model)?.let { Text(it, variant = TextVariant.Meta, tone = TextTone.Secondary) }
         when (val members = model.members) {
             Load.Loading -> Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Md)) {
                 repeat(SKELETON_ROWS) { Skeleton(SkeletonShape.TextLines(), Modifier.padding(Tokens.Space.Xs)) }
@@ -74,7 +73,10 @@ fun MembersSheet(
             is Load.Ready -> if (members.value.isEmpty()) {
                 Text(MembersText.EMPTY, tone = TextTone.Secondary, modifier = Modifier.padding(Tokens.Space.Sm))
             } else {
-                MemberList(groupMembers(members.value), onOpen, onLongPress)
+                // Once per change of the list, not per recomposition: it sorts up to 1000 people.
+                val total = model.onlineTotal.takeIf { model.onlineTruncated }
+                val groups = remember(members.value, total) { groupMembers(members.value, total) }
+                MemberList(groups, onOpen, onLongPress)
             }
         }
     }
@@ -114,6 +116,8 @@ private fun MemberRow(member: MemberItem, onLongPress: (() -> Unit)?, onOpen: ()
         secondary = memberLine(member),
         size = ListRowSize.Lg,
         muted = offline,
+        // An offline name stays dim, whatever their role.
+        primaryColour = roleColour(member.colour.takeUnless { offline }),
         leading = {
             Box(if (offline) Modifier.alpha(Tokens.State.Disabled) else Modifier) {
                 Avatar(

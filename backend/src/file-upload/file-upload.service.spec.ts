@@ -1196,27 +1196,29 @@ describe('FileUploadService', () => {
     });
   });
 
+  // The storage arithmetic is SQL: test/profile-picture-files.e2e-spec.ts
   describe('remove', () => {
     const userId = 'user-123';
+    const live = { uploadedById: userId, deletedAt: null } as any;
+
+    beforeEach(() => {
+      (databaseService.$transaction as jest.Mock).mockImplementation(
+        (run: (tx: unknown) => unknown) => run(databaseService),
+      );
+    });
 
     it('should soft delete a file owned by the user', async () => {
-      const fileId = 'file-123';
-      const deletedFile = { id: fileId, deletedAt: new Date() };
+      const deletedFile = { id: 'file-123', deletedAt: new Date() };
+      databaseService.file.findUnique.mockResolvedValue(live);
+      databaseService.file.findUniqueOrThrow.mockResolvedValue(
+        deletedFile as any,
+      );
 
-      databaseService.file.findUnique.mockResolvedValue({
-        uploadedById: userId,
-        size: 2048,
-      } as any);
-      databaseService.file.update.mockResolvedValue(deletedFile as any);
-
-      const result = await service.remove(fileId, userId);
+      const result = await service.remove('file-123', userId);
 
       expect(result).toMatchObject(deletedFile);
       expect(result.hasThumbnail).toBe(false);
-      expect(databaseService.file.update).toHaveBeenCalledWith({
-        where: { id: fileId },
-        data: { deletedAt: expect.any(Date) },
-      });
+      expect(databaseService.$executeRaw).toHaveBeenCalledTimes(1);
     });
 
     it('should throw NotFoundException if file does not exist', async () => {
@@ -1230,7 +1232,6 @@ describe('FileUploadService', () => {
     it('should throw ForbiddenException if user does not own the file', async () => {
       databaseService.file.findUnique.mockResolvedValue({
         uploadedById: 'other-user',
-        size: 2048,
         deletedAt: null,
       } as any);
 
@@ -1239,80 +1240,22 @@ describe('FileUploadService', () => {
       );
     });
 
-    it('should throw NotFoundException if file is already soft-deleted', async () => {
-      databaseService.file.findUnique.mockResolvedValue({
-        uploadedById: userId,
-        size: 2048,
-        deletedAt: new Date(),
-      } as any);
+    it.each([
+      ['already', { uploadedById: userId, deletedAt: new Date() }, live],
+      ['meanwhile', live, { deletedAt: new Date() }],
+    ])(
+      'should throw NotFoundException if file is %s soft-deleted',
+      async (_, before, locked) => {
+        databaseService.file.findUnique
+          .mockResolvedValueOnce(before)
+          .mockResolvedValueOnce(locked);
 
-      await expect(service.remove('file-123', userId)).rejects.toThrow(
-        'File not found',
-      );
-      expect(databaseService.file.update).not.toHaveBeenCalled();
-      expect(storageQuotaService.decrementUserStorage).not.toHaveBeenCalled();
-    });
-
-    it('should decrement storage quota after soft deleting a file', async () => {
-      const fileId = 'file-456';
-      const fileSize = 5120;
-
-      databaseService.file.findUnique.mockResolvedValue({
-        uploadedById: userId,
-        size: fileSize,
-      } as any);
-      databaseService.file.update.mockResolvedValue({
-        id: fileId,
-        deletedAt: new Date(),
-      } as any);
-      storageQuotaService.decrementUserStorage.mockResolvedValue(undefined);
-
-      await service.remove(fileId, userId);
-
-      expect(storageQuotaService.decrementUserStorage).toHaveBeenCalledWith(
-        userId,
-        fileSize,
-      );
-    });
-
-    it('should not decrement storage quota if file has no size', async () => {
-      const fileId = 'file-789';
-
-      databaseService.file.findUnique.mockResolvedValue({
-        uploadedById: userId,
-        size: 0,
-      } as any);
-      databaseService.file.update.mockResolvedValue({
-        id: fileId,
-        deletedAt: new Date(),
-      } as any);
-
-      await service.remove(fileId, userId);
-
-      expect(storageQuotaService.decrementUserStorage).not.toHaveBeenCalled();
-    });
-
-    it('should handle multiple file removals', async () => {
-      const fileIds = ['file-1', 'file-2', 'file-3'];
-
-      for (const fileId of fileIds) {
-        databaseService.file.findUnique.mockResolvedValue({
-          uploadedById: userId,
-          size: 1024,
-        } as any);
-        databaseService.file.update.mockResolvedValue({
-          id: fileId,
-          deletedAt: new Date(),
-        } as any);
-
-        await service.remove(fileId, userId);
-
-        expect(databaseService.file.update).toHaveBeenCalledWith({
-          where: { id: fileId },
-          data: { deletedAt: expect.any(Date) },
-        });
-      }
-    });
+        await expect(service.remove('file-123', userId)).rejects.toThrow(
+          'File not found',
+        );
+        expect(databaseService.$executeRaw).not.toHaveBeenCalled();
+      },
+    );
   });
 
   describe('resourceId', () => {
