@@ -9,10 +9,19 @@ export const MERGED_ROLE_MESSAGE = "Saved. Changes made in the meantime were kep
 
 /**
  * A channel permissions save was refused; the stored set has been reloaded under the user's draft. The editors show
- * it under this ("Now saved:"), with "Use theirs" to take it.
+ * it under this ("Now saved:"), with "Use theirs" to take it. This one is for an editor that sends its whole draft
+ * again (the classic one).
  */
 export const OVERWRITES_CHANGED_MESSAGE =
   "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
+
+/** The same for an editor that has merged the two (`rebaseDraft`): saving again keeps both. */
+export const OVERWRITES_MERGED_MESSAGE =
+  "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.";
+
+/** The same, when the merge left the user nothing to save. */
+export const OVERWRITES_NOTHING_LEFT_MESSAGE =
+  "Someone else changed this channel's permissions, and nothing of yours is left to save.";
 
 /** The body of a role edit: what the editor opened with (`opened`) against what it holds now. */
 export function roleUpdateBody<A extends string>(
