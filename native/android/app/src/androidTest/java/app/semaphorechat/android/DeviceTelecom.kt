@@ -20,12 +20,10 @@ import android.util.Log
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.telecom.TelecomRuntime
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
@@ -112,22 +110,8 @@ abstract class DeviceTelecom {
     protected fun laterCall(): Long = System.currentTimeMillis() + 10_000L * ++calls
 
     protected fun control(server: String, name: String, json: String): JSONObject {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name", response.substringBefore("\r\n").contains(" 200 "))
-            val text = response.substringAfter("\r\n\r\n").trim()
-            return if (text.startsWith("{")) JSONObject(text) else JSONObject()
-        }
+        val text = fakeControl(server, name, json).trim()
+        return if (text.startsWith("{")) JSONObject(text) else JSONObject()
     }
 
     protected fun pushCall(server: String, token: String, json: String) {
