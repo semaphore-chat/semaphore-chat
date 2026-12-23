@@ -680,6 +680,8 @@ fn board(state: LoadState, sounds: Vec<SoundboardSound>) -> SoundboardView {
         sounds,
         playing: None,
         error: None,
+        blocked: None,
+        cooldown_until_ms: None,
     }
 }
 

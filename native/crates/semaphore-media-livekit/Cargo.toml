@@ -39,6 +39,8 @@ hmac = "0.12"
 # The receive-codec filter tests/backup_codec.rs uses to stand in for a viewer without H.264.
 livekit = { workspace = true, features = ["semaphore-test-hooks"] }
 semaphore-ui = { workspace = true, features = ["stories"] }
+# A paused clock, for the pacing of event sounds.
+tokio = { workspace = true, features = ["test-util"] }
 
 [[example]]
 name = "voice_rig"

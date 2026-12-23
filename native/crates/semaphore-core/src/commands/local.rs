@@ -17,6 +17,10 @@ use crate::model::ViewKey;
 pub(crate) struct LocalState {
     /// "Load images from other sites": false until the host says otherwise.
     pub third_party_media: bool,
+    /// The soundboard volume, 0 to 100; `None` until the host says (100).
+    pub soundboard_volume: Option<u32>,
+    /// Whose soundboard is muted here, by user id.
+    pub soundboard_muted: std::collections::BTreeSet<String>,
 }
 
 impl Core {

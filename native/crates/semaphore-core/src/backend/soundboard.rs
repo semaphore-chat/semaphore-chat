@@ -14,4 +14,22 @@ pub trait SoundboardBackend: Send + Sync {
     ) -> BackendResult<Vec<wire::SoundboardSoundDto>> {
         Err(unsupported("the soundboard"))
     }
+
+    /// Plays a sound in the channel's call: the server tells the call.
+    async fn soundboard_controller_play_sound(
+        &self,
+        _channel_id: String,
+        _body: wire::PlaySoundboardSoundDto,
+    ) -> BackendResult<wire::SoundboardSoundPlayedPayloadDto> {
+        Err(unsupported("the soundboard"))
+    }
+
+    /// Stops a sound of mine for the whole call.
+    async fn soundboard_controller_stop_sound(
+        &self,
+        _channel_id: String,
+        _body: wire::StopSoundboardSoundDto,
+    ) -> BackendResult<()> {
+        Err(unsupported("the soundboard"))
+    }
 }

@@ -5,11 +5,12 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, IncomingCallView,
-    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PushedCallRing, QueuedCapture,
-    ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot, ReplaySnapshotResult,
-    ReplayState, ReplayTrim, SendingVideo, ShareTracks, SoundCue, SoundboardSound, SoundboardView,
-    UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions,
-    VoiceModerationCaps, VoicePreJoinView, VoiceRoom, VoiceStatus,
+    JoinFailure, JoinFailureClass, LoadState, MediaDiagnostics, PlayingSoundView, PushedCallRing,
+    QueuedCapture, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
+    ReplaySnapshotResult, ReplayState, ReplayTrim, SendingVideo, ShareTracks, SoundCue,
+    SoundboardBlocked, SoundboardSound, SoundboardView, UserView, VoiceDiagnosticEvent,
+    VoiceDiagnosticsView, VoiceJoinMode, VoiceJoinOptions, VoiceModerationCaps, VoicePreJoinView,
+    VoiceRoom, VoiceStatus,
 };
 
 /// A mobile host's way to keep the device awake during a call (iOS `isIdleTimerDisabled` or an
@@ -131,6 +132,27 @@ pub struct SoundboardView {
     pub sounds: Vec<SoundboardSound>,
     pub playing: Option<String>,
     pub error: Option<ErrorView>,
+    // Defaulted until Android's board shows them (#1309).
+    #[uniffi(default = None)]
+    pub blocked: Option<SoundboardBlocked>,
+    #[uniffi(default = None)]
+    pub cooldown_until_ms: Option<u64>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum SoundboardBlocked {
+    NotInCall,
+    Deafened,
+    ServerMuted,
+    CannotSpeak,
+}
+
+#[uniffi::remote(Record)]
+pub struct PlayingSoundView {
+    pub play_id: String,
+    pub user_id: String,
+    pub name: String,
+    pub emoji: Option<String>,
 }
 
 #[uniffi::remote(Enum)]
