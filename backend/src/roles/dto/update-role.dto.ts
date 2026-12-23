@@ -5,10 +5,16 @@ import { RbacActionsValues } from '@/common/enums/swagger-enums';
 import { CreateRoleDto } from './create-role.dto';
 import { IsRoleColour, IsRoleHoist } from './role-display';
 
-// hoist is declared again: PartialType would let null through
+// Declared again: PartialType would let a null hoist through, and on update a
+// missing colour does not clear it
 export class UpdateRoleDto extends PartialType(
-  OmitType(CreateRoleDto, ['hoist'] as const),
+  OmitType(CreateRoleDto, ['colour', 'hoist'] as const),
 ) {
+  @IsRoleColour(
+    'Name colour; null clears it, missing leaves it unchanged. Community roles only.',
+  )
+  colour?: string | null;
+
   @IsRoleHoist(
     "Show the role's online members as their own group. Community roles only.",
   )
@@ -19,7 +25,9 @@ export class UpdateRoleDto extends PartialType(
   )
   baseColour?: string | null;
 
-  @IsRoleHoist('As `baseColour`, for `hoist`.')
+  @IsRoleHoist(
+    'The value of `hoist` the editor started from. When sent, an unchanged `hoist` is not written.',
+  )
   baseHoist?: boolean;
 
   @ApiPropertyOptional({

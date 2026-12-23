@@ -12367,7 +12367,7 @@
             "nullable": true
           },
           "userIds": {
-            "description": "Who holds the role. Empty when it has neither a colour nor its own group.",
+            "description": "Who holds the role.",
             "type": "array",
             "items": {
               "type": "string"
@@ -12396,7 +12396,7 @@
         "type": "object",
         "properties": {
           "roles": {
-            "description": "Every role but the default Member one, highest rank first (position, then id).",
+            "description": "The roles that have a colour or are shown separately, and no others, highest rank first (position, then id). A role that loses both drops off the list.",
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RoleStyleDto"
@@ -12484,7 +12484,7 @@
             "type": "string",
             "nullable": true,
             "pattern": "^#[0-9a-fA-F]{6}$",
-            "description": "Name colour; null or missing for none. Community roles only."
+            "description": "Name colour; null clears it, missing leaves it unchanged. Community roles only."
           },
           "hoist": {
             "type": "boolean",
@@ -12498,7 +12498,7 @@
           },
           "baseHoist": {
             "type": "boolean",
-            "description": "As `baseColour`, for `hoist`."
+            "description": "The value of `hoist` the editor started from. When sent, an unchanged `hoist` is not written."
           },
           "baseActions": {
             "type": "array",

@@ -831,14 +831,17 @@ export class CommunityRolesService {
   }
 
   /**
-   * How each role looks in a community and who holds the ones that change how
-   * people look, so clients don't guess from the member pages they have loaded.
-   * Two queries whatever the size.
+   * The roles that change how people look in a community (coloured or shown
+   * separately) and who holds them, so clients don't guess from the member
+   * pages they have loaded. Two queries whatever the size.
    */
   async getRoleStyles(communityId: string): Promise<CommunityRoleStylesDto> {
     const roles = (
       await this.databaseService.role.findMany({
-        where: { communityId },
+        where: {
+          communityId,
+          OR: [{ colour: { not: null } }, { hoist: true }],
+        },
         // Equal positions: lower id first, so every client agrees
         orderBy: [{ position: 'asc' }, { id: 'asc' }],
         select: {
@@ -852,18 +855,18 @@ export class CommunityRolesService {
       })
     ).filter((r) => !(r.isDefault && r.name === DEFAULT_MEMBER_ROLE.name));
 
-    const styled = roles.filter((r) => r.colour || r.hoist).map((r) => r.id);
-    const holders = styled.length
+    const roleIds = roles.map((r) => r.id);
+    const holders = roleIds.length
       ? await this.databaseService.userRoles.findMany({
           where: {
             communityId,
-            roleId: { in: styled },
+            roleId: { in: roleIds },
             isInstanceRole: false,
           },
           select: { userId: true, roleId: true },
         })
       : [];
-    const userIds = new Map<string, string[]>(styled.map((id) => [id, []]));
+    const userIds = new Map<string, string[]>(roleIds.map((id) => [id, []]));
     for (const { roleId, userId } of holders) userIds.get(roleId)?.push(userId);
 
     return {

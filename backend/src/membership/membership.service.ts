@@ -59,6 +59,8 @@ export class MembershipService {
 
   static readonly MAX_SEARCH_LIMIT = 50;
   static readonly MAX_ONLINE_MEMBERS = 1000;
+  /** Longest id list given to one query */
+  private static readonly ID_CHUNK = 10_000;
 
   constructor(
     private readonly databaseService: DatabaseService,
@@ -412,19 +414,10 @@ export class MembershipService {
     if (presence.onlineCount === 0) {
       return { members: [], total: 0, truncated: false };
     }
-    const online = new Set(presence.onlineUserIds);
     const idle = new Set(presence.idleUserIds);
 
     const [memberships, hoisted] = await Promise.all([
-      // Filtered in memory: an id list this long would be slower than the scan
-      this.databaseService.membership.findMany({
-        where: { communityId },
-        select: {
-          userId: true,
-          joinedAt: true,
-          user: { select: { username: true, displayName: true } },
-        },
-      }),
+      this.onlineMemberships(communityId, presence.onlineUserIds),
       this.databaseService.userRoles.findMany({
         where: { communityId, isInstanceRole: false, role: { hoist: true } },
         select: {
@@ -448,7 +441,6 @@ export class MembershipService {
     }
 
     const sorted = memberships
-      .filter((m) => online.has(m.userId))
       .map((m) => ({
         userId: m.userId,
         joinedAt: m.joinedAt,
@@ -479,6 +471,27 @@ export class MembershipService {
       total: sorted.length,
       truncated: sorted.length > shown.length,
     };
+  }
+
+  /** The online members with the names they sort by; offline ones aren't read */
+  private async onlineMemberships(communityId: string, userIds: string[]) {
+    const chunks: string[][] = [];
+    for (let i = 0; i < userIds.length; i += MembershipService.ID_CHUNK) {
+      chunks.push(userIds.slice(i, i + MembershipService.ID_CHUNK));
+    }
+    const found = await Promise.all(
+      chunks.map((ids) =>
+        this.databaseService.membership.findMany({
+          where: { communityId, userId: { in: ids } },
+          select: {
+            userId: true,
+            joinedAt: true,
+            user: { select: { username: true, displayName: true } },
+          },
+        }),
+      ),
+    );
+    return found.flat();
   }
 
   async findAllForUser(userId: string): Promise<MembershipResponseDto[]> {

@@ -1,3 +1,5 @@
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import { RbacActions } from '@prisma/client';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { CommunityRolesService } from '@/roles/community-roles.service';
@@ -81,6 +83,48 @@ describe('Role colour and grouping (e2e)', () => {
       Moderator: [null, true],
       Member: [null, false],
     });
+  });
+
+  it('the migration groups existing community roles, not Member or instance roles', async () => {
+    const c = await scene();
+    const custom = await f.customRole(c.id, 30, []);
+    const namedMember = await f.customRole(c.id, 40, [], 'Member');
+    const instance = await f.instanceRole('Invite Manager');
+    const statements = readFileSync(
+      join(
+        __dirname,
+        '../prisma/migrations/20261222200000_add_role_colour_and_hoist/migration.sql',
+      ),
+      'utf8',
+    )
+      .replace(/^--.*$/gm, '')
+      .split(';')
+      .filter((s) => s.trim());
+
+    const rollback = new Error('rollback');
+    let grouped: Record<string, boolean> = {};
+    await expect(
+      f.db.$transaction(async (tx) => {
+        // Back to the previous migration, for this transaction only
+        await tx.$executeRawUnsafe(
+          'ALTER TABLE "Role" DROP COLUMN "colour", DROP COLUMN "hoist"',
+        );
+        for (const statement of statements) {
+          await tx.$executeRawUnsafe(statement);
+        }
+        const rows = await tx.role.findMany({
+          select: { id: true, hoist: true },
+        });
+        grouped = Object.fromEntries(rows.map((r) => [r.id, r.hoist]));
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
+
+    expect(
+      [c.adminRole, c.modRole, custom, namedMember, c.memberRole, instance].map(
+        (id) => grouped[id],
+      ),
+    ).toEqual([true, true, true, true, false, false]);
   });
 
   it('creates, edits and clears them; a missing field stays', async () => {
@@ -260,6 +304,27 @@ describe('Role colour and grouping (e2e)', () => {
     });
     expect(events).toContainEqual([RoomEvents.ROLE_UPDATED, c.memberRole]);
     expect(events.map(([, roleId]) => roleId)).not.toContain(c.adminRole);
+  });
+
+  it('reset announces a default role it had to create again', async () => {
+    const c = await scene();
+    await f.db.role.delete({ where: { id: c.modRole } });
+    const emit = jest.spyOn(f.app.get(EventEmitter2), 'emit');
+    await f
+      .http()
+      .post(`/api/roles/community/${c.id}/reset-defaults`)
+      .set('Authorization', f.bearer('owner'))
+      .expect(200);
+    const events = emit.mock.calls.map(([event, payload]) => [
+      event,
+      (payload as { roleId: string }).roleId,
+    ]);
+    emit.mockRestore();
+    const made = await f.db.role.findFirstOrThrow({
+      where: { communityId: c.id, name: 'Moderator' },
+    });
+    expect(made.hoist).toBe(true);
+    expect(events).toContainEqual([RoomEvents.ROLE_CREATED, made.id]);
   });
 
   it('every reply that carries roles matches the spec', async () => {

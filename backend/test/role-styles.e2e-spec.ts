@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { RbacActions } from '@prisma/client';
+import { Client } from 'pg';
 import { PresenceService } from '@/presence/presence.service';
 import { expectNoSensitiveUserFields } from '@/test-utils';
 import { authzFixture, AuthzFixture, unique } from './helpers/authz-fixture';
@@ -104,12 +105,13 @@ describe('Role styles and online members (e2e)', () => {
     await f.http().get(`/api/membership/community/${c.id}/online`).expect(401);
   });
 
-  it('lists every role but Member, with holders only where it shows', async () => {
+  it('lists only coloured or grouped roles, with their holders', async () => {
     const c = await scene();
     const plain = await f.customRole(c.id, 30, [], unique('plain'));
     const coloured = await f.customRole(c.id, 30, [], unique('coloured'));
-    await f.db.role.update({
-      where: { id: coloured },
+    const other = await f.customRole(c.id, 30, [], unique('other'));
+    await f.db.role.updateMany({
+      where: { id: { in: [coloured, other] } },
       data: { colour: '#112233' },
     });
     await f.give(c.id, 'member', plain);
@@ -122,7 +124,7 @@ describe('Role styles and online members (e2e)', () => {
       c.adminRole,
       c.modRole,
       // Equal positions: lower id first
-      ...[plain, coloured].sort(),
+      ...[coloured, other].sort(),
     ]);
     const by = Object.fromEntries(roles.map((r) => [r.id, r]));
     expect(by[c.modRole]).toMatchObject({
@@ -130,12 +132,94 @@ describe('Role styles and online members (e2e)', () => {
       colour: null,
       userIds: [f.id.mod],
     });
-    expect(by[plain].userIds).toEqual([]);
+    expect(by[other].userIds).toEqual([]);
     expect(by[coloured]).toMatchObject({
       colour: '#112233',
       hoist: false,
       userIds: [f.id.member],
     });
+
+    // Losing both takes a role off the list
+    await f
+      .http()
+      .put(`/api/roles/community/${c.id}/${c.modRole}`)
+      .set('Authorization', f.bearer('owner'))
+      .send({ hoist: false })
+      .expect(200);
+    const after = await styles(c.id, 'member').expect(200);
+    expect((after.body as Styles).roles.map((r) => r.id)).not.toContain(
+      c.modRole,
+    );
+  });
+
+  it('puts each person in their highest group, groups in rank order', async () => {
+    const c = await scene();
+    // Named so that name order alone would give another order
+    const name = (who: Who, displayName: string) =>
+      f.db.user.update({ where: { id: f.id[who] }, data: { displayName } });
+    await name('outsider', 'ccc admin');
+    await name('mod', 'bbb both');
+    await name('member', 'aaa moderator');
+    await f.join(c.id, 'outsider');
+    await f.give(c.id, 'outsider', c.adminRole);
+    await f.give(c.id, 'mod', c.adminRole);
+    await f.give(c.id, 'member', c.modRole);
+    await connect(f.id.outsider, f.id.mod, f.id.member);
+
+    const res = await online(c.id, 'member').expect(200);
+    expect((res.body as Online).members.map((m) => m.userId)).toEqual([
+      // Both admins (one also a moderator) by name, then the moderator
+      f.id.mod,
+      f.id.outsider,
+      f.id.member,
+    ]);
+  });
+
+  it('runs the same queries whatever the size, never naming offline members', async () => {
+    const c = await scene();
+    await connect(f.id.member);
+    const sql = async (get: typeof online) => {
+      // The first call may fill the permission cache
+      await get(c.id, 'member').expect(200);
+      const spy = jest.spyOn(Client.prototype, 'query');
+      try {
+        await get(c.id, 'member').expect(200);
+        return spy.mock.calls.map((call) => {
+          const [query, values] = call as unknown as [
+            string | { text: string; values?: unknown[] },
+            unknown[]?,
+          ];
+          return typeof query === 'string'
+            ? { text: query, values: values ?? [] }
+            : { text: query.text, values: query.values ?? values ?? [] };
+        });
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    const before = { online: await sql(online), styles: await sql(styles) };
+    expect(before.online.length).toBeGreaterThan(0);
+
+    const crowd: string[] = Array.from({ length: 50 }, () => randomUUID());
+    await f.db.user.createMany({
+      data: crowd.map((id) => ({ id, username: id, hashedPassword: 'x' })),
+    });
+    await f.db.membership.createMany({
+      data: crowd.map((userId) => ({ userId, communityId: c.id })),
+    });
+    const after = { online: await sql(online), styles: await sql(styles) };
+
+    expect(after.online).toHaveLength(before.online.length);
+    expect(after.styles).toHaveLength(before.styles.length);
+    const userReads = after.online.filter((q) =>
+      /FROM "public"\."User"/.test(q.text),
+    );
+    expect(userReads.length).toBeGreaterThan(0);
+    for (const q of userReads) {
+      expect(
+        q.values.flat().filter((v) => crowd.includes(v as string)),
+      ).toEqual([]);
+    }
   });
 
   it('lists who is online, grouped first, with public fields only', async () => {
