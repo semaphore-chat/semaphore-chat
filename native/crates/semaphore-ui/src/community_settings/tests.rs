@@ -611,6 +611,7 @@ fn ended(ends: &[(AdminActionKind, Option<&str>, u64, Option<&str>)]) -> AdminOp
                 action: act(*kind, *target),
                 seq: *seq,
                 error: message.map(error),
+                merged: false,
             })
             .collect(),
         ..AdminOp::default()

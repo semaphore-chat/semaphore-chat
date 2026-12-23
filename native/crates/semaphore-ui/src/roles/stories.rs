@@ -13,10 +13,10 @@ use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
-    AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView, ChannelPreset,
-    DetectedPreset, ErrorView, LoadState, MemberRolesView, NotAllowed, OverwriteRoleOption,
-    OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleMembersView,
-    RoleRow, RolesView, UserView,
+    AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp,
+    ChannelOverwritesView, ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView,
+    NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess,
+    RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
 };
 use semaphore_design::lounge::RADIUS_CARD;
 
@@ -611,6 +611,8 @@ fn overwrites(
             .collect(),
         detected: found,
         preset_access,
+        revision: Some("revision-1".into()),
+        rereading: false,
         op: op(actions),
     }
 }
@@ -640,7 +642,10 @@ fn overrides(
     cx: &mut App,
     tweak: impl FnOnce(&mut ChannelOverrides, &mut Context<ChannelOverrides>),
 ) -> AnyView {
+    // What the user chose on: read, with nothing running or failed.
     let quiet = ChannelOverwritesView {
+        state: LoadState::Ready,
+        rereading: false,
         op: AdminOp::default(),
         ..view.clone()
     };
@@ -658,6 +663,40 @@ fn overrides(
 
 fn ready(viewer: Viewer, rows: Vec<OverwriteRow>, found: DetectedPreset) -> ChannelOverwritesView {
     overwrites(viewer, LoadState::Ready, rows, found, true, Vec::new())
+}
+
+/// Read-only chosen and saved, refused because the set changed, the set now as `state` says.
+fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
+    let mut refused = failed(
+        K::ReplaceOverwrites,
+        Some("ch-1"),
+        "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
+    );
+    if let Some(error) = refused.error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    let mut view = ChannelOverwritesView {
+        rereading,
+        ..overwrites(
+            Viewer::Owner,
+            state,
+            Vec::new(),
+            detected(ChannelPreset::Normal, &[], true),
+            true,
+            vec![refused.clone()],
+        )
+    };
+    // The end of the save the editor sends below.
+    view.op.finished.push(AdminActionOutcome {
+        action: refused.action,
+        seq: 1,
+        error: refused.error,
+        merged: false,
+    });
+    overrides(view, cx, |editor, cx| {
+        editor.choose(super::Card::ReadOnly, cx);
+        editor.save(cx);
+    })
 }
 
 use AdminActionKind as K;
@@ -725,6 +764,28 @@ pub(super) fn all() -> Vec<Story> {
         }),
         ("roles-member", |_, w, cx| {
             panel(roles_for(Viewer::Member, base_roles()), w, cx, |_, _, _| {})
+        }),
+        ("roles-merged", |_, w, cx| {
+            let view = roles_for(Viewer::Owner, base_roles());
+            panel(view.clone(), w, cx, |panel, _, cx| {
+                let action = super::rules::role_action(K::UpdateRole, Some("r-hosts"));
+                panel.send(
+                    action.clone(),
+                    super::RolesEvent::Update {
+                        role_id: "r-hosts".into(),
+                        patch: Default::default(),
+                    },
+                    cx,
+                );
+                let mut saved = view;
+                saved.op.finished = vec![AdminActionOutcome {
+                    action,
+                    seq: 1,
+                    error: None,
+                    merged: true,
+                }];
+                panel.set_roles(saved, cx);
+            })
         }),
         ("roles-reorder-busy", |_, w, cx| {
             let view = with_op(
@@ -1265,6 +1326,20 @@ pub(super) fn all() -> Vec<Story> {
                 cx,
                 |editor, cx| editor.choose(super::Card::ReadOnly, cx),
             )
+        }),
+        // Someone else saved first: the choice stays, to check and save again.
+        ("overrides-conflict", |_, _, cx| {
+            refused_save(LoadState::Ready, false, cx)
+        }),
+        // Refused, and the set not read again yet: nothing is "Now saved", Save is off.
+        ("overrides-conflict-reading", |_, _, cx| {
+            refused_save(LoadState::Ready, true, cx)
+        }),
+        ("overrides-conflict-unread", |_, _, cx| {
+            let state = LoadState::Failed {
+                error: error("NETWORK", "The server couldn't be reached."),
+            };
+            refused_save(state, false, cx)
         }),
         ("overrides-error", |_, _, cx| {
             overrides(

@@ -176,6 +176,7 @@ fn ended(kind: K, target: &str, seq: u64, message: Option<&str>) -> AdminOp {
             action: state(kind, target).action,
             seq,
             error: message.map(server_error),
+            merged: false,
         }],
         ..AdminOp::default()
     }

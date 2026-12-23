@@ -70,6 +70,35 @@ class ChannelPermissionsScreensTest {
         assertEquals(listOf("crew"), posters)
     }
 
+    private fun showRefused(readingAgain: Boolean) = show {
+        ChannelPermissionsScreen(
+            ChannelPermissionsModel(
+                general,
+                Load.Ready(info),
+                draft = PresetChoice(PresetCard.Normal),
+                conflict = "Changed meanwhile.",
+                readingAgain = readingAgain,
+            ),
+            ChannelPermissionsActions(),
+            onBack = {},
+        )
+    }
+
+    @Test
+    fun aRefusedSaveShowsTheStoredSetOnceItIsRead() {
+        showRefused(readingAgain = false)
+        rule.onNodeWithText(ChannelPermissionsText.NOW_SAVED, substring = true).assertExists()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertIsEnabled()
+    }
+
+    @Test
+    fun whileTheSetIsReadAgainNothingIsNowSavedAndSaveIsOff() {
+        showRefused(readingAgain = true)
+        rule.onNodeWithText("Changed meanwhile.", substring = true).assertExists()
+        rule.onNodeWithText(ChannelPermissionsText.NOW_SAVED, substring = true).assertDoesNotExist()
+        rule.onNodeWithTag(SettingsTags.SAVE).assertIsNotEnabled()
+    }
+
     @Test
     fun withoutTheRightItIsReadOnlyAndShowsOnlyWhoPosts() {
         show { ChannelPermissionsScreen(ChannelPermissionsModel(general, Load.Ready(info.copy(editable = false))), ChannelPermissionsActions(), onBack = {}) }

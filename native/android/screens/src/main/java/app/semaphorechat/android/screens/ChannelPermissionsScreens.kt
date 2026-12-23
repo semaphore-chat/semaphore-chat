@@ -54,6 +54,7 @@ fun ChannelPermissionsScreen(model: ChannelPermissionsModel, actions: ChannelPer
                     text = model.saveError ?: if (model.flagged) SettingsText.CAREFUL else SettingsText.unsaved(1),
                     danger = model.saveError != null || model.flagged,
                     saving = model.saving,
+                    canSave = !model.readingAgain,
                     onReset = actions.onReset,
                     onSave = actions.onSave,
                 )
@@ -82,7 +83,16 @@ private fun PermissionsFields(model: ChannelPermissionsModel, info: ChannelPermi
     val editable = model.editable
     model.notice?.let { Alert(AlertSeverity.Success, it) }
     if (!info.editable) Alert(AlertSeverity.Info, ChannelPermissionsText.READ_ONLY)
-    if (model.changedElsewhere) Alert(AlertSeverity.Warning, ChannelPermissionsText.CHANGED_ELSEWHERE)
+    fun withStored(message: String) = (listOf(message, ChannelPermissionsText.NOW_SAVED) + storedSetLines(info)).joinToString("\n")
+    val useTheirs = AlertAction(ChannelPermissionsText.USE_THEIRS, actions.onReset)
+    model.conflict?.let { message ->
+        if (model.readingAgain) {
+            Alert(AlertSeverity.Danger, message)
+        } else {
+            Alert(AlertSeverity.Danger, withStored(message), action = useTheirs)
+        }
+    }
+    if (model.changedElsewhere) Alert(AlertSeverity.Warning, withStored(ChannelPermissionsText.CHANGED_ELSEWHERE), action = useTheirs)
     RadioGroup(
         label = ChannelPermissionsText.PRESET,
         value = choice.card.name,

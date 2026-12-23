@@ -35,6 +35,7 @@ import app.semaphorechat.android.screens.InstanceUserRow
 import app.semaphorechat.android.screens.PermissionGroup
 import app.semaphorechat.android.screens.RoleDraftValues
 import app.semaphorechat.android.screens.ROLE_NAME_MAX
+import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.RoleUserRow
 import app.semaphorechat.android.screens.StorageFilter
 import app.semaphorechat.android.screens.StorageRowModel
@@ -179,7 +180,8 @@ interface InstanceAdminBackend {
     suspend fun forceDeleteCommunity(communityId: String)
     fun instanceRoles(): InstanceRolesRead
     suspend fun createInstanceRole(draft: RoleDraftValues)
-    suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues)
+    /** True when the server kept changes another admin made meanwhile. */
+    suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues): Boolean
     suspend fun deleteInstanceRole(roleId: String)
     fun roleUsers(roleId: String): Load<List<RoleUserRow>>
     fun storage(minPercent: Int): StorageRead
@@ -628,11 +630,11 @@ class CoreInstanceAdmin(
     }
 
     override suspend fun createInstanceRole(draft: RoleDraftValues) {
-        core.createInstanceRole(InstanceRoleDraft(draft.name, draft.actions))
+        core.createInstanceRole(InstanceRoleDraft(draft.name, draft.actions, draft.baseName, draft.baseActions))
     }
 
     override suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues) =
-        core.updateInstanceRole(roleId, InstanceRoleDraft(draft.name, draft.actions))
+        core.updateInstanceRole(roleId, InstanceRoleDraft(draft.name, draft.actions, draft.baseName, draft.baseActions))
 
     override suspend fun deleteInstanceRole(roleId: String) = core.deleteInstanceRole(roleId)
 
@@ -1385,8 +1387,28 @@ class InstanceAdminStore(
                     )
                     else -> fresh
                 }
+                // An editor nothing was changed in follows its role: what it opened on may have been an old read.
+                val editor = state.value.roles.editor
+                val role = (rows as? Load.Ready)?.value?.firstOrNull { it.id == editor?.roleId }
+                val follows = editor != null && role != null && !editor.busy && !editor.isDirty()
                 state.value = state.value.copy(
-                    roles = state.value.roles.copy(rows = rows, grantable = read.grantable, groups = read.groups),
+                    roles = state.value.roles.copy(
+                        rows = rows,
+                        grantable = read.grantable,
+                        groups = read.groups,
+                        editor = if (follows) {
+                            editor!!.copy(
+                                isDefault = role!!.isDefault,
+                                editable = role.editable,
+                                name = role.name,
+                                originalName = role.name,
+                                actions = role.actions.toSet(),
+                                originalActions = role.actions.toSet(),
+                            )
+                        } else {
+                            editor
+                        },
+                    ),
                 )
             }
             settlePendingRole()
@@ -1419,7 +1441,7 @@ class InstanceAdminStore(
         state.value.roles.editor?.let { open ->
             if (!state.value.roles.editorLoading && open.roleId == roleId && (open.roleId != null || (isNew && open.isNew))) return
         }
-        synchronized(lock) { state.value = state.value.copy(section = InstanceAdminSection.Roles) }
+        synchronized(lock) { state.value = state.value.copy(section = InstanceAdminSection.Roles, roles = state.value.roles.copy(notice = null)) }
         val current = state.value.roles
         val role = if (isNew) null else (current.rows as? Load.Ready)?.value?.firstOrNull { it.id == roleId }
         if (!isNew && role == null) {
@@ -1495,13 +1517,17 @@ class InstanceAdminStore(
     }
 
     /** The editor back to the saved role (or an empty new one). */
-    fun resetRole(): Unit = synchronized(lock) {
-        val editor = state.value.roles.editor ?: return
-        if (editor.busy) return
-        val reset = editor.copy(
-            name = editor.originalName.orEmpty(), actions = editor.originalActions, touched = false, error = null, flagged = false,
-        )
-        state.value = state.value.copy(roles = state.value.roles.copy(editor = reset))
+    fun resetRole() {
+        synchronized(lock) {
+            val editor = state.value.roles.editor ?: return
+            if (editor.busy) return
+            val reset = editor.copy(
+                name = editor.originalName.orEmpty(), actions = editor.originalActions, touched = false, error = null, flagged = false,
+            )
+            state.value = state.value.copy(roles = state.value.roles.copy(editor = reset))
+        }
+        // The role may have changed under the edits: untouched now, the editor follows it.
+        readRoles()
     }
 
     fun toggleRoleGroup(label: String): Unit = synchronized(lock) {
@@ -1530,8 +1556,9 @@ class InstanceAdminStore(
             state.value = state.value.copy(roles = state.value.roles.copy(editor = editor.copy(busy = true, error = null)))
         }
         scope.launch {
+            var merged = false
             val failure = try {
-                if (roleId == null) backend.createInstanceRole(draft) else backend.updateInstanceRole(roleId, draft)
+                if (roleId == null) backend.createInstanceRole(draft) else merged = backend.updateInstanceRole(roleId, draft)
                 null
             } catch (error: CoreException) {
                 error
@@ -1541,6 +1568,7 @@ class InstanceAdminStore(
                 val current = state.value.roles.editor
                 state.value = state.value.copy(
                     roles = state.value.roles.copy(
+                        notice = if (merged) RoleText.MERGED else state.value.roles.notice,
                         editor = when {
                             // Only the editor this save came from: another role's page may be open by now.
                             current == null || (current.roleId ?: NEW_ROLE_KEY) != key -> current

@@ -939,7 +939,7 @@ impl AppRoot {
                 }),
             InstanceRolesEvent::Update { role_id, draft } => self
                 .admin_command("saving an instance role", async move {
-                    core.update_instance_role(role_id, draft).await
+                    core.update_instance_role(role_id, draft).await.map(|_| ())
                 }),
             InstanceRolesEvent::Delete { role_id } => self
                 .admin_command("deleting an instance role", async move {

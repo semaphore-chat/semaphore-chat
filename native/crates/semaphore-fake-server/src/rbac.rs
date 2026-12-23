@@ -186,6 +186,25 @@ pub fn role_uuid(readable: &str) -> String {
 }
 
 /// The action's wire value.
+/// `mergeActions`: what an editor who opened with `base` and saved `next` switched on and off,
+/// applied to what is stored (`current`).
+pub(crate) fn merge_actions(current: &[String], base: &[String], next: &[String]) -> Vec<String> {
+    let mut merged: Vec<String> = Vec::new();
+    for action in current
+        .iter()
+        .chain(next.iter().filter(|action| !base.contains(action)))
+    {
+        let removed = base.contains(action) && !next.contains(action);
+        if !removed && !merged.contains(action) {
+            merged.push(action.clone());
+        }
+    }
+    merged
+}
+
+/// What the server says when a merged role edit would leave no permissions.
+pub(crate) const MERGE_EMPTY: &str = "Together with another change this would leave the role without permissions, reload and try again";
+
 pub(crate) fn action(name: &str) -> RbacAction {
     serde_json::from_value(Value::String(name.to_owned()))
         .unwrap_or_else(|_| RbacAction::Unknown(name.to_owned()))

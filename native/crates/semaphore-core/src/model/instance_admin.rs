@@ -487,6 +487,12 @@ pub struct InstanceRolesView {
 pub struct InstanceRoleDraft {
     pub name: String,
     pub actions: Vec<String>,
+    /// An edit's name as the editor opened it: an unchanged name isn't sent, so it can't undo a
+    /// rename made meanwhile. `None` for a new role.
+    pub base_name: Option<String>,
+    /// An edit's actions as the editor opened them: unchanged ones aren't sent, changed ones go
+    /// with these so the server applies only the difference. `None` for a new role.
+    pub base_actions: Option<Vec<String>>,
 }
 
 /// `Core::instance_role_users`. `ViewKey::InstanceRoleUsers { role_id }`.

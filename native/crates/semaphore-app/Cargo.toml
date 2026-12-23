@@ -57,6 +57,7 @@ embed-resource = "3"
 raw-window-handle = "0.6"
 
 [dev-dependencies]
+semaphore-fake-server = { path = "../semaphore-fake-server" }
 # `conversation/reopen_tests.rs` runs the pane against core's fake server (`semaphore-core/tests/common`).
 async-trait.workspace = true
 semaphore-wire.workspace = true
