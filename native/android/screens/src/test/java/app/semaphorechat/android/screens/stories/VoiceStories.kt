@@ -403,6 +403,10 @@ val VOICE_STORIES: List<Story> = listOf(
     },
     Story("screen-voice-sheet-self") { Call(sheetOn(CLEAN(3), "u-0", moderator = true)) },
     Story("screen-voice-sheet-moderator") { Call(sheetOn(CLEAN(4), "u-1", moderator = true)) },
+    Story("screen-voice-sheet-moderator-outranked") {
+        val people = CLEAN(3).map { if (it.id == "u-1") it.copy(mayModerate = false) else it }
+        Call(sheetOn(people, "u-1", moderator = true))
+    },
     Story("screen-voice-sheet-moderator-server-muted") {
         val people = voiceRoom(6).map { if (it.id == "u-5") it.copy(shareAudio = false) else it }
         Call(sheetOn(people, "u-5", moderator = true))

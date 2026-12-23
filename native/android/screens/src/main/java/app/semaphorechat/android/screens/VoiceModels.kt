@@ -71,7 +71,8 @@ data class VoiceCallModel(
 
 /**
  * What a moderator may do to others in this channel call. Both come from the same right
- * (`MUTE_PARTICIPANT`); the server also checks rank, so an action shown can still be refused.
+ * (`MUTE_PARTICIPANT`); neither shows on someone presence says is out of reach
+ * (`VoiceParticipant.mayModerate`), and the server checks rank too, so one shown can be refused.
  */
 data class CallModeration(val canServerMute: Boolean = false, val canRemove: Boolean = false)
 
