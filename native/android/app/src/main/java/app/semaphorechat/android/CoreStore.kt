@@ -968,7 +968,7 @@ class CoreStore(
         val everything = requested || only.any { it == null }
         val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
-        only.filterNotNull().toSet().forEach { id -> if (id in channelStates) loadChannelLevels(id) }
+        only.filterNotNull().toSet().forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
         // The names' colours: only when the role styles changed, as `author_colours` copies them all.
         val stylesTouched = views.mapNotNull { (it as? ViewKey.RoleStyles)?.communityId }.toSet()
         authorColourStates.forEach { (id, state) ->
