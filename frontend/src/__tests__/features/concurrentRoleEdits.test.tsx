@@ -68,6 +68,15 @@ describe('role edit helpers', () => {
     expect(roleUpdateBody(opened, { name: 'Host', actions: ['A'] })).toEqual({ name: 'Host', actions: ['A'], baseActions: ['A'] });
   });
 
+  it('sends colour and grouping only when changed, each with what it started from', () => {
+    const opened = { name: 'Helper', actions: ['A'], colour: '#111111', hoist: false };
+    const same = { actions: ['A'], baseActions: ['A'] };
+    expect(roleUpdateBody(opened, { name: 'Helper', actions: ['A'], colour: '#111111', hoist: false })).toEqual(same);
+    expect(roleUpdateBody(opened, { name: 'Helper', actions: ['A'], colour: null, hoist: false })).toEqual({ ...same, colour: null, baseColour: '#111111' });
+    expect(roleUpdateBody(opened, { name: 'Helper', actions: ['A'], hoist: true })).toEqual({ ...same, hoist: true, baseHoist: false });
+    expect(roleUpdateBody(opened, { name: 'Helper', actions: ['A'] })).toEqual(same);
+  });
+
   it('ignores order when telling whether something else was kept', () => {
     expect(keptOtherChanges(['A', 'B'], ['B', 'A'])).toBe(false);
     expect(keptOtherChanges(['A'], ['A', 'B'])).toBe(true);

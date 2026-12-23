@@ -1744,6 +1744,7 @@ pub(super) mod tests {
         cx.update_window(rig.window, |_, window, cx| {
             rig.root.update(cx, |root, cx| {
                 let model = ParticipantMenuModel {
+                    soundboard_muted: false,
                     participant: ParticipantView::default(),
                     volume_percent: 100,
                     screen_share_volume_percent: 100,

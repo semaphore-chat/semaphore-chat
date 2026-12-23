@@ -8,7 +8,8 @@ use super::incoming::{
 };
 use super::menu::{ParticipantMenu, ParticipantMenuModel, VoiceMenuModeration};
 use super::soundboard::SoundboardBar;
-use super::stories::{camera, model, person, stage_entity};
+use super::stories::{camera, model, person, stage_entity, stage_entity_as_is};
+use super::{QualityLevel, VoiceStageModel};
 use crate::kit::{Variant, text};
 use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
@@ -16,7 +17,8 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
     CAMERA_NOT_ALLOWED, ConnectionQuality, ErrorView, IncomingCallView, JoinFailure,
-    JoinFailureClass, LoadState, LocalShare, MediaDiagnostics, ParticipantView, SoundboardSound,
+    JoinFailureClass, LoadState, LocalShare, MediaDiagnostics, ParticipantView, PlayingSoundView,
+    SoundboardBlocked, SoundboardSound,
     SoundboardView, UserView, VoiceDiagnosticEvent, VoiceDiagnosticsView, VoiceModerationCaps,
     VoiceStatus, VoiceView,
 };
@@ -255,6 +257,7 @@ fn menu_story(
         kick,
         false,
         false,
+        false,
         window,
         cx,
     )
@@ -270,6 +273,7 @@ fn menu_story_with(
     kick: Option<(&'static str, bool, Option<&'static str>)>,
     timeout_open: bool,
     bottom: bool,
+    soundboard_muted: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyView {
@@ -313,6 +317,7 @@ fn menu_story_with(
                 participant: target,
                 volume_percent,
                 screen_share_volume_percent: 100,
+                soundboard_muted,
                 caps,
                 in_channel,
                 moderation,
@@ -390,6 +395,7 @@ fn menu_kick_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         None,
         false,
         false,
+        false,
         window,
         cx,
     )
@@ -406,6 +412,7 @@ fn menu_timeout_bottom(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyVi
         None,
         true,
         true,
+        false,
         window,
         cx,
     )
@@ -449,6 +456,7 @@ fn menu_timeout_open(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView
         None,
         true,
         false,
+        false,
         window,
         cx,
     )
@@ -469,6 +477,7 @@ fn menu_timed_out(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         None,
         false,
         false,
+        false,
         window,
         cx,
     )
@@ -487,6 +496,7 @@ fn menu_ban_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         moderation,
         true,
         None,
+        false,
         false,
         false,
         window,
@@ -763,6 +773,117 @@ fn soundboard_starting(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyVi
     soundboard_story(view, window, cx)
 }
 
+fn soundboard_cooldown(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut view = board(LoadState::Ready, some_sounds());
+    view.cooldown_until_ms = Some(1_000);
+    soundboard_story(view, window, cx)
+}
+
+fn soundboard_blocked_story(
+    blocked: SoundboardBlocked,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let mut view = board(LoadState::Ready, some_sounds());
+    view.blocked = Some(blocked);
+    soundboard_story(view, window, cx)
+}
+
+fn soundboard_deafened(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    soundboard_blocked_story(SoundboardBlocked::Deafened, window, cx)
+}
+
+fn soundboard_server_muted(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    soundboard_blocked_story(SoundboardBlocked::ServerMuted, window, cx)
+}
+
+fn soundboard_cannot_speak(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    soundboard_blocked_story(SoundboardBlocked::CannotSpeak, window, cx)
+}
+
+fn soundboard_long_stop(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let name = "A sound with a really long name that goes on and on";
+    let mut view = board(LoadState::Ready, vec![sound(1, name, None)]);
+    view.playing = Some("s1".into());
+    soundboard_story(view, window, cx)
+}
+
+/// Sound badges on tiles: with an emoji, without one, and a long name.
+fn sound_badges(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = model(people());
+    let playing = |index: usize, name: &str, emoji: Option<&str>| PlayingSoundView {
+        play_id: format!("play-{index}"),
+        user_id: person(index).user.id,
+        name: name.into(),
+        emoji: emoji.map(str::to_owned),
+    };
+    call.voice.sounds_playing = vec![
+        playing(0, "Airhorn", Some("\u{1f4ef}")),
+        playing(1, "Bruh", None),
+        playing(
+            2,
+            "A sound with a really long name that goes on and on",
+            Some("\u{1f3ba}"),
+        ),
+    ];
+    stage_entity(call, window, cx).into()
+}
+
+/// One person playing a sound on a tile that also has the stage's own marks or buttons at its top
+/// left: their camera alone, a camera not watched, and a poor connection.
+fn sounding(camera_on: bool) -> VoiceStageModel {
+    let mut person = person(1);
+    person.muted = true;
+    person.camera = camera_on.then(|| camera(1)).flatten();
+    let user_id = person.user.id.clone();
+    let mut call = model(vec![person]);
+    call.voice.sounds_playing = vec![PlayingSoundView {
+        play_id: "play-1".into(),
+        user_id,
+        name: "A sound with a really long name that goes on and on".into(),
+        emoji: Some("\u{1f4ef}".into()),
+    }];
+    call
+}
+
+fn sound_badge_camera_alone(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_entity(sounding(true), window, cx).into()
+}
+
+fn sound_badge_unwatched(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    stage_entity_as_is(sounding(true), window, cx).into()
+}
+
+fn sound_badge_poor_connection(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut call = sounding(false);
+    let identity = call.voice.participants[0].identity.clone();
+    call.quality.insert(identity, QualityLevel::Poor);
+    stage_entity(call, window, cx).into()
+}
+
+/// The sound was deleted while it plays: Stop stays.
+fn soundboard_deleted_stop(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut view = board(LoadState::Ready, some_sounds());
+    view.playing = Some("deleted".into());
+    soundboard_story(view, window, cx)
+}
+
+fn menu_soundboard_muted(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    menu_story_with(
+        person(2),
+        100,
+        MEMBER,
+        VoiceMenuModeration::default(),
+        true,
+        None,
+        false,
+        false,
+        true,
+        window,
+        cx,
+    )
+}
+
 fn soundboard_play_error(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut view = board(LoadState::Ready, some_sounds());
     view.error = Some(failure("the call refused the soundboard track"));
@@ -934,6 +1055,7 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-menu-mute-only", menu_mute_only),
         Story::new("voice-menu-kick-only", menu_kick_only),
         Story::new("voice-menu-silenced", menu_silenced),
+        Story::new("voice-menu-soundboard-muted", menu_soundboard_muted),
         Story::new("voice-menu-loud", menu_loud),
         Story::new("voice-menu-dm", menu_dm),
         Story::new("voice-menu-screen-share", menu_screen_share),
@@ -961,6 +1083,19 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-soundboard-many", soundboard_many),
         Story::new("voice-soundboard-starting", soundboard_starting),
         Story::new("voice-soundboard-play-error", soundboard_play_error),
+        Story::new("voice-soundboard-cooldown", soundboard_cooldown),
+        Story::new("voice-soundboard-deafened", soundboard_deafened),
+        Story::new("voice-soundboard-server-muted", soundboard_server_muted),
+        Story::new("voice-soundboard-cannot-speak", soundboard_cannot_speak),
+        Story::new("voice-soundboard-long-stop", soundboard_long_stop),
+        Story::new("voice-sound-badges", sound_badges),
+        Story::new("voice-sound-badge-camera-alone", sound_badge_camera_alone),
+        Story::new("voice-sound-badge-unwatched", sound_badge_unwatched),
+        Story::new(
+            "voice-sound-badge-poor-connection",
+            sound_badge_poor_connection,
+        ),
+        Story::new("voice-soundboard-deleted-stop", soundboard_deleted_stop),
         Story::new("voice-debug-disconnected", debug_disconnected),
         Story::new("voice-debug-connecting", debug_connecting),
         Story::new("voice-debug-connected", debug_connected),

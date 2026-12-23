@@ -41,6 +41,7 @@ import {
   personColour,
   safeHref,
   useAnnounce,
+  useRoleColour,
   useToasts,
   type MentionSegment,
   type MessageRowFocus,
@@ -51,6 +52,7 @@ import { useReactionPeople, type ReactionPerson } from '../../../../data/chat/us
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
 import { useMessagePermissions } from '../../../../hooks/useMessagePermissions';
+import { useAuthorColour } from '../../../../data/roleStyles';
 import { useMessageActions } from '../../../../data/chat/useMessageActions';
 import { toSegments, type ToSegmentsOptions } from '../../../../data/chat/toSegments';
 import {
@@ -203,9 +205,11 @@ function Quote({ replyTo }: { replyTo: NonNullable<Message['replyTo']> }): JSX.E
   const shared = useShared();
   const quote = toQuoteView(replyTo)!;
   const { name } = useUserName(quote.deleted ? null : quote.authorId);
+  const colour = useRoleColour(useAuthorColour(shared.communityId, quote.deleted ? null : quote.authorId));
   return (
     <MessageQuote
       author={name ?? quote.authorId ?? 'Unknown'}
+      authorColour={colour}
       line={quote.line}
       deleted={quote.deleted}
       onOpen={() => shared.showMessage(quote.id)}
@@ -616,6 +620,7 @@ function ChatRowBody({
   const isWebhook = !!message.webhook;
   const author = useUserName(isWebhook ? null : message.authorId);
   const { blobUrl: avatar } = useAuthenticatedImage(isWebhook ? null : author.avatarFileId);
+  const authorColour = useRoleColour(useAuthorColour(shared.communityId, isWebhook ? null : message.authorId));
   const view = toRowView(message, { author, me: shared.me, dayShownAbove });
   const segments = useMemo(
     () => toSegments(message.spans, { ...shared.segments, me: shared.me }),
@@ -671,6 +676,7 @@ function ChatRowBody({
       {showUnreadDivider && <ListSeparator variant="unread" label={UNREAD_LABEL} />}
       <MessageRow
         author={view.author}
+        authorColour={authorColour}
         avatarSrc={(loadRemote ? view.webhookAvatar : undefined) ?? avatar ?? undefined}
         // A person's colour from their id; a webhook keeps the neutral fill.
         avatarColour={isWebhook ? undefined : personColour(authorId)}

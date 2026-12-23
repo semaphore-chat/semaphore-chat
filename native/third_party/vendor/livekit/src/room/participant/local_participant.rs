@@ -54,18 +54,24 @@ use tokio::time::timeout;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Semaphore patch: the layers announced for a backup codec, numbered by
-/// spatial layer, low to high. The SFU numbers a codec's layers only once its
-/// media arrives, and until then maps a viewer's request through these: left
-/// at 0, a two-layer track's request maps to no layer, the backup is never
-/// asked for, and a viewer that needs it waits forever.
+/// Semaphore patch: what is announced for a backup codec before it is
+/// published: one layer, the top one's size and bitrate, as HIGH. The SFU
+/// (1.14 on) drops the layer numbers a client sends and maps a viewer's
+/// request through the announced layers, all numbered 0: with two layers
+/// announced there is no HIGH, the request maps to none and the backup is
+/// never asked for. One HIGH layer matches any request. `publish_backup_codec`
+/// sends the real layers, which replace this one.
+/// livekit/livekit#5340 numbers the layers on the server instead.
 fn unpublished_codec_layers(layers: &[proto::VideoLayer]) -> Vec<proto::VideoLayer> {
-    let mut layers = layers.to_vec();
-    layers.sort_by_key(|layer| layer.quality);
-    for (index, layer) in layers.iter_mut().enumerate() {
-        layer.spatial_layer = index as i32;
-    }
     layers
+        .iter()
+        .max_by_key(|layer| layer.quality)
+        .map(|top| proto::VideoLayer {
+            quality: proto::VideoQuality::High as i32,
+            ..top.clone()
+        })
+        .into_iter()
+        .collect()
 }
 
 type LocalTrackPublishedHandler = Box<dyn Fn(LocalParticipant, LocalTrackPublication) + Send>;

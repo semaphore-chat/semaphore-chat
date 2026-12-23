@@ -477,6 +477,7 @@ export class LivekitController {
     res.setHeader('Content-Security-Policy', STORED_FILE_CSP);
     res.setHeader('Cache-Control', 'private, max-age=3600'); // immutable while it exists
     res.sendFile(snapshotPath, (err) => {
+      void snapshot.release();
       if (err && !res.headersSent) {
         this.logger.error(`Error serving snapshot ${snapshotId}:`, err);
         res.status(404).send('Snapshot not found');

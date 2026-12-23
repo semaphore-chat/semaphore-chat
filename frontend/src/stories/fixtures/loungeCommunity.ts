@@ -161,13 +161,17 @@ export const AWAY: MemberSummary[] = [
 const ROLE_POSITIONS: Record<string, number> = { Admin: 0, Moderators: 1, 'Event hosts': 2 };
 
 /** Members as the island lists them: `groupMembers` over their roles (the role name stands for the role id). */
-export function groupedMembers(members: readonly MemberSummary[]): MemberGroup[] {
+export function groupedMembers(members: readonly (MemberSummary & { roleGrouped?: boolean })[]): MemberGroup[] {
   return groupMembers(
-    members.map((summary) => ({
-      summary,
-      rolePosition: summary.role === null ? null : (ROLE_POSITIONS[summary.role] ?? 9),
-      roleId: summary.role === null ? null : `r-${summary.role}`,
-    })),
+    members.map(({ roleGrouped = true, ...summary }) => {
+      // A coloured role that isn't shown separately: named on the pill, listed under Online.
+      const grouped = roleGrouped && summary.role !== null;
+      return {
+        summary,
+        rolePosition: grouped ? (ROLE_POSITIONS[summary.role!] ?? 9) : null,
+        roleId: grouped ? `r-${summary.role}` : null,
+      };
+    }),
   ).groups;
 }
 

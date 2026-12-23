@@ -546,8 +546,10 @@ picked).
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
-|`value`|`#rrggbb`, any case|none (required)|The colour.|
-|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field.|
+|`value`|`#rrggbb`, any case; also `null` with `noneLabel`|none (required)|The colour.|
+|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also `null`.|
+|`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No colour"). `value` is then `null` when it is chosen.|
+|`onInvalidChange`|a function|none|Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save.|
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
@@ -566,7 +568,40 @@ Web kit only so far; the native kit has not caught up (see
 
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
-`kit-colour-field--light`, `kit-colour-field--tinted`.
+`kit-colour-field--light`, `kit-colour-field--tinted`,
+`kit-colour-field--none`.
+
+## ColourDot
+
+The mark of a role's colour, in an icon's place in a list row.
+
+**Use it when** a row stands for a role that has a colour.
+
+**Do not use it when** the dot would be the only sign of something: the role's
+name goes beside it. For a person, use Avatar.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`colour`|`#rrggbb` or `null`|none (required)|The role's stored colour. The component draws it through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+
+It is hidden from screen readers. Web kit only so far. Stories:
+`kit-colour-field--dots`.
+
+## NameColourPreview
+
+A name in a role colour on the dark and on the light theme, side by side,
+whichever theme is on now.
+
+**Use it when** the user chooses a colour for names: the role editor.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`name`|text|none (required)|The name drawn. Long names are cut with an ellipsis.|
+|`colour`|`#rrggbb` or `null`|none (required)|The chosen colour; `null` draws `text`.|
+
+Both themes are derived from the colour and intensity of the `KitProvider` it
+is in. It is a group named "Name preview"; each half says which theme it shows. Web kit
+only so far. Stories: `kit-colour-field--preview`.
 
 ## SelectField
 
@@ -801,12 +836,18 @@ Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--kinds-tinted`, `kit-media-tile--speaking`,
 `kit-media-tile--speaking-light`, `kit-media-tile--long-label`,
 `kit-media-tile--small-tiles`, `kit-media-tile--small-tiles-light`,
-`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--speaking-cropped`,
+`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--sound`,
+`kit-media-tile--sound-light`, `kit-media-tile--speaking-cropped`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.
 
 **In the native kit** the tile is `MediaTile::new(id, label, kind)` with
-`.speaking(..)`, `.on_surface(..)` and `.fit(..)`, and the video is a slot, not
+`.speaking(..)`, `.sound(emoji, name)`, `.controls(elements, wrap)`,
+`.on_surface(..)` and `.fit(..)`. `.sound` is the web's `sound` prop.
+`.controls` puts the screen's own marks and buttons at the top left, in one row
+before the sound's chip, so neither covers the other; the chip shrinks with an
+ellipsis, and the status marks stay at the row's far end. With `wrap`, for a
+small tile, the row wraps. The video is a slot, not
 a ref: `.video(|slot| ...)` returns the element that paints the frames (a
 `canvas` over the call's frames). The tile lays it out over its whole box,
 under the caption chip, and hands it a `VideoSlot` with the `fit` and the corner
@@ -886,10 +927,11 @@ readable.
 |`children`|text|none (required)|The word.|
 |`tone`|`neutral`, `accent`, `danger`, `positive`, `warning`|`neutral`|The colour role.|
 |`dot`|true, false|false|A dot before the text, in the colour of the tone.|
+|`dotColour`|a colour from `useRoleColour`|none|A dot in this colour instead: a role's pill. Web kit only so far.|
 |`icon`|a name from the icon set|none|An icon before the text.|
 |`size`|`sm`, `md`|`md`|The size of the pill.|
 
-Stories: `kit-pill--tones`, `kit-pill--tones-light`, `kit-pill--tones-tinted`.
+Stories: `kit-pill--tones`, `kit-pill--tones-light`, `kit-pill--tones-tinted`, `kit-pill--role-dots`, `kit-pill--role-dots-light`.
 
 ## Spinner
 
@@ -1205,6 +1247,8 @@ used.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`primary`|text|none (required)|The main line. It is cut to one line with an ellipsis.|
+|`primaryColour`|a colour from `useRoleColour`|none|A person's role colour on `primary`. Not drawn on a selected, muted or disabled row. Web kit only so far. Stories: `kit-list-row--role-colours`, `--role-colours-light`.|
+|`primarySuffix`|text|none|The rest of the main line in the row's own ink (" · 14:05" after a coloured name). Web kit only so far.|
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
@@ -1566,6 +1610,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote it.|
+|`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. A mentioned or highlighted row draws the name, and its quote's, in `text`. Web kit only so far. Stories: `kit-message-row--role-colours`, `--role-colours-light`.|
 |`avatarSrc`, `avatarColour`|image, `#rrggbb`|none|The author's picture and colour.|
 |`time`|text|none (required)|The short time shown.|
 |`dateTime`|ISO 8601|none|The machine time of `<time>`.|
@@ -2026,6 +2071,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote the original.|
+|`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
 |`deleted`|true, false|false|The original is gone.|
 |`onOpen`|function|none|Shows the original.|

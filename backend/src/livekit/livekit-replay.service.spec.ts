@@ -392,10 +392,18 @@ describe('LivekitReplayService', () => {
     });
 
     it('serves a preview as MP4', async () => {
-      passthrough.getSnapshot.mockResolvedValue({ path: '/w/preview.mp4' });
+      const release = jest.fn();
+      passthrough.readSnapshot.mockResolvedValue({
+        snapshot: { path: '/w/preview.mp4' },
+        release,
+      });
       await expect(
         service.getPreviewSnapshotPath('user-1', 'snap-1'),
-      ).resolves.toEqual({ path: '/w/preview.mp4', contentType: 'video/mp4' });
+      ).resolves.toEqual({
+        path: '/w/preview.mp4',
+        contentType: 'video/mp4',
+        release,
+      });
     });
   });
 
