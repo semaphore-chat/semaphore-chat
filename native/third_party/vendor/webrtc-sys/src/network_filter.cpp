@@ -22,6 +22,24 @@ bool strip_prefix(std::string_view& s, std::string_view prefix) {
   return true;
 }
 
+// Whether one of the network's addresses is the one the default route sends
+// from.
+bool holds_default_address(const webrtc::NetworkManager& manager,
+                           const webrtc::Network& network) {
+  for (int family : {AF_INET, AF_INET6}) {
+    webrtc::IPAddress address;
+    if (!manager.GetDefaultLocalAddress(family, &address)) {
+      continue;
+    }
+    for (const webrtc::InterfaceAddress& ip : network.GetIPs()) {
+      if (static_cast<const webrtc::IPAddress&>(ip) == address) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 }  // namespace
 
 bool is_virtual_interface(const std::string& name) {
@@ -41,17 +59,27 @@ bool is_virtual_interface(const std::string& name) {
     }
     return all_of(rest, kDigits);
   }
+  // "cni-podman" before "cni", which is its start.
+  for (std::string_view prefix :
+       {"podman", "cni-podman", "cni", "lxcbr", "lxdbr"}) {
+    std::string_view number = name;
+    if (strip_prefix(number, prefix) && all_of(number, kDigits)) {
+      return true;
+    }
+  }
   if (strip_prefix(rest, "br-")) {
     return rest.size() == 12 && all_of(rest, "0123456789abcdef");
   }
   return false;
 }
 
-std::vector<bool> interfaces_to_keep(const std::vector<std::string>& names) {
+std::vector<bool> interfaces_to_keep(const std::vector<std::string>& names,
+                                     const std::vector<bool>& keep_anyway) {
   std::vector<bool> keep(names.size());
   bool usable = false;
   for (size_t i = 0; i < names.size(); ++i) {
-    keep[i] = !is_virtual_interface(names[i]);
+    keep[i] = (i < keep_anyway.size() && keep_anyway[i]) ||
+              !is_virtual_interface(names[i]);
     usable = usable || (keep[i] && names[i] != "lo");
   }
   if (!usable) {
@@ -66,7 +94,7 @@ rust::Vec<bool> keep_interfaces(const rust::Vec<rust::String>& names) {
     owned.emplace_back(name.data(), name.size());
   }
   rust::Vec<bool> keep;
-  for (bool k : interfaces_to_keep(owned)) {
+  for (bool k : interfaces_to_keep(owned, {})) {
     keep.push_back(k);
   }
   return keep;
@@ -77,10 +105,13 @@ std::vector<const webrtc::Network*> FilteredNetworkManager::GetNetworks() const 
       webrtc::BasicNetworkManager::GetNetworks();
   std::vector<std::string> names;
   names.reserve(all.size());
+  std::vector<bool> default_route;
+  default_route.reserve(all.size());
   for (const webrtc::Network* network : all) {
     names.emplace_back(network->name());
+    default_route.push_back(holds_default_address(*this, *network));
   }
-  const std::vector<bool> keep = interfaces_to_keep(names);
+  const std::vector<bool> keep = interfaces_to_keep(names, default_route);
   std::vector<const webrtc::Network*> kept;
   for (size_t i = 0; i < all.size(); ++i) {
     if (keep[i]) {

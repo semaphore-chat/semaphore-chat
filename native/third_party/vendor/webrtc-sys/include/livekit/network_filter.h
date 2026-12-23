@@ -14,14 +14,18 @@
 
 namespace livekit_ffi {
 
-// True for the names Docker (docker0, docker_gwbridge, br-<12 hex>, veth*) and
-// libvirt (virbr0, virbr0-nic) give their interfaces. A plain `br-lan` or `br0`
+// True for the names Docker (docker0, docker_gwbridge, br-<12 hex>, veth*),
+// libvirt (virbr0, virbr0-nic), Podman and CNI (podman0, cni-podman0, cni0) and
+// LXC/LXD (lxcbr0, lxdbr0) give their interfaces. A plain `br-lan` or `br0`
 // can be a machine's only real network, so those are not matched.
 bool is_virtual_interface(const std::string& name);
 
-// One flag per name: whether to gather candidates on it. Keeps every name if
-// dropping the virtual ones would leave nothing but loopback, which ICE ignores.
-std::vector<bool> interfaces_to_keep(const std::vector<std::string>& names);
+// One flag per name: whether to gather candidates on it. A name flagged in
+// `keep_anyway` (it holds the default route's address) is kept whatever it is.
+// Keeps every name if dropping the virtual ones would leave nothing but
+// loopback, which ICE ignores.
+std::vector<bool> interfaces_to_keep(const std::vector<std::string>& names,
+                                     const std::vector<bool>& keep_anyway);
 
 // `interfaces_to_keep` for Rust, so the tests can call it.
 rust::Vec<bool> keep_interfaces(const rust::Vec<rust::String>& names);

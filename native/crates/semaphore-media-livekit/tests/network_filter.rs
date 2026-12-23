@@ -1,5 +1,5 @@
 //! The ICE interface filter of our `webrtc-sys` patch (#1200): no candidates on
-//! Docker or libvirt interfaces.
+//! container or VM bridge interfaces.
 //!
 //! The name rule runs here as a unit test. That the peer connection factory
 //! uses it needs interfaces with those names, which this container has not:
@@ -28,7 +28,7 @@ fn kept<'a>(names: &[&'a str]) -> Vec<&'a str> {
 }
 
 #[test]
-fn docker_and_libvirt_interfaces_are_left_out() {
+fn container_and_vm_bridges_are_left_out() {
     for name in [
         "docker0",
         "docker1",
@@ -38,6 +38,12 @@ fn docker_and_libvirt_interfaces_are_left_out() {
         "virbr12",
         "virbr0-nic",
         "br-0123456789ab",
+        "podman0",
+        "podman12",
+        "cni-podman0",
+        "cni0",
+        "lxcbr0",
+        "lxdbr0",
     ] {
         assert_eq!(kept(&["eth0", name]), ["eth0"], "{name}");
     }
@@ -62,6 +68,17 @@ fn real_loopback_and_vpn_interfaces_are_kept() {
         "dockerlan",
         "virbr",
         "virbr-nic",
+        "podman",
+        "podmanlan",
+        "cni",
+        "cni-podman",
+        "cni-wan",
+        "cniwan0",
+        "lxcbr",
+        "lxdbr",
+        "lxdbr0a",
+        // A Docker bridge with a name of its own: nothing to tell it by.
+        "wdocker0",
     ];
     assert_eq!(kept(&names), names);
 }

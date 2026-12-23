@@ -11,13 +11,14 @@ ROOT="$(cd "$NATIVE/.." && pwd)"
 image="$("$NATIVE/scripts/in-image.sh" --print-image)"
 checkout="$(printf '%s' "$ROOT" | sha256sum | cut -c1-8)"
 
-# run <expected addresses> <interface>=<address>...
+# [DEFAULT_ROUTE=<interface>] run <expected addresses> <interface>=<address>...
 run() {
   local expected="$1"; shift
-  echo "=== interfaces: $* -> candidates: $expected"
+  echo "=== interfaces: $*, default route: ${DEFAULT_ROUTE:-none} -> candidates: $expected"
   docker run --rm --init --network none --cap-add NET_ADMIN --user 0 \
     -v "semaphore-native-target-$checkout:/cache/target:ro" \
     -e "SEMAPHORE_ICE_ADDRESSES=$expected" \
+    -e "DEFAULT_ROUTE=${DEFAULT_ROUTE:-}" \
     "$image" bash -ceu '
       n=0
       for pair in "$@"; do
@@ -28,13 +29,17 @@ run() {
         ip link set "${pair%=*}" up
         n=$((n + 1))
       done
+      if [ -n "$DEFAULT_ROUTE" ]; then ip route add default dev "$DEFAULT_ROUTE"; fi
       bin=$(ls -t /cache/target/debug/deps/network_filter-* | grep -v "\.d$" | head -1)
       "$bin" --ignored --exact candidates_come_from_the_expected_interfaces
     ' bash "$@"
 }
 
+# A real uplink whose name looks virtual, next to a split-tunnel VPN: the default route keeps it.
+DEFAULT_ROUTE=veth0 run 10.1.0.1,10.2.0.1 veth0=10.1.0.1 wg0=10.2.0.1 docker0=172.30.0.1
 # Virtual interfaces next to a real and a VPN one.
 run 10.1.0.1,10.2.0.1 eth9=10.1.0.1 wg0=10.2.0.1 docker0=172.30.0.1 \
-  br-0123456789ab=172.31.0.1 veth1a2b3c4=172.29.0.1 virbr0=192.168.122.1
+  br-0123456789ab=172.31.0.1 veth1a2b3c4=172.29.0.1 virbr0=192.168.122.1 \
+  podman0=10.88.0.1 cni-podman0=10.89.0.1 cni0=10.90.0.1 lxcbr0=10.0.3.1 lxdbr0=10.91.0.1
 # Nothing else: the unfiltered list, not a call with no candidates.
 run 172.30.0.1 docker0=172.30.0.1
