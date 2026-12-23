@@ -47,6 +47,7 @@ mod profile;
 mod queries;
 pub(crate) mod reading;
 mod replay;
+pub(crate) mod role_styles;
 mod roles;
 /// W5-B: the channel preset port (`shared/src/permissions/channel-presets.ts`).
 pub use roles::presets;
@@ -162,6 +163,8 @@ fn view_for(key: &QueryKey) -> Option<ViewKey> {
         keys::CHANNELS => Some(ViewKey::Channels { community_id: id() }),
         keys::MEMBERS => Some(ViewKey::Members { community_id: id() }),
         keys::PINS => Some(ViewKey::Pins { channel_id: id() }),
+        keys::ROLE_STYLES => Some(ViewKey::RoleStyles { community_id: id() }),
+        keys::ONLINE_MEMBERS => Some(ViewKey::Members { community_id: id() }),
         keys::CHANNEL_ROLES => Some(ViewKey::ChannelModeration { channel_id: id() }),
         // W1 part B: so a missing thread fails once, not on every read.
         keys::THREAD_META => Some(ViewKey::Thread {
@@ -198,6 +201,7 @@ fn key_for(view: &ViewKey) -> Option<QueryKey> {
         ViewKey::Channels { community_id } => Some(keys::scoped(keys::CHANNELS, community_id)),
         ViewKey::Members { community_id } => Some(keys::scoped(keys::MEMBERS, community_id)),
         ViewKey::Pins { channel_id } => Some(keys::scoped(keys::PINS, channel_id)),
+        ViewKey::RoleStyles { community_id } => Some(keys::scoped(keys::ROLE_STYLES, community_id)),
         ViewKey::ChannelModeration { channel_id } => {
             Some(keys::scoped(keys::CHANNEL_ROLES, channel_id))
         }
@@ -237,6 +241,12 @@ fn core_error_view(error: &CoreError) -> ErrorView {
             code: "FAILED".into(),
             message: message.clone(),
             retryable: true,
+            retry_after_ms: None,
+        },
+        CoreError::RoleChanged { message, .. } => ErrorView {
+            code: "CONFLICT".into(),
+            message: message.clone(),
+            retryable: false,
             retry_after_ms: None,
         },
         CoreError::Refused { code, message } => ErrorView {
@@ -489,9 +499,10 @@ impl State {
             keys::CAPABILITIES => {
                 self.view_changed(ViewKey::Channels { community_id: id });
             }
-            keys::MEMBERS => {
+            keys::MEMBERS | keys::ONLINE_MEMBERS => {
                 self.view_changed(ViewKey::Members { community_id: id });
             }
+            keys::ROLE_STYLES => self.role_styles_changed(&id),
             keys::PRESENCE => {
                 self.members_changed(None);
                 self.w2_presence_changed();
@@ -638,6 +649,15 @@ impl State {
                 self.cache.members(&key).is_some_and(|pages| {
                     pages.members.iter().any(|member| member.user_id == user_id)
                 })
+            });
+            if listed && let Some(community_id) = key.segments.get(1).cloned() {
+                self.view_changed(ViewKey::Members { community_id });
+            }
+        }
+        for key in self.cache.keys_with_op(keys::ONLINE_MEMBERS) {
+            let listed = user_id.is_none_or(|user_id| {
+                matches!(self.cache.online_members(&key), Some(Some(online))
+                    if online.members.iter().any(|member| member.user_id == user_id))
             });
             if listed && let Some(community_id) = key.segments.get(1).cloned() {
                 self.view_changed(ViewKey::Members { community_id });
@@ -1099,17 +1119,17 @@ impl State {
     /// is told about only if they changed, because telling redraws every row they wrote, and a big
     /// community would do that a thousand times over.
     fn seed_users_from_members(&mut self, pages: &MemberPages, now: u64) {
+        self.seed_users(pages.members.iter().filter_map(|m| m.user.as_ref()), now);
+    }
+
+    fn seed_users<'a>(&mut self, users: impl Iterator<Item = &'a wire::UserEntity>, now: u64) {
         let same = |a: &wire::UserEntity, b: &wire::UserEntity| {
             a.username == b.username
                 && a.display_name == b.display_name
                 && a.avatar_url == b.avatar_url
                 && a.status == b.status
         };
-        for user in pages
-            .members
-            .iter()
-            .filter_map(|member| member.user.as_ref())
-        {
+        for user in users {
             let key = keys::scoped(keys::USER, &user.id);
             let known = self.cache.user(&key).map(|known| same(known, user));
             self.cache

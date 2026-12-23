@@ -4,8 +4,8 @@ use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
     AdminOp, BanDuration, BanListView, BanRequest, BanRow, BuiltPreset, ChannelOverwritesView,
-    ChannelPreset, CommunityCaps, CommunityPermissionsView, DetectedPreset, LoadState,
-    MemberRolesView, ModerationActionKind, ModerationLogRow, ModerationLogView,
+    ChannelPreset, ColourChange, CommunityCaps, CommunityPermissionsView, DetectedPreset,
+    LoadState, MemberRolesView, ModerationActionKind, ModerationLogRow, ModerationLogView,
     ModerationTargetView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget,
     OverwritesDraft, PermissionGroup, PresetAccess, RemovalCause, RoleBlock, RoleDraft,
     RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest, TimeoutRow,
@@ -19,6 +19,8 @@ pub struct RoleRow {
     pub position: i32,
     pub is_default: bool,
     pub actions: Vec<String>,
+    pub colour: Option<String>,
+    pub hoist: Option<bool>,
     pub editable: bool,
     pub deletable: bool,
     pub assignable: bool,
@@ -44,6 +46,17 @@ pub struct RolePatch {
     pub name: Option<String>,
     pub actions: Option<Vec<String>>,
     pub base_actions: Option<Vec<String>>,
+    pub colour: ColourChange,
+    pub base_colour: ColourChange,
+    pub hoist: Option<bool>,
+    pub base_hoist: Option<bool>,
+}
+
+#[uniffi::remote(Enum)]
+pub enum ColourChange {
+    Keep,
+    Clear,
+    Set { value: String },
 }
 
 #[uniffi::remote(Record)]
@@ -63,6 +76,8 @@ pub struct RolesView {
 pub struct RoleDraft {
     pub name: String,
     pub actions: Vec<String>,
+    pub colour: Option<String>,
+    pub hoist: bool,
 }
 
 #[uniffi::remote(Record)]

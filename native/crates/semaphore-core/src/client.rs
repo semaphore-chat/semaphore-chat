@@ -51,6 +51,8 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// Ask again for online member lists, once their turn comes (`commands::role_styles`).
+    RefetchOnline,
     /// Send the words kept on the device to a server that has gained the dictionary, in this
     /// session (`commands::dictionary`).
     UploadDeviceDictionary(u64),
@@ -138,6 +140,7 @@ pub(crate) struct State {
     pub failed_queries: FailedQueries,
     /// Seeds the retry jitter: this core's start time, so clients that failed together spread out.
     pub retry_seed: u64,
+    pub online_refetch: crate::commands::role_styles::OnlineRefetch,
     /// Why the last session ended. Cleared by the next sign-in.
     pub sign_out_reason: Option<SignOutReason>,
     /// Why the server said it is ending the live session (`sessionTerminated`), until the session
@@ -246,6 +249,7 @@ impl State {
             fetching: HashMap::new(),
             failed_queries: FailedQueries::default(),
             retry_seed: 0,
+            online_refetch: Default::default(),
             sign_out_reason: None,
             termination: None,
             sign_in_attempt: 0,
@@ -892,6 +896,7 @@ impl Core {
     async fn run_effect(&self, effect: Effect) {
         match effect {
             Effect::FetchQuery(key) => self.fetch_query(key).await,
+            Effect::RefetchOnline => self.refetch_online().await,
             Effect::UploadDeviceDictionary(epoch) => self.upload_device_dictionary(epoch).await,
             Effect::ResyncWindow(conversation) => self.resync_window(conversation).await,
             Effect::ResetWindow(conversation, target) => {

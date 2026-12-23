@@ -139,6 +139,7 @@ fn an_edit_sends_only_what_changed() {
                 name: Some("Hosts!".into()),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
         ),
         (
@@ -148,6 +149,7 @@ fn an_edit_sends_only_what_changed() {
                 name: Some("Crew".into()),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
         ),
         (
@@ -157,6 +159,7 @@ fn an_edit_sends_only_what_changed() {
                 name: None,
                 actions: Some(strings(&["SPEAK"])),
                 base_actions: Some(strings(&["READ_MESSAGE", "SPEAK"])),
+                ..RolePatch::default()
             },
         ),
         (
@@ -166,6 +169,7 @@ fn an_edit_sends_only_what_changed() {
                 name: Some("hosts".into()),
                 actions: Some(strings(&["READ_MESSAGE", "SPEAK", "VIDEO"])),
                 base_actions: Some(strings(&["READ_MESSAGE", "SPEAK"])),
+                ..RolePatch::default()
             },
         ),
     ];
@@ -788,6 +792,7 @@ fn the_editor_sends_only_the_changed_actions_and_closes_when_saved(cx: &mut Test
                 name: None,
                 actions: Some(strings(&["SPEAK", "VIDEO", "X_UNKNOWN"])),
                 base_actions: Some(strings(&["SPEAK", "X_UNKNOWN"])),
+                ..RolePatch::default()
             },
         }]
     );
@@ -829,6 +834,7 @@ fn a_failed_save_keeps_the_editor_open(cx: &mut TestAppContext) {
             draft: RoleDraft {
                 name: "Crew".into(),
                 actions: strings(&["SPEAK"]),
+                ..RoleDraft::default()
             }
         }]
     );

@@ -320,6 +320,7 @@ impl RoleDraftState {
             actions: changed.then(|| self.actions.iter().cloned().collect()),
             base_actions: (changed && !self.is_new())
                 .then(|| self.original_actions.iter().cloned().collect()),
+            ..RolePatch::default()
         }
     }
 

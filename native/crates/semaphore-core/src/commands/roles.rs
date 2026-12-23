@@ -15,10 +15,10 @@ use super::permissions::{Standing, action_names};
 use crate::cache::{CacheValue, keys as shared};
 use crate::client::Core;
 use crate::model::{
-    AdminActionKind, BuiltPreset, ChannelOverwritesView, ChannelPreset, DetectedPreset,
-    MemberRolesView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget,
-    OverwritesDraft, PermissionGroup, PresetAccess, RoleBlock, RoleDraft, RoleMembersView,
-    RolePatch, RoleRow, RolesView, UserView, ViewKey,
+    AdminActionKind, BuiltPreset, ChannelOverwritesView, ChannelPreset, ColourChange,
+    DetectedPreset, MemberRolesView, NotAllowed, OverwriteRoleOption, OverwriteRow,
+    OverwriteTarget, OverwritesDraft, PermissionGroup, PresetAccess, RoleBlock, RoleDraft,
+    RoleMembersView, RolePatch, RoleRow, RolesView, UserView, ViewKey,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::{self as wire_enums, OverwriteTarget as WireTarget};
@@ -297,6 +297,8 @@ fn role_rows(roles: &[wire::RoleDto], me: &Standing) -> Vec<RoleRow> {
                 delete_blocked,
                 assign_blocked,
                 actions,
+                colour: role.colour.clone(),
+                hoist: role.hoist,
             }
         })
         .collect()
@@ -314,6 +316,45 @@ pub(crate) fn role_name(name: &str) -> Result<String, CoreError> {
             message: "A role needs a name of 1 to 50 characters".into(),
         })
     }
+}
+
+/// `#rrggbb`, lower case as the server stores it.
+fn wire_colour<T: std::str::FromStr>(colour: &str) -> Result<T, CoreError> {
+    let valid = colour.len() == 7
+        && colour.starts_with('#')
+        && colour[1..].bytes().all(|byte| byte.is_ascii_hexdigit());
+    valid
+        .then(|| colour.to_ascii_lowercase().parse().ok())
+        .flatten()
+        .ok_or_else(|| CoreError::Failed {
+            message: "A colour is written #rrggbb".into(),
+        })
+}
+
+/// An edit's `colour` and `baseColour`: neither when the colour is left as the editor opened it.
+/// `Some(None)` is sent as `null`.
+type ColourFields = (Option<Option<String>>, Option<Option<String>>);
+
+fn colour_edit(
+    patch: &RolePatch,
+    current: Option<&wire::RoleDto>,
+) -> Result<ColourFields, CoreError> {
+    let value = |change: &ColourChange| -> Result<Option<Option<String>>, CoreError> {
+        Ok(match change {
+            ColourChange::Keep => None,
+            ColourChange::Clear => Some(None),
+            ColourChange::Set { value } => Some(Some(wire_colour(value)?)),
+        })
+    };
+    let Some(colour) = value(&patch.colour)? else {
+        return Ok((None, None));
+    };
+    let base = value(&patch.base_colour)?.or_else(|| current.map(|role| role.colour.clone()));
+    Ok(if base.as_ref() == Some(&colour) {
+        (None, None)
+    } else {
+        (Some(colour), base)
+    })
 }
 
 /// `@ArrayMinSize(1)`: a role holds at least one action.
@@ -384,6 +425,7 @@ impl Core {
             shared::scoped(keys::MY_ROLES, community_id),
             shared::scoped(keys::USER_ROLES, community_id),
             shared::scoped(keys::ROLE_USERS, community_id),
+            shared::scoped(shared::ROLE_STYLES, community_id),
         ]
     }
 
@@ -440,6 +482,9 @@ impl Core {
                     message: "A role needs a name of 1 to 50 characters".into(),
                 })?,
                 position: None,
+                colour: draft.colour.as_deref().map(wire_colour).transpose()?,
+                // Left out when off, which is the server's default, as before the field.
+                hoist: draft.hoist.then_some(true),
             })
         });
         let (checked, body) = match body {
@@ -489,13 +534,7 @@ impl Core {
                     let name = role_name(name)?;
                     let unchanged = current.as_ref().is_some_and(|role| role.name == name);
                     let default = current.as_ref().is_some_and(|role| role.is_default);
-                    if unchanged || default {
-                        None
-                    } else {
-                        Some(name.parse().map_err(|_| CoreError::Failed {
-                            message: "A role needs a name of 1 to 50 characters".into(),
-                        })?)
-                    }
+                    (!unchanged && !default).then_some(name)
                 }
                 None => None,
             };
@@ -518,11 +557,20 @@ impl Core {
                 None => Vec::new(),
             };
             let base_actions = base_actions(&actions, patch.base_actions.as_deref());
+            let (colour, base_colour) = colour_edit(&patch, current.as_ref())?;
+            let base = patch
+                .base_hoist
+                .or_else(|| current.as_ref().and_then(|role| role.hoist));
+            let hoist = patch.hoist.filter(|hoist| base != Some(*hoist));
             Ok(wire::UpdateRoleDto {
                 actions,
                 base_actions,
                 name,
                 position: None,
+                colour,
+                base_colour,
+                hoist,
+                base_hoist: base.filter(|_| hoist.is_some()),
             })
         })();
         let (checked, body) = match body {
@@ -533,31 +581,69 @@ impl Core {
         let changed = op.clone();
         let mut merged = false;
         let session = self.read(|state| state.session_epoch);
-        self.w5b_change(
-            &[op],
-            "updating a role",
-            checked,
-            async |services| {
-                let body = body.expect("checked");
-                let saved = services
-                    .backend
-                    .roles_controller_update_role(id, role_id, body.clone())
-                    .await?;
-                merged = kept_others(&body, &saved);
-                if merged {
-                    // Not for an ended session: the mark would be taken by the next one's save.
-                    self.write(|state, _| {
-                        if state.session_epoch == session {
-                            state.w5a_op_merged(&changed);
-                        }
-                    });
-                }
-                Ok(saved)
+        // The server's other 409 is a taken name, told apart by its words (as the web does).
+        let mut conflict = false;
+        let result = self
+            .w5b_change(
+                &[op],
+                "updating a role",
+                checked,
+                async |services| {
+                    let body = body.expect("checked");
+                    let saved = services
+                        .backend
+                        .roles_controller_update_role(id, role_id.clone(), body.clone())
+                        .await
+                        .inspect_err(|error| {
+                            conflict =
+                                error.status == 409 && !error.message.contains("already exists");
+                        })?;
+                    merged = kept_others(&body, &saved);
+                    if merged {
+                        // Not for an ended session: the mark would be taken by the next one's save.
+                        self.write(|state, _| {
+                            if state.session_epoch == session {
+                                state.w5a_op_merged(&changed);
+                            }
+                        });
+                    }
+                    Ok(saved)
+                },
+                &Self::roles_refresh(&community_id),
+            )
+            .await;
+        match result {
+            Ok(_) => Ok(merged),
+            Err(error) if conflict => Err(self.role_changed(community_id, &role_id, error).await),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `error` as `CoreError::RoleChanged`, with the role's values read again; as it is when
+    /// they can't be read.
+    async fn role_changed(
+        &self,
+        community_id: String,
+        role_id: &str,
+        error: CoreError,
+    ) -> CoreError {
+        let Some(services) = self.services() else {
+            return error;
+        };
+        let saved = services
+            .backend
+            .roles_controller_get_community_roles(community_id)
+            .await
+            .ok()
+            .and_then(|all| all.roles.into_iter().find(|role| role.id == role_id));
+        match saved {
+            Some(role) => CoreError::RoleChanged {
+                message: error.to_string(),
+                colour: role.colour,
+                hoist: role.hoist,
             },
-            &Self::roles_refresh(&community_id),
-        )
-        .await
-        .map(|_| merged)
+            None => error,
+        }
     }
 
     pub async fn delete_role(
@@ -1015,6 +1101,9 @@ impl Core {
             includes_view: None,
             overwrites: rows,
             preset: wire_preset(draft.preset),
+            // Privacy isn't this editor's to change.
+            is_private: None,
+            expected_is_private: None,
         };
         let id = channel_id.clone();
         let community = self.read(|state| state.community_of_channel(&channel_id));

@@ -47,6 +47,9 @@ impl Core {
                     if let CacheValue::Members(pages) = &value {
                         state.seed_users_from_members(pages, now);
                     }
+                    if let CacheValue::OnlineMembers(Some(online)) = &value {
+                        state.seed_users(online.members.iter().map(|member| &member.user), now);
+                    }
                     let search = matches!(value, CacheValue::MemberSearch(_));
                     let lost = match &value {
                         CacheValue::Channels(new) if key.op() == keys::CHANNELS => {
@@ -195,6 +198,23 @@ impl Core {
                     .map_err(|error| self.backend_failed(error))?,
             ),
             keys::MEMBERS => CacheValue::Members(self.fetch_members(id).await?),
+            // An older server has neither (404), and someone without READ_MEMBER is refused
+            // (403): nothing to show, kept as the answer until an event or a reconnect asks
+            // again. Any other failure is retried.
+            keys::ROLE_STYLES => {
+                CacheValue::RoleStyles(match backend.roles_controller_get_role_styles(id).await {
+                    Ok(dto) => Some(dto),
+                    Err(error) if matches!(error.status, 403 | 404) => None,
+                    Err(error) => return Err(self.backend_failed(error)),
+                })
+            }
+            keys::ONLINE_MEMBERS => CacheValue::OnlineMembers(
+                match backend.membership_controller_find_online(id).await {
+                    Ok(dto) => Some(dto),
+                    Err(error) if matches!(error.status, 403 | 404) => None,
+                    Err(error) => return Err(self.backend_failed(error)),
+                },
+            ),
             keys::PRESENCE => CacheValue::Presence(crate::cache::Presence::from_bulk(
                 backend
                     .presence_controller_get_bulk_presence()
@@ -402,7 +422,10 @@ impl Core {
                     error: error.clone(),
                 };
             }
-            if state.cache.get(&key).is_some() {
+            // `members` answers nothing until these are in too.
+            let pending = matches!(&view, ViewKey::Members { community_id }
+                if state.member_extras_pending(community_id));
+            if state.cache.get(&key).is_some() && !pending {
                 LoadState::Ready
             } else {
                 LoadState::Loading

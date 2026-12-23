@@ -118,6 +118,8 @@ impl Roles {
         ];
         for (readable, name, position, actions) in defaults {
             self.roles.push(RoleDto {
+                colour: None,
+                hoist: None,
                 id: crate::rbac::role_uuid(readable),
                 name: name.to_owned(),
                 position,
@@ -258,6 +260,8 @@ pub(crate) fn create(
             .unwrap_or(0)
             + 10;
         let role = RoleDto {
+            colour: None,
+            hoist: None,
             id: crate::rbac::role_uuid(&format!("instance-role-{}", state.next)),
             name,
             position,

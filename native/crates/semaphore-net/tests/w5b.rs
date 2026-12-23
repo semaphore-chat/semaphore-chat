@@ -131,6 +131,7 @@ async fn give_me_a_role(server: &FakeServer, me: &Client, actions: &[&str]) -> S
             RoleDraft {
                 name: "Bouncer".into(),
                 actions: actions.iter().map(|a| (*a).to_owned()).collect(),
+                ..RoleDraft::default()
             },
         )
         .await
@@ -374,6 +375,7 @@ async fn a_role_save_and_an_override_replace_round_trip() {
                 name: None,
                 actions: Some(actions),
                 base_actions: None,
+                ..RolePatch::default()
             },
         )
         .await
@@ -483,6 +485,7 @@ async fn two_admins_editing_at_once_keep_both_changes_or_are_told() {
             name: None,
             actions: Some(actions),
             base_actions: Some(opened.actions.clone()),
+            ..RolePatch::default()
         }
     };
     let merged = me

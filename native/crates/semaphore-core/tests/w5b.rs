@@ -639,6 +639,7 @@ async fn an_action_this_build_does_not_know_survives_a_save() {
                         .collect(),
                 ),
                 base_actions: None,
+                ..RolePatch::default()
             },
         )
         .await
@@ -675,6 +676,7 @@ async fn a_refused_save_keeps_the_servers_message_on_the_view() {
             RoleDraft {
                 name: "New".into(),
                 actions: vec!["BAN_USER".into()],
+                ..RoleDraft::default()
             },
         )
         .await;
@@ -1078,6 +1080,7 @@ async fn a_role_name_is_one_to_fifty_characters_once_trimmed() {
                 RoleDraft {
                     name: (*name).to_owned(),
                     actions: vec!["KICK_USER".into()],
+                    ..RoleDraft::default()
                 },
             )
             .await;

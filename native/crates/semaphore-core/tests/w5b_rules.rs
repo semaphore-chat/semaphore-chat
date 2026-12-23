@@ -272,6 +272,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: Some("helper name".into()),
                 actions: Some(helper.clone()),
                 base_actions: None,
+                ..RolePatch::default()
             },
             Ok(()),
             vec!["update_role comm helper {}"],
@@ -281,6 +282,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: Some("  Helpers  ".into()),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
             Ok(()),
             vec!["update_role comm helper {\"name\":\"Helpers\"}"],
@@ -290,6 +292,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: None,
                 actions: Some(vec!["KICK_USER".into(), "LATER_ACTION".into()]),
                 base_actions: None,
+                ..RolePatch::default()
             },
             Ok(()),
             vec!["update_role comm helper {\"actions\":[\"KICK_USER\",\"LATER_ACTION\"]}"],
@@ -300,6 +303,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: Some("Folks".into()),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
             Ok(()),
             vec!["update_role comm member {}"],
@@ -310,6 +314,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: None,
                 actions: Some(vec![]),
                 base_actions: None,
+                ..RolePatch::default()
             },
             Err(()),
             vec![],
@@ -319,6 +324,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: Some(" ".into()),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
             Err(()),
             vec![],
@@ -328,6 +334,7 @@ async fn a_patch_sends_only_what_changed() {
                 name: Some("x".repeat(51)),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
             Err(()),
             vec![],
@@ -352,6 +359,7 @@ async fn a_new_role_needs_an_action() {
             RoleDraft {
                 name: "Empty".into(),
                 actions: vec![],
+                ..RoleDraft::default()
             },
         )
         .await;
@@ -683,6 +691,7 @@ async fn role_changes_keep_their_own_state_per_role() {
                 name: Some("Leads".into()),
                 actions: None,
                 base_actions: None,
+                ..RolePatch::default()
             },
         )
         .await
@@ -1292,6 +1301,7 @@ async fn a_merged_answer_after_sign_out_marks_nothing() {
                 name: None,
                 actions: Some(vec!["VIDEO".into()]),
                 base_actions: Some(vec!["SPEAK".into()]),
+                ..RolePatch::default()
             },
         )
         .await

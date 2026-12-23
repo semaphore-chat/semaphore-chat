@@ -3,7 +3,7 @@
 use async_trait::async_trait;
 use semaphore_wire::types as wire;
 
-use super::BackendResult;
+use super::{BackendResult, unsupported};
 
 /// Part of [`Backend`](super::Backend).
 #[async_trait]
@@ -23,6 +23,18 @@ pub trait CommunitiesBackend: Send + Sync {
     async fn read_receipts_controller_get_unread_counts(
         &self,
     ) -> BackendResult<Vec<wire::UnreadCountDto>>;
+    async fn membership_controller_find_online(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<wire::OnlineMembersDto> {
+        Err(unsupported("reading the online members"))
+    }
+    async fn presence_controller_get_community_presence(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<wire::CommunityPresenceResponseDto> {
+        Err(unsupported("reading a community's presence"))
+    }
 
     // Members and counters
     async fn membership_controller_find_all_for_community(

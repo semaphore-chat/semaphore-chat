@@ -280,6 +280,8 @@ impl State {
             shared::CHANNELS,
             shared::CAPABILITIES,
             shared::MEMBERS,
+            shared::ROLE_STYLES,
+            shared::ONLINE_MEMBERS,
             shared::MEMBER_SEARCH,
             shared::MENTIONABLE,
             shared::EMOJIS,

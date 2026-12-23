@@ -1853,7 +1853,7 @@ impl Client {
         &'a self,
         community_id: &'a str,
         role_id: &'a str,
-        body: &'a types::UpdateRoleDto,
+        body: &'a semaphore_wire::overrides::UpdateRoleDto,
     ) -> Result<ResponseValue<types::RoleDto>, Error<()>> {
         let url = format!(
             "{}/api/roles/community/{}/{}",
@@ -2115,7 +2115,7 @@ impl Client {
     pub async fn roles_controller_update_instance_role<'a>(
         &'a self,
         role_id: &'a str,
-        body: &'a types::UpdateRoleDto,
+        body: &'a semaphore_wire::overrides::UpdateRoleDto,
     ) -> Result<ResponseValue<types::RoleDto>, Error<()>> {
         let url = format!(
             "{}/api/roles/instance/{}",

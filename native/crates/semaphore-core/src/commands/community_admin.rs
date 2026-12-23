@@ -1488,6 +1488,10 @@ impl Core {
                 _ => LoadState::Ready,
             };
             let me_id = state.me_id().to_owned();
+            let colours = state
+                .community_of_channel(&channel_id)
+                .map(|community_id| state.colours_of(&community_id))
+                .unwrap_or_default();
             let presence = state.cache.presence(&presence_key);
             let members = state
                 .w5a_private_members(&key)
@@ -1512,6 +1516,7 @@ impl Core {
                                 idle: presence
                                     .is_some_and(|presence| presence.is_idle(&member.user_id)),
                                 display_role: None,
+                                colour: colours.get(&member.user_id).cloned(),
                                 roles: Vec::new(),
                                 joined_at_ms: Some(member.joined_at.as_millisecond()),
                             }

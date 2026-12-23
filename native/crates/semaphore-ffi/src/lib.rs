@@ -47,6 +47,7 @@ use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOut
 use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
 use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -403,8 +404,10 @@ pub struct EmojiView {
 
 #[uniffi::remote(Record)]
 pub struct DisplayRole {
+    pub id: String,
     pub name: String,
     pub position: i32,
+    pub colour: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -414,6 +417,7 @@ pub struct MemberView {
     pub online: bool,
     pub idle: bool,
     pub display_role: Option<DisplayRole>,
+    pub colour: Option<String>,
     pub roles: Vec<DisplayRole>,
     pub joined_at_ms: Option<i64>,
 }
@@ -422,6 +426,8 @@ pub struct MemberView {
 pub struct MemberList {
     pub members: Vec<MemberView>,
     pub truncated: bool,
+    pub online_total: Option<u32>,
+    pub online_truncated: bool,
 }
 
 #[uniffi::remote(Record)]
@@ -597,6 +603,9 @@ pub enum ViewKey {
         community_id: String,
     },
     Members {
+        community_id: String,
+    },
+    RoleStyles {
         community_id: String,
     },
     Rail,
@@ -944,10 +953,24 @@ pub enum CoreEvent {
 
 #[uniffi::remote(Error)]
 pub enum CoreError {
-    Unavailable { what: String },
-    Failed { message: String },
-    Cancelled { what: String },
-    Refused { code: String, message: String },
+    Unavailable {
+        what: String,
+    },
+    Failed {
+        message: String,
+    },
+    Cancelled {
+        what: String,
+    },
+    Refused {
+        code: String,
+        message: String,
+    },
+    RoleChanged {
+        message: String,
+        colour: Option<String>,
+        hoist: Option<bool>,
+    },
 }
 
 /// Pushed out of core to the app, across the language boundary.
@@ -1191,6 +1214,11 @@ impl SemaphoreCore {
 
     pub fn members(&self, community_id: String) -> Option<MemberList> {
         self.sync(move |core| core.members(community_id))
+    }
+
+    /// The stored colour of each coloured person, by user id; pass it through `role_colour`.
+    pub fn author_colours(&self, community_id: String) -> HashMap<String, String> {
+        self.sync(move |core| core.author_colours(community_id))
     }
 
     /// Whether the online map `members` reads has loaded: until it has, everyone but the reader

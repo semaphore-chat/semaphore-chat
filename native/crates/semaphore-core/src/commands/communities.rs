@@ -3,11 +3,11 @@
 use super::community_admin::admin_keys;
 use super::{SPECIAL_MENTIONS, mention_rank};
 use crate::cache::{QueryKey, keys};
-use crate::client::{Core, State, user_view};
+use crate::client::{Core, State};
 use crate::model::{
-    ChannelKind, ChannelPermissions, ChannelPreset, ChannelRow, CommunityRow, DisplayRole,
-    DraftLength, EmojiView, InboxUnread, LoadState, MemberList, MemberView, MentionCandidate,
-    MentionKind, MessageDraft, RailCounts, RemovalCause, UserView,
+    ChannelKind, ChannelPermissions, ChannelPreset, ChannelRow, CommunityRow, DraftLength,
+    EmojiView, InboxUnread, LoadState, MentionCandidate, MentionKind, MessageDraft, RailCounts,
+    RemovalCause,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::ChannelType;
@@ -129,64 +129,6 @@ impl Core {
                     }
                 })
                 .collect()
-        })
-    }
-
-    /// `None` until the first page has loaded. `ViewKey::Members` says when to read again.
-    pub fn members(&self, community_id: String) -> Option<MemberList> {
-        self.write(|state, _| {
-            let key = keys::scoped(keys::MEMBERS, &community_id);
-            let presence_key = keys::op(keys::PRESENCE);
-            state.ensure_query(key.clone());
-            state.ensure_query(presence_key.clone());
-            let me_id = state.me_id().to_owned();
-            let pages = state.cache.members(&key)?;
-            let presence = state.cache.presence(&presence_key);
-            let members = pages
-                .members
-                .iter()
-                .map(|member| {
-                    // The user's own entry is what events keep fresh.
-                    let user = state
-                        .cache
-                        .user(&keys::scoped(keys::USER, &member.user_id))
-                        .or(member.user.as_ref());
-                    // The web's `computeDisplayRole`: every role but the default Member one. The
-                    // other default roles (Community Admin, Moderator) are default too, and group.
-                    // Every role but the default Member one, highest (lowest position) first: the
-                    // profile's "Roles". The first is the list's display role.
-                    let mut roles: Vec<DisplayRole> = member
-                        .roles
-                        .iter()
-                        .filter(|role| !super::roles::is_fixed(role))
-                        .map(|role| DisplayRole {
-                            name: role.name.clone(),
-                            position: role.position as i32,
-                        })
-                        .collect();
-                    // Stable: equal positions keep the server's order, as `min_by_key` did.
-                    roles.sort_by_key(|role| role.position);
-                    let display_role = roles.first().cloned();
-                    MemberView {
-                        user: user.map(user_view).unwrap_or_else(|| UserView {
-                            id: member.user_id.clone(),
-                            ..UserView::default()
-                        }),
-                        status: user.and_then(|user| user.status.clone()),
-                        // This client is connected even before the map says so.
-                        online: member.user_id == me_id
-                            || presence.is_some_and(|presence| presence.is_online(&member.user_id)),
-                        idle: presence.is_some_and(|presence| presence.is_idle(&member.user_id)),
-                        display_role,
-                        roles,
-                        joined_at_ms: Some(member.joined_at.as_millisecond()),
-                    }
-                })
-                .collect();
-            Some(MemberList {
-                members,
-                truncated: pages.truncated,
-            })
         })
     }
 
