@@ -18,6 +18,7 @@ import uniffi.semaphore.Rgb
 import uniffi.semaphore.ThemeIntensity
 import uniffi.semaphore.ThemeMode
 import uniffi.semaphore.derivePalette
+import uniffi.semaphore.roleColour
 
 /**
  * The palette through the FFI, as the app calls it, against every case of the shared vectors
@@ -86,6 +87,36 @@ class PaletteJvmTest {
             assertEquals("$key", wantKit, kitRoles)
             assertEquals("$key", mode == "dark", kit.dark)
         }
+    }
+
+    /** `design/vectors/role-colour.json`: each stored role colour on each palette. */
+    @Test
+    fun roleColourThroughTheFfiMatchesEverySharedVector() {
+        assumeTrue("needs semaphore.hostLibDir (native/scripts/android.sh)", System.getProperty("semaphore.hostLibDir") != null)
+        val case = Regex(
+            "\\{\\s*\"base\": \"(#[0-9A-Fa-f]{6})\",\\s*\"mode\": \"(\\w+)\",\\s*\"intensity\": \"(\\w+)\",\\s*\"colours\": \\{([^}]*)\\}",
+        )
+        val pair = Regex("\"(#[0-9A-Fa-f]{6})\": \"(#[0-9a-f]{6})\"")
+        val cases = case.findAll(File("../../../design/vectors/role-colour.json").readText()).toList()
+        assertEquals(36, cases.size)
+        for (match in cases) {
+            val (base, mode, intensity, body) = match.destructured
+            val rgb = base.removePrefix("#").toLong(16)
+            val themeMode = if (mode == "dark") ThemeMode.DARK else ThemeMode.LIGHT
+            val palette = derivePalette(
+                Rgb(((rgb shr 16) and 0xFF).toUByte(), ((rgb shr 8) and 0xFF).toUByte(), (rgb and 0xFF).toUByte()),
+                themeMode,
+                ThemeIntensity.valueOf(intensity.uppercase()),
+            )
+            val colours = pair.findAll(body).toList()
+            assertEquals(20, colours.size)
+            for (colour in colours) {
+                val (stored, want) = colour.destructured
+                assertEquals("$base $mode $intensity $stored", packed(want), roleColour(stored, palette, themeMode)?.toLong())
+            }
+        }
+        val palette = derivePalette(Rgb(0x8Eu, 0x75u, 0xFFu), ThemeMode.DARK, ThemeIntensity.MINIMAL)
+        assertEquals(null, roleColour("red", palette, ThemeMode.DARK))
     }
 
     @Test

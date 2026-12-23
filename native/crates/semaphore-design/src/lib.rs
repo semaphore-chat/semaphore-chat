@@ -5,7 +5,7 @@
 //! `native/scripts/gen-design.sh`; never edit `src/type_scale.rs` by hand.
 //!
 //! `lounge` is generated from `design/tokens.json`, not from the web client at the pin.
-//! `colour_params` and the test-only `colour_vectors` are generated from `design/` by
+//! `colour_params` and the test-only `colour_vectors` and `role_colour_vectors` are generated from `design/` by
 //! `design/gen/gen_tokens.py` too. `derive` is the hand-written palette derivation, a port of
 //! `design/gen/colour_ref.py`.
 //!
@@ -14,6 +14,8 @@
 //!
 //! `people` is a person's avatar colour from their id and the readable-ink search for a data
 //! colour (ports of `frontend/src/kit/theme/{personColour,readable}.ts`).
+//!
+//! `role_colour` is a community role's name colour, made readable on the viewer's palette.
 //!
 //! `lounge_icons` is the shared Lucide set from `design/icons/icons.json`, with one SVG asset per
 //! icon below `assets/lucide/`. It is the only icon set the desktop draws.
@@ -44,11 +46,17 @@ mod lounge_tests;
 pub mod people;
 #[cfg(test)]
 mod people_tests;
+pub mod role_colour;
+#[cfg(test)]
+mod role_colour_tests;
+#[cfg(test)]
+mod role_colour_vectors;
 pub mod type_scale;
 
 pub use derive::{Intensity, Mode, Palette, derive_palette, parse_base};
 pub use lounge_icons::LoungeIcon;
 pub use people::{Readable, person_colour, readable_background};
+pub use role_colour::role_colour;
 
 /// A colour as the web resolves it, packed `0xRRGGBBAA`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
