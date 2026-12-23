@@ -29,16 +29,20 @@ pub struct DerivedPalette {
     pub scrim: u32,
 }
 
+fn design_mode(mode: ThemeMode) -> Mode {
+    match mode {
+        ThemeMode::Dark => Mode::Dark,
+        ThemeMode::Light => Mode::Light,
+    }
+}
+
 /// The roles of `base` in `mode` at `intensity`, as the web's and desktop's themes derive them.
 /// A client that follows the system's light or dark setting resolves `mode` itself first.
 #[uniffi::export]
 pub fn derive_palette(base: Rgb, mode: ThemeMode, intensity: ThemeIntensity) -> DerivedPalette {
     let base =
         Rgba(u32::from(base.r) << 24 | u32::from(base.g) << 16 | u32::from(base.b) << 8 | 0xFF);
-    let mode = match mode {
-        ThemeMode::Dark => Mode::Dark,
-        ThemeMode::Light => Mode::Light,
-    };
+    let mode = design_mode(mode);
     let intensity = match intensity {
         ThemeIntensity::Minimal => Intensity::Minimal,
         ThemeIntensity::Balanced => Intensity::Balanced,
@@ -63,6 +67,32 @@ pub fn derive_palette(base: Rgb, mode: ThemeMode, intensity: ThemeIntensity) -> 
         on_danger: p.on_danger.0,
         scrim: p.scrim.0,
     }
+}
+
+/// A community role's stored colour (`#rrggbb`) as the name colour to draw on `palette`, packed
+/// `0xRRGGBBAA`: at least 4.5:1 on its ground, surface and fill. `None` for a bad string: the
+/// caller uses `text`. `mode` is the one `palette` was derived with.
+#[uniffi::export]
+pub fn role_colour(hex: String, palette: DerivedPalette, mode: ThemeMode) -> Option<u32> {
+    let under = semaphore_design::Palette {
+        ground: Rgba(palette.ground),
+        surface: Rgba(palette.surface),
+        fill: Rgba(palette.fill),
+        hairline: Rgba(palette.hairline),
+        text: Rgba(palette.text),
+        text_secondary: Rgba(palette.text_secondary),
+        text_dim: Rgba(palette.text_dim),
+        accent: Rgba(palette.accent),
+        on_accent: Rgba(palette.on_accent),
+        accent_text: Rgba(palette.accent_text),
+        focus: Rgba(palette.focus),
+        positive: Rgba(palette.positive),
+        warning: Rgba(palette.warning),
+        danger: Rgba(palette.danger),
+        on_danger: Rgba(palette.on_danger),
+        scrim: Rgba(palette.scrim),
+    };
+    semaphore_design::role_colour(&hex, &under, design_mode(mode)).map(|colour| colour.0)
 }
 
 #[cfg(test)]
@@ -123,5 +153,38 @@ mod tests {
             };
             assert_eq!(got, want, "{case}");
         }
+    }
+
+    #[test]
+    fn role_colour_reproduces_every_shared_vector() {
+        let vectors: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../design/vectors/role-colour.json"
+        ))
+        .unwrap();
+        let cases = vectors.as_array().unwrap();
+        assert_eq!(cases.len(), 36);
+        for case in cases {
+            let base = Rgb::parse(case["base"].as_str().unwrap()).unwrap();
+            let mode = match case["mode"].as_str().unwrap() {
+                "dark" => ThemeMode::Dark,
+                _ => ThemeMode::Light,
+            };
+            let intensity = match case["intensity"].as_str().unwrap() {
+                "minimal" => ThemeIntensity::Minimal,
+                "balanced" => ThemeIntensity::Balanced,
+                _ => ThemeIntensity::Vibrant,
+            };
+            let palette = derive_palette(base, mode, intensity);
+            for (stored, want) in case["colours"].as_object().unwrap() {
+                let got = role_colour(stored.clone(), palette, mode);
+                assert_eq!(got, Some(packed(want.as_str().unwrap())), "{stored} {case}");
+            }
+        }
+        let palette = derive_palette(
+            Rgb::parse("#8E75FF").unwrap(),
+            ThemeMode::Dark,
+            ThemeIntensity::Minimal,
+        );
+        assert_eq!(role_colour("red".into(), palette, ThemeMode::Dark), None);
     }
 }

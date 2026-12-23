@@ -42,7 +42,7 @@ function hex(rgb: readonly number[], alpha?: number): string {
  * Move lightness in steps of 0.002 until the 8-bit colour reaches `target` on
  * every background and, when inks are given, until one of them reaches 4.5 on it.
  */
-function ensure(
+export function ensure(
   L: number,
   C: number,
   h: number,
