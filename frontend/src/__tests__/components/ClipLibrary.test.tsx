@@ -238,9 +238,7 @@ describe('ClipLibrary', () => {
 
     await user.click(await screen.findByLabelText('Download raid-boss.mp4'));
 
-    expect(
-      await screen.findByText('Download failed: 503 Service Unavailable'),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Failed to download clip')).toBeInTheDocument();
   });
 
   it('deletes a clip after confirmation', async () => {

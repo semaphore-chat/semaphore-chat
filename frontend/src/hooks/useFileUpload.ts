@@ -2,6 +2,7 @@ import { useState } from "react";
 import { getApiUrl } from "../config/env";
 import { getErrorMessage } from "../utils/format";
 import { getAccessToken } from "../utils/tokenService";
+import { fetchWithSession } from "../utils/authenticatedFetch";
 
 /** A rejected upload: the status and the server's own message stay available for the caller to explain it. */
 export class FileUploadError extends Error {
@@ -77,16 +78,14 @@ export const useFileUpload = (): UseFileUploadReturn => {
         formData.append("resourceId", options.resourceId || "");
       }
 
-      const token = getAccessToken();
-      if (!token) {
+      if (!getAccessToken()) {
         throw new Error("No authentication token found");
       }
 
-      const response = await fetch(getApiUrl("/file-upload"), {
+      // Small files only (pictures, emoji, sounds: attachments go through
+      // uploadFileWithProgress), so sending one again after a 401 is cheap.
+      const response = await fetchWithSession(getApiUrl("/file-upload"), {
         method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
         body: formData,
       });
 
