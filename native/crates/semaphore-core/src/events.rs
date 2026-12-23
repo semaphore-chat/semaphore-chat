@@ -407,6 +407,19 @@ impl State {
         self.unread_views_changed(context_id);
     }
 
+    /// The echo of a send: it's done, unless its row is still waiting (a detached window takes
+    /// no echo). Then it stays until a page brings the message (`settle_loaded_sends`).
+    fn forget_echoed_send(&mut self, nonce: &str) {
+        let waiting = self.sends.get(nonce).is_some_and(|send| {
+            self.windows
+                .get(&send.conversation)
+                .is_some_and(|window| window.holds_placeholder(&send.client_id))
+        });
+        if !waiting {
+            self.sends.remove(nonce);
+        }
+    }
+
     /// `handleNewMessage`.
     fn on_new_message(&mut self, dto: MessageDto) {
         let Some(conversation) = context(&dto.channel_id, &dto.direct_message_group_id) else {
@@ -422,7 +435,6 @@ impl State {
             .is_some_and(Window::is_detached_from_live_edge);
         let is_mine = !self.me_id().is_empty() && dto.author_id.as_deref() == Some(self.me_id());
         if is_mine && let Some(nonce) = &dto.client_nonce {
-            self.sends.remove(nonce);
             // The echo can beat the ack: either one means the message exists to upload against.
             self.uploads_may_start(nonce, &dto.id);
         }
@@ -434,6 +446,9 @@ impl State {
                 window.reconcile_echo(dto.clone());
                 window.evict_oldest();
             }
+        }
+        if is_mine && let Some(nonce) = &dto.client_nonce {
+            self.forget_echoed_send(nonce);
         }
         if dto.direct_message_group_id.is_some() {
             self.w2_dm_message(&dto);
@@ -775,8 +790,8 @@ impl State {
                     parent_message_id: event.parent_message_id,
                 };
                 let is_mine = event.reply.author_id.as_deref() == Some(self.me_id());
-                if is_mine && let Some(nonce) = &event.reply.client_nonce {
-                    self.sends.remove(nonce);
+                let my_nonce = event.reply.client_nonce.clone().filter(|_| is_mine);
+                if let Some(nonce) = &my_nonce {
                     self.uploads_may_start(nonce, &event.reply.id);
                 }
                 if is_mine && let Conversation::Thread { parent_message_id } = &conversation {
@@ -785,6 +800,9 @@ impl State {
                 if let Some(window) = self.windows.get_mut(&conversation) {
                     window.note_upsert(&event.reply.id, Some(event.reply.clone()));
                     window.reconcile_echo(event.reply);
+                }
+                if let Some(nonce) = &my_nonce {
+                    self.forget_echoed_send(nonce);
                 }
             }
             ServerEvent::ReactionAdded(event) => {

@@ -928,3 +928,102 @@ fn a_gap_mark_does_not_outlive_the_fetches_it_counted() {
 }
 
 // --- end bug:resync-review ---
+
+#[test]
+fn a_live_row_after_the_gap_does_not_join_the_lists() {
+    let mut window = window(1, 3);
+    window.mark_stale();
+    // It arrives once the socket is back, before the retry reads.
+    window.prepend(StoredMessage::from_server(dto(9)));
+    let outcome = window.apply_resync(page(&[9, 8, 7]), false);
+    assert_eq!(outcome, ResyncOutcome::NeedsReset);
+}
+
+fn dto_at(n: u32, second: u32) -> MessageDto {
+    let mut dto = dto(n);
+    dto.sent_at = format!("2026-09-22T18:00:{second:02}.000Z")
+        .parse()
+        .unwrap();
+    dto
+}
+
+/// The page may end between two messages of the same time, so only an older one shows that it
+/// went past a deleted row.
+#[test]
+fn a_page_passes_a_deleted_row_at_an_older_message_not_an_equal_one() {
+    let mut window = Window::unloaded();
+    window.apply_live_page(vec![dto_at(3, 6), dto_at(2, 5)], Some(id(2)));
+    window.mark_stale();
+    let floor = window.resync_floor();
+    assert!(!floor.is_reached_by(&[dto_at(3, 6), dto_at(1, 5)]));
+    assert!(floor.is_reached_by(&[dto_at(3, 6), dto_at(1, 4)]));
+    assert!(floor.is_reached_by(&[dto_at(2, 5)]));
+}
+
+/// Its time is this device's, which says nothing about the server's order.
+#[test]
+fn a_send_settled_by_its_ack_gives_the_floor_no_date() {
+    let mut window = Window::unloaded();
+    window.apply_live_page(vec![dto_at(3, 6)], Some(id(3)));
+    window.apply_older_page(Vec::new(), None);
+    window.rows[0].message.client_id = Some("mine".into());
+    let floor = window.resync_floor();
+    assert_eq!(floor.id, Some(id(3)));
+    assert_eq!(floor.sent_at, None);
+}
+
+#[test]
+fn a_newer_page_moves_a_send_acked_in_history_and_keeps_its_own_key() {
+    let mut window = Window::with_rows(vec![StoredMessage::from_server(dto(1))], true);
+    for (n, key) in [(3, "a"), (5, "b")] {
+        window.push_back(StoredMessage {
+            dto: dto(n),
+            client_id: Some(key.into()),
+            send: SendStatus::Settled,
+        });
+        window.note_off_path(&id(n));
+    }
+    assert!(window.apply_newer_page(page(&[3, 2]), true));
+    assert_eq!(window.newer_cursor(), Some(id(3)));
+    assert!(window.apply_newer_page(page(&[6, 5, 4]), false));
+    assert_eq!(ids(&window), [1, 2, 3, 4, 5, 6].map(id));
+    let key = |n: u32| window.find(&id(n)).unwrap().client_id.clone();
+    assert_eq!((key(3), key(5)), (Some("a".into()), Some("b".into())));
+}
+
+/// A page takes a step a row, not an even share of the room, which would run out in five pages.
+#[test]
+fn rows_still_being_sent_leave_room_for_a_long_way_down() {
+    let mut window = window(1, 1);
+    window.prepend(StoredMessage {
+        client_id: Some("mine".into()),
+        send: SendStatus::Pending,
+        dto: named("mine", "x"),
+    });
+    window.apply_around_page(page(&[2, 1]), None, true);
+    for first in (3..900).step_by(25) {
+        let rows: Vec<u32> = (first..first + 25).rev().collect();
+        assert!(window.apply_newer_page(page(&rows), true), "{first}");
+    }
+    assert_eq!(ids(&window).last().map(String::as_str), Some("mine"));
+}
+
+/// Two sends in history, the first acked while the newest page is on its way: it is put back
+/// before the one still waiting, not after.
+#[test]
+fn an_acked_send_put_back_after_a_reset_stays_above_the_ones_still_waiting() {
+    let mut window = window(1, 1);
+    window.prepend(StoredMessage {
+        client_id: Some("second".into()),
+        send: SendStatus::Pending,
+        dto: named("second", "x"),
+    });
+    window.begin_fetch();
+    window.note_sent(&StoredMessage {
+        client_id: Some("first".into()),
+        ..StoredMessage::from_server(dto(3))
+    });
+    window.apply_live_page(page(&[2, 1]), None);
+    window.end_fetch();
+    assert_eq!(ids(&window), [id(1), id(2), id(3), "second".into()]);
+}

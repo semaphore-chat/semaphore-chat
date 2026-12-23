@@ -7,6 +7,7 @@
 //! The web refetches every page of a window and swaps them in. Here a refetch merges by id instead,
 //! so each surviving row keeps its `seq`, and a selection survives a reconnect.
 
+use crate::backend::BackendError;
 use crate::cache::{QueryKey, keys};
 use crate::client::{Core, Effect, State, window_key};
 use crate::commands::messages::{OpenFailure, open_failure};
@@ -15,10 +16,14 @@ use crate::commands::{AROUND_LIMIT, Step, Want};
 use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, Landing, ViewKey};
 use crate::platform::CoreError;
-use crate::store::{LoadTarget, MAX_ROWS, PAGE_SIZE, ResyncOutcome, THREAD_PAGE_SIZE};
+use crate::retry::CAP_MS;
+use crate::store::{
+    LoadTarget, MAX_ROWS, PAGE_SIZE, Presence, ResyncFloor, ResyncOutcome, THREAD_PAGE_SIZE,
+};
 use semaphore_wire::enums::MessagePageDirection;
 use semaphore_wire::types::{AnchoredMessagesResponseDto, MessageDto};
 use std::collections::HashSet;
+use std::time::Duration;
 
 /// `handleReconnect`'s queries, besides the message windows. `fixtures/cache/socket-rules.json`
 /// is the web's list, and a test holds this to it.
@@ -55,6 +60,13 @@ const RECONNECT_FETCHES_NOW: &[&str] = &[keys::DM_VOICE_PRESENCE, keys::NOTIFY_S
 
 /// The most pages a resync reads looking for where the loaded rows begin: the web's page cap.
 const MAX_RESYNC_PAGES: usize = MAX_ROWS / PAGE_SIZE as usize;
+/// Pages a resync may read past the ones the loaded rows fill (the web's `messageSync.ts`): room
+/// for about 100 missed messages before it gives up and reads the window anew.
+const SPARE_RESYNC_PAGES: usize = 4;
+/// From this page on a resync waits before each one, so that the server's rate limit (100 requests
+/// in 10 s) doesn't refuse a long one every time it starts over.
+const PACED_AFTER_PAGES: usize = 10;
+const PAGE_PACE: Duration = Duration::from_millis(150);
 
 impl State {
     /// A connection came back after a gap. Returns what it marked.
@@ -259,6 +271,98 @@ impl State {
         }
     }
 
+    /// Tries again the catch-up of a conversation on screen that is behind with nothing reading
+    /// it. It asks what is true now rather than remembering failures, so no path can lose one.
+    /// Returns how long until the next is due.
+    pub(crate) fn retry_due_windows(&mut self, now: u64) -> Option<u64> {
+        if self.connection != ConnectionState::Connected {
+            return None;
+        }
+        let mut next: Option<u64> = None;
+        let conversations: Vec<Conversation> = [&self.main_conversation, &self.thread_conversation]
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect();
+        for conversation in conversations {
+            let Some(window) = self.windows.get_mut(&conversation) else {
+                continue;
+            };
+            if window.place != Presence::Shown
+                || !window.is_loaded()
+                || !window.stale
+                || window.catch_up.ended
+                || window.catch_up.reading.is_some()
+                || window.load.is_some()
+                || window.reset_deferred.is_some()
+            {
+                continue;
+            }
+            let due = window
+                .catch_up
+                .retry_at_ms
+                .max(window.catch_up.server_wait_until_ms);
+            if now < due {
+                next = Some(next.map_or(due - now, |next| next.min(due - now)));
+                continue;
+            }
+            // A lease, so the next tick starts no second read. The read's end overwrites it.
+            window.catch_up.retry_at_ms = now + CAP_MS;
+            if window.is_detached_from_live_edge() {
+                self.request_reset(&conversation, LoadTarget::Visit);
+            } else {
+                self.push_effect(Effect::ResyncWindow(conversation));
+            }
+        }
+        next
+    }
+
+    /// Books a failed read of a stale window, and tidies up after a server that says the
+    /// conversation is no longer there for this user.
+    fn catch_up_failed(&mut self, conversation: &Conversation, failure: Option<&BackendError>) {
+        let now = self.w4_platform.now_ms;
+        let seed = self.retry_seed;
+        let Some(window) = self.windows.get_mut(conversation) else {
+            return;
+        };
+        let Some(status) = window.catch_up_failed(failure, now, &window_key(conversation), seed)
+        else {
+            return;
+        };
+        // The list that says whether the conversation still exists.
+        match conversation {
+            Conversation::Thread { .. } => {
+                if status == 404 {
+                    // Emptied, but not current: opened again, it reads again.
+                    window.apply_thread(Vec::new());
+                    window.stale = true;
+                    window.catch_up.ended = true;
+                }
+            }
+            Conversation::Channel { id } => {
+                if let Some(community_id) = self.community_of_channel(id) {
+                    self.invalidate(&keys::scoped(keys::CHANNELS, &community_id));
+                }
+            }
+            Conversation::DirectMessage { .. } => {
+                self.invalidate(&keys::op(keys::DMS));
+            }
+        }
+    }
+
+    /// Opens a stale window again as a visit, as its rows can't be joined up with what it missed.
+    /// They count as the detached rows they are: nothing new lands here until the reset, and
+    /// neither it nor its retry settles for them, or reads the same catch-up again.
+    fn reset_unbridged(&mut self, conversation: &Conversation) {
+        if let Some(window) = self.windows.get_mut(conversation) {
+            window.mark_detached();
+        }
+        // Off screen, it waits for the next open.
+        if self.is_on_screen(conversation) {
+            self.request_reset(conversation, LoadTarget::Visit);
+        }
+    }
+
     /// New rows for a window (`Newest` or `Visit`), unless a selection holds these: then when it
     /// lets go, and `Newest` wins if both were asked.
     pub(crate) fn request_reset(&mut self, conversation: &Conversation, target: LoadTarget) {
@@ -331,10 +435,19 @@ impl Core {
 
     /// Every reply in a thread, up to the row cap, oldest first.
     pub(crate) async fn fetch_thread(&self, parent: &str) -> Result<Vec<MessageDto>, CoreError> {
+        self.fetch_thread_while(parent, &|| true).await
+    }
+
+    /// As [`Core::fetch_thread`], stopping early (with what it has) once `wanted` says no.
+    async fn fetch_thread_while(
+        &self,
+        parent: &str,
+        wanted: &(impl Fn() -> bool + Sync),
+    ) -> Result<Vec<MessageDto>, CoreError> {
         let services = self.services().ok_or_else(|| unavailable("the backend"))?;
         let mut replies = Vec::new();
         let mut token = None;
-        loop {
+        while wanted() {
             let page = services
                 .backend
                 .threads_controller_get_replies(parent.to_owned(), token, Some(THREAD_PAGE_SIZE))
@@ -343,9 +456,10 @@ impl Core {
             replies.extend(page.replies);
             token = page.continuation_token.filter(|token| !token.is_empty());
             if token.is_none() || replies.len() >= MAX_ROWS {
-                return Ok(replies);
+                break;
             }
         }
+        Ok(replies)
     }
 
     /// Runs a reload that fell due (`State::request_reset`). Seqs don't carry over: this is the
@@ -355,10 +469,18 @@ impl Core {
             // Where it lands depends on what arrived during the gap.
             self.fresh_counts().await;
         }
-        let step = self.write(|state, _| match target {
-            LoadTarget::Newest => state.begin_open(&conversation, Want::Newest),
-            LoadTarget::Visit => state.begin_reset_visit(&conversation),
-            LoadTarget::Around(id) => state.begin_reload(&conversation, id),
+        let step = self.write(|state, now| {
+            // The server asked to be left alone: the timer reads it later.
+            if state.windows.get(&conversation).is_some_and(|window| {
+                window.is_loaded() && window.stale && now < window.catch_up.server_wait_until_ms
+            }) {
+                return Step::Done;
+            }
+            match target {
+                LoadTarget::Newest => state.begin_open(&conversation, Want::Newest),
+                LoadTarget::Visit => state.begin_reset_visit(&conversation),
+                LoadTarget::Around(id) => state.begin_reload(&conversation, id),
+            }
         });
         // Anything else is another call's load, or nothing to read.
         if let Step::Load(id) = step
@@ -405,32 +527,48 @@ impl Core {
             id,
             settled: false,
         };
-        let asked = self.read(|state| {
-            let load = state.windows.get(conversation)?.load.as_ref()?;
-            (load.id == id).then(|| (load.target.clone(), load.visit))
+        let asked = self.write(|state, _| {
+            let window = state.windows.get_mut(conversation)?;
+            let mark = window.touch_mark();
+            let load = window.load.as_mut()?;
+            (load.id == id).then(|| {
+                load.asked_at = mark;
+                (load.target.clone(), load.visit)
+            })
         });
         // Superseded before it began: nothing to fetch.
         let Some((target, as_visit)) = asked else {
-            return guard.settle(Err(cancelled()));
+            return guard.settle(Err(cancelled()), None);
         };
-        let mut fetched = self.fetch_target(conversation, &target).await;
+        // Records the REST failure behind an error, which says when to ask again.
+        let probe = self.probing();
+        let mut fetched = probe.fetch_target(conversation, &target).await;
         // A jump's message that can't be read, though a visit which joined it goes on.
         let mut jump_failed = None;
+        let mut failure = probe.take_probed_failure();
         if let Err(error) = &fetched
             && matches!(target, LoadTarget::Around(_))
         {
             let error = error.clone();
-            // A visit that can't read around its first unread reads the newest instead.
+            let refused = failure
+                .as_ref()
+                .is_some_and(|error| matches!(error.status, 403 | 404));
+            // A visit that can't read around its first unread reads the newest instead. A reset
+            // whose rows still show is tried again later: the newest would hide the unread.
             let again = self.write(|state, _| {
-                let load = state.windows.get_mut(conversation)?.load.as_mut()?;
-                (load.id == id && load.visit).then(|| load.target = LoadTarget::Newest)
+                let window = state.windows.get_mut(conversation)?;
+                let loaded = window.is_loaded();
+                let load = window.load.as_mut()?;
+                let later = load.reset && loaded && !load.hides_rows && !refused;
+                (load.id == id && load.visit && !later).then(|| load.target = LoadTarget::Newest)
             });
             if again.is_some() {
                 jump_failed = (!as_visit).then_some(error);
-                fetched = self.fetch_target(conversation, &LoadTarget::Newest).await;
+                fetched = probe.fetch_target(conversation, &LoadTarget::Newest).await;
+                failure = probe.take_probed_failure();
             }
         }
-        let settled = guard.settle(fetched);
+        let settled = guard.settle(fetched, failure);
         jump_failed.map_or(settled, Err)
     }
 
@@ -485,51 +623,93 @@ impl Core {
 
     /// Reads from the live edge down to where the loaded rows begin, then merges.
     pub(crate) async fn resync_window(&self, conversation: Conversation) {
-        let begun = self.write(|state, _| {
+        let begun = self.write(|state, now| {
+            let session = state.session_epoch;
             let window = state.windows.get_mut(&conversation)?;
-            // A load on its way replaces these rows.
-            (window.is_loaded() && window.load.is_none()).then(|| {
-                let epoch = window.begin_fetch();
-                let oldest = window.oldest_settled_id().map(str::to_owned);
-                (epoch, window.gaps, oldest)
-            })
+            // A load on its way replaces these rows. One read per gap, and none before the server
+            // allows it or after it refused.
+            if !window.is_loaded()
+                || window.load.is_some()
+                || window.catch_up.ended
+                || window.catch_up.reading == Some(window.gaps)
+                || now < window.catch_up.server_wait_until_ms
+            {
+                return None;
+            }
+            window.catch_up.reading = Some(window.gaps);
+            let floor = window.resync_floor();
+            let pages = (window.len().div_ceil(PAGE_SIZE as usize) + SPARE_RESYNC_PAGES)
+                .min(MAX_RESYNC_PAGES);
+            let asked_at = window.touch_mark();
+            let epoch = window.begin_fetch();
+            Some((session, epoch, window.gaps, floor, pages, asked_at))
         });
-        let Some((epoch, gaps, oldest)) = begun else {
+        let Some((session, epoch, gaps, floor, pages, asked_at)) = begun else {
             return;
         };
         log::debug!("resync window start");
-        let fetched = self.fetch_until(&conversation, oldest.as_deref()).await;
+        // Outdated by a newer gap, new rows or another session: its answer would be dropped.
+        let wanted = || {
+            self.read(|state| {
+                state.session_epoch == session
+                    && state
+                        .windows
+                        .get(&conversation)
+                        .is_some_and(|window| window.epoch == epoch && window.gaps == gaps)
+            })
+        };
+        let probe = self.probing();
+        let fetched = probe
+            .fetch_until(&conversation, &floor, pages, &wanted)
+            .await;
+        let failure = probe.take_probed_failure();
         self.write(|state, _| {
+            if state.session_epoch != session {
+                return;
+            }
             let (mut added, mut replaced) = (false, false);
-            let held = {
+            let current;
+            let unbridged = {
                 let Some(window) = state.windows.get_mut(&conversation) else {
                     return;
                 };
-                if let Ok((rows, token, reaches_oldest)) = &fetched
-                    && window.epoch == epoch
-                    && window.gaps == gaps
+                if window.epoch == epoch && window.catch_up.reading == Some(gaps) {
+                    window.catch_up.reading = None;
+                }
+                current = window.epoch == epoch && window.gaps == gaps;
+                if let Ok(read) = &fetched
+                    && current
                 {
                     let before: HashSet<String> = window
                         .rows()
                         .map(|row| row.message.dto.id.clone())
                         .collect();
-                    match window.apply_resync(rows.clone(), *reaches_oldest) {
+                    // Stopped at the cap short of the loaded rows: those it didn't reach may
+                    // have changed unheard, so there's nothing to merge around.
+                    let outcome = if read.short {
+                        ResyncOutcome::NeedsReset
+                    } else {
+                        window.apply_resync(read.rows.clone(), read.token.is_none())
+                    };
+                    match outcome {
                         ResyncOutcome::Merged => {
-                            log::debug!("resync window outcome=merged rows={}", rows.len());
+                            log::debug!("resync window outcome=merged rows={}", read.rows.len());
                             // Rows the reader may not have seen: a fresh report is needed.
                             added = window
                                 .rows()
                                 .any(|row| !before.contains(&row.message.dto.id));
                             false
                         }
-                        ResyncOutcome::NeedsReset if window.is_held() => {
-                            log::debug!("resync window outcome=deferred rows={}", rows.len());
+                        // Rows that a selection holds, or an answer that may stop short of the
+                        // first unread.
+                        ResyncOutcome::NeedsReset if window.is_held() || !read.complete => {
+                            log::debug!("resync window outcome=reload rows={}", read.rows.len());
                             true
                         }
                         ResyncOutcome::NeedsReset => {
-                            log::debug!("resync window outcome=reset rows={}", rows.len());
-                            window.apply_live_page(rows.clone(), token.clone());
-                            window.drop_before_gap();
+                            log::debug!("resync window outcome=reset rows={}", read.rows.len());
+                            window.apply_live_page(read.rows.clone(), read.token.clone());
+                            window.drop_before(asked_at);
                             replaced = true;
                             false
                         }
@@ -538,16 +718,14 @@ impl Core {
                     false
                 }
             };
-            if held {
-                // The gap is too big to bridge, and these rows can't go yet. Treat them as the
-                // detached rows they are: nothing new lands here until the reset.
-                if let Some(window) = state.windows.get_mut(&conversation) {
-                    window.mark_detached();
-                }
-                state.request_reset(&conversation, LoadTarget::Newest);
+            if unbridged {
+                state.reset_unbridged(&conversation);
             }
             if let Some(window) = state.windows.get_mut(&conversation) {
                 window.end_fetch();
+            }
+            if current && fetched.is_err() {
+                state.catch_up_failed(&conversation, failure.as_ref());
             }
             if replaced {
                 state.retake_marker(&conversation);
@@ -562,33 +740,64 @@ impl Core {
         }
     }
 
-    /// Pages back until `oldest` is read. `(rows newest first, the token after them, whether they
-    /// reach the start of the history)`. Older rows may be loaded while this reads, so finding
-    /// `oldest` doesn't say the rows cover everything loaded.
+    /// Pages back until `floor` is reached, at most `pages` pages. Older rows may be loaded while
+    /// this reads, so reaching it doesn't say the rows cover everything loaded.
     async fn fetch_until(
         &self,
         conversation: &Conversation,
-        oldest: Option<&str>,
-    ) -> Result<(Vec<MessageDto>, Option<String>, bool), CoreError> {
+        floor: &ResyncFloor,
+        pages: usize,
+        wanted: &(impl Fn() -> bool + Sync),
+    ) -> Result<CaughtUp, CoreError> {
         if let Conversation::Thread { parent_message_id } = conversation {
-            let mut replies = self.fetch_thread(parent_message_id).await?;
+            let mut replies = self.fetch_thread_while(parent_message_id, wanted).await?;
             replies.reverse();
-            return Ok((replies, None, true));
+            return Ok(CaughtUp {
+                rows: replies,
+                token: None,
+                complete: true,
+                short: false,
+            });
         }
         let mut rows = Vec::new();
         let mut token = None;
-        for _ in 0..MAX_RESYNC_PAGES {
-            let (page, next) = self.fetch_page(conversation, token).await?;
-            rows.extend(page);
+        let mut reached = false;
+        for page in 0..pages {
+            if page >= PACED_AFTER_PAGES {
+                tokio::time::sleep(PAGE_PACE).await;
+            }
+            if !wanted() {
+                break;
+            }
+            let (answer, next) = self.fetch_page(conversation, token).await?;
+            reached = floor.is_reached_by(&answer);
+            rows.extend(answer);
             token = next;
-            let reached = oldest.is_some_and(|id| rows.iter().any(|row| row.id == id));
             if reached || token.is_none() {
                 break;
             }
         }
-        let reaches_oldest = token.is_none();
-        Ok((rows, token, reaches_oldest))
+        // At the full row cap the newest rows merge and the oldest are evicted, as before.
+        let complete = reached || token.is_none();
+        Ok(CaughtUp {
+            rows,
+            token,
+            complete,
+            short: !complete && pages < MAX_RESYNC_PAGES,
+        })
     }
+}
+
+/// What a resync read.
+struct CaughtUp {
+    /// Newest first, from the live edge.
+    rows: Vec<MessageDto>,
+    /// The token after them: `None` when they reach the start of the history.
+    token: Option<String>,
+    /// They reach the loaded rows' oldest, or the start.
+    complete: bool,
+    /// The page cap stopped it before that, with room for more rows.
+    short: bool,
 }
 
 /// What a load read.
@@ -608,17 +817,22 @@ struct LoadGuard {
 }
 
 impl LoadGuard {
-    fn settle(&mut self, fetched: Result<Fetched, CoreError>) -> Result<(), CoreError> {
+    fn settle(
+        &mut self,
+        fetched: Result<Fetched, CoreError>,
+        failure: Option<BackendError>,
+    ) -> Result<(), CoreError> {
         self.settled = true;
-        self.core
-            .write(|state, _| state.finish_load(&self.conversation, self.id, fetched))
+        self.core.write(|state, _| {
+            state.finish_load(&self.conversation, self.id, fetched, failure.as_ref())
+        })
     }
 }
 
 impl Drop for LoadGuard {
     fn drop(&mut self) {
         if !self.settled {
-            let _ = self.settle(Err(cancelled()));
+            let _ = self.settle(Err(cancelled()), None);
         }
     }
 }
@@ -636,6 +850,7 @@ impl State {
         conversation: &Conversation,
         id: u64,
         fetched: Result<Fetched, CoreError>,
+        failure: Option<&BackendError>,
     ) -> Result<(), CoreError> {
         let Some(window) = self.windows.get_mut(conversation) else {
             return fetched.map(|_| ());
@@ -666,6 +881,12 @@ impl State {
                 let stale = window.stale;
                 window.end_fetch();
                 load.done.send_replace(Some(Err(error.clone())));
+                // A 404 around a message is about that message, not the conversation.
+                let about_the_message = matches!(load.target, LoadTarget::Around(_))
+                    && failure.is_some_and(|error| error.status == 404);
+                if loaded && stale && !about_the_message {
+                    self.catch_up_failed(conversation, failure);
+                }
                 if loaded {
                     if stale && attached {
                         self.push_effect(Effect::ResyncWindow(conversation.clone()));
@@ -695,9 +916,7 @@ impl State {
             Fetched::Newest(rows, token) => window.apply_live_page(rows, token),
             Fetched::Thread(replies) => window.apply_thread(replies),
         }
-        if !load.gapped {
-            window.drop_before_gap();
-        }
+        window.drop_before(load.asked_at);
         window.end_fetch();
         load.done.send_replace(Some(Ok(())));
         let detached = window.is_detached_from_live_edge();

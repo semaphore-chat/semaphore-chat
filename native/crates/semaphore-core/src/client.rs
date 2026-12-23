@@ -749,8 +749,8 @@ impl Core {
     }
 
     /// Fetches again the failed queries a view shows whose wait is over, so the view recovers
-    /// without being read. A host calls this on a timer; it returns how long until the next one
-    /// is due, by core's clock, or `None` when none waits. The host sleeps at most
+    /// without being read, and reads again a conversation on screen whose catch-up after a gap
+    /// failed. A host calls this on a timer; it returns how long until the next one is due, by core's clock, or `None` when none waits. The host sleeps at most
     /// [`crate::retry::MAX_TIMER_MS`] either way, to see failures recorded meanwhile.
     pub fn retry_due_queries(&self) -> Option<u64> {
         self.write(|state, now| {
@@ -764,10 +764,45 @@ impl Core {
                     state.push_effect(Effect::FetchQuery(key));
                 }
             }
-            state
+            let windows = state.retry_due_windows(now);
+            let queries = state
                 .failed_queries
                 .next_shown_retry(now)
-                .map(|at| at.saturating_sub(now))
+                .map(|at| at.saturating_sub(now));
+            queries.into_iter().chain(windows).min()
+        })
+    }
+
+    /// Rows still shown as being sent, in any window, with no send behind them: nothing could
+    /// ever settle one. For tests.
+    #[doc(hidden)]
+    pub fn orphaned_placeholders(&self) -> usize {
+        self.read(|state| {
+            state
+                .windows
+                .values()
+                .flat_map(|window| window.rows())
+                .filter(|row| {
+                    row.message.is_placeholder()
+                        && row
+                            .message
+                            .dto
+                            .client_nonce
+                            .as_ref()
+                            .is_none_or(|nonce| !state.sends.contains_key(nonce))
+                })
+                .count()
+        })
+    }
+
+    /// Until when the server asked for no catch-up of this conversation. For tests.
+    #[doc(hidden)]
+    pub fn catch_up_waits_until(&self, conversation: &Conversation) -> u64 {
+        self.read(|state| {
+            state
+                .windows
+                .get(conversation)
+                .map_or(0, |window| window.catch_up.server_wait_until_ms)
         })
     }
 
@@ -784,6 +819,7 @@ impl Core {
             let mut state = self.lock();
             state.w4_platform.now_ms = now;
             let result = change(&mut state, now);
+            state.settle_loaded_sends();
             state.mark_if_reading();
             state.collect_events();
             if !state.effects.is_empty()

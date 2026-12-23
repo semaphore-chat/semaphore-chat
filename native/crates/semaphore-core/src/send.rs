@@ -329,9 +329,50 @@ impl State {
                         client_id: row.client_id,
                         send: SendStatus::Settled,
                     };
+                    if window.is_detached_from_live_edge() {
+                        window.note_off_path(&promoted.dto.id);
+                    }
                     window.note_sent(&promoted);
                     window.replace_optimistic(&client_id, promoted);
                 }
+            }
+        }
+    }
+
+    /// A send whose message is among its conversation's rows has been delivered, however it got
+    /// there: an ack or echo can be lost, and a page brings the message. Runs on every change of
+    /// state, so it does nothing while no send is unsettled.
+    pub(crate) fn settle_loaded_sends(&mut self) {
+        if self.sends.is_empty() || self.me_id().is_empty() {
+            return;
+        }
+        let me = self.me_id().to_owned();
+        let landed: Vec<_> = self
+            .sends
+            .iter()
+            .filter_map(|(nonce, send)| {
+                let row = self
+                    .windows
+                    .get(&send.conversation)?
+                    .delivered(nonce, &me)?;
+                Some((
+                    nonce.clone(),
+                    send.conversation.clone(),
+                    send.client_id.clone(),
+                    row.dto.id.clone(),
+                    row.dto.deleted_at.is_some(),
+                ))
+            })
+            .collect();
+        for (nonce, conversation, client_id, message_id, deleted) in landed {
+            self.sends.remove(&nonce);
+            if let Some(window) = self.windows.get_mut(&conversation) {
+                window.adopt(&client_id, &message_id);
+            }
+            if deleted {
+                self.uploads.remove(&nonce);
+            } else {
+                self.uploads_may_start(&nonce, &message_id);
             }
         }
     }

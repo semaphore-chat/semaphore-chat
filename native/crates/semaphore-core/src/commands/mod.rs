@@ -709,6 +709,9 @@ impl State {
         let window = self.windows.entry(conversation.clone()).or_default();
         window.last_used = used;
         window.place = Presence::Shown;
+        // A visit is a reason to try a failed catch-up again now.
+        window.catch_up.retry_at_ms = 0;
+        window.catch_up.ended = false;
         self.trim_windows();
         was
     }
@@ -944,6 +947,9 @@ impl State {
         }
         // Pages and resyncs on their way are for the rows this replaces.
         window.epoch += 1;
+        // Including the catch-up, whose end no longer counts: if this load fails or is cancelled,
+        // the next one may start.
+        window.catch_up.reading = None;
         window.begin_fetch();
         window.load = Some(Load {
             id,
@@ -952,6 +958,7 @@ impl State {
             hides_rows,
             reset: false,
             gapped: false,
+            asked_at: 0,
             done: tokio::sync::watch::channel(None).0,
         });
         Step::Load(id)
