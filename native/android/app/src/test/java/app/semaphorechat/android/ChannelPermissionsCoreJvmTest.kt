@@ -56,14 +56,16 @@ class ChannelPermissionsCoreJvmTest {
         }
         val core = host.core()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        val community = "c-lumen"
         var made: String? = null
         try {
             runBlocking { core.signIn(server!!, "me", "pw") }
             until("sign-in") { core.session() is SessionState.SignedIn }
-            // One no other test reads: the fake server is theirs too.
-            until("the channels") { core.channels(community).any { it.kind == ChannelKind.TEXT } }
-            val row = core.channels(community).last { it.kind == ChannelKind.TEXT && !it.isPrivate && it.name != "general" }
+            // Not the one the other tests read: the fake server is theirs too.
+            fun texts() = core.communities().flatMap { core.channels(it.id) }
+                .filter { it.kind == ChannelKind.TEXT && !it.isPrivate && it.name != "general" && it.id != System.getProperty("semaphore.channelId") }
+            until("the channels") { texts().isNotEmpty() }
+            val row = texts().last()
+            val community = row.communityId
             val id = row.id
             made = id
             val channel = ChannelAdminItem(id, row.name, managePermissions = true)
