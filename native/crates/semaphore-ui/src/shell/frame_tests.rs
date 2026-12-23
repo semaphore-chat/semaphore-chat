@@ -86,6 +86,7 @@ impl ShellSource for Couch {
             online: true,
             idle: false,
             display_role: None,
+            colour: None,
         }])
     }
     fn rail_counts(&self) -> RailCounts {
@@ -585,6 +586,7 @@ fn member(id: &str, online: bool) -> MemberRow {
         online,
         idle: false,
         display_role: None,
+        colour: None,
     }
 }
 
@@ -691,15 +693,15 @@ fn members_loading(cx: &mut VisualTestContext) -> bool {
 fn the_members_online_count_shows_only_for_ready_or_empty_lists() {
     let groups = MemberGroups::default();
     assert_eq!(
-        super::frame::members_around(&Face::Ready, &groups, false),
+        super::frame::members_around(&Face::Ready, &groups, false, None),
         Some(0)
     );
     assert_eq!(
-        super::frame::members_around(&Face::Empty, &groups, false),
+        super::frame::members_around(&Face::Empty, &groups, false, None),
         Some(0)
     );
     assert_eq!(
-        super::frame::members_around(&Face::Loading, &groups, false),
+        super::frame::members_around(&Face::Loading, &groups, false, None),
         None,
         "no count while loading"
     );
@@ -707,7 +709,8 @@ fn the_members_online_count_shows_only_for_ready_or_empty_lists() {
         super::frame::members_around(
             &Face::Error("Nope".into(), Retry::new(|_, _| {})),
             &groups,
-            false
+            false,
+            None
         ),
         None,
         "no count when the list failed"

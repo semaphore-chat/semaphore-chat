@@ -242,8 +242,12 @@ pub fn member_line(member: &MemberSummary) -> Option<String> {
 /// One group of the members island.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MemberGroup {
+    /// The role's id, or `online` / `offline`.
+    pub key: String,
     /// A role's name as written, or "Online" / "Offline". The island adds the count.
     pub title: String,
+    /// The count to head the group with, when the server left some of it out.
+    pub total: Option<u32>,
     pub members: Vec<MemberSummary>,
 }
 
@@ -263,6 +267,28 @@ impl MemberGroups {
             .flat_map(|group| &group.members)
             .filter(|member| member.online)
             .count() as u32
+    }
+
+    /// The server left online members out: "Online" counts everyone online (`total`) who has no
+    /// role group of their own.
+    pub fn count_left_out(&mut self, total: u32) {
+        let in_roles: u32 = self
+            .groups
+            .iter()
+            .filter(|group| group.key != ONLINE_GROUP && group.key != OFFLINE_GROUP)
+            .map(|group| group.members.len() as u32)
+            .sum();
+        if let Some(online) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.key == ONLINE_GROUP)
+        {
+            online.total = Some(
+                total
+                    .saturating_sub(in_roles)
+                    .max(online.members.len() as u32),
+            );
+        }
     }
 
     /// Every member listed, in order.
@@ -296,65 +322,66 @@ pub fn group_members(rows: &[MemberRow], channels: &[ChannelRow]) -> MemberGroup
             id: row.user.id.clone(),
             name: shown_name(row),
             file: row.user.avatar_file_id.clone(),
-            role: row.display_role.as_ref().map(|(name, _)| name.clone()),
+            role: row.display_role.as_ref().map(|role| role.name.clone()),
+            colour: row.colour.clone(),
             online: row.online,
             idle: row.online && row.idle,
             status: row.status.clone(),
             in_room: room_of(&row.user.id),
         };
-        (
-            summary,
-            row.display_role.as_ref().map(|(_, position)| *position),
-        )
+        let rank = row
+            .display_role
+            .as_ref()
+            .map(|role| (role.position, role.id.clone()));
+        (summary, rank)
     }))
 }
 
-/// Discord's groups from members and their display role's position (`summary.role` is its name):
-/// a group per role (named as the role is, by position, lower first, then by name), holding its
-/// **online** members; "Online" for the online members without a role; "Offline" for every offline
-/// member, role or not. Each group by name, case-insensitively; empty ones are left out.
+const ONLINE_GROUP: &str = "online";
+const OFFLINE_GROUP: &str = "offline";
+
+/// The server's groups from members and their display role's rank, `(position, id)` (`summary.role`
+/// is its name): a group per role, lower position first and then by id, holding its **online**
+/// members; "Online" for the online members without a role; "Offline" for every offline member,
+/// role or not. Each group by name, case-insensitively, then user id; empty ones are left out.
 pub fn group_summaries(
-    members: impl IntoIterator<Item = (MemberSummary, Option<i32>)>,
+    members: impl IntoIterator<Item = (MemberSummary, Option<(i32, String)>)>,
 ) -> MemberGroups {
-    // (position, role name) -> its online members.
-    let mut roles: BTreeMap<(i32, String), Vec<MemberSummary>> = BTreeMap::new();
+    // (position, role id) -> the role's name and its online members.
+    let mut roles: BTreeMap<(i32, String), (String, Vec<MemberSummary>)> = BTreeMap::new();
     let (mut online, mut offline) = (Vec::new(), Vec::new());
-    for (summary, position) in members {
-        match (&summary.role, position) {
+    for (summary, rank) in members {
+        match (summary.role.clone(), rank) {
             _ if !summary.online => offline.push(summary),
-            (Some(name), Some(position)) => roles
-                .entry((position, name.clone()))
-                .or_default()
+            (Some(name), Some(rank)) => roles
+                .entry(rank)
+                .or_insert_with(|| (name, Vec::new()))
+                .1
                 .push(summary),
             _ => online.push(summary),
         }
     }
-    let by_name = |members: &mut Vec<MemberSummary>| {
-        members.sort_by_cached_key(|member| member.name.to_lowercase());
+    let group = |key: String, title: String, mut members: Vec<MemberSummary>| {
+        members.sort_by_cached_key(|member| (member.name.to_lowercase(), member.id.clone()));
+        MemberGroup {
+            key,
+            title,
+            total: None,
+            members,
+        }
     };
     let mut groups: Vec<MemberGroup> = roles
         .into_iter()
-        .map(|((_, title), mut members)| {
-            by_name(&mut members);
-            MemberGroup { title, members }
-        })
+        .map(|((_, id), (title, members))| group(id, title, members))
         .collect();
-    by_name(&mut online);
-    by_name(&mut offline);
-    groups.push(MemberGroup {
-        title: "Online".into(),
-        members: online,
-    });
-    groups.push(MemberGroup {
-        title: "Offline".into(),
-        members: offline,
-    });
+    groups.push(group(ONLINE_GROUP.into(), "Online".into(), online));
+    groups.push(group(OFFLINE_GROUP.into(), "Offline".into(), offline));
     groups.retain(|group| !group.members.is_empty());
     MemberGroups { groups }
 }
 
-/// The community's "N online": only when the list holds every member (core has no community-wide
-/// online count, the web's presence endpoint); none otherwise.
-pub fn around_count(groups: &MemberGroups, truncated: bool) -> Option<u32> {
-    (!truncated).then(|| groups.online())
+/// The community's "N online": the server's count (`total`), else the listed one when the list
+/// holds every member; none otherwise.
+pub fn around_count(groups: &MemberGroups, truncated: bool, total: Option<u32>) -> Option<u32> {
+    total.or_else(|| (!truncated).then(|| groups.online()))
 }

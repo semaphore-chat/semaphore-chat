@@ -24,12 +24,15 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::*;
 use search::SearchModel;
 use semaphore_core::model::{PinnedList, SearchHit};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 /// The pinned messages of a channel.
 pub struct PinsPanel {
     pins: PinnedList,
     can_unpin: bool,
+    /// The community's role colours by user id (`Core::author_colours`).
+    author_colours: HashMap<String, String>,
     clock: PanelClock,
     scroll: ScrollHandle,
     focus: FocusHandle,
@@ -63,6 +66,7 @@ impl PinsPanel {
         Self {
             pins: PinnedList::default(),
             can_unpin: false,
+            author_colours: HashMap::new(),
             clock: PanelClock::default(),
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
@@ -104,6 +108,14 @@ impl PinsPanel {
         self.pins = pins;
         self.can_unpin = can_unpin;
         cx.notify();
+    }
+
+    /// Names read these as they draw.
+    pub fn set_author_colours(&mut self, colours: HashMap<String, String>, cx: &mut Context<Self>) {
+        if self.author_colours != colours {
+            self.author_colours = colours;
+            cx.notify();
+        }
     }
 
     /// What "5 minutes ago" is measured from. The real clock unless a story fixes it.
@@ -176,6 +188,8 @@ pub struct SearchPanel {
     /// What to announce in the next frame: how many results came back.
     announce: Option<String>,
     scroll: ScrollHandle,
+    /// The community's role colours by user id (`Core::author_colours`).
+    author_colours: HashMap<String, String>,
     clock: PanelClock,
     focus: FocusHandle,
     /// US2: `SearchResultsView::more` and `loading_more`; `more` is known only once core answered.
@@ -211,6 +225,7 @@ impl SearchPanel {
             focus_next: None,
             announce: None,
             scroll: ScrollHandle::new(),
+            author_colours: HashMap::new(),
             clock: PanelClock::default(),
             focus: cx.focus_handle(),
             more: false,
@@ -245,6 +260,14 @@ impl SearchPanel {
                     self.community_scope,
                 ));
             }
+            cx.notify();
+        }
+    }
+
+    /// Names read these as they draw.
+    pub fn set_author_colours(&mut self, colours: HashMap<String, String>, cx: &mut Context<Self>) {
+        if self.author_colours != colours {
+            self.author_colours = colours;
             cx.notify();
         }
     }

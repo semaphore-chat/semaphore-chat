@@ -1219,6 +1219,7 @@ pub fn group_members(
                 name: user_name(user),
                 file: user.avatar_file_id.clone(),
                 role: None,
+                colour: None,
                 online,
                 idle: online && idle,
                 status: None,

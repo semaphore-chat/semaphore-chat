@@ -115,6 +115,12 @@ pub(crate) struct Shared {
     pub time: TimeFormat,
     pub media: Media,
     pub replies: RefCell<HashMap<i64, ReplyPreview>>,
+    /// The stored role colour of each author who has one, by user id. Read as a row draws, so a
+    /// role change redraws names without preparing any row again.
+    pub author_colours: RefCell<HashMap<String, String>>,
+    /// The name ink each row last drew with.
+    #[cfg(test)]
+    pub drawn_names: RefCell<HashMap<i64, Option<Hsla>>>,
     /// Rows keeping their old header and separator, because taking them away now would move the
     /// rows under the reader's eyes. See `MessageList::freeze_anchor_decor`.
     pub frozen_decor: RefCell<HashMap<i64, Decor>>,
@@ -191,6 +197,16 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
+    /// The ink `user_id`'s name takes under this theme; none without a role colour.
+    pub fn author_ink(&self, user_id: &str, cx: &App) -> Option<Hsla> {
+        cx.sem().role_colour(
+            self.author_colours
+                .borrow()
+                .get(user_id)
+                .map(String::as_str),
+        )
+    }
+
     fn should_group(&self, previous: &MessageRow, row: &MessageRow) -> bool {
         // A webhook's posts have no author: they group by webhook id and name (an integration
         // may post under any name), and never with a person's.
@@ -646,7 +662,13 @@ fn tip_box(id: &'static str, label: impl Into<SharedString>, cx: &App) -> Statef
 const TIP_MAX_WIDTH: f32 = 260.;
 
 /// The message a reply answers: the kit's `MessageQuote`. A press jumps to it, unless it's gone.
-fn render_quote(shared: &Rc<Shared>, row: &MessageRow, reply: &ReplyPreview) -> AnyElement {
+fn render_quote(
+    shared: &Rc<Shared>,
+    row: &MessageRow,
+    reply: &ReplyPreview,
+    tinted: bool,
+    cx: &App,
+) -> AnyElement {
     let line: SharedString = if reply.text.is_empty() {
         "Message".into()
     } else {
@@ -654,7 +676,13 @@ fn render_quote(shared: &Rc<Shared>, row: &MessageRow, reply: &ReplyPreview) -> 
         strip_bidi(&reply.text).replace('\n', " ").into()
     };
     let quote = MessageQuote::new(("reply", row.seq as u64), reply.author.clone(), line)
-        .deleted(reply.deleted);
+        .deleted(reply.deleted)
+        .author_colour(
+            row.reply_to
+                .as_ref()
+                .filter(|_| !tinted)
+                .and_then(|quoted| shared.author_ink(&quoted.author.id, cx)),
+        );
     let target = row
         .reply_to
         .as_ref()
@@ -1431,9 +1459,10 @@ pub(crate) fn render_row(
     let seq = row.seq;
 
     let reply = shared.replies.borrow().get(&row.seq).cloned();
-    let quote = reply
-        .as_ref()
-        .map(|reply| unselectable(shared, render_quote(shared, &row, reply)).max_w_full());
+    let quote = reply.as_ref().map(|reply| {
+        let tinted = prepared.mentions_me || shared.highlight.get() == Some(row.seq);
+        unselectable(shared, render_quote(shared, &row, reply, tinted, cx)).max_w_full()
+    });
 
     let editor = shared
         .editing
@@ -1527,12 +1556,27 @@ pub(crate) fn render_row(
         shared.focus_row.set(Some(seq));
     }
     let tab_stop = shared.tab_stop_seq() == Some(seq);
+    #[cfg(test)]
+    shared.drawn_names.borrow_mut().insert(
+        seq,
+        crate::kit::chat::name_ink(
+            shared.author_ink(&row.author.id, cx),
+            prepared.mentions_me,
+            shared.highlight.get() == Some(seq),
+        ),
+    );
     let mut kit_row = KitRow::new(
         ("message", row.seq as u64),
         prepared.author.clone(),
         prepared.clock.clone(),
     )
     .time_label(prepared.full_time.clone())
+    .author_colour(
+        row.webhook
+            .is_none()
+            .then(|| shared.author_ink(&row.author.id, cx))
+            .flatten(),
+    )
     .continued(decor.grouped)
     .mentioned(prepared.mentions_me)
     .highlighted(shared.highlight.get() == Some(row.seq))

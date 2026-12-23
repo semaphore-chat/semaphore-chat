@@ -387,6 +387,17 @@ pub fn stories() -> Vec<Story> {
         Story::new("pins-list", |_, _, cx| {
             pins_story(LoadState::Ready, some_pins(), false, cx)
         }),
+        Story::new("pins-role-colours", |_, _, cx| {
+            let panel = pins_panel(LoadState::Ready, some_pins(), false, cx);
+            let colours = [(AVA, "#e0564f"), (BEN, "#000080")]
+                .map(|(who, hex)| (who.0.to_owned(), hex.to_owned()));
+            if let Ok(pins) = panel.clone().downcast::<PinsPanel>() {
+                pins.update(cx, |pins, cx| {
+                    pins.set_author_colours(colours.into_iter().collect(), cx)
+                });
+            }
+            framed(panel, cx)
+        }),
         Story::new("pins-moderator", |_, _, cx| {
             pins_story(LoadState::Ready, some_pins(), true, cx)
         }),

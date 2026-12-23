@@ -3,9 +3,11 @@
 
 use semaphore_core::Core;
 use semaphore_core::model::{
-    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState,
-    MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
+    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, DisplayRole, ErrorView,
+    LoadState, MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
 };
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// A list that may still be on its way.
@@ -24,8 +26,10 @@ pub struct MemberRow {
     pub online: bool,
     /// Online but idle (the away dot; still counted online).
     pub idle: bool,
-    /// A hoisted role: its name and position. The rest group under Online and Offline.
-    pub display_role: Option<(String, i32)>,
+    /// Their highest role shown separately. The rest group under Online and Offline.
+    pub display_role: Option<DisplayRole>,
+    /// The stored colour of their highest coloured role, drawn through `Sem::role_colour`.
+    pub colour: Option<String>,
 }
 
 fn member_row(member: MemberView) -> MemberRow {
@@ -34,7 +38,44 @@ fn member_row(member: MemberView) -> MemberRow {
         status: member.status,
         online: member.online,
         idle: member.idle,
-        display_role: member.display_role.map(|role| (role.name, role.position)),
+        display_role: member.display_role,
+        colour: member.colour,
+    }
+}
+
+/// `MemberList`'s online numbers. `total` is none where the server can't say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OnlineCount {
+    pub total: Option<u32>,
+    pub truncated: bool,
+}
+
+/// One read of a community's members.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberPage {
+    pub rows: Load<Vec<MemberRow>>,
+    /// The community has more members than these.
+    pub truncated: bool,
+    pub online: OnlineCount,
+}
+
+/// The last list each community drew: core answers nothing again while it reads the styles or
+/// the online list anew, and the list must not go back to its skeleton.
+#[derive(Default)]
+struct Drawn(RefCell<HashMap<String, MemberPage>>);
+
+impl Drawn {
+    fn keep(&self, community_id: &str, page: MemberPage) -> MemberPage {
+        match &page.rows {
+            Load::Ready(_) => {
+                self.0
+                    .borrow_mut()
+                    .insert(community_id.to_owned(), page.clone());
+                page
+            }
+            Load::Loading => self.0.borrow().get(community_id).cloned().unwrap_or(page),
+            Load::Failed(_) => page,
+        }
     }
 }
 
@@ -58,6 +99,14 @@ pub trait ShellSource {
     /// The community has more members than `members` lists.
     fn members_truncated(&self, _community_id: &str) -> bool {
         false
+    }
+    /// The community's members with what the list knows about them, in one read.
+    fn member_list(&self, community_id: &str) -> MemberPage {
+        MemberPage {
+            rows: self.members(community_id),
+            truncated: self.members_truncated(community_id),
+            online: OnlineCount::default(),
+        }
     }
     fn rail_counts(&self) -> RailCounts;
     /// The channel mentions waiting for this user, the inbox's own count
@@ -112,9 +161,13 @@ pub trait ShellSource {
 }
 
 /// The app's source: core's reads, with `Core::load_state` saying whether each list is there yet.
-pub struct CoreSource(pub Arc<Core>);
+pub struct CoreSource(pub Arc<Core>, Drawn);
 
 impl CoreSource {
+    pub fn new(core: Arc<Core>) -> Self {
+        Self(core, Drawn::default())
+    }
+
     fn load<T>(&self, view: ViewKey, read: impl FnOnce() -> T) -> Load<T> {
         // Read first: the read is what asks core to fetch.
         let value = read();
@@ -143,13 +196,22 @@ impl ShellSource for CoreSource {
     }
 
     fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        self.member_list(community_id).rows
+    }
+
+    fn member_list(&self, community_id: &str) -> MemberPage {
         let view = ViewKey::Members {
             community_id: community_id.to_owned(),
         };
         let list = self.0.members(community_id.to_owned());
         // Online comes from the presence map: without it everyone would read as offline.
         let presence = self.0.members_presence();
-        match (self.0.load_state(view), presence, list) {
+        let truncated = list.as_ref().is_some_and(|list| list.truncated);
+        let online = list.as_ref().map(|list| OnlineCount {
+            total: list.online_total,
+            truncated: list.online_truncated,
+        });
+        let rows = match (self.0.load_state(view), presence, list) {
             (LoadState::Failed { error }, _, _) | (_, LoadState::Failed { error }, _) => {
                 Load::Failed(error)
             }
@@ -157,7 +219,13 @@ impl ShellSource for CoreSource {
             (_, LoadState::Ready, Some(list)) => {
                 Load::Ready(list.members.into_iter().map(member_row).collect())
             }
-        }
+        };
+        let page = MemberPage {
+            rows,
+            truncated,
+            online: online.unwrap_or_default(),
+        };
+        self.1.keep(community_id, page)
     }
 
     fn community_banner(&self, community_id: &str) -> Option<String> {
@@ -188,9 +256,7 @@ impl ShellSource for CoreSource {
     }
 
     fn members_truncated(&self, community_id: &str) -> bool {
-        self.0
-            .members(community_id.to_owned())
-            .is_some_and(|list| list.truncated)
+        self.member_list(community_id).truncated
     }
 
     fn rail_counts(&self) -> RailCounts {
@@ -234,5 +300,25 @@ impl ShellSource for CoreSource {
             return None;
         };
         self.0.profile(me.id).profile?.status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drawn_member_list_stays_while_core_reads_again() {
+        let page = |rows| MemberPage {
+            rows,
+            truncated: false,
+            online: OnlineCount::default(),
+        };
+        let drawn = Drawn::default();
+        assert_eq!(drawn.keep("c", page(Load::Loading)).rows, Load::Loading);
+        let listed = page(Load::Ready(Vec::new()));
+        drawn.keep("c", listed.clone());
+        assert_eq!(drawn.keep("c", page(Load::Loading)), listed);
+        assert_eq!(drawn.keep("other", page(Load::Loading)).rows, Load::Loading);
     }
 }

@@ -3583,3 +3583,35 @@ fn a_frame_drawn_before_the_landing_reports_nothing(cx: &mut TestAppContext) {
     settle(cx);
     assert_eq!(*seen.borrow(), [(1, false)]);
 }
+
+#[gpui_kit::test]
+fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppContext) {
+    use crate::theme::SemTheme as _;
+    let ava = fixture::me();
+    let author = ava.id.clone();
+    let mention = fixture::message(3, ava.clone(), NOW_MS, Body::default().mention("@me", "me"));
+    let rows = vec![message(1, ava.clone(), "first"), mention];
+    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    let drawn = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.shared.drawn_names.borrow().clone())
+    };
+    let prepared = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.shared.prepared.borrow()[&1].clone())
+    };
+    assert_eq!(drawn(cx)[&1], None);
+    let before = prepared(cx);
+
+    for hex in ["#000080", "#ffff66"] {
+        let colours = HashMap::from([(author.clone(), hex.to_owned())]);
+        view.update(cx, |view, cx| view.set_author_colours(colours, cx));
+        draw(cx);
+        let expected = cx.update(|_, cx| cx.sem().role_colour(Some(hex)));
+        assert!(expected.is_some());
+        assert_eq!(drawn(cx)[&1], expected, "drawn through the rule");
+        assert_eq!(drawn(cx)[&3], None, "a mentioned row keeps the text ink");
+        assert!(
+            Rc::ptr_eq(&before, &prepared(cx)),
+            "no row is prepared again"
+        );
+    }
+}

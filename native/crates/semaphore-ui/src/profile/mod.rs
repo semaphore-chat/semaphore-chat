@@ -82,12 +82,28 @@ pub enum ProfileEvent {
     Retry,
 }
 
+/// A role's pill on the card, with a dot in its stored colour when it has one.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProfileRole {
+    pub name: String,
+    pub colour: Option<String>,
+}
+
+impl From<&str> for ProfileRole {
+    fn from(name: &str) -> Self {
+        Self {
+            name: name.to_owned(),
+            colour: None,
+        }
+    }
+}
+
 /// What the community it was opened in knows of the person (Discord's profile): every role they
 /// hold but the default Member one, highest first, and when they joined. None outside a community,
 /// or when they aren't in its loaded members.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ProfileMember {
-    pub roles: Vec<String>,
+    pub roles: Vec<ProfileRole>,
     pub joined_at_ms: Option<i64>,
 }
 
