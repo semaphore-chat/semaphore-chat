@@ -397,6 +397,10 @@ val VOICE_STORIES: List<Story> = listOf(
         val people = sharing(CLEAN(3), 1).map { if (it.id == "u-1") it.copy(shareAudio = true, volumePercent = 150, streamVolumePercent = 60) else it }
         Call(sheetOn(people, "u-1"))
     },
+    Story("screen-voice-sheet-soundboard-muted") {
+        val people = CLEAN(4).map { if (it.id == "u-1") it.copy(soundboardMuted = true) else it }
+        Call(sheetOn(people, "u-1"))
+    },
     Story("screen-voice-sheet-muted-for-me") {
         val people = CLEAN(3).map { if (it.id == "u-2") it.copy(volumePercent = 0, speaking = true) else it }
         Call(sheetOn(people, "u-2"))

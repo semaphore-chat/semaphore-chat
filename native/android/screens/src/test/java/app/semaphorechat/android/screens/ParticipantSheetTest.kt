@@ -65,6 +65,7 @@ class ParticipantSheetTest {
         setVolume = { id, percent -> log += "volume $id $percent" },
         saveVolume = { id -> log += "save $id" },
         setMutedForMe = { id, muted -> log += "mute-for-me $id $muted" },
+        setSoundboardMuted = { id, muted -> log += "mute-soundboard $id $muted" },
         viewProfile = { id -> log += "profile $id" },
         serverMute = { id, mute -> log += "server-mute $id $mute" },
         askRemove = { id ->
@@ -119,6 +120,21 @@ class ParticipantSheetTest {
         rule.onNodeWithText(WatchText.STOP_WATCHING_CAMERA).performClick()
         rule.onNodeWithText(WatchText.STOP_WATCHING_STREAM).performClick()
         assertEquals(listOf("watch bob Camera false", "watch bob Screen false"), log)
+    }
+
+    @Test
+    fun muteSoundboardIsForSomeoneElseInAChannel() {
+        model = model.copy(sheet = ParticipantSheetState("bob"))
+        show()
+        rule.onNodeWithText(MUTE_SOUNDBOARD).performScrollTo().performClick()
+        assertEquals(listOf("mute-soundboard bob true"), log)
+        rule.runOnUiThread { model = model.copy(participants = listOf(me, bob.copy(soundboardMuted = true))) }
+        rule.onNodeWithText(MUTE_SOUNDBOARD).assertIsOn()
+        rule.runOnUiThread { model = model.copy(hasSoundboard = false) }
+        rule.onNodeWithText(MUTE_SOUNDBOARD).assertDoesNotExist()
+        rule.runOnUiThread { model = model.copy(hasSoundboard = true, sheet = ParticipantSheetState("me")) }
+        rule.onNodeWithText(VIEW_PROFILE).assertExists()
+        rule.onNodeWithText(MUTE_SOUNDBOARD).assertDoesNotExist()
     }
 
     @Test

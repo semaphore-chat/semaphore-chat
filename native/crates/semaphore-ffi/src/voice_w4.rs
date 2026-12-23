@@ -434,6 +434,19 @@ impl SemaphoreCore {
         })
     }
 
+    /// "Mute soundboard" for one person, on this device. The host keeps it and hands it over
+    /// before a call.
+    pub fn set_soundboard_muted(&self, user_id: String, muted: bool) {
+        self.sync(move |core| {
+            core.set_soundboard_muted(user_id, muted);
+        })
+    }
+
+    /// Who the soundboard is muted of, by user id.
+    pub fn soundboard_muted(&self) -> Vec<String> {
+        self.sync(move |core| core.soundboard_muted().into_iter().collect())
+    }
+
     pub fn replay_session(&self) -> ReplaySessionView {
         self.sync(move |core| core.replay_session())
     }

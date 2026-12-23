@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.testTag
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import app.semaphorechat.android.design.Icons
@@ -258,8 +259,7 @@ private fun CallTileView(
                         }
                         ParticipantTile(person, bucket, Modifier.fillMaxSize(), action)
                     }
-                    // A poor or lost connection, at the tile's top-start corner (desktop's place).
-                    TileQuality(person.quality, Modifier.align(Alignment.TopStart).padding(Tokens.Space.Sm))
+                    TileMarks(person, bucket, Modifier.align(Alignment.TopStart))
                 }
             }
         }
@@ -274,6 +274,43 @@ private fun CallTileView(
                 onClick = onOpenShare?.takeIf { !person.self }?.let { open -> { open(person.id) } },
                 onLongClick = onOpenPerson?.let { open -> { open(person.id) } },
             )
+        }
+    }
+}
+
+/** The chip of a playing sound, for tests. */
+const val TILE_SOUND_TAG = "tile-sound"
+
+/**
+ * The tile's top-start row (desktop's): a poor or lost connection, then the sound they are playing,
+ * cut with an ellipsis before it reaches a video tile's mute marks in the other corner. Silent: the
+ * tile's description says both.
+ */
+@Composable
+private fun TileMarks(person: VoiceParticipant, bucket: GridBucket, modifier: Modifier = Modifier) {
+    val marks = if (person.video == null) 0 else person.badges().size
+    val clear = if (marks == 0) {
+        0.dp
+    } else {
+        videoBadgeSize(bucket) * marks + Tokens.Space.Xs * (marks + 2)
+    }
+    Row(
+        modifier = modifier.padding(Tokens.Space.Sm).padding(end = clear),
+        horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TileQuality(person.quality)
+        person.sound?.let { sound ->
+            Box(
+                Modifier
+                    .weight(1f, fill = false)
+                    .clearAndSetSemantics { testTag = TILE_SOUND_TAG }
+                    .clip(RoundedCornerShape(Tokens.Radius.Sm))
+                    .background(Kit.palette.surface)
+                    .padding(horizontal = Tokens.Space.Xs, vertical = Tokens.Space.TwoXs),
+            ) {
+                Text(sound.label, variant = TextVariant.Small, tone = TextTone.Default, truncate = true)
+            }
         }
     }
 }

@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CallModeration
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.screens.ParticipantSheetState
 import app.semaphorechat.android.screens.RESUME_REFUSED_TEXT
 import app.semaphorechat.android.screens.RemovalState
@@ -57,6 +58,7 @@ import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalMediaView
 import uniffi.semaphore.LocalShare
 import uniffi.semaphore.ParticipantView
+import uniffi.semaphore.PlayingSoundView
 import uniffi.semaphore.ReplayState
 import uniffi.semaphore.ScreenShareRequest
 import uniffi.semaphore.ShareResolution
@@ -280,6 +282,15 @@ class VoiceStoreTest {
             refusal?.let { throw uniffi.semaphore.CoreException.Refused("FORBIDDEN", it) }
             if (moderationFails) throw IllegalStateException("refused")
         }
+
+        val soundboardMutes = mutableSetOf<String>()
+
+        override fun setSoundboardMuted(userId: String, muted: Boolean) {
+            log += "soundboard $userId $muted"
+            if (muted) soundboardMutes += userId else soundboardMutes -= userId
+        }
+
+        override fun soundboardMuted(): Set<String> = soundboardMutes.toSet()
 
         /** Who is signed in: the kept volumes are theirs. */
         var me: String? = "u-me"
@@ -813,6 +824,45 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(listOf("u-sam", "u-sam"), core.removals)
         assertNull(voice.call.value!!.sheet)
+    }
+
+    @Test
+    fun aPlayingSoundIsOnItsPlayersTileUntilItEndsOrTheyLeave() {
+        val sam = participant("u-sam", "Sam")
+        val ann = participant("u-ann", "Ann")
+        fun sounds(view: VoiceView) = voiceCallModel(view, "Squad")!!.participants.associate { it.id to it.sound }
+        val horn = PlayingSoundView(playId = "p1", userId = "u-sam", name = "Airhorn", emoji = "!")
+        val drum = PlayingSoundView(playId = "p2", userId = "u-ann", name = "Rimshot", emoji = null)
+        val view = connected(participants = listOf(sam, ann))
+        assertEquals(mapOf("u-sam" to null, "u-ann" to null), sounds(view))
+        assertEquals(
+            mapOf("u-sam" to TileSound("!", "Airhorn"), "u-ann" to TileSound(null, "Rimshot")),
+            sounds(view.copy(soundsPlaying = listOf(horn, drum))),
+        )
+        assertEquals(mapOf("u-sam" to null, "u-ann" to TileSound(null, "Rimshot")), sounds(view.copy(soundsPlaying = listOf(drum))))
+        // Sam left while the list still has their sound: it is on nobody's tile.
+        assertEquals(mapOf("u-ann" to null), sounds(view.copy(participants = listOf(ann), soundsPlaying = listOf(horn))))
+    }
+
+    @Test
+    fun muteSoundboardReachesCoreAtOnceAndAgainAfterARestart() = runTest {
+        val platform = FakePlatform()
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core, platform)
+        voice.setSoundboardMuted("u-sam", true)
+        voice.setSoundboardMuted("u-ann", true)
+        voice.setSoundboardMuted("u-ann", false)
+        runCurrent()
+        assertEquals(setOf("u-sam"), core.soundboardMutes)
+        assertEquals(setOf("u-sam"), platform.volumes.soundboardMuted())
+
+        // A new process: a new core and store over what the device kept.
+        val again = FakeVoiceCore(view = disconnected())
+        val restarted = voice(again, platform)
+        restarted.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        assertEquals(setOf("u-sam"), again.soundboardMutes)
+        assertTrue(again.joins.isNotEmpty())
     }
 
     @Test
