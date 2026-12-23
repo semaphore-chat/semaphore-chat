@@ -9,6 +9,9 @@ name: Build Electron Apps
 #   - An `electron-vX.Y.Z` tag is an Electron-only re-release: this workflow builds it and its
 #     create-release job publishes it.
 #   - Manual dispatch builds artifacts only.
+#
+# A caller may pass source_ref to build the app from another branch, tag or commit than its own
+# (the version still comes from the tag or the `version` input).
 
 on:
   push:
@@ -39,6 +42,11 @@ on:
         description: 'The version to build (X.Y.Z)'
         type: string
         required: false
+      source_ref:
+        description: 'Branch, tag or commit SHA to build from (empty: the caller''s own commit)'
+        type: string
+        required: false
+        default: ''
 
 env:
   GITHUB_OWNER: ${{ github.repository_owner }}
@@ -51,12 +59,36 @@ jobs:
   quality-check:
     name: Quality Check (Lint & Type Check)
     runs-on: ubuntu-latest
+    outputs:
+      # The commit of source_ref, for the build jobs' checkouts (empty without source_ref).
+      source_sha: ${{ steps.source.outputs.sha }}
+      built_sha: ${{ steps.built.outputs.sha }}
 
     steps:
+      # Once, so every job builds the same commit even if the branch moves meanwhile.
+      - name: Resolve source_ref
+        id: source
+        if: inputs.source_ref
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_REF" =~ ^[A-Za-z0-9._/-]+$ && "$SOURCE_REF" != *..* ]] \
+            || { echo "::error::source_ref is not a branch, tag or commit SHA"; exit 1; }
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_REF" --jq .sha)" \
+            || { echo "::error::source_ref '$SOURCE_REF' is not a branch, tag or commit of $GITHUB_REPOSITORY"; exit 1; }
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ steps.source.outputs.sha }}
           persist-credentials: false
+
+      - name: Note the commit being built
+        id: built
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Setup pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -97,6 +129,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ needs.quality-check.outputs.source_sha }}
           persist-credentials: false
 
       - name: Setup pnpm
@@ -205,6 +238,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
+          ref: ${{ needs.quality-check.outputs.source_sha }}
           persist-credentials: false
 
       - name: Setup pnpm
@@ -400,6 +434,9 @@ jobs:
 
     steps:
       - name: Generate build summary
+        env:
+          SOURCE_REF: ${{ inputs.source_ref }}
+          BUILT_SHA: ${{ needs.quality-check.outputs.built_sha }}
         run: |
           echo "## Electron Build Summary" >> $GITHUB_STEP_SUMMARY
           echo "" >> $GITHUB_STEP_SUMMARY
@@ -425,6 +462,7 @@ jobs:
           echo "- **Trigger**: ${{ github.event_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Branch/Tag**: ${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
           echo "- **Commit**: \`${{ github.sha }}\`" >> $GITHUB_STEP_SUMMARY
+          echo "- **Electron built from**: \`${BUILT_SHA:-unknown}\`${SOURCE_REF:+ (source_ref \`$SOURCE_REF\`)}" >> "$GITHUB_STEP_SUMMARY"
 
           if [ "${{ github.ref_type }}" == "tag" ]; then
             echo "" >> $GITHUB_STEP_SUMMARY

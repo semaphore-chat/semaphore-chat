@@ -1021,6 +1021,17 @@ pub(crate) fn stories() -> Vec<Story> {
                 );
             })
         }),
+        // A save is on its way: the delete waits for it.
+        ("community-settings-overview-delete-saving", |_, w, cx| {
+            overview(ready_settings(), caps_owner(), w, cx, |tab, window, cx| {
+                tab.open_delete("Northwind Makers", window, cx);
+                tab.set_view(
+                    settings(busy(K::UpdateCommunity, Some(COMMUNITY))),
+                    window,
+                    cx,
+                );
+            })
+        }),
         ("community-settings-overview-delete-error", |_, w, cx| {
             overview(ready_settings(), caps_owner(), w, cx, |tab, window, cx| {
                 tab.open_delete("Northwind Makers", window, cx);

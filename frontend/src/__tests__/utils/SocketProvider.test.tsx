@@ -306,7 +306,7 @@ describe('SocketProvider', () => {
     });
   });
 
-  describe('server disconnect backoff and circuit breaker', () => {
+  describe('server disconnect backoff', () => {
     it('should not immediately reconnect on server disconnect', () => {
       const mockSocket = createTestSocket();
       mockGetSocketSingleton.mockReturnValue(mockSocket);
@@ -371,62 +371,54 @@ describe('SocketProvider', () => {
       expect(mockSocket.connect).toHaveBeenCalledTimes(2);
     });
 
-    it('should trigger circuit breaker after 3 server disconnects', () => {
+    const drop = (socket: ReturnType<typeof createTestSocket>) =>
+      act(() => {
+        socket.simulateEvent('disconnect', 'io server disconnect');
+      });
+    const connect = (socket: ReturnType<typeof createTestSocket>) =>
+      act(() => {
+        socket.simulateEvent('connect');
+      });
+    const after = (ms: number) =>
+      act(() => {
+        vi.advanceTimersByTime(ms);
+      });
+
+    it('backs off when the server keeps accepting and then dropping the socket, without signing out', () => {
       const mockSocket = createTestSocket();
       mockGetSocketSingleton.mockReturnValue(mockSocket);
-
       render(<SocketProvider><TestConsumer /></SocketProvider>);
 
-      // Disconnect 1: schedules timer at 1s
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
-      // Disconnect 2: clears timer from #1, schedules timer at 2s
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
-      // Disconnect 3: clears timer from #2, circuit breaker triggers
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
-
-      expect(mockNotifyAuthFailure).toHaveBeenCalled();
-
-      // No reconnect timers should fire — all were cleared
-      act(() => {
-        vi.advanceTimersByTime(30_000);
-      });
-      expect(mockSocket.connect).not.toHaveBeenCalled();
+      let connects = 0;
+      for (const delay of [1000, 2000, 4000, 8000, 10_000, 10_000]) {
+        connect(mockSocket);
+        after(100);
+        drop(mockSocket);
+        after(delay - 1);
+        expect(mockSocket.connect).toHaveBeenCalledTimes(connects);
+        after(1);
+        expect(mockSocket.connect).toHaveBeenCalledTimes(++connects);
+      }
+      // A session that is gone says so (AUTH_FAILED, SESSION_TERMINATED); a dropped socket is not that
+      expect(mockNotifyAuthFailure).not.toHaveBeenCalled();
     });
 
-    it('should reset disconnect counter on successful connect', () => {
+    it('starts the backoff over after a connection that stayed up', () => {
       const mockSocket = createTestSocket();
       mockGetSocketSingleton.mockReturnValue(mockSocket);
-
       render(<SocketProvider><TestConsumer /></SocketProvider>);
 
-      // Two disconnects
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
+      drop(mockSocket);
+      after(1000);
+      drop(mockSocket);
+      after(2000);
+      expect(mockSocket.connect).toHaveBeenCalledTimes(2);
 
-      // Successful connection resets counter
-      act(() => {
-        mockSocket.simulateEvent('connect');
-      });
-
-      // Two more disconnects should NOT trigger circuit breaker
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
-      act(() => {
-        mockSocket.simulateEvent('disconnect', 'io server disconnect');
-      });
-
-      expect(mockNotifyAuthFailure).not.toHaveBeenCalled();
+      connect(mockSocket);
+      after(30_000);
+      drop(mockSocket);
+      after(1000);
+      expect(mockSocket.connect).toHaveBeenCalledTimes(3);
     });
 
     it('should not use backoff for non-server-initiated disconnects', () => {
@@ -441,7 +433,6 @@ describe('SocketProvider', () => {
 
       // Should not call connect (Socket.IO handles non-server disconnects)
       expect(mockSocket.connect).not.toHaveBeenCalled();
-      // Should not trigger circuit breaker
       expect(mockNotifyAuthFailure).not.toHaveBeenCalled();
     });
   });

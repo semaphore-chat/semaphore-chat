@@ -12,6 +12,7 @@ import { createContext, useContext, useEffect, useState, type JSX } from 'react'
 import { Alert, useAnnounce, useKeyboardInset, useWidthRange } from '../../../kit';
 import { forgetAnnouncementsExcept, takeFirstAnnouncement } from '../../bannerMemory';
 import { presentBanners, visibleBanners, type BannerKind, type ConnectionProblem, type ShellBannersModel } from './shellBannersModel';
+import { UPDATE_HELD_TEXT } from '../../../utils/swUpdate';
 
 const CONNECTION_TEXT: Record<ConnectionProblem, { severity: 'warning' | 'info'; text: string }> = {
   offline: { severity: 'warning', text: "You're offline. Semaphore Chat reconnects when your network is back." },
@@ -23,6 +24,7 @@ const CONNECTION_TEXT: Record<ConnectionProblem, { severity: 'warning' | 'info';
 function announcementKey(kind: BannerKind, model: ShellBannersModel): string {
   if (kind === 'incomingCall') return `call:${model.incomingCall?.callerName}:${model.incomingCall?.groupName}`;
   if (kind === 'connection') return `connection:${model.connection}`;
+  if (kind === 'webUpdate' && model.webUpdate?.held) return 'webUpdate:held';
   return kind;
 }
 
@@ -141,13 +143,14 @@ export function ShellBanners(model: ShellBannersModel): JSX.Element {
             return (
               webUpdate && (
                 <OnceAlert
-                  key={kind}
-                  memory={kind}
+                  // Keyed by what it says, so the held text is announced too
+                  key={announcementKey(kind, model)}
+                  memory={announcementKey(kind, model)}
                   severity="info"
                   title="Update available"
                   action={{ label: 'Reload', onClick: webUpdate.onReload }}
                 >
-                  A new version of Semaphore Chat is ready.
+                  {webUpdate.held ? UPDATE_HELD_TEXT : 'A new version of Semaphore Chat is ready.'}
                 </OnceAlert>
               )
             );

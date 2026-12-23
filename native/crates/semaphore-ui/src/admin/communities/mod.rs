@@ -22,10 +22,13 @@ use crate::community_settings::common::{
     settings_page, settings_row,
 };
 use crate::community_settings::rules::{
-    Outcome, Pending, act, confirms_name, date_label, failure, grouped, needs, running,
+    Outcome, Pending, act, date_label, failure, grouped, needs, running,
 };
 use crate::dms::picker::DEBOUNCE;
-use crate::kit::{Alert, Button, Dialog, Severity, TextField, Variant, spacing, text, text_state};
+use crate::kit::{
+    Alert, Button, ConfirmPhrase, ConfirmView, Dialog, Severity, TextField, Variant, spacing,
+    submit_on_enter, text, text_state,
+};
 use crate::messages::TimeFormat;
 use crate::panel::common::{design_icon, error_block};
 use crate::shell::community_avatar;
@@ -81,7 +84,7 @@ impl CommunitiesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let field = text_state(window, cx, false);
         let delete_typed = text_state(window, cx, false);
-        let _subscriptions = vec![
+        let mut _subscriptions = vec![
             cx.subscribe_in(&field, window, |this, field, event, _, cx| {
                 if let InputEvent::Change = event {
                     let text = field.read(cx).value().to_string();
@@ -90,6 +93,12 @@ impl CommunitiesPage {
             }),
             cx.observe(&delete_typed, |_, _, cx| cx.notify()),
         ];
+        _subscriptions.extend(submit_on_enter(
+            std::slice::from_ref(&delete_typed),
+            window,
+            cx,
+            |page: &mut Self, _, cx| page.confirm_delete(cx),
+        ));
         Self {
             caps: InstanceAdminCaps::default(),
             view: AdminCommunitiesView::default(),
@@ -228,7 +237,8 @@ impl CommunitiesPage {
         if !self.caps.communities_delete
             || running(&op, &action)
             || self.pending.iter().any(|pending| pending.action == action)
-            || !confirms_name(&self.delete_typed.read(cx).value(), &name)
+            || self.deleting.is_none()
+            || !self.delete_phrase(&name).confirmed(cx)
         {
             return;
         }
@@ -514,86 +524,70 @@ impl CommunitiesPage {
         Some(settings_group("Community", body, cx).into_any_element())
     }
 
+    fn delete_phrase(&self, name: &str) -> ConfirmPhrase {
+        ConfirmPhrase {
+            phrase: name.to_owned().into(),
+            label: "Community name".into(),
+            input: self.delete_typed.clone(),
+        }
+    }
+
     fn delete_dialog(&self, cx: &mut Context<Self>) -> Option<Dialog> {
         let detail = self.detail.as_ref()?;
         let community = detail.community.as_ref()?;
-        let sem = cx.sem().clone();
         let action = Self::delete_action(&community.id);
-        let busy = running(&detail.op, &action);
-        let matched = confirms_name(&self.delete_typed.read(cx).value(), &community.name);
-        let error = failure(&detail.op, &action).map(|error| {
+        let name = &community.name;
+        let mut view = ConfirmView::new(
+            "delete-community-dialog",
+            format!("Delete {name}?"),
+            format!(
+                "This permanently deletes \u{201c}{name}\u{201d} for everyone: its channels, messages, members and files. This can't be undone."
+            ),
+            "Delete community",
+        );
+        view.busy = running(&detail.op, &action);
+        view.error = failure(&detail.op, &action).map(|error| {
             Alert::new(
                 "admin-communities-alert-2",
                 Severity::Danger,
                 error.message.clone(),
             )
         });
+        view.phrase = Some(self.delete_phrase(name));
+        view.ids = [
+            "admin-community-delete-cancel",
+            "admin-community-delete-confirm",
+            "admin-community-delete-typed",
+        ]
+        .map(SharedString::from);
         let cancel = cx.weak_entity();
         let close = cx.weak_entity();
         let confirm = cx.weak_entity();
         Some(
-            Dialog::new("delete-community-dialog", "Delete Community")
-                .width(480.)
-                .body(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(spacing(2.))
-                        .children(error)
-                        .child(text(
-                            Variant::Body2,
-                            format!(
-                                "This permanently deletes \u{201c}{}\u{201d} for everyone: its channels, messages, members and files. This can't be undone.",
-                                community.name
-                            ),
-                        ))
-                        .child(
-                            text(Variant::Body2, "Type the community's name to confirm.")
-                                .text_color(sem.role.text),
-                        )
-                        .child(
-                            TextField::new(
-                                "admin-community-delete-typed",
-                                &self.delete_typed,
-                                "Community name",
-                            )
-                            .disabled(busy),
-                        ),
-                )
-                .action(
-                    Button::new("admin-community-delete-cancel", "Cancel")
-                        .ghost()
-                        .disabled(busy)
-                        .on_click(move |_, _, cx| {
-                            cancel
-                                .update(cx, |page, cx| {
-                                    page.deleting = None;
-                                    cx.notify();
-                                })
-                                .ok();
-                        }),
-                )
-                .action(
-                    Button::new("admin-community-delete-confirm", "Delete Community")
-                        .danger()
-                        .disabled(!matched)
-                        .loading(busy)
-                        .on_click(move |_, _, cx| {
-                            confirm
-                                .update(cx, |page, cx| page.confirm_delete(cx))
-                                .ok();
-                        }),
-                )
-                .on_close(move |_, cx| {
-                    close
+            view.dialog(
+                move |_, cx| {
+                    confirm.update(cx, |page, cx| page.confirm_delete(cx)).ok();
+                },
+                move |_, cx| {
+                    cancel
                         .update(cx, |page, cx| {
-                            if !page.is_deleting() {
-                                page.deleting = None;
-                                cx.notify();
-                            }
+                            page.deleting = None;
+                            cx.notify();
                         })
                         .ok();
-                }),
+                },
+                cx,
+            )
+            .on_close(move |_, cx| {
+                close
+                    .update(cx, |page, cx| {
+                        if !page.is_deleting() {
+                            page.deleting = None;
+                            cx.notify();
+                        }
+                    })
+                    .ok();
+            }),
         )
     }
 

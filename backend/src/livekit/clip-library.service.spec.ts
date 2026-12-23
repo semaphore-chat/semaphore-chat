@@ -14,7 +14,6 @@ import {
 import { ClipMessageListener } from '@/messages/clip-message.listener';
 import { MessagesService } from '@/messages/messages.service';
 import { MessageSendService } from '@/messages/message-send.service';
-import { WebsocketService } from '@/websocket/websocket.service';
 
 describe('ClipLibraryService', () => {
   let service: ClipLibraryService;
@@ -349,7 +348,6 @@ describe('ClipLibraryService', () => {
       const listener = new ClipMessageListener(
         listenerMessages as unknown as MessagesService,
         listenerMessageSend as unknown as MessageSendService,
-        { sendToRoom: jest.fn() } as unknown as WebsocketService,
       );
       eventEmitter.emitAsync.mockImplementation((_event, payload) =>
         listener

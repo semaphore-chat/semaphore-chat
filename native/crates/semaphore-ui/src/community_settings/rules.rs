@@ -334,14 +334,6 @@ pub fn date_label(time: &TimeFormat, ms: i64) -> String {
     time.format_at(ms, "%b %-d, %Y")
 }
 
-// ---- Deleting the community. ----
-
-/// The typed name matches the community's (case and accents count; spaces around don't).
-pub fn confirms_name(typed: &str, name: &str) -> bool {
-    let name = name.trim();
-    !name.is_empty() && typed.trim() == name
-}
-
 // ---- Channels. ----
 
 /// The preset chip on a channel row; none for a normal channel.

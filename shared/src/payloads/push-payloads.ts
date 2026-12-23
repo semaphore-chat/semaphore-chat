@@ -75,6 +75,12 @@ export interface DmCallCancelPushPayload {
     directMessageGroupId: string;
     reason: DmCallCancelReason;
     callerName: string;
+    /**
+     * Epoch ms: the ring's `startedAt` for the call this is about. A device
+     * ringing a later call ignores the cancel. Absent from older servers, and
+     * when the server no longer knows the start.
+     */
+    startedAt?: number;
   };
 }
 

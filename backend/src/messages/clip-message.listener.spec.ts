@@ -3,8 +3,6 @@ import type { Mocked } from '@suites/doubles.jest';
 import { ClipMessageListener } from './clip-message.listener';
 import { MessagesService } from './messages.service';
 import { MessageSendService } from './message-send.service';
-import { WebsocketService } from '@/websocket/websocket.service';
-import { ServerEvents } from '@semaphore-chat/shared';
 import { ClipMessageCreateEvent } from '@/common/events/clip-message.events';
 import { ForbiddenException } from '@nestjs/common';
 
@@ -12,7 +10,6 @@ describe('ClipMessageListener', () => {
   let listener: ClipMessageListener;
   let messagesService: Mocked<MessagesService>;
   let messageSendService: Mocked<MessageSendService>;
-  let websocketService: Mocked<WebsocketService>;
 
   beforeEach(async () => {
     const { unit, unitRef } =
@@ -21,7 +18,6 @@ describe('ClipMessageListener', () => {
     listener = unit;
     messagesService = unitRef.get(MessagesService);
     messageSendService = unitRef.get(MessageSendService);
-    websocketService = unitRef.get(WebsocketService);
 
     jest.clearAllMocks();
   });
@@ -90,20 +86,21 @@ describe('ClipMessageListener', () => {
       );
     });
 
-    it('should broadcast NEW_MESSAGE to the channel room', async () => {
+    it('announces a channel clip like a send, without link previews', async () => {
       const message = { id: 'message-1', attachments: ['file-1'] };
-      messagesService.create.mockResolvedValue(message as any);
+      messagesService.create.mockResolvedValue(message as never);
 
       await listener.handleClipMessageCreate(channelEvent);
 
-      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
-        'channel-1',
-        ServerEvents.NEW_MESSAGE,
-        { message },
+      expect(messageSendService.announce).toHaveBeenCalledWith(
+        'user-123',
+        message,
+        { channelId: 'channel-1' },
+        { linkPreviews: false },
       );
     });
 
-    it('should create a DM message and broadcast NEW_DM to the DM group room', async () => {
+    it('creates a DM message and announces it to the group', async () => {
       const message = { id: 'message-2', attachments: ['file-2'] };
       messagesService.create.mockResolvedValue(message as never);
 
@@ -123,10 +120,11 @@ describe('ClipMessageListener', () => {
           ],
         }),
       );
-      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
-        'dm:dm-group-1',
-        ServerEvents.NEW_DM,
-        { message: message },
+      expect(messageSendService.announce).toHaveBeenCalledWith(
+        'user-123',
+        message,
+        { directMessageGroupId: 'dm-group-1' },
+        { linkPreviews: false },
       );
     });
 
@@ -186,7 +184,7 @@ describe('ClipMessageListener', () => {
       await expect(
         listener.handleClipMessageCreate(channelEvent),
       ).rejects.toThrow('DB error');
-      expect(websocketService.sendToRoom).not.toHaveBeenCalled();
+      expect(messageSendService.announce).not.toHaveBeenCalled();
     });
   });
 });

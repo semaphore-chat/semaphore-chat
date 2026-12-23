@@ -3,10 +3,10 @@
 //! and light, on the design default base colour.
 
 use super::{
-    Align, Avatar, Badge, BadgeTone, Button, Dialog, DialogSize, Icon, IconButton, ListRow, Menu,
-    MenuEntry, MenuItem, MenuTone, Pill, PillSize, Placement, Popover, PopoverPadding,
-    PopoverPanel, RowSize, SelectField, Surface, Table, TableColumn, TableRow, TextField, Tip,
-    select_state, text_state,
+    Alert, Align, Avatar, Badge, BadgeTone, Button, ConfirmPhrase, ConfirmView, Dialog, DialogSize,
+    Icon, IconButton, ListRow, Menu, MenuEntry, MenuItem, MenuTone, Pill, PillSize, Placement,
+    Popover, PopoverPadding, PopoverPanel, RowSize, SelectField, Severity, Surface, Table,
+    TableColumn, TableRow, TextField, Tip, select_state, text_state,
 };
 use crate::kit::overlays::type_text;
 use crate::stories::Story;
@@ -912,6 +912,51 @@ fn confirm_dialog(
         .into_any_element()
 }
 
+/// The typed confirmation (Delete community), with `typed` already in the field.
+fn confirm_typed(
+    name: &'static str,
+    typed: &'static str,
+    busy: bool,
+    failed: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let input = window
+        .use_keyed_state("confirm-typed", cx, |window, cx| {
+            let input = text_state(window, cx, false);
+            input.update(cx, |input, cx| input.set_value(typed, window, cx));
+            input
+        })
+        .read(cx)
+        .clone();
+    let mut confirm = ConfirmView::new(
+        "delete-community-story",
+        format!("Delete {name}?"),
+        format!(
+            "This deletes {name} for everyone: its channels, messages, roles and files. It can't be undone."
+        ),
+        "Delete community",
+    );
+    confirm.busy = busy;
+    confirm.error = failed.then(|| {
+        Alert::new(
+            "story-confirm-error",
+            Severity::Danger,
+            "Couldn't delete the community. Try again.",
+        )
+    });
+    confirm.phrase = Some(ConfirmPhrase {
+        phrase: name.into(),
+        label: "Community name".into(),
+        input,
+    });
+    div()
+        .size_full()
+        .child(page_behind(cx))
+        .child(confirm.dialog(|_, _| {}, |_, _| {}, cx))
+        .into_any_element()
+}
+
 fn dialog_with_select(window: &mut Window, cx: &mut App) -> AnyElement {
     let audience = window
         .use_keyed_state("audience", cx, |window, cx| {
@@ -1081,6 +1126,46 @@ pub fn stories() -> Vec<Story> {
         }),
         window_story!("kit-dialog-confirm-light", Mode::Light, |window, cx| {
             confirm_dialog(DialogSize::Sm, false, window, cx)
+        }),
+        window_story!("kit-dialog-confirm-typed", Mode::Dark, |window, cx| {
+            confirm_typed("Lumen Studio", "", false, false, window, cx)
+        }),
+        window_story!(
+            "kit-dialog-confirm-typed-light",
+            Mode::Light,
+            |window, cx| { confirm_typed("Lumen Studio", "", false, false, window, cx,) }
+        ),
+        window_story!(
+            "kit-dialog-confirm-typed-matched",
+            Mode::Dark,
+            |window, cx| {
+                confirm_typed("Lumen Studio", "Lumen Studio", false, false, window, cx)
+            }
+        ),
+        window_story!(
+            "kit-dialog-confirm-typed-matched-light",
+            Mode::Light,
+            |window, cx| {
+                confirm_typed("Lumen Studio", "Lumen Studio", false, false, window, cx)
+            }
+        ),
+        window_story!("kit-dialog-confirm-typed-busy", Mode::Dark, |window, cx| {
+            confirm_typed("Lumen Studio", "Lumen Studio", true, false, window, cx)
+        }),
+        window_story!(
+            "kit-dialog-confirm-typed-failed",
+            Mode::Dark,
+            |window, cx| { confirm_typed("Lumen Studio", "Lumen Studio", false, true, window, cx) }
+        ),
+        window_story!("kit-dialog-confirm-typed-long", Mode::Dark, |window, cx| {
+            confirm_typed(
+                "The Very Long Named Community Of People Who Like Naming Things At Great Length",
+                "",
+                false,
+                false,
+                window,
+                cx,
+            )
         }),
         window_story!("kit-dialog-with-content", Mode::Dark, |window, cx| {
             confirm_dialog(DialogSize::Md, true, window, cx)

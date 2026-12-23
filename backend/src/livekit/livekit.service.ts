@@ -29,6 +29,13 @@ export interface LivekitParticipantRoom {
   attributes: Record<string, string>;
 }
 
+/** One participant's connection to a LiveKit room. */
+export interface LivekitSession {
+  sid: string;
+  /** When it began, in ms since the epoch, by LiveKit's clock. */
+  joinedAt: number;
+}
+
 /** A soundboard press waits this long for LiveKit, then goes without it. */
 export const SOUNDBOARD_AUDIENCE_TIMEOUT_MS = 1000;
 
@@ -374,25 +381,32 @@ export class LivekitService {
   }
 
   /**
-   * Whether the identity is connected to the room right now: false when
-   * LiveKit says it isn't (404), null when LiveKit can't tell (unreachable,
+   * Who is connected to a room right now, by identity: empty when LiveKit says
+   * nobody is (or there is no such room), null when it can't tell (unreachable,
    * unconfigured), so callers can fail open on a LiveKit blip.
    */
-  async isParticipantInRoom(
+  async roomSessions(
     roomId: string,
-    identity: string,
-  ): Promise<boolean | null> {
+  ): Promise<Map<string, LivekitSession> | null> {
     if (!this.roomServiceClient) return null;
     try {
-      await withTimeout(
-        this.roomServiceClient.getParticipant(roomId, identity),
-        `getParticipant ${roomId}/${identity}`,
+      const participants = await withTimeout(
+        this.roomServiceClient.listParticipants(roomId),
+        `listParticipants ${roomId}`,
       );
-      return true;
+      return new Map(
+        participants.map(({ identity, sid, joinedAt }) => [
+          identity,
+          { sid, joinedAt: Number(joinedAt) * 1000 },
+        ]),
+      );
     } catch (error) {
-      if ((error as { status?: unknown } | null)?.status === 404) return false;
+      // LiveKit's own answer; a bare 404 may come from a proxy in between
+      if ((error as { code?: unknown } | null)?.code === 'not_found') {
+        return new Map();
+      }
       this.logger.warn(
-        `Could not ask LiveKit whether ${identity} is in room ${roomId}: ${
+        `Could not ask LiveKit who is in room ${roomId}: ${
           error instanceof Error ? error.message : String(error)
         }`,
       );

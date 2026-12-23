@@ -706,6 +706,12 @@ export class MessagesService {
     return this.databaseService.$transaction(async (tx) => {
       if (fileId) {
         await lockForEdit(tx, messageId, false);
+        // Deleted while the file uploaded
+        const exists = await tx.message.findUnique({
+          where: { id: messageId },
+          select: { id: true },
+        });
+        if (!exists) throw new NotFoundException('Message not found');
         // Get current max position for ordering
         const maxPos = await tx.messageAttachment.aggregate({
           where: { messageId },
@@ -729,22 +735,18 @@ export class MessagesService {
         await assertFilesStillLive(tx, [fileId]);
       }
 
-      const msg = await tx.message.findUnique({
-        where: { id: messageId },
-        select: { pendingAttachments: true },
+      // One conditional write: two requests giving up the same slot can't
+      // both take it below zero
+      await tx.message.updateMany({
+        where: { id: messageId, pendingAttachments: { gt: 0 } },
+        data: { pendingAttachments: { decrement: 1 } },
       });
-
-      return toMessageDto(
-        await tx.message.update({
-          where: { id: messageId },
-          data: {
-            ...(msg && (msg.pendingAttachments ?? 0) > 0
-              ? { pendingAttachments: { decrement: 1 } }
-              : {}),
-          },
-          include: MESSAGE_INCLUDE_WITH_REPLY,
-        }),
-      );
+      const updated = await tx.message.findUnique({
+        where: { id: messageId },
+        include: MESSAGE_INCLUDE_WITH_REPLY,
+      });
+      if (!updated) throw new NotFoundException('Message not found');
+      return toMessageDto(updated);
     });
   }
 

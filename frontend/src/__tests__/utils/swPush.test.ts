@@ -9,6 +9,7 @@ import {
   buildNotificationOptions,
   getMarkReadRequest,
   classifyPush,
+  isStaleCancel,
   shouldShowRing,
   shouldShowFriendRequest,
   buildFriendRequestOptions,
@@ -31,6 +32,12 @@ describe('swPush', () => {
       expect(
         getNavigationHash({ communityId: 'c1', channelId: 'ch1' }),
       ).toBe('#/community/c1/channel/ch1');
+    });
+
+    it("opens a thread reply's thread", () => {
+      expect(
+        getNavigationHash({ communityId: 'c1', channelId: 'ch1', parentMessageId: 'p1' }),
+      ).toBe('#/community/c1/channel/ch1?highlight=p1&thread=p1');
     });
 
     it('builds a DM hash when only a directMessageGroupId is present', () => {
@@ -192,6 +199,25 @@ describe('swPush', () => {
         reason,
         callerName: 'Alice',
       },
+    });
+
+    describe('isStaleCancel', () => {
+      const cancelOf = (startedAt?: number): DmCallCancelPushPayload => {
+        const payload = cancel('ended');
+        return { ...payload, data: { ...payload.data, startedAt } };
+      };
+
+      it('is stale only when a later call is shown', () => {
+        expect(isStaleCancel(cancelOf(999_999), [ring.data])).toBe(true);
+        expect(isStaleCancel(cancelOf(1_000_000), [ring.data])).toBe(false);
+        expect(isStaleCancel(cancelOf(1_000_001), [ring.data])).toBe(false);
+        expect(isStaleCancel(cancelOf(999_999), [])).toBe(false);
+      });
+
+      it('is not stale when either side has no start', () => {
+        expect(isStaleCancel(cancelOf(), [ring.data])).toBe(false);
+        expect(isStaleCancel(cancelOf(999_999), [undefined, {}])).toBe(false);
+      });
     });
 
     describe('classifyPush', () => {

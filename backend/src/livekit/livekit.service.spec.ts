@@ -746,39 +746,45 @@ describe('LivekitService', () => {
     });
   });
 
-  describe('isParticipantInRoom', () => {
-    it('is true when LiveKit has the participant', async () => {
-      mockRoomServiceClient.getParticipant.mockResolvedValueOnce({
-        identity: 'user-1',
-      });
+  describe('roomSessions', () => {
+    it('is who LiveKit has in the room, by identity', async () => {
+      mockRoomServiceClient.listParticipants.mockResolvedValueOnce([
+        { identity: 'user-1', sid: 'PA_1', joinedAt: BigInt(1_700_000_000) },
+      ]);
 
-      await expect(service.isParticipantInRoom('dm-1', 'user-1')).resolves.toBe(
-        true,
+      await expect(service.roomSessions('dm-1')).resolves.toEqual(
+        new Map([['user-1', { sid: 'PA_1', joinedAt: 1_700_000_000_000 }]]),
       );
-      expect(mockRoomServiceClient.getParticipant).toHaveBeenCalledWith(
+      expect(mockRoomServiceClient.listParticipants).toHaveBeenCalledWith(
         'dm-1',
-        'user-1',
       );
     });
 
-    it('is false when LiveKit says not found', async () => {
-      mockRoomServiceClient.getParticipant.mockRejectedValueOnce(
-        Object.assign(new Error('participant not found'), { status: 404 }),
+    it('is empty when LiveKit knows no such room', async () => {
+      mockRoomServiceClient.listParticipants.mockRejectedValueOnce(
+        Object.assign(new Error('room not found'), {
+          status: 404,
+          code: 'not_found',
+        }),
       );
 
-      await expect(service.isParticipantInRoom('dm-1', 'user-1')).resolves.toBe(
-        false,
-      );
+      await expect(service.roomSessions('dm-1')).resolves.toEqual(new Map());
     });
 
-    it("is null when LiveKit can't tell", async () => {
-      mockRoomServiceClient.getParticipant.mockRejectedValueOnce(
-        new Error('connect ECONNREFUSED'),
-      );
+    it.each([
+      ['is unreachable', new Error('connect ECONNREFUSED')],
+      [
+        "is hidden behind a proxy's 404",
+        Object.assign(new Error('<html>'), { status: 404, code: undefined }),
+      ],
+      [
+        'has no such route',
+        Object.assign(new Error('no'), { status: 404, code: 'bad_route' }),
+      ],
+    ])('is null when LiveKit %s', async (_, error) => {
+      mockRoomServiceClient.listParticipants.mockRejectedValueOnce(error);
 
-      await expect(service.isParticipantInRoom('dm-1', 'user-1')).resolves.toBe(
-        null,
-      );
+      await expect(service.roomSessions('dm-1')).resolves.toBeNull();
     });
   });
 

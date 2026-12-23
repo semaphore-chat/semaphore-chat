@@ -99,6 +99,16 @@ describe('LivekitReplayService (passthrough recording)', () => {
     });
   });
 
+  it('a voice leave stops only the recording of that channel', async () => {
+    db.egressSession.findFirst.mockResolvedValue(null);
+
+    await service.handleVoiceUserLeft({ userId: 'user-1', channelId: 'ch-1' });
+
+    expect(db.egressSession.findFirst).toHaveBeenCalledWith({
+      where: { userId: 'user-1', status: 'active', channelId: 'ch-1' },
+    });
+  });
+
   it('stopReplayBuffer leaves a session that ended meanwhile to the path that ended it', async () => {
     db.egressSession.findFirst.mockResolvedValue(session);
     db.egressSession.updateMany.mockResolvedValue({ count: 0 });

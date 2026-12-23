@@ -33,7 +33,8 @@ export interface MessageDispatchOptions {
 
 /**
  * Shared post-create message pipeline used by every path that creates a
- * message (channel SEND_MESSAGE, SEND_DM, incoming webhooks): enrich the
+ * message (channel SEND_MESSAGE, SEND_DM, clips, incoming webhooks; thread
+ * replies use only the queueing half): enrich the
  * message with file metadata, broadcast it to the target room, then enqueue
  * the non-blocking side effects (notifications, link previews) onto their
  * BullMQ queues.
@@ -80,6 +81,22 @@ export class MessageDispatchService {
     // a fire-and-forget side effect was lost in the pre-queue architecture —
     // an accepted tradeoff to keep message-send acks fast and independent of
     // queue availability.
+    this.queueSideEffects(message, opts);
+
+    return Promise.resolve();
+  }
+
+  /**
+   * The queued side effects alone, for a message that is announced by other
+   * events (a thread reply). Not awaited, as above.
+   */
+  queueSideEffects(
+    message: Pick<DispatchableMessage, 'id'>,
+    opts: Pick<
+      MessageDispatchOptions,
+      'room' | 'notifications' | 'linkPreviews'
+    >,
+  ): void {
     if (opts.notifications) {
       void this.enqueueNotificationFanout(message);
     }
@@ -87,8 +104,6 @@ export class MessageDispatchService {
     if (opts.linkPreviews) {
       void this.enqueueLinkPreviews(message, opts.room);
     }
-
-    return Promise.resolve();
   }
 
   /**
@@ -108,7 +123,7 @@ export class MessageDispatchService {
    * request that created the message.
    */
   private async enqueueNotificationFanout(
-    message: DispatchableMessage,
+    message: Pick<DispatchableMessage, 'id'>,
   ): Promise<void> {
     try {
       await this.messageFanoutQueue.add(
@@ -139,7 +154,7 @@ export class MessageDispatchService {
    * (pre-queue) behavior.
    */
   private async enqueueLinkPreviews(
-    message: DispatchableMessage,
+    message: Pick<DispatchableMessage, 'id'>,
     room: string,
   ): Promise<void> {
     try {

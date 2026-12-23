@@ -1,7 +1,6 @@
 import { encodePageToken } from '@/common/utils/page-token.utils';
 import { WebsocketService } from '@/websocket/websocket.service';
-import { NotificationsService } from '@/notifications/notifications.service';
-import { LinkPreviewsService } from '@/link-previews/link-previews.service';
+import { MessageDispatchService } from '@/messages/message-dispatch.service';
 import { MAX_MESSAGE_LENGTH, ServerEvents } from '@semaphore-chat/shared';
 import { MESSAGE_TOO_LONG_MESSAGE } from '@/common/utils/message-length.utils';
 import { TestBed } from '@suites/unit';
@@ -21,13 +20,14 @@ describe('ThreadsService', () => {
   let service: ThreadsService;
   let mockDatabase: ReturnType<typeof createMockDatabase>;
   let websocketService: Mocked<WebsocketService>;
-  let notificationsService: Mocked<NotificationsService>;
-  let linkPreviewsService: Mocked<LinkPreviewsService>;
+  let messageDispatchService: Mocked<MessageDispatchService>;
   let channelAccessService: Mocked<ChannelAccessService>;
   let messagesService: Mocked<MessagesService>;
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
+    // The parent author's User row lock
+    mockDatabase.$queryRaw.mockResolvedValue([{ id: 'parent-author' }]);
     mockDatabase.directMessageGroupMember.findFirst.mockResolvedValue({
       id: 'member-1',
     });
@@ -41,12 +41,7 @@ describe('ThreadsService', () => {
     channelAccessService = unitRef.get(ChannelAccessService);
     messagesService = unitRef.get(MessagesService);
     websocketService = unitRef.get(WebsocketService);
-    notificationsService = unitRef.get(NotificationsService);
-    linkPreviewsService = unitRef.get(LinkPreviewsService);
-    notificationsService.processThreadReplyNotifications.mockResolvedValue(
-      undefined,
-    );
-    linkPreviewsService.processMessageLinkPreviews.mockResolvedValue(undefined);
+    messageDispatchService = unitRef.get(MessageDispatchService);
   });
 
   afterEach(() => {
@@ -184,22 +179,26 @@ describe('ThreadsService', () => {
         await service.sendThreadReply(newReply, 'user-1');
 
         expect(websocketService.sendToRoom).not.toHaveBeenCalled();
-        expect(
-          notificationsService.processThreadReplyNotifications,
-        ).toHaveBeenCalled();
+        expect(messageDispatchService.queueSideEffects).toHaveBeenCalledWith(
+          reply,
+          { room: '', notifications: true, linkPreviews: false },
+        );
       });
 
-      it('notifies without waiting, and survives its failure', async () => {
-        notificationsService.processThreadReplyNotifications.mockRejectedValue(
-          new Error('notification failure'),
-        );
+      it('queues notifications and link previews, once', async () => {
+        await service.sendThreadReply(newReply, 'user-1');
 
-        await expect(service.sendThreadReply(newReply, 'user-1')).resolves.toBe(
-          reply,
+        expect(messageDispatchService.queueSideEffects).toHaveBeenCalledTimes(
+          1,
         );
-        expect(
-          notificationsService.processThreadReplyNotifications,
-        ).toHaveBeenCalledWith(reply, 'parent-1', 'user-1');
+        expect(messageDispatchService.queueSideEffects).toHaveBeenCalledWith(
+          reply,
+          {
+            room: 'channel-1',
+            notifications: true,
+            linkPreviews: true,
+          },
+        );
       });
 
       it('fails if the parent is gone by then', async () => {
@@ -672,6 +671,69 @@ describe('ThreadsService', () => {
         BadRequestException,
       );
     });
+  });
+
+  describe("the parent author's subscription", () => {
+    const dto = { parentMessageId: 'parent-1', spans: [] } as any;
+
+    const arrange = (replyCount: number) => {
+      mockDatabase.message.findUnique.mockResolvedValue(
+        MessageFactory.build({
+          id: 'parent-1',
+          authorId: 'parent-author',
+          parentMessageId: null,
+          channelId: null,
+          directMessageGroupId: 'dm-1',
+        }),
+      );
+      mockDatabase.message.create.mockResolvedValue(
+        MessageFactory.build({
+          id: 'reply-1',
+          spans: [],
+          reactions: [],
+          attachments: [],
+        } as any),
+      );
+      mockDatabase.message.update.mockResolvedValue({ replyCount });
+    };
+
+    it('subscribes them on the first reply, whoever follows the thread', async () => {
+      arrange(1);
+      mockDatabase.threadSubscriber.count.mockResolvedValue(1);
+
+      await service.createThreadReply(dto, 'replier');
+
+      // Skipping duplicates: they may be pressing Follow right now
+      expect(mockDatabase.threadSubscriber.createMany).toHaveBeenCalledWith({
+        data: [{ userId: 'parent-author', parentMessageId: 'parent-1' }],
+        skipDuplicates: true,
+      });
+    });
+
+    it.each([
+      ['on a later reply', 2, 'replier'],
+      ['when they reply themselves', 1, 'parent-author'],
+    ])('does not %s', async (_name, replyCount, replier) => {
+      arrange(replyCount);
+
+      await service.createThreadReply(dto, replier);
+
+      expect(mockDatabase.threadSubscriber.createMany).not.toHaveBeenCalled();
+    });
+
+    it.each(['a-replier', 'z-replier'])(
+      'locks both User rows in id order (%s)',
+      async (replier) => {
+        arrange(2);
+
+        await service.createThreadReply(dto, replier);
+
+        const locked = mockDatabase.$queryRaw.mock.calls.map(
+          (call: unknown[]) => call[1],
+        );
+        expect(locked).toEqual(['parent-author', replier].sort());
+      },
+    );
   });
 
   describe('getThreadReplies', () => {

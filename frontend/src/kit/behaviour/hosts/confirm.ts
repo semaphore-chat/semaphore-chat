@@ -31,6 +31,11 @@ export interface ConfirmDestructiveOptions {
   errorMessage?: (error: unknown) => string;
   /** The text shown when `run` does not answer in time. Default: `TIMEOUT_MESSAGE`. */
   timeoutMessage?: string;
+  /**
+   * A typed confirmation: the confirm button works only once `phrase` is typed into a field labelled `label`.
+   * The hook holds what is typed and clears it each time the dialog opens.
+   */
+  phrase?: { phrase: string; label: string };
   /** Called after the dialog has closed and focus has gone back, when `run` succeeded. */
   onDone?: () => void;
   /** How long `run` may take before it counts as failed. Default 30 000. */
@@ -40,6 +45,8 @@ export interface ConfirmDestructiveOptions {
 export interface ConfirmDestructive {
   /** Opens the dialog (nothing happens while it is open). Wire it to the dangerous button or menu item. Stable. */
   request: () => void;
+  /** Closes the dialog as Cancel does (nothing happens while the action works). Stable. */
+  dismiss: () => void;
   /** Render this once, anywhere in the screen's tree. */
   dialog: JSX.Element;
   phase: Phase;
@@ -231,6 +238,7 @@ export function useConfirmDestructive(options: ConfirmDestructiveOptions): Confi
   });
   const { machine } = controller;
   const state = useSyncExternalStore(machine.subscribe, machine.getState);
+  const [typed, setTyped] = useState('');
 
   useLayoutEffect(() => {
     controller.setOptions(options);
@@ -253,6 +261,13 @@ export function useConfirmDestructive(options: ConfirmDestructiveOptions): Confi
     onConfirm: handlers.confirm,
     onCancel: handlers.cancel,
     onPresence: handlers.presence,
+    phrase: options.phrase && { ...options.phrase, typed, onTyped: setTyped },
   });
-  return { request: handlers.request, dialog, phase: state.phase };
+  // Stable, as `handlers.request`: a new confirmation starts with an empty field.
+  const [request] = useState(() => () => {
+    if (machine.getState().phase === 'idle') setTyped('');
+    handlers.request();
+  });
+  const [dismiss] = useState(() => () => handlers.cancel('button'));
+  return { request, dismiss, dialog, phase: state.phase };
 }

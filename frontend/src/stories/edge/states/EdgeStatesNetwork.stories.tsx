@@ -67,6 +67,9 @@ const minimalDark = defaultSettings;
 /** A new service worker is waiting — "Update available / Reload" toast over the chat composer. */
 export const UpdateToastChannelChat = edgeScreen(s, chatPath, { updateAvailable: true, theme: minimalDark });
 
+/** Reload was pressed while another tab is in a call: the toast says the update waits. */
+export const UpdateToastHeld = edgeScreen(s, chatPath, { updateAvailable: true, updateHeld: true, theme: minimalDark });
+
 export const UpdateToastDmList = edgeScreen(s, '/direct-messages', { updateAvailable: true, theme: minimalDark });
 
 const minimalLight = { ...defaultSettings, mode: 'light' as const };

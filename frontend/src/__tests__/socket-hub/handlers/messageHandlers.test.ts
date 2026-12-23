@@ -16,7 +16,7 @@ import {
   readReceiptsControllerGetDmPeerReadsQueryKey,
   userControllerGetProfileQueryKey,
 } from '../../../api-client/@tanstack/react-query.gen';
-import { setActiveDmGroupId } from '../../../utils/activeDmTracking';
+import { NOTHING_VIEWED, setListAtPresent, setViewedConversation } from '../../../utils/activeContextTracking';
 
 function makeMessage(overrides: Record<string, unknown> = {}) {
   return {
@@ -253,14 +253,15 @@ describe('messageHandlers', () => {
     describe('unread suppression for the actively-viewed context (transient badge flash)', () => {
       let hasFocusSpy: ReturnType<typeof vi.spyOn>;
 
+      beforeEach(() => ['ch-1', 'dm-1'].forEach((id) => setListAtPresent(id, true)));
+
       afterEach(() => {
         hasFocusSpy?.mockRestore();
         Object.defineProperty(document, 'visibilityState', {
           value: 'visible',
           configurable: true,
         });
-        window.history.pushState({}, '', '/');
-        setActiveDmGroupId(null);
+        setViewedConversation(NOTHING_VIEWED);
       });
 
       it('does not increment unread when the channel is actively viewed and the tab is focused', async () => {
@@ -269,7 +270,7 @@ describe('messageHandlers', () => {
           value: 'visible',
           configurable: true,
         });
-        window.history.pushState({}, '', '/community/c1/channel/ch-1');
+        setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
 
         const queryClient = new QueryClient();
         queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'me' });
@@ -292,7 +293,7 @@ describe('messageHandlers', () => {
           value: 'visible',
           configurable: true,
         });
-        window.history.pushState({}, '', '/community/c1/channel/ch-1');
+        setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
 
         const queryClient = new QueryClient();
         const queryKey = channelMessagesQueryKey('ch-1');
@@ -320,7 +321,7 @@ describe('messageHandlers', () => {
 
       it('still increments unread for the active channel when the tab is blurred', async () => {
         hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
-        window.history.pushState({}, '', '/community/c1/channel/ch-1');
+        setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
 
         const queryClient = new QueryClient();
         queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'me' });
@@ -343,7 +344,7 @@ describe('messageHandlers', () => {
           value: 'visible',
           configurable: true,
         });
-        window.history.pushState({}, '', '/community/c1/channel/other-channel');
+        setViewedConversation({ ...NOTHING_VIEWED, channelId: 'other-channel' });
 
         const queryClient = new QueryClient();
         queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'me' });
@@ -366,7 +367,7 @@ describe('messageHandlers', () => {
           value: 'visible',
           configurable: true,
         });
-        setActiveDmGroupId('dm-1');
+        setViewedConversation({ ...NOTHING_VIEWED, directMessageGroupId: 'dm-1' });
 
         const queryClient = new QueryClient();
         queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'me' });
@@ -394,7 +395,7 @@ describe('messageHandlers', () => {
           value: 'visible',
           configurable: true,
         });
-        setActiveDmGroupId('dm-other');
+        setViewedConversation({ ...NOTHING_VIEWED, directMessageGroupId: 'dm-other' });
 
         const queryClient = new QueryClient();
         queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'me' });
@@ -422,7 +423,7 @@ describe('messageHandlers', () => {
           value: 'visible',
           configurable: true,
         });
-        window.history.pushState({}, '', '/community/c1/channel/ch-1');
+        setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
 
         const queryClient = new QueryClient();
         const queryKey = channelMessagesQueryKey('ch-1');

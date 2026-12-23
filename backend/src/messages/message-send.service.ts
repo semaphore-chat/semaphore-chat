@@ -59,14 +59,7 @@ export class MessageSendService {
     const { message, retried } = await this.write(authorId, dto, target);
     if (retried) return message;
 
-    this.markReadForSender(authorId, message.id, { channelId });
-
-    await this.messageDispatchService.dispatch(message, {
-      room: channelId,
-      event: ServerEvents.NEW_MESSAGE,
-      notifications: true,
-      linkPreviews: true,
-    });
+    await this.announce(authorId, message, target);
 
     return message;
   }
@@ -92,16 +85,34 @@ export class MessageSendService {
     const { message, retried } = await this.write(authorId, dto, target);
     if (retried) return message;
 
-    this.markReadForSender(authorId, message.id, { directMessageGroupId });
-
-    await this.messageDispatchService.dispatch(message, {
-      room: RoomName.dmGroup(directMessageGroupId),
-      event: ServerEvents.NEW_DM,
-      notifications: true,
-      linkPreviews: true,
-    });
+    await this.announce(authorId, message, target);
 
     return message;
+  }
+
+  /**
+   * What follows writing a message posted as a user, clips included: it is
+   * read for its author, broadcast, and its notifications and link previews
+   * are queued.
+   */
+  async announce(
+    authorId: string,
+    message: Parameters<MessageDispatchService['dispatch']>[0],
+    target: { channelId: string } | { directMessageGroupId: string },
+    { linkPreviews = true }: { linkPreviews?: boolean } = {},
+  ) {
+    this.markReadForSender(authorId, message.id, target);
+
+    await this.messageDispatchService.dispatch(message, {
+      ...('channelId' in target
+        ? { room: target.channelId, event: ServerEvents.NEW_MESSAGE }
+        : {
+            room: RoomName.dmGroup(target.directMessageGroupId),
+            event: ServerEvents.NEW_DM,
+          }),
+      notifications: true,
+      linkPreviews,
+    });
   }
 
   private async findSent(

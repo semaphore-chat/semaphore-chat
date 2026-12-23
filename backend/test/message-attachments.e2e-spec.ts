@@ -506,4 +506,23 @@ describe('Message attachments (e2e)', () => {
   function hiddenFileOf() {
     return hiddenFile();
   }
+
+  it('releases a pending slot once, however many requests give it up', async () => {
+    const messageId = await ownMessage();
+    await db.message.update({
+      where: { id: messageId },
+      data: { pendingAttachments: 1 },
+    });
+    const give = () =>
+      http()
+        .post(`/api/messages/${messageId}/attachments`)
+        .set('Authorization', auth('sender'))
+        .send({})
+        .expect(201);
+    await Promise.all([give(), give(), give()]);
+    const row = await db.message.findUniqueOrThrow({
+      where: { id: messageId },
+    });
+    expect(row.pendingAttachments).toBe(0);
+  });
 });

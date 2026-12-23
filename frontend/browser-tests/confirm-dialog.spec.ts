@@ -73,3 +73,17 @@ test.describe('a confirmation opened from a menu item', { tag: '@keyboard' }, ()
     await expect(page.getByTestId('confirm-log')).toHaveText('channel deleted');
   });
 });
+
+test('a typed confirmation starts in its field, and Enter confirms only a match', { tag: '@keyboard' }, async ({ page }) => {
+  await openStory(page, 'kit-confirm-dialog--typed', DESKTOP);
+  const field = page.getByRole('textbox', { name: 'Community name' });
+  await expect(field).toBeFocused();
+  await expect(field).toHaveAccessibleDescription('Type “Lumen Studio” to confirm.');
+  const confirm = page.getByRole('button', { name: 'Delete community' });
+  await expect(confirm).toBeDisabled();
+  await page.keyboard.type('Lumen Studio');
+  await expect(confirm).toBeEnabled();
+  // The story holds its phase, so the press only moves focus to the button.
+  await page.keyboard.press('Enter');
+  await expect(confirm).toBeFocused();
+});

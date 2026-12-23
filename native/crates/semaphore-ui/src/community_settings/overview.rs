@@ -8,10 +8,11 @@ use super::common::{
 };
 use super::rules::{
     DESCRIPTION_MAX, Outcome, Pending, act, check_community_name, check_description, check_image,
-    confirms_name, failure, js_len, needs, running, state_of,
+    failure, js_len, needs, running, state_of,
 };
 use crate::kit::{
-    Alert, Button, ButtonSize, Dialog, Severity, TextField, Variant, spacing, text, text_state,
+    Alert, Button, ButtonSize, ConfirmPhrase, ConfirmView, Dialog, Severity, TextField, Variant,
+    spacing, submit_on_enter, text, text_state,
 };
 use crate::messages::SizeHint;
 use crate::panel::common::design_icon;
@@ -102,7 +103,7 @@ impl OverviewTab {
                 .placeholder("What is this community about?")
         });
         let delete_typed = text_state(window, cx, false);
-        let _subscriptions = vec![
+        let mut _subscriptions = vec![
             cx.observe(&name, |this, _, cx| {
                 this.saved = false;
                 cx.notify()
@@ -113,6 +114,12 @@ impl OverviewTab {
             }),
             cx.observe(&delete_typed, |_, _, cx| cx.notify()),
         ];
+        _subscriptions.extend(submit_on_enter(
+            std::slice::from_ref(&delete_typed),
+            window,
+            cx,
+            |this: &mut Self, _, cx| this.confirm_delete(cx),
+        ));
         Self {
             view: CommunitySettingsView::default(),
             caps: CommunityCaps::default(),
@@ -345,8 +352,17 @@ impl OverviewTab {
     }
 
     fn confirm_delete(&mut self, cx: &mut Context<Self>) {
+        let delete = self.action(AdminActionKind::DeleteCommunity);
+        // Enter can come twice before core says the delete is running.
+        let sent = self
+            .pending
+            .as_ref()
+            .is_some_and(|sent| sent.action == delete);
         if !self.caps.delete_community
-            || !confirms_name(&self.delete_typed.read(cx).value(), &self.view.name)
+            || !self.deleting
+            || self.busy()
+            || sent
+            || !self.delete_phrase().confirmed(cx)
         {
             return;
         }
@@ -571,73 +587,66 @@ impl OverviewTab {
             .disabled(!editable)
     }
 
+    fn delete_phrase(&self) -> ConfirmPhrase {
+        ConfirmPhrase {
+            phrase: self.view.name.clone().into(),
+            label: "Community name".into(),
+            input: self.delete_typed.clone(),
+        }
+    }
+
     fn delete_dialog(&self, cx: &mut Context<Self>) -> Dialog {
-        let sem = cx.sem().clone();
         let delete = self.action(AdminActionKind::DeleteCommunity);
-        let busy = running(&self.view.op, &delete);
-        let matched = confirms_name(&self.delete_typed.read(cx).value(), &self.view.name);
-        let error = server_error(failure(&self.view.op, &delete));
+        let name = &self.view.name;
+        let mut view = ConfirmView::new(
+            "delete-community-dialog",
+            format!("Delete {name}?"),
+            format!(
+                "This deletes {name} for everyone: its channels, messages, roles and files. It can't be undone."
+            ),
+            "Delete community",
+        );
+        view.busy = running(&self.view.op, &delete);
+        // `confirm_delete` waits for a save: the button says so.
+        view.unavailable = running(
+            &self.view.op,
+            &self.action(AdminActionKind::UpdateCommunity),
+        );
+        view.error = server_error(failure(&self.view.op, &delete));
+        view.phrase = Some(self.delete_phrase());
+        view.ids = [
+            "community-delete-cancel",
+            "community-delete-confirm",
+            "community-delete-typed",
+        ]
+        .map(SharedString::from);
         let cancel = cx.weak_entity();
         let close = cx.weak_entity();
         let confirm = cx.weak_entity();
-        Dialog::new("delete-community-dialog", "Delete Community")
-            .width(480.)
-            .body(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(spacing(2.))
-                    .children(error)
-                    .child(text(
-                        Variant::Body2,
-                        format!(
-                            "This permanently deletes \u{201c}{}\u{201d} for everyone: its channels, messages, roles and files. This can't be undone.",
-                            self.view.name
-                        ),
-                    ))
-                    .child(
-                        text(Variant::Body2, "Type the community's name to confirm.")
-                            .text_color(sem.role.text),
-                    )
-                    .child(
-                        TextField::new("community-delete-typed", &self.delete_typed, "Community name")
-                            .disabled(busy),
-                    ),
-            )
-            .action(
-                Button::new("community-delete-cancel", "Cancel")
-                    .ghost()
-                    .disabled(busy)
-                    .on_click(move |_, _, cx| {
-                        cancel
-                            .update(cx, |this, cx| {
-                                this.deleting = false;
-                                cx.notify();
-                            })
-                            .ok();
-                    }),
-            )
-            .action(
-                Button::new("community-delete-confirm", "Delete Community")
-                    .danger()
-                    .disabled(!matched)
-                    .loading(busy)
-                    .on_click(move |_, _, cx| {
-                        confirm
-                            .update(cx, |this, cx| this.confirm_delete(cx))
-                            .ok();
-                    }),
-            )
-            .on_close(move |_, cx| {
-                close
+        view.dialog(
+            move |_, cx| {
+                confirm.update(cx, |this, cx| this.confirm_delete(cx)).ok();
+            },
+            move |_, cx| {
+                cancel
                     .update(cx, |this, cx| {
-                        if !this.busy() {
-                            this.deleting = false;
-                            cx.notify();
-                        }
+                        this.deleting = false;
+                        cx.notify();
                     })
                     .ok();
-            })
+            },
+            cx,
+        )
+        .on_close(move |_, cx| {
+            close
+                .update(cx, |this, cx| {
+                    if !this.busy() {
+                        this.deleting = false;
+                        cx.notify();
+                    }
+                })
+                .ok();
+        })
     }
 }
 

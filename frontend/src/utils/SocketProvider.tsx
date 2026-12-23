@@ -24,7 +24,8 @@ import type {
   SessionTerminatedReason,
 } from "@semaphore-chat/shared";
 
-const MAX_SERVER_DISCONNECT_RETRIES = 3;
+/** A connection that lasted this long starts the backoff over. */
+const STABLE_CONNECTION_MS = 30_000;
 const MAX_BACKOFF_MS = 10_000;
 
 /**
@@ -63,6 +64,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [isConnected, setIsConnected] = useState(socket?.connected ?? false);
   const serverDisconnectCount = useRef(0);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stableTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // A token refresh to reconnect with is in progress (or waiting to retry)
   const isRecoveringSession = useRef(false);
   const sessionRefreshRetryTimer = useRef<ReturnType<typeof setTimeout> | null>(
@@ -82,7 +84,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
     const onConnect = () => {
       logger.dev("[Socket] Connected:", socket.id);
-      serverDisconnectCount.current = 0;
+      if (stableTimer.current) clearTimeout(stableTimer.current);
+      stableTimer.current = setTimeout(() => {
+        serverDisconnectCount.current = 0;
+      }, STABLE_CONNECTION_MS);
       sessionEndReason.current = null;
       lastSessionEnd.current = null;
       setIsConnected(true);
@@ -184,6 +189,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     const onDisconnect = (reason: string) => {
       logger.warn(`[Socket] Disconnected: ${reason}`);
       setIsConnected(false);
+      if (stableTimer.current) clearTimeout(stableTimer.current);
 
       if (reason === "io server disconnect") {
         // Clear any pending reconnect timer from a previous disconnect
@@ -211,16 +217,9 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // No sign-out however often this happens: a session that is gone says
+        // so (SESSION_TERMINATED above, AUTH_FAILED on the reconnect).
         serverDisconnectCount.current++;
-
-        if (serverDisconnectCount.current >= MAX_SERVER_DISCONNECT_RETRIES) {
-          // Circuit breaker — persistent auth problem
-          logger.error(
-            "[Socket] Too many server-initiated disconnects, logging out"
-          );
-          notifyAuthFailure();
-          return;
-        }
 
         // Exponential backoff: 1s, 2s, 4s... capped at 10s
         const delay = Math.min(
@@ -272,6 +271,9 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       }
       if (reconnectTimer.current) {
         clearTimeout(reconnectTimer.current);
+      }
+      if (stableTimer.current) {
+        clearTimeout(stableTimer.current);
       }
       if (sessionRefreshRetryTimer.current) {
         clearTimeout(sessionRefreshRetryTimer.current);

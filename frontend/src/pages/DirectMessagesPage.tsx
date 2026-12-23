@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import React, { useState, useEffect, useCallback } from "react";
+import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import { Box, Typography, IconButton, Tabs, Tab, Badge, Tooltip } from "@mui/material";
 import { Add as AddIcon, People as PeopleIcon, Chat as ChatIcon } from "@mui/icons-material";
 import DirectMessageList from "../components/DirectMessages/DirectMessageList";
@@ -13,7 +13,6 @@ import { friendsControllerGetPendingRequestsOptions } from "../api-client/@tanst
 import { styled } from "@mui/material/styles";
 import { getDmHeaderName } from "../utils/dmHelpers";
 import { useDmGroup } from "../hooks/useDmGroup";
-import { setActiveDmGroupId } from "../utils/activeDmTracking";
 import { useCurrentUser } from "../hooks/useCurrentUser";
 import TwoColumnLayout from "../components/Common/TwoColumnLayout";
 import { useResponsive } from "../hooks/useResponsive";
@@ -41,9 +40,14 @@ const SidebarTabs = styled(Tabs)(({ theme }) => ({
 type SidebarTab = "messages" | "friends";
 
 const DirectMessagesPage: React.FC = () => {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const { dmGroupId: dmGroupIdParam } = useParams();
-  const [selectedDmGroupId, setSelectedDmGroupId] = useState<string | undefined>(dmGroupIdParam);
+  const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
+  // The selection is the route: what is on screen is read from it (useTrackViewedConversation)
+  const { dmGroupId: selectedDmGroupId } = useParams();
+  const setSelectedDmGroupId = useCallback(
+    (id: string | undefined) => navigate(id ? `/direct-messages/${id}` : "/direct-messages", { replace: true }),
+    [navigate],
+  );
   const [showCreateDialog, setShowCreateDialog] = useState(false);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("messages");
   const { isMobile } = useResponsive();
@@ -60,37 +64,17 @@ const DirectMessagesPage: React.FC = () => {
     setSelectedDmGroupId(dmGroupId);
   };
 
-  // Path param (/direct-messages/:dmGroupId) wins over ?group= handling —
-  // but only when the param itself changes. Re-asserting on every divergence
-  // would lock the selection to the deep-linked conversation (sidebar clicks
-  // set state without navigating).
-  const prevDmGroupIdParamRef = useRef(dmGroupIdParam);
-  useEffect(() => {
-    if (dmGroupIdParam !== prevDmGroupIdParamRef.current) {
-      prevDmGroupIdParamRef.current = dmGroupIdParam;
-      if (dmGroupIdParam) {
-        setSelectedDmGroupId(dmGroupIdParam);
-      }
-    }
-  }, [dmGroupIdParam]);
-
   // Handle ?group=<id> query param for deep linking (e.g., from notifications)
   useEffect(() => {
     const groupFromUrl = searchParams.get("group");
-    if (groupFromUrl && groupFromUrl !== selectedDmGroupId) {
-      setSelectedDmGroupId(groupFromUrl);
-      // Clear only the group param, preserve highlight for the message container
-      const newParams = new URLSearchParams(searchParams);
-      newParams.delete("group");
-      setSearchParams(newParams, { replace: true });
+    if (groupFromUrl) {
+      // Only the group param goes; highlight stays for the message container
+      const rest = new URLSearchParams(searchParams);
+      rest.delete("group");
+      const query = rest.toString();
+      navigate(`/direct-messages/${groupFromUrl}${query ? `?${query}` : ""}`, { replace: true });
     }
-  }, [searchParams, selectedDmGroupId, setSearchParams]);
-
-  // Sync selected DM group to module-scoped tracker for notification suppression
-  useEffect(() => {
-    setActiveDmGroupId(selectedDmGroupId ?? null);
-    return () => setActiveDmGroupId(null);
-  }, [selectedDmGroupId]);
+  }, [searchParams, navigate]);
 
   // Picked from the DM list, the cached list entry names the header at once.
   const { data: selectedDmGroup, isError: selectedDmGroupError } = useDmGroup(selectedDmGroupId);

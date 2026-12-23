@@ -117,6 +117,8 @@ pub struct PushedCallCancel {
     pub dm_group_id: String,
     pub reason: CallCancelReason,
     pub caller_name: String,
+    /// The cancelled call's `startedAt` (epoch ms); `None` from an older server.
+    pub started_at_ms: Option<u64>,
 }
 
 /// What a decrypted Web Push payload is (`notify::parse_push`).

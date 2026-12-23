@@ -25,13 +25,18 @@ mod tests;
 #[cfg(test)]
 mod tests_menu_mounts;
 #[cfg(test)]
+mod tests_phrase;
+#[cfg(test)]
 mod tests_queue;
 #[cfg(test)]
 mod tests_review;
 mod toasts;
 
 pub use announce::{Announcer, Politeness, announce};
-pub use confirm::{ConfirmDestructive, ConfirmDialog, ConfirmOptions, confirm_destructive};
+pub use confirm::{
+    ConfirmDestructive, ConfirmDialog, ConfirmOptions, ConfirmPhrase, ConfirmView,
+    confirm_destructive, confirms_phrase,
+};
 pub use host::{BehaviourHost, BehaviourRoot};
 pub use load::{LoadResult, LoadState, LoadStateView, use_load_state};
 pub use overlay::{

@@ -266,8 +266,8 @@ fn encrypt_and_keep(
 ///   `ringMs` (default 30 000), and carries a fresh decline token for `POST
 ///   /api/voice-presence/push/decline` unless `declineToken` is `false`. The answer has the
 ///   token as `declineToken`.
-/// - A cancel takes `reason` (`ended` default, `declined`, `answered`, or anything) and
-///   `callerName`.
+/// - A cancel takes `reason` (`ended` default, `declined`, `answered`, or anything),
+///   `callerName` and `startedAt` (left out when not given, as an older server's).
 /// - `v` (default 1) and `type` override the schema version and the discriminator, for a test of
 ///   a payload a build must ignore.
 pub(super) fn dm_call_control(inner: &Arc<Inner>, request: &Value) -> Response {
@@ -286,7 +286,7 @@ pub(super) fn dm_call_control(inner: &Arc<Inner>, request: &Value) -> Response {
         } else {
             "Call ended".to_owned()
         };
-        let payload = json!({
+        let mut payload = json!({
             "title": title,
             "body": "Voice call",
             "tag": tag,
@@ -298,6 +298,9 @@ pub(super) fn dm_call_control(inner: &Arc<Inner>, request: &Value) -> Response {
                 "callerName": caller_name,
             },
         });
+        if let Some(started) = request.get("startedAt").and_then(Value::as_u64) {
+            payload["data"]["startedAt"] = json!(started);
+        }
         (payload, json!({}))
     } else {
         let now = std::time::SystemTime::now()

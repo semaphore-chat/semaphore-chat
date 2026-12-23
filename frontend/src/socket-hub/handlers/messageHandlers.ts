@@ -18,7 +18,7 @@ import type {
   PaginatedMessagesResponseDto,
 } from '../../api-client';
 import { messageQueryKeyForContext, channelMessagesQueryKey } from '../../utils/messageQueryKeys';
-import { isContextViewedAndFocused } from '../../utils/activeContextTracking';
+import { isNewMessageSeen } from '../../utils/activeContextTracking';
 import {
   readReceiptsControllerGetUnreadCountsQueryKey,
   readReceiptsControllerGetDmPeerReadsQueryKey,
@@ -62,6 +62,9 @@ export const handleNewMessage: SocketEventHandler<
   const existing = queryClient.getQueryData<InfiniteData<PaginatedMessagesResponseDto>>(queryKey);
   const detached = isDetachedFromLiveEdge(existing);
 
+  // Read before the cache write: the new row itself moves the list
+  const seen = isNewMessageSeen(message);
+
   if (!detached) {
     // Reconciles in place with a matching optimistic (pending/failed) row
     // from the same author if the echo beats the sender's own ack — see
@@ -91,13 +94,10 @@ export const handleNewMessage: SocketEventHandler<
     return;
   }
 
-  // Skip the unread bump when the user is actively viewing this exact
-  // context with the tab focused — it would just be cleared moments later
-  // by visible-range markAsRead, causing a badge flash. Not applied while
-  // detached from the live edge (#404): the new message wasn't inserted and
-  // isn't visible, so visible-range markAsRead won't fire and the bump is
-  // the only signal that messages arrived.
-  if (!detached && isContextViewedAndFocused(message.channelId, message.directMessageGroupId)) {
+  // Skip the unread bump when the new row is seen as it arrives: the visible-range markAsRead would clear it
+  // moments later, a badge flash. Scrolled up in the history, nothing marks it read, so the bump stays. Not
+  // applied while detached from the live edge (#404): the message wasn't inserted.
+  if (!detached && seen) {
     return;
   }
 

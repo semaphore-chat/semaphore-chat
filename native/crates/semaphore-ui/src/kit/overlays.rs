@@ -1439,6 +1439,8 @@ pub struct Dialog {
     actions: Vec<AnyElement>,
     width: f32,
     on_close: Option<ValueAction<DialogCloseReason>>,
+    note: Option<SharedString>,
+    focus_body: bool,
 }
 
 impl Dialog {
@@ -1452,6 +1454,8 @@ impl Dialog {
             actions: Vec::new(),
             width: DialogSize::Sm.width(),
             on_close: None,
+            note: None,
+            focus_body: false,
         }
     }
 
@@ -1469,6 +1473,19 @@ impl Dialog {
     /// A line under the title that says more.
     pub fn description(mut self, description: impl Into<SharedString>) -> Self {
         self.description = Some(description.into());
+        self
+    }
+
+    /// Words drawn in the body that describe the dialog too: read after the description by a
+    /// screen reader.
+    pub fn aria_note(mut self, note: impl Into<SharedString>) -> Self {
+        self.note = Some(note.into());
+        self
+    }
+
+    /// First focus on the first control of the body (a field to type in), not of the actions.
+    pub fn focus_body(mut self) -> Self {
+        self.focus_body = true;
         self
     }
 
@@ -1514,6 +1531,11 @@ impl RenderOnce for Dialog {
             ) as ModalClose
         });
         let place_focus = !self.actions.is_empty();
+        let focus_body = self.focus_body;
+        let described: Option<SharedString> = match (&self.description, self.note) {
+            (Some(description), Some(note)) => Some(format!("{description} {note}").into()),
+            (description, note) => description.clone().or(note),
+        };
         let (title, description, body, actions, width) = (
             self.title,
             self.description,
@@ -1534,8 +1556,8 @@ impl RenderOnce for Dialog {
                 div()
                     .id("dialog-panel")
                     .test_support()
-                    .when_some(description.clone(), |panel, description| {
-                        panel.aria_description(description)
+                    .when_some(described.clone(), |panel, described| {
+                        panel.aria_description(described)
                     })
                     .occlude()
                     .w(px(width))
@@ -1562,12 +1584,17 @@ impl RenderOnce for Dialog {
                             .text_color(sem.role.text_secondary)
                     }))
                     .when(!body.is_empty(), |panel| {
-                        panel.child(div().mt(px(SPACE_LG)).children(body))
+                        panel.child(
+                            div()
+                                .when(focus_body, |body| body.track_focus(first).tab_group())
+                                .mt(px(SPACE_LG))
+                                .children(body),
+                        )
                     })
                     .when(!actions.is_empty(), |panel| {
                         panel.child(
                             div()
-                                .track_focus(first)
+                                .when(!focus_body, |row| row.track_focus(first))
                                 .tab_group()
                                 .mt(px(SPACE_XL))
                                 .flex()

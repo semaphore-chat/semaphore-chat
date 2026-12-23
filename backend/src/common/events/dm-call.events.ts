@@ -21,21 +21,32 @@ export interface DmCallStartedEvent {
     username: string;
     displayName: string | null;
   };
+  /**
+   * The call this one replaces, when it never ended cleanly. No DM_CALL_ENDED
+   * goes out for it: whoever isn't rung again must be told it ended.
+   */
+  replaced?: { startedAt?: number };
 }
 
 /** A member other than the starter joined a running DM call. */
 export interface DmCallAnsweredEvent {
   dmGroupId: string;
   userId: string;
+  /** The call's `startedAt`, when still known. */
+  startedAt?: number;
 }
 
 /** A member declined the ringing DM call (first decline only). */
 export interface DmCallDeclinedEvent {
   dmGroupId: string;
   userId: string;
+  /** The call's `startedAt`, when still known. */
+  startedAt?: number;
 }
 
 /** The last participant left the DM call. */
 export interface DmCallEndedEvent {
   dmGroupId: string;
+  /** The call's `startedAt`, when still known. */
+  startedAt?: number;
 }

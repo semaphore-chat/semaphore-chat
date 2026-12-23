@@ -300,6 +300,12 @@ export const InviteDelete = settingsStory('invites', { clicks: () => [click('but
 /** Delete community: the name typed to confirm. */
 export const DeleteCommunity = settingsStory('overview', { clicks: () => [click('nav button', 'Delete community')] });
 
+/** Delete community on a long name: the question and the line to type wrap. */
+export const DeleteCommunityLongName = settingsStory('overview', {
+  handlers: [communityHandler({ name: 'The Extremely Long-Named Saturday Morning Cartoon Appreciation Society and Snack Bar' })],
+  clicks: () => [click('nav button', 'Delete community')],
+});
+
 /** Someone who may only invite: the Invites section alone, no Delete community. */
 export const InvitesOnly = settingsStory(null, { actions: ['CREATE_INVITE'] });
 

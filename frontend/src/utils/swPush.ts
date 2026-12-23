@@ -24,6 +24,8 @@ export interface PushNotificationData {
     channelId?: string | null;
     communityId?: string | null;
     directMessageGroupId?: string | null;
+    /** Set for a thread reply (or a mention in one): a click opens the thread. */
+    parentMessageId?: string | null;
     type?: string;
     markReadToken?: string;
     v?: number;
@@ -203,6 +205,23 @@ export function buildMissedCallNotification(
 }
 
 /**
+ * Whether a cancel is about an earlier call than the one a notification of its
+ * DM shows: that ring stays. Without both starts (an older server) it is not.
+ */
+export function isStaleCancel(
+  payload: DmCallCancelPushPayload,
+  shownData: readonly unknown[],
+): boolean {
+  const cancelled = payload.data.startedAt;
+  if (typeof cancelled !== 'number') return false;
+  return shownData.some((data) => {
+    const shown = (data as { startedAt?: unknown } | null | undefined)
+      ?.startedAt;
+    return typeof shown === 'number' && shown > cancelled;
+  });
+}
+
+/**
  * How long a ring's decline token stays valid: the server signs it for 60 s
  * (`DM_DECLINE_TOKEN_TTL_SECONDS`). A press after that would only be a 401,
  * so the worker closes the notification without posting.
@@ -250,7 +269,10 @@ export function getNavigationHash(data: PushNotificationData['data']): string {
   if (data?.type === 'FRIEND_REQUEST') {
     return '#/friends?tab=pending';
   } else if (data?.communityId && data?.channelId) {
-    return `#/community/${data.communityId}/channel/${data.channelId}`;
+    const thread = data.parentMessageId
+      ? `?highlight=${data.parentMessageId}&thread=${data.parentMessageId}`
+      : '';
+    return `#/community/${data.communityId}/channel/${data.channelId}${thread}`;
   } else if (data?.directMessageGroupId) {
     return `#/direct-messages/${data.directMessageGroupId}`;
   }

@@ -130,12 +130,20 @@ class ConfirmPhrase(
 
 /**
  * [typed] confirms [phrase]: the same text, case and accents included; spaces around either
- * don't count. An empty phrase is never confirmed (desktop's `confirms_name`).
+ * don't count. An empty phrase is never confirmed. The same rule in every client (desktop's
+ * `confirms_phrase`).
  */
 fun confirmsPhrase(typed: String, phrase: String): Boolean {
-    val wanted = phrase.trim()
-    return wanted.isNotEmpty() && typed.trim() == wanted
+    val wanted = trimPhrase(phrase)
+    return wanted.isNotEmpty() && trimPhrase(typed) == wanted
 }
+
+/** One set of edge spaces in every client: Unicode White_Space and U+FEFF (`trim` differs). */
+private fun trimPhrase(text: String): String = text.trim { it in PHRASE_EDGE_SPACES }
+
+private const val PHRASE_EDGE_SPACES =
+    "\u0009\u000A\u000B\u000C\u000D\u0020\u0085\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005" +
+        "\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF"
 
 /** The typed confirmation's field, for tests. */
 const val CONFIRM_PHRASE_TAG = "confirm-dialog-phrase"
@@ -170,7 +178,7 @@ fun ConfirmDialog(
         {
             error?.let { Alert(AlertSeverity.Danger, it) }
             if (phrase != null) {
-                Text("Type \u201c${phrase.phrase.trim()}\u201d to confirm.")
+                Text("Type \u201c${trimPhrase(phrase.phrase)}\u201d to confirm.")
                 TextField(
                     phrase.typed,
                     phrase.onTyped,
