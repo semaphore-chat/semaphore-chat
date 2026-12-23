@@ -37,6 +37,10 @@
 #include "api/audio_options.h"
 #include "livekit/adm_proxy.h"
 #include "livekit/audio_track.h"
+// Semaphore patch: the ICE interface filter (desktop Linux).
+#if defined(__linux__) && !defined(__ANDROID__)
+#include "livekit/network_filter.h"
+#endif
 #include "livekit/peer_connection.h"
 #include "livekit/rtc_error.h"
 #include "livekit/rtp_parameters.h"
@@ -164,6 +168,12 @@ PeerConnectionFactory::PeerConnectionFactory(
   dependencies.socket_factory = rtc_runtime_->network_thread()->socketserver();
   dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
   dependencies.env = env_;
+
+#if defined(__linux__) && !defined(__ANDROID__)
+  // Semaphore patch: no ICE candidates on Docker or libvirt interfaces.
+  dependencies.network_manager = std::make_unique<FilteredNetworkManager>(
+      env_, rtc_runtime_->network_thread()->socketserver());
+#endif
 
   if (zero_playout_delay) {
     RTC_LOG(LS_INFO) << "WebRTC zero playout delay enabled with field trial: "
