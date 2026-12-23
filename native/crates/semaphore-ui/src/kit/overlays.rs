@@ -42,12 +42,16 @@ use std::sync::Arc;
 
 /// One run of text in a `design/tokens.json` text style. It inherits its colour.
 pub(crate) fn type_text(style: TextStyle, content: impl Into<SharedString>) -> Div {
+    type_box(style).child(content.into())
+}
+
+/// `type_text` without its words, for a line whose child styles itself (highlighted runs).
+pub(crate) fn type_box(style: TextStyle) -> Div {
     div()
         .font_family(style.family)
         .text_size(px(style.size))
         .line_height(px(style.line_height))
         .font_weight(FontWeight(style.weight as f32))
-        .child(content.into())
 }
 
 /// The kit's opaque state colour: `amount` of the `text` role mixed over `under`, as the web's

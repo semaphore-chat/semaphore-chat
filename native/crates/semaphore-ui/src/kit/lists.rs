@@ -6,7 +6,7 @@
 
 use super::behaviour::overlay::bounds_probe;
 use super::chat::is_context_menu_key;
-use super::overlays::{state_over, type_text};
+use super::overlays::{state_over, type_box, type_text};
 use super::{Action, Icon, Spinner, Surface, SurfaceScope};
 use crate::theme::{Sem, SemTheme};
 use gpui_kit::base;
@@ -394,7 +394,7 @@ impl RenderOnce for ListRow {
                 .flex()
                 .flex_col()
                 .child(
-                    type_text(weight, "")
+                    type_box(weight)
                         .child(StyledText::new(primary).with_highlights(primary_ink))
                         .truncate()
                         .text_color(paint.primary),
