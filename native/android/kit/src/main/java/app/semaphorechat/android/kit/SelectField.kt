@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextOverflow
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 
@@ -81,6 +82,9 @@ fun SelectField(
                 text = selected?.label.orEmpty(),
                 style = kitTextStyle(TextVariant.Body).copy(color = palette.text),
                 maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                // Leaves room for the chevron beside a long value.
+                modifier = Modifier.weight(1f, fill = false),
             )
             Icon(Icons.ChevronDown, size = IconSize.Sm, colour = palette.textDim)
         }

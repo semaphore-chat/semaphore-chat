@@ -77,7 +77,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import uniffi.semaphore.ChannelPreset
-import uniffi.semaphore.OverwritesDraft
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -315,6 +314,16 @@ class DeviceCommunitySettingsTest {
             waitFor(hasText(ChannelPermissionsText.POSTERS))
             compose.onNode(preset(PresetCard.ReadOnly)).assertIsSelected()
 
+            // The advanced page edits the same draft; Back keeps it, Reset drops it.
+            tap(hasTestTag(ChannelPermissionsTags.ADVANCED))
+            waitFor(hasTestTag(ChannelPermissionsTags.action("CREATE_REACTION")))
+            tap(hasContentDescription("Allow") and hasAnyAncestor(hasTestTag(ChannelPermissionsTags.action("PIN_MESSAGE"))))
+            waitFor(hasTestTag(SettingsTags.SAVE))
+            back(owner)
+            waitFor(hasTestTag(SettingsTags.SAVE))
+            tap(hasTestTag(SettingsTags.RESET))
+            gone(hasTestTag(SettingsTags.SAVE))
+
             // Back to Normal.
             tap(preset(PresetCard.Normal))
             tap(hasTestTag(SettingsTags.SAVE))
@@ -328,7 +337,11 @@ class DeviceCommunitySettingsTest {
             val id = channelId
             val core = SemaphoreHost.current()?.host?.core()
             if (id != null && core != null) {
-                runCatching { runBlocking { core.replaceChannelOverwrites(id, OverwritesDraft(ChannelPreset.NORMAL, emptyList(), null)) } }
+                runCatching {
+                    runBlocking {
+                        core.accessDraft(id)?.let { core.saveChannelAccess(it.copy(preset = ChannelPreset.NORMAL, membersCanAttach = true, view = emptyList(), rows = emptyList())) }
+                    }
+                }
             }
             closeAndAwaitDetach(owner)
         }

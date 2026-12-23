@@ -15,6 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.collectOnMain
+import app.semaphorechat.android.screens.AdvancedPermissionsScreen
 import app.semaphorechat.android.screens.ChannelAdminItem
 import app.semaphorechat.android.screens.ChannelEditActions
 import app.semaphorechat.android.screens.ChannelEditScreen
@@ -100,7 +101,7 @@ fun ChannelSettingsHost(model: AppModel, route: Route.ChannelSettings) = when (r
     ChannelPage.Edit -> ChannelEditHost(model, route)
     ChannelPage.Members -> ChannelMembersHost(model, route)
     ChannelPage.Webhooks -> WebhooksHost(model, route)
-    ChannelPage.Permissions -> ChannelPermissionsHost(model, route)
+    ChannelPage.Permissions, ChannelPage.AdvancedPermissions -> ChannelPermissionsHost(model, route)
 }
 
 /**
@@ -127,7 +128,6 @@ private fun ChannelEditHost(model: AppModel, route: Route.ChannelSettings) {
         ChannelEditActions(
             onName = { store.setName(id, it) },
             onSlowmode = { store.setSlowmode(id, it) },
-            onPrivate = { store.setPrivate(id, it) },
             onReset = { store.resetEdits(id) },
             onSave = { store.save(id) },
             onFlag = { store.flag(id) },
@@ -208,8 +208,9 @@ private fun ChannelMembersHost(model: AppModel, route: Route.ChannelSettings) {
 }
 
 /**
- * A channel's Permissions. It closes when the channel goes or core says the user lost its
- * MANAGE_CHANNEL_PERMISSIONS (not while core hasn't read the channel's rights yet).
+ * A channel's Permissions, and the advanced page over it (one store, so one draft). They close when
+ * the channel goes or core says the user lost its MANAGE_CHANNEL_PERMISSIONS (not while core hasn't
+ * read the channel's rights yet).
  */
 @Composable
 private fun ChannelPermissionsHost(model: AppModel, route: Route.ChannelSettings) {
@@ -221,13 +222,28 @@ private fun ChannelPermissionsHost(model: AppModel, route: Route.ChannelSettings
             onChoose = store::pick,
             onPoster = store::poster,
             onAttach = store::setAttach,
+            onPrivate = store::setPrivate,
+            onViewRole = store::setViewRole,
+            onAdvanced = { model.navigator.openChannelSettings(route.communityId, route.channelId, ChannelPage.AdvancedPermissions) },
+            onTarget = store::setTarget,
+            onOverride = store::setOverride,
+            onClear = store::clearTarget,
+            onAllowAbove = store::allowAbove,
+            onUseTheirs = store::useTheirs,
             onReset = store::reset,
             onSave = store::save,
             onFlag = store::flag,
-            onRetry = model.store::retry,
+            onRetry = {
+                store.retry()
+                model.store.retry()
+            },
         )
     }
-    ChannelPermissionsScreen(state.page(channel), actions, onBack = { model.back() })
+    if (route.page == ChannelPage.AdvancedPermissions) {
+        AdvancedPermissionsScreen(state.page(channel), actions, onBack = { model.back() })
+    } else {
+        ChannelPermissionsScreen(state.page(channel), actions, onBack = { model.back() })
+    }
 }
 
 /** A text channel's Webhooks; a new one's URL stays in [WebhooksStore], in memory only. */
