@@ -556,7 +556,6 @@ class AndroidNotifier(
         }
     }
 
-    /** Accept or Decline didn't go: the request's notification stays and says so, silently. */
     /** Accept or Decline is on its way: the buttons go, silently, so only one answer is sent. */
     override fun friendRequestSending(action: FriendAction): Unit = synchronized(LOCK) {
         val active = showing(action.tag) ?: return@synchronized
