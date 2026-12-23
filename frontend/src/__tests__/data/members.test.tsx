@@ -121,6 +121,7 @@ describe('useCommunityMembers', () => {
       name: 'User 1',
       avatarFileId: 'file-1',
       role: null,
+      colour: null,
       presence: 'online',
       statusText: null,
       lastSeen: '2026-11-15T10:00:00Z',
@@ -430,6 +431,28 @@ describe('useChannelMembers (the chat screen’s members)', () => {
     expect(asked).toEqual([]);
   });
 
+  it('a restricted channel with role styles lists only its viewers and never asks who of the community is online', async () => {
+    const online = vi.fn();
+    server.use(
+      restrictedChannel(true),
+      http.get(`${BASE}/api/roles/community/c-1/styles`, () =>
+        HttpResponse.json({ roles: [{ id: 'r-mod', name: 'mod', position: 5, colour: '#ff0000', hoist: true, userIds: ['user-1', 'user-9'] }] }),
+      ),
+      http.get(`${BASE}/api/membership/community/c-1/online`, () => {
+        online();
+        return HttpResponse.json({ total: 0, truncated: false, members: [] });
+      }),
+      http.get(`${BASE}/api/membership/channel/ch-staff/viewers`, () => HttpResponse.json({ members: [membership(1), membership(2)] })),
+      bulkPresence({ 'user-1': true, 'user-9': true }),
+      noRooms(),
+    );
+    const { result } = renderChannelMembers({ id: 'ch-staff', isPrivate: true });
+    await waitFor(() => expect(result.current.groups.map((g) => g.title)).toEqual(['mod', 'Offline']));
+    expect(result.current.groups.flatMap((g) => g.members.map((m) => m.id))).toEqual(['user-1', 'user-2']);
+    expect(inGroup(result.current, 'role:r-mod')[0].colour).toBe('#ff0000');
+    expect(online).not.toHaveBeenCalled();
+  });
+
   it('a private channel whose list fails reports an error', async () => {
     server.use(
       memberPages(2),
@@ -623,5 +646,53 @@ describe('useProfileMembership', () => {
     const queryClient = createTestQueryClient();
     const { result } = renderHook(() => useProfileMembership(null, 'u-1'), { wrapper: createTestWrapper({ queryClient }) });
     expect(result.current).toEqual({ pending: false });
+  });
+});
+
+describe('useCommunityMembers with role styles and the online list (#1285)', () => {
+  it('groups and colours a late joiner who is not on the loaded page, and counts a truncated list', async () => {
+    const late = membership(150);
+    server.use(
+      memberPages(150),
+      bulkPresence({ 'user-1': true, 'user-150': true }),
+      noRooms(),
+      communityPresence({ onlineUserIds: ['user-1', 'user-150'], onlineCount: 2000, memberCount: 3000 }),
+      http.get(`${BASE}/api/roles/community/c-1/styles`, () =>
+        HttpResponse.json({
+          roles: [{ id: 'r-mod', name: 'mod', position: 5, colour: '#ff0000', hoist: true, userIds: ['user-150'] }],
+        }),
+      ),
+      http.get(`${BASE}/api/membership/community/c-1/online`, () =>
+        HttpResponse.json({
+          total: 2000,
+          truncated: true,
+          members: [late, membership(1)].map((m) => ({ userId: m.userId, joinedAt: m.joinedAt, idle: false, user: m.user })),
+        }),
+      ),
+    );
+    const { result } = renderHook(() => useCommunityMembers('c-1'), {
+      wrapper: createTestWrapper({ queryClient: createTestQueryClient() }),
+    });
+    await waitFor(() => expect(inGroup(result.current, 'role:r-mod').map((m) => m.id)).toEqual(['user-150']));
+    expect(inGroup(result.current, 'role:r-mod')[0].colour).toBe('#ff0000');
+    expect(inGroup(result.current, 'online').map((m) => m.id)).toEqual(['user-1']);
+    await waitFor(() => expect(result.current.groups.find((g) => g.key === 'online')?.count).toBe(1999));
+    expect(result.current.shownOnline).toBe(2);
+    expect(inGroup(result.current, 'offline').every((m) => m.colour === null)).toBe(true);
+  });
+});
+
+describe('groupMembers ordering cost (#1285)', () => {
+  it('compares names with one shared collator, not a fresh one for every pair', () => {
+    const spy = vi.spyOn(String.prototype, 'localeCompare');
+    const entry = (id: string, name: string) => ({
+      summary: { id, name, presence: 'online', role: null } as MemberSummary,
+      rolePosition: null,
+      roleId: null,
+    });
+    const { groups } = groupMembers([entry('3', 'bob'), entry('1', 'Zed'), entry('2', 'alice')]);
+    expect(groups[0].members.map((m) => m.name)).toEqual(['alice', 'bob', 'Zed']);
+    expect(spy.mock.calls.filter((call) => call.length > 1)).toEqual([]);
+    spy.mockRestore();
   });
 });

@@ -3,11 +3,13 @@ import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
 import { invalidateModerationQueries, invalidateViewerQueries } from '../../utils/queryInvalidation';
+import { dropMember } from './roleStylesCache';
 
 export const handleUserBanned: SocketEventHandler<typeof ServerEvents.USER_BANNED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
+  dropMember(queryClient, payload.communityId, payload.userId);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // An open profile's "Member since" and roles: they're no longer a member.
   invalidateViewerQueries(queryClient);
@@ -29,9 +31,10 @@ export const handleUserUnbanned: SocketEventHandler<typeof ServerEvents.USER_UNB
 };
 
 export const handleUserKicked: SocketEventHandler<typeof ServerEvents.USER_KICKED> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
+  dropMember(queryClient, payload.communityId, payload.userId);
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // An open profile's "Member since" and roles: they're no longer a member.
   invalidateViewerQueries(queryClient);

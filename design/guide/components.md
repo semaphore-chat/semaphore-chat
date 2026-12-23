@@ -547,7 +547,7 @@ picked).
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
-|`value`|`#rrggbb`, any case; also none with `noneLabel`|none (required)|The colour.|
+|`value`|`#rrggbb`, any case; also none (`null` on the web) with `noneLabel`|none (required)|The colour.|
 |`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also with none.|
 |`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No colour"). Emptying the hex field chooses it too.|
 |`onInvalidChange`|a function|none|Web. Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save. Native: `ColourField::is_invalid`.|
@@ -573,12 +573,13 @@ editor.
 
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
-`kit-colour-field--light`, `kit-colour-field--tinted`. Desktop also
-`--none` and `--invalid`.
+`kit-colour-field--light`, `kit-colour-field--tinted`,
+`kit-colour-field--none`. Desktop also `--invalid`.
 
 ## ColourDot
 
-The mark of a role's colour, beside the role's name.
+The mark of a role's colour, beside the role's name or in an icon's place in a
+list row.
 
 **Use it when** a row stands for a role that has a colour.
 
@@ -587,10 +588,10 @@ name goes beside it. For a person, use Avatar.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`colour`|`#rrggbb`|none (required)|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)).|
+|`colour`|`#rrggbb`; on the web also `null`|none (required)|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
 
-It says nothing to a screen reader. Desktop now; the web kit gets it with the web
-role editor. Stories: `kit-colour-field--dots`, `--dots-light`.
+It is hidden from screen readers. Stories: `kit-colour-field--dots`; desktop also
+`--dots-light`.
 
 ## NameColourPreview
 
@@ -605,12 +606,11 @@ whichever theme is on now.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`name`|text|none (required)|The name drawn. A long one is cut with an ellipsis.|
-|`colour`|`#rrggbb` or none|none (required)|The chosen colour; none draws `text`.|
+|`colour`|`#rrggbb` or none (`null` on the web)|none (required)|The chosen colour; none draws `text`.|
 
 Both themes are derived from the colour and intensity in use. It is a group named
-"Name preview"; each half says which theme it shows. Desktop now; the web kit
-gets it with the web role editor. Stories: `kit-colour-field--preview`,
-`--preview-light`.
+"Name preview"; each half says which theme it shows. Stories:
+`kit-colour-field--preview`; desktop also `--preview-light`.
 
 ## SelectField
 
@@ -930,10 +930,11 @@ readable.
 |`children`|text|none (required)|The word.|
 |`tone`|`neutral`, `accent`, `danger`, `positive`, `warning`|`neutral`|The colour role.|
 |`dot`|true, false|false|A dot before the text, in the colour of the tone.|
+|`dotColour`|a colour from `useRoleColour`|none|A dot in this colour instead: a role's pill. Web kit only so far.|
 |`icon`|a name from the icon set|none|An icon before the text.|
 |`size`|`sm`, `md`|`md`|The size of the pill.|
 
-Stories: `kit-pill--tones`, `kit-pill--tones-light`, `kit-pill--tones-tinted`.
+Stories: `kit-pill--tones`, `kit-pill--tones-light`, `kit-pill--tones-tinted`, `kit-pill--role-dots`, `kit-pill--role-dots-light`.
 
 ## Spinner
 
@@ -1249,6 +1250,8 @@ used.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`primary`|text|none (required)|The main line. It is cut to one line with an ellipsis.|
+|`primaryColour`|a colour from `useRoleColour`|none|A person's role colour on `primary`. Not drawn on a selected, muted or disabled row. Web kit only so far. Stories: `kit-list-row--role-colours`, `--role-colours-light`.|
+|`primarySuffix`|text|none|The rest of the main line in the row's own ink (" · 14:05" after a coloured name). Web kit only so far.|
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
@@ -1610,6 +1613,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote it.|
+|`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. A mentioned or highlighted row draws the name, and its quote's, in `text`. Web kit only so far. Stories: `kit-message-row--role-colours`, `--role-colours-light`.|
 |`avatarSrc`, `avatarColour`|image, `#rrggbb`|none|The author's picture and colour.|
 |`time`|text|none (required)|The short time shown.|
 |`dateTime`|ISO 8601|none|The machine time of `<time>`.|
@@ -2070,6 +2074,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote the original.|
+|`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
 |`deleted`|true, false|false|The original is gone.|
 |`onOpen`|function|none|Shows the original.|

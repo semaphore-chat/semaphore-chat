@@ -16,6 +16,8 @@ export interface PillProps {
   tone?: PillTone;
   /** A leading dot in the tone colour. */
   dot?: boolean;
+  /** A leading dot in this colour (a role's, from `useRoleColour`) instead of the tone's. */
+  dotColour?: string;
   icon?: IconName;
   size?: PillSize;
 }
@@ -84,11 +86,11 @@ const Label = styled('span')({
  * the tone colours it, and `dot` or `icon` add a leading mark (decorative:
  * the text carries the meaning).
  */
-export function Pill({ children, tone = 'neutral', dot = false, icon, size = 'md' }: PillProps): JSX.Element {
+export function Pill({ children, tone = 'neutral', dot = false, dotColour, icon, size = 'md' }: PillProps): JSX.Element {
   const on = useSurface();
   return (
     <Root $tone={tone} $size={size} $on={on}>
-      {dot && <Dot aria-hidden="true" />}
+      {(dot || dotColour !== undefined) && <Dot aria-hidden="true" style={dotColour ? { color: dotColour } : undefined} />}
       {icon !== undefined && <Icon name={icon} size={size === 'sm' ? 'xs' : 'sm'} />}
       <Label>{children}</Label>
     </Root>

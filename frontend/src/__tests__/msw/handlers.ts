@@ -305,7 +305,14 @@ const backgroundHandlers = [
   }),
 ];
 
+// Role styles and online members (#1285): none by default, as from an older server.
+const roleStylesHandlers = [
+  http.get(`${BASE_URL}/api/roles/community/:communityId/styles`, () => HttpResponse.json({ statusCode: 404 }, { status: 404 })),
+  http.get(`${BASE_URL}/api/membership/community/:communityId/online`, () => HttpResponse.json({ statusCode: 404 }, { status: 404 })),
+];
+
 export const handlers = [
+  ...roleStylesHandlers,
   // A server older than the list of channel overrides (#1444): no channel is dimmed. Tests of muting override it.
   http.get(`${BASE_URL}/api/notifications/channel-overrides`, () => new HttpResponse(null, { status: 404 })),
   http.get(`${BASE_URL}/api/messages/channel/:channelId`, () => {

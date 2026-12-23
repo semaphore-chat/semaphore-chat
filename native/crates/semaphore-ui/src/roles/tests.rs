@@ -1986,3 +1986,18 @@ fn a_role_still_loading_is_said_and_can_be_tried_again(cx: &mut TestAppContext) 
     rig.click(cx, "overrides-save");
     assert_eq!(saved(&rig.events()).len(), 1, "the choice waited");
 }
+
+#[test]
+fn who_is_kept_reads_right_for_one_role_and_for_several() {
+    let kept = |names: &[&str]| {
+        super::matrix::kept_for(&names.iter().map(|n| n.to_string()).collect::<Vec<_>>())
+    };
+    assert_eq!(
+        kept(&["Admin"]),
+        "Kept for Admin, which ranks at or above yours."
+    );
+    assert_eq!(
+        kept(&["Admin", "Owner"]),
+        "Kept for Admin, Owner, which rank at or above yours."
+    );
+}

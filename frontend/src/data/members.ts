@@ -13,6 +13,10 @@
  * loaded; the loaded pages still decide which rows show as online, and the
  * count falls back to them when the endpoint is missing (an older backend).
  *
+ * Role colour and grouping (#1285): the community's online members come from their own endpoint and are grouped and
+ * coloured by the role styles (`data/roleStyles.ts`); a server without them answers 404, and the loaded pages group
+ * the list as before.
+ *
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
 import { useCallback, useMemo, useRef } from 'react';
@@ -20,12 +24,14 @@ import { useInfiniteQuery, useQueries, useQuery, type UseQueryResult } from '@ta
 import {
   channelMembershipControllerFindAllForChannelOptions,
   membershipControllerFindOneOptions,
+  membershipControllerFindOnlineOptions,
   presenceControllerGetBulkPresenceOptions,
   presenceControllerGetCommunityPresenceOptions,
   voicePresenceControllerGetChannelPresenceOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import { membershipControllerFindAllForCommunity, membershipControllerFindViewersForChannel } from '../api-client/sdk.gen';
-import type { MembershipResponseDto, PaginatedMembershipsResponseDto, RoleDto } from '../api-client/types.gen';
+import type { MembershipResponseDto, OnlineMembersDto, PaginatedMembershipsResponseDto, RoleDto } from '../api-client/types.gen';
+import { retryOnMountUnlessRefused, retryUnlessClientError, useRoleStyles, type RoleStyles } from './roleStyles';
 import { channelViewersQueryKey, communityMembersQueryKey, MEMBER_LIST_PAGE_SIZE } from '../utils/membershipQueryKeys';
 import { getHttpStatus } from '../utils/httpError';
 import { useChannelPermissions } from '../hooks/useChannelPermissions';
@@ -46,29 +52,40 @@ export function sameDisplayRole(a?: MemberDisplayRole, b?: MemberDisplayRole): b
   return a.id === b.id && a.name === b.name && a.position === b.position;
 }
 
+const isDefaultMember = (role: RoleDto) => role.isDefault && role.name === 'Member';
+
+/** Highest rank first: position, then id, as the server orders them. */
+const byRank = (a: RoleDto, b: RoleDto) => a.position - b.position || a.id.localeCompare(b.id);
+
 /**
- * A member's "display role": the role with the lowest position (highest
- * priority), excluding the default "Member" role (the catch-all).
+ * A member's "display role", their group in the list: the highest role shown separately, excluding the default
+ * "Member" role. An older server says nothing about `hoist`: every role groups, as it did there.
  */
 export function computeDisplayRole(roles?: RoleDto[]): MemberDisplayRole | undefined {
-  if (!roles || roles.length === 0) return undefined;
-  const nonMemberRoles = roles.filter((r) => !(r.isDefault && r.name === 'Member'));
-  if (nonMemberRoles.length === 0) return undefined;
-  const bestRole = nonMemberRoles.reduce((best, role) => (role.position < best.position ? role : best));
-  return { id: bestRole.id, name: bestRole.name, position: bestRole.position };
+  const best = roles?.filter((r) => !isDefaultMember(r) && r.hoist !== false).sort(byRank)[0];
+  return best && { id: best.id, name: best.name, position: best.position };
+}
+
+/** The highest role with a colour: what colours the name. */
+export function computeColourRole(roles?: RoleDto[]): RoleDto | undefined {
+  return roles?.filter((r) => !isDefaultMember(r) && !!r.colour).sort(byRank)[0];
 }
 
 /**
  * The profile's "Roles": every role but the default Member one, highest (lowest position) first, as Discord's profile
  * lists them. Equal positions keep the server's order.
  */
-export function profileRoles(roles?: readonly RoleDto[]): string[] {
+function listedRoles(roles?: readonly RoleDto[]): RoleDto[] {
   if (!roles) return [];
   return roles
-    .filter((r) => !(r.isDefault && r.name === 'Member'))
+    .filter((r) => !isDefaultMember(r))
     .map((r, index) => ({ r, index }))
     .sort((a, b) => a.r.position - b.r.position || a.index - b.index)
-    .map(({ r }) => r.name);
+    .map(({ r }) => r);
+}
+
+export function profileRoles(roles?: readonly RoleDto[]): string[] {
+  return listedRoles(roles).map((r) => r.name);
 }
 
 /** "Mar 14, 2025": the profile's "Member since". Empty for a date it can't read. */
@@ -80,6 +97,8 @@ export function memberSince(iso: string, locale?: string): string {
 
 export interface ProfileMembership {
   roles: string[];
+  /** Each role's stored colour, in the order of `roles`. */
+  colours?: (string | null)[];
   /** "Mar 14, 2025", or empty. */
   memberSince: string;
 }
@@ -108,7 +127,14 @@ export function useProfileMembership(communityId: string | null, userId: string,
     () =>
       data === undefined
         ? { pending }
-        : { pending, membership: { roles: profileRoles(data.roles), memberSince: memberSince(data.joinedAt) } },
+        : {
+            pending,
+            membership: {
+              roles: profileRoles(data.roles),
+              colours: listedRoles(data.roles).map((r) => r.colour ?? null),
+              memberSince: memberSince(data.joinedAt),
+            },
+          },
     [data, pending],
   );
 }
@@ -301,8 +327,10 @@ export interface MemberSummary {
   id: string;
   name: string;
   avatarFileId: string | null;
-  /** The display role's name; null for plain members. */
+  /** The display role's name, else the coloured role's; null for plain members. */
   role: string | null;
+  /** The stored colour of the name (`useRoleColour` draws it); null offline and without a coloured role. */
+  colour?: string | null;
   /** Online, away (online and idle), or offline. */
   presence: UserPresence;
   statusText: string | null;
@@ -326,6 +354,8 @@ export interface CommunityMembers {
    * whose highest such role it is, in the roles' order), then Online (no role), then Offline (everyone offline).
    */
   groups: MemberGroup[];
+  /** A truncated online list's length ("Showing 1000 online members"), else null or absent. */
+  shownOnline?: number | null;
   /** Online members among the loaded pages (the role groups and Online together). */
   loadedAroundCount: number;
   /** Online members in the whole community ("9 online"): from the presence endpoint, else null until every page is loaded. */
@@ -345,6 +375,8 @@ export interface MemberGroup {
   key: string;
   /** The role's name as written, "Online" or "Offline". The island adds the count. */
   title: string;
+  /** The heading's count when it is more than the rows held (a truncated online list). */
+  count?: number;
   members: MemberSummary[];
 }
 
@@ -359,6 +391,7 @@ const sameSummary = (a: MemberSummary, b: MemberSummary) =>
   a.name === b.name &&
   a.avatarFileId === b.avatarFileId &&
   a.role === b.role &&
+  a.colour === b.colour &&
   a.presence === b.presence &&
   a.statusText === b.statusText &&
   a.lastSeen === b.lastSeen &&
@@ -370,25 +403,29 @@ export function summarizeMembers(
   online: Readonly<Record<string, boolean>> | undefined,
   roomOf: ReadonlyMap<string, string>,
   idleUserIds?: readonly string[],
+  styles?: RoleStyles,
 ): MemberEntry[] {
   return memberships
     .filter((m) => m.user)
     .map((m) => {
       const user = m.user!;
-      const role = computeDisplayRole(m.roles);
+      const group = styles ? (styles.groupOf(user.id) ?? undefined) : computeDisplayRole(m.roles);
+      const coloured = styles ? styles.colourRoleOf(user.id) : computeColourRole(m.roles);
+      const presence = presenceOf(online?.[user.id] === true, idleUserIds?.includes(user.id) === true);
       return {
         summary: {
           id: user.id,
           name: user.displayName || user.username,
           avatarFileId: user.avatarUrl ?? null,
-          role: role?.name ?? null,
-          presence: presenceOf(online?.[user.id] === true, idleUserIds?.includes(user.id) === true),
+          role: group?.name ?? coloured?.name ?? null,
+          colour: presence === 'offline' ? null : (coloured?.colour ?? null),
+          presence,
           statusText: user.status ?? null,
           lastSeen: user.lastSeen ?? null,
           inRoom: roomOf.get(user.id) ?? null,
         },
-        rolePosition: role?.position ?? null,
-        roleId: role?.id ?? null,
+        rolePosition: group?.position ?? null,
+        roleId: group?.id ?? null,
       };
     });
 }
@@ -407,14 +444,18 @@ export function compareOnlineThenName(
   return compareMemberNames(a.name, b.name);
 }
 
+/** One collator for every comparison: `localeCompare` with options builds one each time, ~70 times slower. */
+const byNameIgnoringCase = new Intl.Collator(undefined, { sensitivity: 'accent' }).compare;
+
 /**
- * Pure: the island's groups, Discord's way. One group per display role, titled as the role is named, in the roles'
- * order (position, then name), holding the **online** members whose display role it is; "Online" for the online
- * members without a role; "Offline" for every offline member, role or not. Each group by name, case-insensitively
- * (`compareMemberNames`); empty groups are left out.
+ * Pure: the island's groups, Discord's way. One group per role shown separately, titled as the role is named, in the
+ * roles' order (position, then id), holding the **online** members whose display role it is; "Online" for the online
+ * members without one; "Offline" for every offline member, role or not. Each group by name, ignoring case, then user
+ * id; empty groups are left out.
  */
 export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberGroup[]; loadedAroundCount: number } {
-  const byName = (a: MemberSummary, b: MemberSummary) => compareMemberNames(a.name, b.name);
+  const byName = (a: MemberSummary, b: MemberSummary) =>
+    byNameIgnoringCase(a.name, b.name) || a.id.localeCompare(b.id);
   const roles = new Map<string, { title: string; position: number; members: MemberSummary[] }>();
   const online: MemberSummary[] = [];
   const offline: MemberSummary[] = [];
@@ -428,7 +469,7 @@ export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberG
     }
   }
   const groups: MemberGroup[] = [...roles.entries()]
-    .sort(([, a], [, b]) => a.position - b.position || compareMemberNames(a.title, b.title))
+    .sort(([aId, a], [bId, b]) => a.position - b.position || aId.localeCompare(bId))
     .map(([id, group]) => ({ key: `role:${id}`, title: group.title, members: group.members.sort(byName) }));
   groups.push({ key: 'online', title: 'Online', members: online.sort(byName) });
   groups.push({ key: 'offline', title: 'Offline', members: offline.sort(byName) });
@@ -436,6 +477,43 @@ export function groupMembers(entries: readonly MemberEntry[]): { groups: MemberG
     groups: groups.filter((group) => group.members.length > 0),
     loadedAroundCount: entries.length - offline.length,
   };
+}
+
+/** The community's online members, grouped-role holders first, at most 1000. A 404 is an older server. */
+export function useOnlineMembers(communityId: string | undefined, enabled = true) {
+  return useQuery({
+    ...membershipControllerFindOnlineOptions({ path: { communityId: communityId ?? '' } }),
+    enabled: enabled && !!communityId,
+    staleTime: 60_000,
+    retry: retryUnlessClientError,
+    retryOnMount: retryOnMountUnlessRefused,
+  });
+}
+
+/**
+ * Pure: the loaded pages together with the online list, nobody twice. Someone in the online list is online unless the
+ * presence events have since said otherwise, and is idle as that list says.
+ */
+export function joinOnlineMembers(
+  memberships: readonly MembershipResponseDto[],
+  online: OnlineMembersDto | undefined,
+  presence: Readonly<Record<string, boolean>> | undefined,
+  idleUserIds: readonly string[] | undefined,
+) {
+  if (!Array.isArray(online?.members)) return { memberships, presence, idleUserIds };
+  const paged = new Set(memberships.map((m) => m.user?.id));
+  const merged: Record<string, boolean> = { ...presence };
+  const listed = new Set<string>();
+  const idle: string[] = [];
+  const extra: MembershipResponseDto[] = [];
+  for (const member of online.members) {
+    listed.add(member.userId);
+    if (merged[member.userId] !== false) merged[member.userId] = true;
+    if (member.idle) idle.push(member.userId);
+    if (!paged.has(member.userId)) extra.push({ user: member.user, roles: [] } as unknown as MembershipResponseDto);
+  }
+  for (const id of idleUserIds ?? []) if (!listed.has(id)) idle.push(id);
+  return { memberships: [...extra, ...memberships], presence: merged, idleUserIds: idle };
 }
 
 /**
@@ -450,6 +528,10 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
   const presence = useBulkPresence(hasLoadedMembers);
   // The community-wide count, without the pages having to reach the last one.
   const communityPresence = useCommunityPresence(communityId, hasLoadedMembers && viewersOf === null);
+  const { styles, isPending: stylesPending } = useRoleStyles(communityId, enabled);
+  // A restricted channel lists only its viewers, which the pages give; the community's online list doesn't apply.
+  const online = useOnlineMembers(communityId, enabled && viewersOf === null);
+  const onlineData = viewersOf === null ? online.data : undefined;
   const { voice } = useCommunityChannels(communityId);
   const { state: voiceState } = useVoiceConnection();
   // Your own room: no 120 s poll (LiveKit is the live source there, see
@@ -478,10 +560,10 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [voice, roomKey]);
 
-  const summaries = useMemo(
-    () => summarizeMembers(pages.memberships ?? [], presence.data?.presence, roomOf, presence.data?.idleUserIds),
-    [pages.memberships, presence.data, roomOf],
-  );
+  const summaries = useMemo(() => {
+    const all = joinOnlineMembers(pages.memberships ?? [], onlineData, presence.data?.presence, presence.data?.idleUserIds);
+    return summarizeMembers(all.memberships, all.presence, roomOf, all.idleUserIds, styles);
+  }, [pages.memberships, onlineData, presence.data, roomOf, styles]);
   const kept = useIdentityCache(
     useMemo(() => summaries.map((s) => s.summary), [summaries]),
     sameSummary,
@@ -491,10 +573,14 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
     [summaries, kept],
   );
 
+  // The styles and the online list are waited for (or the groups would move under the reader), but neither failing
+  // is an error: the loaded pages still list everyone.
+  const onlinePending = viewersOf === null && !online.isFetched && online.fetchStatus === 'fetching';
+  const waiting = stylesPending || onlinePending;
   const status: QueryStatus =
     pages.status === 'error' || presence.status === 'error'
       ? 'error'
-      : pages.status === 'pending' || (presence.status === 'pending' && presence.fetchStatus !== 'idle')
+      : pages.status === 'pending' || waiting || (presence.status === 'pending' && presence.fetchStatus !== 'idle')
         ? 'pending'
         : 'success';
   const { refetch: refetchPresence, error: presenceError } = presence;
@@ -504,19 +590,37 @@ export function useCommunityMembers(communityId: string, enabled = true, viewers
     if (presenceError) void refetchPresence();
   }, [pagesError, refetchPages, presenceError, refetchPresence]);
   const allLoaded = pages.status === 'success' && !pages.hasMore;
+  const aroundCount =
+    (viewersOf === null ? (communityPresence.data?.onlineCount ?? onlineData?.total) : undefined) ??
+    (allLoaded ? grouped.loadedAroundCount : null);
+  // A truncated list: the "Online" heading still says everyone who is online without a group of their own.
+  const truncated = onlineData?.truncated === true;
+  const groups = useMemo(() => {
+    if (!truncated || aroundCount === null) return grouped.groups;
+    const inRoles = grouped.groups.reduce((n, g) => (g.key.startsWith('role:') ? n + g.members.length : n), 0);
+    return grouped.groups.map((g) =>
+      g.key === 'online' ? { ...g, count: Math.max(g.members.length, aroundCount - inRoles) } : g,
+    );
+  }, [grouped.groups, truncated, aroundCount]);
 
   return {
     ...grouped,
+    groups,
+    /** How many online members the server sent when it left some out; null when it sent everyone. */
+    shownOnline: truncated ? (onlineData?.members.length ?? null) : null,
     // The endpoint's count when it answers; otherwise the old page-based one
     // (a backend without the endpoint answers 404, an error leaves it null).
-    aroundCount:
-      (viewersOf === null ? communityPresence.data?.onlineCount : undefined) ?? (allLoaded ? grouped.loadedAroundCount : null),
+    aroundCount,
     allLoaded,
     loadMore: pages.loadMore,
     loadingMore: pages.loadingMore,
     status,
     refetch,
-    pagesQuery: pages.query,
+    // The load face is built from this query, so pages that answered first read as still loading.
+    pagesQuery:
+      waiting && pages.query.status === 'success'
+        ? ({ ...pages.query, status: 'pending', data: undefined, fetchStatus: 'fetching' } as unknown as UseQueryResult<unknown>)
+        : pages.query,
   };
 }
 
@@ -547,6 +651,7 @@ export function useChannelMembers(communityId: string, channel: MembersChannel |
   });
   const memberships = isPrivate ? query.data : undefined;
   const presence = useBulkPresence(isPrivate && (memberships?.length ?? 0) > 0);
+  const { styles } = useRoleStyles(communityId, isPrivate);
   const summaries = useMemo(
     () =>
       summarizeMembers(
@@ -554,8 +659,9 @@ export function useChannelMembers(communityId: string, channel: MembersChannel |
         presence.data?.presence,
         NO_ROOMS,
         presence.data?.idleUserIds,
+        styles,
       ),
-    [memberships, presence.data],
+    [memberships, presence.data, styles],
   );
   const kept = useIdentityCache(
     useMemo(() => summaries.map((s) => s.summary), [summaries]),

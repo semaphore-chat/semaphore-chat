@@ -24,10 +24,12 @@ import {
   Text,
   TextField,
   personColour,
+  useRoleColour,
   useAnnounce,
   useListFocus,
   type RowFocus,
 } from '../../../../kit';
+import { useAuthorColour } from '../../../../data/roleStyles';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useDebounce } from '../../../../hooks/useDebounce';
 import { SearchScope, useMessageSearch, type SearchResult } from '../../../../hooks/useMessageSearch';
@@ -84,12 +86,14 @@ export function resultText(result: Pick<SearchResult, 'spans'>): string {
 function ResultRow({
   result,
   community,
+  communityId,
   focus,
   rowRef,
   onChoose,
 }: {
   result: SearchResult;
   community: boolean;
+  communityId: string;
   focus: RowFocus;
   rowRef: (element: HTMLElement | null) => void;
   onChoose: () => void;
@@ -101,6 +105,7 @@ function ResultRow({
     staleTime: 5 * 60 * 1000,
   });
   const name = result.webhook?.name ?? (user?.displayName || user?.username || (authorId ? '…' : 'Deleted user'));
+  const colour = useRoleColour(useAuthorColour(result.webhook ? undefined : communityId, authorId));
   const where = community && result.channelName ? ` · #${result.channelName}` : '';
   const words = resultText(result) || (result.attachments.length > 0 ? 'Files' : 'No text');
   return (
@@ -108,7 +113,9 @@ function ResultRow({
       ref={rowRef}
       focus={focus}
       size="lg"
-      primary={`${name}${where} · ${formatMessageTime(result.sentAt)}`}
+      primary={name}
+      primaryColour={colour}
+      primarySuffix={`${where} · ${formatMessageTime(result.sentAt)}`}
       secondary={words}
       leading={<Avatar name={name} colour={authorId && !result.webhook ? personColour(authorId) : undefined} size="md" decorative />}
       label={`Show the message from ${name}${where ? ` in #${result.channelName}` : ''}: ${words}`}
@@ -230,6 +237,7 @@ export function SearchPanel({ communityId, channelId, memory, onClose, onJump }:
             <ResultRow
               result={result}
               community={scope === SearchScope.Community}
+              communityId={communityId}
               focus={list.rowFocus(result.id)}
               rowRef={(element) => {
                 if (element) rows.current.set(result.id, element);

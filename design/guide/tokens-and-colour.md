@@ -346,6 +346,9 @@ it on as `author_colour` (MessageRow, MessageQuote), `primary_colour` (ListRow, 
 the name that keep the row's ink) or `dot_colour` (Pill). MessageRow keeps the text ink on a mentioned or
 highlighted row; a screen passes its quote no colour there. Stories: `kit-message-row-role-colours`.
 
+On the web a screen gets the drawn colour from the kit's `useRoleColour(hex)`, which caches it per palette, and
+passes it on as `authorColour` (MessageRow, MessageQuote), `primaryColour` (ListRow) or `dotColour` (Pill).
+
 The presets an editor offers are the nine [people colours](#people-colours),
 next to free hex and "No colour". A saved role keeps its own hex.
 `design/gen/colour_ref.py` (`role_colour`) is the reference, and

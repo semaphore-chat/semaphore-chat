@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.CallDetailsText
 import app.semaphorechat.android.screens.CallSoundboardText
 import app.semaphorechat.android.screens.LoungeText
@@ -38,9 +39,6 @@ import app.semaphorechat.android.kit.voice.TILE_OPTIONS_ACTION
 import app.semaphorechat.android.kit.voice.WatchText
 import java.io.File
 import java.net.HttpURLConnection
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.net.URL
 import java.security.MessageDigest
 import java.util.UUID
@@ -457,24 +455,9 @@ class DeviceVoiceTest {
         fail("the fake server never answered $operation with $status; its livekit requests: $livekit; engine errors: ${engineErrors()}")
     }
 
-    /** The fake server's control API, over a plain socket; returns the response. */
-    private fun control(server: String, name: String, json: String): String {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name: ${response.take(300)}", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
-            return response
-        }
-    }
+    /** The fake server's control API ([fakeControl]). */
+    private fun control(server: String, name: String, json: String): String =
+        fakeControl(server, name, json)
 
     @Test
     fun cameraPublishesWhenTurnedOn() {
