@@ -383,13 +383,15 @@ const unreadCounts = (lastReadMessageId: string, unreadCount: number) =>
       { channelId: CHANNEL, communityId: LOUNGE_COMMUNITY_ID, channelType: 'TEXT', unreadCount, mentionCount: 0, lastReadMessageId },
     ]),
   );
+/** Mark as read sends its read mark; without an answer the bar comes back with a toast. */
+const markReadHandler = http.post('/api/read-receipts/mark-read', () => HttpResponse.json({}));
 const numberedHandler = http.get(messagesPath, () => HttpResponse.json({ messages: [...NUMBERED].reverse(), continuationToken: undefined }));
 
 /** The first unread message is above the view: "34 new messages since …" over the list. */
-export const UnreadAbove = story({ handlers: [numberedHandler, unreadCounts(NUMBERED[5].id, 34)] });
+export const UnreadAbove = story({ handlers: [numberedHandler, markReadHandler, unreadCounts(NUMBERED[5].id, 34)] });
 
 /** The same, light. */
-export const UnreadAboveLight = story({ mode: 'light', handlers: [numberedHandler, unreadCounts(NUMBERED[5].id, 34)] });
+export const UnreadAboveLight = story({ mode: 'light', handlers: [numberedHandler, markReadHandler, unreadCounts(NUMBERED[5].id, 34)] });
 
 /** The first unread message is older than what is loaded: the count alone, and a press loads the window around it. */
 export const UnreadNotLoaded = story({
@@ -405,6 +407,7 @@ export const UnreadNotLoaded = story({
     http.get(`${messagesPath}/around/:messageId`, () =>
       HttpResponse.json({ messages: NUMBERED.slice(0, 30).reverse(), newerContinuationToken: 'newer' }),
     ),
+    markReadHandler,
     unreadCounts(NUMBERED[5].id, 34),
   ],
 });
