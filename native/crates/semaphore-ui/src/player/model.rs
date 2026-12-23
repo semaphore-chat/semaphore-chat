@@ -325,7 +325,8 @@ const BAR_SPEED: f32 = 48.;
 const BAR_VOLUME: f32 = 76.;
 
 /// Which controls fit a bar `width` wide, the time label `time_chars` long. Play always stays;
-/// then Download, the time, Mute, Full screen, the speed, and last the volume slider (the up and
+/// then Full screen (a small player is where it matters most), Download, the time, Mute, the
+/// speed, and last the volume slider (the up and
 /// down keys still change the volume).
 pub fn bar_parts(width: f32, time_chars: usize) -> BarParts {
     let mut room = width - BAR_PADDING - BAR_BUTTON;
@@ -337,10 +338,10 @@ pub fn bar_parts(width: f32, time_chars: usize) -> BarParts {
         fits
     };
     BarParts {
+        expand: take(BAR_BUTTON),
         download: take(BAR_BUTTON),
         time: take(time_chars as f32 * BAR_TIME_CHAR + BAR_TIME_GAP),
         mute: take(BAR_BUTTON),
-        expand: take(BAR_BUTTON),
         speed: take(BAR_SPEED),
         volume: take(BAR_VOLUME),
     }

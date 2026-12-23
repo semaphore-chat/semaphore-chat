@@ -551,6 +551,55 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
     assert_eq!(rig.events(), [CaptureEvent::Close]);
 }
 
+/// A clip playing in a window `width` wide: the player, and whether Full screen is drawn whole
+/// inside the clip's card.
+fn clip_playing(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> (
+    crate::dms::rig::Rig<ClipLibrary, ClipEvent>,
+    gpui_kit::Entity<crate::player::VideoPlayer>,
+) {
+    use crate::player::fake::{FakeOpener, Script};
+    let (opener, _) = FakeOpener::rc(Script::video());
+    let rig = rig(cx, width, move |window, cx| {
+        let players =
+            crate::player::Players::new(opener, crate::voice::VideoFrames::for_window(window));
+        ClipLibrary::new(true, Some(players), cx)
+    });
+    let player = rig.with(cx, |library, _, cx| {
+        library.update(cx, |library, cx| {
+            library.set_view(ready(vec![clip("a", false)]), cx);
+            library.play("a", cx).expect("a video")
+        })
+    });
+    (rig, player)
+}
+
+#[gpui_kit::test]
+fn a_clip_goes_full_screen_from_its_card_at_any_width(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    // One narrow column, one wide one, and the narrowest cards of a grid.
+    for width in [262., 420., 540., 1000.] {
+        let (rig, player) = clip_playing(cx, width);
+        let (button, card) = rig.with(cx, |_, window, _| {
+            (
+                window.find("player-expand").bounds(),
+                window.find("clip-card-a").bounds(),
+            )
+        });
+        assert!(
+            button.right() <= card.right() && button.left() >= card.left(),
+            "at {width}: {button:?} is cut off by {card:?}"
+        );
+        rig.click(cx, "player-expand");
+        assert!(
+            rig.with(cx, |_, _, cx| player.read(cx).is_expanded()),
+            "at {width}"
+        );
+    }
+}
+
 #[gpui_kit::test]
 fn my_library_toggles_shares_and_deletes_after_the_confirm(cx: &mut TestAppContext) {
     let rig = rig(cx, 1000., |_, cx| ClipLibrary::new(true, None, cx));

@@ -243,6 +243,8 @@ pub(crate) struct Library {
     view: ClipsView,
     downloading: Vec<String>,
     confirm: Option<(&'static str, bool)>,
+    /// The clip that plays.
+    playing: Option<&'static str>,
 }
 
 impl Library {
@@ -252,6 +254,7 @@ impl Library {
             view,
             downloading: Vec::new(),
             confirm: None,
+            playing: None,
         }
     }
 
@@ -280,6 +283,9 @@ impl Library {
             library.set_time(TimeFormat::fixed(CAPTURED), cx);
             library.set_view(self.view, cx);
             library.set_downloading(self.downloading, cx);
+            if let Some(id) = self.playing {
+                library.play(id, cx);
+            }
             if let Some((id, asked)) = self.confirm {
                 library.ask_delete(id, cx);
                 if asked {
@@ -606,6 +612,14 @@ pub fn stories() -> Vec<Story> {
                         error: Some(error("Couldn't update that clip. Try again.")),
                     },
                 )
+            }
+            .story(window, cx)
+        }),
+        // A clip playing in its card: Full screen stays in reach at every card width.
+        Story::new("replay-library-playing", |_, window, cx| {
+            Library {
+                playing: Some("c1"),
+                ..Library::ready(true, clips())
             }
             .story(window, cx)
         }),
