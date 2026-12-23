@@ -108,10 +108,19 @@ function acknowledgedSettings(base: ThemeSettings, body: UpdateAppearanceSetting
   return next;
 }
 
-export function useThemeSync() {
+/**
+ * Returns true when the server's settings cannot be had for now (the request failed, or the browser is offline), so
+ * the caller can stop waiting for them and go on with what it has.
+ */
+export function useThemeSync(): boolean {
   const { settings, applyServerSettings, registerOnChange } = useTheme();
   const queryClient = useQueryClient();
-  const { data: serverSettings, isSuccess } = useQuery(appearanceSettingsControllerGetSettingsOptions());
+  const {
+    data: serverSettings,
+    isSuccess,
+    errorUpdatedAt,
+    fetchStatus,
+  } = useQuery(appearanceSettingsControllerGetSettingsOptions());
   const { mutateAsync: updateSettings } = useMutation({
     ...appearanceSettingsControllerUpdateSettingsMutation(),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: [{ _id: 'appearanceSettingsControllerGetSettings' }] }),
@@ -183,4 +192,7 @@ export function useThemeSync() {
 
     return unregister;
   }, [registerOnChange, updateSettings]);
+
+  // `errorUpdatedAt`, not `isError`: a retry of a query without data turns it back to pending.
+  return !isSuccess && (errorUpdatedAt > 0 || fetchStatus === 'paused');
 }

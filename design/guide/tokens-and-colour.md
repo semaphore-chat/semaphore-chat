@@ -348,6 +348,8 @@ The presets an editor offers are the nine [people colours](#people-colours),
 next to free hex and "No colour". A saved role keeps its own hex.
 `design/gen/colour_ref.py` (`role_colour`) is the reference, and
 `design/vectors/role-colour.json` holds the test vectors every client matches.
+The search costs up to half a millisecond on the web: work a colour out once per
+palette and keep it, never once per row.
 
 ## Rules
 

@@ -1,6 +1,6 @@
 /**
  * The "New design" switch in the classic shell's Settings > Appearance card, off and on. The "on" stories turn the
- * setting on while they are mounted and put it back after, so the next story starts from the default.
+ * setting on or off while they are mounted and put the default back after, so the next story starts from the default.
  */
 import { useEffect } from 'react';
 import { AppearanceSettings } from '../../pages/SettingsPage';
@@ -12,15 +12,15 @@ function WithNewDesign({ on }: { on: boolean }) {
   const { setNewDesign } = useTheme();
   useEffect(() => {
     setNewDesign(on);
-    return () => setNewDesign(false);
+    return () => setNewDesign(true);
   }, [on, setNewDesign]);
   return <AppearanceSettings />;
 }
 
-/** Off: people who said "No thanks" can still opt in here. */
+/** Off: the user keeps the old design for now; the hint says it is going away. */
 export const Off = defineComponent(bigCommunityScenario, () => <WithNewDesign on={false} />);
 
-/** On. */
+/** On (the default). */
 export const On = defineComponent(bigCommunityScenario, () => <WithNewDesign on />);
 
 /** On, at 320px wide (the hint wraps). */

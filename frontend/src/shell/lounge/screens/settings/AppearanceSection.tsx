@@ -76,7 +76,7 @@ export function AppearanceSection(): JSX.Element {
             checked={appearance.newDesign}
             onChange={appearance.setNewDesign}
             label="New design"
-            description="Try the redesigned app. Synced to your account."
+            description="The old design will be removed in the next release. Synced to your account."
           />
         </SettingsGroup>
       )}

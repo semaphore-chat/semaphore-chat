@@ -689,16 +689,22 @@ export const ChannelEditNameOnly = settingsStory('channels', {
 });
 
 /** The channel's permissions changed under the editor: the draft stays, and it says what is saved now. */
-function channelConflictStory(theirs: unknown[], roles = STORY_ROLES) {
-  // The first load is Normal; after the refused save the stored set is `theirs`.
+function channelConflictStory(theirs: unknown[] | 'same', roles = STORY_ROLES) {
+  // The first load is Normal; after the refused save the stored set is `theirs` ('same': what the save sent).
   let moved = false;
+  let sent: { preset: string; overwrites: unknown[] } | null = null;
   return channelStory('channels', {
     handlers: [
       http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles })),
       http.get('/api/channels/:id/overwrites', ({ params }) =>
-        HttpResponse.json({ channelId: params.id, preset: moved ? 'CUSTOM' : 'NORMAL', overwrites: moved ? theirs : [], revision: moved ? 'r2' : 'r1' }),
+        HttpResponse.json({
+          channelId: params.id,
+          ...(!moved ? { preset: 'NORMAL', overwrites: [] } : theirs === 'same' ? sent : { preset: 'CUSTOM', overwrites: theirs }),
+          revision: moved ? 'r2' : 'r1',
+        }),
       ),
-      http.put('/api/channels/:id/overwrites', () => {
+      http.put('/api/channels/:id/overwrites', async ({ request }) => {
+        sent = (await request.json()) as typeof sent;
         moved = true;
         return HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 });
       }),
@@ -719,6 +725,9 @@ function channelConflictStory(theirs: unknown[], roles = STORY_ROLES) {
 }
 export const ChannelEditConflict = channelConflictStory(CUSTOM_OVERWRITES);
 
+/** Someone else saved the very thing this user picked: nothing left to save. */
+export const ChannelEditConflictNothingLeft = channelConflictStory('same');
+
 const LONG_ROLES = Array.from({ length: 9 }, (_, i) => ({
   ...STORY_ROLES[0],
   id: `r-long-${i}`,
@@ -731,6 +740,30 @@ export const ChannelEditConflictLongSet = channelConflictStory(
   [...STORY_ROLES, ...LONG_ROLES],
 );
 ChannelEditConflictLongSet.meta = { viewports: ['phone'] };
+
+/** A stored entry names a role the list does not have yet: Save is off, and says why. */
+export const ChannelEditRoleLoading = channelStory('channels', {
+  handlers: [
+    http.get('/api/channels/:id/overwrites', ({ params }) =>
+      HttpResponse.json({
+        channelId: params.id,
+        preset: 'CUSTOM',
+        overwrites: [{ targetType: 'ROLE', roleId: 'r-new', allow: [], deny: ['CREATE_REACTION'] }],
+        revision: 'r1',
+      }),
+    ),
+  ],
+  clicks: () => [
+    ...rowAction('Edit #general', '#general', 'Edit channel'),
+    wait(300),
+    click('[role="tab"]', 'Permissions'),
+    () => {
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] label')).find((label) => label.textContent?.startsWith('Read-only'));
+      option?.click();
+      return option !== undefined;
+    },
+  ],
+});
 
 /** Private channels: the first private channel's members, Remove on each, Add members. */
 export const PrivateChannels = channelStory('private-channels');

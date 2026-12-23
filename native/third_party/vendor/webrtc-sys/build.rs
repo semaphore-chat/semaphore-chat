@@ -80,6 +80,11 @@ fn main() {
         rust_files.push("src/camera_capturer.rs");
     }
 
+    // Semaphore patch: the ICE interface filter (desktop Linux).
+    if target_os == "linux" {
+        rust_files.push("src/network_filter.rs");
+    }
+
     let mut builder = cxx_build::bridges(rust_files);
 
     // Semaphore patch: the Media Foundation H.264 encoder's Rust binding.
@@ -131,6 +136,11 @@ fn main() {
         "src/vaapi.cpp",
         "src/nvenc.cpp",
     ]);
+
+    // Semaphore patch: see the bridge above.
+    if target_os == "linux" {
+        builder.file("src/network_filter.cpp");
+    }
 
     if is_desktop {
         builder.file("src/desktop_capturer.cpp");

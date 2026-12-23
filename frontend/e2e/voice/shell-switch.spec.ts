@@ -8,7 +8,7 @@
  *
  *   1. preview link to the marker: same Room, no new getUserMedia, same
  *      <audio> elements playing, audio both ways;
- *   2. "Back to the app": the old shell's voice bar is back;
+ *   2. "Back to the app", then the preview dropped: the old shell's voice bar is back;
  *   3. the account switch at /debug/design mid-call, then resizing across
  *      1200, 768 and 600 px on the marker: audio keeps flowing;
  *   4. deafened on the marker, a newcomer is not heard;
@@ -50,6 +50,16 @@ const micOn = (p: Participant) =>
     () => (window.__lkRoom?.localParticipant as unknown as { isMicrophoneEnabled?: boolean } | undefined)?.isMicrophoneEnabled ?? null,
   );
 
+/**
+ * "Back to the app", then drop the tab's preview: the home has a new-design screen too, so the old shell is back
+ * only once the account's setting (off for these users) applies again.
+ */
+async function backToTheOldShell(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Back to the app' }).click();
+  await expect(marker(page)).toHaveCount(0);
+  await goTo(page, '/?design=reset');
+}
+
 test.describe('The call across the shell switch', () => {
   let a: Participant;
   let b: Participant;
@@ -87,7 +97,7 @@ test.describe('The call across the shell switch', () => {
     await waitForAudioFlow(b, a);
 
     // 2. Back to the app: the old shell and its voice bar.
-    await a.page.getByRole('button', { name: 'Back to the app' }).click();
+    await backToTheOldShell(a.page);
     await expect(voiceBar(a.page)).toBeVisible();
     await expectCallUntouched(a, before, 'back in the old shell');
 
@@ -99,14 +109,15 @@ test.describe('The call across the shell switch', () => {
     await toggle.check();
     await expect(toggle).toBeChecked();
     await expectCallUntouched(a, before, 'after the account switch');
-    await goTo(a.page, '/__lounge');
-    await expect(marker(a.page)).toBeVisible();
-    await expectCallUntouched(a, before, 'on the marker by the account setting');
+    await goTo(a.page, '/friends');
+    const newShell = a.page.locator('[data-shell="lounge"]');
+    await expect(newShell).toBeAttached();
+    await expectCallUntouched(a, before, 'in the new shell by the account setting');
 
     for (const width of [1000, 700, 390, 1440]) {
       await a.page.setViewportSize({ width, height: HEIGHT });
-      await expect(marker(a.page)).toBeVisible();
-      await expectCallUntouched(a, before, `marker at ${width}px`);
+      await expect(newShell).toBeAttached();
+      await expectCallUntouched(a, before, `new shell at ${width}px`);
       await waitForAudioFlow(a, b);
       await waitForAudioFlow(b, a);
     }
@@ -157,7 +168,7 @@ test.describe('The call across the shell switch', () => {
     expect(await micOn(a)).toBe(false);
 
     // Undeafen in the old shell, with the mic on.
-    await a.page.getByRole('button', { name: 'Back to the app' }).click();
+    await backToTheOldShell(a.page);
     await deafen.click();
     await expect(deafen).toHaveAttribute('aria-pressed', 'false', POLL);
     if (!(await micOn(a))) await setMicEnabled(a, true);
@@ -203,7 +214,7 @@ test.describe('The call across the shell switch', () => {
     await expect.poll(() => micOn(a), { ...POLL, message: 'letting go stops' }).toBe(false);
   });
 
-  test("step 8: the new shell's chunk fails to load: back to the current design keeps the call, Try again recovers", async () => {
+  test("step 8: the new shell's chunk fails to load: the old design keeps the call, Try again recovers", async () => {
     test.setTimeout(180_000);
     a = await launchParticipant(TEST_USER, 'sample-a.wav');
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
@@ -230,9 +241,9 @@ test.describe('The call across the shell switch', () => {
     await a.page.getByRole('button', { name: 'Try again' }).click();
     await expect(a.page.getByText('The new design could not be shown')).toBeVisible();
 
-    await a.page.getByRole('button', { name: 'Back to the current design' }).click();
+    await a.page.getByRole('button', { name: 'Use the old design' }).click();
     await expect(voiceBar(a.page)).toBeVisible();
-    await expectCallUntouched(a, before, 'back to the current design');
+    await expectCallUntouched(a, before, 'back in the old design');
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
 

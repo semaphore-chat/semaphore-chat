@@ -35,9 +35,9 @@ use crate::client::{Core, Effect, Services, State, user_view};
 use crate::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, ChannelDraft,
     ChannelKind, ChannelMembersView, ChannelMove, CommunityPatch, CommunitySettingsView,
-    Conversation, DraftFile, ErrorView, FINISHED_KEPT, ImageChange, LoadState, MemberView,
-    PrivateMemberRow, PrivateMembersView, RemovalCause, UploadView, UserView, ViewKey, VoiceRoom,
-    VoiceView,
+    Conversation, DraftFile, ErrorView, FINISHED_KEPT, ImageChange, LoadState, MemberSource,
+    MemberView, PrivateMemberRow, PrivateMembersView, RemovalCause, UploadView, UserView, ViewKey,
+    VoiceRoom, VoiceView,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::resync::unavailable;
@@ -61,10 +61,13 @@ pub mod admin_keys {
     pub const EMOJIS: &str = "customEmojiControllerListCommunityEmojis.manage";
     pub const WEBHOOKS: &str = "webhooksControllerFindAllForChannel";
     pub const INVITES: &str = "inviteControllerGetInvites";
+    /// Who sees a restricted channel (`CacheValue::Members`).
+    pub const VIEWERS: &str = "membershipControllerFindViewersForChannel";
 
     /// What a new connection reads again: none of these has socket events.
     pub const RECONNECT: &[&str] = &[
         PRIVATE_MEMBERS,
+        VIEWERS,
         ALIAS_GROUPS,
         ALIAS_GROUP,
         EMOJIS,
@@ -136,7 +139,7 @@ pub(crate) fn view_for(key: &QueryKey) -> Option<ViewKey> {
     let id = key.segments.get(1).cloned().unwrap_or_default();
     Some(match key.op() {
         k::COMMUNITY => ViewKey::CommunitySettings { community_id: id },
-        k::PRIVATE_MEMBERS => ViewKey::PrivateMembers { channel_id: id },
+        k::PRIVATE_MEMBERS | k::VIEWERS => ViewKey::PrivateMembers { channel_id: id },
         k::ALIAS_GROUPS => ViewKey::AliasGroups { community_id: id },
         k::ALIAS_GROUP => ViewKey::AliasGroup { group_id: id },
         k::EMOJIS => ViewKey::CustomEmoji { community_id: id },
@@ -442,7 +445,25 @@ impl State {
                 views.push(ViewKey::PrivateMembers { channel_id });
             }
         }
+        for key in self.cache.keys_with_op(k::VIEWERS) {
+            let listed = user_id.is_none_or(|user_id| {
+                self.cache.members(&key).is_some_and(|pages| {
+                    pages.members.iter().any(|member| member.user_id == user_id)
+                })
+            });
+            if listed && let Some(channel_id) = key.segments.get(1).cloned() {
+                views.push(ViewKey::PrivateMembers { channel_id });
+            }
+        }
         views
+    }
+
+    /// Whether `user_id` is on the private channel's member list; true until it has loaded.
+    pub(crate) fn on_private_list(&mut self, channel_id: &str, user_id: &str) -> bool {
+        let key = keys::scoped(k::PRIVATE_MEMBERS, channel_id);
+        self.ensure_query(key.clone());
+        self.w5a_private_members(&key)
+            .is_none_or(|members| members.iter().any(|member| member.user_id == user_id))
     }
 
     /// Presence or a user changed: every private member list showing them reads again.
@@ -456,6 +477,7 @@ impl State {
     /// as that member may have been on it.
     pub(crate) fn private_members_reread(&mut self) {
         self.invalidate(&keys::op(k::PRIVATE_MEMBERS));
+        self.invalidate(&keys::op(k::VIEWERS));
     }
 
     /// The channel in the community's cached list, and the list's key.
@@ -685,6 +707,7 @@ impl State {
         match event {
             ServerEvent::ChannelCreated(payload) => {
                 self.w5a_put_channel(&payload.community_id, payload.channel.clone());
+                self.w5a_capabilities_changed(&payload.community_id);
             }
             ServerEvent::ChannelUpdated(payload) => {
                 self.w5a_put_channel(&payload.community_id, payload.channel.clone());
@@ -768,6 +791,12 @@ impl State {
     fn w5a_private_channel_changed(&mut self, community_id: &str) {
         self.w5a_reread(&keys::scoped(keys::CHANNELS, community_id));
         self.w5a_reread(&keys::scoped(keys::MENTIONABLE, community_id));
+        self.w5a_reread(&keys::scoped(keys::CAPABILITIES, community_id));
+    }
+
+    /// The loaded capabilities say nothing of a new channel, and one they leave out is one this
+    /// user can't view: read them again. A read already out covers a burst of them.
+    fn w5a_capabilities_changed(&mut self, community_id: &str) {
         self.w5a_reread(&keys::scoped(keys::CAPABILITIES, community_id));
     }
 
@@ -1220,7 +1249,10 @@ impl Core {
             &view,
             change,
             result,
-            |state, _, channel| state.w5a_put_channel(&community_id, channel.clone()),
+            |state, _, channel| {
+                state.w5a_put_channel(&community_id, channel.clone());
+                state.w5a_capabilities_changed(&community_id);
+            },
             |_| {},
         )
         .map(|channel| channel.id)
@@ -1468,12 +1500,39 @@ impl Core {
         .map(|_| ())
     }
 
-    /// A private channel's members for the members sheet, joined with presence. Roles stay empty,
-    /// as in the old app, so the list groups only Online and Offline. `Failed` if the list or the
-    /// presence map failed, so a caller never shows the wrong people.
+    /// Whose members a channel's member list shows (#1349): the community's for a channel
+    /// everyone sees, the channel's own (`channel_members`) for a restricted one, nobody while
+    /// that isn't known.
+    pub fn member_source(&self, channel_id: String) -> MemberSource {
+        self.write(|state, _| state.member_source(&channel_id).0)
+    }
+
+    /// A restricted channel's members for the members list, joined with presence: the people who
+    /// see it, with their roles. From a server too old to say who that is, a private channel's
+    /// member list, without roles, so it groups only Online and Offline. `Failed` if the list or
+    /// the presence map failed, so a caller never shows the wrong people.
     pub fn channel_members(&self, channel_id: String) -> ChannelMembersView {
         self.write(|state, now| {
-            let key = keys::scoped(k::PRIVATE_MEMBERS, &channel_id);
+            let (source, viewers) = state.member_source(&channel_id);
+            if source == MemberSource::Pending {
+                // Whose list it is isn't known yet: nobody is listed or read.
+                let failed = state
+                    .community_of_channel(&channel_id)
+                    .and_then(|community_id| {
+                        let key = keys::scoped(keys::CHANNELS, &community_id);
+                        state.failed_queries.get(&key).cloned()
+                    });
+                return ChannelMembersView {
+                    state: failed.map_or(LoadState::Loading, |error| LoadState::Failed { error }),
+                    members: Vec::new(),
+                    truncated: false,
+                };
+            }
+            let key = if viewers {
+                keys::scoped(k::VIEWERS, &channel_id)
+            } else {
+                keys::scoped(k::PRIVATE_MEMBERS, &channel_id)
+            };
             let presence_key = keys::op(keys::PRESENCE);
             state.w5a_ensure(&key, now, true);
             state.ensure_query(presence_key.clone());
@@ -1489,39 +1548,56 @@ impl Core {
             };
             let me_id = state.me_id().to_owned();
             let presence = state.cache.presence(&presence_key);
-            let members = state
-                .w5a_private_members(&key)
-                .map(|members| {
-                    members
-                        .iter()
-                        .map(|member| {
-                            let user = state
-                                .cache
-                                .user(&keys::scoped(keys::USER, &member.user_id))
-                                .or(member.user.as_ref());
-                            MemberView {
-                                user: user.map(user_view).unwrap_or_else(|| UserView {
-                                    id: member.user_id.clone(),
-                                    ..UserView::default()
-                                }),
-                                status: user.and_then(|user| user.status.clone()),
-                                online: member.user_id == me_id
-                                    || presence.is_some_and(|presence| {
-                                        presence.is_online(&member.user_id)
+            let mut truncated = false;
+            let members = if viewers {
+                state
+                    .cache
+                    .members(&key)
+                    .map(|pages| {
+                        truncated = pages.truncated;
+                        pages
+                            .members
+                            .iter()
+                            .map(|member| state.member_view(member, presence, &me_id))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            } else {
+                state
+                    .w5a_private_members(&key)
+                    .map(|members| {
+                        members
+                            .iter()
+                            .map(|member| {
+                                let user = state
+                                    .cache
+                                    .user(&keys::scoped(keys::USER, &member.user_id))
+                                    .or(member.user.as_ref());
+                                MemberView {
+                                    user: user.map(user_view).unwrap_or_else(|| UserView {
+                                        id: member.user_id.clone(),
+                                        ..UserView::default()
                                     }),
-                                idle: presence
-                                    .is_some_and(|presence| presence.is_idle(&member.user_id)),
-                                display_role: None,
-                                roles: Vec::new(),
-                                joined_at_ms: Some(member.joined_at.as_millisecond()),
-                            }
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+                                    status: user.and_then(|user| user.status.clone()),
+                                    online: member.user_id == me_id
+                                        || presence.is_some_and(|presence| {
+                                            presence.is_online(&member.user_id)
+                                        }),
+                                    idle: presence
+                                        .is_some_and(|presence| presence.is_idle(&member.user_id)),
+                                    display_role: None,
+                                    roles: Vec::new(),
+                                    joined_at_ms: Some(member.joined_at.as_millisecond()),
+                                }
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
             ChannelMembersView {
                 state: load,
                 members,
+                truncated,
             }
         })
     }

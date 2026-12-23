@@ -77,8 +77,6 @@ export const BOTTOM_CHROME_ORDER = {
 export const TOP_CHROME_ORDER = {
   OFFLINE: 0,
   INCOMING_CALL: 10,
-  /** The classic shell's "Try the new design" notice strip. */
-  NEW_DESIGN: 20,
 } as const;
 
 /** Only one snackbar shows at a time; lower number wins. */

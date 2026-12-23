@@ -5,9 +5,11 @@
  * These tests run on mobile viewport devices (Pixel 5, iPhone 12).
  */
 
-import { test, expect } from '@playwright/test';
-import { loginViaApi, TEST_USER, setAuthToken } from './fixtures';
+import { test, expect, loginViaApi, TEST_USER, setAuthToken } from './fixtures';
 import { generateTestName, createTestCommunity, deleteCommunity } from './fixtures';
+
+// Classic shell: its drawer and app bar have no Lounge counterpart (the Lounge's phone layout: lounge-pieces, lounge-back).
+test.use({ classicShell: true });
 
 test.describe('Mobile UX', () => {
   test.describe('Community Drawer', () => {
@@ -31,7 +33,7 @@ test.describe('Mobile UX', () => {
       await page.mouse.up();
     });
 
-    test('can open community drawer via menu button @smoke', async ({ page, request }) => {
+    test('can open community drawer via menu button', async ({ page, request }) => {
       const viewport = page.viewportSize();
       if (viewport && viewport.width >= 768) {
         test.skip();
@@ -129,7 +131,7 @@ test.describe('Mobile UX', () => {
   });
 
   test.describe('Responsive Layout', () => {
-    test('switches to mobile layout at correct breakpoint @smoke', async ({ page, request }) => {
+    test('switches to mobile layout at correct breakpoint', async ({ page, request }) => {
       const { accessToken } = await loginViaApi(request, TEST_USER);
       await page.goto('/');
       await setAuthToken(page, accessToken);

@@ -55,6 +55,13 @@ const val BROWSER_SIGN_IN_LINK = "app.semaphorechat.android://sign-in"
 
 private const val TAG = "SemaphoreHost"
 
+/**
+ * The started host's core, told that nothing is on screen. Core's "focused" is a conversation on
+ * screen, which a screen sets when it shows one. It starts as true, so a process with no window
+ * would raise no friend request alert.
+ */
+internal fun unfocusedCore(started: MobileHost) = started.core().also { it.setFocused(false) }
+
 object SemaphoreHost {
     private val lock = Mutex()
 
@@ -160,6 +167,9 @@ object SemaphoreHost {
     /** A notification tapped before the core had started: opened once it has. */
     private var pendingTap: NotificationTap? = null
 
+    /** The same for a friend request's tap. */
+    private var pendingFriends: FriendsTap? = null
+
     /** A `semaphore://` link opened before the core had started: handed on once it has. */
     private var pendingAppLink: String? = null
 
@@ -234,6 +244,15 @@ object SemaphoreHost {
             session
         } ?: return
         started.model.openLink(tap.link, tap.parentMessageId)
+    }
+
+    /** A friend request's notification was tapped: Friends > Pending, now or once started. */
+    fun openFriendRequests(tap: FriendsTap) {
+        val started = synchronized(lifecycle) {
+            if (session == null) pendingFriends = tap
+            session
+        } ?: return
+        started.model.openFriendRequests(tap)
     }
 
     /**
@@ -419,7 +438,7 @@ object SemaphoreHost {
             events,
             engine,
         )
-        val core = started.core()
+        val core = unfocusedCore(started)
         mediaCore.core = core
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))
@@ -526,6 +545,7 @@ object SemaphoreHost {
         val recentEmoji = RecentEmoji(PrefsRecentEmoji(app)) { (core.session() as? SessionState.SignedIn)?.me?.id }
         val store = CoreStore(core, modelScope, events.events, notifier = notifications.forStore,
             onPlaySound = { PrefsPushStore(app).playSound = it }, onRefreshed = remoteContent::refresh, recentEmoji = recentEmoji,
+            inForeground = { SemaphoreHost.inForeground },
             assets = AssetPlatform(previewer = { AndroidSoundPreviewer(app) }, decode = ::decodeEmojiPicture, durationMs = ::audioDurationMs),
         ) {
             remoteContent.sessionEnded()
@@ -584,6 +604,7 @@ object SemaphoreHost {
         // background is suspended now, and `foregrounded` resumes it.
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom)
         var tapped: NotificationTap? = null
+        var friends: FriendsTap? = null
         var call: CallTap? = null
         var appLink: String? = null
         var browserSignInExpired = false
@@ -594,6 +615,8 @@ object SemaphoreHost {
             pendingBrowserSignInExpired = false
             tapped = pendingTap
             pendingTap = null
+            friends = pendingFriends
+            pendingFriends = null
             appLink = pendingAppLink
             pendingAppLink = null
             call = pendingCall
@@ -607,6 +630,7 @@ object SemaphoreHost {
             idle -> idleSender.sync { core.setIdle(it) }
         }
         tapped?.let { model.openLink(it.link, it.parentMessageId) }
+        friends?.let(model::openFriendRequests)
         call?.let(model::callTapped)
         appLink?.let(model::openAppLink)
         if (browserSignInExpired) model.auth.browserSignInExpired()

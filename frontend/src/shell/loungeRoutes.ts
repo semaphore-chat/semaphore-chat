@@ -21,7 +21,7 @@
  * creating a community (`CREATE_COMMUNITY_PATH`), a person's profile (`USER_PROFILE_PATH`) and the old
  * addresses that only redirect (`HOME_PATH`, `OWN_PROFILE_PATH`, `OWN_PROFILE_EDIT_PATH`, `COMMUNITY_EDIT_PATH`).
  * Only the debug pages stay the old shell's (the registry test holds that). Every
- * `/__lounge...` path is a fixture: with the new design off it is the old
+ * `/__lounge...` path is a fixture: without an explicit `?design=lounge` it is the old
  * shell's not-found page, and only a fixture's descriptor may set `links`.
  * A real (non-fixture) route is never the new shell in the desktop app
  * (`chooseShell`'s `electron` input).
@@ -47,7 +47,7 @@ export interface LoungeRoute {
   readonly load: () => Promise<{ default: LoungeScreen }>;
 }
 
-/** The path of the marker screen: a test fixture kept until the new design becomes the default. */
+/** The path of the marker screen: a test fixture. */
 export const LOUNGE_MARKER_PATH = '/__lounge';
 
 /** Every test fixture's path starts with this. */

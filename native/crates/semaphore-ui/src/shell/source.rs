@@ -4,7 +4,7 @@
 use semaphore_core::Core;
 use semaphore_core::model::{
     ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState,
-    MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
+    MemberSource, MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
 };
 use std::sync::Arc;
 
@@ -50,7 +50,23 @@ pub trait ShellSource {
     fn communities(&self) -> Load<Vec<CommunityRow>>;
     fn channels(&self, community_id: &str) -> Load<Vec<ChannelRow>>;
     fn members(&self, community_id: &str) -> Load<Vec<MemberRow>>;
-    /// A private channel's own members. Loading by default, so a source that can't list them
+    /// Whose list the channel's members island shows. By default a private channel its own,
+    /// anything else the community's.
+    fn member_source(&self, community_id: &str, channel_id: &str) -> MemberSource {
+        let private = |rows: &[ChannelRow]| {
+            rows.iter()
+                .any(|row| row.id == channel_id && row.is_private)
+        };
+        match self.channels(community_id) {
+            Load::Ready(rows) if private(&rows) => MemberSource::Channel,
+            _ => MemberSource::Community,
+        }
+    }
+    /// The channel's own list has more people than `channel_members` lists.
+    fn channel_members_truncated(&self, _channel_id: &str) -> bool {
+        false
+    }
+    /// A restricted channel's own members. Loading by default, so a source that can't list them
     /// never shows the whole community in a private channel.
     fn channel_members(&self, _channel_id: &str) -> Load<Vec<MemberRow>> {
         Load::Loading
@@ -174,6 +190,14 @@ impl ShellSource for CoreSource {
 
     fn voice_people_state(&self, channel_id: &str) -> LoadState {
         self.0.voice_people_state(channel_id)
+    }
+
+    fn member_source(&self, _community_id: &str, channel_id: &str) -> MemberSource {
+        self.0.member_source(channel_id.to_owned())
+    }
+
+    fn channel_members_truncated(&self, channel_id: &str) -> bool {
+        self.0.channel_members(channel_id.to_owned()).truncated
     }
 
     fn channel_members(&self, channel_id: &str) -> Load<Vec<MemberRow>> {

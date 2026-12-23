@@ -44,6 +44,7 @@ import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { usePrivacySettings } from '../data/privacySettings';
 import { clearShellSessionState } from '../shell/sessionState';
+import { clearDesignPreview } from '../shell/designPreview';
 import { normalizeUrlForComparison } from '../config/env';
 import { FormPageShell, type FormPageSection } from '../components/Common/PageShell';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -257,18 +258,27 @@ export const AppearanceSettings: React.FC = () => {
           </Typography>
         </Box>
 
-        {/* New design opt-in (web only) */}
+        {/* The way back to the old design (web only: the desktop app always shows it) */}
         {showNewDesign && (
           <Box>
             <Typography variant="subtitle2" gutterBottom>
               Design
             </Typography>
             <FormControlLabel
-              control={<Switch checked={newDesign} onChange={(e) => setNewDesign(e.target.checked)} />}
+              control={
+                <Switch
+                  checked={newDesign}
+                  onChange={(e) => {
+                    // The switch says what this tab shows: a preview or "Use the old design" must not outrank it.
+                    clearDesignPreview();
+                    setNewDesign(e.target.checked);
+                  }}
+                />
+              }
               label="New design"
             />
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-              Try the redesigned app. Synced to your account.
+              The old design will be removed in the next release. Synced to your account.
             </Typography>
           </Box>
         )}

@@ -10,6 +10,7 @@ import { settleOwedServerSignOut } from "./utils/serverSignOut";
 import { isElectron } from "./utils/platform";
 import { queryClient } from "./queryClient";
 import { pathLinkToHash } from "./utils/pathLinkToHash";
+import { preloadLoungeRoot } from "./shell/preloadLoungeRoot";
 
 // Configure the generated API client (auth interceptors, base URL)
 configureApiClient();
@@ -50,6 +51,9 @@ const hashUrl = pathLinkToHash(window.location);
 if (hashUrl) {
   history.replaceState(null, "", hashUrl);
 }
+
+// The new design's shell: fetch it now rather than after sign-in.
+preloadLoungeRoot(window.location.hash);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

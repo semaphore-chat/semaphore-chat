@@ -136,6 +136,10 @@ React contexts provide cross-cutting state:
 
 **Profile**: `useCurrentUser`, `useProfileForm`, `useCommunityForm`
 
+### The two designs
+
+The web app's new design (`shell/lounge/`, built on `src/kit`) is the default. **Settings > Appearance > New design** turns it off, synced to the account; the old design will be removed in the next release. The desktop (Electron) app always shows the old design. `shell/useShellChoice.ts` makes the choice, and `shell/preloadLoungeRoot.ts` starts fetching the new shell's chunk before React renders.
+
 ### The shared data layer (`src/data/`)
 
 Headless hooks that both the classic screens and the new design's shell read, so the two can never disagree: `useUnreadSummary` / `useChannelUnread` (unread per channel, per community, the inbox), `useCommunityChannels` (text and voice, in position order), `useVoiceRoomPeople` (LiveKit in your own room, server presence elsewhere) and `useJoinVoiceRoom`, `useCommunityMembers` (Hosts / Around / Away of the loaded pages; bulk presence), `useCallBarModel` and `useVoiceNotice` (the call bar and the voice notice), `useCommunityActions`. They read the same query keys the socket handlers keep live and never open their own socket subscription. `src/data` may not import MUI, the kit, components or pages: an ESLint block and `__tests__/shell/loungeImportBoundary.test.ts` (which also follows transitive imports) enforce it.

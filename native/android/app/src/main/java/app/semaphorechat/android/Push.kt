@@ -676,24 +676,14 @@ object PushController {
             return
         }
         val push = SemaphorePushCore(core)
-        // The same facts the notification screens show: one gatherer, so they cannot disagree.
-        val facts = gatherPushFacts(AndroidPushSources(context.applicationContext, activity = null))
-        val pushEnabled = facts.pushEnabled == true
-        val installed = facts.installed
-        val mode = facts.mode
-        when (mode) {
-            PushMode.Push -> {
-                // Accepted already: there is no gap to bridge.
-                ConnectionService.stop(context)
-                registrar(context).register(push, server)
-            }
-            PushMode.Socket -> {
-                ConnectionService.start(context, server)
-                // Register while the socket keeps delivery going; acceptance stops the service.
-                if (pushEnabled && installed.isNotEmpty()) registrar(context).register(push, server)
-            }
-            PushMode.Off -> ConnectionService.stop(context)
-        }
+        applyDelivery(
+            // The same facts the notification screens show: one gatherer, so they cannot disagree.
+            gather = { gatherPushFacts(AndroidPushSources(context.applicationContext, activity = null)) },
+            signedIn = { core.session() is SessionState.SignedIn },
+            start = { ConnectionService.start(context, server) },
+            stop = { ConnectionService.stop(context) },
+            register = { registrar(context).register(push, server) },
+        )
     }
 
     private fun registrar(context: Context) = PushRegistrar(
@@ -706,6 +696,35 @@ object PushController {
 
     private fun notificationsAllowed(context: Context): Boolean =
         context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+}
+
+/** Applies what [gather] found: the background connection, push registration, or neither. */
+internal suspend fun applyDelivery(
+    gather: suspend () -> PushFacts,
+    signedIn: () -> Boolean,
+    start: () -> Unit,
+    stop: () -> Unit,
+    register: suspend () -> Unit,
+) {
+    val facts = gather()
+    // Reading them waits on the network: a sign-out meanwhile has stopped the connection already.
+    if (!signedIn()) {
+        stop()
+        return
+    }
+    when (facts.mode) {
+        PushMode.Push -> {
+            // Accepted already: there is no gap to bridge.
+            stop()
+            register()
+        }
+        PushMode.Socket -> {
+            start()
+            // Register while the socket keeps delivery going; acceptance stops the service.
+            if (facts.pushEnabled == true && facts.installed.isNotEmpty()) register()
+        }
+        PushMode.Off -> stop()
+    }
 }
 
 /** A refusal only re-evaluates delivery where a foreground service may be started. */
@@ -731,6 +750,9 @@ private val STATUS_IN_MESSAGE = Regex("""\((\d{3})\):""")
  */
 class SemaphorePushService : PushService() {
     private val notifier by lazy { AndroidNotifier(this) }
+
+    /** Whether the app is on screen; a test says otherwise. */
+    internal var appOnScreen: () -> Boolean = { SemaphoreHost.inForeground }
 
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet
@@ -789,9 +811,15 @@ class SemaphorePushService : PushService() {
                 AppLog.d(TAG, "push received kind=read tag=${payload.tag ?: "all"}")
                 notifier.withdrawRead(payload.tag, payload.readUpToMs)
             }
-            // Friend request alerts are not shown on Android yet (#1251).
-            is PushPayload.FriendRequest, is PushPayload.FriendRequestWithdrawn ->
+            // Like a message, posted from the payload alone. Nothing with the app on screen.
+            is PushPayload.FriendRequest -> {
                 AppLog.d(TAG, "push received kind=friend-request")
+                if (!appOnScreen()) notifier.friendRequest(payload.request)
+            }
+            is PushPayload.FriendRequestWithdrawn -> {
+                AppLog.d(TAG, "push received kind=friend-request-withdrawn")
+                notifier.withdraw(payload.tag)
+            }
         }
     }
 
