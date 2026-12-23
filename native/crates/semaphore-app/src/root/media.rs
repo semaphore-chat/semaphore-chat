@@ -68,7 +68,7 @@ impl AppRoot {
         match remote_content_save(&core.appearance()) {
             RemoteContentSave::Server => {}
             RemoteContentSave::Device => {
-                self.update_settings(|settings| settings.third_party_media = on);
+                self.update_settings(cx, |settings| settings.third_party_media = on);
                 self.refresh_appearance(cx);
                 return;
             }
@@ -80,7 +80,7 @@ impl AppRoot {
         // A refused "off" must outlive this session: kept on the device until a save succeeds or
         // the user turns pictures back on.
         if let Some(key) = self.media_account_key() {
-            self.update_settings(|settings| {
+            self.update_settings(cx, |settings| {
                 if on {
                     settings.remote_off_pending.remove(&key);
                 } else {
@@ -129,7 +129,7 @@ impl AppRoot {
             root.update(cx, |root, cx| match answer {
                 Ok(Ok(())) => {
                     if !on {
-                        root.update_settings(|settings| {
+                        root.update_settings(cx, |settings| {
                             settings.remote_off_pending.remove(&key);
                         });
                     }
@@ -154,7 +154,7 @@ impl AppRoot {
         }
         match pending_off_step(&core.privacy(), self.media_area.pending_off_resent) {
             PendingOff::Wait => {}
-            PendingOff::Done => self.update_settings(|settings| {
+            PendingOff::Done => self.update_settings(cx, |settings| {
                 settings.remote_off_pending.remove(&key);
             }),
             PendingOff::Resend => {

@@ -576,17 +576,15 @@ pub struct StoredPlacement {
 /// Why a save didn't happen.
 #[derive(Debug)]
 pub enum SaveError {
-    /// The file on disk is from a newer build; it is left alone.
-    NewerOnDisk,
+    /// The store never writes: see [`ReadOnly`].
+    ReadOnly,
     Io(std::io::Error),
 }
 
 impl std::fmt::Display for SaveError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::NewerOnDisk => {
-                f.write_str("settings.json is from a newer version; not overwriting")
-            }
+            Self::ReadOnly => f.write_str("settings.json is newer or unreadable; not overwriting"),
             Self::Io(error) => write!(f, "{error}"),
         }
     }
@@ -605,8 +603,19 @@ impl From<std::io::Error> for SaveError {
 pub struct SettingsStore {
     path: PathBuf,
     settings: Settings,
-    /// The file on disk is newer than this build knows: never write.
-    read_only: bool,
+    /// Set when the store must never write, and why.
+    read_only: Option<ReadOnly>,
+}
+
+/// Why a store never writes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReadOnly {
+    /// The file on disk is newer than this build knows.
+    NewerVersion,
+    /// The file can't be read, or a corrupt one can't be moved aside.
+    Unreadable,
+    /// [`SettingsStore::ephemeral`]: there is no file.
+    MemoryOnly,
 }
 
 impl SettingsStore {
@@ -616,7 +625,7 @@ impl SettingsStore {
         let mut store = Self {
             path,
             settings: Settings::default(),
-            read_only: false,
+            read_only: None,
         };
         let text = match std::fs::read_to_string(&store.path) {
             Ok(text) => text,
@@ -627,7 +636,7 @@ impl SettingsStore {
                     store.quarantine();
                 } else {
                     log::warn!("cannot read {}: {error}", store.path.display());
-                    store.read_only = true;
+                    store.read_only = Some(ReadOnly::Unreadable);
                 }
                 return store;
             }
@@ -654,7 +663,7 @@ impl SettingsStore {
             log::warn!(
                 "settings.json is version {version}, newer than {CURRENT_VERSION}: using defaults and leaving it alone"
             );
-            store.read_only = true;
+            store.read_only = Some(ReadOnly::NewerVersion);
             return store;
         }
         let migrated = migrate(version, value);
@@ -685,7 +694,7 @@ impl SettingsStore {
         Self {
             path: PathBuf::new(),
             settings,
-            read_only: true,
+            read_only: Some(ReadOnly::MemoryOnly),
         }
     }
 
@@ -697,8 +706,13 @@ impl SettingsStore {
         &self.path
     }
 
-    /// Whether `save` will refuse because a newer build's file is on disk.
+    /// Whether `save` will refuse, whatever it is asked to write.
     pub fn is_read_only(&self) -> bool {
+        self.read_only.is_some()
+    }
+
+    /// Why `save` will refuse.
+    pub fn read_only(&self) -> Option<ReadOnly> {
         self.read_only
     }
 
@@ -746,8 +760,9 @@ impl SettingsStore {
 
     /// Writes the settings atomically. Refuses when a newer build's file is on disk.
     pub fn save(&self) -> Result<(), SaveError> {
-        if self.read_only {
-            return Err(SaveError::NewerOnDisk);
+        // A newer build may have written the file since this one loaded it.
+        if self.is_read_only() || newer_on_disk(&self.path) {
+            return Err(SaveError::ReadOnly);
         }
         let dir = self.path.parent().unwrap_or_else(|| Path::new("."));
         std::fs::create_dir_all(dir)?;
@@ -782,13 +797,22 @@ impl SettingsStore {
         if let Err(error) = std::fs::rename(&self.path, PathBuf::from(&corrupt)) {
             log::warn!("cannot move the corrupt settings file aside: {error}");
             // Couldn't move it: don't write over it either.
-            self.read_only = true;
+            self.read_only = Some(ReadOnly::Unreadable);
         } else {
             log::warn!(
                 "settings.json was unreadable; kept as settings.json.corrupt, using defaults"
             );
         }
     }
+}
+
+/// Whether the file now there says it is from a newer build.
+fn newer_on_disk(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|value| value.get("version")?.as_u64())
+        .is_some_and(|version| version > u64::from(CURRENT_VERSION))
 }
 
 /// Brings an older file's JSON up to [`CURRENT_VERSION`], one step per version.
@@ -937,6 +961,21 @@ mod tests {
             serde_json::to_value(ShareSize::Native).unwrap(),
             serde_json::json!("native")
         );
+    }
+
+    #[test]
+    fn a_newer_file_written_after_loading_is_not_overwritten() {
+        let dir = std::env::temp_dir().join(format!("semaphore-newer-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = SettingsStore::load(&dir);
+        let newer = r#"{"version":999}"#;
+        std::fs::write(dir.join(SETTINGS_FILE), newer).unwrap();
+        assert!(matches!(store.save(), Err(SaveError::ReadOnly)));
+        assert_eq!(
+            std::fs::read_to_string(dir.join(SETTINGS_FILE)).unwrap(),
+            newer
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1248,9 +1287,9 @@ mod tests {
         assert!(store.is_read_only());
         assert!(matches!(
             store.update(|s| s.close_to_tray = false),
-            Err(SaveError::NewerOnDisk)
+            Err(SaveError::ReadOnly)
         ));
-        assert!(matches!(store.save(), Err(SaveError::NewerOnDisk)));
+        assert!(matches!(store.save(), Err(SaveError::ReadOnly)));
         assert_eq!(std::fs::read_to_string(dir.file()).unwrap(), text);
         assert!(!dir.0.join("settings.json.corrupt").exists());
     }

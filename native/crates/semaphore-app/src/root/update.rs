@@ -254,7 +254,9 @@ impl AppRoot {
                     UpdateStatus::Available { version, .. }
                     | UpdateStatus::Ready { version, .. } => {
                         self.updates.dismissed_version = Some(version.clone());
-                        self.update_settings(|settings| settings.dismissed_update = Some(version));
+                        self.update_settings(cx, |settings| {
+                            settings.dismissed_update = Some(version)
+                        });
                     }
                     UpdateStatus::Failed { message, .. } => {
                         self.updates.dismissed_failure = Some(message)

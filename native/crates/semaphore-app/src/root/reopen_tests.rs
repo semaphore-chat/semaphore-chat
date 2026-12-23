@@ -51,7 +51,7 @@ fn app_over(
     cx.update_window(app.window, |_, window, cx| {
         app.root.update(cx, |root, cx| {
             // A test never reaches outside: started as it is, the app would fetch OpenH264.
-            root.update_settings(|settings| {
+            root.update_settings(cx, |settings| {
                 settings.voice.openh264 = false;
                 saved(settings);
             });
@@ -609,4 +609,28 @@ fn the_soundboard_volume_in_settings_is_saved_and_reaches_core(cx: &mut TestAppC
         asked(&app, "board-volume").last(),
         Some(&"board-volume 25".to_owned())
     );
+}
+
+/// With the shell up, the notice is in the frame's banner row.
+#[gpui_kit::test]
+fn the_shell_says_that_settings_were_not_saved(cx: &mut TestAppContext) {
+    let (app, file) = saving_app(cx, "notice");
+    let dir = file.parent().unwrap().to_owned();
+    // Every write fails: a file where the settings' directory was.
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::write(&dir, "in the way").unwrap();
+    app.app.root.update(cx, |root, cx| {
+        root.update_settings(cx, |settings| settings.close_to_tray = false)
+    });
+    save_timer_runs(cx);
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("app-frame-banner").is_some());
+        assert!(window.try_find("settings-notice").is_some());
+        window.click("settings-alert-dismiss", cx);
+        window.render_frame(cx);
+        assert!(window.try_find("settings-notice").is_none());
+    })
+    .expect("window");
+    let _ = std::fs::remove_file(&dir);
 }

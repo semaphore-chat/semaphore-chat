@@ -292,6 +292,8 @@ pub struct Shell {
     pub(crate) call_card: Option<CallCardSlot>,
     /// The update card, in the frame's banner row (W13).
     pub(crate) update_banner: Option<UpdateBannerSlot>,
+    /// A notice about the whole app (settings that can't be saved), in the banner row.
+    pub(crate) app_notice: Option<UpdateBannerSlot>,
     /// The account menu over your own card (the web's `AccountMenu`).
     pub account_menu_open: bool,
     /// What Sign out (the account menu's, the phone sheet's) runs: the confirmation's request,
@@ -364,6 +366,7 @@ impl Shell {
             voice_bar: None,
             call_card: None,
             update_banner: None,
+            app_notice: None,
             account_menu_open: false,
             sign_out_request: None,
             leave_community: None,
@@ -438,6 +441,12 @@ impl Shell {
     /// the question. Core's `CommunityRemoved { Left }` takes the user home.
     pub fn with_leave_community(mut self, slot: LeaveCommunitySlot) -> Self {
         self.leave_community = Some(slot);
+        self
+    }
+
+    /// A notice about the whole app, in the frame's banner row under the connection's.
+    pub fn with_app_notice(mut self, slot: UpdateBannerSlot) -> Self {
+        self.app_notice = Some(slot);
         self
     }
 

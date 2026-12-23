@@ -1099,7 +1099,7 @@ impl Shell {
 
     /// Notices over the whole layout: the connection's, and on a phone (no left island foot) the
     /// update card's.
-    fn banners(&self, update: Option<AnyElement>) -> Vec<AnyElement> {
+    fn banners(&self, notice: Option<AnyElement>, update: Option<AnyElement>) -> Vec<AnyElement> {
         let mut banners = Vec::new();
         let connection = match self.connection {
             ConnectionState::Connected | ConnectionState::Suspended => None,
@@ -1125,6 +1125,7 @@ impl Shell {
                     .into_any_element(),
             );
         }
+        banners.extend(notice);
         banners.extend(update);
         banners
     }
@@ -1322,7 +1323,8 @@ impl Render for Shell {
         let call_card = self.call_card.clone().and_then(|slot| slot(window, cx));
 
         let mut frame = AppFrame::new(islands);
-        for banner in self.banners(update_banner) {
+        let notice = self.app_notice.as_ref().and_then(|slot| slot(window, cx));
+        for banner in self.banners(notice, update_banner) {
             frame = frame.banner(banner);
         }
         let sheet = self.sheet_open.then(|| self.sheet(window, cx));

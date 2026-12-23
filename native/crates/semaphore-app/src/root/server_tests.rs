@@ -207,7 +207,7 @@ fn a_failure_is_ended_with_the_probe_outcomes_words() {
 #[gpui_kit::test]
 fn the_name_is_saved_after_sign_in_for_its_own_server_only(cx: &mut TestAppContext) {
     let rig = app_rig(cx, false);
-    rig.root.update(cx, |root, _| {
+    rig.root.update(cx, |root, cx| {
         // Typed on the connect step, for a server not signed in to yet: nothing is saved.
         root.server_change.named = Some("  My server  ".into());
         assert_eq!(
@@ -215,7 +215,7 @@ fn the_name_is_saved_after_sign_in_for_its_own_server_only(cx: &mut TestAppConte
             "chat.example.com"
         );
         // Signed in: saved with the address, trimmed.
-        root.remember_server_name("https://chat.example.com");
+        root.remember_server_name("https://chat.example.com", cx);
         assert_eq!(
             root.settings.get().name_for("https://chat.example.com"),
             Some("My server")
@@ -230,14 +230,14 @@ fn the_name_is_saved_after_sign_in_for_its_own_server_only(cx: &mut TestAppConte
             "another address has its own label"
         );
         // A later sign-in with no new name keeps the one saved.
-        root.remember_server_name("https://chat.example.com");
+        root.remember_server_name("https://chat.example.com", cx);
         assert_eq!(
             root.settings.get().name_for("https://chat.example.com"),
             Some("My server")
         );
         // A name that cleans to nothing is none.
         root.server_change.named = Some("   ".into());
-        root.remember_server_name("https://other.example.org");
+        root.remember_server_name("https://other.example.org", cx);
         assert_eq!(
             root.settings.get().name_for("https://other.example.org"),
             None

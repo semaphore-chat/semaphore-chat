@@ -276,7 +276,7 @@ impl AppRoot {
         match event {
             CallCardEvent::Placed(place) => {
                 let stored = stored_card(place);
-                self.update_settings(|settings| settings.call_card = Some(stored));
+                self.update_settings(cx, |settings| settings.call_card = Some(stored));
             }
             CallCardEvent::Open => {
                 if let Some(sid) = watch.as_ref().and_then(|watch| watch.track_sid(&voice)) {
@@ -291,7 +291,7 @@ impl AppRoot {
             }
             CallCardEvent::ToggleMute => {
                 if let Some(watch) = watch.filter(|watch| watch.kind == StreamKind::Screen) {
-                    self.toggle_share_mute(&voice, &watch.identity);
+                    self.toggle_share_mute(&voice, &watch.identity, cx);
                     cx.notify();
                 }
             }
@@ -299,7 +299,7 @@ impl AppRoot {
     }
 
     /// The card's Mute stream: the share's volume to 0, or back to what it was.
-    fn toggle_share_mute(&mut self, voice: &VoiceView, identity: &str) {
+    fn toggle_share_mute(&mut self, voice: &VoiceView, identity: &str, cx: &mut Context<Self>) {
         let Some(person) = voice
             .participants
             .iter()
@@ -310,10 +310,10 @@ impl AppRoot {
         let now = person.screen_share_volume_percent;
         if now == 0 {
             let back = unmuted_volume(self.calls.muted_from.remove(identity));
-            self.set_screen_share_volume(identity.to_owned(), back);
+            self.set_screen_share_volume(identity.to_owned(), back, cx);
         } else {
             self.calls.muted_from.insert(identity.to_owned(), now);
-            self.set_screen_share_volume(identity.to_owned(), 0);
+            self.set_screen_share_volume(identity.to_owned(), 0, cx);
         }
     }
 }

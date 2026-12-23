@@ -5,16 +5,17 @@ use super::{
     AppearanceSettings, CameraTestEvent, CameraTestState, ChangeServerDialog, ChangeServerPhase,
     DesktopAppSettings, DesktopAppState, DeviceLists, DeviceOption, EncoderOption, InputMode,
     LanguageSettings, LanguageState, LinkHandler, Openh264Status, PrivacySettings,
-    SessionsSettings, SettingsScreen, SettingsTab, VoiceLimits, VoiceVideoSettings,
-    VoiceVideoState,
+    SessionsSettings, SettingsNotice, SettingsScreen, SettingsTab, VoiceLimits, VoiceVideoSettings,
+    VoiceVideoState, settings_notice,
 };
 use crate::dms::stories::failed;
-use crate::kit::Severity;
+use crate::kit::{AppFrame, Island, Severity, Variant, text};
 use crate::messages::fixture::NOW_MS;
 use crate::panel::PanelClock;
 use crate::stories::Story;
 use crate::theme::{self, DEFAULT_BASE, ThemeInput};
 use crate::voice::{VideoFrames, test_card};
+use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
     AccentColor, Appearance, AppearanceView, CAMERA_TEST_TRACK_SID, LoadState,
@@ -455,8 +456,34 @@ fn shell_story(tab: Option<SettingsTab>, window: &mut Window, cx: &mut App) -> A
     .into()
 }
 
+/// The settings notice as the app shows it: in the frame's banner row, over the screen.
+struct NoticeStory(SettingsNotice);
+
+impl Render for NoticeStory {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        AppFrame::new(
+            Island::new("settings-notice-island")
+                .child(text(Variant::Body1, "The app, under the notice.")),
+        )
+        .banner(settings_notice(self.0, |_, _| {}))
+    }
+}
+
+fn notice_story(notice: SettingsNotice, cx: &mut App) -> AnyView {
+    cx.new(|_| NoticeStory(notice)).into()
+}
+
 pub fn stories() -> Vec<Story> {
     vec![
+        Story::new("settings-notice-newer-version", |_, _, cx| {
+            notice_story(SettingsNotice::NewerVersion, cx)
+        }),
+        Story::new("settings-notice-unreadable", |_, _, cx| {
+            notice_story(SettingsNotice::Unreadable, cx)
+        }),
+        Story::new("settings-notice-save-failed", |_, _, cx| {
+            notice_story(SettingsNotice::SaveFailed, cx)
+        }),
         // The shell.
         Story::new("settings-shell-notifications", |_, window, cx| {
             shell_story(Some(SettingsTab::Notifications), window, cx)

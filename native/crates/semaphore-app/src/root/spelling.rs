@@ -150,12 +150,12 @@ impl AppRoot {
             if !view.synced && kept != Some(&view.words) {
                 // A server without the dictionary: this device keeps it for the account.
                 let words = view.words.clone();
-                self.update_settings(|settings| {
+                self.update_settings(cx, |settings| {
                     settings.device_dictionaries.insert(key, words);
                 });
             } else if view.synced && !view.device_words_left && kept.is_some() {
                 // The server has it now and core has sent it what was kept here.
-                self.update_settings(|settings| {
+                self.update_settings(cx, |settings| {
                     settings.device_dictionaries.remove(&key);
                 });
             }
@@ -178,7 +178,7 @@ impl AppRoot {
         match event.clone() {
             LanguageEvent::Changed(state) => {
                 let locale = system_locale();
-                self.update_settings(|settings| choose(settings, &state, &locale));
+                self.update_settings(cx, |settings| choose(settings, &state, &locale));
                 configure(self.settings.get(), cx);
             }
             LanguageEvent::AddWord(word) => self.change_dictionary(word, true, cx),

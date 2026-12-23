@@ -142,6 +142,9 @@ pub struct AppRoot {
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
     settings_save: Option<Task<()>>,
+    saving: last_channel::Saving,
+    /// What the notice about the settings says, until dismissed.
+    settings_notice: Option<semaphore_ui::settings::SettingsNotice>,
     call_memory: rejoin::CallMemory,
     /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
     call_refresh: Option<Task<()>>,
@@ -347,6 +350,8 @@ impl AppRoot {
             }
         });
         let crash_notice = crash_notice::CrashNotice::open(config.crash_report.clone(), window, cx);
+        // A file this build leaves alone: said once, at the start of the run.
+        let settings_notice = settings_notice_for(settings.read_only());
         Self {
             crash_notice,
             server_change: Default::default(),
@@ -360,6 +365,8 @@ impl AppRoot {
             auth: None,
             shell: None,
             settings_save: None,
+            saving: Default::default(),
+            settings_notice,
             call_memory: Default::default(),
             call_refresh: None,
             pane: None,
@@ -431,11 +438,27 @@ impl AppRoot {
         self.settings.get()
     }
 
-    /// Changes the settings and saves them; a failed save is logged and the change kept in memory.
-    pub fn update_settings(&mut self, change: impl FnOnce(&mut crate::settings::Settings)) {
-        if let Err(error) = self.settings.update(change) {
-            log::warn!("saving the settings: {error}");
-        }
+    /// Changes the settings and saves them. A failed save keeps the change in memory, is retried,
+    /// and is said on screen if it goes on failing.
+    pub fn update_settings(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut crate::settings::Settings),
+    ) {
+        let result = self.settings.update(change);
+        self.settings_written(result, false, cx);
+    }
+
+    /// The notice about the settings, with its Dismiss button.
+    fn settings_notice_element(&self, root: WeakEntity<Self>) -> Option<AnyElement> {
+        let notice = self.settings_notice?;
+        Some(semaphore_ui::settings::settings_notice(
+            notice,
+            move |_, cx| {
+                root.update(cx, |root, cx| root.show_settings_notice(None, cx))
+                    .ok();
+            },
+        ))
     }
 
     /// A `semaphore://` link the OS handed over, already parsed: routed now, or kept until
@@ -1027,14 +1050,14 @@ impl AppRoot {
     }
 
     /// Remembers the server of a session that's signed in, for the next start to resume.
-    fn remember_server(&mut self) {
+    fn remember_server(&mut self, cx: &mut Context<Self>) {
         let Some(services) = &self.services else {
             return;
         };
         let Some(url) = services.backend.server_url() else {
             return;
         };
-        self.remember_server_name(&url);
+        self.remember_server_name(&url, cx);
         let Some(services) = &self.services else {
             return;
         };
@@ -1150,7 +1173,7 @@ impl AppRoot {
                 self.auth = None;
                 self.drop_onboarding_pages();
                 self.drop_connect_test();
-                self.remember_server();
+                self.remember_server(cx);
                 if self.shell.is_none() {
                     self.pane = Some(self.build_pane(window, cx));
                     self.shell = Some(self.build_shell(core.clone(), window, cx));
@@ -1167,7 +1190,7 @@ impl AppRoot {
                 if matches!(session, SessionState::SignedOut) {
                     files::store().clear();
                     // A call isn't rejoined after signing out.
-                    self.forget_call();
+                    self.forget_call(cx);
                 }
                 if let Some(players) = &self.players {
                     players.stop_all(cx);
@@ -1405,6 +1428,12 @@ impl AppRoot {
             root.read(cx).dm_aside(&props.route, cx)
         });
         let root_update_banner = self.update_banner_slot();
+        let notice_root = cx.entity().downgrade();
+        let settings_notice: semaphore_ui::shell::UpdateBannerSlot =
+            std::rc::Rc::new(move |_, cx: &mut App| {
+                let root = notice_root.upgrade()?;
+                root.read(cx).settings_notice_element(notice_root.clone())
+            });
         let last_channels = self.last_channels();
         let bar_root = cx.entity().downgrade();
         let card_root = cx.entity().downgrade();
@@ -1442,7 +1471,8 @@ impl AppRoot {
             .with_call_card(card)
             .with_route_sidebar(route_sidebar)
             .with_route_aside(route_aside)
-            .with_update_banner(root_update_banner);
+            .with_update_banner(root_update_banner)
+            .with_app_notice(settings_notice);
             match leave {
                 Some(leave) => shell.with_leave_community(leave),
                 None => shell,
@@ -1637,7 +1667,7 @@ impl AppRoot {
             VoiceRequest::CopyChannelLink => self.copy_voice_channel_link(cx),
             VoiceRequest::RememberCallView(prefs) => {
                 let stored = crate::voice::stored_call_view(prefs);
-                self.update_settings(|settings| settings.call_view = Some(stored));
+                self.update_settings(cx, |settings| settings.call_view = Some(stored));
             }
             VoiceRequest::OpenVoiceDebug => {
                 if !self.voice_debug_open() {
@@ -1646,7 +1676,7 @@ impl AppRoot {
             }
             VoiceRequest::Watching { watch, on } => self.set_watching(watch, on, cx),
             VoiceRequest::ScreenShareVolume { identity, percent } => {
-                self.set_screen_share_volume(identity, percent)
+                self.set_screen_share_volume(identity, percent, cx)
             }
             VoiceRequest::OpenShareDialog(kind) => {
                 let saved = self.settings.get().voice.screen_share;
@@ -1714,7 +1744,7 @@ impl AppRoot {
                                 model.set_resolution(choice);
                             }
                             root.refresh_share_upload();
-                            root.persist_share_settings();
+                            root.persist_share_settings(cx);
                             cx.notify();
                         })
                         .ok();
@@ -1725,7 +1755,7 @@ impl AppRoot {
                             model.set_fps(rate);
                         }
                         root.refresh_share_upload();
-                        root.persist_share_settings();
+                        root.persist_share_settings(cx);
                         cx.notify();
                     })
                     .ok();
@@ -1736,7 +1766,7 @@ impl AppRoot {
                             if let Some(model) = &mut root.share {
                                 model.set_audio(on);
                             }
-                            root.persist_share_settings();
+                            root.persist_share_settings(cx);
                             cx.notify();
                         })
                         .ok();
@@ -1799,12 +1829,12 @@ impl AppRoot {
     }
 
     /// Remembers the dialog's choices for the next share, in settings and for the engine.
-    fn persist_share_settings(&mut self) {
+    fn persist_share_settings(&mut self, cx: &mut Context<Self>) {
         let Some(model) = &self.share else {
             return;
         };
         let settings = share_settings_of(model);
-        self.update_settings(|s| s.voice.screen_share = settings);
+        self.update_settings(cx, |s| s.voice.screen_share = settings);
     }
 
     /// Share: closes the dialog and starts the share the dialog describes.
@@ -1816,7 +1846,7 @@ impl AppRoot {
             return;
         };
         let settings = share_settings_of(&model);
-        self.update_settings(|s| s.voice.screen_share = settings);
+        self.update_settings(cx, |s| s.voice.screen_share = settings);
         if let Some(voice) = &self.voice {
             voice.start_share(model.request());
         }
@@ -2086,6 +2116,19 @@ fn content(
     (element, stage_shown)
 }
 
+/// What a store that never writes is told as; a memory-only store (tests, rigs) is not a fault.
+fn settings_notice_for(
+    read_only: Option<crate::settings::ReadOnly>,
+) -> Option<semaphore_ui::settings::SettingsNotice> {
+    use crate::settings::ReadOnly;
+    use semaphore_ui::settings::SettingsNotice;
+    match read_only? {
+        ReadOnly::NewerVersion => Some(SettingsNotice::NewerVersion),
+        ReadOnly::Unreadable => Some(SettingsNotice::Unreadable),
+        ReadOnly::MemoryOnly => None,
+    }
+}
+
 /// What becomes of the pane's conversation while `route` draws something else: kept where Back
 /// returns to it (#1415), left where it is gone from the screen.
 fn hidden_as(route: &Route, centre_drawn: bool) -> Hidden {
@@ -2118,12 +2161,29 @@ impl Render for AppRoot {
         // The window's toast area over the app, at its foot (the root fills the window). The
         // shell's AppFrame places its own (in the main pane), so only the screens without one
         // (sign-in, onboarding, the loader) get this.
+        let content = self.render_app(window, cx).into_any_element();
+        // The shell has the settings notice in its own banner row; a screen without the shell
+        // gets a frame for it (which draws the toast region too).
+        let notice = self
+            .shell
+            .is_none()
+            .then(|| self.settings_notice_element(cx.entity().downgrade()))
+            .flatten();
+        let toasts = self.shell.is_none() && notice.is_none();
+        let content = match notice {
+            Some(notice) => {
+                semaphore_ui::kit::AppFrame::new(div().flex_1().min_h_0().w_full().child(content))
+                    .banner(notice)
+                    .into_any_element()
+            }
+            None => content,
+        };
         let app = div()
             .size_full()
             .relative()
-            .child(self.render_app(window, cx))
+            .child(content)
             .children(self.crash_notice.dialog.clone())
-            .when(self.shell.is_none(), |app| {
+            .when(toasts, |app| {
                 app.child(semaphore_ui::kit::ToastRegion::new())
             });
         semaphore_ui::kit::BehaviourRoot::new(app).focus_sink(&sink)
@@ -2402,3 +2462,5 @@ mod crash_notice_tests;
 mod downloads_tests;
 #[cfg(test)]
 mod reopen_tests;
+#[cfg(test)]
+mod settings_notice_tests;
