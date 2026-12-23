@@ -350,7 +350,200 @@ fn rebasing_keeps_what_was_changed() {
     let changed = context.set_override(&draft(false), Some("member"), CREATE, OverrideState::Deny);
     let mut newer = changed.base.clone();
     newer.revision = Some("r2".into());
-    let rebased = rebase(&changed, newer);
+    let rebased = context.rebase(&changed, newer);
     assert_eq!(rebased.base.revision.as_deref(), Some("r2"));
     assert_eq!(rebased.rows, changed.rows);
+}
+
+// --- Rebasing after a 409: the three-way merge ---
+
+fn role_row(id: &str, allow: &[&str], deny: &[&str]) -> OverwriteRow {
+    OverwriteRow {
+        target: OverwriteTarget::Role {
+            role_id: id.into(),
+            name: id.into(),
+        },
+        allow: everyone_of(allow),
+        deny: everyone_of(deny),
+        role_missing: false,
+    }
+}
+
+/// A draft of a public channel that stores `rows`.
+fn draft_of(rows: Vec<OverwriteRow>) -> AccessDraft {
+    let context = context(true);
+    let mut base = draft(false).base;
+    base.detected = detect_editor(&rows, &context.roles, &context.actor);
+    base.rows = rows;
+    draft_from("chan", base)
+}
+
+/// What another admin saved over `draft`'s base.
+fn theirs(draft: &AccessDraft, rows: Vec<OverwriteRow>, private: bool) -> AccessBase {
+    let mut base = draft_of(rows).base;
+    base.revision = Some("r2".into());
+    base.is_private = private;
+    base.server_private = Some(private);
+    assert_ne!(base.revision, draft.base.revision);
+    base
+}
+
+fn state_in(context: &Context, draft: &AccessDraft, role: &str, action: &str) -> OverrideState {
+    state_of(&context.preview(draft).overwrites, Some(role), action)
+}
+
+#[test]
+fn a_merge_keeps_both_admins_advanced_changes() {
+    let context = context(true);
+    let mine = context.set_override(
+        &draft_of(vec![]),
+        Some("member"),
+        CREATE,
+        OverrideState::Deny,
+    );
+    let base = theirs(&mine, vec![role_row("admin", &[VIEW], &[])], false);
+    let merged = context.rebase(&mine, base);
+    assert_eq!(
+        state_in(&context, &merged, "member", CREATE),
+        OverrideState::Deny
+    );
+    assert_eq!(
+        state_in(&context, &merged, "admin", VIEW),
+        OverrideState::Allow,
+        "theirs is kept"
+    );
+    assert_eq!(context.preview(&merged).view_allowed, ["admin"]);
+}
+
+#[test]
+fn a_merge_takes_the_drafts_value_where_it_differs_and_inherit_counts() {
+    let context = context(true);
+    let start = draft_of(vec![role_row("member", &[CREATE], &[])]);
+    let mine = context.set_override(&start, Some("member"), CREATE, OverrideState::Inherit);
+    // They keep my removed allow and add another.
+    let base = theirs(
+        &mine,
+        vec![role_row("member", &[CREATE, "SPEAK"], &[])],
+        false,
+    );
+    let merged = context.rebase(&mine, base);
+    assert_eq!(
+        state_in(&context, &merged, "member", CREATE),
+        OverrideState::Inherit
+    );
+    assert_eq!(
+        state_in(&context, &merged, "member", "SPEAK"),
+        OverrideState::Allow
+    );
+}
+
+#[test]
+fn a_merge_keeps_their_rows_beside_a_picked_preset() {
+    let context = context(true);
+    let mut mine = draft_of(vec![]);
+    mine.preset = ChannelPreset::ReadOnly;
+    mine.post_role_ids = vec!["mod".into()];
+    let written = context.preview(&mine).overwrites;
+    assert!(!written.is_empty());
+    let base = theirs(&mine, vec![role_row("member", &[], &["SPEAK"])], false);
+    let merged = context.rebase(&mine, base);
+    let preview = context.preview(&merged);
+    for row in &written {
+        for action in &row.deny {
+            assert_eq!(
+                state_of(&preview.overwrites, target_of(row), action),
+                OverrideState::Deny,
+                "{action}"
+            );
+        }
+    }
+    assert_eq!(
+        state_in(&context, &merged, "member", "SPEAK"),
+        OverrideState::Deny
+    );
+    assert_eq!(preview.preset, ChannelPreset::Custom, "detected again");
+}
+
+#[test]
+fn a_merge_keeps_their_view_of_one_role_beside_my_view_of_another() {
+    let context = context(true);
+    let mine = context.set_view(&draft_of(vec![]), "member", true);
+    let base = theirs(&mine, vec![role_row("admin", &[VIEW], &[])], false);
+    let preview = context.preview(&context.rebase(&mine, base));
+    assert_eq!(preview.view_allowed, ["admin", "member"]);
+}
+
+#[test]
+fn a_merge_is_clean_when_nothing_of_mine_is_left() {
+    let context = context(true);
+    let mut mine = context.set_override(
+        &draft_of(vec![]),
+        Some("member"),
+        CREATE,
+        OverrideState::Deny,
+    );
+    mine.is_private = Some(true);
+    let base = theirs(&mine, vec![role_row("member", &[], &[CREATE])], true);
+    let merged = context.rebase(&mine, base);
+    assert!(!context.preview(&merged).dirty);
+}
+
+#[test]
+fn a_merge_takes_the_privacy_switch_the_same_way() {
+    let context = context(true);
+    let untouched = context.set_override(
+        &draft_of(vec![]),
+        Some("member"),
+        CREATE,
+        OverrideState::Deny,
+    );
+    let merged = context.rebase(&untouched, theirs(&untouched, vec![], true));
+    assert!(context.preview(&merged).is_private);
+    assert!(!context.preview(&merged).privacy_changed);
+    let mut touched = draft_of(vec![]);
+    touched.is_private = Some(true);
+    let merged = context.rebase(&touched, theirs(&touched, vec![], false));
+    assert!(context.preview(&merged).privacy_changed);
+}
+
+#[test]
+fn a_merge_drops_a_deleted_roles_row_and_keeps_a_new_roles() {
+    let mut context = context(true);
+    let mine = context.set_override(
+        &draft_of(vec![]),
+        Some("member"),
+        CREATE,
+        OverrideState::Deny,
+    );
+    // "member" is deleted; "guests" is new.
+    context.roles.retain(|role| role.id != "member");
+    context.roles.push(Role {
+        id: "guests".into(),
+        name: "guests".into(),
+        position: 40,
+        actions: Vec::new(),
+    });
+    let base = theirs(&mine, vec![role_row("guests", &[VIEW], &[])], false);
+    let merged = context.rebase(&mine, base);
+    let rows = context.preview(&merged).overwrites;
+    assert_eq!(
+        rows.iter().map(target_of).collect::<Vec<_>>(),
+        [Some("guests")]
+    );
+    assert!(!context.preview(&merged).dirty);
+}
+
+// --- Coverage the review named ---
+
+#[test]
+fn taking_away_the_role_that_shows_me_a_private_channel_is_said() {
+    let mut context = context(true);
+    context.actor.role_ids = ["mod".to_owned(), "member".to_owned()].into();
+    context.on_list = false;
+    let mut start = draft_of(vec![role_row("member", &[VIEW], &[])]);
+    start.base.is_private = true;
+    let without = context.set_view(&start, "member", false);
+    assert!(context.preview(&without).hides_me);
+    context.on_list = true;
+    assert!(!context.preview(&without).hides_me);
 }

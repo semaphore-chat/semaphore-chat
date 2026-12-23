@@ -18,6 +18,7 @@ const COMMUNITY: &str = "comm";
 const VOICE: &str = "00000000-0000-4000-8000-000000000001";
 const ROLE_ID: &str = "00000000-0000-4000-8000-0000000000aa";
 const BOB: &str = "00000000-0000-4000-8000-0000000000b0";
+const CHANNEL: &str = "chan";
 
 /// Every action a `CommunityCaps` flag reads.
 const ADMIN: &[&str] = &[
@@ -825,6 +826,374 @@ async fn a_conflicting_access_save_says_so_and_the_draft_rebases_onto_theirs() {
     let rebased = rig.core.rebase_access_draft(draft.clone());
     assert_eq!(rebased.base.revision.as_deref(), Some("r2"));
     assert_eq!(rebased.rows, draft.rows);
+}
+
+// --- Channel access: what a save sends ---
+
+/// An owner with `#general` open and its stored set answered.
+async fn access_rig(private: bool, stored: Value) -> Rig {
+    let mut rig = owner_with(|rig| {
+        rig.backend.channels.lock().unwrap().push(json!({
+            "id": CHANNEL, "name": "general", "communityId": COMMUNITY, "type": "TEXT",
+            "position": 0, "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": private,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        }))
+    })
+    .await;
+    script_me(&rig, &[]);
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    rig.backend.w5b.answer("overwrites chan", stored);
+    rig.core.channel_overwrites(CHANNEL.into());
+    rig.core.access_draft(CHANNEL.into());
+    rig.settle().await;
+    rig
+}
+
+fn current_server(private: bool) -> Value {
+    json!({ "channelId": CHANNEL, "preset": "NORMAL", "overwrites": [], "revision": "r1",
+        "isPrivate": private, "overridableActions": ["READ_CHANNEL", "CREATE_MESSAGE"] })
+}
+
+fn old_server() -> Value {
+    json!({ "channelId": CHANNEL, "preset": "NORMAL", "overwrites": [] })
+}
+
+fn channel_json(private: bool) -> Value {
+    json!({ "id": CHANNEL, "name": "general", "communityId": COMMUNITY, "type": "TEXT",
+        "position": 0, "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": private,
+        "createdAt": "2026-09-22T18:00:00.000Z" })
+}
+
+fn puts(rig: &Rig) -> Vec<Value> {
+    rig.backend
+        .w5b
+        .calls()
+        .iter()
+        .filter_map(|call| call.strip_prefix("replace_overwrites chan "))
+        .map(|body| serde_json::from_str(body).unwrap())
+        .collect()
+}
+
+fn patches(rig: &Rig) -> Vec<String> {
+    rig.backend
+        .w4
+        .calls()
+        .into_iter()
+        .filter(|call| call.starts_with("update_channel"))
+        .collect()
+}
+
+/// A draft that denies @everyone posting, and switches the privacy if `private` says.
+fn drafted(rig: &Rig, private: Option<bool>) -> semaphore_core::model::AccessDraft {
+    let draft = rig.core.access_draft(CHANNEL.into()).expect("loaded");
+    let mut draft =
+        rig.core
+            .set_access_override(draft, None, "CREATE_MESSAGE".into(), OverrideState::Deny);
+    draft.is_private = private;
+    draft
+}
+
+fn deny_everyone() -> Value {
+    json!([{ "allow": [], "deny": ["CREATE_MESSAGE"], "targetType": "EVERYONE" }])
+}
+
+fn answer_save(rig: &Rig) {
+    rig.backend.w5b.answer(
+        "replace_overwrites",
+        json!({ "channelId": CHANNEL, "preset": "CUSTOM", "overwrites": [] }),
+    );
+}
+
+#[tokio::test]
+async fn a_save_of_overrides_alone_sends_one_put_with_what_it_expects() {
+    let mut rig = access_rig(false, current_server(false)).await;
+    answer_save(&rig);
+    let draft = drafted(&rig, None);
+    rig.core.save_channel_access(draft).await.unwrap();
+    rig.settle().await;
+    assert_eq!(
+        puts(&rig),
+        [
+            json!({ "expectedIsPrivate": false, "expectedRevision": "r1", "includesView": true,
+            "overwrites": deny_everyone(), "preset": "CUSTOM" })
+        ]
+    );
+    assert!(patches(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn a_save_of_privacy_and_view_is_one_put() {
+    let mut rig = access_rig(false, current_server(false)).await;
+    answer_save(&rig);
+    // A role whose id the wire takes.
+    let mut roles = all_roles();
+    roles["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(role_json(ROLE_ID, 200, MEMBER));
+    rig.backend.w5b.answer("roles comm", roles);
+    rig.core.ingest(event(
+        "roleCreated",
+        json!({ "communityId": COMMUNITY, "roleId": ROLE_ID, "roleName": "extra" }),
+    ));
+    rig.settle().await;
+    let draft = rig.core.access_draft(CHANNEL.into()).unwrap();
+    let mut draft = rig.core.set_access_view(draft, ROLE_ID.into(), true);
+    draft.is_private = Some(true);
+    rig.core.save_channel_access(draft).await.unwrap();
+    rig.settle().await;
+    assert_eq!(
+        puts(&rig),
+        [
+            json!({ "expectedIsPrivate": false, "expectedRevision": "r1", "includesView": true,
+            "isPrivate": true, "preset": "NORMAL",
+            "overwrites": [{ "allow": ["READ_CHANNEL"], "deny": [], "roleId": ROLE_ID,
+                "targetType": "ROLE" }] })
+        ]
+    );
+    assert!(patches(&rig).is_empty());
+}
+
+#[tokio::test]
+async fn an_old_server_takes_the_privacy_and_the_permissions_apart() {
+    for (private, want) in [(false, true), (true, false)] {
+        let mut rig = access_rig(private, old_server()).await;
+        answer_save(&rig);
+        rig.backend.w4.answer("update_channel", channel_json(want));
+        let draft = drafted(&rig, Some(want));
+        rig.core.save_channel_access(draft).await.unwrap();
+        rig.settle().await;
+        assert_eq!(
+            puts(&rig),
+            [json!({ "overwrites": deny_everyone(), "preset": "CUSTOM" })]
+        );
+        assert_eq!(
+            patches(&rig),
+            [format!("update_channel chan {{\"isPrivate\":{want}}}")]
+        );
+    }
+}
+
+/// Opening a channel: the permissions are written first, so a refusal leaves it private.
+#[tokio::test]
+async fn a_refused_old_server_save_does_not_open_the_channel() {
+    let mut rig = access_rig(true, old_server()).await;
+    rig.backend
+        .w5b
+        .fail_next("replace_overwrites", refusal(403, "Not above you"));
+    rig.backend.w4.answer("update_channel", channel_json(false));
+    let draft = drafted(&rig, Some(false));
+    let error = rig.core.save_channel_access(draft).await.unwrap_err();
+    assert!(error.to_string().contains("Not above you"), "{error}");
+    assert!(patches(&rig).is_empty(), "{:?}", patches(&rig));
+}
+
+#[tokio::test]
+async fn a_half_finished_save_says_which_half_was_saved() {
+    // Opening: the permissions landed, the channel did not.
+    let mut rig = access_rig(true, old_server()).await;
+    answer_save(&rig);
+    rig.backend
+        .w4
+        .fail_next("update_channel", refusal(500, "boom"));
+    let draft = drafted(&rig, Some(false));
+    let error = rig.core.save_channel_access(draft).await.unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("The permissions were saved, but the channel wasn't."),
+        "{error}"
+    );
+    rig.settle().await;
+    assert_eq!(puts(&rig).len(), 1);
+
+    // Hiding: the channel landed, the permissions did not; the server's reason follows a 403.
+    let mut rig = access_rig(false, old_server()).await;
+    rig.backend.w4.answer("update_channel", channel_json(true));
+    rig.backend
+        .w5b
+        .fail_next("replace_overwrites", refusal(403, "Not above you"));
+    let reads = rig.backend.w5b.count("overwrites");
+    let draft = drafted(&rig, Some(true));
+    let error = rig.core.save_channel_access(draft).await.unwrap_err();
+    assert!(
+        error.to_string().contains(
+            "The channel was saved, but its permissions weren't. Try again. Not above you"
+        ),
+        "{error}"
+    );
+    rig.settle().await;
+    assert_eq!(patches(&rig).len(), 1);
+    assert!(rig.backend.w5b.count("overwrites") > reads, "read again");
+}
+
+#[tokio::test]
+async fn a_row_of_a_role_not_yet_known_holds_the_save_until_the_roles_are_read() {
+    let mut rig = access_rig(false, current_server(false)).await;
+    let mut stored = current_server(false);
+    stored["overwrites"] = json!([{ "targetType": "ROLE", "roleId": "contractors",
+        "allow": [], "deny": ["READ_CHANNEL"] }]);
+    let draft = drafted(&rig, None);
+    rig.backend.w5b.answer("overwrites chan", stored);
+    rig.core.ingest(event(
+        "channelPermissionsUpdated",
+        json!({ "channelId": CHANNEL, "communityId": COMMUNITY }),
+    ));
+    let reads = rig.backend.w5b.count("roles");
+    rig.settle().await;
+    rig.core.channel_overwrites(CHANNEL.into());
+    assert!(rig.core.access_draft(CHANNEL.into()).is_none());
+    assert!(!rig.core.access_preview(draft.clone()).dirty, "Save is off");
+    assert!(rig.core.save_channel_access(draft).await.is_err());
+    assert!(puts(&rig).is_empty());
+
+    let mut roles = all_roles();
+    roles["roles"]
+        .as_array_mut()
+        .unwrap()
+        .push(role_json("contractors", 200, MEMBER));
+    rig.backend.w5b.answer("roles comm", roles);
+    rig.settle().await;
+    assert!(rig.backend.w5b.count("roles") > reads, "roles read again");
+    assert!(rig.core.access_draft(CHANNEL.into()).is_some());
+}
+
+#[tokio::test]
+async fn a_channel_the_loaded_capabilities_leave_out_is_one_i_cant_view() {
+    let mut rig = owner_with(|rig| {
+        rig.backend
+            .channels
+            .lock()
+            .unwrap()
+            .push(channel_json(false));
+        *rig.backend.capabilities.lock().unwrap() =
+            Some(json!({ "communityId": COMMUNITY, "channels": [] }));
+    })
+    .await;
+    script_me(&rig, &[]);
+    rig.core.channels(COMMUNITY.into());
+    rig.core.member_source(CHANNEL.into());
+    rig.settle().await;
+    rig.core.member_source(CHANNEL.into());
+    rig.settle().await;
+    rig.backend
+        .w5b
+        .answer("overwrites chan", current_server(false));
+    rig.core.channel_overwrites(CHANNEL.into());
+    rig.settle().await;
+    assert!(!rig.core.channel_overwrites(CHANNEL.into()).can_view);
+    let (context, _) = rig.core.access_editor(CHANNEL.into()).expect("loaded");
+    assert!(!context.can_view);
+}
+
+#[tokio::test]
+async fn a_member_list_with_no_source_yet_is_loading_and_reads_nothing() {
+    let mut rig = owner_with(|rig| {
+        rig.backend
+            .channels
+            .lock()
+            .unwrap()
+            .push(channel_json(true));
+    })
+    .await;
+    // The channel list, which says whose members it shows, has not been read.
+    let view = rig.core.channel_members(CHANNEL.into());
+    assert_eq!(view.state, LoadState::Loading);
+    assert!(view.members.is_empty());
+    assert_eq!(
+        rig.core.member_source(CHANNEL.into()),
+        semaphore_core::model::MemberSource::Pending
+    );
+    // Nothing was asked for while it was pending.
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("private_members"), 0);
+}
+
+#[tokio::test]
+async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_them_again() {
+    let mut rig = owner_with(|rig| {
+        rig.backend
+            .channels
+            .lock()
+            .unwrap()
+            .push(channel_json(true));
+        *rig.backend.capabilities.lock().unwrap() = Some(json!({ "communityId": COMMUNITY,
+            "channels": [{ "channelId": CHANNEL, "view": true, "post": true, "attach": true,
+                "react": true, "connect": true, "speak": true, "video": true, "share": true,
+                "threadReply": true, "managePermissions": true, "postingRoleNames": [],
+                "restricted": true }] }));
+    })
+    .await;
+    rig.backend.w4.answer(
+        "viewers",
+        json!({ "communityId": COMMUNITY, "members": [] }),
+    );
+    rig.core.channels(COMMUNITY.into());
+    rig.core.member_source(CHANNEL.into());
+    rig.settle().await;
+    rig.core.channel_members(CHANNEL.into());
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("viewers"), 1);
+    assert_eq!(rig.backend.w4.count("private_members"), 0);
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "moderator", "roleName": "moderator" }),
+    ));
+    rig.settle().await;
+    assert_eq!(rig.backend.w4.count("viewers"), 2);
+
+    rig.backend
+        .w4
+        .fail_next("viewers", refusal(403, "Not yours to see"));
+    rig.core.ingest(event(
+        "roleUpdated",
+        json!({ "communityId": COMMUNITY, "roleId": "moderator", "roleName": "moderator" }),
+    ));
+    rig.settle().await;
+    assert!(
+        matches!(
+            rig.core.channel_members(CHANNEL.into()).state,
+            LoadState::Failed { .. }
+        ),
+        "a refusal is a failure, not the community's list"
+    );
+}
+
+#[tokio::test]
+async fn capabilities_that_cant_be_read_dont_leave_the_member_list_loading() {
+    let mut rig = owner_with(|rig| {
+        rig.backend
+            .channels
+            .lock()
+            .unwrap()
+            .push(channel_json(true));
+        *rig.backend.capabilities_error.lock().unwrap() = Some(refusal(500, "boom"));
+    })
+    .await;
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    // A permissions change forgets the failure; the next read asks, and fails, again.
+    rig.core.ingest(event(
+        "channelPermissionsUpdated",
+        json!({ "channelId": CHANNEL, "communityId": COMMUNITY }),
+    ));
+    rig.settle().await;
+    rig.core.member_source(CHANNEL.into());
+    let events = rig.settle().await;
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            CoreEvent::ViewChanged {
+                view: ViewKey::Channels { .. }
+            }
+        )),
+        "the lists waiting on it read again: {events:?}"
+    );
+    assert_eq!(
+        rig.core.member_source(CHANNEL.into()),
+        semaphore_core::model::MemberSource::Channel
+    );
 }
 
 // --- Being moderated ---

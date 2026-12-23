@@ -906,18 +906,7 @@ impl Core {
             });
             let can_view = community_id
                 .as_ref()
-                .and_then(|community_id| {
-                    state
-                        .cache
-                        .capabilities(&shared::scoped(shared::CAPABILITIES, community_id))
-                })
-                .and_then(|caps| {
-                    caps.channels
-                        .iter()
-                        .find(|c| c.channel_id == channel_id)
-                        .map(|c| c.view)
-                })
-                .unwrap_or(true);
+                .is_none_or(|community_id| state.can_view_channel(community_id, &channel_id));
             let actor = super::overwrites::Actor {
                 held: (!me.owner).then(|| me.actions.clone()),
                 best: (!me.owner).then_some(me.best),

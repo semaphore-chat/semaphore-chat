@@ -1058,11 +1058,13 @@ impl ConversationPane {
                     }
                 }
             }
-            // A community's mention groups arrived, or a DM's members: suggestions the composer
-            // asked for and found missing.
-            CoreEvent::ViewChanged {
-                view: ViewKey::AliasGroups { .. },
-            } => self.refresh_composer(cx),
+            // A community's mention groups arrived, or who sees the channel on screen:
+            // suggestions the composer asked for and found missing.
+            CoreEvent::ViewChanged { view }
+                if suggestions_arrived(view, self.channel_id().as_deref()) =>
+            {
+                self.refresh_composer(cx)
+            }
             // A DM's members, or my block list: suggestions, and whether the partner is blocked.
             CoreEvent::ViewChanged {
                 view: ViewKey::DirectMessages | ViewKey::Friends,
@@ -1395,6 +1397,15 @@ impl Render for ConversationPane {
             .child(pane)
             .children(picker)
             .children(self.announce.node("pane-announcer", Live::Polite))
+    }
+}
+
+/// Whether a changed view may answer suggestions the composer asked for and found missing.
+fn suggestions_arrived(view: &ViewKey, channel: Option<&str>) -> bool {
+    match view {
+        ViewKey::AliasGroups { .. } => true,
+        ViewKey::PrivateMembers { channel_id } => channel == Some(channel_id.as_str()),
+        _ => false,
     }
 }
 
@@ -2360,6 +2371,20 @@ mod tests {
             "the main box reopens without stealing focus"
         );
         assert!(!composer_focus(&rig, cx, &main));
+    }
+
+    #[test]
+    fn suggestions_that_arrive_late_reach_the_composer() {
+        let viewers = |channel: &str| ViewKey::PrivateMembers {
+            channel_id: channel.into(),
+        };
+        assert!(suggestions_arrived(&viewers("ch1"), Some("ch1")));
+        assert!(!suggestions_arrived(&viewers("ch2"), Some("ch1")));
+        assert!(!suggestions_arrived(&viewers("ch1"), None));
+        let groups = ViewKey::AliasGroups {
+            community_id: "c1".into(),
+        };
+        assert!(suggestions_arrived(&groups, Some("ch1")));
     }
 
     #[test]

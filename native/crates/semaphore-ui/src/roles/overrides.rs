@@ -24,7 +24,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::commands::overwrites::{Context as Rules, draft_from, rebase};
+use semaphore_core::commands::overwrites::{
+    Context as Rules, SAVED_CHANNEL_NOT_PERMISSIONS, SAVED_PERMISSIONS_NOT_CHANNEL, draft_from,
+};
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessPreview, AdminAction, AdminActionKind, ChannelOverwritesView,
     LoadState,
@@ -62,6 +64,8 @@ pub struct ChannelOverrides {
     /// The last save was refused because the set changed: core's words for it, shown with the
     /// set as it is now while the draft still differs from it.
     conflict: Option<String>,
+    /// The last save only half landed: the draft moves onto what is stored now.
+    half_saved: bool,
 }
 
 impl EventEmitter<ChannelOverridesEvent> for ChannelOverrides {}
@@ -78,6 +82,7 @@ impl ChannelOverrides {
             select: None,
             pending: None,
             conflict: None,
+            half_saved: false,
         }
     }
 
@@ -98,16 +103,21 @@ impl ChannelOverrides {
                 Outcome::Waiting => {}
                 Outcome::Failed => {
                     // Refused as changed: the set is read again, and the draft moves onto it.
-                    if let Some(error) = failure(&view.op, &pending.action)
-                        && error.code == "CONFLICT"
-                    {
-                        self.conflict = Some(error.message.clone());
+                    if let Some(error) = failure(&view.op, &pending.action) {
+                        if error.code == "CONFLICT" {
+                            self.conflict = Some(error.message.clone());
+                        }
+                        self.half_saved =
+                            [SAVED_CHANNEL_NOT_PERMISSIONS, SAVED_PERMISSIONS_NOT_CHANNEL]
+                                .iter()
+                                .any(|said| error.message.starts_with(said));
                     }
                     self.pending = None;
                 }
                 Outcome::Succeeded => {
                     self.pending = None;
                     self.conflict = None;
+                    self.half_saved = false;
                     self.draft = None;
                 }
             }
@@ -117,22 +127,22 @@ impl ChannelOverrides {
             let next = match self.draft.take() {
                 // Untouched: it follows what is stored.
                 Some(draft) if rules.preview(&draft).dirty => {
-                    let moved = draft.base.revision != base.revision
-                        || draft.base.is_private != base.is_private;
-                    if self.conflict.is_some() && !self.view.rereading && moved {
-                        rebase(&draft, base.clone())
+                    if (self.conflict.is_some() || self.half_saved)
+                        && !self.view.rereading
+                        && draft.base != base
+                    {
+                        rules.rebase(&draft, base.clone())
                     } else {
                         draft
                     }
                 }
                 _ => draft_from(&self.channel_id, base.clone()),
             };
-            // Theirs is what was chosen: the refusal is over.
-            if !self.view.rereading && !rules.preview(&next).dirty {
-                self.conflict = None;
-            }
             self.draft = Some(next);
             self.access = Some((rules, base));
+        } else {
+            // It can't be edited just now; the draft is kept for when it can.
+            self.access = None;
         }
         cx.notify();
     }
@@ -296,6 +306,7 @@ impl ChannelOverrides {
         };
         self.pending = Some(Pending::new(self.action(), &self.view.op));
         self.conflict = None;
+        self.half_saved = false;
         cx.emit(ChannelOverridesEvent::Save {
             draft: Box::new(draft),
         });
@@ -305,6 +316,7 @@ impl ChannelOverrides {
     /// Drops the draft for the stored set, after a refusal.
     pub(crate) fn use_theirs(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
+        self.half_saved = false;
         if let Some((_, base)) = &self.access {
             self.draft = Some(draft_from(&self.channel_id, base.clone()));
         }
@@ -745,24 +757,21 @@ impl Render for ChannelOverrides {
         };
         let busy = self.busy();
         let reading_again = self.reading_again();
-        let conflict = self
-            .conflict
-            .clone()
-            .filter(|_| preview.dirty)
-            .map(|message| {
-                if reading_again {
-                    return Alert::new("roles-overrides-conflict", Severity::Danger, message);
-                }
-                let entity = cx.weak_entity();
-                Alert::new(
-                    "roles-overrides-conflict",
-                    Severity::Danger,
-                    format!("{message}\nNow saved:\n{}", self.stored_lines().join("\n")),
-                )
-                .action("Use theirs", move |_, cx| {
-                    entity.update(cx, |view, cx| view.use_theirs(cx)).ok();
-                })
-            });
+        // Said even when theirs already has everything that was changed here.
+        let conflict = self.conflict.clone().map(|message| {
+            if reading_again {
+                return Alert::new("roles-overrides-conflict", Severity::Danger, message);
+            }
+            let entity = cx.weak_entity();
+            Alert::new(
+                "roles-overrides-conflict",
+                Severity::Danger,
+                format!("{message}\nNow saved:\n{}", self.stored_lines().join("\n")),
+            )
+            .action("Use theirs", move |_, cx| {
+                entity.update(cx, |view, cx| view.use_theirs(cx)).ok();
+            })
+        });
         // A refusal for a changed set is the alert above.
         let error = failure(&self.view.op, &self.action())
             .filter(|error| error.code != "CONFLICT")

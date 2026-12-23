@@ -407,6 +407,12 @@ impl State {
         if key.op() == keys::PRESENCE {
             views.extend(self.private_member_views(None));
         }
+        // Whose list a channel's member list shows waits for the capabilities, failed or not.
+        if key.op() == keys::CAPABILITIES {
+            views.push(ViewKey::Channels {
+                community_id: key.segments.get(1).cloned().unwrap_or_default(),
+            });
+        }
         views
     }
 

@@ -5,6 +5,7 @@
 //! assignment dialog; and a channel's presets in each state. `rigs/shot/scripts/w5-roles.steps`
 //! renders them on a desktop and a phone.
 
+use semaphore_core::commands::overwrites::ACCESS_CONFLICT;
 use super::fixtures::{access_for, current};
 use super::{ChannelOverrides, RoleAssignmentDialog, RolesPanel};
 use crate::kit::{Variant, spacing, text};
@@ -724,6 +725,49 @@ fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
         editor.choose(super::Card::ReadOnly, cx);
         editor.save(cx);
     })
+}
+
+/// Read-only chosen and saved, refused because another admin had just saved the same: nothing
+/// of the choice is left to save.
+fn refused_save_already_theirs(cx: &mut App) -> AnyView {
+    let mut refused = failed(K::ReplaceOverwrites, Some("ch-1"), ACCESS_CONFLICT);
+    if let Some(error) = refused.error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    let before = ready(
+        Viewer::Owner,
+        Vec::new(),
+        detected(ChannelPreset::Normal, &[], true),
+    );
+    let inner: AnyView = cx
+        .new(|cx| {
+            let mut editor = ChannelOverrides::new("ch-1".into());
+            let access = access_for(&before);
+            editor.set_overwrites(before.clone(), Some(access), cx);
+            editor.choose(super::Card::ReadOnly, cx);
+            let written = editor.preview().expect("loaded").overwrites;
+            editor.save(cx);
+            let mut theirs = ChannelOverwritesView {
+                overwrites: written,
+                preset: ChannelPreset::ReadOnly,
+                detected: detected(ChannelPreset::ReadOnly, &[], false),
+                revision: Some("revision-2".into()),
+                op: op(vec![refused.clone()]),
+                ..before
+            };
+            // The end of the save the editor sent above.
+            theirs.op.finished.push(AdminActionOutcome {
+                action: refused.action,
+                seq: 1,
+                error: refused.error,
+                merged: false,
+            });
+            let access = access_for(&theirs);
+            editor.set_overwrites(theirs, Some(access), cx);
+            editor
+        })
+        .into();
+    framed(inner, true, cx)
 }
 
 use AdminActionKind as K;
@@ -1446,6 +1490,9 @@ pub(super) fn all() -> Vec<Story> {
             refused_save(LoadState::Ready, false, cx)
         }),
         // Refused, and the set not read again yet: nothing is "Now saved", Save is off.
+        ("overrides-conflict-nothing-left", |_, _, cx| {
+            refused_save_already_theirs(cx)
+        }),
         ("overrides-conflict-reading", |_, _, cx| {
             refused_save(LoadState::Ready, true, cx)
         }),

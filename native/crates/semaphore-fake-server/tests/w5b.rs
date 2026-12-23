@@ -818,6 +818,16 @@ async fn view_and_privacy_are_saved_together_and_older_servers_refuse_them() {
     assert!(body.get("isPrivate").is_none(), "{body}");
     let (status, _) = put(&client, &base, &path, change(true)).await;
     assert_eq!(status, 400);
+    // Nor a revision: it sends none and takes none.
+    assert!(body.get("revision").is_none(), "{body}");
+    let (status, body) = put(
+        &client,
+        &base,
+        &path,
+        json!({ "preset": "NORMAL", "overwrites": [], "expectedRevision": "r1" }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
     let (status, _) = get(&client, &base, &viewers).await;
     assert_eq!(status, 404);
 }
@@ -972,4 +982,47 @@ async fn moderate_as_acts_with_the_moderators_own_checks_and_events() {
         let (status, _) = control(body).await;
         assert_eq!(status, 400);
     }
+}
+
+/// As the backend: a channel the caller can't view isn't in their capabilities at all.
+#[tokio::test]
+async fn capabilities_leave_hidden_channels_out() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let general = id("cc-general");
+    let path = format!("/api/channels/community/{couch}/permissions/me");
+    let listed = |body: &Value| {
+        body["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|channel| channel["channelId"] == general.as_str())
+    };
+    let (status, body) = get(&client, &base, &path).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(listed(&body), "{body}");
+    let (status, role) = post(
+        &client,
+        &base,
+        &format!("/api/roles/community/{couch}"),
+        json!({ "name": "Guest", "position": 50, "actions": ["READ_CHANNEL"] }),
+    )
+    .await;
+    assert_eq!(status, 201, "{role}");
+    let role = role["id"].as_str().unwrap().to_owned();
+    let (status, body) = put(
+        &client,
+        &base,
+        &format!("/api/channels/{general}/overwrites"),
+        json!({ "preset": "CUSTOM", "includesView": true, "overwrites": [
+            { "targetType": "ROLE", "roleId": role, "allow": [], "deny": ["READ_CHANNEL"] }
+        ] }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    server.act_as(&couch, Some(&id("u-marcus")), &[&role]);
+    let marcus = bearer_for(&client, &base, "dropbear", &id("u-marcus")).await;
+    let (status, body) = send(&client, reqwest::Method::GET, &base, &path, &marcus, None).await;
+    assert_eq!(status, 200);
+    assert!(!listed(&body), "{body}");
 }

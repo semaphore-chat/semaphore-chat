@@ -177,6 +177,8 @@ async fn channel_permissions(
     let channels: Vec<ChannelCapabilitiesDto> = community
         .channels
         .iter()
+        // As the backend: a channel the caller can't view isn't listed.
+        .filter(|channel| crate::admin::sees(&inner, channel, &user))
         .map(|channel| {
             let restricted = channel.is_private
                 || crate::lock(&inner.rbac)
@@ -205,7 +207,7 @@ async fn channel_permissions(
                 thread_reply: true,
                 timed_out_until,
                 video: voice_out,
-                view: crate::admin::sees(&inner, channel, &user),
+                view: true,
             };
             if let Some(over) = caps_overrides.get(&channel.id) {
                 if let Some(post) = over.post {

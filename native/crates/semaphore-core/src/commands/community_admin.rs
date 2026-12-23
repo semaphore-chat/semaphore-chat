@@ -1503,7 +1503,21 @@ impl Core {
     /// the presence map failed, so a caller never shows the wrong people.
     pub fn channel_members(&self, channel_id: String) -> ChannelMembersView {
         self.write(|state, now| {
-            let (_, viewers) = state.member_source(&channel_id);
+            let (source, viewers) = state.member_source(&channel_id);
+            if source == MemberSource::Pending {
+                // Whose list it is isn't known yet: nobody is listed or read.
+                let failed = state
+                    .community_of_channel(&channel_id)
+                    .and_then(|community_id| {
+                        let key = keys::scoped(keys::CHANNELS, &community_id);
+                        state.failed_queries.get(&key).cloned()
+                    });
+                return ChannelMembersView {
+                    state: failed.map_or(LoadState::Loading, |error| LoadState::Failed { error }),
+                    members: Vec::new(),
+                    truncated: false,
+                };
+            }
             let key = if viewers {
                 keys::scoped(k::VIEWERS, &channel_id)
             } else {

@@ -927,6 +927,8 @@ fn overwrites_view(inner: &Inner, channel: &ChannelDto) -> Value {
         overwrites_json(&channel.id, rbac.overwrites.get(&channel.id))
     };
     if crate::lock(&inner.faults).legacy_channel_permissions {
+        // An older server sends no revision, so it has nothing to refuse a stale save by.
+        body.as_object_mut().expect("an object").remove("revision");
         return body;
     }
     body["isPrivate"] = json!(channel.is_private);
@@ -980,9 +982,14 @@ async fn replace_overwrites(
 fn sent_rows(body: &Value, legacy: bool) -> Result<Vec<ChannelOverwriteDto>, Refusal> {
     let bad = |message: String| Err(refuse(400, "BAD_REQUEST", message));
     if legacy
-        && let Some(field) = ["includesView", "isPrivate", "expectedIsPrivate"]
-            .into_iter()
-            .find(|field| !body[*field].is_null())
+        && let Some(field) = [
+            "includesView",
+            "isPrivate",
+            "expectedIsPrivate",
+            "expectedRevision",
+        ]
+        .into_iter()
+        .find(|field| !body[*field].is_null())
     {
         return bad(format!("property {field} should not exist"));
     }

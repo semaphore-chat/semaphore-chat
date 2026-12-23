@@ -112,7 +112,8 @@ impl State {
                 .iter()
                 .find(|c| c.channel_id == channel_id)
                 .and_then(|c| c.restricted),
-            None if self.failed_queries.get(&key).is_none() => {
+            // No view shows these reads, so their failure is counted, not kept as an error.
+            None if self.failed_queries.attempts(&key) == 0 => {
                 return (MemberSource::Pending, false);
             }
             None => None,

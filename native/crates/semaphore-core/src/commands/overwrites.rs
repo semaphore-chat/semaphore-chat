@@ -31,6 +31,12 @@ const MANAGE: &str = "MANAGE_CHANNEL_PERMISSIONS";
 pub const ACCESS_CONFLICT: &str =
     "Someone else changed this channel's permissions. Check them, then save again.";
 
+/// What a save that only half landed says (an older server takes the privacy apart).
+pub const SAVED_CHANNEL_NOT_PERMISSIONS: &str =
+    "The channel was saved, but its permissions weren't. Try again.";
+pub const SAVED_PERMISSIONS_NOT_CHANNEL: &str =
+    "The permissions were saved, but the channel wasn't. Try again.";
+
 /// `CHANNEL_ACTION_GROUPS`: id, whether only voice channels have it, and the actions in order.
 pub const ACTION_GROUPS: &[(&str, bool, &[&str])] = &[
     ("general", false, &[VIEW]),
@@ -491,32 +497,6 @@ pub fn draft_from(channel_id: &str, base: AccessBase) -> AccessDraft {
     }
 }
 
-/// `rebaseDraft`: the draft moved onto what is now stored (after a 409): what the user did not
-/// touch, the preset choice, who can see it and the privacy each on their own, follows.
-pub fn rebase(draft: &AccessDraft, to: AccessBase) -> AccessDraft {
-    let was = draft_from(&draft.channel_id, draft.base.clone());
-    let fresh = draft_from(&draft.channel_id, to);
-    let mut next = draft.clone();
-    next.base = fresh.base.clone();
-    next.is_private = draft.is_private.filter(|p| *p != fresh.base.is_private);
-    if draft.rows.is_some() {
-        return next;
-    }
-    let ids = |ids: &[String]| ids.iter().cloned().collect::<BTreeSet<_>>();
-    if draft.preset == was.preset
-        && draft.members_can_attach == was.members_can_attach
-        && ids(&draft.post_role_ids) == ids(&was.post_role_ids)
-    {
-        next.preset = fresh.preset;
-        next.members_can_attach = fresh.members_can_attach;
-        next.post_role_ids = fresh.post_role_ids;
-    }
-    if same_rows(&draft.view, &was.view) {
-        next.view = fresh.view;
-    }
-    next
-}
-
 /// What the editor knows about the channel and the person editing.
 #[derive(Debug, Clone, Default)]
 pub struct Context {
@@ -532,6 +512,53 @@ pub struct Context {
 }
 
 impl Context {
+    /// `rebaseDraft`: the draft moved onto what is now stored (after a 409 or a half-saved
+    /// change), so that two admins editing at once keep both changes. For each target and
+    /// action, the draft's value where it differs from the base it started from, and the stored
+    /// one everywhere else; the Private switch likewise.
+    pub fn rebase(&self, draft: &AccessDraft, to: AccessBase) -> AccessDraft {
+        let is_private = draft.is_private.filter(|p| *p != draft.base.is_private);
+        // The stored rows are as they were: the draft stands as it was made.
+        if same_rows(&draft.base.rows, &to.rows) && draft.base.detected == to.detected {
+            return AccessDraft {
+                base: to,
+                is_private,
+                ..draft.clone()
+            };
+        }
+        // A role deleted meanwhile takes its rows with it.
+        let exists = |id: &str| {
+            self.role(id).is_some() || to.rows.iter().any(|row| target_of(row) == Some(id))
+        };
+        let was = &draft.base.rows;
+        let mine = self.drafted_rows(draft);
+        let mut merged = to.rows.clone();
+        for row in was.iter().chain(&mine) {
+            let target = target_of(row);
+            if target.is_some_and(|id| !exists(id)) {
+                continue;
+            }
+            let name = match &row.target {
+                OverwriteTarget::Role { name, .. } => name.as_str(),
+                OverwriteTarget::Everyone => "",
+            };
+            for action in row.allow.iter().chain(&row.deny) {
+                let chosen = state_of(&mine, target, action);
+                if chosen != state_of(was, target, action) {
+                    merged = with_state(&merged, target, name, action, chosen);
+                }
+            }
+        }
+        let start = draft_from(&draft.channel_id, to);
+        let (rest, view) = split_view(&merged);
+        let next = if same_rows(&rest, &split_view(&start.base.rows).0) {
+            AccessDraft { view, ..start }
+        } else {
+            self.with_rows(&start, merged)
+        };
+        AccessDraft { is_private, ..next }
+    }
+
     fn role(&self, id: &str) -> Option<&Role> {
         self.roles.iter().find(|role| role.id == id)
     }
@@ -939,6 +966,39 @@ pub(crate) fn preset_roles(roles: &[wire::RoleDto]) -> Vec<Role> {
 }
 
 impl State {
+    /// As the loaded capabilities say (a channel they leave out is one this user can't view);
+    /// true until they are loaded.
+    pub(crate) fn can_view_channel(&self, community_id: &str, channel_id: &str) -> bool {
+        self.cache
+            .capabilities(&shared::scoped(shared::CAPABILITIES, community_id))
+            .is_none_or(|caps| {
+                caps.channels
+                    .iter()
+                    .any(|c| c.channel_id == channel_id && c.view)
+            })
+    }
+
+    /// Whether every stored row's role is among the community's. A row of one that isn't means
+    /// the roles (or the set) are behind: both are read again, once for the same answer, and
+    /// nothing is edited until then, as a save would leave the row out.
+    fn roles_are_known(
+        &mut self,
+        community_id: &str,
+        channel_id: &str,
+        unknown: BTreeSet<String>,
+    ) -> bool {
+        if unknown.is_empty() {
+            self.w5b.roles_asked.remove(channel_id);
+            return true;
+        }
+        if self.w5b.roles_asked.get(channel_id) != Some(&unknown) {
+            self.w5b.roles_asked.insert(channel_id.to_owned(), unknown);
+            self.invalidate(&shared::scoped(keys::ROLES, community_id));
+            self.invalidate(&shared::scoped(keys::OVERWRITES, channel_id));
+        }
+        false
+    }
+
     /// What the editor of `channel_id` knows, and what a draft of it starts from. `None` until
     /// the stored set, the community's roles and this user's standing have arrived.
     pub(crate) fn access_context(&mut self, channel_id: &str) -> Option<(Context, AccessBase)> {
@@ -955,6 +1015,16 @@ impl State {
             return None;
         };
         let found = found.clone();
+        let unknown: BTreeSet<String> = found
+            .overwrites
+            .iter()
+            .filter(|row| matches!(row.target_type, WireTarget::Role))
+            .filter_map(|row| row.role_id.clone())
+            .filter(|id| !roles.iter().any(|role| role.id == *id))
+            .collect();
+        if !self.roles_are_known(&community_id, channel_id, unknown) {
+            return None;
+        }
         let channel = self
             .cache
             .channels(&shared::scoped(shared::CHANNELS, &community_id))
@@ -964,16 +1034,7 @@ impl State {
             .is_private
             .or(channel.map(|(private, _)| private))
             .unwrap_or(false);
-        let can_view = self
-            .cache
-            .capabilities(&shared::scoped(shared::CAPABILITIES, &community_id))
-            .and_then(|caps| {
-                caps.channels
-                    .iter()
-                    .find(|c| c.channel_id == channel_id)
-                    .map(|c| c.view)
-            })
-            .unwrap_or(true);
+        let can_view = self.can_view_channel(&community_id, channel_id);
         let preset_roles = preset_roles(&roles);
         let actor = Actor {
             held: (!me.owner).then(|| me.actions.clone()),
@@ -1038,7 +1099,7 @@ impl Core {
     /// The draft moved onto what is stored now: what the user didn't touch follows it.
     pub fn rebase_access_draft(&self, draft: AccessDraft) -> AccessDraft {
         self.write(|state, _| match state.access_context(&draft.channel_id) {
-            Some((_, base)) => rebase(&draft, base),
+            Some((context, base)) => context.rebase(&draft, base),
             None => draft,
         })
     }
@@ -1173,30 +1234,60 @@ impl Core {
                     }
                     error
                 };
-                if let Some(update) = privacy {
+                // An older server takes the privacy apart from the permissions: the half that
+                // leaves the channel less open goes first.
+                let hiding = privacy.as_ref().and_then(|u| u.is_private) == Some(true);
+                let (before, after) = if hiding {
+                    (privacy, None)
+                } else {
+                    (None, privacy)
+                };
+                let half = |mut error: crate::backend::BackendError, said: &str| {
+                    error.message = if error.status == 403 {
+                        format!("{said} {}", error.message)
+                    } else {
+                        said.to_owned()
+                    };
+                    error
+                };
+                let patched = before.is_some();
+                if let Some(update) = before {
                     services
                         .backend
                         .channels_controller_update(id.clone(), update)
                         .await
                         .map_err(refused)?;
                 }
-                let Some(body) = body else {
-                    return Ok(None);
-                };
-                let saved = services
-                    .backend
-                    .channel_permissions_controller_replace_overwrites(id, body)
-                    .await
-                    .map_err(refused)?;
-                self.write(|state, now| {
-                    if state.session_epoch != session {
-                        return;
-                    }
-                    let value = CacheValue::W5b(W5bValue::Overwrites(saved.clone()));
-                    state.cache.set(key.clone(), value, now);
-                    state.note_direct_update(&key);
-                });
-                Ok(Some(saved))
+                let replaced = body.is_some();
+                if let Some(body) = body {
+                    let saved = services
+                        .backend
+                        .channel_permissions_controller_replace_overwrites(id.clone(), body)
+                        .await
+                        .map_err(|error| match patched {
+                            true => half(error, SAVED_CHANNEL_NOT_PERMISSIONS),
+                            false => refused(error),
+                        })?;
+                    self.write(|state, now| {
+                        if state.session_epoch != session {
+                            return;
+                        }
+                        let value = CacheValue::W5b(W5bValue::Overwrites(saved));
+                        state.cache.set(key.clone(), value, now);
+                        state.note_direct_update(&key);
+                    });
+                }
+                if let Some(update) = after {
+                    services
+                        .backend
+                        .channels_controller_update(id, update)
+                        .await
+                        .map_err(|error| match replaced {
+                            true => half(error, SAVED_PERMISSIONS_NOT_CHANNEL),
+                            false => refused(error),
+                        })?;
+                }
+                Ok(())
             },
             &refresh,
         )

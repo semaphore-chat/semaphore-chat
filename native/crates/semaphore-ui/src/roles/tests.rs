@@ -9,6 +9,7 @@ use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use semaphore_core::commands::overwrites::SAVED_CHANNEL_NOT_PERMISSIONS;
 use semaphore_core::model::{
     AccessDraft, AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView,
     ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView, OverwriteRoleOption,
@@ -1478,4 +1479,61 @@ fn choosing_the_stored_set_ends_the_refusal_for_good(cx: &mut TestAppContext) {
         !rig.has(cx, "roles-overrides-conflict"),
         "an old alert doesn't come back"
     );
+}
+
+#[gpui_kit::test]
+fn a_refusal_stays_said_when_theirs_already_has_my_change(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    let written = rig.with(cx, |editor, _, cx| {
+        editor.read(cx).preview().expect("loaded").overwrites
+    });
+    rig.click(cx, "overrides-save");
+    rig.clear();
+    let mut theirs = refused_as_changed(false);
+    theirs.overwrites = written;
+    theirs.preset = ChannelPreset::Announcement;
+    theirs.detected = detected(ChannelPreset::Announcement, &[], false);
+    show(&rig, cx, theirs);
+    assert!(rig.has(cx, "roles-overrides-conflict"), "still said");
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty(), "nothing of mine is left");
+}
+
+#[gpui_kit::test]
+fn a_half_saved_change_moves_the_draft_onto_what_is_stored(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-save");
+    rig.clear();
+    let mut half = refused_as_changed(false);
+    for error in [
+        &mut half.op.actions[0].error,
+        &mut half.op.finished[0].error,
+    ] {
+        let error = error.as_mut().expect("failed");
+        error.code = "UNKNOWN".into();
+        error.message = SAVED_CHANNEL_NOT_PERMISSIONS.into();
+    }
+    show(&rig, cx, half);
+    assert!(!rig.has(cx, "roles-overrides-conflict"));
+    press_save(&rig, cx);
+    assert_eq!(expected_revisions(&rig.events()), [Some("two".to_owned())]);
+}
+
+#[gpui_kit::test]
+fn save_is_gone_while_core_cant_edit_the_set(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.clear();
+    rig.with(cx, |editor, _, cx| {
+        editor.update(cx, |e, cx| e.set_overwrites(revised("one"), None, cx))
+    });
+    assert!(!rig.has(cx, "overrides-save"));
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+    // The choice is still there when it can be edited again.
+    show(&rig, cx, revised("one"));
+    rig.click(cx, "overrides-save");
+    assert_eq!(saved(&rig.events()).len(), 1);
 }

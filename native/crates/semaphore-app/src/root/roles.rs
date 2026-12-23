@@ -121,7 +121,8 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
                 out.push(Feed::AssignMember);
             }
         }
-        ViewKey::ChannelOverwrites { channel_id } => {
+        // The private member list says whether this user is on it.
+        ViewKey::ChannelOverwrites { channel_id } | ViewKey::PrivateMembers { channel_id } => {
             if open.overrides.is_some_and(|(_, id)| id == channel_id) {
                 out.push(Feed::Overrides);
             }
@@ -133,6 +134,12 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
             if assign(community_id) {
                 out.extend([Feed::AssignRoles, Feed::AssignMember]);
             }
+            if open.overrides.is_some_and(|(id, _)| id == community_id) {
+                out.push(Feed::Overrides);
+            }
+        }
+        // The capabilities, which say whether this user can view the channel, arrive with these.
+        ViewKey::Channels { community_id } => {
             if open.overrides.is_some_and(|(id, _)| id == community_id) {
                 out.push(Feed::Overrides);
             }
@@ -751,9 +758,32 @@ mod tests {
                 vec![],
             ),
             (ViewKey::Session, all, vec![]),
+            // Capabilities arrive with the channels: they say whether this user can view it.
             (
                 ViewKey::Channels {
                     community_id: "c1".into(),
+                },
+                all,
+                vec![Feed::Overrides],
+            ),
+            (
+                ViewKey::Channels {
+                    community_id: "c2".into(),
+                },
+                all,
+                vec![],
+            ),
+            // The private member list says whether this user is on it.
+            (
+                ViewKey::PrivateMembers {
+                    channel_id: "ch1".into(),
+                },
+                all,
+                vec![Feed::Overrides],
+            ),
+            (
+                ViewKey::PrivateMembers {
+                    channel_id: "ch2".into(),
                 },
                 all,
                 vec![],
