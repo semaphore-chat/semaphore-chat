@@ -35,6 +35,9 @@ pub const RECONNECT_INVALIDATES: &[&str] = &[
 const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
     keys::MEMBERS,
     keys::PRESENCE,
+    // Role and membership events patch or refetch these; a gap may have hidden some.
+    keys::ROLE_STYLES,
+    keys::ONLINE_MEMBERS,
     // A channel's readers advance with no event (its receipts stay private), so a gap may have
     // missed them. A DM's are in the web's table above.
     keys::MESSAGE_READERS,
@@ -167,7 +170,22 @@ impl State {
             keys::NOTIFICATION_COUNT => vec![ViewKey::Badge, ViewKey::Rail],
             keys::NOTIFICATIONS => vec![ViewKey::Notifications],
             keys::FRIENDS => vec![ViewKey::Friends, ViewKey::Badge],
-            keys::MEMBERS => key
+            keys::ROLE_STYLES => key
+                .segments
+                .get(1)
+                .into_iter()
+                .flat_map(|community_id| {
+                    [
+                        ViewKey::RoleStyles {
+                            community_id: community_id.clone(),
+                        },
+                        ViewKey::Members {
+                            community_id: community_id.clone(),
+                        },
+                    ]
+                })
+                .collect(),
+            keys::MEMBERS | keys::ONLINE_MEMBERS => key
                 .segments
                 .get(1)
                 .cloned()

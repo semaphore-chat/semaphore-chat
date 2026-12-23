@@ -62,6 +62,15 @@ pub trait MessagesBackend: Send + Sync {
         &self,
         body: wire::MarkAsReadDto,
     ) -> BackendResult<wire::ReadReceiptDto>;
+    /// `POST /api/read-receipts/communities/{id}/mark-read`: every channel of the community this
+    /// user can see, read up to its newest message. Answers the positions that moved. A server
+    /// older than it answers 404 for the route.
+    async fn read_receipts_controller_mark_community_as_read(
+        &self,
+        _community_id: String,
+    ) -> BackendResult<Vec<wire::ChannelReadPositionDto>> {
+        Err(unsupported("marking a community read"))
+    }
     /// `GET /api/read-receipts/dm-peer-reads/{id}`: the other members' watermarks in one DM, for
     /// "seen by". Channels keep their receipts private, so this answers for DMs only.
     async fn read_receipts_controller_get_dm_peer_reads(

@@ -134,14 +134,17 @@ fn closed_dialog_failure<'a>(
 /// What a dialog says when the server refused: its words, else what failed.
 fn refusal(what: &str, error: &CoreError) -> String {
     match error {
-        CoreError::Failed { message } | CoreError::Refused { message, .. }
+        CoreError::Failed { message }
+        | CoreError::Refused { message, .. }
+        | CoreError::RoleChanged { message, .. }
             if !message.trim().is_empty() =>
         {
             message.clone()
         }
-        CoreError::Failed { .. } | CoreError::Refused { .. } | CoreError::Cancelled { .. } => {
-            what.to_owned()
-        }
+        CoreError::Failed { .. }
+        | CoreError::Refused { .. }
+        | CoreError::RoleChanged { .. }
+        | CoreError::Cancelled { .. } => what.to_owned(),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
     }
 }

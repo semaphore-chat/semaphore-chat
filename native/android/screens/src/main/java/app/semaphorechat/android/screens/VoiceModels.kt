@@ -65,6 +65,8 @@ data class VoiceCallModel(
     val waitingFor: String? = null,
     /** What we may do to others here (core's `voice_moderation_caps`); nothing in a DM call. */
     val moderation: CallModeration = CallModeration(),
+    /** A channel room has a soundboard; a DM call does not. */
+    val hasSoundboard: Boolean = true,
     /** Someone's options sheet, while it is open ([ParticipantSheet]). */
     val sheet: ParticipantSheetState? = null,
 )

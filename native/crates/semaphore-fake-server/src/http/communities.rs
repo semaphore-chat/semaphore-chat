@@ -11,7 +11,7 @@ use axum::routing::get;
 use semaphore_wire::enums::ChannelType;
 use semaphore_wire::types::{
     ChannelCapabilitiesDto, CommunityChannelCapabilitiesDto, CommunityResponseDto,
-    PaginatedMembershipsResponseDto,
+    MembershipResponseDto, PaginatedMembershipsResponseDto,
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -36,6 +36,14 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
         .route(
             "/api/membership/community/{communityId}",
             get(members_of_community),
+        )
+        .route(
+            "/api/membership/community/{communityId}/online",
+            get(online_members),
+        )
+        .route(
+            "/api/presence/community/{communityId}",
+            get(community_presence),
         )
         .route(
             "/api/membership/channel/{channelId}/viewers",
@@ -71,6 +79,12 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/read-receipts/unread-counts") => "ReadReceiptsController_getUnreadCounts",
         ("GET", "/api/membership/community/{communityId}") => {
             "MembershipController_findAllForCommunity"
+        }
+        ("GET", "/api/membership/community/{communityId}/online") => {
+            "MembershipController_findOnline"
+        }
+        ("GET", "/api/presence/community/{communityId}") => {
+            "PresenceController_getCommunityPresence"
         }
         ("GET", "/api/presence/users/bulk") => "PresenceController_getBulkPresence",
         ("GET", "/api/notifications/unread-count") => "NotificationsController_getUnreadCount",
@@ -286,6 +300,90 @@ fn member_page(
             members,
         })
         .expect("a members page serializes"),
+    )
+}
+
+/// The members online now (and not kicked), with the ids of the idle ones.
+fn online_of(inner: &Inner, community_id: &str) -> (Vec<MembershipResponseDto>, Vec<String>) {
+    let (presence, idle) = lock(&inner.presence).bulk();
+    let online = crate::admin::members(inner, community_id)
+        .into_iter()
+        .filter(|member| presence.get(&member.user_id) == Some(&true))
+        .filter(|member| !crate::calls::is_kicked(inner, community_id, &member.user_id))
+        .collect();
+    (online, idle)
+}
+
+/// The most the server sends.
+const MAX_ONLINE: usize = 1000;
+
+async fn online_members(
+    State(inner): State<Arc<Inner>>,
+    headers: HeaderMap,
+    Path(community_id): Path<String>,
+) -> Response {
+    if crate::rbac::old_role_server(&inner) {
+        return inner.error(404, "NOT_FOUND", "Cannot GET", false);
+    }
+    let me = inner.user_of(bearer_token(&headers));
+    if let Err(refusal) = crate::rbac::guard(&inner, &me, &community_id, &["READ_MEMBER"]) {
+        return crate::rbac::respond(&inner, refusal);
+    }
+    let (members, idle) = online_of(&inner, &community_id);
+    // Holders of a separately shown role first, by rank and role id; then by name and id.
+    let order = |member: &MembershipResponseDto| {
+        let group = member
+            .roles
+            .iter()
+            .filter(|role| role.hoist == Some(true))
+            .map(|role| (role.position, role.id.clone()))
+            .min()
+            .unwrap_or((i64::MAX, String::new()));
+        let name = member.user.as_ref().map_or_else(String::new, |user| {
+            user.display_name
+                .clone()
+                .unwrap_or_else(|| user.username.clone())
+                .to_lowercase()
+        });
+        (group, name, member.user_id.clone())
+    };
+    let mut members = members;
+    members.sort_by_cached_key(order);
+    let total = members.len();
+    let rows: Vec<Value> = members
+        .into_iter()
+        .take(MAX_ONLINE)
+        .filter_map(|member| {
+            Some(json!({
+                "userId": member.user_id,
+                "joinedAt": member.joined_at,
+                "idle": idle.contains(&member.user_id),
+                "user": member.user?,
+            }))
+        })
+        .collect();
+    json_response(
+        StatusCode::OK,
+        json!({ "members": rows, "total": total, "truncated": total > MAX_ONLINE }),
+    )
+}
+
+async fn community_presence(
+    State(inner): State<Arc<Inner>>,
+    Path(community_id): Path<String>,
+) -> Response {
+    let (members, idle) = online_of(&inner, &community_id);
+    let online: Vec<String> = members.into_iter().map(|member| member.user_id).collect();
+    let idle: Vec<String> = idle.into_iter().filter(|id| online.contains(id)).collect();
+    json_response(
+        StatusCode::OK,
+        json!({
+            "communityId": community_id,
+            "onlineCount": online.len(),
+            "memberCount": crate::admin::members(&inner, &community_id).len(),
+            "onlineUserIds": online,
+            "idleUserIds": idle,
+        }),
     )
 }
 
