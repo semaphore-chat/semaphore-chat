@@ -565,7 +565,9 @@ field is not an error. A value from outside (a swatch, a reset) replaces the
 text. `parseHex` (from the kit) is the same parsing for other code.
 
 **Native.** `kit::ColourField` is an entity (`ColourField::new(..).none_label(..).helper(..)`)
-that emits `ColourFieldEvent::Changed`; `set_value` puts in a value from outside.
+that emits `ColourFieldEvent::Changed`; `set_value` puts in a value from outside and `reset`
+also drops whatever is typed. A form saves `typed_value`: the text counts before Enter or a blur
+has taken it.
 `noneLabel` is on the desktop kit and arrives in the web kit with the web role
 editor.
 

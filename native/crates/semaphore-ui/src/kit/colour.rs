@@ -165,6 +165,18 @@ impl ColourField {
         self.value.as_deref()
     }
 
+    /// What the field as it reads chooses, ahead of Enter or blur: a form saves this.
+    pub fn typed_value(&self, cx: &App) -> Option<String> {
+        let text = self.input.read(cx).value();
+        parse_hex(&text).or_else(|| {
+            if text.trim().is_empty() && self.none_label.is_some() {
+                None
+            } else {
+                self.value.clone()
+            }
+        })
+    }
+
     /// The hex field holds something that is not a colour: a form holds its save.
     pub fn is_invalid(&self, cx: &App) -> bool {
         let text = self.input.read(cx).value();
@@ -182,6 +194,13 @@ impl ColourField {
         if parse_hex(&self.input.read(cx).value()) != self.value {
             self.write_text(window, cx);
         }
+        cx.notify();
+    }
+
+    /// As [`ColourField::set_value`], but whatever is typed goes too.
+    pub fn reset(&mut self, value: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_value(value, window, cx);
+        self.write_text(window, cx);
         cx.notify();
     }
 

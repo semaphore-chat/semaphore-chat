@@ -342,16 +342,26 @@ impl RolesPanel {
             .child(
                 div()
                     .flex()
-                    .items_center()
+                    .items_start()
                     .gap(spacing(0.5))
                     .min_w_0()
                     .max_w_full()
-                    .children(role.colour.clone().map(ColourDot::new))
+                    .children(role.colour.clone().map(|colour| {
+                        div()
+                            .id(SharedString::from(format!("role-dot-{id}")))
+                            .test_support()
+                            .child(ColourDot::new(colour))
+                    }))
                     .child(
-                        text(Variant::Body2, role.name.clone())
-                            .font_weight(FontWeight(500.))
-                            .text_color(sem.role.text)
-                            .min_w_0(),
+                        div()
+                            .id(SharedString::from(format!("role-name-{id}")))
+                            .test_support()
+                            .min_w_0()
+                            .child(
+                                text(Variant::Body2, role.name.clone())
+                                    .font_weight(FontWeight(500.))
+                                    .text_color(sem.role.text),
+                            ),
                     ),
             )
             .child(kind_chip);

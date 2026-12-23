@@ -1027,4 +1027,115 @@ mod tests {
             cx.run_until_parked();
         }
     }
+
+    /// A save the server refuses because the role's colour moved reaches the editor, which says
+    /// so: the click, core's command and the way back.
+    #[gpui_kit::test]
+    fn a_save_refused_as_changed_reaches_the_open_editor(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use semaphore_core::backend::SessionBackend as _;
+        use semaphore_core::model::{ColourChange, LoadState, RolePatch};
+        use semaphore_fake_server::{FakeServer, ScenarioSource};
+        // The command's result comes back from the net runtime.
+        cx.executor().allow_parking();
+        let net = crate::runtime::net_runtime();
+        let server = net
+            .block_on(FakeServer::start(ScenarioSource::Named("showcase")))
+            .expect("the scenario loads");
+        let backend = semaphore_net::HttpBackend::new(
+            std::sync::Arc::new(NoSecrets),
+            semaphore_net::ClientInfo::desktop(),
+        );
+        backend.set_server_url(server.base_url());
+        let (services, core) = crate::services::test_services(
+            backend,
+            std::sync::Arc::new(Now),
+            std::sync::Arc::new(crate::runtime::Activity::default()),
+        );
+        net.block_on(core.sign_in(server.base_url(), "me".into(), "pw".into()))
+            .expect("signed in");
+        let rig = super::super::inbox::tests::app_rig(cx, false);
+        let driver = core.clone();
+        net.spawn(async move { driver.drive().await });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let wait = |cx: &mut gpui_kit::TestAppContext, what: &str| {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+        };
+        let (community, roles, role) = loop {
+            let found = core.communities().into_iter().find_map(|community| {
+                let roles = core.roles(community.id.clone());
+                let role = roles
+                    .roles
+                    .iter()
+                    .find(|role| role.editable && !role.is_default)?
+                    .clone();
+                (roles.state == LoadState::Ready).then_some((community.id, roles, role))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            wait(cx, "no role to edit");
+        };
+        let mut made = None;
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                let view = cx.new(|cx| RolesPanel::new(window, cx));
+                view.update(cx, |panel, cx| panel.set_roles(roles, cx));
+                made = Some(view.clone());
+                view
+            })
+            .expect("window")
+        });
+        let view = made.expect("built");
+        // What `roles_slot` wires up.
+        rig.root.update(cx, |root, cx| {
+            root.services = Some(services);
+            let events = cx.subscribe(&view, AppRoot::on_roles_panel);
+            root.roles.panel = Some(Panel {
+                community_id: community.clone(),
+                view: view.clone(),
+                members_of: None,
+                _events: events,
+            });
+        });
+        let click = |cx: &mut gpui_kit::TestAppContext, id: String| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.render_frame(cx);
+            })
+            .expect("window");
+            cx.run_until_parked();
+        };
+        click(cx, format!("role-edit-{}", role.id));
+        // Someone else colours it while it's open.
+        net.block_on(core.update_role(
+            community.clone(),
+            role.id.clone(),
+            RolePatch {
+                colour: ColourChange::Set {
+                    value: "#112233".into(),
+                },
+                ..RolePatch::default()
+            },
+        ))
+        .expect("their save");
+        click(cx, "role-colour-swatch-ff8fb8".into());
+        click(cx, "role-editor-save".into());
+        loop {
+            let said = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find("roles-editor-stale").is_some()
+                })
+                .expect("window");
+            if said {
+                break;
+            }
+            wait(cx, "the refusal never reached the editor");
+        }
+    }
 }

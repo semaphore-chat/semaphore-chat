@@ -44,6 +44,11 @@ pub(crate) struct EditorState {
     pub refused: Option<(Option<String>, Option<bool>)>,
     /// Someone else changed the colour or grouping: said, with what is saved now.
     pub stale: bool,
+    /// "Use theirs" answered the refusal: its error is not shown again before the next save.
+    answered: bool,
+    /// The list's role as it was at a refused save: older than what the draft holds, so not
+    /// followed until it reads otherwise.
+    behind: Option<RoleDraftState>,
     _colour_subscriptions: [Subscription; 2],
     _search_subscription: Subscription,
     _subscription: Subscription,
@@ -103,6 +108,8 @@ impl EditorState {
             colour,
             refused: None,
             stale: false,
+            answered: false,
+            behind: None,
             _colour_subscriptions,
             field,
             touched: false,
@@ -238,6 +245,16 @@ impl RolesPanel {
                 .is_some_and(|editor| editor.colour.read(cx).is_invalid(cx))
     }
 
+    /// The draft as the form reads now: the hex field counts as typed, taken or not.
+    fn form_draft(&self, cx: &App) -> Option<RoleDraftState> {
+        let editor = self.editor.as_ref()?;
+        let mut draft = editor.draft.clone();
+        if self.shows_display() {
+            draft.colour = editor.colour.read(cx).typed_value(cx);
+        }
+        Some(draft)
+    }
+
     /// `CoreError::RoleChanged`: the save was refused because the colour or grouping moved, and
     /// these are saved now.
     pub fn role_changed(
@@ -265,6 +282,12 @@ impl RolesPanel {
         };
         if editor.draft.rebase_display(colour.as_deref(), hoist) {
             editor.stale = true;
+            editor.behind = self
+                .view
+                .roles
+                .iter()
+                .find(|role| Some(&role.id) == editor.role_id.as_ref())
+                .map(RoleDraftState::edit);
             self.show_draft_colour(window, cx);
         }
     }
@@ -282,8 +305,13 @@ impl RolesPanel {
         if let Some(editor) = self.editor.as_mut() {
             editor.draft.use_saved_display();
             editor.stale = false;
+            editor.answered = true;
+            let value = editor.draft.colour.clone();
+            editor
+                .colour
+                .clone()
+                .update(cx, |field, cx| field.reset(value.as_deref(), window, cx));
         }
-        self.show_draft_colour(window, cx);
         cx.notify();
     }
 
@@ -310,8 +338,12 @@ impl RolesPanel {
             return;
         };
         let fresh = RoleDraftState::edit(role);
-        // While a refused save is shown, its values are newer than the list may be.
+        // A refused save's values are newer than the list may be.
+        if editor.behind.as_ref() != Some(&fresh) {
+            editor.behind = None;
+        }
         if editor.stale
+            || editor.behind.is_some()
             || editor.draft.is_dirty()
             || (fresh.original_name == editor.draft.original_name
                 && fresh.original_actions == editor.draft.original_actions
@@ -335,13 +367,15 @@ impl RolesPanel {
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let others = self.other_names();
         let colour_invalid = self.colour_invalid(cx);
-        let Some(editor) = self.editor.as_mut() else {
+        let form = self.form_draft(cx);
+        let (Some(editor), Some(form)) = (self.editor.as_mut(), form) else {
             return;
         };
         if editor.read_only.is_some() || colour_invalid {
             return;
         }
         editor.touched = true;
+        editor.draft = form;
         if editor
             .draft
             .problem(others.iter().map(String::as_str))
@@ -352,6 +386,7 @@ impl RolesPanel {
             return;
         }
         editor.stale = false;
+        editor.answered = false;
         let draft = editor.draft.clone();
         let role_id = editor.role_id.clone();
         let is_default = editor.is_default;
@@ -579,7 +614,7 @@ impl RolesPanel {
         let problem = draft.problem(others.iter().map(String::as_str));
         let can_save = read_only.is_none()
             && problem.is_none()
-            && draft.is_dirty()
+            && self.form_draft(cx).is_some_and(|form| form.is_dirty())
             && !busy
             && !self.colour_invalid(cx);
         let save_label = if draft.is_new() {
@@ -690,7 +725,7 @@ impl RolesPanel {
             })
         });
         // The refusal is what the stale notice says: not the server's words as well.
-        let error = error.filter(|_| !editor.stale);
+        let error = error.filter(|_| !editor.stale && !editor.answered);
         let body = div()
             .flex()
             .flex_col()
