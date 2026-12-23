@@ -15,8 +15,7 @@ import {
 } from '@nestjs/common';
 import { DatabaseService } from '@/database/database.service';
 import { WebsocketService } from '@/websocket/websocket.service';
-import { NotificationsService } from '@/notifications/notifications.service';
-import { LinkPreviewsService } from '@/link-previews/link-previews.service';
+import { MessageDispatchService } from '@/messages/message-dispatch.service';
 import { RoomName } from '@/common/utils/room-name.util';
 import { toWireMessage } from '@/common/utils/message-wire.utils';
 import { ServerEvents } from '@semaphore-chat/shared';
@@ -29,6 +28,7 @@ import { assertMessageLength } from '@/common/utils/message-length.utils';
 import { assertNotBlockedInDm } from '@/common/utils/user-block.utils';
 import { sanitizeChannelMentionSpans } from '@/common/utils/channel-mention-span.utils';
 import { ChannelAccessService } from '@/roles/channel-access.service';
+import { lockUserShared } from '@/channels/channel-lock.util';
 import { CreateThreadReplyDto } from './dto/create-thread-reply.dto';
 import { MessagesService } from '@/messages/messages.service';
 import { MESSAGE_INCLUDE, toMessageDto } from '@/messages/message.mapper';
@@ -47,8 +47,7 @@ export class ThreadsService {
     private readonly permissionsService: PermissionsService,
     private readonly channelAccessService: ChannelAccessService,
     private readonly websocketService: WebsocketService,
-    private readonly notificationsService: NotificationsService,
-    private readonly linkPreviewsService: LinkPreviewsService,
+    private readonly messageDispatchService: MessageDispatchService,
     private readonly messagesService: MessagesService,
   ) {}
 
@@ -127,7 +126,7 @@ export class ThreadsService {
 
     try {
       const reply = await this.createThreadReply(dto, authorId);
-      await this.announceReply(reply, dto.parentMessageId, authorId);
+      await this.announceReply(reply, dto.parentMessageId);
       return reply;
     } catch (error) {
       const raced = isNonceCollision(error)
@@ -144,11 +143,7 @@ export class ThreadsService {
   }
 
   /** Tells the room, then queues what can happen after the response. */
-  private async announceReply(
-    reply: MessageDto,
-    parentMessageId: string,
-    authorId: string,
-  ) {
+  private async announceReply(reply: MessageDto, parentMessageId: string) {
     const parentMessage = await this.databaseService.message.findUnique({
       where: { id: parentMessageId },
       select: {
@@ -187,30 +182,12 @@ export class ThreadsService {
       );
     }
 
-    this.notificationsService
-      .processThreadReplyNotifications(reply, parentMessageId, authorId)
-      .catch((error) =>
-        this.logger.error(
-          'Failed to process notifications for thread reply',
-          error,
-        ),
-      );
-
-    if (roomId) {
-      this.linkPreviewsService
-        .processMessageLinkPreviews(
-          reply.id,
-          reply.spans,
-          roomId,
-          ServerEvents.UPDATE_MESSAGE,
-        )
-        .catch((error) =>
-          this.logger.error(
-            'Failed to process link previews for thread reply',
-            error,
-          ),
-        );
-    }
+    // Mentions, subscribers and link previews: the same queues as any message
+    this.messageDispatchService.queueSideEffects(reply, {
+      room: roomId ?? '',
+      notifications: true,
+      linkPreviews: roomId !== null,
+    });
   }
 
   private replyTarget(parentMessageId: string) {
@@ -223,7 +200,8 @@ export class ThreadsService {
 
   /**
    * Create a thread reply message.
-   * Also increments the parent's replyCount and auto-subscribes the user.
+   * Also increments the parent's replyCount and auto-subscribes the user, and
+   * on the first reply the parent's author.
    */
   async createThreadReply(dto: CreateThreadReplyDto, authorId: string) {
     const {
@@ -306,6 +284,19 @@ export class ThreadsService {
 
     // Use transaction to ensure atomicity
     const insert = async (tx: Prisma.TransactionClient) => {
+      // The parent's author may be subscribed below. The User rows before the
+      // message rows (channel-lock.util): deleting an account locks its row
+      // first. In id order, as a role change locks the owners' rows.
+      const userIds = [authorId];
+      if (parent.authorId && parent.authorId !== authorId) {
+        userIds.push(parent.authorId);
+      }
+      let parentAuthorId: string | null = null;
+      for (const userId of userIds.sort()) {
+        const exists = await lockUserShared(tx, userId);
+        if (exists && userId !== authorId) parentAuthorId = userId;
+      }
+
       // Create the reply message
       const reply = await tx.message.create({
         data: {
@@ -333,13 +324,25 @@ export class ThreadsService {
         include: MESSAGE_INCLUDE,
       });
       // Update parent message's reply count and lastReplyAt
-      await tx.message.update({
+      const { replyCount } = await tx.message.update({
         where: { id: parentMessageId },
         data: {
           replyCount: { increment: 1 },
           lastReplyAt: new Date(),
         },
+        select: { replyCount: true },
       });
+
+      // The first reply subscribes the parent's author, who may have followed
+      // the thread already (or be doing so right now). Deleting every reply
+      // brings the count back to zero, so an author who left is subscribed
+      // again by the next one.
+      if (parentAuthorId && replyCount === 1) {
+        await tx.threadSubscriber.createMany({
+          data: [{ userId: parentAuthorId, parentMessageId }],
+          skipDuplicates: true,
+        });
+      }
 
       // Auto-subscribe the replier to the thread (upsert to avoid duplicates)
       await tx.threadSubscriber.upsert({

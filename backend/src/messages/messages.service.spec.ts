@@ -1266,10 +1266,7 @@ describe('MessagesService', () => {
       mockDatabase.messageAttachment.createMany.mockResolvedValue({
         count: 1,
       });
-      mockDatabase.message.findUnique.mockResolvedValue({
-        pendingAttachments: 1,
-      });
-      mockDatabase.message.update.mockResolvedValue(updatedMessage);
+      mockDatabase.message.findUnique.mockResolvedValue(updatedMessage);
 
       const result = await service.addAttachment(messageId, fileId);
 
@@ -1282,20 +1279,9 @@ describe('MessagesService', () => {
         data: [{ messageId, fileId, position: 1 }],
         skipDuplicates: true,
       });
-      expect(mockDatabase.message.findUnique).toHaveBeenCalledWith({
-        where: { id: messageId },
-        select: { pendingAttachments: true },
-      });
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: messageId },
-        data: {
-          pendingAttachments: { decrement: 1 },
-        },
-        include: expect.objectContaining({
-          spans: expect.any(Object),
-          reactions: true,
-          attachments: expect.any(Object),
-        }),
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: messageId, pendingAttachments: { gt: 0 } },
+        data: { pendingAttachments: { decrement: 1 } },
       });
     });
 
@@ -1306,51 +1292,28 @@ describe('MessagesService', () => {
         pendingAttachments: 1,
       });
 
-      mockDatabase.message.findUnique.mockResolvedValue({
-        pendingAttachments: 2,
-      });
-      mockDatabase.message.update.mockResolvedValue(updatedMessage);
+      mockDatabase.message.findUnique.mockResolvedValue(updatedMessage);
 
       await service.addAttachment(messageId);
 
       expect(mockDatabase.messageAttachment.aggregate).not.toHaveBeenCalled();
       expect(mockDatabase.messageAttachment.createMany).not.toHaveBeenCalled();
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: messageId },
-        data: {
-          pendingAttachments: { decrement: 1 },
-        },
-        include: expect.objectContaining({
-          spans: expect.any(Object),
-          reactions: true,
-          attachments: expect.any(Object),
-        }),
+      expect(mockDatabase.message.updateMany).toHaveBeenCalledWith({
+        where: { id: messageId, pendingAttachments: { gt: 0 } },
+        data: { pendingAttachments: { decrement: 1 } },
       });
     });
 
-    it('should not decrement pending when pendingAttachments is already 0', async () => {
-      const messageId = 'msg-123';
-      const updatedMessage = buildMessageWithIncludes({
-        id: messageId,
-        pendingAttachments: 0,
-      });
+    it('answers 404 for a message deleted while its file uploaded', async () => {
+      mockDatabase.message.findUnique.mockResolvedValue(null);
 
-      mockDatabase.message.findUnique.mockResolvedValue({
-        pendingAttachments: 0,
-      });
-      mockDatabase.message.update.mockResolvedValue(updatedMessage);
-
-      await service.addAttachment(messageId);
-
-      expect(mockDatabase.message.update).toHaveBeenCalledWith({
-        where: { id: messageId },
-        data: {},
-        include: expect.objectContaining({
-          spans: expect.any(Object),
-          reactions: true,
-          attachments: expect.any(Object),
-        }),
-      });
+      await expect(service.addAttachment('msg-123', 'file-1')).rejects.toThrow(
+        NotFoundException,
+      );
+      await expect(service.addAttachment('msg-123')).rejects.toThrow(
+        NotFoundException,
+      );
+      expect(mockDatabase.messageAttachment.createMany).not.toHaveBeenCalled();
     });
 
     it('should handle errors when adding attachment', async () => {
@@ -1360,10 +1323,10 @@ describe('MessagesService', () => {
       mockDatabase.messageAttachment.createMany.mockResolvedValue({
         count: 1,
       });
-      mockDatabase.message.findUnique.mockResolvedValue({
-        pendingAttachments: 1,
-      });
-      mockDatabase.message.update.mockRejectedValue(new Error('Update failed'));
+      mockDatabase.message.findUnique.mockResolvedValue({ id: 'msg-id' });
+      mockDatabase.message.updateMany.mockRejectedValue(
+        new Error('Update failed'),
+      );
 
       await expect(service.addAttachment('msg-id', 'file-id')).rejects.toThrow(
         'Update failed',
@@ -1383,6 +1346,7 @@ describe('MessagesService', () => {
       mockDatabase.messageAttachment.createMany.mockResolvedValue({
         count: 0,
       });
+      mockDatabase.message.findUnique.mockResolvedValue(message);
       mockDatabase.message.findUniqueOrThrow.mockResolvedValue(message);
 
       const result = await service.addAttachment(messageId, fileId);
@@ -1399,7 +1363,7 @@ describe('MessagesService', () => {
           attachments: expect.any(Object),
         }),
       });
-      expect(mockDatabase.message.update).not.toHaveBeenCalled();
+      expect(mockDatabase.message.updateMany).not.toHaveBeenCalled();
     });
   });
 

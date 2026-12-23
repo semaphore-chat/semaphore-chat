@@ -22,6 +22,7 @@ import { MessagesModule } from '@/messages/messages.module';
     AuthModule,
     NotificationsModule,
     UserModule,
+    // Also what loads the link preview queue's processor into the app
     LinkPreviewsModule,
     RedisModule,
     MessagesModule,

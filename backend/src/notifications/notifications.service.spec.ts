@@ -270,6 +270,8 @@ describe('NotificationsService', () => {
         }),
       );
 
+      mockDatabase.threadSubscriber.findMany.mockResolvedValue([]);
+
       await service.processMessageForNotifications(message);
 
       expect(mockDatabase.notification.create).toHaveBeenCalledWith(
@@ -1323,7 +1325,6 @@ describe('NotificationsService', () => {
         expect(mockDatabase.notification.findMany).toHaveBeenCalledWith({
           where: {
             messageId: 'msg-1',
-            type: { not: NotificationType.THREAD_REPLY },
             userId: { in: ['user-1'] },
           },
           select: { userId: true },
@@ -1355,7 +1356,7 @@ describe('NotificationsService', () => {
         // The failed attempt already made a notification of ANOTHER type
         mockDatabase.notification.findFirst.mockImplementation(((args: any) =>
           Promise.resolve(
-            args.where.type?.not === NotificationType.THREAD_REPLY
+            args.where.type === undefined
               ? { id: 'made-by-the-first-attempt' }
               : null,
           )) as any);
@@ -1363,11 +1364,7 @@ describe('NotificationsService', () => {
         await service.processMessageForNotifications(message as any);
 
         expect(mockDatabase.notification.findFirst).toHaveBeenCalledWith({
-          where: {
-            userId: 'user-mention',
-            messageId: 'msg-1',
-            type: { not: NotificationType.THREAD_REPLY },
-          },
+          where: { userId: 'user-mention', messageId: 'msg-1' },
           select: { id: true },
         });
         expect(mockDatabase.notification.create).not.toHaveBeenCalled();
@@ -1596,7 +1593,7 @@ describe('NotificationsService', () => {
       expect(result).toBe(true);
     });
 
-    it('should return true for thread reply even when channel is muted', async () => {
+    it('should return false for thread reply when channel is muted', async () => {
       const settings = UserNotificationSettingsFactory.build();
       const override = ChannelNotificationOverrideFactory.buildMuted({
         userId,
@@ -1606,6 +1603,26 @@ describe('NotificationsService', () => {
       mockDatabase.userNotificationSettings.upsert.mockResolvedValue(settings);
       mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
         override,
+      );
+
+      const result = await service.shouldNotify(
+        userId,
+        channelId,
+        null,
+        NotificationType.THREAD_REPLY,
+      );
+
+      expect(result).toBe(false);
+    });
+
+    it('should return true for thread reply on the mentions level', async () => {
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build({
+          defaultChannelLevel: 'mentions',
+        }),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
       );
 
       const result = await service.shouldNotify(
@@ -2267,6 +2284,7 @@ describe('NotificationsService', () => {
           read: false,
           channelId: 'channel-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'] },
+          parentMessageId: null,
         },
         data: { read: true },
       });
@@ -2292,6 +2310,7 @@ describe('NotificationsService', () => {
           read: false,
           directMessageGroupId: 'dm-group-1',
           type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] },
+          parentMessageId: null,
         },
         data: { read: true },
       });
@@ -3579,11 +3598,10 @@ describe('NotificationsService', () => {
         ],
       } as any);
 
-      await service.processThreadReplyNotifications(
-        reply,
-        'parent-msg-1',
-        authorId,
-      );
+      await service.processMessageForNotifications({
+        ...reply,
+        parentMessageId: 'parent-msg-1',
+      } as never);
 
       expect(pushNotificationsService.sendToUser).toHaveBeenCalledWith(
         'subscriber-1',
@@ -3651,11 +3669,10 @@ describe('NotificationsService', () => {
         ],
       } as any);
 
-      await service.processThreadReplyNotifications(
-        reply,
-        'parent-msg-1',
-        authorId,
-      );
+      await service.processMessageForNotifications({
+        ...reply,
+        parentMessageId: 'parent-msg-1',
+      } as never);
 
       expect(channelAccessService.viewerUserIds).toHaveBeenCalledWith(
         channelId,
@@ -3946,6 +3963,52 @@ describe('NotificationsService', () => {
     });
   });
 
+  describe('a thread reply in the queued fan-out', () => {
+    const reply = (over: Record<string, unknown> = {}) =>
+      ({
+        id: 'reply-1',
+        channelId: null,
+        directMessageGroupId: 'dm-1',
+        authorId: 'author-1',
+        parentMessageId: 'parent-1',
+        deletedAt: null,
+        spans: [],
+        ...over,
+      }) as never;
+
+    it('never notifies the whole DM, only subscribers', async () => {
+      mockDatabase.threadSubscriber.findMany.mockResolvedValue([]);
+
+      await service.processMessageForNotifications(reply());
+
+      expect(
+        mockDatabase.directMessageGroupMember.findMany,
+      ).not.toHaveBeenCalled();
+      expect(mockDatabase.notification.create).not.toHaveBeenCalled();
+    });
+
+    it('never notifies the "all" level members of a channel', async () => {
+      mockDatabase.threadSubscriber.findMany.mockResolvedValue([]);
+
+      await service.processMessageForNotifications(
+        reply({ channelId: 'channel-1', directMessageGroupId: null }),
+      );
+
+      expect(channelAccessService.viewerUserIds).not.toHaveBeenCalled();
+      expect(mockDatabase.notification.createMany).not.toHaveBeenCalled();
+    });
+
+    it('lets errors through, so the job is retried', async () => {
+      mockDatabase.threadSubscriber.findMany.mockRejectedValue(
+        new Error('database down'),
+      );
+
+      await expect(
+        service.processMessageForNotifications(reply()),
+      ).rejects.toThrow('database down');
+    });
+  });
+
   describe('cheap visibility checks for mentions and thread replies', () => {
     it('checks @user mentions with filterViewers on just the mentioned ids, without loading all viewers', async () => {
       channelAccessService.filterViewers.mockResolvedValue([]);
@@ -3984,6 +4047,44 @@ describe('NotificationsService', () => {
       expect(channelAccessService.viewerUserIds).not.toHaveBeenCalled();
     });
 
+    it('drops channel thread subscribers who blocked the reply author', async () => {
+      mockDatabase.threadSubscriber.findMany.mockResolvedValue([
+        { userId: 'subscriber-1' },
+        { userId: 'subscriber-2' },
+      ]);
+      channelAccessService.filterViewers.mockResolvedValue([
+        'subscriber-1',
+        'subscriber-2',
+      ]);
+      mockDatabase.userBlock.findMany.mockResolvedValue([
+        { blockerId: 'subscriber-1' },
+      ]);
+      const notify = jest
+        .spyOn(service as any, 'createNotificationIfAllowed')
+        .mockResolvedValue(undefined);
+
+      await service.processMessageForNotifications({
+        id: 'reply-1',
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        authorId: 'author-1',
+        parentMessageId: 'parent-1',
+        deletedAt: null,
+        spans: [],
+      } as never);
+
+      expect(mockDatabase.userBlock.findMany).toHaveBeenCalledWith({
+        where: {
+          blockedId: 'author-1',
+          blockerId: { in: ['subscriber-1', 'subscriber-2'] },
+        },
+        select: { blockerId: true },
+      });
+      expect(notify.mock.calls.map((call) => call[0])).toEqual([
+        'subscriber-2',
+      ]);
+    });
+
     it('checks thread-reply subscribers with filterViewers', async () => {
       mockDatabase.threadSubscriber.findMany.mockResolvedValue([
         { userId: 'subscriber-1' },
@@ -3991,16 +4092,15 @@ describe('NotificationsService', () => {
       ]);
       channelAccessService.filterViewers.mockResolvedValue([]);
 
-      await service.processThreadReplyNotifications(
-        {
-          id: 'reply-1',
-          channelId: 'channel-1',
-          directMessageGroupId: null,
-          authorId: 'author-1',
-        },
-        'parent-1',
-        'author-1',
-      );
+      await service.processMessageForNotifications({
+        id: 'reply-1',
+        channelId: 'channel-1',
+        directMessageGroupId: null,
+        authorId: 'author-1',
+        parentMessageId: 'parent-1',
+        deletedAt: null,
+        spans: [],
+      } as never);
 
       expect(channelAccessService.filterViewers).toHaveBeenCalledWith(
         'channel-1',

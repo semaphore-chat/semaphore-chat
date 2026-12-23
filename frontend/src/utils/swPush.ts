@@ -24,6 +24,8 @@ export interface PushNotificationData {
     channelId?: string | null;
     communityId?: string | null;
     directMessageGroupId?: string | null;
+    /** Set for a thread reply (or a mention in one): a click opens the thread. */
+    parentMessageId?: string | null;
     type?: string;
     markReadToken?: string;
     v?: number;
@@ -267,7 +269,10 @@ export function getNavigationHash(data: PushNotificationData['data']): string {
   if (data?.type === 'FRIEND_REQUEST') {
     return '#/friends?tab=pending';
   } else if (data?.communityId && data?.channelId) {
-    return `#/community/${data.communityId}/channel/${data.channelId}`;
+    const thread = data.parentMessageId
+      ? `?highlight=${data.parentMessageId}&thread=${data.parentMessageId}`
+      : '';
+    return `#/community/${data.communityId}/channel/${data.channelId}${thread}`;
   } else if (data?.directMessageGroupId) {
     return `#/direct-messages/${data.directMessageGroupId}`;
   }
