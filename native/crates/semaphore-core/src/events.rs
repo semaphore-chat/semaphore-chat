@@ -296,7 +296,7 @@ impl State {
     }
 
     /// Unread counts changed for this context.
-    fn unread_views_changed(&mut self, context_id: &str) {
+    pub(crate) fn unread_views_changed(&mut self, context_id: &str) {
         self.w2_dms_touched();
         self.view_changed(ViewKey::Communities);
         self.view_changed(ViewKey::Rail);

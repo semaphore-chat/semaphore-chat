@@ -262,6 +262,13 @@ async fn gate(State(inner): State<Arc<Inner>>, request: Request, next: Next) -> 
     response
 }
 
+/// Under `legacy_bulk_reads`, what a server without the route answers.
+fn missing_route(inner: &Inner, route: &str) -> Option<Response> {
+    lock(&inner.faults)
+        .legacy_bulk_reads
+        .then(|| inner.error(404, "NOT_FOUND", format!("Cannot {route}"), false))
+}
+
 async fn not_implemented(method: Method, uri: Uri) -> Response {
     (
         StatusCode::NOT_IMPLEMENTED,
@@ -774,6 +781,11 @@ async fn control(
         // `loadRemoteContent`).
         "legacy_appearance" => {
             lock(&inner.faults).legacy_appearance =
+                request.get("on").and_then(Value::as_bool).unwrap_or(true);
+        }
+        // `{ "on": bool }`: no community mark-read and no channel-overrides list.
+        "legacy_bulk_reads" => {
+            lock(&inner.faults).legacy_bulk_reads =
                 request.get("on").and_then(Value::as_bool).unwrap_or(true);
         }
         // `{ "on": bool }`: channel permissions as a server before View entries (0.14).

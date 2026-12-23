@@ -96,6 +96,9 @@ pub(crate) struct Faults {
     /// `legacy_appearance`: appearance settings answer as a server before v0.11.0, without
     /// `loadRemoteContent`, and an update drops it.
     pub legacy_appearance: bool,
+    /// `legacy_bulk_reads`: no community mark-read and no channel-overrides list, as a server
+    /// before them (Nest's 404 for the route).
+    pub legacy_bulk_reads: bool,
     /// `legacy_channel_permissions`: the channel permission routes as a server before View
     /// entries (no `isPrivate` or `overridableActions`, no `restricted`, no viewers route, and
     /// the newer body fields refused).
