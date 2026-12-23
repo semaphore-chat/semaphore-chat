@@ -1,7 +1,7 @@
 //! The push-to-talk key's rule, ported from `frontend/src/hooks/usePushToTalk.ts`: a keydown
-//! starts transmitting, a keyup stops it, repeats and editable targets are ignored, and losing the
-//! window's focus while the key is held releases it. The app binds the events; this decides what
-//! each one does, so the table below is the whole behaviour.
+//! starts transmitting, a keyup stops it, and repeats and editable targets are ignored. The app
+//! binds the events; this decides what a key does. The app releases a held key itself when the
+//! window loses focus or the settings or the call change under it (`AppRoot`).
 //!
 //! Keys are GPUI's names, lowercased (`"f13"`, `"space"`), as `settings::key_capture` stores them.
 
@@ -12,11 +12,6 @@ pub enum PttInput<'a> {
     Down { key: &'a str, repeat: bool },
     /// A key was released, whether or not the press was ours.
     Up { key: &'a str },
-    /// The window lost the OS's focus, as the web's `blur` does.
-    FocusLost,
-    /// The saved key or the input mode changed in settings while the key may be held: the web's
-    /// listener is re-bound then, and its cleanup releases the microphone.
-    SettingsChanged,
 }
 
 /// What is true when the event arrives.
@@ -67,13 +62,6 @@ pub fn decide(input: PttInput<'_>, ctx: PttContext<'_>) -> PttAction {
         // Only our key's release stops it: another key's must not.
         PttInput::Up { key } => {
             if ctx.held && ctx.key.is_some_and(|configured| configured == key) {
-                PttAction::Stop
-            } else {
-                PttAction::Nothing
-            }
-        }
-        PttInput::FocusLost | PttInput::SettingsChanged => {
-            if ctx.held {
                 PttAction::Stop
             } else {
                 PttAction::Nothing
@@ -200,40 +188,6 @@ mod tests {
                 what: "a release with nothing held",
                 input: up("f13"),
                 ctx: ctx(),
-                want: PttAction::Nothing,
-            },
-            Case {
-                what: "losing focus while held releases",
-                input: PttInput::FocusLost,
-                ctx: PttContext {
-                    held: true,
-                    ..ctx()
-                },
-                want: PttAction::Stop,
-            },
-            Case {
-                what: "losing focus with nothing held",
-                input: PttInput::FocusLost,
-                ctx: ctx(),
-                want: PttAction::Nothing,
-            },
-            Case {
-                what: "the key changed in settings while held",
-                input: PttInput::SettingsChanged,
-                ctx: PttContext {
-                    key: Some("space"),
-                    held: true,
-                    ..ctx()
-                },
-                want: PttAction::Stop,
-            },
-            Case {
-                what: "settings changed with nothing held",
-                input: PttInput::SettingsChanged,
-                ctx: PttContext {
-                    key: Some("space"),
-                    ..ctx()
-                },
                 want: PttAction::Nothing,
             },
         ];
