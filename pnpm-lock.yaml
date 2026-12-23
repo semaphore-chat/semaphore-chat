@@ -158,6 +158,9 @@ importers:
       livekit-server-sdk:
         specifier: ^2.19.1
         version: 2.19.1
+      multer:
+        specifier: ^2.5.0
+        version: 2.5.0
       nodemailer:
         specifier: ^10.1.4
         version: 10.1.4
