@@ -650,6 +650,22 @@ export const ChannelAdvancedDenyTakesFromAbove = accessStory({
   clicks: () => [...openAdvanced('Member'), choose('Send messages', 'Deny')],
 });
 
+const showKept: DriverStep = () => {
+  const note = Array.from(document.querySelectorAll('[role="dialog"] span')).find((el) => el.textContent?.startsWith('Kept for '));
+  note?.scrollIntoView({ block: 'center' });
+  return !!note;
+};
+
+/** Denying @everyone what roles at or above the user's hold: who is allowed it, so the save doesn't take it from them. */
+const keptStory = (position: number) =>
+  accessStory({
+    as: { position, actions: [...ADMIN, ...POSTING, 'READ_CHANNEL'] },
+    clicks: () => [...openAdvanced(), choose('Send messages', 'Deny'), wait(300), showKept],
+  });
+
+export const ChannelAdvancedKeptOneRole = keptStory(5);
+export const ChannelAdvancedKeptRoles = keptStory(10);
+
 /** A role allowed only part of what Read-only takes: Custom, so its allow is kept. */
 export const ChannelEditPartialAllow = accessStory({
   preset: 'READ_ONLY',
