@@ -132,6 +132,8 @@ const TYPING_IDLE: Duration = Duration::from_secs(5);
 struct CoreMentions {
     core: Arc<Core>,
     community_id: RefCell<Option<String>>,
+    /// The channel on screen: people who can't see it aren't suggested.
+    channel_id: RefCell<Option<String>>,
     dm_id: RefCell<Option<String>>,
 }
 
@@ -143,9 +145,16 @@ impl MentionSource for CoreMentions {
         let Some(community_id) = self.community_id.borrow().clone() else {
             return Vec::new();
         };
-        let mut candidates = self
-            .core
-            .mention_candidates(community_id.clone(), query.to_owned());
+        let mut candidates = match self.channel_id.borrow().clone() {
+            Some(channel_id) => self.core.channel_mention_candidates(
+                community_id.clone(),
+                channel_id,
+                query.to_owned(),
+            ),
+            None => self
+                .core
+                .mention_candidates(community_id.clone(), query.to_owned()),
+        };
         candidates.extend(
             self.core
                 .mention_candidates(community_id, format!("#{query}")),
@@ -262,6 +271,7 @@ impl ConversationPane {
             mentions: Rc::new(CoreMentions {
                 core: core.clone(),
                 community_id: RefCell::new(None),
+                channel_id: RefCell::new(None),
                 dm_id: RefCell::new(None),
             }),
             core,
@@ -424,6 +434,7 @@ impl ConversationPane {
                 != channel.as_ref().map(|row| row.slowmode_seconds);
         self.channel = channel;
         *self.mentions.community_id.borrow_mut() = community_id.clone();
+        *self.mentions.channel_id.borrow_mut() = self.channel.as_ref().map(|row| row.id.clone());
         *self.mentions.dm_id.borrow_mut() = dm_id;
         *self.media.community.borrow_mut() = community_id.clone();
         self.community_id = community_id;

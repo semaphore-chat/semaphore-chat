@@ -1,61 +1,66 @@
-//! A channel's permissions, after `ChannelPermissionsTab.tsx`: preset cards over the channel's
-//! overrides (Normal, Read-only, Announcement; Mods only is not offered yet), who may post in the
-//! read-only kinds (roles at or above the user show locked, "Kept automatically"), whether members
-//! may attach files, and a stored set no preset makes shown as "Custom" in plain words. Mounts in
+//! A channel's permissions, after `ChannelPermissionsPanel.tsx`: Private, the roles that can see
+//! a private channel, preset cards over the channel's overrides (Normal, Read-only,
+//! Announcement), who may post in the read-only kinds (roles at or above the user show locked,
+//! "Kept automatically"), whether members may attach files, a stored set no preset makes shown as
+//! "Custom" in plain words, and the advanced allow/inherit/deny editor (`matrix.rs`). Mounts in
 //! the Edit Channel dialog's Permissions slot (`ChannelsTab::set_permissions_slot`).
 //!
-//! The overrides themselves are core's to build (`Core::build_preset`, rank-dependent): this view
-//! emits the choice, and reads the roles, the detected preset, what each preset needs and the
-//! default posters from `ChannelOverwritesView`. The advanced allow/deny/inherit matrix is later work beyond the web; it goes
-//! where `custom_section` draws the summary today.
+//! The rules are core's (`commands::overwrites`): this view edits an `AccessDraft` with them and
+//! emits it to be saved. A server older than View entries gets the presets and Private only, and
+//! the view says so.
 
-use super::common::{locked_note, phone};
+use super::common::{Observed, locked_note, phone};
 use super::rules::{
-    Card, Outcome, Pending, PresetChoice, card_block, cards, choose_card, failure, kept_roles,
-    missing_for, needs, preset_dirty, role_action, running, stored_choice, summarize,
-    toggle_poster,
+    Card, Outcome, Pending, PresetChoice, audience_text, card_block, cards, choose_card, failure,
+    kept_roles, list_kept, lock_text, missing_for, name_list, needs, role_action, running,
+    stored_choice, summarize, toggle_poster,
 };
-use crate::kit::{Alert, Button, Severity, Spinner, Switch, Variant, spacing, text, with_tip};
+use crate::kit::{
+    Alert, Button, Checkbox, ListRow, Severity, Spinner, Switch, Variant, spacing, text, with_tip,
+};
 use crate::panel::common::design_icon;
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
+use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{AdminAction, AdminActionKind, ChannelOverwritesView, LoadState};
+use semaphore_core::commands::overwrites::{Context as Rules, draft_from, rebase};
+use semaphore_core::model::{
+    AccessBase, AccessDraft, AccessPreview, AdminAction, AdminActionKind, ChannelOverwritesView,
+    LoadState,
+};
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{CONTROL_MD, RADIUS_FULL, RADIUS_MD};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ChannelOverridesEvent {
-    /// The choice changed: the app may answer with `set_kept(Core::build_preset(..).auto_allowed)`
-    /// so the locked chips are exactly the roles the set keeps.
-    Preview {
-        channel_id: String,
-        choice: PresetChoice,
-    },
-    /// "Save permissions": `Core::build_preset(channel, choice)`, then
-    /// `Core::replace_channel_overwrites` with its set and `expected_revision`.
-    Save {
-        channel_id: String,
-        choice: PresetChoice,
-        /// `OverwritesDraft::expected_revision`: the stored set the choice was made on.
-        expected_revision: Option<String>,
-    },
+    /// "Save permissions": `Core::save_channel_access(draft)`.
+    Save { draft: Box<AccessDraft> },
     /// "Try again" after the set couldn't be read: `Core::retry_failed`.
     Retry,
+}
+
+/// The target choice of the advanced editor and what it was built from.
+pub(super) struct TargetSelect {
+    pub(super) labels: Vec<SharedString>,
+    pub(super) role_ids: Vec<Option<String>>,
+    pub(super) state: Entity<SelectState<Vec<SharedString>>>,
+    pub(super) _changed: Subscription,
 }
 
 pub struct ChannelOverrides {
     channel_id: String,
     view: ChannelOverwritesView,
-    kept: Option<Vec<String>>,
-    choice: Option<PresetChoice>,
+    /// The rules, and the stored state they were read with; `None` until both are loaded.
+    pub(super) access: Option<(Rules, AccessBase)>,
+    pub(super) draft: Option<AccessDraft>,
+    pub(super) advanced: bool,
+    /// The advanced editor's target; `None` is @everyone.
+    pub(super) target: Option<String>,
+    pub(super) select: Option<TargetSelect>,
     pending: Option<Pending>,
-    /// The stored set's revision when the choice first differed from it. `None` (and after a
-    /// refusal because the set changed): the one shown when saving.
-    based_on: Option<String>,
     /// The last save was refused because the set changed: core's words for it, shown with the
-    /// set as it is now while the choice still differs from it.
+    /// set as it is now while the draft still differs from it.
     conflict: Option<String>,
 }
 
@@ -66,10 +71,12 @@ impl ChannelOverrides {
         Self {
             channel_id,
             view: ChannelOverwritesView::default(),
-            kept: None,
-            choice: None,
+            access: None,
+            draft: None,
+            advanced: false,
+            target: None,
+            select: None,
             pending: None,
-            based_on: None,
             conflict: None,
         }
     }
@@ -78,71 +85,74 @@ impl ChannelOverrides {
         &self.channel_id
     }
 
-    /// `Core::channel_overwrites(channel)`, again on `ViewKey::ChannelOverwrites`.
-    pub fn set_overwrites(&mut self, view: ChannelOverwritesView, cx: &mut Context<Self>) {
+    /// `Core::channel_overwrites(channel)` and `Core::access_editor(channel)`, again on
+    /// `ViewKey::ChannelOverwrites`.
+    pub fn set_overwrites(
+        &mut self,
+        view: ChannelOverwritesView,
+        access: Option<(Rules, AccessBase)>,
+        cx: &mut Context<Self>,
+    ) {
         if let Some(pending) = self.pending.as_mut() {
             match pending.observe(&view.op) {
                 Outcome::Waiting => {}
                 Outcome::Failed => {
-                    // Refused as changed: the set is read again, and the next save is made on
-                    // what that shows.
+                    // Refused as changed: the set is read again, and the draft moves onto it.
                     if let Some(error) = failure(&view.op, &pending.action)
                         && error.code == "CONFLICT"
                     {
-                        self.based_on = None;
                         self.conflict = Some(error.message.clone());
                     }
                     self.pending = None;
                 }
                 Outcome::Succeeded => {
                     self.pending = None;
-                    self.based_on = None;
                     self.conflict = None;
-                    self.choice = None;
-                    self.kept = None;
+                    self.draft = None;
                 }
             }
         }
-        let was = stored_choice(&self.view.detected);
         self.view = view;
-        let now = stored_choice(&self.view.detected);
-        // A choice still on the stored set follows it; one being edited stays.
-        if self.choice.as_ref().is_some_and(|choice| *choice == was) {
-            self.choice = None;
-        }
-        if self.choice.is_none() && self.view.state == LoadState::Ready {
-            self.choice = Some(now);
-        }
-        // Theirs is what was chosen: the refusal is over, and doesn't return with a later edit.
-        if self.view.state == LoadState::Ready
-            && !self.view.rereading
-            && self
-                .choice
-                .as_ref()
-                .is_some_and(|choice| !preset_dirty(choice, &self.stored()))
-        {
-            self.conflict = None;
+        if let Some((rules, base)) = access {
+            let next = match self.draft.take() {
+                // Untouched: it follows what is stored.
+                Some(draft) if rules.preview(&draft).dirty => {
+                    let moved = draft.base.revision != base.revision
+                        || draft.base.is_private != base.is_private;
+                    if self.conflict.is_some() && !self.view.rereading && moved {
+                        rebase(&draft, base.clone())
+                    } else {
+                        draft
+                    }
+                }
+                _ => draft_from(&self.channel_id, base.clone()),
+            };
+            // Theirs is what was chosen: the refusal is over.
+            if !self.view.rereading && !rules.preview(&next).dirty {
+                self.conflict = None;
+            }
+            self.draft = Some(next);
+            self.access = Some((rules, base));
         }
         cx.notify();
     }
 
-    /// The choice on screen; `None` before the set is read.
-    pub fn choice(&self) -> Option<&PresetChoice> {
-        self.choice.as_ref()
+    /// The draft on screen; `None` before the set is read.
+    pub fn draft(&self) -> Option<&AccessDraft> {
+        self.draft.as_ref()
     }
 
-    /// `BuiltPreset::auto_allowed_role_ids` for the current choice, from `Preview`.
-    pub fn set_kept(&mut self, kept: Option<Vec<String>>, cx: &mut Context<Self>) {
-        self.kept = kept;
-        cx.notify();
-    }
-
-    fn action(&self) -> AdminAction {
+    pub(super) fn action(&self) -> AdminAction {
         role_action(AdminActionKind::ReplaceOverwrites, Some(&self.channel_id))
     }
 
-    fn busy(&self) -> bool {
+    pub(super) fn busy(&self) -> bool {
         running(&self.view.op, &self.action())
+    }
+
+    /// Whether a control may change the draft now.
+    pub(super) fn editable(&self) -> bool {
+        self.view.editable && !self.busy()
     }
 
     /// A save was refused as changed and core hasn't read the set again yet: what it holds is
@@ -151,40 +161,71 @@ impl ChannelOverrides {
         self.conflict.is_some() && self.view.rereading
     }
 
-    fn stored(&self) -> PresetChoice {
-        stored_choice(&self.view.detected)
+    pub(super) fn preview(&self) -> Option<AccessPreview> {
+        let (rules, _) = self.access.as_ref()?;
+        Some(rules.preview(self.draft.as_ref()?))
     }
 
-    fn set_choice(&mut self, choice: PresetChoice, cx: &mut Context<Self>) {
-        if self.choice.as_ref() == Some(&choice) {
+    /// Changes the draft with the rules.
+    pub(super) fn edit(
+        &mut self,
+        change: impl FnOnce(&Rules, &AccessDraft) -> AccessDraft,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.editable() {
             return;
         }
-        let stored = self.stored();
-        if !preset_dirty(self.choice.as_ref().unwrap_or(&stored), &stored) {
-            self.based_on = self.view.revision.clone();
-        }
-        if !self.reading_again() && !preset_dirty(&choice, &stored) {
+        let (Some((rules, _)), Some(draft)) = (&self.access, &self.draft) else {
+            return;
+        };
+        let next = change(rules, draft);
+        if !self.reading_again() && !rules.preview(&next).dirty {
             self.conflict = None;
         }
-        self.choice = Some(choice.clone());
-        self.kept = None;
-        cx.emit(ChannelOverridesEvent::Preview {
-            channel_id: self.channel_id.clone(),
-            choice,
-        });
+        self.draft = Some(next);
         cx.notify();
     }
 
+    /// The simple page's choice, as the preset helpers read it.
+    fn choice(&self) -> Option<PresetChoice> {
+        let draft = self.draft.as_ref()?;
+        Some(PresetChoice {
+            card: Card::of(draft.preset),
+            post_role_ids: draft.post_role_ids.clone(),
+            members_can_attach: draft.members_can_attach,
+        })
+    }
+
+    fn stored(&self) -> PresetChoice {
+        self.draft.as_ref().map_or_else(
+            || stored_choice(&self.view.detected),
+            |draft| stored_choice(&draft.base.detected),
+        )
+    }
+
+    /// A choice on the simple page replaces what the advanced editor made.
+    fn set_choice(&mut self, choice: PresetChoice, cx: &mut Context<Self>) {
+        if self.choice().as_ref() == Some(&choice) {
+            return;
+        }
+        self.edit(
+            |_, draft| AccessDraft {
+                preset: choice.card.preset(),
+                post_role_ids: choice.post_role_ids,
+                members_can_attach: choice.members_can_attach,
+                rows: None,
+                ..draft.clone()
+            },
+            cx,
+        );
+    }
+
     pub(crate) fn choose(&mut self, card: Card, cx: &mut Context<Self>) {
-        let Some(choice) = self.choice.clone() else {
+        let Some(choice) = self.choice() else {
             return;
         };
         let missing = missing_for(&self.view.preset_access, card);
-        if !self.view.editable
-            || self.busy()
-            || card_block(card, choice.card, &missing).is_some()
-            || !card.builds()
-        {
+        if card_block(card, choice.card, &missing).is_some() || !card.builds() {
             return;
         }
         self.set_choice(
@@ -194,7 +235,7 @@ impl ChannelOverrides {
     }
 
     pub(crate) fn toggle_poster(&mut self, role_id: &str, cx: &mut Context<Self>) {
-        let Some(choice) = self.choice.clone() else {
+        let Some(choice) = self.choice() else {
             return;
         };
         let pickable = self
@@ -202,17 +243,17 @@ impl ChannelOverrides {
             .roles
             .iter()
             .any(|role| role.id == role_id && role.below_me);
-        if !self.view.editable || self.busy() || !pickable {
+        if !pickable {
             return;
         }
         self.set_choice(toggle_poster(&choice, role_id), cx);
     }
 
     pub(crate) fn set_attach(&mut self, on: bool, cx: &mut Context<Self>) {
-        let Some(mut choice) = self.choice.clone() else {
+        let Some(mut choice) = self.choice() else {
             return;
         };
-        if !self.view.editable || self.busy() || (!on && !self.can_turn_off_attach()) {
+        if !on && !self.can_turn_off_attach() {
             return;
         }
         choice.members_can_attach = on;
@@ -224,42 +265,70 @@ impl ChannelOverrides {
         missing_for(&self.view.preset_access, Card::Normal).is_empty()
     }
 
+    pub(crate) fn set_private(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.edit(
+            |_, draft| AccessDraft {
+                is_private: (on != draft.base.is_private).then_some(on),
+                ..draft.clone()
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn set_view_role(&mut self, role_id: &str, on: bool, cx: &mut Context<Self>) {
+        self.edit(|rules, draft| rules.set_view(draft, role_id, on), cx);
+    }
+
+    pub(crate) fn open_advanced(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.advanced = on;
+        cx.notify();
+    }
+
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
-        let Some(choice) = self.choice.clone() else {
+        let Some(preview) = self.preview() else {
             return;
         };
-        if !self.view.editable
-            || self.busy()
-            || self.reading_again()
-            || !preset_dirty(&choice, &self.stored())
-        {
+        if !self.editable() || self.reading_again() || !preview.dirty || preview.hides_me {
             return;
         }
+        let Some(draft) = self.draft.clone() else {
+            return;
+        };
         self.pending = Some(Pending::new(self.action(), &self.view.op));
         self.conflict = None;
         cx.emit(ChannelOverridesEvent::Save {
-            channel_id: self.channel_id.clone(),
-            choice,
-            expected_revision: self.based_on.clone().or_else(|| self.view.revision.clone()),
+            draft: Box::new(draft),
         });
         cx.notify();
     }
 
-    /// Drops the choice for the stored set, after a refusal.
+    /// Drops the draft for the stored set, after a refusal.
     pub(crate) fn use_theirs(&mut self, cx: &mut Context<Self>) {
         self.conflict = None;
-        self.set_choice(self.stored(), cx);
-        self.based_on = None;
+        if let Some((_, base)) = &self.access {
+            self.draft = Some(draft_from(&self.channel_id, base.clone()));
+        }
+        cx.notify();
     }
 
     /// The stored set in words: its preset's name where it is one, then each overwrite.
     fn stored_lines(&self) -> Vec<String> {
+        let private = self
+            .access
+            .as_ref()
+            .is_some_and(|(_, base)| base.is_private)
+            .then(|| "Private".to_owned());
         if self.view.overwrites.is_empty() {
-            return vec!["Normal: everyone can talk".to_owned()];
+            return private
+                .into_iter()
+                .chain(["Normal: everyone can talk".to_owned()])
+                .collect();
         }
-        let card = self.stored().card;
+        let card = stored_choice(&self.view.detected).card;
         let name = (card != Card::Custom).then(|| card.title().to_owned());
-        name.into_iter()
+        private
+            .into_iter()
+            .chain(name)
             .chain(summarize(&self.view.overwrites))
             .collect()
     }
@@ -353,16 +422,21 @@ impl ChannelOverrides {
         }
     }
 
-    fn posters(&self, choice: &PresetChoice, cx: &mut Context<Self>) -> AnyElement {
+    fn posters(
+        &self,
+        choice: &PresetChoice,
+        preview: &AccessPreview,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let sem = cx.sem().clone();
         let kept = kept_roles(
             &self.view.roles,
             &self.view.overwrites,
             choice,
             &self.stored(),
-            self.kept.as_deref(),
+            Some(&preview.kept_role_ids),
         );
-        let editable = self.view.editable && !self.busy();
+        let editable = self.editable();
         // Without the permission, only who posts shows, unpressable.
         let chips: Vec<AnyElement> = self
             .view
@@ -477,10 +551,10 @@ impl ChannelOverrides {
             .into_any_element()
     }
 
-    /// A stored set no preset makes, in plain words. The advanced matrix replaces this later.
-    fn custom_section(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// A set no preset makes, in plain words.
+    fn custom_section(&self, preview: &AccessPreview, cx: &mut Context<Self>) -> AnyElement {
         let sem = cx.sem().clone();
-        let lines = summarize(&self.view.overwrites);
+        let lines = summarize(&preview.overwrites);
         div()
             .id("overrides-custom")
             .test_support()
@@ -497,8 +571,125 @@ impl ChannelOverrides {
                     .min_w_0()
             }))
             .child(
-                text(Variant::Caption, "Pick a preset above to replace them.")
-                    .text_color(sem.role.text_secondary),
+                text(
+                    Variant::Caption,
+                    if preview.view_supported {
+                        "Choosing a preset above replaces these, except who can see the channel."
+                    } else {
+                        "Choosing a preset above replaces these."
+                    },
+                )
+                .text_color(sem.role.text_secondary),
+            )
+            .into_any_element()
+    }
+}
+
+impl ChannelOverrides {
+    fn privacy(&self, preview: &AccessPreview, cx: &mut Context<Self>) -> AnyElement {
+        let entity = cx.weak_entity();
+        Switch::new("overrides-private", "Private channel", preview.is_private)
+            .description(if preview.view_supported {
+                "Only people you add and roles you choose can see it."
+            } else {
+                "Only members you add can see it."
+            })
+            .disabled(!self.editable())
+            .on_change(move |on, _, cx| {
+                entity.update(cx, |view, cx| view.set_private(on, cx)).ok();
+            })
+            .into_any_element()
+    }
+
+    /// Who will see the channel once saved, or sees it now where that is restricted.
+    pub(super) fn audience(
+        &self,
+        preview: &AccessPreview,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let sem = cx.sem().clone();
+        let words = audience_text(
+            &preview.view_allowed,
+            &preview.view_denied,
+            preview.is_private,
+        );
+        if preview.privacy_changed || preview.view_changed {
+            let mut line = format!("After you save: {words}");
+            if preview.privacy_changed && preview.is_private {
+                line.push_str(&format!(
+                    " {} The instance owner always sees it.",
+                    list_kept(preview.kept_on_list)
+                ));
+            }
+            if preview.is_private {
+                if !preview.newly_allowed.is_empty() {
+                    line.push_str(&format!(
+                        " People with {} can read everything already posted.",
+                        name_list(&preview.newly_allowed)
+                    ));
+                }
+            } else if preview.privacy_changed {
+                line.push_str(" Anyone who can see it can read everything already posted.");
+            }
+            return Some(
+                Alert::new("overrides-audience", Severity::Warning, line).into_any_element(),
+            );
+        }
+        let restricted = preview.is_private
+            || !preview.view_denied.is_empty()
+            || !preview.view_allowed.is_empty();
+        (preview.view_supported && restricted).then(|| {
+            div()
+                .id("overrides-audience-now")
+                .test_support()
+                .child(text(Variant::Body2, words).text_color(sem.role.text_secondary))
+                .into_any_element()
+        })
+    }
+
+    fn view_roles(&self, preview: &AccessPreview, cx: &mut Context<Self>) -> AnyElement {
+        let sem = cx.sem().clone();
+        let editable = self.editable();
+        let boxes: Vec<AnyElement> = preview
+            .view_roles
+            .iter()
+            .map(|role| {
+                let entity = cx.weak_entity();
+                let id = role.role_id.clone();
+                let mut checkbox = Checkbox::new(
+                    SharedString::from(format!("view-role-{}", role.role_id)),
+                    role.name.clone(),
+                    role.checked,
+                )
+                .disabled(!editable || role.locked)
+                .on_change(move |on, _, cx| {
+                    entity
+                        .update(cx, |view, cx| view.set_view_role(&id, on, cx))
+                        .ok();
+                });
+                if let Some(reason) = role.reason {
+                    checkbox = checkbox.description(lock_text(reason, "READ_CHANNEL"));
+                }
+                checkbox.into_any_element()
+            })
+            .collect();
+        div()
+            .id("view-roles")
+            .test_support()
+            .flex()
+            .flex_col()
+            .gap(spacing(1.))
+            .child(
+                text(Variant::Subtitle2, "Roles that can see this channel")
+                    .text_color(sem.role.text),
+            )
+            .children(boxes)
+            .child(
+                text(
+                    Variant::Caption,
+                    "Add single people in Private channels. A role you choose can read everything already posted.",
+                )
+                .text_color(sem.role.text_secondary),
             )
             .into_any_element()
     }
@@ -518,16 +709,16 @@ impl Render for ChannelOverrides {
             .flex_col()
             .gap(spacing(2.5))
             .pt(spacing(1.));
+        let loading = |root: Observed| {
+            root.items_center()
+                .py(spacing(4.))
+                .child(Spinner::new("overrides-loading").size(crate::kit::IconSize::Xl))
+                .into_any_element()
+        };
         match &self.view.state {
-            LoadState::Loading => {
-                return root
-                    .items_center()
-                    .py(spacing(4.))
-                    .child(Spinner::new("overrides-loading").size(crate::kit::IconSize::Xl))
-                    .into_any_element();
-            }
+            LoadState::Loading => return loading(root),
             LoadState::Failed { error } => {
-                // The choice stays for when the set can be read.
+                // The draft stays for when the set can be read.
                 let entity = cx.weak_entity();
                 return root
                     .child(
@@ -549,8 +740,86 @@ impl Render for ChannelOverrides {
             }
             LoadState::Ready => {}
         }
+        let (Some(preview), Some(choice)) = (self.preview(), self.choice()) else {
+            return loading(root);
+        };
+        let busy = self.busy();
+        let reading_again = self.reading_again();
+        let conflict = self
+            .conflict
+            .clone()
+            .filter(|_| preview.dirty)
+            .map(|message| {
+                if reading_again {
+                    return Alert::new("roles-overrides-conflict", Severity::Danger, message);
+                }
+                let entity = cx.weak_entity();
+                Alert::new(
+                    "roles-overrides-conflict",
+                    Severity::Danger,
+                    format!("{message}\nNow saved:\n{}", self.stored_lines().join("\n")),
+                )
+                .action("Use theirs", move |_, cx| {
+                    entity.update(cx, |view, cx| view.use_theirs(cx)).ok();
+                })
+            });
+        // A refusal for a changed set is the alert above.
+        let error = failure(&self.view.op, &self.action())
+            .filter(|error| error.code != "CONFLICT")
+            .map(|error| {
+                Alert::new(
+                    "roles-overrides-alert-2",
+                    Severity::Danger,
+                    error.message.clone(),
+                )
+            });
+        let hides = preview.hides_me.then(|| {
+            Alert::new(
+                "overrides-hides-me",
+                Severity::Danger,
+                "You wouldn't be able to see this channel any more. Keep a role of yours allowed to view it.",
+            )
+        });
+        let save = div().flex().justify_end().child(
+            Button::new("overrides-save", "Save permissions")
+                .primary()
+                .loading(busy)
+                .disabled(
+                    !preview.dirty
+                        || preview.hides_me
+                        || busy
+                        || reading_again
+                        || !self.view.editable,
+                )
+                .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
+        );
+        let locked = (!self.view.editable)
+            .then(|| locked_note("overrides-locked", needs("MANAGE_CHANNEL_PERMISSIONS"), cx));
+
+        if self.advanced {
+            let matrix = self.matrix_section(&preview, window, cx);
+            return root
+                .children(locked)
+                .child(matrix)
+                .children(hides)
+                .children(error)
+                .children(conflict)
+                .child(save)
+                .into_any_element();
+        }
+
+        let privacy = self.privacy(&preview, cx);
+        let older = (!preview.view_supported).then(|| {
+            locked_note(
+                "overrides-old-server",
+                "Update the server to choose which roles can see this channel.",
+                cx,
+            )
+        });
+        let audience = self.audience(&preview, cx);
+        let view_roles =
+            (preview.view_supported && preview.is_private).then(|| self.view_roles(&preview, cx));
         let stored = self.stored();
-        let choice = self.choice.clone().unwrap_or_else(|| stored.clone());
         let card_views: Vec<AnyElement> = cards(stored.card, choice.card)
             .into_iter()
             .map(|card| self.card_view(card, &choice, cx))
@@ -564,8 +833,6 @@ impl Render for ChannelOverrides {
             .grid_cols(if narrow { 1 } else { 2 })
             .gap(spacing(1.))
             .children(card_views);
-        let busy = self.busy();
-        let dirty = preset_dirty(&choice, &stored);
         let entity = cx.weak_entity();
         let locked_on = choice.members_can_attach && !self.can_turn_off_attach();
         let attach = (choice.card == Card::Normal).then(|| {
@@ -574,66 +841,51 @@ impl Render for ChannelOverrides {
                 "Members can attach files",
                 choice.members_can_attach,
             )
-            .disabled(!self.view.editable || busy || locked_on)
+            .disabled(!self.editable() || locked_on)
             .on_change(move |on, _, cx| {
                 entity.update(cx, |view, cx| view.set_attach(on, cx)).ok();
             })
         });
-        let posters = choice.card.has_posters().then(|| self.posters(&choice, cx));
-        let custom = (choice.card == Card::Custom).then(|| self.custom_section(cx));
-        let reading_again = self.reading_again();
-        let conflict = self.conflict.clone().filter(|_| dirty).map(|message| {
-            if reading_again {
-                return Alert::new("roles-overrides-conflict", Severity::Danger, message);
-            }
-            let entity = cx.weak_entity();
-            Alert::new(
-                "roles-overrides-conflict",
-                Severity::Danger,
-                format!("{message}\nNow saved:\n{}", self.stored_lines().join("\n")),
-            )
-            .action("Use theirs", move |_, cx| {
-                entity.update(cx, |view, cx| view.use_theirs(cx)).ok();
+        let posters = choice
+            .card
+            .has_posters()
+            .then(|| self.posters(&choice, &preview, cx));
+        let custom = (choice.card == Card::Custom).then(|| self.custom_section(&preview, cx));
+        let denies_view = !preview.view_denied.is_empty();
+        let advanced_entity = cx.weak_entity();
+        let advanced = ListRow::new("overrides-advanced", "Advanced permissions")
+            .secondary(if choice.card == Card::Custom || denies_view {
+                "Custom"
+            } else {
+                "Same as the preset"
             })
-        });
-        // A refusal for a changed set is the alert above.
-        let error = failure(&self.view.op, &self.action()).filter(|error| error.code != "CONFLICT");
-        let error = error.map(|error| {
-            Alert::new(
-                "roles-overrides-alert-2",
-                Severity::Danger,
-                error.message.clone(),
+            .chevron(true)
+            .on_click(move |_, cx| {
+                advanced_entity
+                    .update(cx, |view, cx| view.open_advanced(true, cx))
+                    .ok();
+            });
+        root.children(locked)
+            .child(privacy)
+            .children(older)
+            .children(audience)
+            .children(view_roles)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(1.))
+                    .child(text(Variant::Subtitle2, "Channel type").text_color(sem.role.text))
+                    .child(grid),
             )
-        });
-        root.when(!self.view.editable, |root| {
-            root.child(locked_note(
-                "overrides-locked",
-                needs("MANAGE_CHANNEL_PERMISSIONS"),
-                cx,
-            ))
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(spacing(1.))
-                .child(text(Variant::Subtitle2, "Channel type").text_color(sem.role.text))
-                .child(grid),
-        )
-        .children(custom)
-        .children(posters)
-        .children(attach)
-        .children(error)
-        .children(conflict)
-        .child(
-            div().flex().justify_end().child(
-                Button::new("overrides-save", "Save permissions")
-                    .primary()
-                    .loading(busy)
-                    .disabled(!dirty || busy || reading_again || !self.view.editable)
-                    .on_click(cx.listener(|view, _, _, cx| view.save(cx))),
-            ),
-        )
-        .into_any_element()
+            .children(custom)
+            .children(posters)
+            .children(attach)
+            .child(advanced)
+            .children(hides)
+            .children(error)
+            .children(conflict)
+            .child(save)
+            .into_any_element()
     }
 }

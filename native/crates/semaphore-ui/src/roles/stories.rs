@@ -5,6 +5,7 @@
 //! assignment dialog; and a channel's presets in each state. `rigs/shot/scripts/w5-roles.steps`
 //! renders them on a desktop and a phone.
 
+use super::fixtures::{access_for, current};
 use super::{ChannelOverrides, RoleAssignmentDialog, RolesPanel};
 use crate::kit::{Variant, spacing, text};
 use crate::messages::fixture::NOW_MS;
@@ -12,11 +13,12 @@ use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::commands::overwrites::VIEW;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp,
     ChannelOverwritesView, ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView,
-    NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess,
-    RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
+    NotAllowed, OverrideState, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup,
+    PresetAccess, RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
 };
 use semaphore_design::lounge::RADIUS_CARD;
 
@@ -656,13 +658,33 @@ fn overrides(
     let inner: AnyView = cx
         .new(|cx| {
             let mut editor = ChannelOverrides::new("ch-1".into());
-            editor.set_overwrites(quiet, cx);
+            let access = access_for(&quiet);
+            editor.set_overwrites(quiet, Some(access), cx);
             tweak(&mut editor, cx);
-            editor.set_overwrites(view, cx);
+            let access = access_for(&view);
+            editor.set_overwrites(view, Some(access), cx);
             editor
         })
         .into();
     framed(inner, true, cx)
+}
+
+/// The advanced permissions of a channel as `viewer` sees them.
+fn advanced(
+    viewer: Viewer,
+    voice: bool,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut ChannelOverrides, &mut Context<ChannelOverrides>),
+) -> AnyView {
+    let view = current(ready(
+        viewer,
+        Vec::new(),
+        detected(ChannelPreset::Normal, &[], true),
+    ));
+    overrides(ChannelOverwritesView { voice, ..view }, cx, |editor, cx| {
+        editor.open_advanced(true, cx);
+        tweak(editor, cx);
+    })
 }
 
 fn ready(viewer: Viewer, rows: Vec<OverwriteRow>, found: DetectedPreset) -> ChannelOverwritesView {
@@ -1143,6 +1165,89 @@ pub(super) fn all() -> Vec<Story> {
                 |dialog, cx| dialog.toggle("r-hosts", cx),
             )
         }),
+        // ---- Who sees it, and the advanced permissions. ----
+        ("overrides-private", |_, _, cx| {
+            let view = current(ready(
+                Viewer::Admin,
+                vec![row(on_role("r-hosts", "Event Hosts"), &[VIEW], &[])],
+                detected(ChannelPreset::Normal, &[], true),
+            ));
+            overrides(
+                ChannelOverwritesView {
+                    is_private: true,
+                    ..view
+                },
+                cx,
+                |_, _| {},
+            )
+        }),
+        ("overrides-made-private", |_, _, cx| {
+            overrides(
+                current(ready(
+                    Viewer::Owner,
+                    Vec::new(),
+                    detected(ChannelPreset::Normal, &[], true),
+                )),
+                cx,
+                |editor, cx| {
+                    editor.set_private(true, cx);
+                    editor.set_view_role("r-hosts", true, cx);
+                },
+            )
+        }),
+        ("overrides-hides-me", |_, _, cx| {
+            overrides(
+                current(ready(
+                    Viewer::Admin,
+                    Vec::new(),
+                    detected(ChannelPreset::Normal, &[], true),
+                )),
+                cx,
+                |editor, cx| {
+                    editor.open_advanced(true, cx);
+                    editor.set_target(Some("r-admin".into()), cx);
+                    editor.set_override(VIEW, OverrideState::Deny, cx);
+                    editor.open_advanced(false, cx);
+                },
+            )
+        }),
+        ("overrides-old-server", |_, _, cx| {
+            overrides(
+                ready(
+                    Viewer::Owner,
+                    Vec::new(),
+                    detected(ChannelPreset::Normal, &[], true),
+                ),
+                cx,
+                |_, _| {},
+            )
+        }),
+        ("overrides-advanced-everyone", |_, _, cx| {
+            advanced(Viewer::Owner, false, cx, |_, _| {})
+        }),
+        ("overrides-advanced-role", |_, _, cx| {
+            advanced(Viewer::Owner, false, cx, |editor, cx| {
+                editor.set_target(Some("r-hosts".into()), cx);
+                editor.set_override("CREATE_MESSAGE", OverrideState::Deny, cx);
+                editor.set_override("ATTACH_FILES", OverrideState::Allow, cx);
+            })
+        }),
+        ("overrides-advanced-locked", |_, _, cx| {
+            advanced(Viewer::Moderator, false, cx, |editor, cx| {
+                editor.set_target(Some("r-admin".into()), cx);
+            })
+        }),
+        ("overrides-advanced-kept-above", |_, _, cx| {
+            advanced(Viewer::Moderator, false, cx, |editor, cx| {
+                editor.set_target(Some("r-hosts".into()), cx);
+                editor.set_override("CREATE_MESSAGE", OverrideState::Deny, cx);
+            })
+        }),
+        ("overrides-advanced-voice", |_, _, cx| {
+            advanced(Viewer::Owner, true, cx, |editor, cx| {
+                editor.set_target(Some("r-mod".into()), cx);
+            })
+        }),
         // ---- Channel presets. ----
         ("overrides-loading", |_, _, cx| {
             overrides(
@@ -1245,7 +1350,6 @@ pub(super) fn all() -> Vec<Story> {
                 |editor, cx| {
                     editor.choose(super::Card::Announcement, cx);
                     editor.toggle_poster("r-bots", cx);
-                    editor.set_kept(Some(vec!["r-admin".into()]), cx);
                 },
             )
         }),

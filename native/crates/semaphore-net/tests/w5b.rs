@@ -452,7 +452,9 @@ async fn a_role_save_and_an_override_replace_round_trip() {
             .op
             .error
             .map(|error| error.message),
-        Some("READ_CHANNEL can't be overwritten per channel".to_owned())
+        Some(
+            "EVERYONE can’t be allowed or denied View: make the channel private instead".to_owned()
+        )
     );
 }
 

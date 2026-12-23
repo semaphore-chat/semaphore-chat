@@ -15,7 +15,10 @@
 mod assign;
 mod common;
 mod editor;
+#[cfg(any(test, feature = "stories"))]
+mod fixtures;
 mod list;
+mod matrix;
 mod overrides;
 pub mod rules;
 #[cfg(feature = "stories")]

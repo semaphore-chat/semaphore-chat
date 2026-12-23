@@ -518,6 +518,7 @@ pub fn rebase(draft: &AccessDraft, to: AccessBase) -> AccessDraft {
 }
 
 /// What the editor knows about the channel and the person editing.
+#[derive(Debug, Clone, Default)]
 pub struct Context {
     pub roles: Vec<Role>,
     pub actor: Actor,
@@ -1018,6 +1019,12 @@ impl State {
 }
 
 impl Core {
+    /// The rules with what they need to know, and what a draft starts from: for an editor that
+    /// applies them itself (the desktop's). `None` as `access_draft`.
+    pub fn access_editor(&self, channel_id: String) -> Option<(Context, AccessBase)> {
+        self.write(|state, _| state.access_context(&channel_id))
+    }
+
     /// The draft that shows what is stored for this channel. `None` until it can be edited
     /// (`ViewKey::ChannelOverwrites` says when to try again).
     pub fn access_draft(&self, channel_id: String) -> Option<AccessDraft> {
