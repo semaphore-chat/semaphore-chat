@@ -79,6 +79,21 @@ describe('useChannelChat', () => {
     expect(useJumpToMessage).toHaveBeenCalledWith('channel', 'ch-1', 'm-7');
   });
 
+  it('jumpToMessage sets ?highlight= and keeps the open thread and the entry\'s state', () => {
+    vi.mocked(useJumpToMessage).mockReturnValue(jumpResult(true) as never);
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={[{ pathname: '/community/c-1/channel/ch-1', search: '?thread=t-1', state: { from: 'home' } }]}>
+          {children}
+        </MemoryRouter>
+      </QueryClientProvider>
+    );
+    const { result } = renderHook(() => ({ chat: useChannelChat('ch-1', 'c-1'), location: useLocation() }), { wrapper });
+    act(() => result.current.chat.jumpToMessage('m-7'));
+    expect(result.current.location.search).toBe('?thread=t-1&highlight=m-7');
+    expect(result.current.location.state).toEqual({ from: 'home' });
+  });
+
   it('keeps ?highlight= while the jump is pending (a cold deep link)', () => {
     vi.mocked(useJumpToMessage).mockReturnValue(jumpResult(true) as never);
     const { result } = setup('/community/c-1/channel/ch-1?highlight=m-7');

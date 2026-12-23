@@ -22,7 +22,8 @@ import kotlin.math.sqrt
  * full-band 32-bit floats in 16-bit sample range (webrtc-sdk's `ExternalAudioProcessor::Process`).
  *
  * Each frame: the input volume scales it (clipped to 16 bits), the web's voice level is measured
- * on the result, the gate silences it while closed, and the soundboard's sound is added last. Settings are read from volatiles, so a
+ * on the result, the gate silences it while closed, and the soundboard's sound is added last. A mic
+ * that is not [setOpen] sends only silence, sound and all. Settings are read from volatiles, so a
  * change applies on the next frame.
  */
 class MicProcessor(
@@ -36,6 +37,9 @@ class MicProcessor(
     /** Push to talk: the mic sends only while [held] (the call bar's button is down). */
     @Volatile private var pushToTalk = false
     @Volatile private var held = false
+
+    /** Whether anything may go out at all; see [setOpen]. */
+    @Volatile private var live = true
 
     @Volatile private var lastLevel = 0f
     @Volatile private var lastOpen = true
@@ -70,6 +74,16 @@ class MicProcessor(
      */
     fun setPushToTalkHeld(held: Boolean) {
         this.held = held
+    }
+
+    /**
+     * Closed, every frame goes out silent from the next one on. Opened again,
+     * the gate starts afresh, so the first word is not cut off.
+     */
+    fun setOpen(open: Boolean) {
+        // In this order: a frame that sees it open also sees that it starts afresh.
+        if (open && !live) fresh = true
+        live = open
     }
 
     /**
@@ -128,6 +142,7 @@ class MicProcessor(
     /** One frame of [count] samples at the start of [samples], changed in place. */
     internal fun process(samples: FloatBuffer, count: Int) {
         if (count <= 0) return
+        val wasLive = live
         if (fresh) reset(sampleRate)
         if (scratch.size < count) scratch = FloatArray(count)
         val frame = scratch
@@ -144,13 +159,16 @@ class MicProcessor(
         val open = if (pushToTalk) held else voiceActive
         if (!open) frame.fill(0f, 0, count)
         val mixed = soundboard?.mixCapture(frame, count, sampleRate) == true
-        if (g != 1f || !open || mixed) {
+        // Last, and read again: it may have closed during this frame.
+        val silent = !wasLive || !live
+        if (silent) frame.fill(0f, 0, count)
+        if (g != 1f || !open || mixed || silent) {
             samples.position(start)
             samples.put(frame, 0, count)
         }
         samples.position(start)
         lastLevel = now
-        lastOpen = open
+        lastOpen = open && !silent
         lastFrameAtMs = nowMs()
     }
 

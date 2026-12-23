@@ -14,6 +14,8 @@ const fakeHandle = {
   scrollToIndex: vi.fn(),
   scrollTo: vi.fn(),
   findItemIndex: vi.fn(() => 0),
+  getItemOffset: vi.fn((index: number) => index * 100),
+  scrollOffset: 0,
   scrollSize: 1000,
   viewportSize: 400,
 };
@@ -345,6 +347,50 @@ describe('MessageListCore', () => {
       frame();
       expect(fakeHandle.scrollToIndex).toHaveBeenCalledTimes(1);
       expect(fakeHandle.scrollTo).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe('the unread divider report', () => {
+    const frames: FrameRequestCallback[] = [];
+    const run = () => act(() => frames.splice(0).forEach((frame) => frame(0)));
+    beforeEach(() => {
+      frames.length = 0;
+      vi.stubGlobal('requestAnimationFrame', (frame: FrameRequestCallback) => frames.push(frame));
+      vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    });
+    afterEach(() => {
+      vi.unstubAllGlobals();
+      fakeHandle.scrollOffset = 0;
+    });
+    const messages = Array.from({ length: 10 }, (_, i) => createMessage({ id: `u-${i}` }));
+
+    it.each([
+      // Rows are 100 px apart; the view (400 px) is at the end of the content (1000 px).
+      ['above', 1],
+      ['visible', 6],
+    ] as const)('says %s once the list is positioned, not before', (expected, lastRead) => {
+      const report = vi.fn();
+      render(
+        <MessageListCore {...baseProps} orderedMessages={messages} unreadCount={8} lastReadIndex={lastRead} onUnreadDividerPosition={report} />,
+      );
+      expect(report).not.toHaveBeenCalled();
+      fakeHandle.scrollOffset = 600;
+      run();
+      run();
+      run();
+      expect(report).toHaveBeenLastCalledWith(expected);
+    });
+
+    it('says nothing while a scroll to the newest is still on its way', () => {
+      const report = vi.fn();
+      render(
+        <MessageListCore {...baseProps} orderedMessages={messages} unreadCount={8} lastReadIndex={1} onUnreadDividerPosition={report} />,
+      );
+      run();
+      run();
+      run();
+      // Still at the top (offset 0) with the divider "in view", but the list is pinned to the end.
+      expect(report).not.toHaveBeenCalled();
     });
   });
 });

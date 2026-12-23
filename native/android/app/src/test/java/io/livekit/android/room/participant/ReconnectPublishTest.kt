@@ -6,6 +6,14 @@ import android.Manifest
 import android.app.Application
 import android.content.Intent
 import app.semaphorechat.android.NativeSharingTestRunner
+import app.semaphorechat.android.voice.FakeCore
+import app.semaphorechat.android.voice.LiveKitConnection
+import app.semaphorechat.android.voice.FakeRoomGateway
+import app.semaphorechat.android.voice.LiveKitMediaEngine
+import app.semaphorechat.android.voice.MicProcessor
+import app.semaphorechat.android.voice.RoomGateway
+import app.semaphorechat.android.voice.enableMicrophone
+import io.livekit.android.events.RoomEvent
 import io.livekit.android.room.DefaultsManager
 import io.livekit.android.room.ReconnectType
 import io.livekit.android.room.Room
@@ -26,17 +34,25 @@ import io.livekit.android.webrtc.peerconnection.overrideExecutorAndDispatcher
 import io.livekit.android.util.LKLog
 import io.livekit.android.util.LoggingLevel
 import java.io.IOException
+import java.nio.FloatBuffer
 import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import livekit.LivekitModels
 import livekit.LivekitRtc
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.VideoCapturer
 import livekit.org.webrtc.VideoSource
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -51,15 +67,17 @@ import org.junit.runner.RunWith
 import org.junit.runners.model.Statement
 import org.robolectric.Shadows
 import org.robolectric.annotation.Config
+import uniffi.semaphore.MediaStatus
 
 /**
  * The LiveKit patch's republish gate (#1426): while the SDK reconnects from scratch, a mic or
  * camera change waits until our tracks have been republished, and one turned off stays off, as
  * does a screen share.
  * Without the patch (livekit-android 2.31.0, `-Psemaphore.livekitPatch=off --tests
- * '*ReconnectPublishTest'`) every case fails but two: [aScreenShareLeftOnIsRepublished] guards what
- * already worked, and [aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed] guards the
- * patch's own code.
+ * '*ReconnectPublishTest'`) every case fails but [aScreenShareLeftOnIsRepublished], which guards what
+ * already worked, [aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed], which guards the
+ * patch's own code, and the cases of a first publish cut off (#1481), which the engine makes again:
+ * those run [LiveKitMediaEngine] on this room ([unmuteOnTheEngine]).
  *
  * A case drops the connection ([drop]), lets the SDK reconnect ([rejoin], [subscriberUp],
  * [publisherUp]) and watches which tracks it asks the server to add.
@@ -92,6 +110,9 @@ class ReconnectPublishTest : MockE2ETest() {
     /** While set, a request to add a track gets no answer until [answer]. */
     private var holdAdds = false
 
+    /** Track ids the server holds a request for: it queues every other one, and never answers. */
+    private val queued = mutableSetOf<String>()
+
     private val local get() = room.localParticipant
 
     private val mic get() = local.getTrackPublication(Track.Source.MICROPHONE)
@@ -113,7 +134,7 @@ class ReconnectPublishTest : MockE2ETest() {
                 wsFactory.receiveMessage(published(request.addTrack))
                 return@registerSignalRequestHandler true
             }
-            holdAdds
+            holdAdds || request.addTrack.cid in queued
         }
     }
 
@@ -187,6 +208,339 @@ class ReconnectPublishTest : MockE2ETest() {
     private suspend fun assertDone(result: Deferred<Boolean>, expected: Boolean) {
         assertTrue("the change is still waiting", result.isCompleted)
         assertEquals(expected, result.await())
+    }
+
+    private val core = FakeCore()
+
+    /** How often the engine left the room. With [refuseLeave], leaving fails before the SDK hears of it. */
+    private var leaves = 0
+
+    /** For a case that must not leave: a rejoin it did not expect would hang it, not fail it. */
+    private var refuseLeave = false
+    private val engineScope by lazy { CoroutineScope(StandardTestDispatcher(coroutineRule.dispatcher.scheduler) + SupervisorJob()) }
+
+    @After
+    fun stopEngine() = engineScope.cancel()
+
+    /** The app's own part of the audio path: what is captured goes through it on its way out. */
+    private val capture = MicProcessor()
+
+    /** The user speaks for 10 ms: the samples that leave our processor for WebRTC's mic tracks. */
+    private fun captured(): FloatArray =
+        FloatArray(480) { 8_000f }.also { capture.process(FloatBuffer.wrap(it), it.size) }
+
+    private fun assertSilent(why: String) = assertTrue(why, captured().all { it == 0f })
+
+    private fun assertHeard(why: String) = assertTrue(why, captured().all { it == 8_000f })
+
+    /** The app's engine in a call on this room, muted. */
+    private suspend fun callOnTheEngine(): LiveKitMediaEngine {
+        connect()
+        // A camera is up, so the reconnect has a sending connection to bring back too.
+        assertTrue(local.publishVideoTrack(cameraTrack()))
+        component.rtcEngine().negotiatePublisher()
+        getPublisherPeerConnection().moveToIceConnectionState(PeerConnection.IceConnectionState.CONNECTED)
+        settle()
+        added.clear()
+        // Somebody to be heard by: alone, the engine does not join again for the mic.
+        val fake = FakeRoomGateway().apply { addParticipant("bob") }
+        var joined = false
+        val gateway = object : RoomGateway by fake {
+            override val events = room.events.events.mapNotNull {
+                when (it) {
+                    is RoomEvent.Reconnecting -> RoomGateway.Event.Reconnecting
+                    is RoomEvent.Reconnected -> RoomGateway.Event.Reconnected
+                    else -> null
+                }
+            }
+            override fun snapshot() = fake.snapshot().copy(connected = room.state == Room.State.CONNECTED)
+            override suspend fun setMicrophoneEnabled(on: Boolean) = local.enableMicrophone(on)
+            override fun setMicOpen(open: Boolean) = capture.setOpen(open)
+            override fun connectionUp() = LiveKitConnection.isUp(local)
+            override suspend fun connect(url: String, token: String) {
+                // The first join is the harness's own.
+                if (joined) room.connect(url, token)
+                joined = true
+                fake.connect(url, token)
+            }
+            override fun disconnect() {
+                leaves++
+                check(!refuseLeave) { "a test that must not leave" }
+                room.disconnect()
+                fake.disconnect()
+            }
+        }
+        val engine = LiveKitMediaEngine(gateway, core, engineScope, { what, error -> println("engine: $what: ${error.stackTraceToString()}") })
+        engine.setMuted(true)
+        // Not awaited: this test would go on inside the engine's one-at-a-time dispatcher and block it.
+        engineScope.launch { engine.connect(TestData.EXAMPLE_URL, "token", 1u) }
+        settle()
+        return engine
+    }
+
+    /** [callOnTheEngine], whose first unmute is waiting for the server's answer. */
+    private suspend fun unmuteOnTheEngine(): LiveKitMediaEngine {
+        val engine = callOnTheEngine()
+        holdAdds = true
+        engine.setMuted(false)
+        settle()
+        assertEquals("the mic's publish is under way", 1, micsAdded())
+        return engine
+    }
+
+    private fun micsAdded() = added.count { it.source == LivekitModels.TrackSource.MICROPHONE }
+
+    private fun pass(ms: Long) {
+        coroutineRule.dispatcher.scheduler.advanceTimeBy(ms)
+        coroutineRule.dispatcher.scheduler.runCurrent()
+    }
+
+    /** The signal connection closes; the SDK opens another, which the server has yet to answer. */
+    private fun closeSocket() {
+        val closed = wsFactory.ws
+        closed.close(1001, "going away")
+        settle()
+        assertNull("the SDK fails the publish at once", mic)
+        pass(500)
+        assertNotSame("a new socket", closed, wsFactory.ws)
+    }
+
+    private fun assertMicLive(engine: LiveKitMediaEngine) {
+        assertEquals("published and live", false, mic?.muted)
+        assertTrue("its track is on", mic?.track?.enabled == true)
+        assertHeard("and carries what is said")
+        assertFalse("and shown on", core.reports.last().second.muted)
+        assertFalse(engine.micUnpublished.value)
+    }
+
+    @Test
+    fun aMicWhoseSocketClosedMidPublishIsPublishedOnceTheConnectionIsBack() = runTest {
+        room.setReconnectionType(ReconnectType.DEFAULT)
+        val engine = unmuteOnTheEngine()
+        holdAdds = false
+
+        closeSocket()
+        assertEquals("a quick reconnect: the room says nothing", Room.State.CONNECTED, room.state)
+        pass(3_000)
+        assertEquals("nothing can be sent yet", 1, micsAdded())
+        wsFactory.listener.onOpen(wsFactory.ws, createOpenResponse(wsFactory.request))
+        simulateMessageFromServer(TestData.RECONNECT)
+        pass(3_000)
+
+        assertMicLive(engine)
+        assertEquals(2, micsAdded())
+    }
+
+    /** The socket has 10 s and ICE 20 s more: that long, the connection is not given up on. */
+    @Test
+    fun aSlowQuickReconnectDoesNotJoinAgain() = runTest {
+        room.setReconnectionType(ReconnectType.DEFAULT)
+        val engine = unmuteOnTheEngine()
+        holdAdds = false
+        refuseLeave = true
+
+        closeSocket()
+        // ICE has to come up again on the new network.
+        getPublisherPeerConnection().moveToIceConnectionState(PeerConnection.IceConnectionState.CHECKING)
+        wsFactory.listener.onOpen(wsFactory.ws, createOpenResponse(wsFactory.request))
+        simulateMessageFromServer(TestData.RECONNECT)
+        pass(16_000)
+        assertEquals("still in the same join", 0, leaves)
+        assertEquals("the retry is held until ICE is up", 1, micsAdded())
+        getPublisherPeerConnection().moveToIceConnectionState(PeerConnection.IceConnectionState.CONNECTED)
+        pass(3_000)
+
+        assertMicLive(engine)
+        assertEquals(2, micsAdded())
+        assertEquals(0, leaves)
+    }
+
+    @Test
+    fun aMicWhoseSocketClosedMidPublishIsPublishedOnceByAFullReconnect() = runTest {
+        val engine = unmuteOnTheEngine()
+        holdAdds = false
+
+        closeSocket()
+        assertEquals(Room.State.RECONNECTING, room.state)
+        pass(3_000)
+        reconnect()
+        pass(3_000)
+
+        assertMicLive(engine)
+        assertEquals(2, micsAdded())
+    }
+
+    /** The full reconnect drops the retry's request, which nobody would answer for 20 s. */
+    @Test
+    fun aMicRetryLostToAFullReconnectIsMadeAgainAsSoonAsTheRoomIsBack() = runTest {
+        room.setReconnectionType(ReconnectType.DEFAULT)
+        val engine = unmuteOnTheEngine()
+        holdAdds = false
+
+        closeSocket()
+        // The retry waits on the new socket, which never answers: the SDK gives it 10 s.
+        pass(11_000)
+        assertEquals(Room.State.RECONNECTING, room.state)
+        reconnect()
+
+        assertMicLive(engine)
+        assertEquals(2, micsAdded())
+    }
+
+    /** The room is left and joined again for the mic; the server answers the join. */
+    private fun joinAgain() {
+        assertEquals(MediaStatus.Reconnecting(1u), core.reports.last().second.status)
+        reconnect()
+        assertEquals(Room.State.CONNECTED, room.state)
+    }
+
+    @Test
+    fun aMicNobodyAnswersShowsOffAndIsNotLiveAfterALateAnswer() = runTest {
+        val engine = unmuteOnTheEngine()
+        // The first publish's 20 s, then the retries' time.
+        pass(35_000)
+        assertTrue("tried again", micsAdded() > 1)
+        joinAgain()
+        pass(35_000)
+
+        assertTrue(core.reports.last().second.muted)
+        assertTrue("and the call says why", engine.micUnpublished.value)
+        assertSilent("shown off")
+        val tries = micsAdded()
+        added.filter { it.source == LivekitModels.TrackSource.MICROPHONE }.forEach(::answer)
+        pass(30_000)
+        assertNull(mic)
+        assertFalse("captures nothing", local.getOrCreateDefaultAudioTrack().enabled)
+        assertEquals(tries, micsAdded())
+    }
+
+    /** The quick reconnect works, but the server has the first request and queues every other. */
+    private suspend fun loseOnlyTheAnswer(): LiveKitMediaEngine {
+        room.setReconnectionType(ReconnectType.DEFAULT)
+        val engine = unmuteOnTheEngine()
+        holdAdds = false
+        queued += added.last().cid
+        closeSocket()
+        wsFactory.listener.onOpen(wsFactory.ws, createOpenResponse(wsFactory.request))
+        simulateMessageFromServer(TestData.RECONNECT)
+        pass(2_000)
+        assertEquals("the retry is under way", 2, micsAdded())
+        assertNull(mic)
+        assertTrue("with its track on", local.getOrCreateDefaultAudioTrack().enabled)
+        return engine
+    }
+
+    @Test
+    fun aMicWhoseAnswerWasLostIsPublishedOnceByAFreshJoin() = runTest {
+        val engine = loseOnlyTheAnswer()
+        val old = local.getOrCreateDefaultAudioTrack()
+        pass(13_000)
+        assertEquals("the server let go of all we had", 0, local.trackPublications.size)
+        assertTrue("the old track is gone for good", old.isDisposed)
+
+        joinAgain()
+        pass(1_000)
+
+        assertMicLive(engine)
+        assertNotSame(old, mic?.track)
+        assertFalse("under an id the server does not hold", added.last().cid in queued)
+        val tries = micsAdded()
+        pass(60_000)
+        assertEquals("published once", tries, micsAdded())
+        assertEquals(1, local.trackPublications.values.count { it.source == Track.Source.MICROPHONE })
+        assertMicLive(engine)
+    }
+
+    @Test
+    fun anUnmuteAfterALostAnswerIsPublishedByAFreshJoin() = runTest {
+        val engine = loseOnlyTheAnswer()
+        engine.setMuted(true)
+        pass(60_000)
+        assertEquals("muted: nothing to join again for", Room.State.CONNECTED, room.state)
+
+        engine.setMuted(false)
+        pass(15_000)
+        joinAgain()
+        pass(1_000)
+
+        assertMicLive(engine)
+    }
+
+    /** [close] while the mic is first published, or while it is published again ([retrying]). */
+    private fun silencesAtOnce(
+        retrying: Boolean,
+        close: LiveKitMediaEngine.() -> Unit,
+        reopen: LiveKitMediaEngine.() -> Unit,
+    ) = runTest {
+        val engine = if (retrying) loseOnlyTheAnswer() else unmuteOnTheEngine()
+        val track = local.getOrCreateDefaultAudioTrack()
+        assertHeard("live")
+
+        engine.close()
+        assertTrue("under way", track.enabled)
+        assertSilent("before anything else runs")
+        settle()
+        assertSilent("and after")
+        assertEquals("a retry ends there", !retrying, track.enabled)
+
+        engine.reopen()
+        settle()
+        assertHeard("the newest state wants it")
+        engine.close()
+        assertSilent("again")
+        pass(60_000)
+        assertSilent("and it stays so")
+        assertFalse(track.enabled)
+        assertNull("nothing was published behind it", mic)
+    }
+
+    private fun muteSilences(retrying: Boolean) =
+        silencesAtOnce(retrying, { setMuted(true) }, { setMuted(false) })
+
+    private fun deafenSilences(retrying: Boolean) =
+        silencesAtOnce(retrying, { setDeafened(true) }, { setDeafened(false) })
+
+    /** As `TelecomCoreActions.hold` and `resume` put it to core. */
+    private fun holdSilences(retrying: Boolean) = silencesAtOnce(
+        retrying,
+        { setMuted(true); setDeafened(true) },
+        { setDeafened(false); setMuted(false) },
+    )
+
+    @Test
+    fun aMuteSilencesTheMicWhileItIsPublished() = muteSilences(retrying = false)
+
+    @Test
+    fun aMuteSilencesTheMicWhileItIsPublishedAgain() = muteSilences(retrying = true)
+
+    @Test
+    fun aDeafenSilencesTheMicWhileItIsPublished() = deafenSilences(retrying = false)
+
+    @Test
+    fun aDeafenSilencesTheMicWhileItIsPublishedAgain() = deafenSilences(retrying = true)
+
+    @Test
+    fun aHoldSilencesTheMicWhileItIsPublished() = holdSilences(retrying = false)
+
+    @Test
+    fun aHoldSilencesTheMicWhileItIsPublishedAgain() = holdSilences(retrying = true)
+
+    /** The full reconnect drops a first publish too, made on a quick one that then failed. */
+    @Test
+    fun anUnmuteLostToAFullReconnectIsMadeAgainAsSoonAsTheRoomIsBack() = runTest {
+        room.setReconnectionType(ReconnectType.DEFAULT)
+        val engine = callOnTheEngine()
+        closeSocket()
+        engine.setMuted(false)
+        settle()
+        assertTrue("under way", local.getOrCreateDefaultAudioTrack().enabled)
+
+        pass(11_000)
+        assertEquals(Room.State.RECONNECTING, room.state)
+        reconnect()
+
+        assertMicLive(engine)
+        assertEquals(1, micsAdded())
     }
 
     @Test
