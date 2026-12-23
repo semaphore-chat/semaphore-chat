@@ -226,7 +226,10 @@ Same pattern — bundled or external:
 Semaphore Chat requires a LiveKit server for voice and video. The chart doesn't bundle LiveKit — use [LiveKit Cloud](https://cloud.livekit.io/) or a [self-hosted deployment](https://docs.livekit.io/home/self-hosting/deployment/).
 
 !!! warning "LiveKit server 1.7 or later required"
-    Semaphore Chat needs LiveKit server **1.7+** (LiveKit Cloud is always current; the `livekit/livekit-server:v1.13.7` image the Compose examples pin qualifies). It relies on participant attributes, which older servers don't support, to end a user's voice access when they log out, their session is revoked, their password changes, or they are banned or deleted. With an older server, someone who just logged in again after a password change can be removed from voice as if they were using an old token.
+    Semaphore Chat needs LiveKit server **1.7+** (LiveKit Cloud is always current; the `livekit/livekit-server:v1.14.1` image the Compose examples pin qualifies). It relies on participant attributes, which older servers don't support, to end a user's voice access when they log out, their session is revoked, their password changes, or they are banned or deleted. With an older server, someone who just logged in again after a password change can be removed from voice as if they were using an old token.
+
+!!! warning "Running your own LiveKit? Upgrade to 1.14.1"
+    LiveKit [1.14.0](https://github.com/livekit/livekit/releases/tag/v1.14.0) is a security release and [1.14.1](https://github.com/livekit/livekit/releases/tag/v1.14.1) is its follow-up. Move your server to v1.14.1 or later. Older servers still work with Semaphore Chat, but lack those fixes.
 
 ```yaml
 livekit:
