@@ -95,7 +95,7 @@ Copy the Compose file for your chosen setup:
           - backend
 
       livekit:
-        image: livekit/livekit-server:v1.13.7
+        image: livekit/livekit-server:v1.14.1
         restart: unless-stopped
         environment:
           LIVEKIT_CONFIG: |
@@ -270,7 +270,7 @@ Copy the Compose file for your chosen setup:
           - backend
 
       livekit:
-        image: livekit/livekit-server:v1.13.7
+        image: livekit/livekit-server:v1.14.1
         restart: unless-stopped
         environment:
           LIVEKIT_CONFIG: |
@@ -613,10 +613,13 @@ docker compose down -v
 If you chose the "Bring your own LiveKit" setup, follow these steps to enable voice and video.
 
 !!! warning "LiveKit server 1.7 or later required"
-    Semaphore Chat needs LiveKit server **1.7+** (LiveKit Cloud is always current; the bundled `livekit/livekit-server:v1.13.7` image qualifies). It relies on participant attributes, which older servers don't support, to end a user's voice access when they log out, their session is revoked, their password changes, or they are banned or deleted. With an older server, someone who just logged in again after a password change can be removed from voice as if they were using an old token.
+    Semaphore Chat needs LiveKit server **1.7+** (LiveKit Cloud is always current; the bundled `livekit/livekit-server:v1.14.1` image qualifies). It relies on participant attributes, which older servers don't support, to end a user's voice access when they log out, their session is revoked, their password changes, or they are banned or deleted. With an older server, someone who just logged in again after a password change can be removed from voice as if they were using an old token.
+
+!!! warning "Running your own LiveKit? Upgrade to 1.14.1"
+    LiveKit [1.14.0](https://github.com/livekit/livekit/releases/tag/v1.14.0) is a security release and [1.14.1](https://github.com/livekit/livekit/releases/tag/v1.14.1) is its follow-up. Move your server to v1.14.1 or later. Older servers still work with Semaphore Chat, but lack those fixes.
 
 !!! note "LiveKit images are pinned, not `:latest`"
-    The Compose examples use `livekit/livekit-server:v1.13.7` instead of `:latest`, so a deployment gets the same release the docs and tests were run against. To bump: change the tag in `docker-compose.yml` (and `docker-compose.voice-e2e.yml`), then `docker compose pull livekit`. Any LiveKit server 1.7+ works, and LiveKit Cloud needs no pin. Check the current releases at [livekit/livekit](https://github.com/livekit/livekit/releases).
+    The Compose examples use `livekit/livekit-server:v1.14.1` instead of `:latest`, so a deployment gets the same release the docs and tests were run against. To bump: change the tag in `docker-compose.yml` (and `docker-compose.voice-e2e.yml`), then `docker compose pull livekit`. Any LiveKit server 1.7+ works, and LiveKit Cloud needs no pin. Check the current releases at [livekit/livekit](https://github.com/livekit/livekit/releases).
 
 ### LiveKit Cloud
 

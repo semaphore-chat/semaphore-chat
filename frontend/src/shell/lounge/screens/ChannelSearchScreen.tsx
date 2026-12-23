@@ -22,6 +22,7 @@ import {
   Text,
   TextField,
   personColour,
+  useRoleColour,
   useAnnounce,
   useKitPalette,
   useListFocus,
@@ -34,6 +35,7 @@ import { formatMessageTime } from '../../../utils/messageTime';
 import { pinnedJumpTarget } from '../../../data/chat/usePinnedList';
 import { useLoungeLinks } from '../links';
 import type { LoungeParams, ThreeIslandsScreen } from '../screen';
+import { useAuthorColour } from '../../../data/roleStyles';
 import { resultText, SEARCH_DEBOUNCE_MS } from './chat/SearchPanel';
 
 const SCOPE_TABS = [
@@ -78,6 +80,7 @@ function ResultRow({
   result,
   query,
   community,
+  communityId,
   onChoose,
   rowRef,
   rowFocus,
@@ -85,6 +88,7 @@ function ResultRow({
   result: SearchResult;
   query: string;
   community: boolean;
+  communityId: string;
   onChoose: () => void;
   rowRef: (element: HTMLElement | null) => void;
   rowFocus: RowFocus;
@@ -96,6 +100,7 @@ function ResultRow({
     staleTime: 5 * 60 * 1000,
   });
   const name = result.webhook?.name ?? (user?.displayName || user?.username || (authorId ? '…' : 'Deleted user'));
+  const colour = useRoleColour(useAuthorColour(result.webhook ? undefined : communityId, authorId));
   const where = community && result.channelName ? ` · #${result.channelName}` : '';
   const words = resultText(result) || (result.attachments.length > 0 ? 'Files' : 'No text');
   return (
@@ -103,7 +108,9 @@ function ResultRow({
       ref={rowRef}
       focus={rowFocus}
       size="lg"
-      primary={`${name}${where} · ${formatMessageTime(result.sentAt)}`}
+      primary={name}
+      primaryColour={colour}
+      primarySuffix={`${where} · ${formatMessageTime(result.sentAt)}`}
       secondary={<MatchText text={words} query={query} />}
       leading={
         <Avatar name={name} colour={authorId && !result.webhook ? personColour(authorId) : undefined} size="md" decorative />
@@ -249,6 +256,7 @@ export function ChannelSearchBody({ params }: { params: LoungeParams }): JSX.Ele
               result={result}
               query={searched}
               community={scope === SearchScope.Community}
+              communityId={communityId}
               onChoose={() => choose(result)}
               rowFocus={list.rowFocus(result.id)}
               rowRef={(element) => {

@@ -429,3 +429,169 @@ describe('Roles', () => {
     expect(await screen.findByRole('dialog', { name: 'Delete Event host?' })).toBeInTheDocument();
   });
 });
+
+describe('Role colour and grouping', () => {
+  const styled = (entry: typeof HOST, colour: string | null, hoist: boolean) => ({ ...entry, colour, hoist });
+  const PUT = 'roles/r-host';
+  const withStyles = () => {
+    roles = [styled(ADMIN, null, true), styled(MOD, null, true), styled(HOST, null, false), styled(MEMBER, null, false)];
+  };
+  const openRole = async (name: string) => {
+    const view = renderAt('/community/c-1/settings/roles');
+    await view.user.click(await screen.findByRole('button', { name: `Edit ${name}` }));
+    const sheet = await screen.findByRole('dialog', { name: `Edit ${name}` });
+    return { ...view, sheet };
+  };
+  const hexField = (sheet: HTMLElement) => within(sheet).getByRole('textbox', { name: 'Name colour (hex)' });
+  const groupSwitch = (sheet: HTMLElement) => within(sheet).getByRole('switch', { name: 'Show members separately in the member list' });
+  const save = (sheet: HTMLElement) => within(sheet).getByRole('button', { name: 'Save changes' });
+  const lastPut = () => requests.filter((r) => r.method === 'PUT').slice(-1)[0]?.body;
+  const UNCHANGED = { actions: HOST.actions, baseActions: HOST.actions };
+
+  beforeEach(withStyles);
+
+  it('sends only what changed, with what it started from', async () => {
+    const { user, sheet } = await openRole('Event host');
+    expect(within(sheet).getByRole('radio', { name: 'No colour' })).toBeChecked();
+    expect(within(sheet).getByRole('group', { name: 'Name preview' })).toHaveTextContent('Dark themeEvent hostLight themeEvent host');
+    await user.click(within(sheet).getByRole('radio', { name: 'Blue' }));
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
+    expect(lastPut()).toEqual({ ...UNCHANGED, colour: '#6fb1f5', baseColour: null });
+  });
+
+  it('sends neither when neither changed, and grouping alone when only that did', async () => {
+    const { user, sheet } = await openRole('Event host');
+    await user.click(groupSwitch(sheet));
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
+    expect(lastPut()).toEqual({ ...UNCHANGED, hoist: true, baseHoist: false });
+    requests = [];
+    await user.click(await screen.findByRole('button', { name: 'Edit Moderator' }));
+    await user.click(save(await screen.findByRole('dialog', { name: 'Edit Moderator' })));
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain('roles/r-mod'));
+    expect(lastPut()).toEqual({ actions: MOD.actions, baseActions: MOD.actions });
+  });
+
+  it('a typed hex is sent; text that is not a colour holds Save', async () => {
+    const { user, sheet } = await openRole('Event host');
+    await user.type(hexField(sheet), '#12');
+    expect(within(sheet).getByText('Enter a colour like #8e75ff.')).toBeInTheDocument();
+    expect(save(sheet)).toBeDisabled();
+    await user.clear(hexField(sheet));
+    await user.type(hexField(sheet), '#AA00BB');
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
+    expect(lastPut()).toEqual({ ...UNCHANGED, colour: '#aa00bb', baseColour: null });
+  });
+
+  it('No colour clears it', async () => {
+    roles = roles.map((r) => (r.id === HOST.id ? styled(HOST, '#6fb1f5', false) : r));
+    const { user, sheet } = await openRole('Event host');
+    expect(within(sheet).getByRole('radio', { name: 'Blue' })).toBeChecked();
+    await user.click(within(sheet).getByRole('radio', { name: 'No colour' }));
+    expect(hexField(sheet)).toHaveValue('');
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
+    expect(lastPut()).toEqual({ ...UNCHANGED, colour: null, baseColour: '#6fb1f5' });
+  });
+
+  it('creates a role with a colour and grouping', async () => {
+    const { user } = renderAt('/community/c-1/settings/roles');
+    await user.click(await screen.findByRole('button', { name: 'Create role' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Create role' });
+    await user.type(within(sheet).getByRole('textbox', { name: /Role name/ }), 'Night');
+    await user.click(within(sheet).getByRole('switch', { name: 'Ban users' }));
+    await user.click(within(sheet).getByRole('radio', { name: 'Pink' }));
+    await user.click(groupSwitch(sheet));
+    await user.click(within(sheet).getByRole('button', { name: 'Create role' }));
+    await waitFor(() =>
+      expect(requests).toContainEqual({ method: 'POST', path: 'roles', body: { name: 'Night', actions: ['BAN_USER'], colour: '#ff8fb8', hoist: true } }),
+    );
+  });
+
+  /** The server refuses the first save because `theirs` got there first. */
+  const conflictOnce = (theirs: { colour: string | null; hoist: boolean }) => {
+    let refused = false;
+    server.use(
+      http.put(`${API}/roles/community/c-1/:roleId`, async ({ request }) => {
+        await record(request, PUT);
+        if (refused) return HttpResponse.json({ ...styled(HOST, theirs.colour, theirs.hoist), ...(requests[requests.length - 1].body as object) });
+        refused = true;
+        roles = roles.map((r) => (r.id === HOST.id ? { ...r, ...theirs } : r));
+        return HttpResponse.json({ statusCode: 409, message: 'The role changed, reload and try again' }, { status: 409 });
+      }),
+    );
+  };
+
+  it('a 409 keeps the draft, takes what the user did not change, and saving again replaces theirs', async () => {
+    conflictOnce({ colour: '#ffa366', hoist: true });
+    const { user, sheet } = await openRole('Event host');
+    await user.click(within(sheet).getByRole('switch', { name: 'Kick users' }));
+    await user.click(within(sheet).getByRole('radio', { name: 'Blue' }));
+    await user.click(save(sheet));
+    expect(await within(sheet).findByText(/Saving again replaces their change with yours/)).toBeInTheDocument();
+    expect(within(sheet).getByText('Now saved: #ffa366, shown separately.')).toBeInTheDocument();
+    expect(within(sheet).getByRole('radio', { name: 'Blue' })).toBeChecked();
+    expect(within(sheet).getByRole('switch', { name: 'Kick users' })).toBeChecked();
+    expect(groupSwitch(sheet)).toBeChecked();
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.filter((r) => r.method === 'PUT')).toHaveLength(2));
+    expect(lastPut()).toEqual({
+      actions: [...HOST.actions, 'KICK_USER'],
+      baseActions: HOST.actions,
+      colour: '#6fb1f5',
+      baseColour: '#ffa366',
+    });
+  });
+
+  it('Use theirs takes what is saved, and saving then sends no colour', async () => {
+    conflictOnce({ colour: '#ffa366', hoist: false });
+    const { user, sheet } = await openRole('Event host');
+    await user.click(within(sheet).getByRole('radio', { name: 'Blue' }));
+    await user.click(save(sheet));
+    await user.click(await within(sheet).findByRole('button', { name: 'Use theirs' }));
+    expect(within(sheet).getByRole('radio', { name: 'Orange' })).toBeChecked();
+    expect(within(sheet).queryByText(/Saving again replaces/)).toBeNull();
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.filter((r) => r.method === 'PUT')).toHaveLength(2));
+    expect(lastPut()).toEqual(UNCHANGED);
+  });
+
+  it('a 409 about something else shows the server’s words', async () => {
+    server.use(
+      http.put(`${API}/roles/community/c-1/:roleId`, () =>
+        HttpResponse.json({ statusCode: 409, message: 'Role with name "Moderator" already exists in this community' }, { status: 409 }),
+      ),
+    );
+    const { user, sheet } = await openRole('Event host');
+    await user.click(within(sheet).getByRole('radio', { name: 'Blue' }));
+    await user.click(save(sheet));
+    expect(await within(sheet).findByText('A role with that name already exists. Pick another name.')).toBeInTheDocument();
+    expect(within(sheet).queryByRole('button', { name: 'Use theirs' })).toBeNull();
+  });
+
+  it('the Member role has neither', async () => {
+    const { sheet } = await openRole('Member');
+    expect(within(sheet).queryByRole('group', { name: 'Name colour' })).toBeNull();
+    expect(within(sheet).queryByRole('switch', { name: /Show members separately/ })).toBeNull();
+  });
+
+  it('an older server without the fields shows neither and is sent neither', async () => {
+    roles = [ADMIN, MOD, HOST, MEMBER];
+    const { user, sheet } = await openRole('Event host');
+    expect(within(sheet).queryByRole('group', { name: 'Name colour' })).toBeNull();
+    expect(within(sheet).queryByRole('switch', { name: /Show members separately/ })).toBeNull();
+    await user.click(save(sheet));
+    await waitFor(() => expect(requests.map((r) => r.path)).toContain(PUT));
+    expect(lastPut()).toEqual(UNCHANGED);
+  });
+
+  it('the list marks a coloured role with a dot in its colour', async () => {
+    roles = roles.map((r) => (r.id === HOST.id ? styled(HOST, '#6fb1f5', false) : r));
+    renderAt('/community/c-1/settings/roles');
+    await screen.findByRole('list', { name: 'Roles' });
+    expect(roleRows()[2].querySelector('[data-colour-dot]')).not.toBeNull();
+    expect(roleRows()[1].querySelector('[data-colour-dot]')).toBeNull();
+  });
+});

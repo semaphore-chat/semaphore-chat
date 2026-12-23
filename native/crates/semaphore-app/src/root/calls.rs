@@ -479,6 +479,7 @@ fn menu_model(
         caps,
         in_channel,
         moderation,
+        soundboard_muted: false,
     }
 }
 
@@ -885,8 +886,13 @@ impl AppRoot {
         let core = self.core()?;
         let voice = core.voice();
         let now_ms = self.config.clock.now_ms() as i64;
+        let muted = &self.settings.get().soundboard_muted;
+        let with_sounds = |mut model: ParticipantMenuModel| {
+            model.soundboard_muted = muted.contains(&model.participant.user.id);
+            model
+        };
         let Some(room) = self.calls.menu_room.clone() else {
-            return call_menu_model(&core, &voice, identity, now_ms);
+            return call_menu_model(&core, &voice, identity, now_ms).map(with_sounds);
         };
         let in_call = room.is_connected(&voice);
         let channels = if in_call {
@@ -916,7 +922,7 @@ impl AppRoot {
             voice_menu_moderation(&target, now_ms)
         };
         let caps = room_menu_caps(in_call, core.voice_moderation_caps(room.channel_id.clone()));
-        Some(menu_model(participant, caps, moderation, true))
+        Some(with_sounds(menu_model(participant, caps, moderation, true)))
     }
 
     /// The call or room changed while the menu is open: it follows (their share's volume slider
@@ -980,6 +986,18 @@ impl AppRoot {
                 // sends only the saved ones, so a return to 100% has to reach them now. After the
                 // save, which an open room menu reads when core says the voice view changed.
                 core.set_participant_volume(identity.clone(), *percent);
+            }
+            ParticipantMenuEvent::MuteSoundboard { user_id, muted } => {
+                let (user, muted) = (user_id.clone(), *muted);
+                self.update_settings(|settings| {
+                    if muted {
+                        settings.soundboard_muted.insert(user);
+                    } else {
+                        settings.soundboard_muted.remove(&user);
+                    }
+                });
+                // After the save, which an open menu reads when core says the voice view changed.
+                core.set_soundboard_muted(user_id.clone(), muted);
             }
             ParticipantMenuEvent::SetScreenShareVolume { identity, percent } => {
                 core.set_screen_share_volume(identity.clone(), *percent);

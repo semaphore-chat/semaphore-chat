@@ -123,6 +123,7 @@ pub(crate) fn soundboard_anchor(
 ) -> impl IntoElement + use<> {
     let play = controller.clone();
     let retry = controller.clone();
+    let stop = controller.clone();
     let close = controller;
     div().absolute().top_0().right_0().child(
         deferred(
@@ -133,6 +134,7 @@ pub(crate) fn soundboard_anchor(
                     view,
                     SoundboardActions {
                         on_play: Rc::new(move |id, _, _| play.play_sound(id)),
+                        on_stop: Rc::new(move |_, _| stop.stop_sound()),
                         on_retry: Rc::new(move |_, _| retry.retry_soundboard()),
                         on_close: Rc::new(move |_, _| close.toggle_soundboard(false)),
                     },
@@ -547,8 +549,11 @@ mod mic_tests {
     use crate::kit::BehaviourRoot;
     use crate::voice::{CANNOT_SPEAK_REASON, PttState, TileDemand};
     use core::prelude::v1::test;
-    use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
-    use semaphore_core::model::{LocalMediaView, VoiceRoom, VoiceView};
+    use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
+    use semaphore_core::model::{
+        LoadState, LocalMediaView, SoundboardBlocked, SoundboardSound, SoundboardView, VoiceRoom,
+        VoiceView,
+    };
     use std::sync::{Arc, Mutex};
 
     #[derive(Default)]
@@ -565,6 +570,12 @@ mod mic_tests {
             self.0.lock().unwrap().push(format!("muted {muted}"));
         }
         fn set_deafened(&self, _: bool) {}
+        fn play_sound(&self, sound_id: String) {
+            self.0.lock().unwrap().push(format!("play {sound_id}"));
+        }
+        fn stop_sound(&self) {
+            self.0.lock().unwrap().push("stop".into());
+        }
         fn leave(&self) {}
         fn set_video_demands(&self, _: Vec<TileDemand>) {}
     }
@@ -612,6 +623,77 @@ mod mic_tests {
             }))
         });
         (rig, recorder)
+    }
+
+    fn board_rig(
+        cx: &mut TestAppContext,
+        blocked: Option<SoundboardBlocked>,
+        cooldown_until_ms: Option<u64>,
+    ) -> (Rig<Host, ()>, Arc<Recorder>) {
+        board_rig_with(cx, blocked, cooldown_until_ms, Some("s1"))
+    }
+
+    fn board_rig_with(
+        cx: &mut TestAppContext,
+        blocked: Option<SoundboardBlocked>,
+        cooldown_until_ms: Option<u64>,
+        playing: Option<&str>,
+    ) -> (Rig<Host, ()>, Arc<Recorder>) {
+        let recorder = Arc::new(Recorder::default());
+        let controller: Arc<dyn VoiceController> = recorder.clone();
+        let soundboard = SoundboardBar {
+            view: Some(SoundboardView {
+                community_id: "c".into(),
+                state: LoadState::Ready,
+                sounds: vec![SoundboardSound {
+                    id: "s1".into(),
+                    name: "Airhorn".into(),
+                    emoji: None,
+                    file_id: "f".into(),
+                }],
+                playing: playing.map(str::to_owned),
+                blocked,
+                cooldown_until_ms,
+                error: None,
+            }),
+            open: true,
+        };
+        let model = stage(VoiceStatus::Connected, true);
+        let rig = rig(cx, 900., move |_, _| {
+            let (model, controller, soundboard) =
+                (model.clone(), controller.clone(), soundboard.clone());
+            Host(Box::new(move |_, cx| {
+                div()
+                    .pt(px(500.))
+                    .child(voice_bar(
+                        &model,
+                        &soundboard,
+                        false,
+                        controller.clone(),
+                        cx,
+                    ))
+                    .into_any_element()
+            }))
+        });
+        (rig, recorder)
+    }
+
+    #[gpui_kit::test]
+    fn the_board_plays_and_stops(cx: &mut TestAppContext) {
+        let (rig, recorder) = board_rig(cx, None, None);
+        rig.click(cx, "sound-s1");
+        rig.click(cx, "soundboard-stop");
+        assert_eq!(recorder.calls(), ["play s1", "stop"]);
+    }
+
+    #[gpui_kit::test]
+    fn a_blocked_or_cooling_board_plays_nothing_but_still_stops(cx: &mut TestAppContext) {
+        for (blocked, cooldown) in [(Some(SoundboardBlocked::Deafened), None), (None, Some(1))] {
+            let (rig, recorder) = board_rig(cx, blocked, cooldown);
+            rig.click(cx, "sound-s1");
+            rig.click(cx, "soundboard-stop");
+            assert_eq!(recorder.calls(), ["stop"]);
+        }
     }
 
     fn look(rig: &Rig<Host, ()>, cx: &mut TestAppContext) -> (String, Option<String>) {
@@ -812,6 +894,79 @@ mod mic_tests {
         rig.click(cx, "voice-mic");
         assert_eq!(calls.calls(), ["muted false"]);
         assert!(said(&rig, cx).is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_disabled_sound_says_it_is_unavailable(cx: &mut TestAppContext) {
+        for (blocked, cooldown) in [(Some(SoundboardBlocked::Deafened), None), (None, Some(1))] {
+            let (rig, _) = board_rig_with(cx, blocked, cooldown, None);
+            let label = rig.with(cx, |_, window, _| {
+                window.find("sound-s1").label().map(str::to_owned)
+            });
+            assert_eq!(label.as_deref(), Some("Play Airhorn, unavailable"));
+        }
+    }
+
+    fn key(rig: &Rig<Host, ()>, cx: &mut TestAppContext, key: &str) {
+        rig.with(cx, |_, window, _| window.activate_window());
+        rig.with(cx, |_, window, cx| window.key_down(key, false, cx));
+        rig.with(cx, |_, _, _| {});
+        rig.with(cx, |_, window, cx| window.key_up(key, cx));
+        rig.with(cx, |_, _, _| {});
+    }
+
+    /// Tabs along the bar and the board, pressing `press` at every stop, and what played. The
+    /// test support sees no focus handle GPUI makes itself, so the press is what shows it.
+    fn tab_and_press(
+        rig: &Rig<Host, ()>,
+        cx: &mut TestAppContext,
+        recorder: &Recorder,
+        press: &str,
+    ) -> Vec<String> {
+        let played = || {
+            let mut calls = recorder.calls();
+            calls.retain(|call| call.starts_with("play"));
+            calls
+        };
+        // Tab is the window's key only once something has the focus, as in the app.
+        rig.with(cx, |_, window, cx| window.focus_next(cx));
+        for _ in 0..12 {
+            key(rig, cx, "tab");
+            key(rig, cx, press);
+            if !played().is_empty() {
+                break;
+            }
+        }
+        played()
+    }
+
+    #[gpui_kit::test]
+    fn tab_reaches_a_sound_and_enter_and_space_play_it(cx: &mut TestAppContext) {
+        for press in ["enter", "space"] {
+            let (rig, recorder) = board_rig_with(cx, None, None, None);
+            let played = tab_and_press(&rig, cx, &recorder, press);
+            assert_eq!(played, ["play s1"], "{press}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_disabled_sound_plays_nothing_from_the_keyboard(cx: &mut TestAppContext) {
+        let (rig, recorder) = board_rig_with(cx, None, Some(1), None);
+        for press in ["enter", "space"] {
+            assert!(tab_and_press(&rig, cx, &recorder, press).is_empty());
+        }
+    }
+
+    /// The sound was deleted while it plays: Stop stays, as on the web.
+    #[gpui_kit::test]
+    fn a_deleted_sound_can_still_be_stopped(cx: &mut TestAppContext) {
+        let (rig, recorder) = board_rig_with(cx, None, None, Some("gone"));
+        let label = rig.with(cx, |_, window, _| {
+            window.find("soundboard-stop").label().map(str::to_owned)
+        });
+        assert_eq!(label.as_deref(), Some("Stop sound"));
+        rig.click(cx, "soundboard-stop");
+        assert_eq!(recorder.calls(), ["stop"]);
     }
 }
 

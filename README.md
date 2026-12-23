@@ -155,7 +155,7 @@ services:
       - backend
 
   livekit:
-    image: livekit/livekit-server:v1.13.7
+    image: livekit/livekit-server:v1.14.1
     restart: unless-stopped
     environment:
       LIVEKIT_CONFIG: |
@@ -341,7 +341,7 @@ services:
       - backend
 
   livekit:
-    image: livekit/livekit-server:v1.13.7
+    image: livekit/livekit-server:v1.14.1
     restart: unless-stopped
     environment:
       LIVEKIT_CONFIG: |

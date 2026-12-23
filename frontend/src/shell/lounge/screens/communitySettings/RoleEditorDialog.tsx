@@ -2,8 +2,9 @@
  * The role editor (#848 C4, U3b), from Roles' Create and Edit: the name (fixed for the default roles), every permission
  * as a switch row with a plain label and a one-line description, grouped under headings and filtered by a search
  * field, and the role's people when the user may assign it (`UPDATE_MEMBER`). A count of the chosen permissions is
- * shown once. Save sends the
- * permission set with the one it opened with, and the name if it changed; the sheet stays open with the server's words
+ * shown once. A role that can have them (not Member, not on an older server) also has a name colour with a preview
+ * on both themes, and the switch to show its members separately. Save sends the
+ * permission set with the one it opened with, and the name, colour and grouping if they changed; the sheet stays open with the server's words
  * on failure.
  */
 import { useState, type JSX } from 'react';
@@ -12,21 +13,27 @@ import {
   Avatar,
   Button,
   Checkbox,
+  ColourField,
   IconButton,
   ListRow,
+  NameColourPreview,
   Sheet,
   Skeleton,
   Stack,
   Switch,
   Text,
   TextField,
+  PEOPLE_COLOURS,
   personColour,
   useToasts,
 } from '../../../../kit';
 import {
   PERMISSION_ACTIONS,
   ROLE_NAME_MAX,
+  hasRoleDisplayFields,
+  isMemberRole,
   permissionGroups,
+  useCommunityRoles,
   roleNameError,
   roleSaveMessage,
   useCommunityMembers,
@@ -38,8 +45,15 @@ import {
 import type { RoleDto } from '../../../../api-client/types.gen';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { MERGED_ROLE_MESSAGE } from '../../../../utils/concurrentEdits';
+import { getHttpStatus } from '../../../../utils/httpError';
 import { getErrorMessage } from '../../../../utils/format';
 import { logger } from '../../../../utils/logger';
+
+/** The ready-made name colours: the nine people colours. A saved role keeps its own hex. */
+const PRESET_NAMES = ['Pink', 'Orange', 'Gold', 'Lime', 'Green', 'Teal', 'Blue', 'Periwinkle', 'Purple'];
+const ROLE_COLOUR_SWATCHES = PEOPLE_COLOURS.map((value, index) => ({ value: value.toLowerCase(), label: PRESET_NAMES[index] }));
+
+const CHANGED_ELSEWHERE_MESSAGE = "Someone else changed this role's colour or grouping. Saving again replaces their change with yours.";
 
 function PersonAvatar({ person }: { person: CommunityPerson }): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(person.avatarFileId);
@@ -194,6 +208,15 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
   const [search, setSearch] = useState('');
   const [actions, setActions] = useState<ReadonlySet<string>>(() => new Set(role?.actions ?? []));
   const [failure, setFailure] = useState<string | null>(null);
+  const { roles, query: rolesQuery } = useCommunityRoles(communityId);
+  // Member has neither, and an older server would drop both without saying so.
+  const showDisplay = (role === null || !isMemberRole(role)) && hasRoleDisplayFields(role === null ? roles : [role]);
+  // What the colour and grouping were when the editor opened; a refused save moves it to what is stored now.
+  const [base, setBase] = useState(() => ({ colour: role?.colour ?? null, hoist: role?.hoist ?? false }));
+  const [colour, setColour] = useState(base.colour);
+  const [hoist, setHoist] = useState(base.hoist);
+  const [colourInvalid, setColourInvalid] = useState(false);
+  const [stale, setStale] = useState(false);
   const busy = creating || saving;
   const nameError = roleNameError(name);
   const groups = permissionGroups(search);
@@ -220,22 +243,45 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
       return next;
     });
   };
+  /** A refused save: when the colour or grouping moved meanwhile, keep the user's draft over what is stored now. */
+  const takeStored = async (roleId: string): Promise<boolean> => {
+    const fresh = (await rolesQuery.refetch()).data?.roles.find((entry) => entry.id === roleId);
+    if (!fresh) return false;
+    const stored = { colour: fresh.colour ?? null, hoist: fresh.hoist ?? false };
+    if (stored.colour === base.colour && stored.hoist === base.hoist) return false;
+    const nextColour = colour === base.colour ? stored.colour : colour;
+    const nextHoist = hoist === base.hoist ? stored.hoist : hoist;
+    setBase(stored);
+    setColour(nextColour);
+    setHoist(nextHoist);
+    setStale(true);
+    return true;
+  };
+  const useTheirs = () => {
+    setColour(base.colour);
+    setHoist(base.hoist);
+    setStale(false);
+  };
+  const invalid = nameError !== null || actions.size === 0 || (showDisplay && colourInvalid);
   const submit = async () => {
     setTried(true);
-    if (nameError !== null || actions.size === 0) return;
+    if (invalid) return;
     setFailure(null);
-    const draft = { name, actions: [...actions] };
+    setStale(false);
+    const draft = { name, actions: [...actions], ...(showDisplay && { colour, hoist }) };
     try {
       if (role === null) {
         await create(draft);
         toasts.show({ id: 'role-created', tone: 'positive', message: `Created ${name.trim()}` });
       } else {
-        const merged = await update(role, draft);
+        const merged = await update({ ...role, ...base }, draft);
         toasts.show({ id: 'role-saved', tone: 'positive', message: merged ? MERGED_ROLE_MESSAGE : `Saved ${name.trim()}` });
       }
       onClose();
     } catch (error) {
       logger.error('Failed to save a role:', error);
+      const conflict = role !== null && showDisplay && getHttpStatus(error) === 409 && !getErrorMessage(error, '').includes('already exists');
+      if (conflict && (await takeStored(role.id))) return;
       setFailure(roleSaveMessage(error, role === null ? 'create' : 'save'));
     }
   };
@@ -263,7 +309,7 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
           <Button variant="ghost" onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" onClick={() => void submit()} loading={busy} disabled={nameError !== null || actions.size === 0}>
+          <Button variant="primary" onClick={() => void submit()} loading={busy} disabled={invalid}>
             {role === null ? 'Create role' : 'Save changes'}
           </Button>
         </>
@@ -271,6 +317,14 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
     >
       <Stack gap="lg">
         {failure !== null && <Alert severity="danger">{failure}</Alert>}
+        {stale && (
+          <Alert severity="danger" action={{ label: 'Use theirs', onClick: useTheirs }}>
+            <Text as="p">{CHANGED_ELSEWHERE_MESSAGE}</Text>
+            <Text as="p">
+              Now saved: {base.colour ?? 'no colour'}, {base.hoist ? 'shown separately' : 'not shown separately'}.
+            </Text>
+          </Alert>
+        )}
         <TextField
           label="Role name"
           value={name}
@@ -286,6 +340,25 @@ export function RoleEditorDialog({ communityId, role, open, onClose, canAssign }
         />
         {role?.isDefault === true && (
           <Alert severity="info">This is a default role. You can change its permissions, but not its name, and it can&apos;t be deleted.</Alert>
+        )}
+        {showDisplay && (
+          <Stack gap="sm">
+            <Text variant="section" as="h3">
+              Appearance
+            </Text>
+            <ColourField
+              label="Name colour"
+              noneLabel="No colour"
+              value={colour}
+              onChange={setColour}
+              onInvalidChange={setColourInvalid}
+              swatches={ROLE_COLOUR_SWATCHES}
+              helper="Adjusted where needed so it stays readable on each theme."
+              disabled={busy}
+            />
+            <NameColourPreview name={name.trim() || 'New role'} colour={colour} />
+            <Switch label="Show members separately in the member list" checked={hoist} onChange={setHoist} disabled={busy} />
+          </Stack>
         )}
         <Stack gap="sm">
           <Text variant="section" as="h3">

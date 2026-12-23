@@ -317,6 +317,8 @@ pub trait VoiceController: Send + Sync {
     fn toggle_soundboard(&self, _open: bool) {}
     /// W4: a sound in the soundboard: `Core::play_sound(sound_id)`.
     fn play_sound(&self, _sound_id: String) {}
+    /// W4: Stop under the soundboard: `Core::stop_sound`.
+    fn stop_sound(&self) {}
     /// W4: the soundboard's list failed and the user asked again: `Core::retry_failed`.
     fn retry_soundboard(&self) {}
     /// W4: the bar's (or the narrow bar's "more") Capture, shown while the replay buffer records:

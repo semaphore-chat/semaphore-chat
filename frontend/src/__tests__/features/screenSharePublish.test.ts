@@ -176,6 +176,38 @@ describe('publishScreenShare', () => {
     });
   });
 
+  describe('size at publish time', () => {
+    const publishSized = async (
+      captured: { width?: number; height?: number },
+      resolution = '1080p',
+    ) => {
+      lp.createScreenTracks.mockResolvedValue([
+        { ...videoTrack(), mediaStreamTrack: { getSettings: () => captured, contentHint: 'motion' } },
+      ]);
+      await publishScreenShare(room, { resolution, fps: 30 }, false);
+      return lp.publishTrack.mock.calls[0][1];
+    };
+
+    it.each([
+      [{ width: 959, height: 600 }, false],
+      [{ width: 960, height: 600 }, true],
+      [{ width: 600, height: 959 }, false],
+      [{ width: 600, height: 960 }, true],
+    ])('judges the captured track %o, not the preset', async (captured, simulcast) => {
+      expect((await publishSized(captured)).simulcast).toBe(simulcast);
+    });
+
+    it.each([
+      ['1080p', true],
+      ['480p', false],
+      ['native', true],
+    ])('with an unknown size, goes by the %s choice', async (resolution, simulcast) => {
+      const options = await publishSized({}, resolution);
+      expect(options.simulcast).toBe(simulcast);
+      expect(options.screenShareEncoding.maxBitrate).toBeGreaterThan(150_000);
+    });
+  });
+
   it('unpublishes and stops every track when publishing fails, then rethrows', async () => {
     const v = videoTrack();
     const a = audioTrack();

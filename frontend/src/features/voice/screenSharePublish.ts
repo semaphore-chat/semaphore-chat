@@ -122,8 +122,8 @@ export async function publishScreenShare(
     for (const track of tracks) {
       if (track.kind === Track.Kind.Video) {
         const trackSettings = track.mediaStreamTrack.getSettings();
-        const width = trackSettings.width ?? captureOptions.resolution?.width ?? 1920;
-        const height = trackSettings.height ?? captureOptions.resolution?.height ?? 1080;
+        const width = trackSettings.width || captureOptions.resolution?.width || 1920;
+        const height = trackSettings.height || captureOptions.resolution?.height || 1080;
         const codec: ScreenShareVideoCodec = canEncodeH264() ? 'h264' : 'vp8';
         const options = {
           ...buildScreenSharePublishOptions(width, height, fps, VideoPreset, codec),

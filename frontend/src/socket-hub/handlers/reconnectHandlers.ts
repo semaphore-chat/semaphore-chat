@@ -11,6 +11,7 @@ import { isDetachedFromLiveEdge } from '../../utils/messageCacheUpdaters';
 import { threadFromKey } from '../../utils/messagePages';
 import { markStale, startResync } from '../messageSync';
 import { scheduleListsRefetch } from './listsRefetch';
+import { scheduleOnlineRefetch } from './roleStylesCache';
 
 /**
  * Consolidated reconnect handler. After a socket reconnect, invalidate all
@@ -84,6 +85,9 @@ export function handleReconnect(queryClient: QueryClient): void {
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'presenceControllerGetCommunityPresence' }],
   });
+
+  // The online members (#1285): every client reconnects at once after a restart, so after a random delay.
+  scheduleOnlineRefetch(queryClient);
 
   // Voice presence (safety net for missed events during disconnect)
   queryClient.invalidateQueries({

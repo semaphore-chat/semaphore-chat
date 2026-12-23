@@ -224,31 +224,36 @@ const TAIL: Duration = Duration::from_millis(60);
 const LEAD_FRAMES: usize = 4;
 
 /// Plays `sound` to the local mixer alone, in real time, then returns.
-pub(crate) async fn play_local(sound: Arc<[i16]>, mut input: MixerInput) {
-    let period = Duration::from_millis(10);
-    let mut chunks = sound.chunks(FRAME_SAMPLES);
-    for chunk in chunks.by_ref().take(LEAD_FRAMES) {
-        input.push(chunk);
-    }
-    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
-    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
-    for chunk in chunks {
-        tick.tick().await;
-        input.push(chunk);
-    }
-    tokio::time::sleep(TAIL).await;
+pub(crate) async fn play_local(sound: Arc<[i16]>, input: MixerInput) {
+    paced(&sound, input, None).await;
 }
 
 /// Plays `sound` to the track's source and the local mixer, in real time, then returns.
-pub(crate) async fn play(source: NativeAudioSource, sound: Arc<[i16]>, mut monitor: MixerInput) {
+pub(crate) async fn play(source: NativeAudioSource, sound: Arc<[i16]>, monitor: MixerInput) {
+    paced(&sound, monitor, Some(&source)).await;
+}
+
+/// A frame every 10 ms to `source`, when there is one. The local copy runs [`LEAD_FRAMES`] ahead,
+/// so it has no hole at the start.
+async fn paced(sound: &[i16], mut local: MixerInput, source: Option<&NativeAudioSource>) {
     let mut tick = tokio::time::interval(Duration::from_millis(10));
     // A late tick catches up, so the sound keeps its length.
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
-    for chunk in sound.chunks(FRAME_SAMPLES) {
+    let mut ahead = sound.chunks(FRAME_SAMPLES);
+    for chunk in ahead.by_ref().take(LEAD_FRAMES) {
+        local.push(chunk);
+    }
+    for (index, chunk) in sound.chunks(FRAME_SAMPLES).enumerate() {
         tick.tick().await;
+        // The first tick is at once: the lead already covers it.
+        if index > 0
+            && let Some(next) = ahead.next()
+        {
+            local.push(next);
+        }
+        let Some(source) = source else { continue };
         let mut frame = chunk.to_vec();
         frame.resize(FRAME_SAMPLES, 0);
-        monitor.push(&frame);
         let frame = AudioFrame {
             data: Cow::Owned(frame),
             sample_rate: SAMPLE_RATE,
@@ -259,6 +264,8 @@ pub(crate) async fn play(source: NativeAudioSource, sound: Arc<[i16]>, mut monit
             log::warn!("soundboard frame refused: {error}");
         }
     }
+    // The local copy's last frames are still queued.
+    tokio::time::sleep(TAIL).await;
 }
 
 #[cfg(test)]

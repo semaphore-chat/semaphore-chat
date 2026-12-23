@@ -986,15 +986,26 @@ export class LivekitReplayService implements OnModuleDestroy {
     };
   }
 
-  /** Path and content type of one of the caller's snapshots (MP4). */
+  /**
+   * Path and content type of one of the caller's snapshots (MP4). The file
+   * stays until `release`, to be called once it has been sent.
+   */
   async getPreviewSnapshotPath(
     userId: string,
     snapshotId: string,
-  ): Promise<{ path: string; contentType: string }> {
-    const snapshot = await this.passthrough.getSnapshot(userId, snapshotId);
+  ): Promise<{
+    path: string;
+    contentType: string;
+    release: () => Promise<void>;
+  }> {
+    const { snapshot, release } = await this.passthrough.readSnapshot(
+      userId,
+      snapshotId,
+    );
     return {
       path: snapshot.path,
       contentType: SNAPSHOT_PREVIEW.contentType,
+      release,
     };
   }
 

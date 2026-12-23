@@ -21,6 +21,7 @@ const LIST_QUERY_IDS = new Set([
   'membershipControllerFindViewersForChannel',
   'membershipControllerFindOne',
   'rolesControllerGetCommunityRoles',
+  'rolesControllerGetRoleStyles',
   'rolesControllerGetMyRolesForCommunity',
   'rolesControllerGetMyRolesForChannel',
   'rolesControllerGetMyInstanceRoles',

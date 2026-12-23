@@ -118,6 +118,25 @@ fn voice_story(
     .into()
 }
 
+/// A page drawn `up` px higher than the window, to show what is below the fold.
+struct ScrolledTo {
+    tab: AnyView,
+    up: f32,
+}
+
+impl Render for ScrolledTo {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let height = window.viewport_size().height + px(self.up);
+        div().size_full().overflow_hidden().child(
+            div()
+                .w_full()
+                .h(height)
+                .mt(px(-self.up))
+                .child(self.tab.clone()),
+        )
+    }
+}
+
 /// The voice tab with Cisco's OpenH264 in `status`.
 fn openh264_story(status: Openh264Status, window: &mut Window, cx: &mut App) -> AnyView {
     let view = voice_story(sample_voice(), sample_devices(), None, window, cx);
@@ -593,6 +612,20 @@ pub fn stories() -> Vec<Story> {
                 ..DeviceLists::default()
             };
             voice_story(VoiceVideoState::default(), devices, None, window, cx)
+        }),
+        Story::new("settings-voice-soundboard-off", |_, window, cx| {
+            let state = VoiceVideoState {
+                soundboard_volume: 0,
+                ..sample_voice()
+            };
+            let tab = voice_story(state, sample_devices(), None, window, cx);
+            // The soundboard is below the fold: a taller page, moved up to it.
+            let up = if crate::panel::common::is_phone(window) {
+                900.
+            } else {
+                980.
+            };
+            cx.new(|_| ScrolledTo { tab, up }).into()
         }),
         Story::new("settings-voice-long-devices", |_, window, cx| {
             let state = VoiceVideoState {

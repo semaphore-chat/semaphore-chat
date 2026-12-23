@@ -27,6 +27,8 @@ export class ReplayClipCopyProcessor extends WorkerHost {
     job: Job<ReplayClipCopyJobData>,
   ): Promise<CaptureReplayResponseDto | ReplayClipCopyResult> {
     const { copy, finalize } = job.data;
+    let retried = false;
+    const endRun = await this.passthrough.holdClipRun(finalize);
     try {
       let made: ReplayClipCopyResult | undefined;
       let failure: string | undefined;
@@ -43,8 +45,13 @@ export class ReplayClipCopyProcessor extends WorkerHost {
         failure,
         failedMessage: 'The clip could not be made. Please try again.',
       });
+    } catch (error) {
+      // A job that will run again still needs the snapshot's files
+      retried = job.attemptsMade + 1 < (job.opts?.attempts ?? 1);
+      throw error;
     } finally {
-      await this.passthrough.releaseClip(job.id!, finalize);
+      await endRun();
+      if (!retried) await this.passthrough.releaseClip(job.id!, finalize);
     }
   }
 }

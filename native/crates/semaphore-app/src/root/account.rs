@@ -745,6 +745,11 @@ impl AppRoot {
                 let state = state.clone();
                 let camera_before = self.settings.get().voice.camera_device.clone();
                 self.update_settings(|settings| apply_voice_state(&mut settings.voice, &state));
+                if let Some(core) = self.core() {
+                    core.set_soundboard_volume(u32::from(
+                        self.settings.get().voice.soundboard_volume,
+                    ));
+                }
                 self.sync_openh264(cx);
                 if let Some(voice) = &self.voice {
                     voice.apply_settings(&self.settings.get().voice);
@@ -1914,6 +1919,7 @@ pub fn voice_state(voice: &crate::settings::VoiceSettings) -> VoiceVideoState {
         },
         openh264: voice.openh264,
         video_encoder: voice.video_encoder.clone(),
+        soundboard_volume: voice.soundboard_volume,
     }
 }
 
@@ -1942,6 +1948,7 @@ pub fn apply_voice_state(voice: &mut crate::settings::VoiceSettings, state: &Voi
     voice.screen_share.audio = state.share.audio;
     voice.openh264 = state.openh264;
     voice.video_encoder = state.video_encoder.clone();
+    voice.soundboard_volume = state.soundboard_volume.min(100);
 }
 
 fn share_size(resolution: ShareResolution) -> ShareSize {
