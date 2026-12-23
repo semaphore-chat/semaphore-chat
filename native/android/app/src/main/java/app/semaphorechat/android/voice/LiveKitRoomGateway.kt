@@ -237,6 +237,9 @@ class LiveKitRoomGateway(
         lifetime.whileLive { room.disconnect() }
     }
 
+    override fun connectionUp(): Boolean =
+        lifetime.whileLive { LiveKitConnection.isUp(room.localParticipant) } == true
+
     override suspend fun setMicrophoneEnabled(on: Boolean) {
         liveRoom().localParticipant.enableMicrophone(on)
     }

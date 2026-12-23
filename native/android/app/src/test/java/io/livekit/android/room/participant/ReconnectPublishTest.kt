@@ -7,6 +7,7 @@ import android.app.Application
 import android.content.Intent
 import app.semaphorechat.android.NativeSharingTestRunner
 import app.semaphorechat.android.voice.FakeCore
+import app.semaphorechat.android.voice.LiveKitConnection
 import app.semaphorechat.android.voice.FakeRoomGateway
 import app.semaphorechat.android.voice.LiveKitMediaEngine
 import app.semaphorechat.android.voice.MicProcessor
@@ -210,6 +211,12 @@ class ReconnectPublishTest : MockE2ETest() {
     }
 
     private val core = FakeCore()
+
+    /** How often the engine left the room. With [refuseLeave], leaving fails before the SDK hears of it. */
+    private var leaves = 0
+
+    /** For a case that must not leave: a rejoin it did not expect would hang it, not fail it. */
+    private var refuseLeave = false
     private val engineScope by lazy { CoroutineScope(StandardTestDispatcher(coroutineRule.dispatcher.scheduler) + SupervisorJob()) }
 
     @After
@@ -235,7 +242,8 @@ class ReconnectPublishTest : MockE2ETest() {
         getPublisherPeerConnection().moveToIceConnectionState(PeerConnection.IceConnectionState.CONNECTED)
         settle()
         added.clear()
-        val fake = FakeRoomGateway()
+        // Somebody to be heard by: alone, the engine does not join again for the mic.
+        val fake = FakeRoomGateway().apply { addParticipant("bob") }
         var joined = false
         val gateway = object : RoomGateway by fake {
             override val events = room.events.events.mapNotNull {
@@ -248,6 +256,7 @@ class ReconnectPublishTest : MockE2ETest() {
             override fun snapshot() = fake.snapshot().copy(connected = room.state == Room.State.CONNECTED)
             override suspend fun setMicrophoneEnabled(on: Boolean) = local.enableMicrophone(on)
             override fun setMicOpen(open: Boolean) = capture.setOpen(open)
+            override fun connectionUp() = LiveKitConnection.isUp(local)
             override suspend fun connect(url: String, token: String) {
                 // The first join is the harness's own.
                 if (joined) room.connect(url, token)
@@ -255,6 +264,8 @@ class ReconnectPublishTest : MockE2ETest() {
                 fake.connect(url, token)
             }
             override fun disconnect() {
+                leaves++
+                check(!refuseLeave) { "a test that must not leave" }
                 room.disconnect()
                 fake.disconnect()
             }
@@ -318,6 +329,30 @@ class ReconnectPublishTest : MockE2ETest() {
 
         assertMicLive(engine)
         assertEquals(2, micsAdded())
+    }
+
+    /** The socket has 10 s and ICE 20 s more: that long, the connection is not given up on. */
+    @Test
+    fun aSlowQuickReconnectDoesNotJoinAgain() = runTest {
+        room.setReconnectionType(ReconnectType.DEFAULT)
+        val engine = unmuteOnTheEngine()
+        holdAdds = false
+        refuseLeave = true
+
+        closeSocket()
+        // ICE has to come up again on the new network.
+        getPublisherPeerConnection().moveToIceConnectionState(PeerConnection.IceConnectionState.CHECKING)
+        wsFactory.listener.onOpen(wsFactory.ws, createOpenResponse(wsFactory.request))
+        simulateMessageFromServer(TestData.RECONNECT)
+        pass(16_000)
+        assertEquals("still in the same join", 0, leaves)
+        assertEquals("the retry is held until ICE is up", 1, micsAdded())
+        getPublisherPeerConnection().moveToIceConnectionState(PeerConnection.IceConnectionState.CONNECTED)
+        pass(3_000)
+
+        assertMicLive(engine)
+        assertEquals(2, micsAdded())
+        assertEquals(0, leaves)
     }
 
     @Test

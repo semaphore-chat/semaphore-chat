@@ -407,15 +407,21 @@ disposes any track, so an off can't touch a disposed one; it opens the gate last
 waiting finds the room closed. It also ends the tracks the reconnect had not republished yet. Not
 covered here: a first publish cut off by a quick (resume) reconnect, which the SDK tells nobody
 about. The publish fails when the socket closes, or after 20 s if only its request or answer was
-lost. The engine (`syncMic` and `retryMic`, #1481) makes a failed mic publish again for up to 14 s,
-then leaves the room and joins it again for the mic, once, and if that fails too shows the mic off.
+lost. The engine (`syncMic` and `retryMic`, #1481) makes a failed mic publish again until the
+connection has been up for 14 s without it, then leaves the room and joins it again for the mic,
+once, and if that fails too shows the mic off. Time spent reconnecting does not count: a quick
+reconnect may take 10 s for its socket and 20 s more for ICE, with the room still `CONNECTED`.
+Only the SDK's engine knows of it, so `LiveKitConnection.java` reads its `connectionState`, which is
+internal to the SDK; a LiveKit bump that moves it fails the build. While nobody else is in the
+room it does not leave (that would end a DM call and ring again): it waits for someone to join.
 It joins again rather than publish a new track in the same session: a server that has the first
 request queues every later one for that track id without an answer, and it gives audio of a track
 it doesn't know to any open mic request (`getPendingTrack`, livekit-server v1.13.7).
 
 Muting silences the mic at once, also while it is being published again: the engine closes it in our
-own audio path (`RoomGateway.setMicOpen`, `MicProcessor.setOpen`) the moment a mute or deafen is
-asked for, and opens it only while the newest state wants the mic.
+own audio path (`RoomGateway.setMicOpen`, `MicProcessor.setOpen`) the moment a mute, deafen or
+leave is asked for, and opens it only while the newest state wants the mic. After a leave only the
+next call opens it.
 
 How the patch is built:
 

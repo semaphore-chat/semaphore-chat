@@ -231,6 +231,12 @@ interface RoomGateway {
     /** Leaves the room. */
     fun disconnect()
 
+    /**
+     * Whether the connection can carry a request now. False during a quick reconnect too, which
+     * the room's state and events say nothing about.
+     */
+    fun connectionUp(): Boolean = true
+
     /** Publishes or stops the mic. */
     suspend fun setMicrophoneEnabled(on: Boolean)
 

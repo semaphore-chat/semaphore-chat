@@ -39,6 +39,14 @@ class FakeRoomGateway : RoomGateway {
     @Volatile var micOpen = true
         private set
 
+    /** Every [setMicOpen] call, in order. */
+    val micOpens = mutableListOf<Boolean>()
+
+    /** False while the SDK reconnects quickly, which the room says nothing about. */
+    var up = true
+
+    override fun connectionUp() = up
+
     /** Every [applySettings] call, in order. */
     val settings = mutableListOf<MediaSettings>()
 
@@ -208,6 +216,15 @@ class FakeRoomGateway : RoomGateway {
             this.name = name
             this.muted = muted
         }
+    }
+
+    fun removeParticipant(identity: String) {
+        participants.remove(identity)
+    }
+
+    /** The room is up again after [beginReconnect], with no event of its own. */
+    fun finishReconnect() {
+        connected = true
     }
 
     /** Publishes a track from [identity] and tells the engine about it. */
@@ -440,6 +457,7 @@ class FakeRoomGateway : RoomGateway {
 
     override fun setMicOpen(open: Boolean) {
         micOpen = open
+        micOpens += open
     }
 
     override fun setPushToTalk(held: Boolean) {

@@ -5,6 +5,7 @@ package app.semaphorechat.android.voice
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -2609,6 +2610,8 @@ class LiveKitMediaEngineTest {
         gateway: FakeRoomGateway,
         core: FakeCore,
     ): Pair<LiveKitMediaEngine, CompletableDeferred<Unit>> {
+        // Somebody to be heard by: alone, the engine does not join again for the mic.
+        gateway.addParticipant("bob")
         val engine = newEngine(gateway, core)
         runCurrent()
         engine.setMuted(true)
@@ -3021,6 +3024,233 @@ class LiveKitMediaEngineTest {
 
         emit(gateway, RoomGateway.Event.Reconnected)
         assertEquals(listOf(true, true), gateway.mic)
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    // ---- leaving ----
+
+    @Test
+    fun nothingQueuedBeforeALeaveOpensTheMicAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val (engine, _) = unmuteStillPublishing(gateway, FakeCore())
+        gateway.micOpens.clear()
+
+        // Queued ahead of the leave's turn.
+        gateway.setSpeaking(setOf("bob"))
+        engine.setPushToTalkHeld(false)
+        backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { engine.disconnect() }
+        runCurrent()
+
+        assertFalse("closed", gateway.micOpens.first())
+        assertEquals("and never opened again", emptyList<Boolean>(), gateway.micOpens.filter { it })
+    }
+
+    @Test
+    fun aLeaveWhoseCallerGivesUpStillLeaves() = runTest {
+        val gateway = FakeRoomGateway()
+        val (engine, _) = unmuteStillPublishing(gateway, FakeCore())
+
+        val leaving = backgroundScope.launch(start = CoroutineStart.UNDISPATCHED) { engine.disconnect() }
+        leaving.cancel()
+        runCurrent()
+
+        assertEquals("the room is left, not kept with a closed mic", 1, gateway.disconnects)
+    }
+
+    @Test
+    fun theNextCallsMicOpensAfterALeave() = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        engine.disconnect()
+        assertFalse(gateway.micOpen)
+
+        engine.connect("wss://livekit.example", "token", 2u)
+
+        assertTrue(gateway.micOpen)
+    }
+
+    // ---- a slow quick reconnect ----
+
+    @Test
+    fun theTimeTheConnectionIsDownDoesNotCountAgainstTheMic() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (engine, held) = unmuteStillPublishing(gateway, core)
+        lose(held)
+        val answer = CompletableDeferred<Unit>()
+        gateway.micHold = answer
+        gateway.up = false
+        pass(30_000)
+        assertEquals("not joined again", 1, gateway.connects.size)
+        gateway.up = true
+        pass(5_000)
+        answer.complete(Unit)
+        waitOutTheRetries()
+
+        assertEquals(1, gateway.connects.size)
+        assertEquals(listOf(true, true), gateway.mic)
+        assertFalse(core.reports.last().second.muted)
+        assertFalse(engine.micUnpublished.value)
+    }
+
+    // ---- alone in the room ----
+
+    /** The first unmute's publish is lost, and every retry goes unanswered, with nobody else there. */
+    private fun kotlinx.coroutines.test.TestScope.unmuteLostWhileAlone(
+        gateway: FakeRoomGateway,
+        core: FakeCore,
+    ): LiveKitMediaEngine {
+        val (engine, held) = unmuteStillPublishing(gateway, core)
+        gateway.removeParticipant("bob")
+        lose(held)
+        gateway.micHold = CompletableDeferred()
+        pass(60_000)
+        gateway.micHold = null
+        assertEquals("a leave would end the call, and ring again", 0, gateway.disconnects)
+        assertEquals(1, gateway.connects.size)
+        assertFalse(core.reports.last().second.muted)
+        assertFalse(engine.micUnpublished.value)
+        return engine
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.somebodyJoins(gateway: FakeRoomGateway) {
+        gateway.addParticipant("carol")
+        gateway.emit(RoomGateway.Event.ParticipantJoined("carol"))
+        pass(2_000)
+    }
+
+    @Test
+    fun aloneTheRoomIsJoinedAgainOnlyOnceSomebodyElseIsThere() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        unmuteLostWhileAlone(gateway, core)
+        val tries = gateway.mic.size
+
+        somebodyJoins(gateway)
+
+        assertEquals(2, gateway.connects.size)
+        assertEquals("published on the fresh join", tries + 1, gateway.mic.size)
+        assertTrue(gateway.mic.last())
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    private fun aloneThen(change: suspend LiveKitMediaEngine.() -> Unit, connects: Int) = runTest {
+        val gateway = FakeRoomGateway()
+        val engine = unmuteLostWhileAlone(gateway, FakeCore())
+
+        engine.change()
+        runCurrent()
+        somebodyJoins(gateway)
+        waitOutTheRetries()
+
+        assertEquals(connects, gateway.connects.size)
+    }
+
+    @Test
+    fun aMuteWhileAloneCancelsTheRejoin() = aloneThen({ setMuted(true) }, connects = 1)
+
+    @Test
+    fun aLeaveWhileAloneCancelsTheRejoin() = aloneThen({ disconnect() }, connects = 1)
+
+    @Test
+    fun aNewCallWhileAloneCancelsTheRejoin() =
+        aloneThen({ connect("wss://livekit.example", "token", 2u) }, connects = 2)
+
+    // ---- a full reconnect that ends with Connected ----
+
+    @Test
+    fun aFullReconnectThatEndsWithConnectedDoesNotWaitForALostPublish() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (_, held) = unmuteStillPublishing(gateway, core)
+
+        emit(gateway, RoomGateway.Event.Reconnecting)
+        // The fake brings the room back on Reconnected only.
+        gateway.finishReconnect()
+        emit(gateway, RoomGateway.Event.Connected)
+
+        assertFalse("nobody answered it", held.isCompleted)
+        assertEquals(listOf(true, true), gateway.mic)
+        waitOutTheRetries()
+        assertEquals(1, gateway.connects.size)
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    // ---- while the room is joined again for the mic ----
+
+    /** A mic that was not answered, and the room left to join again for it, not yet joined. */
+    private fun kotlinx.coroutines.test.TestScope.rejoiningForTheMic(
+        gateway: FakeRoomGateway,
+        core: FakeCore,
+    ): LiveKitMediaEngine {
+        val (engine, held) = unmuteStillPublishing(gateway, core)
+        lose(held)
+        gateway.micHold = CompletableDeferred()
+        pass(14_000)
+        gateway.micHold = null
+        assertEquals("left, to join again", 1, gateway.disconnects)
+        assertEquals(1, gateway.connects.size)
+        gateway.mic.clear()
+        return engine
+    }
+
+    @Test
+    fun aMuteDuringTheMicsRejoinIsKept() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = rejoiningForTheMic(gateway, core)
+
+        engine.setMuted(true)
+        waitOutTheRetries()
+
+        assertEquals(2, gateway.connects.size)
+        assertFalse("not published", gateway.mic.any { it })
+        assertFalse(gateway.micOpen)
+        assertTrue(core.reports.last().second.muted)
+    }
+
+    @Test
+    fun aLeaveDuringTheMicsRejoinEndsIt() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = rejoiningForTheMic(gateway, core)
+
+        engine.disconnect()
+        waitOutTheRetries()
+
+        assertEquals(1, gateway.connects.size)
+        assertEquals(emptyList<Boolean>(), gateway.mic)
+        assertFalse(gateway.micOpen)
+    }
+
+    @Test
+    fun aNewCallDuringTheMicsRejoinIsTheOnlyOneJoined() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = rejoiningForTheMic(gateway, core)
+
+        engine.connect("wss://livekit.example", "second", 2u)
+        waitOutTheRetries()
+
+        assertEquals(listOf("token", "second"), gateway.connects.map { it.second })
+        assertEquals(listOf(true), gateway.mic)
+        assertEquals(2uL, core.reports.last().first)
+    }
+
+    @Test
+    fun aJoinThatFailsDuringTheMicsRejoinIsTriedAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        rejoiningForTheMic(gateway, core)
+        gateway.failConnects = 3
+
+        waitOutTheRetries()
+
+        assertEquals(5, gateway.connects.size)
+        assertEquals(listOf(true), gateway.mic)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
         assertFalse(core.reports.last().second.muted)
     }
 }

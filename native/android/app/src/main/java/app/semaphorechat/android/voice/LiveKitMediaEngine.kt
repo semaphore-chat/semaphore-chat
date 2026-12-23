@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -111,12 +112,15 @@ class LiveKitMediaEngine(
     private var muted = false
     private var deafened = false
 
-    /** Guards [askedMuted] and [askedDeafened] with the mic's gate ([applyMicGate]). */
+    /** Guards [askedMuted], [askedDeafened] and [askedLeave] with the mic's gate ([applyMicGate]). */
     private val micGate = Any()
 
     /** The mute and deafen as last asked for, before the engine's turn to act on them comes. */
     private var askedMuted = false
     private var askedDeafened = false
+
+    /** A leave was asked for: whatever is still queued opens nothing. The next connect clears it. */
+    private var askedLeave = false
 
     /** Counts [syncMic]'s calls: one that fails late leaves the mic to a newer one. */
     private var micTurn = 0
@@ -272,6 +276,7 @@ class LiveKitMediaEngine(
         // A consent from a previous call's dialog cannot start a projection for this one.
         ScreenConsent.clear()
         leaving = false
+        synchronized(micGate) { askedLeave = false }
         rejoin?.cancel()
         rejoin = null
         endSettle()
@@ -318,8 +323,9 @@ class LiveKitMediaEngine(
 
     override suspend fun disconnect() {
         // Before the engine's turn: nothing said from here on goes out.
-        gateway.setMicOpen(false)
-        onEngine { leave() }
+        askMic { askedLeave = true }
+        // Whoever gives up on the call: a room kept with its mic closed would be a dead one.
+        withContext(NonCancellable) { onEngine { leave() } }
     }
 
     private fun leave() {
@@ -796,17 +802,19 @@ class LiveKitMediaEngine(
             // Not cancelling a rejoin here: the SDK emits Connected from inside its connect, and
             // the rejoin still has the mic, the deafen and the volumes to put back.
             is RoomGateway.Event.Connected -> {
+                // An ICE flicker can end a full reconnect with this rather than Reconnected.
+                val reconnected = link is Link.Reconnecting && roomUp
                 link = Link.Connected
-                if (joining == null) startSettle()
+                if (joining == null) {
+                    if (reconnected) newMicSession()
+                    startSettle()
+                }
             }
             is RoomGateway.Event.Reconnecting ->
                 link = Link.Reconnecting((link as? Link.Reconnecting)?.attempt ?: 1u)
             is RoomGateway.Event.Reconnected -> {
                 link = Link.Connected
-                micSession = Any()
-                // Their requests went with the old session: the settle's publish must not wait them out.
-                endMicRetry()
-                micPublishes.toList().forEach { it.cancel() }
+                newMicSession()
                 startSettle()
             }
             is RoomGateway.Event.Disconnected -> {
@@ -862,6 +870,16 @@ class LiveKitMediaEngine(
         applyAudio()
         applySubscriptions()
         publish()
+    }
+
+    /**
+     * A full reconnect is over. The mic's requests went with the old session: the settle's publish
+     * must not wait them out.
+     */
+    private fun newMicSession() {
+        micSession = Any()
+        endMicRetry()
+        micPublishes.toList().forEach { it.cancel() }
     }
 
     /**
@@ -1010,37 +1028,44 @@ class LiveKitMediaEngine(
 
     /**
      * Lets what the mic captures out, or only silence, at once and on our side. Open only
-     * while the newest state wants the mic in a room that is up, and no mute or deafen is waiting
-     * for the engine's turn.
+     * while the newest state wants the mic in a room that is up, no mute or deafen is waiting
+     * for the engine's turn, and no leave has been asked for.
      */
     private fun applyMicGate() {
         val wanted = roomUp && micWanted()
-        synchronized(micGate) { gateway.setMicOpen(wanted && !askedMuted && !askedDeafened) }
+        synchronized(micGate) { gateway.setMicOpen(wanted && !askedMuted && !askedDeafened && !askedLeave) }
     }
 
-    /** Takes a mute or deafen as asked, on the caller's thread: it only ever closes the mic. */
+    /** Takes a mute, deafen or leave as asked, on the caller's thread: it only ever closes the mic. */
     private fun askMic(ask: () -> Unit) = synchronized(micGate) {
         ask()
-        if (askedMuted || askedDeafened) gateway.setMicOpen(false)
+        if (askedMuted || askedDeafened || askedLeave) gateway.setMicOpen(false)
     }
 
     /**
-     * Publishes the mic again until it works, something newer sets it, or [MIC_RETRY_MS] is up:
-     * then the room is joined again for it, and if that didn't help either, it shows off. The SDK
-     * has no public sign that a quick reconnect is done. It opens the new connection within half a
-     * second of losing the old one and holds requests until that is up, so the first wait is only
-     * long enough not to send into the old one.
+     * Publishes the mic again until it works, something newer sets it, or the connection has been
+     * up for [MIC_RETRY_MS] without it: then the room is joined again for it, and if that didn't
+     * help either, it shows off. The SDK says nothing to the room about a quick reconnect. It opens
+     * the new connection within half a second of losing the old one and holds requests until that
+     * is up, so the first wait is only long enough not to send into the old one.
      */
     private suspend fun retryMic(turn: Int, first: Long) {
-        val settled = withTimeoutOrNull(MIC_RETRY_MS) {
+        val settled = whileUp(MIC_RETRY_MS) {
             var wait = first
             do {
                 delay(wait)
                 wait = (wait * 2).coerceAtLeast(MIC_RETRY_FIRST_MS)
             } while (micStillDue(turn) && !publishMic())
-            true
         }
-        if (settled == true || !micStillDue(turn)) return
+        if (settled || !micStillDue(turn)) return
+        if (!micRejoined) {
+            // Alone, a leave ends the call, and the join after it rings again. Nobody is missing
+            // the audio meanwhile: it waits for someone to hear it, still due.
+            while (gateway.snapshot().participants.isEmpty() || !gateway.connectionUp()) {
+                delay(MIC_POLL_MS)
+                if (!micStillDue(turn)) return
+            }
+        }
         // What follows sets the mic itself, and must not end the job it runs in.
         micRetry = null
         if (!micRejoined) {
@@ -1054,6 +1079,21 @@ class LiveKitMediaEngine(
         // The last try may have got through as its time ran out: off in the room as well.
         syncMicSafely()
         publish()
+    }
+
+    /**
+     * Runs [block] until the connection has been up for [limit] ms of it: time spent reconnecting
+     * is not the mic's. False when that ran out first, and [block] was cancelled.
+     */
+    private suspend fun whileUp(limit: Long, block: suspend () -> Unit): Boolean = coroutineScope {
+        val work = launch(start = CoroutineStart.UNDISPATCHED) { block() }
+        var left = limit
+        while (!work.isCompleted && left > 0) {
+            val up = gateway.connectionUp()
+            withTimeoutOrNull(MIC_POLL_MS) { work.join() }
+            if (up && gateway.connectionUp()) left -= MIC_POLL_MS
+        }
+        work.isCompleted.also { if (!it) work.cancelAndJoin() }
     }
 
     /**
@@ -1352,9 +1392,13 @@ class LiveKitMediaEngine(
         const val MIC_RETRY_FIRST_MS = 1_000L
 
         /**
-         * How long that goes on. A quick reconnect's new connection is up within 10 s, or the room
-         * reconnects in full; a mic it still has no answer for then is not going to get one.
+         * How long that goes on, counting only while the connection is up
+         * ([RoomGateway.connectionUp]): a quick reconnect may take 10 s for the socket and 20 s
+         * more for ICE. A mic still without an answer after this much is not going to get one.
          */
         const val MIC_RETRY_MS = 14_000L
+
+        /** How often the connection, and the company, are looked at while the mic waits. */
+        const val MIC_POLL_MS = 500L
     }
 }
