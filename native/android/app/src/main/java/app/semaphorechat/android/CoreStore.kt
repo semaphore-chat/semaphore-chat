@@ -303,8 +303,8 @@ class CoreStore(
     }
 
     /**
-     * Core reads the levels that dim muted channels, once per community per session; nothing until
-     * the channel list is in, so its arrival asks again.
+     * Core reads the levels that dim muted channels, those it doesn't know yet or a reconnect left
+     * stale; nothing until the channel list is in, so its arrival asks again.
      */
     private fun loadChannelLevels(communityId: String) {
         scope.launch { core.loadChannelLevels(communityId) }

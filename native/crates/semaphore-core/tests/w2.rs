@@ -2589,23 +2589,194 @@ async fn a_channel_that_arrives_after_the_levels_gets_its_own() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn levels_and_settings_missed_while_offline_are_read_again() {
-    let rig = with_channels(&[("one", &["a"])]).await;
-    rig.backend.w2.answer("channel_overrides", json!([]));
-    rig.backend.w2.answer("settings", settings_json(json!({})));
-    rig.core.load_channel_levels("one".into()).await;
-    rig.core.run_until_idle().await;
-    let settings_reads = rig.backend.w2.count("settings");
-
+async fn a_reconnect_reads_the_stale_levels_of_every_community_in_one_request() {
+    let rig = with_channels(&[("one", &["a"]), ("two", &["b"])]).await;
     rig.backend
         .w2
         .answer("channel_overrides", json!([override_json("a", "none")]));
+    rig.backend.w2.answer("settings", settings_json(json!({})));
+    rig.core.load_channel_levels("one".into()).await;
+    rig.core.load_channel_levels("two".into()).await;
+    rig.core.run_until_idle().await;
+    let settings_reads = rig.backend.w2.count("settings");
+    let level_reads = rig.backend.w2.count("channel_overrides");
+
+    // Unmuted here and muted there while offline; nothing asks for either community afterwards.
+    rig.backend
+        .w2
+        .answer("channel_overrides", json!([override_json("b", "none")]));
     rig.core.ingest(dropped());
     rig.core.ingest(connected());
     rig.core.run_until_idle().await;
     assert!(rig.backend.w2.count("settings") > settings_reads);
-    // Shown as before until read, which the channel list changing asks for.
     assert_eq!(known(&rig, "a").0, None);
-    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(known(&rig, "b").0, Some(NotifyLevel::Muted));
+    assert_eq!(rig.backend.w2.count("channel_overrides"), level_reads + 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_tells_the_channel_list_of_a_stale_level() {
+    // No unread counts, whose going stale would tell every list anyway.
+    let rig = w2_unsigned();
+    *rig.backend.unread_error.lock().unwrap() = Some(server_error());
+    let rig = rig.signed_in().await;
+    *rig.backend.channels.lock().unwrap() = vec![json!({
+        "id": "a", "name": "a", "communityId": "one", "type": "TEXT", "position": 1,
+        "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+        "createdAt": "2026-09-22T18:00:00.000Z",
+    })];
+    rig.core.channels("one".into());
+    rig.core.run_until_idle().await;
+    // A level heard, so nothing but the level itself is cached for the channel.
+    rig.core.ingest(level_event("a", Some("none")));
+    rig.core.run_until_idle().await;
+    rig.events.take();
+
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    let list = ViewKey::Channels {
+        community_id: "one".into(),
+    };
+    assert!(viewed(&rig.events.take(), &list));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_of_levels_asked_for_before_a_gap_is_read_again() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    let release = rig.backend.w2.hold_answer("channel_overrides");
+    tokio::join!(rig.core.load_channel_levels("one".into()), async {
+        tokio::task::yield_now().await;
+        rig.core.ingest(dropped());
+        rig.backend
+            .w2
+            .answer("channel_overrides", json!([override_json("a", "none")]));
+        rig.core.ingest(connected());
+        release.send(()).unwrap();
+    });
+    rig.core.run_until_idle().await;
     assert_eq!(known(&rig, "a").0, Some(NotifyLevel::Muted));
+    assert_eq!(rig.backend.w2.count("channel_overrides"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn several_communities_asking_at_once_share_one_request() {
+    let rig = with_channels(&[("one", &["a"]), ("two", &["b"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    let release = rig.backend.w2.hold("channel_overrides");
+    let ask = |community: &str| rig.core.load_channel_levels(community.into());
+    tokio::join!(
+        ask("one"),
+        ask("two"),
+        ask("one"),
+        ask("two"),
+        ask("one"),
+        async {
+            tokio::task::yield_now().await;
+            release.send(()).unwrap();
+        }
+    );
+    assert_eq!(rig.backend.w2.count("channel_overrides"), 1);
+    assert_eq!(known(&rig, "a").0, None);
+    assert_eq!(known(&rig, "b").0, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn leaving_a_community_forgets_its_channel_levels() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend
+        .w2
+        .answer("channel_overrides", json!([override_json("a", "none")]));
+    rig.core.load_channel_levels("one".into()).await;
+    // Heard for a channel no list here has: whose it is isn't known, so it goes too.
+    rig.core.ingest(level_event("unlisted", Some("none")));
+    rig.core.run_until_idle().await;
+
+    rig.core.ingest(event(
+        "userKicked",
+        json!({ "communityId": "one", "userId": ME, "moderatorId": "mod", "reason": null }),
+    ));
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
+    assert_eq!(rig.core.channel_notify_level_known("unlisted".into()), None);
+
+    // Back in: the server removed the override with the membership.
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    rig.core.channels("one".into());
+    rig.core.run_until_idle().await;
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(known(&rig, "a").0, None);
+}
+
+#[tokio::test]
+async fn two_quick_level_changes_never_show_the_first_again() {
+    let rig = w2_rig().await;
+    rig.backend
+        .w2
+        .answer("set_channel_level", override_json(CHANNEL, "all"));
+    rig.core
+        .set_channel_notify_level(CHANNEL.into(), Some(NotifyLevel::All))
+        .await
+        .unwrap();
+    rig.backend
+        .w2
+        .answer("set_channel_level", override_json(CHANNEL, "none"));
+    let release = rig.backend.w2.hold("set_channel_level");
+    let (result, ()) = tokio::join!(
+        rig.core
+            .set_channel_notify_level(CHANNEL.into(), Some(NotifyLevel::Muted)),
+        async {
+            tokio::task::yield_now().await;
+            // The first one's echo, before the second is answered or echoed.
+            rig.core.ingest(level_event(CHANNEL, Some("all")));
+            release.send(()).unwrap();
+        }
+    );
+    result.unwrap();
+    assert_eq!(known(&rig, CHANNEL).0, Some(NotifyLevel::Muted));
+}
+
+/// A settings row saved `seconds` after the rig's first one.
+fn saved_at(seconds: u8, level: &str) -> Value {
+    settings_json(json!({
+        "defaultChannelLevel": level,
+        "updatedAt": format!("2026-09-20T10:00:0{seconds}.000Z"),
+    }))
+}
+
+/// A change made here, answered after `events` were heard: the default level shown then.
+async fn level_after_a_change(answer: Value, events: Vec<Value>) -> NotifyLevel {
+    let rig = w2_rig().await;
+    rig.core.notification_settings();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.answer("update_settings", answer);
+    let release = rig.backend.w2.hold("update_settings");
+    let patch = NotificationSettingsPatch {
+        default_level: Some(NotifyLevel::Muted),
+        ..Default::default()
+    };
+    let (result, ()) = tokio::join!(rig.core.update_notification_settings(patch), async {
+        tokio::task::yield_now().await;
+        for row in events {
+            rig.core
+                .ingest(event("notificationSettingsUpdated", row));
+        }
+        release.send(()).unwrap();
+    });
+    result.unwrap();
+    rig.core.notification_settings().settings.default_level
+}
+
+#[tokio::test]
+async fn the_answer_of_a_settings_change_here_does_not_replace_a_later_one_heard_meanwhile() {
+    let events = vec![saved_at(1, "none"), saved_at(2, "all")];
+    let shown = level_after_a_change(saved_at(1, "none"), events).await;
+    assert_eq!(shown, NotifyLevel::All);
+}
+
+#[tokio::test]
+async fn an_earlier_settings_echo_does_not_replace_a_later_change_here() {
+    // The first switch's echo arrives before the second one's answer.
+    let shown = level_after_a_change(saved_at(2, "none"), vec![saved_at(1, "all")]).await;
+    assert_eq!(shown, NotifyLevel::Muted);
 }

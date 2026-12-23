@@ -105,6 +105,12 @@ impl State {
         if !self.w2.friend_alerts.is_empty() {
             self.ensure_query(keys::op(keys::FRIENDS));
         }
+        self.w2.level_gaps += 1;
+        self.w2.no_level_list = false;
+        // Read now, not when a community is next shown: notifications follow the held levels.
+        if !self.cache.keys_with_op(keys::CHANNEL_LEVEL).is_empty() {
+            self.push_effect(Effect::ReadChannelLevels);
+        }
         self.note_invalidated(marked.clone());
         log::debug!("resync start queries={} windows={}", marked.len(), windows);
         marked
@@ -173,7 +179,8 @@ impl State {
             }
             keys::NOTIFICATION_COUNT => vec![ViewKey::Badge, ViewKey::Rail],
             keys::NOTIFICATIONS => vec![ViewKey::Notifications],
-            // The channel list too: its UI asks `load_channel_levels` again when it changes.
+            // The channel list too: it dims muted channels, and its UI asks `load_channel_levels`
+            // again when it changes.
             keys::CHANNEL_LEVEL => key
                 .segments
                 .get(1)
