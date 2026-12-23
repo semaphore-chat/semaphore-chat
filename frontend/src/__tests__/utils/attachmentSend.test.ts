@@ -47,6 +47,7 @@ import {
 import { getPendingUpload, listPendingUploads, resetPendingUploadsForTests } from '../../utils/pendingUploadStore';
 import { clearSessionCaches } from '../../utils/clearSessionCaches';
 import { uploadFileWithProgress } from '../../utils/uploadFileWithProgress';
+import { threadsControllerGetRepliesQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 import { channelMessagesQueryKey, dmMessagesQueryKey } from '../../utils/messageQueryKeys';
 import { handleNewMessage } from '../../socket-hub/handlers/messageHandlers';
@@ -421,5 +422,27 @@ describe('sendUnlistedWithAttachments (a thread reply)', () => {
     expect(id).toBeNull();
     expect(listPendingUploads()).toEqual([]);
     expect(uploads).toEqual([]);
+  });
+});
+
+describe('a thread reply with a file', () => {
+  it('shows the file on the reply when its upload finishes', async () => {
+    const threadKey = threadsControllerGetRepliesQueryKey({
+      path: { parentMessageId: 'parent' },
+      query: { limit: 50, continuationToken: '' },
+    });
+    queryClient.setQueryData(threadKey, { replies: [{ ...serverMessage([], 1), id: 'reply-1', parentMessageId: 'parent' }] });
+    addAttachment.mockImplementation(async () => ({
+      data: {
+        ...serverMessage([{ id: 'file-a', filename: 'x', mimeType: 'image/png' }]),
+        id: 'reply-1',
+        parentMessageId: 'parent',
+      },
+    }));
+    await sendUnlistedWithAttachments({ runtime: runtime(), files: files().slice(0, 1), hasText: true, send: async () => 'reply-1' });
+    uploads[0].resolve({ id: 'file-a' });
+    await flush();
+    const data = queryClient.getQueryData<{ replies: Message[] }>(threadKey);
+    expect(data?.replies[0].attachments.map((a) => a.id)).toEqual(['file-a']);
   });
 });

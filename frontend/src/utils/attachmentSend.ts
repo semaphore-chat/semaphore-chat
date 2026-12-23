@@ -39,12 +39,10 @@ import {
 import { EMPTY_MESSAGE_FIELDS, type Message } from "../types/message.type";
 import type { MessageContext, NewMessagePayload, SendMessageResult } from "../hooks/useSendMessage";
 import {
-  deleteMessageFromInfinite,
   isDetachedFromLiveEdge,
   OPTIMISTIC_ID_PREFIX,
   prependMessageToInfinite,
   removeOptimisticMessage,
-  updateMessageInInfinite,
 } from "./messageCacheUpdaters";
 import {
   findSavedByNonce,
@@ -66,6 +64,8 @@ import {
 } from "./pendingUploadStore";
 import { UploadAbortedError, uploadFileWithProgress } from "./uploadFileWithProgress";
 import { getHttpStatus } from "./httpError";
+import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
+import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "./logger";
 
 /** What a run needs from the app, captured when the message is sent. */
@@ -140,13 +140,10 @@ function fail(clientId: string, localId: string, error: unknown): void {
   runtimes.get(clientId)?.notifyError?.(`Couldn't upload ${file.name}: ${message}`);
 }
 
+/** The message as the server has it now, into every cache that holds it (a thread reply is in no list). */
 function writeMessage(clientId: string, message: Message): void {
   const runtime = runtimes.get(clientId);
-  if (!runtime) return;
-  const queryKey = messagesQueryKeyFor(runtime.contextType, runtime.contextId);
-  runtime.queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
-    updateMessageInInfinite(old, message),
-  );
+  if (runtime) void applyToMessage(runtime.queryClient, message, replacedBy(message));
 }
 
 async function attach(clientId: string, localId: string): Promise<void> {
@@ -428,9 +425,11 @@ async function discardEmptyMessage(
       return;
     }
   }
-  runtime.queryClient.setQueryData<MessagesInfiniteData>(queryKey, (old) =>
-    deleteMessageFromInfinite(old, messageId),
-  );
+  const where =
+    runtime.contextType === VoiceSessionType.Dm
+      ? { directMessageGroupId: runtime.contextId }
+      : { channelId: runtime.contextId };
+  await applyToMessage(runtime.queryClient, { id: messageId, ...where }, null);
 }
 
 /** Forget a message's uploads (its failed optimistic row was deleted). */
