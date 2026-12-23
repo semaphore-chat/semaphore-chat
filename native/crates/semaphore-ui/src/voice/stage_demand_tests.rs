@@ -32,6 +32,9 @@ struct Recorder(
     Mutex<Vec<u32>>,
     Mutex<Vec<CallViewPrefs>>,
     Mutex<u32>,
+    /// The participant menus asked for, and the Copy link presses.
+    Mutex<Vec<String>>,
+    Mutex<u32>,
 );
 
 impl Recorder {
@@ -59,6 +62,12 @@ impl VoiceController for Recorder {
     }
     fn remember_call_view(&self, prefs: CallViewPrefs) {
         self.3.lock().unwrap().push(prefs);
+    }
+    fn open_participant_menu(&self, identity: String, _: Point<gpui_kit::Pixels>) {
+        self.5.lock().unwrap().push(identity);
+    }
+    fn copy_channel_link(&self) {
+        *self.6.lock().unwrap() += 1;
     }
     fn toggle_screen_share(&self) {
         *self.4.lock().unwrap() += 1;
@@ -1155,17 +1164,14 @@ fn a_shares_volume_is_off_while_deafened(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_tiles_bars_and_watch_eye_say_what_they_are(cx: &mut TestAppContext) {
+fn a_tiles_bars_say_what_they_are(cx: &mut TestAppContext) {
     let mut model = sharing();
     model.watched.clear();
     model.voice.participants[0].user.username = "Pri".into();
     model.quality.insert("pri".into(), QualityLevel::Poor);
     let open = open_with(cx, model);
     draw(cx, open.window);
-    for (id, words) in [
-        ("tile-pri-screen-quality", "Poor connection"),
-        ("tile-pri-screen-watch-mark", "Watch Pri screen share"),
-    ] {
+    for (id, words) in [("tile-pri-screen-quality", "Poor connection")] {
         cx.update_window(open.window, |_, window, cx| window.hover(id, cx))
             .expect("window");
         cx.executor().advance_clock(Duration::from_secs(2));
@@ -1240,12 +1246,12 @@ fn a_sound_badge_is_not_covered_by_a_lone_cameras_buttons(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
-fn a_sound_badge_is_not_covered_by_the_watch_eye_or_the_bars(cx: &mut TestAppContext) {
+fn a_sound_badge_is_not_covered_by_the_bars(cx: &mut TestAppContext) {
     let mut model = sounding(true);
     model.quality.insert("pri".into(), QualityLevel::Poor);
     let open = open_with(cx, model);
     draw(cx, open.window);
-    let row = ["watch-mark", "quality"].map(|id| format!("tile-pri-camera-{id}"));
+    let row = ["tile-pri-camera-quality".to_owned()];
     assert_badge_clear(cx, &open, "pri-camera", &row);
 
     let mut model = sounding(false);
@@ -1254,4 +1260,238 @@ fn a_sound_badge_is_not_covered_by_the_watch_eye_or_the_bars(cx: &mut TestAppCon
     draw(cx, open.window);
     let row = ["tile-pri-avatar-quality".to_owned()];
     assert_badge_clear(cx, &open, "pri-avatar", &row);
+}
+
+// ---- The keyboard. ----
+
+/// Two others sharing their screens, the first with sound, neither watched.
+fn two_shares() -> VoiceStageModel {
+    let mut model = sharing();
+    model.watched.clear();
+    model.voice.participants[0].screen_share_audio = true;
+    let mut other = model.voice.participants[0].clone();
+    other.identity = "sam".into();
+    other.screen_share_audio = false;
+    other.screen_share = Some(VideoTrackView {
+        track_sid: "TR_sam".into(),
+        width: 1280,
+        height: 720,
+    });
+    model.voice.participants.push(other);
+    model
+}
+
+fn focused_stop(cx: &mut TestAppContext, open: &Open) -> Option<String> {
+    let stage = stage_of(open, cx);
+    cx.update_window(open.window, |_, window, cx| {
+        stage.read(cx).focused_stop(window, cx)
+    })
+    .expect("window")
+}
+
+fn press_key(cx: &mut TestAppContext, open: &Open, key: &str) {
+    cx.update_window(open.window, |_, window, cx| {
+        window.activate_window();
+        // What Tab is bound to; with nothing focused yet the binding itself isn't reached.
+        if key == "tab" {
+            window.focus_next(cx)
+        } else {
+            window.press(key, cx)
+        }
+    })
+    .expect("window");
+    draw(cx, open.window);
+    draw(cx, open.window);
+}
+
+/// Tabs forward until the stage's `stop` has the focus.
+fn tab_to(cx: &mut TestAppContext, open: &Open, stop: &str) {
+    for _ in 0..30 {
+        press_key(cx, open, "tab");
+        if focused_stop(cx, open).as_deref() == Some(stop) {
+            return;
+        }
+    }
+    panic!("Tab never reached {stop}");
+}
+
+fn watches(open: &Open) -> Vec<(Watch, bool)> {
+    open.recorder.1.lock().unwrap().clone()
+}
+
+/// The app's part of a Watch or Stop watching: the model with the watch list changed.
+fn watching(model: &VoiceStageModel, who: &[&str]) -> VoiceStageModel {
+    let mut model = model.clone();
+    model.watched.clear();
+    for identity in who {
+        model
+            .watched
+            .insert(Watch::new(*identity, StreamKind::Screen));
+    }
+    model
+}
+
+#[gpui_kit::test]
+fn a_watch_tile_is_a_tab_stop_named_and_pressed_with_enter_or_space(cx: &mut TestAppContext) {
+    let mut model = two_shares();
+    model.voice.participants.truncate(1);
+    model.voice.participants[0].user.username = "Pri".into();
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    let name = cx
+        .update_window(open.window, |_, window, _| {
+            window
+                .find("tile-pri-screen-media")
+                .label()
+                .map(str::to_owned)
+        })
+        .expect("window");
+    assert_eq!(name.as_deref(), Some("Watch Pri screen share"));
+    for id in ["media-watch-name", "media-watch-hint"] {
+        assert!(has(cx, &open, id), "{id}");
+    }
+    tab_to(cx, &open, "pri-screen Tile");
+    press_key(cx, &open, "enter");
+    press_key(cx, &open, "space");
+    let watch = (Watch::new("pri", StreamKind::Screen), true);
+    assert_eq!(watches(&open), [watch.clone(), watch]);
+}
+
+#[gpui_kit::test]
+fn tab_walks_each_tile_and_its_actions_and_a_button_is_not_the_tile(cx: &mut TestAppContext) {
+    let model = two_shares();
+    let open = open_with(cx, watching(&model, &["pri"]));
+    draw(cx, open.window);
+    tab_to(cx, &open, "pri-screen Tile");
+    for stop in [
+        "pri-screen Unwatch",
+        "pri-screen Fill",
+        "pri-screen Volume",
+        "sam-screen Tile",
+    ] {
+        press_key(cx, &open, "tab");
+        assert_eq!(focused_stop(cx, &open).as_deref(), Some(stop));
+    }
+    tab_to(cx, &open, "pri-screen Unwatch");
+    press_key(cx, &open, "enter");
+    assert_eq!(
+        watches(&open),
+        [(Watch::new("pri", StreamKind::Screen), false)]
+    );
+    assert_eq!(
+        view_of(cx, &open).spotlit,
+        None,
+        "the tile wasn't pressed too"
+    );
+}
+
+#[gpui_kit::test]
+fn the_focus_follows_its_tile_through_watching_and_layouts(cx: &mut TestAppContext) {
+    let model = two_shares();
+    let open = open_with(cx, model.clone());
+    draw(cx, open.window);
+    tab_to(cx, &open, "sam-screen Tile");
+    press_key(cx, &open, "enter");
+    set_model(cx, &open, watching(&model, &["sam"]));
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("sam-screen Tile"));
+    // Spotlight, and back to the grid.
+    press_key(cx, &open, "enter");
+    assert_eq!(view_of(cx, &open).spotlit.as_deref(), Some("sam-screen"));
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("sam-screen Tile"));
+    press_key(cx, &open, "enter");
+    assert_eq!(view_of(cx, &open).spotlit, None);
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("sam-screen Tile"));
+    // Stop watching goes with the picture: the focus goes to the tile it was on.
+    press_key(cx, &open, "tab");
+    assert_eq!(
+        focused_stop(cx, &open).as_deref(),
+        Some("sam-screen Unwatch")
+    );
+    press_key(cx, &open, "enter");
+    set_model(cx, &open, model.clone());
+    draw(cx, open.window);
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("sam-screen Tile"));
+    // Their share ends: the tile in its place takes it.
+    let mut left = model.clone();
+    left.voice.participants.pop();
+    left.voice.participants.push(ParticipantView {
+        identity: "zed".into(),
+        ..Default::default()
+    });
+    set_model(cx, &open, left);
+    draw(cx, open.window);
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("zed-avatar Tile"));
+    // Nobody left: the view holds it.
+    let mut empty = model;
+    empty.voice.participants.clear();
+    set_model(cx, &open, empty);
+    draw(cx, open.window);
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("body"));
+}
+
+#[gpui_kit::test]
+fn a_fill_from_the_keyboard_gives_the_focus_back_to_its_button(cx: &mut TestAppContext) {
+    let open = open(cx);
+    draw(cx, open.window);
+    tab_to(cx, &open, "pri-screen Fill");
+    press_key(cx, &open, "enter");
+    assert_eq!(view_of(cx, &open).fill.as_deref(), Some("pri-screen"));
+    press_key(cx, &open, "escape");
+    assert_eq!(view_of(cx, &open).fill, None);
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("pri-screen Fill"));
+}
+
+#[gpui_kit::test]
+fn show_from_the_keyboard_goes_to_the_tile_it_brought_back(cx: &mut TestAppContext) {
+    let open = open_with(cx, with_me(me_with(false, true)));
+    draw(cx, open.window);
+    tab_to(cx, &open, "me-screen Unwatch");
+    press_key(cx, &open, "enter");
+    for _ in 0..30 {
+        if !view_of(cx, &open).hide_screen {
+            break;
+        }
+        press_key(cx, &open, "tab");
+        let on_pill = focused_stop(cx, &open).is_none();
+        if on_pill {
+            press_key(cx, &open, "enter");
+        }
+    }
+    assert!(!view_of(cx, &open).hide_screen, "Show was never reached");
+    assert_eq!(focused_stop(cx, &open).as_deref(), Some("me-screen Tile"));
+}
+
+#[gpui_kit::test]
+fn shift_f10_on_a_tile_opens_its_persons_menu(cx: &mut TestAppContext) {
+    let open = open_with(cx, two_shares());
+    draw(cx, open.window);
+    tab_to(cx, &open, "sam-screen Tile");
+    press_key(cx, &open, "shift-f10");
+    assert_eq!(*open.recorder.5.lock().unwrap(), ["sam"]);
+}
+
+#[gpui_kit::test]
+fn alone_in_a_channel_the_link_can_be_copied_and_a_dm_has_none(cx: &mut TestAppContext) {
+    use semaphore_core::model::VoiceRoom;
+    let mut alone = VoiceStageModel::default();
+    alone.voice.status = VoiceStatus::Connected;
+    alone.voice.room = Some(VoiceRoom::Channel {
+        channel_id: "c".into(),
+        community_id: Some("g".into()),
+    });
+    alone.voice.participants = vec![me_with(false, false)];
+    for width in [1000., 390.] {
+        let open = open_sized(cx, alone.clone(), width, 700.);
+        draw(cx, open.window);
+        click(cx, &open, "voice-copy-link");
+        assert_eq!(*open.recorder.6.lock().unwrap(), 1);
+    }
+    let mut dm = alone;
+    dm.is_dm = true;
+    dm.voice.room = Some(VoiceRoom::Dm {
+        dm_group_id: "d".into(),
+    });
+    let open = open_with(cx, dm);
+    draw(cx, open.window);
+    assert!(!has(cx, &open, "voice-copy-link"));
 }

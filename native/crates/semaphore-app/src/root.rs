@@ -1634,6 +1634,7 @@ impl AppRoot {
             }
             VoiceRequest::OpenMore => self.more_open = true,
             VoiceRequest::OpenCallView => self.open_call_view(cx),
+            VoiceRequest::CopyChannelLink => self.copy_voice_channel_link(cx),
             VoiceRequest::RememberCallView(prefs) => {
                 let stored = crate::voice::stored_call_view(prefs);
                 self.update_settings(|settings| settings.call_view = Some(stored));

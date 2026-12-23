@@ -3,7 +3,8 @@
 
 use super::{
     AvatarSize, MediaKind, MediaStatus, MediaTile, VideoFit, VideoSlot, media_step,
-    media_tile_breakpoints, media_tile_label, media_tile_status_label,
+    media_tile_breakpoints, media_tile_label, media_tile_status_label, watch_step,
+    watch_tile_breakpoints,
 };
 use crate::dms::rig::{Rig, rig};
 use core::prelude::v1::test;
@@ -395,4 +396,20 @@ fn an_avatar_tile_asks_the_app_for_the_persons_picture(cx: &mut TestAppContext) 
     let asked = asked.borrow();
     assert!(!asked.is_empty());
     assert!(asked.iter().all(|file| file == "pri-file"), "{asked:?}");
+}
+
+#[test]
+fn a_watch_tile_drops_its_hint_then_its_name_as_it_narrows() {
+    let [xl, lg, md, named, small] = watch_tile_breakpoints();
+    assert!(xl > lg && lg > md && md > named && named > small && small > 0.);
+    let at = |width: f32| {
+        let step = watch_step(width);
+        (step.avatar, step.name, step.hint)
+    };
+    assert_eq!(at(1000.), (AvatarSize::Xl, true, true));
+    assert_eq!(at(xl - 1.), (AvatarSize::Lg, true, true));
+    assert_eq!(at(lg - 1.), (AvatarSize::Md, true, true));
+    assert_eq!(at(md - 1.), (AvatarSize::Md, true, false));
+    assert_eq!(at(named - 1.), (AvatarSize::Sm, true, false));
+    assert_eq!(at(small - 1.), (AvatarSize::Sm, false, false));
 }

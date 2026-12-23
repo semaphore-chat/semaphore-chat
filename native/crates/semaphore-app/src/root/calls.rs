@@ -26,6 +26,7 @@ use super::prejoin::was_left;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::deep_links::channel_link_url;
 use semaphore_core::model::{
     ChannelRow, IncomingCallView, JoinFailure, JoinFailureClass, ParticipantView, SessionState,
     TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps, VoiceRoom,
@@ -33,7 +34,7 @@ use semaphore_core::model::{
 };
 use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
-use semaphore_ui::kit::{CallSlot, CallStack, ToastRequest};
+use semaphore_ui::kit::{CallSlot, CallStack, SplitHandle, ToastRequest};
 use semaphore_ui::moderation::format::duration_label;
 use semaphore_ui::nav::Route;
 use semaphore_ui::shell::lounge::call::{
@@ -1656,6 +1657,31 @@ impl AppRoot {
         self.shell_navigate(route, cx);
     }
 
+    /// The solo panel's Copy link: the web's link to the voice channel the call is in.
+    pub(super) fn copy_voice_channel_link(&mut self, cx: &mut Context<Self>) {
+        let server_url = self
+            .services
+            .as_ref()
+            .and_then(|services| services.backend.server_url());
+        let room = self.core().and_then(|core| core.voice().room);
+        let link = match (server_url, room) {
+            (
+                Some(server_url),
+                Some(VoiceRoom::Channel {
+                    channel_id,
+                    community_id: Some(community_id),
+                }),
+            ) => channel_link_url(&server_url, &community_id, &channel_id),
+            _ => None,
+        };
+        let Some(link) = link else {
+            log::warn!("no link for the voice channel");
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(link));
+        self.toasts().show(ToastRequest::new("Link copied"), cx);
+    }
+
     // ---- The DM stage. ----
 
     /// A DM in its own call: the stage above the conversation, split as the web's `StageSplit`,
@@ -1698,6 +1724,7 @@ impl AppRoot {
         let (moving, ending) = (drag.clone(), drag);
         let (moved, ended) = (live.clone(), live);
         let saving = root.downgrade();
+        let keyed = root.downgrade();
         Ok(div()
             .id("dm-stage-split")
             .test_support()
@@ -1720,23 +1747,27 @@ impl AppRoot {
                     .child(semaphore_ui::kit::WithoutToastAnchor::new(stage)),
             )
             .child(
-                div()
-                    .id("dm-stage-handle")
-                    .test_support()
-                    .role(Role::Splitter)
-                    .aria_label("Resize the call")
-                    .w_full()
-                    .h(px(6.))
-                    .flex_shrink_0()
-                    .cursor_row_resize()
-                    .bg(sem.role.hairline)
-                    .hover(move |style| style.bg(sem.role.accent))
-                    .on_mouse_down(MouseButton::Left, move |_, _, cx| {
-                        if let Some(b) = bounds.get() {
-                            start.set(Some((f32::from(b.top()), f32::from(b.size.height))));
-                        }
-                        cx.stop_propagation();
-                    }),
+                SplitHandle::new(
+                    "dm-stage-handle",
+                    "Resize the call",
+                    "The call",
+                    ratio,
+                    (DM_STAGE_MIN, DM_STAGE_MAX),
+                )
+                .on_drag_start(move |_, _| {
+                    if let Some(b) = bounds.get() {
+                        start.set(Some((f32::from(b.top()), f32::from(b.size.height))));
+                    }
+                })
+                // A key press is saved at once, as the drag's end is.
+                .on_change(move |ratio, _, cx| {
+                    keyed
+                        .update(cx, |root, cx| {
+                            root.update_settings(|settings| settings.dm_stage_ratio = Some(ratio));
+                            cx.notify();
+                        })
+                        .ok();
+                }),
             )
             .child(div().flex_1().min_h_0().child(conversation))
             .on_mouse_move(move |event, window, _| {
