@@ -265,12 +265,13 @@ internal fun UnsavedBar(
     onReset: () -> Unit,
     onSave: () -> Unit,
     saveLabel: String = SettingsText.SAVE,
+    canSave: Boolean = true,
 ) {
     Card(modifier = Modifier.testTag("settings-unsaved-bar")) {
         Text(text, tone = if (danger) TextTone.Danger else TextTone.Secondary)
         Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), modifier = Modifier.fillMaxWidth()) {
             Button(SettingsText.RESET, onClick = onReset, variant = ButtonVariant.Ghost, enabled = !saving, modifier = Modifier.weight(1f).testTag(SettingsTags.RESET))
-            Button(saveLabel, onClick = onSave, variant = ButtonVariant.Primary, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
+            Button(saveLabel, onClick = onSave, variant = ButtonVariant.Primary, enabled = canSave, loading = saving, modifier = Modifier.weight(1f).testTag(SettingsTags.SAVE))
         }
     }
 }

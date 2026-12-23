@@ -83,6 +83,8 @@ pub(crate) struct OpEntry {
     error: Option<ErrorView>,
     /// When it last started (a change number): the newest describes the view's `AdminOp`.
     started: u64,
+    /// The running change's answer kept someone else's changes (`AdminActionOutcome::merged`).
+    merged: bool,
 }
 
 /// A change's view, and which action it is there.
@@ -306,6 +308,7 @@ impl State {
                     upload: None,
                     error: None,
                     started: 0,
+                    merged: false,
                 });
                 entries.len() - 1
             }
@@ -334,24 +337,31 @@ impl State {
             entry.upload = None;
         }
         let failure = error.clone();
+        let merged = std::mem::take(&mut entry.merged) && failure.is_none();
         if error.is_some() {
             entry.error = error;
         }
         if let Some(entries) = self.w5a.ops.get_mut(&op.view) {
             entries.retain(|entry| entry.running > 0 || entry.error.is_some());
         }
-        self.w5a_finished(op, failure);
+        self.w5a_finished(op, failure, merged);
         self.view_changed(op.view.clone());
     }
 
+    /// Says, before `op`'s change ends, that the server kept someone else's changes in it.
+    pub(crate) fn w5a_op_merged(&mut self, op: &OpKey) {
+        self.w5a_entry(op).merged = true;
+    }
+
     /// Records that `op`'s change ended, for `AdminOp::finished`.
-    fn w5a_finished(&mut self, op: &OpKey, error: Option<ErrorView>) {
+    fn w5a_finished(&mut self, op: &OpKey, error: Option<ErrorView>, merged: bool) {
         let seq = self.next_change();
         let done = self.w5a.finished.entry(op.view.clone()).or_default();
         done.push_back(AdminActionOutcome {
             action: op.action.clone(),
             seq,
             error,
+            merged,
         });
         while done.len() > FINISHED_KEPT {
             done.pop_front();
@@ -373,7 +383,7 @@ impl State {
         let entry = self.w5a_entry(op);
         entry.started = change;
         entry.error = Some(failure.clone());
-        self.w5a_finished(op, Some(failure));
+        self.w5a_finished(op, Some(failure), false);
         self.view_changed(op.view.clone());
     }
 

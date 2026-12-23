@@ -343,7 +343,7 @@ class DeviceCommunitySettingsTest {
             val id = channelId
             val core = SemaphoreHost.current()?.host?.core()
             if (id != null && core != null) {
-                runCatching { runBlocking { core.replaceChannelOverwrites(id, OverwritesDraft(ChannelPreset.NORMAL, emptyList())) } }
+                runCatching { runBlocking { core.replaceChannelOverwrites(id, OverwritesDraft(ChannelPreset.NORMAL, emptyList(), null)) } }
             }
             closeAndAwaitDetach(owner)
         }

@@ -27,6 +27,7 @@ pub struct AdminActionOutcome {
     pub action: AdminAction,
     pub seq: u64,
     pub error: Option<ErrorView>,
+    pub merged: bool,
 }
 
 #[uniffi::remote(Enum)]
