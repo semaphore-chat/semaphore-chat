@@ -30,7 +30,9 @@ describe('ReplayClipCopyProcessor', () => {
     copyClip: jest.fn(),
     claimClipOutcome: jest.fn(),
     releaseClip: jest.fn(),
+    holdClipRun: jest.fn(),
   };
+  const endRun = jest.fn();
   const ws = { sendToRoom: jest.fn() };
   const processor = new ReplayClipCopyProcessor(
     passthrough as any,
@@ -42,6 +44,7 @@ describe('ReplayClipCopyProcessor', () => {
     jest.clearAllMocks();
     passthrough.claimClipOutcome.mockResolvedValue(true);
     passthrough.releaseClip.mockResolvedValue(undefined);
+    passthrough.holdClipRun.mockResolvedValue(endRun);
   });
 
   it('copies the clip, then saves it and tells the user', async () => {
@@ -64,6 +67,19 @@ describe('ReplayClipCopyProcessor', () => {
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
   });
 
+  it('holds the snapshot for this run while it copies', async () => {
+    passthrough.copyClip.mockImplementation(() => {
+      expect(passthrough.holdClipRun).toHaveBeenCalledWith(finalize);
+      expect(endRun).not.toHaveBeenCalled();
+      return Promise.reject(new Error('ffmpeg exited with 1'));
+    });
+
+    await expect(processor.process(job)).rejects.toThrow();
+
+    expect(endRun).toHaveBeenCalled();
+    expect.assertions(4);
+  });
+
   it('reports a copy that failed and lets go of the snapshot', async () => {
     passthrough.copyClip.mockRejectedValue(new Error('ffmpeg exited with 1'));
 
@@ -80,6 +96,18 @@ describe('ReplayClipCopyProcessor', () => {
         error: 'The clip could not be made. Please try again.',
       },
     );
+    expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
+  });
+
+  it('keeps the snapshot for a failed job that will be retried', async () => {
+    passthrough.copyClip.mockRejectedValue(new Error('ffmpeg exited with 1'));
+    const attempt = (attemptsMade: number) =>
+      processor.process({ ...job, attemptsMade, opts: { attempts: 2 } });
+
+    await expect(attempt(0)).rejects.toThrow();
+    expect(passthrough.releaseClip).not.toHaveBeenCalled();
+
+    await expect(attempt(1)).rejects.toThrow();
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
   });
 
