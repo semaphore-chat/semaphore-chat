@@ -1407,7 +1407,8 @@ export class NotificationsService {
   ): Promise<void> {
     await this.databaseService.channelNotificationOverride.deleteMany({
       where: { userId, channelId },
-    });    this.notificationsGateway.emitChannelLevelUpdated(userId, channelId, null);
+    });
+    this.notificationsGateway.emitChannelLevelUpdated(userId, channelId, null);
   }
 
   /**

@@ -2722,9 +2722,11 @@ describe('NotificationsService', () => {
         update: { level: 'none' },
         create: { userId, channelId, level: 'none' },
       });
-      expect(
-        notificationsGateway.emitChannelLevelUpdated,
-      ).toHaveBeenCalledWith(userId, channelId, 'none');
+      expect(notificationsGateway.emitChannelLevelUpdated).toHaveBeenCalledWith(
+        userId,
+        channelId,
+        'none',
+      );
     });
 
     it('announces nothing when the write fails', async () => {
@@ -2757,9 +2759,11 @@ describe('NotificationsService', () => {
       ).toHaveBeenCalledWith({
         where: { userId, channelId },
       });
-      expect(
-        notificationsGateway.emitChannelLevelUpdated,
-      ).toHaveBeenCalledWith(userId, channelId, null);
+      expect(notificationsGateway.emitChannelLevelUpdated).toHaveBeenCalledWith(
+        userId,
+        channelId,
+        null,
+      );
     });
   });
 
