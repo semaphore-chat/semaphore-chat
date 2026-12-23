@@ -31,11 +31,24 @@ The **new web design is now the default** for everyone, with a switch back to th
 ### Upgrade notes
 
 1. Take a database backup. Migrations are not reverted when you go back to an older version, and the deleted role rows only come back from the backup.
-2. Pull the new images (or upgrade the chart) and run the migrations; the Compose and Helm setups do this at start.
-3. Check your proxy or ingress settings for uploads, your roles' "Use soundboard" permission, and that every community still has an admin.
-4. Tell your users that the web app looks different. **Settings > Appearance** switches back to the old design until the next release, which removes it.
-5. During a rolling upgrade, an old backend can still create settings with the new design off for an account that has none; those users can turn it on in Settings.
-6. Drafts saved in the web app before this release are dropped once, on the first load. (#1452)
+2. To see which roles the upgrade will delete, run this on the database first. It changes nothing; `is_admin_role` marks roles that can delete the community:
+   ```sql
+   select c.name community, r.name role, u.username,
+          'DELETE_COMMUNITY' = any(r.actions) as is_admin_role
+   from "UserRoles" ur
+   join "Role" r on r.id = ur."roleId"
+   join "Community" c on c.id = ur."communityId"
+   join "User" u on u.id = ur."userId"
+   where ur."communityId" is not null and ur."isInstanceRole" = false
+     and not exists (select 1 from "Membership" m
+       where m."userId" = ur."userId" and m."communityId" = ur."communityId")
+   order by 1, 2, 3;
+   ```
+3. Pull the new images (or upgrade the chart) and run the migrations; the Compose and Helm setups do this at start.
+4. Check your proxy or ingress settings for uploads, your roles' "Use soundboard" permission, and that every community still has an admin.
+5. Tell your users that the web app looks different. **Settings > Appearance** switches back to the old design until the next release, which removes it.
+6. During a rolling upgrade, an old backend can still create settings with the new design off for an account that has none; those users can turn it on in Settings.
+7. Drafts saved in the web app before this release are dropped once, on the first load. (#1452)
 
 ### Security
 
@@ -61,15 +74,16 @@ The **new web design is now the default** for everyone, with a switch back to th
 
 - **On Linux, a notice offers the new native desktop app** and says how to remove the old one once you have signed in. The native app picks up your server address, volumes and voice settings on its first start. (#1503, #1450)
 
-#### Native desktop app (preview)
+#### Native desktop app
 
+- **Channel permissions per role:** choose which roles can see a private channel, and allow or deny single permissions in one channel. The Private switch is now on the channel's Permissions tab. (#1520)
 - **Navigation and chat:** Mark all as read and notification settings from the community menu, right-click a channel, dimmed muted channels, community banners, the full date on hover, why a message failed to send (with Retry), when a thread's last reply was, and Shift+Insert, Ctrl+Insert and Shift+Delete. (#1428)
 - **Calls:** more call sounds, moderator mutes told apart from self-mutes, a green ring while you are heard, a dot while replay records, and rejoining the call you were in after a crash or restart. (#1428)
 - **Zoom** from 50 to 200 % with Ctrl +, Ctrl - and Ctrl 0, or in Settings > Appearance. (#1491)
 - **A notification for incoming friend requests,** with its own switch; the badge counts pending requests. (#1498)
 - **Every icon-only button says what it does on hover.** (#1454)
 
-#### Android app (alpha)
+#### Android app
 
 - **Notifications for incoming friend requests,** with Accept and Decline, and a "Friend requests" switch. (#1513)
 - **Rotating or folding no longer restarts the screen.** (#1431)
@@ -116,12 +130,14 @@ The **new web design is now the default** for everyone, with a switch back to th
 - **Messages:** editing keeps channel and group mentions, DM mentions reach people, a double Enter sends once, a failed reply keeps its target, and search results in threads open the thread. (#1434)
 - **Push notifications come back after you sign in again,** drafts survive an expired session, and switching accounts tidies up properly. (#1452)
 - **Member lists and @mention suggestions of restricted channels** list the people who can see them (new design). (#1501)
+- **When someone else saves a channel's permissions while you edit them,** your changes go on top of theirs instead of replacing them (new design). (#1521)
 - **New design:** leaving or deleting a community on a phone or tablet no longer leaves the old screen showing, dismissing a mention updates your other tabs, and Custom Trim works (in the old design too). (#1505, #1514, #1512)
 - **Phones, old design:** member and role buttons in community settings no longer run off the screen. (#1463)
 
 #### Native desktop app
 
 - **Your own screen share is sharp when you view it large.** (#1435)
+- **The member list and @mention suggestions of a restricted channel** show only people who can see it, and two admins editing one channel's permissions keep both changes. (#1520)
 - **Mute and deafen stay as you set them** when you join, switch or rejoin a call; cancelling and rejoining no longer throws you out; a retried call keeps push-to-talk working (also on Android). (#1494)
 - **Conversations open at the first unread message** and keep your place, messages are marked read only once on screen, and none go missing while reconnecting (also on Android). (#1504)
 - **Switching accounts shows the right connection state** (also on Android), messages read while reconnecting are marked read, and failed pictures are tried again. (#1468)
