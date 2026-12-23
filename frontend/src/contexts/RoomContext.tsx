@@ -4,6 +4,7 @@ import { useVoiceDispatch } from "./VoiceContext";
 import { RoomContext, RoomContextType } from "./RoomContextDef";
 import { getApiBaseUrl } from "../config/env";
 import { getAccessToken } from "../utils/tokenService";
+import { setUpdateDeferred } from "../utils/swUpdate";
 
 interface RoomProviderProps {
   children: React.ReactNode;
@@ -76,6 +77,8 @@ export const RoomProvider: React.FC<RoomProviderProps> = ({ children }) => {
   // Cleanup on unmount
   useEffect(() => {
     return () => {
+      // No call outlives the signed-in screens (a session that ended): don't keep holding updates back.
+      setUpdateDeferred(false);
       if (roomRef.current) {
         roomRef.current.disconnect();
         roomRef.current = null;
