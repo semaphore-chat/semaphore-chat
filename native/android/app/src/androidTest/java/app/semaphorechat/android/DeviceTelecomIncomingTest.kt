@@ -8,15 +8,23 @@
 package app.semaphorechat.android
 
 import android.accessibilityservice.AccessibilityService
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.telecom.Answers
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -162,7 +170,83 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
         }
     }
 
+    /**
+     * The button while the ring's own screen is still opening, the main thread held until the answer
+     * is recorded and the ring withdrawn: the screen must not close itself under the answer (#1539).
+     */
+    @Test
+    fun aHeadsetAnswerWhileTheRingScreenOpensKeepsTheScreen() {
+        val server = argument("server")
+        val dm = argument("dmGroup")
+        val priya = argument("author")
+        val me = argument("voiceIdentity")
+        val created = CountDownLatch(1)
+        val heldToTheEnd = AtomicBoolean()
+        val closedUnderAnswer = AtomicBoolean()
+        val hold = ActivityLifecycleCallback { activity, stage ->
+            if (activity !is IncomingCallActivity) return@ActivityLifecycleCallback
+            if (stage == Stage.CREATED && created.count > 0) {
+                created.countDown()
+                val end = SystemClock.uptimeMillis() + HOLD_MS
+                fun answered() = Answers.answer.value != null && dm !in ActiveRings.shown.value
+                while (!answered() && SystemClock.uptimeMillis() < end) Thread.sleep(1)
+                heldToTheEnd.set(!answered())
+            }
+            if (stage == Stage.STOPPED && activity.isFinishing && Answers.answer.value != null) closedUnderAnswer.set(true)
+        }
+        val scenario = prepareSession(server, telecomOn = true)
+        try {
+            ActivityLifecycleMonitorRegistry.getInstance().addLifecycleCallback(hold)
+            val token = checkNotNull(connectorToken())
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            until("in the background") { !SemaphoreHost.inForeground }
+            sleepTheScreen()
+
+            control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
+            assertTrue("the ring's own screen never opened", created.await(timeoutMs, TimeUnit.MILLISECONDS))
+            shell("input keyevent KEYCODE_HEADSETHOOK")
+
+            until("joined the DM call") {
+                session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
+            }
+            // Leaving while the answer is still on its way ends it as a failed one.
+            until("the answer is over, the call ACTIVE") { Answers.answer.value == null && ourCallState(dm) == "ACTIVE" }
+            evidence("answered while opening")
+            assertFalse("the ring screen closed itself under the answer", closedUnderAnswer.get())
+            assertFalse("the answer never came while the main thread was held", heldToTheEnd.get())
+
+            session().voice.leave()
+            until("the call ended") { session().voice.call.value == null }
+            until("no call left in telecom") { ourCallState(dm) == null }
+        } finally {
+            ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(hold)
+            cleanupDmCall(server, dm, me, priya)
+            endSession(scenario)
+        }
+    }
+
+    /**
+     * Turns the screen off and waits for it to stay off: a ring on a lit screen is a heads-up
+     * notification, and no screen opens.
+     */
+    private fun sleepTheScreen() {
+        val power = context.getSystemService(PowerManager::class.java)
+        var offSince = 0L
+        until("the screen stays off", timeout = 20_000) {
+            if (power.isInteractive) {
+                offSince = 0L
+                shell("input keyevent KEYCODE_SLEEP")
+                false
+            } else {
+                if (offSince == 0L) offSince = SystemClock.uptimeMillis()
+                SystemClock.uptimeMillis() - offSince >= 1_000
+            }
+        }
+    }
+
     companion object {
+        private const val HOLD_MS = 3_000L
         private const val TAG = DeviceTelecom.TAG
     }
 }

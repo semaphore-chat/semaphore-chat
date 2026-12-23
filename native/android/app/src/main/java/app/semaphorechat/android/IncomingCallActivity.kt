@@ -74,9 +74,8 @@ class IncomingCallActivity : ComponentActivity() {
         // Closes when nothing is left to show: the ring stopped (answered elsewhere, declined,
         // cancelled, timed out) and no answer is on its way.
         lifecycleScope.launch {
-            combine(ActiveRings.shown, Answers.answer, ring) { shown, answer, ring ->
-                answer == null && ring?.dmGroupId !in shown
-            }.collect { over -> if (over) finish() }
+            combine(ActiveRings.shown, Answers.answer, ring) { _, _, _ -> }
+                .collect { if (nothingLeft()) finish() }
         }
         setContent {
             CoreTheme(DEFAULT_APPEARANCE) {
@@ -100,6 +99,16 @@ class IncomingCallActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /**
+     * Whether nothing is left to show, read now: `combine` can pair the ring's end with the answer as
+     * it was before it (#1539). The ring first: an answer is recorded before its ring is withdrawn,
+     * so a ring that is gone because it was answered always finds its answer.
+     */
+    private fun nothingLeft(): Boolean {
+        val stopped = ring.value?.dmGroupId !in ActiveRings.shown.value
+        return stopped && Answers.answer.value == null
     }
 
     /** The one instance: a later ring, or the answer to this one, arrives here. */
