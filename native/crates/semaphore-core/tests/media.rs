@@ -5,8 +5,8 @@ mod common;
 use common::*;
 use semaphore_core::model::{
     CAMERA_NOT_ALLOWED, ConnectionQuality, LoadState, LocalMediaView, LocalShare, ParticipantView,
-    UserView, VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions, VoiceRoom,
-    VoiceStatus, VoiceView,
+    SCREEN_NOT_ALLOWED, UserView, VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions,
+    VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_wire::enums::ErrorCode;
@@ -891,6 +891,89 @@ async fn other_camera_failures_stay_when_the_right_comes_back() {
         local(&rig).camera,
         failed("the camera was not published again")
     );
+}
+
+/// An engine report of a share it took away, saying why.
+fn lost_share(message: &str) -> VoiceView {
+    let mut view = sending(false, false);
+    view.local.screen = failed(message);
+    view
+}
+
+#[tokio::test]
+async fn a_share_the_engine_takes_away_turns_off_with_its_audio_and_says_why() {
+    for reported_on in [true, false] {
+        let rig = in_call(&["me"]).await;
+        rig.core.start_screen_share(share(true)).await.unwrap();
+        if reported_on {
+            rig.core.ingest_media(CALL, sending(false, true));
+        }
+        let mut withdrawn = lost_share(SCREEN_NOT_ALLOWED);
+        withdrawn.local.may_share = false;
+        rig.core.ingest_media(CALL, withdrawn);
+        let shown = local(&rig);
+        assert_eq!(shown.screen, failed(SCREEN_NOT_ALLOWED));
+        assert_eq!(shown.screen_audio, LocalShare::Off);
+        // The right is back: the reason goes, the share stays off.
+        rig.core.ingest_media(CALL, lost_share(SCREEN_NOT_ALLOWED));
+        assert_eq!(local(&rig).screen, LocalShare::Off);
+    }
+}
+
+#[tokio::test]
+async fn a_share_lost_while_it_is_starting_is_not_shown_on() {
+    let rig = in_call(&["me"]).await;
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *rig.media.hold_screen.lock().unwrap() = Some(hold);
+    let core = rig.core.clone();
+    let start = tokio::spawn(async move { core.start_screen_share(share(true)).await });
+    while local(&rig).screen != LocalShare::Starting {
+        tokio::task::yield_now().await;
+    }
+    let why = "the screen was not published again";
+    rig.core.ingest_media(CALL, lost_share(why));
+    release.send(()).unwrap();
+    start.await.unwrap().unwrap();
+    let shown = local(&rig);
+    assert_eq!(
+        (shown.screen, shown.screen_audio),
+        (failed(why), LocalShare::Off)
+    );
+}
+
+#[tokio::test]
+async fn share_audio_that_fails_after_the_start_says_so() {
+    let rig = in_call(&["me"]).await;
+    rig.core.start_screen_share(share(true)).await.unwrap();
+    let mut report = sending(false, true);
+    report.local.screen_audio = LocalShare::On;
+    rig.core.ingest_media(CALL, report.clone());
+    report.local.screen_audio = failed("the call refused it");
+    rig.core.ingest_media(CALL, report);
+    let shown = local(&rig);
+    assert_eq!(shown.screen, LocalShare::On);
+    assert_eq!(shown.screen_audio, failed("the call refused it"));
+}
+
+/// The audio is published behind the start's back, so its refusal can be reported first.
+#[tokio::test]
+async fn share_audio_refused_while_the_share_is_starting_says_so() {
+    let rig = in_call(&["me"]).await;
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *rig.media.hold_screen.lock().unwrap() = Some(hold);
+    let core = rig.core.clone();
+    let start = tokio::spawn(async move { core.start_screen_share(share(true)).await });
+    while local(&rig).screen != LocalShare::Starting {
+        tokio::task::yield_now().await;
+    }
+    let mut report = sending(false, true);
+    report.local.screen_audio = failed("the call refused it");
+    rig.core.ingest_media(CALL, report);
+    release.send(()).unwrap();
+    start.await.unwrap().unwrap();
+    let shown = local(&rig);
+    assert_eq!(shown.screen, LocalShare::On);
+    assert_eq!(shown.screen_audio, failed("the call refused it"));
 }
 
 #[tokio::test]

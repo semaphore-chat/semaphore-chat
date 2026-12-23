@@ -11,6 +11,8 @@ pub const CAMERA_TEST_TRACK_SID: &str = "camera-test";
 /// Why the camera is off when the right to send video was withdrawn. Core knows this failure from
 /// the others by it: it clears once the right is back, the others stay until the user acts.
 pub const CAMERA_NOT_ALLOWED: &str = "you can't use video in this channel";
+/// The same for the screen share.
+pub const SCREEN_NOT_ALLOWED: &str = "you can't share your screen in this channel";
 
 /// Which join controls a voice channel offers, from the web's `voiceJoinMode`: none without
 /// CONNECT, one listen-only join without SPEAK (a text-only role, or a running timeout), and both

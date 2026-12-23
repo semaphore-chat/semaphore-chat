@@ -613,7 +613,7 @@ async fn a_camera_a_rejoin_cannot_publish_is_turned_off_and_says_so() {
     let room = room_name("norepublish");
     let me = Peer::join(&url, &room, "sender").await;
     me.engine.set_camera(true).await.unwrap();
-    me.engine.fail_next_camera_republish_for_test();
+    me.engine.fail_next_republish_for_test(false);
     me.engine.drop_room_for_test();
     eventually("we rejoined", WAIT, || me.snapshot().rejoins == 1).await;
     camera_is_off_saying(&url, &room, &me, "the camera was not published again").await;
@@ -625,14 +625,14 @@ async fn a_camera_the_sdk_cannot_publish_again_is_turned_off_and_says_so() {
     let room = room_name("sdkrepublish");
     let me = Peer::join(&url, &room, "sender").await;
     me.engine.set_camera(true).await.unwrap();
-    me.engine.reconnect_without_camera_for_test().await;
+    me.engine.reconnect_without_for_test(false).await;
     camera_is_off_saying(&url, &room, &me, "the camera was not published again").await;
 }
 
 /// Waits until the room we are in says `allowed` about our camera.
 async fn camera_right_is(me: &Peer, allowed: bool) {
     eventually("the room hears of the camera right", WAIT, || {
-        me.engine.may_camera_for_test() == allowed
+        me.engine.may_send_for_test(false) == allowed
     })
     .await;
 }
@@ -700,7 +700,7 @@ async fn a_right_withdrawn_during_a_start_fails_the_start() {
     let url = server!();
     let room = room_name("startrevoked");
     let me = Arc::new(Peer::join(&url, &room, "sender").await);
-    let hold = me.engine.hold_for_test(TestPoint::CameraPublished);
+    let hold = me.engine.hold_for_test(TestPoint::VideoPublished);
     let starting = me.clone();
     let start = tokio::spawn(async move { starting.engine.set_camera(true).await });
     tokio::time::timeout(WAIT, hold.entered)
@@ -748,6 +748,9 @@ async fn the_camera_survives_the_sdks_reconnect(full: bool) {
     })
     .await;
     let sid = viewer.person("sender").camera.unwrap().track_sid;
+    // Our own tile asks for the new sid: the preview must come under it too.
+    me.watch(&sid);
+    eventually("our preview follows", WAIT, || me.frames.of(&sid).0 >= 5).await;
     viewer.watch(&sid);
     let before = viewer.frames.of(&sid).0;
     eventually("frames arrive again", WAIT, || {
@@ -1045,4 +1048,367 @@ async fn streams_are_received_only_while_watched() {
     })
     .await;
     receives_none_of(&viewer, &[&late_audio], "a new call keeps no watch").await;
+}
+
+const CAN_SHARE: &[&str] = &["MICROPHONE", "SCREEN_SHARE", "SCREEN_SHARE_AUDIO"];
+
+/// In a call and sharing a 720p screen, its audio too. Returns once both are out.
+async fn sharing(url: &str, room: &str) -> Peer {
+    let me = Peer::join(url, room, "sender").await;
+    me.engine
+        .start_screen_share(share(ShareResolution::P720, 15, true))
+        .await
+        .expect("the share starts");
+    share_audio_sid(&me).await;
+    me
+}
+
+/// The screen is off for good: its capture released, the reason reported, nothing published.
+async fn screen_is_off_saying(url: &str, room: &str, me: &Peer, why: &str) {
+    let off = LocalShare::Failed {
+        message: why.into(),
+    };
+    eventually("our screen shows as off", WAIT, || {
+        me.snapshot().voice.local.screen == off
+    })
+    .await;
+    assert!(me.sources.last_screen().unwrap().stopped());
+    let local = me.snapshot().voice.local;
+    assert_eq!(local.screen_audio, LocalShare::Off);
+    assert_eq!(local.screen_tracks, None);
+    eventually("the server has nothing of our share", WAIT, || {
+        ["SCREEN_SHARE", "SCREEN_SHARE_AUDIO"]
+            .iter()
+            .all(|source| server_api::track_sids(url, room, "sender", source).is_empty())
+    })
+    .await;
+}
+
+/// The screen and its audio are on, the report names the tracks the server has, and all that
+/// holds for a while, with the captures it began with.
+async fn share_stays_on(url: &str, room: &str, me: &Peer) {
+    let whole = || {
+        let of = |source| server_api::track_sids(url, room, "sender", source);
+        let local = me.snapshot().voice.local;
+        (local.screen, local.screen_audio) == (LocalShare::On, LocalShare::On)
+            && local.screen_tracks.is_some_and(|tracks| {
+                of("SCREEN_SHARE") == [tracks.video_sid]
+                    && tracks
+                        .audio_sid
+                        .is_some_and(|sid| of("SCREEN_SHARE_AUDIO") == [sid])
+            })
+    };
+    eventually("the server has the share we report", WAIT, whole).await;
+    let until = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < until {
+        let local = me.snapshot().voice.local;
+        assert_eq!(
+            (local.screen, local.screen_audio),
+            (LocalShare::On, LocalShare::On)
+        );
+        assert!(!me.sources.last_screen().unwrap().stopped());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    eventually("the server still has it", WAIT, whole).await;
+    assert_eq!(me.sources.screens.lock().unwrap().len(), 1);
+    assert_eq!(me.audio.starts.load(Ordering::Relaxed), 1);
+}
+
+async fn reached(what: &str, entered: tokio::sync::oneshot::Receiver<()>) {
+    tokio::time::timeout(WAIT, entered)
+        .await
+        .unwrap_or_else(|_| panic!("never reached: {what}"))
+        .unwrap();
+}
+
+async fn rejoined(me: &Peer) {
+    eventually("we rejoined", WAIT, || me.snapshot().rejoins == 1).await;
+}
+
+/// The share's first audio publish fails on the dropped room after the rejoin has published the
+/// audio again (#1545).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_audio_publish_failing_after_a_rejoin_leaves_the_audio_on() {
+    let url = server!();
+    let room = room_name("audiolate");
+    let me = Peer::join(&url, &room, "sender").await;
+    let hold = me.engine.hold_for_test(TestPoint::ShareAudioPublish);
+    me.engine
+        .start_screen_share(share(ShareResolution::P720, 15, true))
+        .await
+        .expect("the share starts");
+    reached("the audio's publish", hold.entered).await;
+    me.engine.drop_room_for_test();
+    rejoined(&me).await;
+    share_audio_sid(&me).await;
+    let _ = hold.release.send(());
+    share_stays_on(&url, &room, &me).await;
+}
+
+/// The same, failing while the lost room is still the engine's: it is closed, not refusing.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_audio_publish_failing_as_the_room_closes_leaves_the_audio_on() {
+    let url = server!();
+    let room = room_name("audioclosing");
+    let me = Peer::join(&url, &room, "sender").await;
+    let hold = me.engine.hold_for_test(TestPoint::ShareAudioPublish);
+    let closed = me.engine.hold_for_test(TestPoint::LostClosed);
+    me.engine
+        .start_screen_share(share(ShareResolution::P720, 15, true))
+        .await
+        .expect("the share starts");
+    reached("the audio's publish", hold.entered).await;
+    me.engine.drop_room_for_test();
+    reached("the room's close", closed.entered).await;
+    let _ = hold.release.send(());
+    let until = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < until {
+        assert_eq!(me.snapshot().voice.local.screen_audio, LocalShare::On);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let _ = closed.release.send(());
+    rejoined(&me).await;
+    share_stays_on(&url, &room, &me).await;
+}
+
+/// The same for the video track: a camera whose publish fails because the room is closing starts
+/// in the next one.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_whose_publish_fails_as_the_room_closes_starts_in_the_next() {
+    let url = server!();
+    let room = room_name("cameraclosing");
+    let me = Arc::new(Peer::join(&url, &room, "sender").await);
+    let hold = me.engine.hold_for_test(TestPoint::VideoPublish);
+    let closed = me.engine.hold_for_test(TestPoint::LostClosed);
+    let starting = me.clone();
+    let start = tokio::spawn(async move { starting.engine.set_camera(true).await });
+    reached("the camera's publish", hold.entered).await;
+    me.engine.drop_room_for_test();
+    reached("the room's close", closed.entered).await;
+    let _ = hold.release.send(());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let _ = closed.release.send(());
+    start.await.unwrap().expect("the camera starts");
+    rejoined(&me).await;
+    camera_stays_on(&url, &room, &me).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_whose_right_is_withdrawn_is_turned_off_and_says_so() {
+    let url = server!();
+    let room = room_name("sharerevoked");
+    let me = sharing(&url, &room).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    screen_is_off_saying(
+        &url,
+        &room,
+        &me,
+        "you can't share your screen in this channel",
+    )
+    .await;
+    // The right back: the share stays off until it is asked for.
+    server_api::update_publish_grant(&url, &room, "sender", true, CAN_SHARE);
+    eventually("the withdrawal's failure is gone", WAIT, || {
+        let local = me.snapshot().voice.local;
+        local.may_share && local.screen == LocalShare::Off
+    })
+    .await;
+    me.engine
+        .start_screen_share(share(ShareResolution::P720, 15, true))
+        .await
+        .expect("a retry starts");
+    assert_eq!(me.snapshot().voice.local.screen, LocalShare::On);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_a_rejoin_cannot_publish_is_turned_off_and_says_so() {
+    let url = server!();
+    let room = room_name("sharenorepublish");
+    let me = sharing(&url, &room).await;
+    me.engine.fail_next_republish_for_test(true);
+    me.engine.drop_room_for_test();
+    rejoined(&me).await;
+    screen_is_off_saying(&url, &room, &me, "the screen was not published again").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_the_sdk_cannot_publish_again_is_turned_off_and_says_so() {
+    let url = server!();
+    let room = room_name("sharesdkrepublish");
+    let me = sharing(&url, &room).await;
+    me.engine.reconnect_without_for_test(true).await;
+    screen_is_off_saying(&url, &room, &me, "the screen was not published again").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_right_withdrawn_and_given_back_during_a_rejoin_keeps_the_share() {
+    let url = server!();
+    let room = room_name("sharerejoinback");
+    let me = sharing(&url, &room).await;
+    let hold = me.engine.hold_for_test(TestPoint::Republish);
+    me.engine.drop_room_for_test();
+    reached("the screen's republish", hold.entered).await;
+    for (allowed, sources) in [(false, &["MICROPHONE"][..]), (true, CAN_SHARE)] {
+        server_api::update_publish_grant(&url, &room, "sender", true, sources);
+        eventually("the room hears of the share right", WAIT, || {
+            me.engine.may_send_for_test(true) == allowed
+        })
+        .await;
+    }
+    hold.release.send(()).unwrap();
+    rejoined(&me).await;
+    share_stays_on(&url, &room, &me).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_right_withdrawn_during_a_start_fails_the_start() {
+    let url = server!();
+    let room = room_name("sharestartrevoked");
+    let me = Arc::new(Peer::join(&url, &room, "sender").await);
+    let hold = me.engine.hold_for_test(TestPoint::VideoPublished);
+    let starting = me.clone();
+    let start = tokio::spawn(async move {
+        starting
+            .engine
+            .start_screen_share(share(ShareResolution::P720, 15, true))
+            .await
+    });
+    reached("the share's publish", hold.entered).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    eventually("the share is taken away", WAIT, || {
+        me.sources.last_screen().unwrap().stopped()
+    })
+    .await;
+    hold.release.send(()).unwrap();
+    let why = "you can't share your screen in this channel";
+    let error = start.await.unwrap().unwrap_err().to_string();
+    assert!(error.contains(why), "{error}");
+    screen_is_off_saying(&url, &room, &me, why).await;
+    // Its audio never started.
+    assert_eq!(me.audio.starts.load(Ordering::Relaxed), 0);
+}
+
+/// The SDK's full reconnect gives every track a new sid: our preview tile and the replay buffer
+/// go by those.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_share_reports_its_new_tracks_after_the_sdks_full_reconnect() {
+    let url = server!();
+    let room = room_name("sharesdkfull");
+    let me = sharing(&url, &room).await;
+    let before = me.snapshot().voice.local.screen_tracks.unwrap();
+    me.engine.sdk_reconnect_for_test(true).await;
+    eventually("the SDK has reconnected", WAIT, || {
+        me.engine.sdk_reconnects_for_test() == 1
+    })
+    .await;
+    share_stays_on(&url, &room, &me).await;
+    let after = me.snapshot().voice.local.screen_tracks.unwrap();
+    assert_ne!(after.video_sid, before.video_sid);
+    assert_ne!(after.audio_sid, before.audio_sid);
+    me.watch(&after.video_sid);
+    eventually("our preview follows", WAIT, || {
+        me.frames.of(&after.video_sid).0 >= 5
+    })
+    .await;
+}
+
+/// A camera stopped while the SDK, reconnecting, had it down to publish it again comes back with
+/// nothing behind it: it is taken down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_the_sdk_brings_back_after_a_stop_is_taken_down() {
+    let url = server!();
+    let room = room_name("sdkstop");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    me.engine.set_camera(false).await.unwrap();
+    me.engine.publish_stray_video_for_test(false).await;
+    me.engine.sdk_reconnect_for_test(false).await;
+    eventually("the server has no camera of ours", WAIT, || {
+        me.me().camera.is_none()
+            && server_api::track_sids(&url, &room, "sender", "CAMERA").is_empty()
+    })
+    .await;
+}
+
+/// The same with the camera turned on again meanwhile: only the one running now stays, and is
+/// still the one reported.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_turned_off_and_on_during_the_sdks_reconnect_is_published_once() {
+    let url = server!();
+    let room = room_name("sdkoffon");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    let published = || server_api::track_sids(&url, &room, "sender", "CAMERA");
+    eventually("the server has our camera", WAIT, || published().len() == 1).await;
+    let ours = published();
+    me.engine.publish_stray_video_for_test(false).await;
+    eventually("the server has both", WAIT, || published().len() == 2).await;
+    me.engine.sdk_reconnect_for_test(false).await;
+    eventually("only the running camera is left", WAIT, || {
+        published() == ours
+    })
+    .await;
+    camera_stays_on(&url, &room, &me).await;
+    assert_eq!(published(), ours);
+    assert_eq!(
+        me.me().camera.map(|camera| camera.track_sid),
+        ours.first().cloned()
+    );
+}
+
+/// The right to send video goes, comes back and goes again while the camera is being published
+/// anew: what lands afterwards belongs to nothing, and is taken down.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_taken_away_while_it_is_published_anew_is_not_left_published() {
+    let url = server!();
+    let room = room_name("anewgone");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    let hold = me.engine.hold_for_test(TestPoint::Republish);
+    me.engine.publish_anew_for_test(false);
+    reached("the camera's publish", hold.entered).await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    eventually("the camera is taken away", WAIT, || {
+        me.sources.last_camera().unwrap().stopped()
+    })
+    .await;
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE", "CAMERA"]);
+    camera_right_is(&me, true).await;
+    hold.release.send(()).unwrap();
+    // Long enough for the publish to land.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    eventually("the server has no camera of ours", WAIT, || {
+        me.me().camera.is_none()
+            && server_api::track_sids(&url, &room, "sender", "CAMERA").is_empty()
+    })
+    .await;
+}
+
+/// A rejoin's publish of the share that the server never answers, the network having dropped
+/// again, refuses nothing: the SDK's own reconnect publishes it.
+async fn a_share_left_unanswered_in_a_rejoin_is_published_later(audio: bool) {
+    let url = server!();
+    let room = room_name(if audio {
+        "unansweredaudio"
+    } else {
+        "unanswered"
+    });
+    let me = sharing(&url, &room).await;
+    me.engine.leave_next_republish_unanswered_for_test(audio);
+    me.engine.drop_room_for_test();
+    rejoined(&me).await;
+    assert_eq!(me.snapshot().voice.local.screen, LocalShare::On);
+    assert_eq!(me.snapshot().voice.local.screen_audio, LocalShare::On);
+    me.engine.sdk_reconnect_for_test(false).await;
+    share_stays_on(&url, &room, &me).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_screen_left_unanswered_in_a_rejoin_is_published_later() {
+    a_share_left_unanswered_in_a_rejoin_is_published_later(false).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn share_audio_left_unanswered_in_a_rejoin_is_published_later() {
+    a_share_left_unanswered_in_a_rejoin_is_published_later(true).await;
 }
