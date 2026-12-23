@@ -968,7 +968,7 @@ class VoiceStore(
                     val view = event.view
                     view == ViewKey.Voice || (view is ViewKey.ChannelModeration && view.channelId == callChannelId)
                 }
-                .collect { refresh() }
+                .collectMerged { refresh() }
         }
         work.launch { refresh() }
         // Route changes (a headset, Telecom's endpoint) update the bar's output and an open sheet.

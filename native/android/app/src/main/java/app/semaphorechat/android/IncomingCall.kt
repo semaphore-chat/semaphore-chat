@@ -405,7 +405,7 @@ class IncomingCalls(
         scope.launch {
             events.filterIsInstance<CoreEvent.ViewChanged>()
                 .filter { it.view == ViewKey.IncomingCall }
-                .collect { refresh() }
+                .collectMerged { refresh() }
         }
         scope.launch { calls.collect { refresh() } }
         if (rooms != null) scope.launch { rooms.collect { refresh() } }
