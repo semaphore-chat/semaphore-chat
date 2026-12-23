@@ -18978,6 +18978,26 @@
           "notificationId"
         ]
       },
+      "ChannelNotificationLevelUpdatedPayloadDto": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "nullable": true,
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/NotificationLevel"
+              }
+            ]
+          },
+          "channelId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "level",
+          "channelId"
+        ]
+      },
       "UserPresencePayloadDto": {
         "type": "object",
         "properties": {

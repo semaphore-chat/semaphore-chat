@@ -6,6 +6,7 @@ import {
   NotificationTypeValues,
   PresenceStatusValues,
   type PresenceStatus,
+  NotificationLevelValues,
 } from '@/common/enums/swagger-enums';
 import {
   NotificationAuthorDto,
@@ -132,6 +133,20 @@ export class NotificationsReadPayloadDto {
 
 export class NotificationDismissedPayloadDto {
   notificationId: string;
+}
+
+/**
+ * CHANNEL_NOTIFICATION_LEVEL_UPDATED: the channel's level after the change,
+ * null when the override was cleared (the default level applies).
+ */
+export class ChannelNotificationLevelUpdatedPayloadDto {
+  channelId: string;
+  @ApiProperty({
+    enum: NotificationLevelValues,
+    enumName: 'NotificationLevel',
+    nullable: true,
+  })
+  level: 'all' | 'mentions' | 'none' | null;
 }
 
 /**

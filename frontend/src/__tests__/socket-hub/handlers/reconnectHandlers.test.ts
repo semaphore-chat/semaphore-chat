@@ -63,6 +63,14 @@ describe('handleReconnect', () => {
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: notificationsControllerGetChannelOverridesQueryKey() });
   });
 
+  it('invalidates one channel\'s override and the notification settings', () => {
+    handleReconnect(queryClient);
+
+    for (const _id of ['notificationsControllerGetChannelOverride', 'notificationsControllerGetSettings']) {
+      expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: [{ _id }] });
+    }
+  });
+
   it('invalidates read receipts', () => {
     handleReconnect(queryClient);
 

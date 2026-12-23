@@ -10,9 +10,10 @@ import {
 import { Server, Socket } from 'socket.io';
 import {
   ServerEvents,
+  type ChannelNotificationLevelUpdatedPayload,
   type NotificationsReadPayload,
 } from '@semaphore-chat/shared';
-import { Notification } from '@prisma/client';
+import { Notification, UserNotificationSettings } from '@prisma/client';
 import { WsJwtAuthGuard } from '@/auth/ws-jwt-auth.guard';
 import { WsThrottleGuard } from '@/auth/ws-throttle.guard';
 import { WsLoggingExceptionFilter } from '@/websocket/ws-exception.filter';
@@ -135,6 +136,35 @@ export class NotificationsGateway
 
     this.logger.debug(
       `Notifications read in scope ${scope.scope} for user ${userId}`,
+    );
+  }
+
+  /** Tell the user's own sessions a channel's notification level changed. */
+  emitChannelLevelUpdated(
+    userId: string,
+    channelId: string,
+    level: ChannelNotificationLevelUpdatedPayload['level'],
+  ): void {
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED,
+      { channelId, level },
+    );
+  }
+
+  /** Tell the user's own sessions their notification settings were saved. */
+  emitSettingsUpdated(
+    userId: string,
+    settings: UserNotificationSettings,
+  ): void {
+    this.websocketService.sendToRoom(
+      RoomName.user(userId),
+      ServerEvents.NOTIFICATION_SETTINGS_UPDATED,
+      {
+        ...settings,
+        createdAt: settings.createdAt.toISOString(),
+        updatedAt: settings.updatedAt.toISOString(),
+      },
     );
   }
 

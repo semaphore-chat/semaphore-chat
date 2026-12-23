@@ -2647,6 +2647,24 @@ describe('NotificationsService', () => {
           data: updates,
         },
       );
+      expect(notificationsGateway.emitSettingsUpdated).toHaveBeenCalledWith(
+        userId,
+        { ...existingSettings, ...updates },
+      );
+    });
+
+    it('announces nothing when the write fails', async () => {
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build({ userId: 'user-1' }),
+      );
+      mockDatabase.userNotificationSettings.update.mockRejectedValue(
+        new Error('db down'),
+      );
+
+      await expect(
+        service.updateUserSettings('user-1', { playSound: false }),
+      ).rejects.toThrow('db down');
+      expect(notificationsGateway.emitSettingsUpdated).not.toHaveBeenCalled();
     });
   });
 
@@ -2704,6 +2722,22 @@ describe('NotificationsService', () => {
         update: { level: 'none' },
         create: { userId, channelId, level: 'none' },
       });
+      expect(
+        notificationsGateway.emitChannelLevelUpdated,
+      ).toHaveBeenCalledWith(userId, channelId, 'none');
+    });
+
+    it('announces nothing when the write fails', async () => {
+      mockDatabase.channelNotificationOverride.upsert.mockRejectedValue(
+        new Error('db down'),
+      );
+
+      await expect(
+        service.setChannelOverride('user-1', 'channel-1', { level: 'all' }),
+      ).rejects.toThrow('db down');
+      expect(
+        notificationsGateway.emitChannelLevelUpdated,
+      ).not.toHaveBeenCalled();
     });
   });
 
@@ -2723,6 +2757,9 @@ describe('NotificationsService', () => {
       ).toHaveBeenCalledWith({
         where: { userId, channelId },
       });
+      expect(
+        notificationsGateway.emitChannelLevelUpdated,
+      ).toHaveBeenCalledWith(userId, channelId, null);
     });
   });
 

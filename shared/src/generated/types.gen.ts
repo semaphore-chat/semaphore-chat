@@ -246,6 +246,23 @@ export type NotificationMessageDto = {
     directMessageGroupId: string | null;
 };
 
+export type UserNotificationSettingsDto = {
+    id: string;
+    userId: string;
+    desktopEnabled: boolean;
+    playSound: boolean;
+    soundType: string;
+    doNotDisturb: boolean;
+    dndStartTime: string | null;
+    dndEndTime: string | null;
+    dndTimezone: string | null;
+    defaultChannelLevel: string;
+    dmNotifications: boolean;
+    friendRequestNotifications: boolean;
+    createdAt: string;
+    updatedAt: string;
+};
+
 export type SoundboardSoundPlayedPayloadDto = {
     emoji: string | null;
     carrier: 'event' | 'track';
@@ -433,6 +450,11 @@ export type NotificationsReadPayloadDto = {
 
 export type NotificationDismissedPayloadDto = {
     notificationId: string;
+};
+
+export type ChannelNotificationLevelUpdatedPayloadDto = {
+    level: NotificationLevel | null;
+    channelId: string;
 };
 
 export type UserPresencePayloadDto = {
@@ -796,6 +818,14 @@ export const NotificationsReadScope = {
 } as const;
 
 export type NotificationsReadScope = typeof NotificationsReadScope[keyof typeof NotificationsReadScope];
+
+export const NotificationLevel = {
+    ALL: 'all',
+    MENTIONS: 'mentions',
+    NONE: 'none'
+} as const;
+
+export type NotificationLevel = typeof NotificationLevel[keyof typeof NotificationLevel];
 
 /**
  * online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== "offline".

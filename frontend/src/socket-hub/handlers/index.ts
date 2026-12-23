@@ -74,6 +74,8 @@ export const handlerRegistry: {
   [ServerEvents.NOTIFICATION_READ]: [notificationHandlers.handleNotificationRead],
   [ServerEvents.NOTIFICATIONS_READ]: [notificationHandlers.handleNotificationsRead],
   [ServerEvents.NOTIFICATION_DISMISSED]: [notificationHandlers.handleNotificationDismissed],
+  [ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED]: [notificationHandlers.handleChannelNotificationLevelUpdated],
+  [ServerEvents.NOTIFICATION_SETTINGS_UPDATED]: [notificationHandlers.handleNotificationSettingsUpdated],
 
   // Threads (replies cache)
   [ServerEvents.NEW_THREAD_REPLY]: [threadHandlers.handleNewThreadReply],

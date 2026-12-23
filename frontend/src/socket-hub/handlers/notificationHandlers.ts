@@ -9,6 +9,7 @@ import type {
 import {
   notificationsControllerGetNotificationsQueryKey,
   notificationsControllerGetUnreadCountQueryKey,
+  notificationsControllerGetChannelOverridesQueryKey,
   readReceiptsControllerGetUnreadCountsQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 import type {
@@ -258,4 +259,22 @@ export const handleNotificationDismissed: SocketEventHandler<
   queryClient.invalidateQueries({
     queryKey: readReceiptsControllerGetUnreadCountsQueryKey(),
   });
+};
+
+/**
+ * A channel's notification level changed, here or on another device. Rare, so both reads of it (the one
+ * channel's menu and the list that dims muted channels) are asked again.
+ */
+export const handleChannelNotificationLevelUpdated: SocketEventHandler<
+  typeof ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED
+> = (_payload, queryClient: QueryClient) => {
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }] });
+  queryClient.invalidateQueries({ queryKey: notificationsControllerGetChannelOverridesQueryKey() });
+};
+
+/** The notification settings were saved, here or on another device: read them again. */
+export const handleNotificationSettingsUpdated: SocketEventHandler<
+  typeof ServerEvents.NOTIFICATION_SETTINGS_UPDATED
+> = (_payload, queryClient: QueryClient) => {
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetSettings' }] });
 };

@@ -730,6 +730,75 @@ describe('Socket event contract (e2e)', () => {
     await seen(ServerEvents.NOTIFICATIONS_READ, (p) => p.scope === 'all');
   });
 
+  it("notification levels and settings: told to the user's own sessions only", async () => {
+    // A second device of the user's.
+    const device = await connect('target-device', token.target);
+    await subscribe(device);
+    const levels = ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED as string;
+    const saved = ServerEvents.NOTIFICATION_SETTINGS_UPDATED as string;
+    const got = (who: string, event: string) =>
+      events.filter((e) => e.who === who && e.event === event);
+    const override = `/api/notifications/channels/${channelId}/override`;
+
+    await http()
+      .put(override)
+      .set('Authorization', auth('target'))
+      .send({ level: 'none' })
+      .expect(200);
+    await http()
+      .delete(override)
+      .set('Authorization', auth('target'))
+      .expect(204);
+    await http()
+      .put('/api/notifications/settings')
+      .set('Authorization', auth('target'))
+      .send({ defaultChannelLevel: 'all' })
+      .expect(200);
+
+    // Each other user makes a change of their own: a socket delivers in
+    // order, so once theirs is in, one of target's sent to them would be too.
+    for (const who of ['owner', 'member'] as const) {
+      await http()
+        .put(override)
+        .set('Authorization', auth(who))
+        .send({ level: 'mentions' })
+        .expect(200);
+      await http()
+        .put('/api/notifications/settings')
+        .set('Authorization', auth(who))
+        .send({ playSound: false })
+        .expect(200);
+    }
+    await seen(saved, (p) => p.userId === account.member.id);
+    await seen(saved, (p) => p.userId === account.owner.id);
+    await seen(saved, (p) => p.userId === account.target.id);
+
+    for (const who of ['target', 'target-device']) {
+      const deadline = Date.now() + 10000;
+      while (got(who, saved).length < 1 && Date.now() < deadline) {
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(got(who, levels).map((e) => e.payload)).toEqual([
+        { channelId, level: 'none' },
+        { channelId, level: null },
+      ]);
+      expect(got(who, saved).map((e) => e.payload)).toEqual([
+        expect.objectContaining({
+          userId: account.target.id,
+          defaultChannelLevel: 'all',
+        }),
+      ]);
+    }
+    for (const who of ['owner', 'member'] as const) {
+      expect(got(who, levels).map((e) => e.payload)).toEqual([
+        { channelId, level: 'mentions' },
+      ]);
+      expect(got(who, saved).map((e) => e.payload)).toEqual([
+        expect.objectContaining({ userId: account[who].id }),
+      ]);
+    }
+  });
+
   it('a profile change: USER_PROFILE_UPDATED', async () => {
     await http()
       .patch('/api/users/profile')
