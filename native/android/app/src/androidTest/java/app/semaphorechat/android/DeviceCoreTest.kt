@@ -10,9 +10,9 @@ package app.semaphorechat.android
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.fakecontrol.fakeControl
 import java.io.File
 import java.net.InetSocketAddress
-import java.net.Socket
 import java.net.URI
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -320,32 +320,8 @@ class DeviceCoreTest {
         }
     }
 
-    /**
-     * The fake server's control API, over a plain socket: Android's cleartext policy covers the
-     * platform's HTTP stacks, and the test writes the request itself, which it does not cover.
-     */
     private fun postAs(server: String, channel: String, author: String, text: String) {
-        val url = URI(server)
-        val body = """{"channelId":"$channel","authorId":"$author","text":"$text"}"""
-            .toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/post_as HTTP/1.1\r\n" +
-                "Host: ${url.host}\r\n" +
-                "Content-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\n" +
-                "Connection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue(
-                "the fake server refused the control request: $response",
-                response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"),
-            )
-        }
+        fakeControl(server, "post_as", """{"channelId":"$channel","authorId":"$author","text":"$text"}""")
     }
 
     /**
@@ -376,6 +352,7 @@ class DeviceCoreTest {
         val port = if (uri.port > 0) uri.port else 443
         (secure.socketFactory.createSocket() as SSLSocket).use { socket ->
             socket.connect(InetSocketAddress(uri.host, port), 20_000)
+            socket.soTimeout = 20_000
             if (verifyHostname) {
                 socket.sslParameters = socket.sslParameters.apply {
                     endpointIdentificationAlgorithm = "HTTPS"

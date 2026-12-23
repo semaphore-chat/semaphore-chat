@@ -26,6 +26,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.CommunitySettingsTags
 import app.semaphorechat.android.screens.LogKind
@@ -39,9 +40,6 @@ import app.semaphorechat.android.screens.ModerationDialogKind
 import app.semaphorechat.android.screens.ModerationText
 import app.semaphorechat.android.screens.ProfileText
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
@@ -119,22 +117,9 @@ class DeviceModerationTest {
         return UUID(buffer.long, buffer.long).toString()
     }
 
-    /** The fake server's control API, over a plain socket. */
+    /** The fake server's control API ([fakeControl]). */
     private fun control(server: String, name: String, json: String) {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name: $response", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
-        }
+        fakeControl(server, name, json)
     }
 
     private fun actAs(server: String, community: String, user: String, role: String) =
