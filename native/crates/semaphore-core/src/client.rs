@@ -52,6 +52,8 @@ pub struct Services {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Effect {
     FetchQuery(QueryKey),
+    /// W2: read the channel levels held again, after a gap.
+    ReadChannelLevels,
     /// Ask again for online member lists, once their turn comes (`commands::role_styles`).
     RefetchOnline,
     /// Send the words kept on the device to a server that has gained the dictionary, in this
@@ -601,6 +603,8 @@ struct Inner {
     counts_read_ended: tokio::sync::Notify,
     /// One community is marked read at a time, so their pacing adds up.
     mark_turn: tokio::sync::Mutex<()>,
+    /// One read of all the channel levels is out at a time.
+    levels_turn: tokio::sync::Mutex<()>,
     /// `State::delivered`, for [`Core::events_delivered`] to wait on. Only sent outside the state
     /// lock, since it wakes whoever waits.
     delivered: tokio::sync::watch::Sender<u64>,
@@ -649,6 +653,7 @@ impl Core {
                 app_version: OnceLock::new(),
                 counts_read_ended: tokio::sync::Notify::new(),
                 mark_turn: Default::default(),
+                levels_turn: Default::default(),
                 delivered: tokio::sync::watch::channel(0).0,
                 last_join_failure_report_ms: AtomicU64::new(0),
             }),
@@ -701,6 +706,10 @@ impl Core {
 
     pub(crate) fn mark_turn(&self) -> &tokio::sync::Mutex<()> {
         &self.inner.mark_turn
+    }
+
+    pub(crate) fn levels_turn(&self) -> &tokio::sync::Mutex<()> {
+        &self.inner.levels_turn
     }
 
     /// Woken whenever a read of the unread counts ends (`fetch_query`).
@@ -936,6 +945,9 @@ impl Core {
     async fn run_effect(&self, effect: Effect) {
         match effect {
             Effect::FetchQuery(key) => self.fetch_query(key).await,
+            Effect::ReadChannelLevels => {
+                self.read_all_channel_levels().await;
+            }
             Effect::RefetchOnline => self.refetch_online().await,
             Effect::UploadDeviceDictionary(epoch) => self.upload_device_dictionary(epoch).await,
             Effect::ResyncWindow(conversation) => self.resync_window(conversation).await,

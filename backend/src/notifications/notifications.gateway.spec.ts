@@ -1,6 +1,7 @@
 import { TestBed } from '@suites/unit';
 import { NotificationsGateway } from './notifications.gateway';
 import { WebsocketService } from '@/websocket/websocket.service';
+import { UserNotificationSettingsFactory } from '@/test-utils';
 import { ServerEvents } from '@semaphore-chat/shared';
 import type { Mocked } from '@suites/doubles.jest';
 
@@ -163,6 +164,42 @@ describe('NotificationsGateway', () => {
         'user:user-123',
         ServerEvents.NOTIFICATIONS_READ,
         { scope: 'channel', channelId: 'ch-1' },
+      );
+    });
+  });
+
+  describe('emitChannelLevelUpdated', () => {
+    it("sends the channel and its level to the user's own room only", () => {
+      gateway.emitChannelLevelUpdated('user-123', 'ch-1', null);
+
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'user:user-123',
+        ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED,
+        { channelId: 'ch-1', level: null },
+      );
+    });
+  });
+
+  describe('emitSettingsUpdated', () => {
+    it("sends the settings to the user's own room, dates as strings", () => {
+      const settings = UserNotificationSettingsFactory.build({
+        userId: 'user-123',
+        createdAt: new Date('2026-01-01T00:00:00.000Z'),
+        updatedAt: new Date('2026-01-02T00:00:00.000Z'),
+      });
+
+      gateway.emitSettingsUpdated('user-123', settings);
+
+      expect(websocketService.sendToRoom).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        'user:user-123',
+        ServerEvents.NOTIFICATION_SETTINGS_UPDATED,
+        {
+          ...settings,
+          createdAt: '2026-01-01T00:00:00.000Z',
+          updatedAt: '2026-01-02T00:00:00.000Z',
+        },
       );
     });
   });

@@ -1559,6 +1559,14 @@ pub mod types {
         #[serde(rename = "userId")]
         pub user_id: ::std::string::String,
     }
+    ///`ChannelNotificationLevelUpdatedPayloadDto`
+    #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
+    pub struct ChannelNotificationLevelUpdatedPayloadDto {
+        #[serde(rename = "channelId")]
+        pub channel_id: ::std::string::String,
+        #[serde(deserialize_with = "::std::option::Option::deserialize", default)]
+        pub level: ::std::option::Option<semaphore_wire::enums::NotificationLevel>,
+    }
     ///`ChannelNotificationOverrideDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ChannelNotificationOverrideDto {

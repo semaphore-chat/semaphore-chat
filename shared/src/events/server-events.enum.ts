@@ -37,6 +37,10 @@ export enum ServerEvents {
   /** Notifications were marked read in bulk: refetch the list and the badge. */
   NOTIFICATIONS_READ = 'notificationsRead',
   NOTIFICATION_DISMISSED = 'notificationDismissed',
+  /** The user set or cleared a channel's notification level (own sessions only). */
+  CHANNEL_NOTIFICATION_LEVEL_UPDATED = 'channelNotificationLevelUpdated',
+  /** The user saved their notification settings (own sessions only). */
+  NOTIFICATION_SETTINGS_UPDATED = 'notificationSettingsUpdated',
 
   // Presence & Typing
   USER_ONLINE = 'userOnline',

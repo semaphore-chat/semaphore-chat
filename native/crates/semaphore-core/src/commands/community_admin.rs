@@ -666,6 +666,16 @@ impl State {
             self.cache
                 .remove_prefix(&keys::scoped(k::ALIAS_GROUP, &group));
         }
+        // The server drops the user's channel levels with the membership, and says nothing: drop
+        // ours, with those of channels no list names (they may be this community's).
+        for key in self.cache.keys_with_op(keys::CHANNEL_LEVEL) {
+            if let Some(channel_id) = key.segments.get(1)
+                && (channel_ids.contains(channel_id)
+                    || self.community_of_channel(channel_id).is_none())
+            {
+                self.cache.remove_prefix(&key);
+            }
+        }
         for op in [
             keys::CHANNELS,
             keys::CAPABILITIES,

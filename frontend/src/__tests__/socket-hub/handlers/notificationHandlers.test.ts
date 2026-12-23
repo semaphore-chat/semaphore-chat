@@ -16,6 +16,8 @@ import {
   handleNotificationRead,
   handleNotificationsRead,
   handleNotificationDismissed,
+  handleChannelNotificationLevelUpdated,
+  handleNotificationSettingsUpdated,
 } from '../../../socket-hub/handlers/notificationHandlers';
 import {
   NOTIFICATIONS_REFETCH_DELAY_MS,
@@ -834,5 +836,31 @@ describe('notificationHandlers', () => {
       const data = queryClient.getQueryData<NotificationListResponseDto>(optionKey);
       expect(data!.notifications[0].id).toBe('notif-1');
     });
+  });
+});
+
+describe('notification levels changed (#1556)', () => {
+  const reads = [
+    [{ _id: 'notificationsControllerGetChannelOverride', path: { channelId: 'ch-1' } }],
+    [{ _id: 'notificationsControllerGetChannelOverrides' }],
+    [{ _id: 'notificationsControllerGetSettings' }],
+  ];
+  const stale = (handle: (queryClient: QueryClient) => void) => {
+    const queryClient = new QueryClient();
+    reads.forEach((key) => queryClient.setQueryData(key, null));
+    handle(queryClient);
+    return reads.map((key) => queryClient.getQueryState(key)?.isInvalidated);
+  };
+
+  it('a channel level reads that channel and the list of overrides again', () => {
+    expect(stale((qc) => handleChannelNotificationLevelUpdated({ channelId: 'ch-1', level: null }, qc))).toEqual([
+      true,
+      true,
+      false,
+    ]);
+  });
+
+  it('saved settings read the settings again', () => {
+    expect(stale((qc) => handleNotificationSettingsUpdated({} as never, qc))).toEqual([false, false, true]);
   });
 });

@@ -701,7 +701,7 @@ impl AppRoot {
     }
 
     /// Loads the community's channels' notification levels in the background, for the dimming
-    /// of muted ones. Core paces it, and does it once a session.
+    /// of muted ones. Core reads only those it doesn't know or a reconnect left stale.
     fn load_channel_levels(&self, community_id: &str) {
         let Some(services) = &self.services else {
             return;

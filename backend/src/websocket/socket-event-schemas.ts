@@ -13,6 +13,7 @@ import {
   ThreadReplyCountUpdatedPayloadDto,
   UpdateMessagePayloadDto,
 } from '@/messages/dto/message-events.dto';
+import { UserNotificationSettingsDto } from '@/notifications/dto/notification-response.dto';
 import { RemoveReactionDto } from '@/messages/dto/remove-reaction.dto';
 import { SendAckDto } from '@/messages/dto/send-ack.dto';
 import { MarkAsReadDto } from '@/read-receipts/dto/mark-as-read.dto';
@@ -50,6 +51,7 @@ import {
   MemberLeftCommunityPayloadDto,
   NewNotificationPayloadDto,
   NotificationDismissedPayloadDto,
+  ChannelNotificationLevelUpdatedPayloadDto,
   NotificationReadPayloadDto,
   NotificationsReadPayloadDto,
   PresenceOnlineDto,
@@ -112,6 +114,9 @@ export const SERVER_EVENT_SCHEMAS = {
   [ServerEvents.NOTIFICATION_READ]: NotificationReadPayloadDto,
   [ServerEvents.NOTIFICATIONS_READ]: NotificationsReadPayloadDto,
   [ServerEvents.NOTIFICATION_DISMISSED]: NotificationDismissedPayloadDto,
+  [ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED]:
+    ChannelNotificationLevelUpdatedPayloadDto,
+  [ServerEvents.NOTIFICATION_SETTINGS_UPDATED]: UserNotificationSettingsDto,
   [ServerEvents.USER_ONLINE]: UserPresencePayloadDto,
   [ServerEvents.USER_OFFLINE]: UserPresencePayloadDto,
   [ServerEvents.USER_TYPING]: UserTypingPayloadDto,

@@ -72,6 +72,12 @@ export function handleReconnect(queryClient: QueryClient): void {
   queryClient.invalidateQueries({
     queryKey: notificationsControllerGetChannelOverridesQueryKey(),
   });
+  queryClient.invalidateQueries({
+    queryKey: [{ _id: 'notificationsControllerGetChannelOverride' }],
+  });
+  queryClient.invalidateQueries({
+    queryKey: [{ _id: 'notificationsControllerGetSettings' }],
+  });
 
   // Online presence: USER_OFFLINE / USER_ONLINE missed during the gap would
   // otherwise show people in the wrong state until the 60 s stale time lapses.

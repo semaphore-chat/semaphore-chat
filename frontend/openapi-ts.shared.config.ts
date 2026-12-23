@@ -16,7 +16,7 @@ export default defineConfig({
           '/PayloadDto$/',
           '/^(MessageDto|MessageReactionsDto|SpanDto|ReactionDto|AttachmentDto|LinkPreviewDto|ReplyToPreviewDto|WebhookInfoDto|SpanType|FileType)$/',
           '/^(CreateMessageDto|CreateMessageSpanDto)$/',
-          '/^(ChannelDto|ChannelType|ChannelPreset|NotificationAuthorDto|NotificationMessageDto|NotificationType|VoicePresenceUserDto|DmVoiceCallStarterDto|ReauthenticateResultDto|ReauthenticateError|SessionTerminatedReason)$/',
+          '/^(ChannelDto|ChannelType|ChannelPreset|NotificationAuthorDto|NotificationMessageDto|NotificationType|VoicePresenceUserDto|DmVoiceCallStarterDto|ReauthenticateResultDto|ReauthenticateError|SessionTerminatedReason|UserNotificationSettingsDto)$/',
         ],
       },
     },

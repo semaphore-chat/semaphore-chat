@@ -102,6 +102,7 @@ Ask these five questions for each new WebSocket event:
 | `USER_BLOCKS_CHANGED` | `friendHandlers.ts` | Sent only to the blocker's own sockets (another device); refetches the block list and each "is blocked" read. The `blocked` flag is not written: events can arrive out of order |
 | `DM_GROUP_CREATED/MEMBER_ADDED/MEMBER_LEFT` | `dmGroupHandlers.ts` | Structural; the DM list and the group's member list both change |
 | `NOTIFICATIONS_READ`, `NOTIFICATION_DISMISSED` | `notificationHandlers.ts` | Scope, not rows, so the list and the badge refetch |
+| `CHANNEL_NOTIFICATION_LEVEL_UPDATED`, `NOTIFICATION_SETTINGS_UPDATED` | `notificationHandlers.ts` | Rare. Sent only to the user's own sessions, after the write; the override and settings reads are asked again |
 | `INSTANCE_ROLES_UPDATED` | `roleHandlers.ts` | Feeds the instance-role gate behind Admin and community creation |
 
 ### Ephemeral UI State (no cache)

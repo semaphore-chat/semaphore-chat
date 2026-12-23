@@ -47,6 +47,12 @@ Once released, the contract only grows.
 
 ---
 
+## Notification levels
+
+`channelNotificationLevelUpdated` (`{ channelId, level }`, `level` null when the override was cleared) and `notificationSettingsUpdated` (the saved settings, whole, as `GET /api/notifications/settings` returns them) go to the user's own sessions only, after the write. The device that made the change gets them too. An older server sends neither: a client then learns of a change at its next read.
+
+---
+
 ## Events the contract tests can't drive
 
 Declared in `socket-events.json`, but not exercised end to end:

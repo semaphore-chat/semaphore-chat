@@ -16,6 +16,7 @@ import type {
   CommunitySoundPayloadDto,
   CommunityDeletedPayloadDto,
   CommunityUpdatedPayloadDto,
+  ChannelNotificationLevelUpdatedPayloadDto,
   DeleteMessagePayloadDto,
   DesktopSignInPayloadDto,
   DmGroupCreatedPayloadDto,
@@ -60,6 +61,7 @@ import type {
   UpdateMessagePayloadDto,
   UserBannedPayloadDto,
   UserKickedPayloadDto,
+  UserNotificationSettingsDto,
   UserPresencePayloadDto,
   UserProfileUpdatedPayloadDto,
   UserTimedOutPayloadDto,
@@ -247,6 +249,12 @@ export type NotificationsReadPayload = NotificationsReadPayloadDto;
 
 export type NotificationDismissedPayload = NotificationDismissedPayloadDto;
 
+export type ChannelNotificationLevelUpdatedPayload =
+  ChannelNotificationLevelUpdatedPayloadDto;
+
+/** The saved settings, whole, as `GET /notifications/settings` returns them. */
+export type NotificationSettingsUpdatedPayload = UserNotificationSettingsDto;
+
 // =============================================================================
 // Channel Lifecycle Payloads
 // =============================================================================
@@ -351,6 +359,8 @@ export type ServerEventPayloads = {
   [ServerEvents.NOTIFICATION_READ]: NotificationReadPayload;
   [ServerEvents.NOTIFICATIONS_READ]: NotificationsReadPayload;
   [ServerEvents.NOTIFICATION_DISMISSED]: NotificationDismissedPayload;
+  [ServerEvents.CHANNEL_NOTIFICATION_LEVEL_UPDATED]: ChannelNotificationLevelUpdatedPayload;
+  [ServerEvents.NOTIFICATION_SETTINGS_UPDATED]: NotificationSettingsUpdatedPayload;
 
   // Presence & Typing
   [ServerEvents.USER_ONLINE]: UserOnlinePayload;

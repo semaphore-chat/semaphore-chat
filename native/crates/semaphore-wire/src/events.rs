@@ -25,6 +25,8 @@ pub enum ServerEvent {
     ChannelCreated(types::ChannelCreatedPayloadDto),
     /// `channelDeleted`
     ChannelDeleted(types::ChannelDeletedPayloadDto),
+    /// `channelNotificationLevelUpdated`
+    ChannelNotificationLevelUpdated(types::ChannelNotificationLevelUpdatedPayloadDto),
     /// `channelPermissionsUpdated`
     ChannelPermissionsUpdated(types::ChannelPermissionsUpdatedPayloadDto),
     /// `channelsReordered`
@@ -95,6 +97,8 @@ pub enum ServerEvent {
     NotificationDismissed(types::NotificationDismissedPayloadDto),
     /// `notificationRead`
     NotificationRead(types::NotificationReadPayloadDto),
+    /// `notificationSettingsUpdated`
+    NotificationSettingsUpdated(types::UserNotificationSettingsDto),
     /// `notificationsRead`
     NotificationsRead(types::NotificationsReadPayloadDto),
     /// `privateChannelAdded`
@@ -195,6 +199,9 @@ impl ServerEvent {
             "aliasGroupUpdated" => decode_payload(name, payload, ServerEvent::AliasGroupUpdated),
             "channelCreated" => decode_payload(name, payload, ServerEvent::ChannelCreated),
             "channelDeleted" => decode_payload(name, payload, ServerEvent::ChannelDeleted),
+            "channelNotificationLevelUpdated" => {
+                decode_payload(name, payload, ServerEvent::ChannelNotificationLevelUpdated)
+            }
             "channelPermissionsUpdated" => {
                 decode_payload(name, payload, ServerEvent::ChannelPermissionsUpdated)
             }
@@ -252,6 +259,9 @@ impl ServerEvent {
                 decode_payload(name, payload, ServerEvent::NotificationDismissed)
             }
             "notificationRead" => decode_payload(name, payload, ServerEvent::NotificationRead),
+            "notificationSettingsUpdated" => {
+                decode_payload(name, payload, ServerEvent::NotificationSettingsUpdated)
+            }
             "notificationsRead" => decode_payload(name, payload, ServerEvent::NotificationsRead),
             "privateChannelAdded" => {
                 decode_payload(name, payload, ServerEvent::PrivateChannelAdded)

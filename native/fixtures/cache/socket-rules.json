@@ -16,6 +16,15 @@
       "reset": [],
       "set": []
     },
+    "channelNotificationLevelUpdated": {
+      "invalidate": [
+        "notificationsControllerGetChannelOverride",
+        "notificationsControllerGetChannelOverrides"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
+    },
     "channelPermissionsUpdated": {
       "invalidate": [
         "channelPermissionsControllerGetMyChannelPermissions",
@@ -198,6 +207,14 @@
         "notificationsControllerGetNotifications",
         "notificationsControllerGetUnreadCount"
       ]
+    },
+    "notificationSettingsUpdated": {
+      "invalidate": [
+        "notificationsControllerGetSettings"
+      ],
+      "remove": [],
+      "reset": [],
+      "set": []
     },
     "reactionAdded": {
       "invalidate": [],
@@ -462,7 +479,10 @@
   "reconnect": {
     "invalidate": [
       "dmVoicePresenceControllerGetDmPresence",
+      "notificationsControllerGetChannelOverride",
+      "notificationsControllerGetChannelOverrides",
       "notificationsControllerGetNotifications",
+      "notificationsControllerGetSettings",
       "notificationsControllerGetUnreadCount",
       "readReceiptsControllerGetDmPeerReads",
       "readReceiptsControllerGetUnreadCounts",

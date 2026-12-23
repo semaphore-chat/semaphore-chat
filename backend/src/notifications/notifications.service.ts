@@ -1324,10 +1324,14 @@ export class NotificationsService {
     // Ensure settings exist
     await this.getUserSettings(userId);
 
-    return this.databaseService.userNotificationSettings.update({
-      where: { userId },
-      data: dto,
-    });
+    const settings = await this.databaseService.userNotificationSettings.update(
+      {
+        where: { userId },
+        data: dto,
+      },
+    );
+    this.notificationsGateway.emitSettingsUpdated(userId, settings);
+    return settings;
   }
 
   /**
@@ -1372,19 +1376,26 @@ export class NotificationsService {
     channelId: string,
     dto: UpdateChannelOverrideDto,
   ): Promise<ChannelNotificationOverride> {
-    return this.databaseService.channelNotificationOverride.upsert({
-      where: {
-        userId_channelId: { userId, channelId },
-      },
-      update: {
-        level: dto.level,
-      },
-      create: {
-        userId,
-        channelId,
-        level: dto.level,
-      },
-    });
+    const override =
+      await this.databaseService.channelNotificationOverride.upsert({
+        where: {
+          userId_channelId: { userId, channelId },
+        },
+        update: {
+          level: dto.level,
+        },
+        create: {
+          userId,
+          channelId,
+          level: dto.level,
+        },
+      });
+    this.notificationsGateway.emitChannelLevelUpdated(
+      userId,
+      channelId,
+      override.level as 'all' | 'mentions' | 'none',
+    );
+    return override;
   }
 
   /**
@@ -1397,6 +1408,7 @@ export class NotificationsService {
     await this.databaseService.channelNotificationOverride.deleteMany({
       where: { userId, channelId },
     });
+    this.notificationsGateway.emitChannelLevelUpdated(userId, channelId, null);
   }
 
   /**

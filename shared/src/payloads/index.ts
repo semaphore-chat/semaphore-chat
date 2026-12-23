@@ -45,6 +45,8 @@ export {
   type DmGroupMemberLeftPayload,
   type NotificationsReadPayload,
   type NotificationDismissedPayload,
+  type ChannelNotificationLevelUpdatedPayload,
+  type NotificationSettingsUpdatedPayload,
   type InstanceRolesUpdatedPayload,
   type ServerEventPayloads,
   type ServerEventHandler,
