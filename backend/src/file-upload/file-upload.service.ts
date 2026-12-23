@@ -13,6 +13,7 @@ import { DatabaseService } from '@/database/database.service';
 import {
   FileType,
   InstanceRole,
+  Prisma,
   RbacActions,
   ResourceType,
   StorageType,
@@ -27,6 +28,10 @@ import { ThumbnailService } from '@/file/thumbnail.service';
 import { MediaDimensionsService } from '@/file/media-dimensions.service';
 import type { MediaDimensions } from '@/file/media-dimensions.service';
 import { ResourceTypeFileValidator } from './validators';
+import {
+  BULK_DELETE_TRANSACTION,
+  softDeleteFiles,
+} from '@/common/utils/file-release.utils';
 import { SOUNDBOARD_SOUND_MAX_DURATION_SECONDS } from './validators/strategies/soundboard-sound-validation.strategy';
 import { FfmpegProvider } from '@/livekit/providers/ffmpeg.provider';
 import { UserEntity } from '@/user/dto/user-response.dto';
@@ -533,7 +538,7 @@ export class FileUploadService {
   async remove(id: string, userId: string) {
     const file = await this.databaseService.file.findUnique({
       where: { id },
-      select: { uploadedById: true, size: true, deletedAt: true },
+      select: { uploadedById: true, deletedAt: true },
     });
 
     if (!file) {
@@ -548,14 +553,22 @@ export class FileUploadService {
       throw new NotFoundException('File not found');
     }
 
-    const result = await this.databaseService.file.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-
-    if (file.size) {
-      await this.storageQuotaService.decrementUserStorage(userId, file.size);
-    }
+    const result = await this.databaseService.$transaction(async (tx) => {
+      // The user's row first, as wherever their files are released: whoever
+      // gets it second sees what the first has done
+      await tx.$queryRaw`
+        SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
+      const current = await tx.file.findUnique({
+        where: { id },
+        select: { deletedAt: true },
+      });
+      if (!current || current.deletedAt) {
+        throw new NotFoundException('File not found');
+      }
+      // Gives the storage back too
+      await softDeleteFiles(tx, Prisma.sql`f."id" = ${id}`);
+      return tx.file.findUniqueOrThrow({ where: { id } });
+    }, BULK_DELETE_TRANSACTION);
 
     return new FileUploadResponseDto(result);
   }
