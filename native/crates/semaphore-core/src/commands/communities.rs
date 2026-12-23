@@ -6,8 +6,8 @@ use crate::cache::{QueryKey, keys};
 use crate::client::{Core, State};
 use crate::model::{
     ChannelKind, ChannelPermissions, ChannelPreset, ChannelRow, CommunityRow, DraftLength,
-    EmojiView, InboxUnread, LoadState, MentionCandidate, MentionKind, MessageDraft, RailCounts,
-    RemovalCause,
+    EmojiView, InboxUnread, LoadState, MemberSource, MentionCandidate, MentionKind, MessageDraft,
+    RailCounts, RemovalCause,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::ChannelType;
@@ -42,6 +42,47 @@ fn channel_permissions(capability: &wire::ChannelCapabilitiesDto) -> ChannelPerm
         manage_permissions: capability.manage_permissions,
         posting_role_names: capability.posting_role_names.clone(),
         timed_out_until_ms: capability.timed_out_until.map(|at| at.as_millisecond()),
+    }
+}
+
+impl State {
+    /// `memberSource`, and whether the channel's own list is who sees it (`restricted` said by
+    /// the server) or its member rows (an older one).
+    pub(crate) fn member_source(&mut self, channel_id: &str) -> (MemberSource, bool) {
+        let Some(community_id) = self.community_of_channel(channel_id) else {
+            return (MemberSource::Pending, false);
+        };
+        let channels_key = keys::scoped(keys::CHANNELS, &community_id);
+        self.ensure_query(channels_key.clone());
+        let Some(is_private) = self
+            .cache
+            .channels(&channels_key)
+            .and_then(|channels| channels.iter().find(|c| c.id == channel_id))
+            .map(|c| c.is_private)
+        else {
+            return (MemberSource::Pending, false);
+        };
+        let key = keys::scoped(keys::CAPABILITIES, &community_id);
+        self.ensure_query(key.clone());
+        let restricted = match self.cache.capabilities(&key) {
+            Some(caps) => caps
+                .channels
+                .iter()
+                .find(|c| c.channel_id == channel_id)
+                .and_then(|c| c.restricted),
+            // No view shows these reads, so their failure is counted, not kept as an error.
+            None if self.failed_queries.attempts(&key) == 0 => {
+                return (MemberSource::Pending, false);
+            }
+            None => None,
+        };
+        match restricted {
+            Some(true) => (MemberSource::Channel, true),
+            // A cached "not restricted" from before it was made private still asks the server.
+            Some(false) if is_private => (MemberSource::Channel, true),
+            None if is_private => (MemberSource::Channel, false),
+            _ => (MemberSource::Community, false),
+        }
     }
 }
 
@@ -259,6 +300,74 @@ impl Core {
                 .emojis(&keys::scoped(keys::EMOJIS, &community_id))
                 .is_some()
         })
+    }
+
+    /// [`Core::mention_candidates`] in a channel: for a restricted one, only the people who see
+    /// it are offered (nobody until that is known).
+    pub fn channel_mention_candidates(
+        &self,
+        community_id: String,
+        channel_id: String,
+        query: String,
+    ) -> Vec<MentionCandidate> {
+        let mut candidates = self.mention_candidates(community_id, query.clone());
+        if query.starts_with('#') {
+            return candidates;
+        }
+        let needle = query.strip_prefix('@').unwrap_or(&query).to_lowercase();
+        match self.member_source(channel_id.clone()) {
+            MemberSource::Community => candidates,
+            MemberSource::Pending => {
+                candidates.retain(|c| c.kind != MentionKind::User);
+                candidates
+            }
+            MemberSource::Channel => {
+                // The server's search is over the community, a few at a time: filtering its
+                // answer could lose everyone, so match against the channel's own list.
+                let mut people: Vec<(u8, String, MentionCandidate)> = self
+                    .channel_members(channel_id)
+                    .members
+                    .into_iter()
+                    .filter_map(|member| {
+                        let user = member.user;
+                        let display = user.display_name.clone().unwrap_or(user.username.clone());
+                        let (handle, shown) =
+                            (user.username.to_lowercase(), display.to_lowercase());
+                        (handle.contains(&needle) || shown.contains(&needle)).then(|| {
+                            (
+                                mention_rank(&needle, &handle, &shown),
+                                handle,
+                                MentionCandidate {
+                                    kind: MentionKind::User,
+                                    id: user.id,
+                                    label: display,
+                                    insert_text: format!("@{}", user.username),
+                                    avatar_file_id: user.avatar_file_id,
+                                },
+                            )
+                        })
+                    })
+                    .collect();
+                people.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+                people.truncate(super::MENTION_SEARCH_LIMIT as usize);
+                // They go where the community's people were: after `@here` and the groups when
+                // nothing is typed, else after a special typed in full.
+                let at = if needle.is_empty() {
+                    candidates.retain(|c| c.kind != MentionKind::User);
+                    candidates.len()
+                } else {
+                    candidates.retain(|c| c.kind != MentionKind::User);
+                    candidates
+                        .iter()
+                        .position(|c| {
+                            c.kind != MentionKind::Special || c.label.to_lowercase() != needle
+                        })
+                        .unwrap_or(candidates.len())
+                };
+                candidates.splice(at..at, people.into_iter().map(|(_, _, c)| c));
+                candidates
+            }
+        }
     }
 
     /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and

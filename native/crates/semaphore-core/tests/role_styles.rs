@@ -750,3 +750,62 @@ async fn a_private_channels_members_are_coloured_unless_styles_are_refused() {
         );
     }
 }
+
+/// A restricted channel lists those who see it, drawn like the community's list: never anyone
+/// else, however online or coloured.
+#[tokio::test]
+async fn a_restricted_channels_viewers_are_coloured_grouped_and_nobody_else_is_listed() {
+    let mut rig = rig().await;
+    let mut channel = channel_json("secret", "secret", "TEXT", 0);
+    channel["isPrivate"] = true.into();
+    channel["communityId"] = C.into();
+    *rig.backend.channels.lock().unwrap() = vec![channel];
+    *rig.backend.capabilities.lock().unwrap() = Some(json!({ "communityId": C,
+        "channels": [{ "channelId": "secret", "view": true, "post": true, "attach": true,
+            "react": true, "connect": true, "speak": true, "video": true, "share": true,
+            "threadReply": true, "managePermissions": false, "postingRoleNames": [],
+            "restricted": true }] }));
+    // `ann` and `bo` see the channel; `late` is coloured and online but does not.
+    rig.backend.w4.answer(
+        "viewers",
+        json!({ "members": [membership("ann", json!([])), membership("bo", json!([]))] }),
+    );
+    rig.core.channels(C.into());
+    rig.settle().await;
+    // In case the list was read before it was scripted.
+    rig.core.invalidate(&keys::scoped(keys::CHANNELS, C));
+    rig.core.channels(C.into());
+    rig.core.member_source("secret".into());
+    rig.settle().await;
+    read(&mut rig).await;
+
+    let view = rig.core.channel_members("secret".into());
+    assert_eq!(view.state, LoadState::Loading);
+    rig.settle().await;
+    send(
+        &rig,
+        "userOnline",
+        json!({ "userId": "ann", "status": "idle" }),
+    );
+    let view = rig.core.channel_members("secret".into());
+    assert_eq!(view.state, LoadState::Ready);
+    let ids: Vec<&str> = view.members.iter().map(|m| m.user.id.as_str()).collect();
+    assert_eq!(ids, ["ann", "bo"]);
+    let ann = &view.members[0];
+    assert_eq!(ann.colour.as_deref(), Some("#e5484d"));
+    assert_eq!(group(ann), Some("admin"));
+    assert!(ann.online && ann.idle);
+    assert_eq!(view.members[1].colour, None);
+    assert_eq!(group(&view.members[1]), None);
+
+    // A role given to a viewer redraws the restricted list.
+    assigned(&rig, "roleAssigned", "admin", "bo");
+    let events = rig.settle().await;
+    let redraw = changed(ViewKey::PrivateMembers {
+        channel_id: "secret".into(),
+    });
+    assert!(events.contains(&redraw), "{events:?}");
+    let view = rig.core.channel_members("secret".into());
+    assert_eq!(view.members.len(), 2);
+    assert_eq!(view.members[1].colour.as_deref(), Some("#e5484d"));
+}

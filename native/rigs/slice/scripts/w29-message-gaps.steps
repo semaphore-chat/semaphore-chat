@@ -73,7 +73,7 @@ shot 03-typed-emoji
 click channel-$ID(cc-w29-private)
 wait core channel $ID(cc-w29-private)
 wait core text "only the people on this list"
-wait core requests ChannelMembershipController_findAllForChannel >= 1
+wait core requests MembershipController_findViewersForChannel >= 1
 wait core element member-$ID(u-priya)
 wait core element member-$ID(u-marcus)
 wait core no-element member-$ID(u-aiko)

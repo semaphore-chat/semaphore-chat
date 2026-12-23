@@ -3,13 +3,14 @@
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
 use semaphore_core::model::{
-    AdminOp, BanDuration, BanListView, BanRequest, BanRow, BuiltPreset, ChannelOverwritesView,
-    ChannelPreset, ColourChange, CommunityCaps, CommunityPermissionsView, DetectedPreset,
-    LoadState, MemberRolesView, ModerationActionKind, ModerationLogRow, ModerationLogView,
-    ModerationTargetView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget,
-    OverwritesDraft, PermissionGroup, PresetAccess, RemovalCause, RoleBlock, RoleDraft,
-    RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest, TimeoutRow,
-    UserView,
+    AccessBase, AccessDraft, AccessMatrix, AccessPreview, AdminOp, BanDuration, BanListView,
+    BanRequest, BanRow, BuiltPreset, ChannelOverwritesView, ChannelPreset, ColourChange,
+    CommunityCaps, CommunityPermissionsView, ControlLock, DetectedPreset, LoadState, LockReason,
+    MatrixGroup, MatrixRow, MemberRolesView, ModerationActionKind, ModerationLogRow,
+    ModerationLogView, ModerationTargetView, NotAllowed, OverrideState, OverwriteRoleOption,
+    OverwriteRow, OverwriteTarget, OverwritesDraft, PermissionGroup, PresetAccess, RemovalCause,
+    RoleBlock, RoleDraft, RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView,
+    TimeoutRequest, TimeoutRow, UserView, ViewRole,
 };
 
 #[uniffi::remote(Record)]
@@ -169,6 +170,105 @@ pub struct ChannelOverwritesView {
     pub revision: Option<String>,
     pub op: AdminOp,
     pub rereading: bool,
+    pub overridable_actions: Option<Vec<String>>,
+    pub is_private: bool,
+    pub can_view: bool,
+    pub voice: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum OverrideState {
+    Allow,
+    Inherit,
+    Deny,
+}
+
+#[uniffi::remote(Enum)]
+pub enum LockReason {
+    MissingAction,
+    CannotView,
+    HigherRoleHasDeny,
+    HigherRoleDeny,
+    OnlySourceAbove,
+}
+
+#[uniffi::remote(Record)]
+pub struct ControlLock {
+    pub disabled: bool,
+    pub blocked: Vec<OverrideState>,
+    pub reason: Option<LockReason>,
+}
+
+#[uniffi::remote(Record)]
+pub struct MatrixRow {
+    pub action: String,
+    pub state: OverrideState,
+    pub lock: ControlLock,
+    pub inherited_allowed: Option<bool>,
+    pub needs_allow_for: Vec<String>,
+}
+
+#[uniffi::remote(Record)]
+pub struct MatrixGroup {
+    pub id: String,
+    pub rows: Vec<MatrixRow>,
+}
+
+#[uniffi::remote(Record)]
+pub struct AccessMatrix {
+    pub role_id: Option<String>,
+    pub groups: Vec<MatrixGroup>,
+    pub hidden_settings: bool,
+    pub clearable: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct AccessBase {
+    pub revision: Option<String>,
+    pub server_private: Option<bool>,
+    pub is_private: bool,
+    pub rows: Vec<OverwriteRow>,
+    pub detected: DetectedPreset,
+    pub saved: ChannelPreset,
+}
+
+#[uniffi::remote(Record)]
+pub struct AccessDraft {
+    pub channel_id: String,
+    pub preset: ChannelPreset,
+    pub post_role_ids: Vec<String>,
+    pub members_can_attach: bool,
+    pub view: Vec<OverwriteRow>,
+    pub rows: Option<Vec<OverwriteRow>>,
+    pub is_private: Option<bool>,
+    pub base: AccessBase,
+}
+
+#[uniffi::remote(Record)]
+pub struct ViewRole {
+    pub role_id: String,
+    pub name: String,
+    pub checked: bool,
+    pub locked: bool,
+    pub reason: Option<LockReason>,
+}
+
+#[uniffi::remote(Record)]
+pub struct AccessPreview {
+    pub preset: ChannelPreset,
+    pub overwrites: Vec<OverwriteRow>,
+    pub kept_role_ids: Vec<String>,
+    pub dirty: bool,
+    pub is_private: bool,
+    pub privacy_changed: bool,
+    pub view_changed: bool,
+    pub view_supported: bool,
+    pub view_allowed: Vec<String>,
+    pub view_denied: Vec<String>,
+    pub newly_allowed: Vec<String>,
+    pub hides_me: bool,
+    pub view_roles: Vec<ViewRole>,
+    pub kept_on_list: Option<u32>,
 }
 
 #[uniffi::remote(Record)]
@@ -458,6 +558,53 @@ impl SemaphoreCore {
             move |core| async move { core.replace_channel_overwrites(channel_id, draft).await },
         )
         .await
+    }
+
+    pub fn access_draft(&self, channel_id: String) -> Option<AccessDraft> {
+        self.sync(move |core| core.access_draft(channel_id))
+    }
+
+    pub fn rebase_access_draft(&self, draft: AccessDraft) -> AccessDraft {
+        self.sync(move |core| core.rebase_access_draft(draft))
+    }
+
+    pub fn access_preview(&self, draft: AccessDraft) -> AccessPreview {
+        self.sync(move |core| core.access_preview(draft))
+    }
+
+    pub fn access_matrix(&self, draft: AccessDraft, role_id: Option<String>) -> AccessMatrix {
+        self.sync(move |core| core.access_matrix(draft, role_id))
+    }
+
+    pub fn set_access_override(
+        &self,
+        draft: AccessDraft,
+        role_id: Option<String>,
+        action: String,
+        state: OverrideState,
+    ) -> AccessDraft {
+        self.sync(move |core| core.set_access_override(draft, role_id, action, state))
+    }
+
+    pub fn clear_access_overrides(
+        &self,
+        draft: AccessDraft,
+        role_id: Option<String>,
+    ) -> AccessDraft {
+        self.sync(move |core| core.clear_access_overrides(draft, role_id))
+    }
+
+    pub fn allow_above(&self, draft: AccessDraft, role_id: String, action: String) -> AccessDraft {
+        self.sync(move |core| core.allow_above(draft, role_id, action))
+    }
+
+    pub fn set_access_view(&self, draft: AccessDraft, role_id: String, on: bool) -> AccessDraft {
+        self.sync(move |core| core.set_access_view(draft, role_id, on))
+    }
+
+    pub async fn save_channel_access(&self, draft: AccessDraft) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.save_channel_access(draft).await })
+            .await
     }
 
     pub fn community_permissions(&self, community_id: String) -> CommunityPermissionsView {

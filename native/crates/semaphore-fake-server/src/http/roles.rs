@@ -4,8 +4,8 @@
 //! `moderation.rs` beside W1's and W4's.
 
 use super::{bearer_token, json_response, parse};
-use crate::Inner;
 use crate::rbac::{self, CommunityRbac, Overwrites, Refusal, refuse};
+use crate::{Inner, admin};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
@@ -13,7 +13,7 @@ use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use semaphore_wire::enums::{ChannelPreset, OverwriteTarget, RbacAction};
-use semaphore_wire::types::{ChannelOverwriteDto, RoleDto};
+use semaphore_wire::types::{ChannelDto, ChannelOverwriteDto, RoleDto};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -959,6 +959,9 @@ async fn unassign(
 // ----- Channel overrides -------------------------------------------------------------------------
 
 /// The actions an override can carry (`OVERWRITABLE_ACTIONS`).
+const VIEW: &str = "READ_CHANNEL";
+
+/// `OVERWRITABLE_ACTIONS` without View, which newer servers add (on role rows).
 const OVERWRITABLE: &[&str] = &[
     "CREATE_MESSAGE",
     "ATTACH_FILES",
@@ -1024,21 +1027,54 @@ async fn overwrites(
     Path(channel_id): Path<String>,
 ) -> Response {
     let me = actor(&inner, &headers);
-    let Some(community_id) = rbac::community_of_channel(&inner, &channel_id) else {
+    let Some((community, channel)) = admin::channel_of(&inner, &channel_id) else {
         return inner.error(404, "NOT_FOUND", "Channel not found", false);
     };
-    let result =
-        rbac::guard(&inner, &me, &community_id, &["MANAGE_CHANNEL_PERMISSIONS"]).map(|()| {
-            let rbac = crate::lock(&inner.rbac);
-            json_response(
-                StatusCode::OK,
-                overwrites_json(&channel_id, rbac.overwrites.get(&channel_id)),
-            )
-        });
+    let result = rbac::guard(&inner, &me, &community.id, &["MANAGE_CHANNEL_PERMISSIONS"])
+        .map(|()| json_response(StatusCode::OK, overwrites_view(&inner, &channel)));
     reply(&inner, result)
 }
 
-/// `replaceOverwrites`: the rows' shape, then what the actor may change (owners anything).
+/// `getOverwrites`: the stored set, the channel's privacy, what may be written, and for a public
+/// channel how many of its list would stay if it were hidden.
+fn overwrites_view(inner: &Inner, channel: &ChannelDto) -> Value {
+    let mut body = {
+        let rbac = crate::lock(&inner.rbac);
+        overwrites_json(&channel.id, rbac.overwrites.get(&channel.id))
+    };
+    if crate::lock(&inner.faults).legacy_channel_permissions {
+        // An older server sends no revision, so it has nothing to refuse a stale save by.
+        body.as_object_mut().expect("an object").remove("revision");
+        return body;
+    }
+    body["isPrivate"] = json!(channel.is_private);
+    let mut actions = vec![VIEW];
+    actions.extend(OVERWRITABLE);
+    body["overridableActions"] = json!(actions);
+    if !channel.is_private {
+        let listed: Vec<String> = {
+            let mut admin = crate::lock(&inner.admin);
+            admin.seed(inner);
+            admin
+                .private_members
+                .get(&channel.id)
+                .into_iter()
+                .flatten()
+                .map(|member| member.user_id.clone())
+                .collect()
+        };
+        body["keptOnListCount"] = json!(
+            listed
+                .iter()
+                .filter(|user| admin::sees(inner, channel, user))
+                .count()
+        );
+    }
+    body
+}
+
+/// `replaceOverwrites`: the rows' shape, then what the actor may change (owners anything), then
+/// the write, with the privacy when `isPrivate` is sent.
 async fn replace_overwrites(
     State(inner): State<Arc<Inner>>,
     headers: HeaderMap,
@@ -1046,178 +1082,445 @@ async fn replace_overwrites(
     body: Bytes,
 ) -> Response {
     let me = actor(&inner, &headers);
-    let owner = rbac::is_owner(&inner, &me);
     let body = match parse(&body) {
         Ok(body) => body,
         Err(response) => return response,
     };
-    let Some(community_id) = rbac::community_of_channel(&inner, &channel_id) else {
+    let Some((community, channel)) = admin::channel_of(&inner, &channel_id) else {
         return inner.error(404, "NOT_FOUND", "Channel not found", false);
     };
-    let result = rbac::guard(&inner, &me, &community_id, &["MANAGE_CHANNEL_PERMISSIONS"])
-        .and_then(|()| {
-            let preset: ChannelPreset =
-                serde_json::from_value(body["preset"].clone()).unwrap_or(ChannelPreset::Custom);
-            let mut rows = Vec::new();
-            let mut everyone = 0;
-            let mut role_ids = BTreeSet::new();
-            for row in body["overwrites"].as_array().into_iter().flatten() {
-                let target = row["targetType"].as_str().unwrap_or_default();
-                let role_id = row["roleId"].as_str().map(str::to_owned);
-                let allow = names(row.get("allow")).unwrap_or_default();
-                let deny = names(row.get("deny")).unwrap_or_default();
-                let target_type = match target {
-                    "EVERYONE" => {
-                        if role_id.is_some() {
-                            return Err(refuse(
-                                400,
-                                "BAD_REQUEST",
-                                "An EVERYONE overwrite has no roleId",
-                            ));
-                        }
-                        everyone += 1;
-                        if everyone > 1 {
-                            return Err(refuse(
-                                400,
-                                "BAD_REQUEST",
-                                "Only one EVERYONE overwrite allowed",
-                            ));
-                        }
-                        OverwriteTarget::Everyone
-                    }
-                    "ROLE" => {
-                        let Some(role_id) = &role_id else {
-                            return Err(refuse(
-                                400,
-                                "BAD_REQUEST",
-                                "A ROLE overwrite needs a roleId",
-                            ));
-                        };
-                        if !role_ids.insert(role_id.clone()) {
-                            return Err(refuse(
-                                400,
-                                "BAD_REQUEST",
-                                format!("Duplicate overwrite for role {role_id}"),
-                            ));
-                        }
-                        OverwriteTarget::Role
-                    }
-                    _ => {
-                        return Err(refuse(
-                            400,
-                            "BAD_REQUEST",
-                            "Member overwrites are not supported yet",
-                        ));
-                    }
-                };
-                if let Some(action) = allow
-                    .iter()
-                    .chain(&deny)
-                    .find(|action| !OVERWRITABLE.contains(&action.as_str()))
-                {
-                    return Err(refuse(
-                        400,
-                        "BAD_REQUEST",
-                        format!("{action} can't be overwritten per channel"),
-                    ));
-                }
-                let both: Vec<&str> = allow
-                    .iter()
-                    .filter(|action| deny.contains(action))
-                    .map(String::as_str)
-                    .collect();
-                if !both.is_empty() {
-                    return Err(refuse(
-                        400,
-                        "BAD_REQUEST",
-                        format!("Actions both allowed and denied: {}", both.join(", ")),
-                    ));
-                }
-                rows.push(ChannelOverwriteDto {
-                    allow: allow.iter().map(|name| rbac::action(name)).collect(),
-                    deny: deny.iter().map(|name| rbac::action(name)).collect(),
-                    role_id,
-                    target_type,
-                });
-            }
-            community_or_404(&inner, &community_id, |state, rbac| {
-                if role_ids
-                    .iter()
-                    .any(|id| !state.roles.iter().any(|role| role.id == *id))
-                {
-                    return Err(refuse(
-                        400,
-                        "BAD_REQUEST",
-                        "Every role must belong to the channel’s community",
-                    ));
-                }
-                if !owner {
-                    // Only actions the actor holds, on roles below them.
-                    let held = state.actions_of(&me);
-                    let st = standing(owner, state, &me);
-                    let missing: BTreeSet<String> = rows
-                        .iter()
-                        .flat_map(|row| row.allow.iter().chain(&row.deny))
-                        .map(|action| action.as_str().into_owned())
-                        .filter(|action| !held.contains(action))
-                        .collect();
-                    if !missing.is_empty() {
-                        return Err(refuse(
-                            403,
-                            "FORBIDDEN",
-                            format!(
-                                "You can't change permissions you don't have: {}",
-                                missing.into_iter().collect::<Vec<_>>().join(", ")
-                            ),
-                        ));
-                    }
-                    let outranked: Vec<String> = rows
-                        .iter()
-                        .filter_map(|row| row.role_id.as_ref())
-                        .filter_map(|id| state.roles.iter().find(|role| role.id == *id))
-                        .filter(|role| !st.top && role.position <= st.best)
-                        .map(|role| role.name.clone())
-                        .collect();
-                    if !outranked.is_empty() {
-                        return Err(refuse(
-                            403,
-                            "FORBIDDEN",
-                            format!(
-                                "You can only change overwrites for roles below your highest role: {}",
-                                outranked.join(", ")
-                            ),
-                        ));
-                    }
-                }
-                if let Some(expected) = body["expectedRevision"].as_str()
-                    && expected != revision(rbac.overwrites.get(&channel_id))
-                {
-                    return Err(refuse(
-                        409,
-                        "CONFLICT",
-                        "The channel's permissions changed, reload and try again",
-                    ));
-                }
-                rbac.overwrites.insert(
-                    channel_id.clone(),
-                    Overwrites {
-                        preset: preset.clone(),
-                        rows: rows.clone(),
-                    },
-                );
-                Ok(())
-            })?;
-            emit(
-                &inner,
-                &community_id,
-                "channelPermissionsUpdated",
-                json!({ "communityId": community_id, "channelId": channel_id }),
-            );
-            let rbac = crate::lock(&inner.rbac);
-            Ok(json_response(
-                StatusCode::OK,
-                overwrites_json(&channel_id, rbac.overwrites.get(&channel_id)),
-            ))
-        });
+    let result = rbac::guard(&inner, &me, &community.id, &["MANAGE_CHANNEL_PERMISSIONS"])
+        .and_then(|()| save(&inner, &me, &channel, &body));
     reply(&inner, result)
+}
+
+/// The rows as sent, checked for shape.
+fn sent_rows(body: &Value, legacy: bool) -> Result<Vec<ChannelOverwriteDto>, Refusal> {
+    let bad = |message: String| Err(refuse(400, "BAD_REQUEST", message));
+    if legacy
+        && let Some(field) = [
+            "includesView",
+            "isPrivate",
+            "expectedIsPrivate",
+            "expectedRevision",
+        ]
+        .into_iter()
+        .find(|field| !body[*field].is_null())
+    {
+        return bad(format!("property {field} should not exist"));
+    }
+    let mut rows = Vec::new();
+    let mut everyone = 0;
+    let mut role_ids = BTreeSet::new();
+    for row in body["overwrites"].as_array().into_iter().flatten() {
+        let role_id = row["roleId"].as_str().map(str::to_owned);
+        let allow = names(row.get("allow")).unwrap_or_default();
+        let deny = names(row.get("deny")).unwrap_or_default();
+        let target_type = match row["targetType"].as_str().unwrap_or_default() {
+            "EVERYONE" => {
+                if role_id.is_some() {
+                    return bad("An EVERYONE overwrite has no roleId".into());
+                }
+                everyone += 1;
+                if everyone > 1 {
+                    return bad("Only one EVERYONE overwrite allowed".into());
+                }
+                if allow.iter().chain(&deny).any(|action| action == VIEW) {
+                    return bad(
+                        "EVERYONE can\u{2019}t be allowed or denied View: make the channel \
+                         private instead"
+                            .into(),
+                    );
+                }
+                OverwriteTarget::Everyone
+            }
+            "ROLE" => {
+                let Some(role_id) = &role_id else {
+                    return bad("A ROLE overwrite needs a roleId".into());
+                };
+                if !role_ids.insert(role_id.clone()) {
+                    return bad(format!("Duplicate overwrite for role {role_id}"));
+                }
+                OverwriteTarget::Role
+            }
+            _ => return bad("Member overwrites are not supported yet".into()),
+        };
+        if let Some(action) = allow.iter().chain(&deny).find(|action| {
+            !(OVERWRITABLE.contains(&action.as_str()) || (action.as_str() == VIEW && !legacy))
+        }) {
+            return bad(format!("{action} can't be overwritten per channel"));
+        }
+        let both: Vec<&str> = allow
+            .iter()
+            .filter(|action| deny.contains(action))
+            .map(String::as_str)
+            .collect();
+        if !both.is_empty() {
+            return bad(format!(
+                "Actions both allowed and denied: {}",
+                both.join(", ")
+            ));
+        }
+        // An overwrite that changes nothing is not stored.
+        if allow.is_empty() && deny.is_empty() {
+            continue;
+        }
+        rows.push(ChannelOverwriteDto {
+            allow: allow.iter().map(|name| rbac::action(name)).collect(),
+            deny: deny.iter().map(|name| rbac::action(name)).collect(),
+            role_id,
+            target_type,
+        });
+    }
+    Ok(rows)
+}
+
+/// `mergeView`: `sent` with its View entries replaced by the stored ones.
+fn keep_stored_view(
+    sent: Vec<ChannelOverwriteDto>,
+    stored: &[ChannelOverwriteDto],
+) -> Vec<ChannelOverwriteDto> {
+    let view = RbacAction::ReadChannel;
+    let mut rows = sent;
+    for row in &mut rows {
+        row.allow.retain(|action| *action != view);
+        row.deny.retain(|action| *action != view);
+    }
+    for old in stored {
+        let allow = old.allow.contains(&view);
+        let deny = old.deny.contains(&view);
+        if !(allow || deny) {
+            continue;
+        }
+        let index = rows
+            .iter()
+            .position(|row| row.target_type == old.target_type && row.role_id == old.role_id)
+            .unwrap_or_else(|| {
+                rows.push(ChannelOverwriteDto {
+                    allow: Vec::new(),
+                    deny: Vec::new(),
+                    role_id: old.role_id.clone(),
+                    target_type: old.target_type.clone(),
+                });
+                rows.len() - 1
+            });
+        if allow {
+            rows[index].allow.push(view.clone());
+        } else {
+            rows[index].deny.push(view.clone());
+        }
+    }
+    rows.retain(|row| !row.allow.is_empty() || !row.deny.is_empty());
+    rows
+}
+
+/// `effectiveForRoleSet`: what someone holding these roles gets from the EVERYONE and ROLE rows,
+/// View apart.
+fn effective(roles: &[RoleDto], rows: &[ChannelOverwriteDto]) -> BTreeSet<String> {
+    let mut actions: BTreeSet<String> = roles.iter().flat_map(action_names).collect();
+    let mut apply = |selected: Vec<&ChannelOverwriteDto>| {
+        for row in &selected {
+            for action in &row.deny {
+                actions.remove(action.as_str().as_ref());
+            }
+        }
+        for row in &selected {
+            actions.extend(row.allow.iter().map(|action| action.as_str().into_owned()));
+        }
+    };
+    apply(
+        rows.iter()
+            .filter(|row| row.target_type == OverwriteTarget::Everyone)
+            .collect(),
+    );
+    apply(
+        rows.iter()
+            .filter(|row| {
+                row.role_id
+                    .as_ref()
+                    .is_some_and(|id| roles.iter().any(|role| role.id == *id))
+            })
+            .collect(),
+    );
+    actions.remove(VIEW);
+    actions
+}
+
+/// The people ranked at or above `me` (peers included), with the roles each holds.
+fn ranked_at_or_above(state: &CommunityRbac, me: &str) -> Vec<(String, Vec<RoleDto>)> {
+    let best = state.best(me);
+    state
+        .holders
+        .keys()
+        .filter(|user| user.as_str() != me && state.best(user) <= best)
+        .map(|user| (user.clone(), state.roles_of(user)))
+        .collect()
+}
+
+fn save(
+    inner: &Arc<Inner>,
+    me: &str,
+    channel: &ChannelDto,
+    body: &Value,
+) -> Result<Response, Refusal> {
+    let owner = rbac::is_owner(inner, me);
+    let community_id = channel.community_id.clone();
+    let channel_id = channel.id.clone();
+    let legacy = crate::lock(&inner.faults).legacy_channel_permissions;
+    let preset: ChannelPreset =
+        serde_json::from_value(body["preset"].clone()).unwrap_or(ChannelPreset::Custom);
+    let sent = sent_rows(body, legacy)?;
+    let (stored, stored_revision) = {
+        let rbac = crate::lock(&inner.rbac);
+        let found = rbac.overwrites.get(&channel_id);
+        (
+            found.map(|o| o.rows.clone()).unwrap_or_default(),
+            revision(found),
+        )
+    };
+    let changed_under = body["expectedRevision"]
+        .as_str()
+        .is_some_and(|expected| expected != stored_revision)
+        || body["expectedIsPrivate"]
+            .as_bool()
+            .is_some_and(|expected| expected != channel.is_private);
+    let conflict = || {
+        refuse(
+            409,
+            "CONFLICT",
+            "The channel's permissions changed, reload and try again",
+        )
+    };
+    if changed_under {
+        return Err(conflict());
+    }
+    let rows = if body["includesView"].as_bool() == Some(true) {
+        sent
+    } else {
+        keep_stored_view(sent, &stored)
+    };
+    let was_private = channel.is_private;
+    let private = body["isPrivate"].as_bool().unwrap_or(was_private);
+    let privacy_changed = private != was_private;
+    let hiding = privacy_changed && private;
+    let view_of = |rows: &[ChannelOverwriteDto]| {
+        let mut entries: Vec<(Option<String>, bool, bool)> = rows
+            .iter()
+            .map(|row| {
+                (
+                    row.role_id.clone(),
+                    row.allow.contains(&RbacAction::ReadChannel),
+                    row.deny.contains(&RbacAction::ReadChannel),
+                )
+            })
+            .filter(|(_, allow, deny)| *allow || *deny)
+            .collect();
+        entries.sort();
+        entries
+    };
+    let view_changed = view_of(&stored) != view_of(&rows);
+
+    let state = community_or_404(inner, &community_id, |state, _| Ok(state.clone()))?;
+    if rows
+        .iter()
+        .filter_map(|row| row.role_id.as_ref())
+        .any(|id| !state.roles.iter().any(|role| role.id == *id))
+    {
+        return Err(refuse(
+            400,
+            "BAD_REQUEST",
+            "Every role must belong to the channel\u{2019}s community",
+        ));
+    }
+    let higher = ranked_at_or_above(&state, me);
+    let top = state.is_top(me);
+    let forbidden = |message: String| Err(refuse(403, "FORBIDDEN", message));
+    let sees_before = |user: &str| admin::sees_as(inner, channel, was_private, &stored, user);
+    let sees_after = |user: &str| admin::sees_as(inner, channel, private, &rows, user);
+    if !owner {
+        let held = state.actions_of(me);
+        if privacy_changed && !held.contains("UPDATE_CHANNEL") {
+            return forbidden("You can't change the privacy of this channel".into());
+        }
+        // The diff: every entry added, changed or removed.
+        let entry = |rows: &[ChannelOverwriteDto], role: &Option<String>| {
+            let row = rows.iter().find(|row| row.role_id == *role);
+            let list = |actions: Option<&Vec<RbacAction>>| -> BTreeSet<String> {
+                actions
+                    .into_iter()
+                    .flatten()
+                    .map(|action| action.as_str().into_owned())
+                    .collect()
+            };
+            (list(row.map(|r| &r.allow)), list(row.map(|r| &r.deny)))
+        };
+        let targets: BTreeSet<Option<String>> = stored
+            .iter()
+            .chain(&rows)
+            .map(|row| row.role_id.clone())
+            .collect();
+        let mut changed_targets = BTreeSet::new();
+        let mut missing = BTreeSet::new();
+        for target in &targets {
+            let (old_allow, old_deny) = entry(&stored, target);
+            let (allow, deny) = entry(&rows, target);
+            for action in old_allow
+                .symmetric_difference(&allow)
+                .chain(old_deny.symmetric_difference(&deny))
+            {
+                changed_targets.insert(target.clone());
+                if !held.contains(action) {
+                    missing.insert(action.clone());
+                }
+            }
+        }
+        if !missing.is_empty() {
+            return forbidden(format!(
+                "You can't change permissions you don't have: {}",
+                missing.into_iter().collect::<Vec<_>>().join(", ")
+            ));
+        }
+        if view_changed || privacy_changed {
+            if !sees_before(me) {
+                return forbidden(
+                    "Only people who can see this channel can change who sees it".into(),
+                );
+            }
+            // Hiding it puts them on its member list.
+            if !hiding && !sees_after(me) {
+                return forbidden(
+                    "This would hide the channel from you; keep a role of yours allowed".into(),
+                );
+            }
+        }
+        let best = state.best(me);
+        let outranked: Vec<String> = state
+            .roles
+            .iter()
+            .filter(|role| {
+                let target = Some(role.id.clone());
+                changed_targets.contains(&target)
+                    && role.position <= best
+                    && (!entry(&stored, &target).1.is_empty()
+                        || !entry(&rows, &target).1.is_empty())
+            })
+            .map(|role| role.name.clone())
+            .collect();
+        if !outranked.is_empty() {
+            return forbidden(format!(
+                "You can only change overwrites for roles below your highest role: {}",
+                outranked.join(", ")
+            ));
+        }
+        if !top && !changed_targets.is_empty() {
+            let mut stripped = BTreeSet::new();
+            for (user, roles) in &higher {
+                let now = effective(roles, &rows);
+                stripped.extend(
+                    effective(roles, &stored)
+                        .into_iter()
+                        .filter(|action| !now.contains(action)),
+                );
+                if view_changed && sees_before(user) && !sees_after(user) {
+                    stripped.insert(VIEW.to_owned());
+                }
+            }
+            if !stripped.is_empty() {
+                return forbidden(format!(
+                    "This would remove {} from roles above yours; add allows for them or ask an admin",
+                    stripped.into_iter().collect::<Vec<_>>().join(", ")
+                ));
+            }
+        }
+        if privacy_changed && !top {
+            if private {
+                if higher
+                    .iter()
+                    .any(|(user, _)| sees_before(user) && !sees_after(user))
+                {
+                    return forbidden(
+                        "Making this channel private would hide it from members ranked at or \
+                         above you. Ask an admin to do it."
+                            .into(),
+                    );
+                }
+            } else if higher.iter().any(|(user, _)| {
+                admin::on_list(inner, &channel_id, user)
+                    || (sees_before(user) && !rbac::is_owner(inner, user))
+            }) {
+                return forbidden(
+                    "Making this channel public would expose it over members ranked at or above \
+                     you; ask an admin"
+                        .into(),
+                );
+            }
+        }
+    }
+    // Hiding it: the list keeps only those who see it now, the actor among them.
+    let keeps: BTreeSet<String> = if hiding {
+        rbac::members(inner, &community_id)
+            .into_iter()
+            .filter(|user| sees_before(user))
+            .collect()
+    } else {
+        BTreeSet::new()
+    };
+    community_or_404(inner, &community_id, |_, rbac| {
+        if revision(rbac.overwrites.get(&channel_id)) != stored_revision {
+            return Err(conflict());
+        }
+        rbac.overwrites.insert(
+            channel_id.clone(),
+            Overwrites {
+                preset: preset.clone(),
+                rows: rows.clone(),
+            },
+        );
+        Ok(())
+    })?;
+    if privacy_changed {
+        let actor_stays = hiding && keeps.contains(me) && rbac::is_member(inner, &community_id, me);
+        let added =
+            actor_stays.then(|| super::community_admin::list_row(inner, &channel_id, me, me));
+        let mut admin = crate::lock(&inner.admin);
+        admin.seed(inner);
+        if let Some(current) = admin.community_mut(inner, &community_id)
+            && let Some(found) = current.channels.iter_mut().find(|c| c.id == channel_id)
+        {
+            found.is_private = private;
+        }
+        if hiding {
+            let members = admin.private_members.entry(channel_id.clone()).or_default();
+            members.retain(|member| keeps.contains(&member.user_id));
+            if let Some(row) = added
+                && !members.iter().any(|member| member.user_id == *me)
+            {
+                members.push(row);
+            }
+        }
+    }
+    let Some((_, updated)) = admin::channel_of(inner, &channel_id) else {
+        return Err(refuse(404, "NOT_FOUND", "Channel not found"));
+    };
+    let payload = json!({ "communityId": community_id, "channelId": channel_id });
+    if view_changed || privacy_changed {
+        emit(inner, &community_id, "channelPermissionsUpdated", payload);
+    } else {
+        inner.emit_to_users(
+            &admin::audience(inner, &updated),
+            "channelPermissionsUpdated",
+            payload,
+        );
+    }
+    if privacy_changed {
+        inner.emit_to_users(
+            &admin::audience(inner, &updated),
+            "channelUpdated",
+            json!({ "communityId": community_id, "channel": updated }),
+        );
+    }
+    Ok(json_response(
+        StatusCode::OK,
+        overwrites_view(inner, &updated),
+    ))
 }

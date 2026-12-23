@@ -67,6 +67,8 @@ pub struct W5bState {
     pub(crate) log_filter: HashMap<String, ModerationActionKind>,
     /// A log page on its way, by community.
     pub(crate) log_loading: HashSet<String>,
+    /// The stored rows' unknown roles that were already read again for, by channel.
+    pub(crate) roles_asked: HashMap<String, std::collections::BTreeSet<String>>,
 }
 
 /// The moderation log's pages read so far.

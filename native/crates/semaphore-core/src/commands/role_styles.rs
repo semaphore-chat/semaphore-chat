@@ -50,10 +50,6 @@ thread_local! {
 pub(crate) struct Colours(Option<Arc<StyleIndex>>);
 
 impl Colours {
-    pub(crate) fn get(&self, user_id: &str) -> Option<&String> {
-        self.0.as_ref()?.colours.get(user_id)
-    }
-
     fn to_map(&self) -> HashMap<String, String> {
         self.0
             .as_ref()
@@ -97,6 +93,10 @@ impl StyleIndex {
             }
         }
         index
+    }
+
+    pub(crate) fn colour(&self, user_id: &str) -> Option<&String> {
+        self.colours.get(user_id)
     }
 
     fn role(&self, at: usize) -> DisplayRole {
@@ -159,6 +159,15 @@ fn display(
     )
 }
 
+/// What a member list's rows are joined with.
+pub(crate) struct MemberContext<'a> {
+    pub me_id: &'a str,
+    pub presence: Option<&'a crate::cache::Presence>,
+    pub styles: Option<&'a StyleIndex>,
+    /// The online list's idle flag, if it has this person: fills what presence doesn't say.
+    pub listed_idle: Option<bool>,
+}
+
 fn styles_key(community_id: &str) -> QueryKey {
     keys::scoped(keys::ROLE_STYLES, community_id)
 }
@@ -171,7 +180,53 @@ impl State {
     /// As [`Core::author_colours`], asking for the styles.
     pub(crate) fn colours_of(&mut self, community_id: &str) -> Colours {
         self.ensure_query(styles_key(community_id));
-        Colours(self.style_index(community_id))
+        Colours(self.styles_of(community_id))
+    }
+
+    /// The styles' index, asking for the styles.
+    pub(crate) fn styles_of(&mut self, community_id: &str) -> Option<Arc<StyleIndex>> {
+        self.ensure_query(styles_key(community_id));
+        self.style_index(community_id)
+    }
+
+    /// A community member as the lists show one.
+    pub(crate) fn member_view(
+        &self,
+        user_id: &str,
+        row: Option<&wire::UserEntity>,
+        held: &[wire::RoleDto],
+        joined_at_ms: i64,
+        context: &MemberContext<'_>,
+    ) -> MemberView {
+        // The user's own entry is what events keep fresh.
+        let user = self.cache.user(&keys::scoped(keys::USER, user_id)).or(row);
+        // The presence map follows the events; the online list only fills what it doesn't say.
+        let known = context
+            .presence
+            .and_then(|presence| presence.online.get(user_id).copied());
+        // This client is connected even before the map says so.
+        let online =
+            user_id == context.me_id || known.unwrap_or_else(|| context.listed_idle.is_some());
+        let idle = match known {
+            Some(_) => context
+                .presence
+                .is_some_and(|presence| presence.is_idle(user_id)),
+            None => context.listed_idle.unwrap_or(false),
+        };
+        let (roles, display_role, colour) = display(user_id, held, context.styles);
+        MemberView {
+            user: user.map(user_view).unwrap_or_else(|| UserView {
+                id: user_id.to_owned(),
+                ..UserView::default()
+            }),
+            status: user.and_then(|user| user.status.clone()),
+            online,
+            idle,
+            display_role,
+            colour,
+            roles,
+            joined_at_ms: Some(joined_at_ms),
+        }
     }
 
     /// The cached styles' index, built on the first read after they change.
@@ -480,32 +535,18 @@ impl Core {
                         row: Option<&wire::UserEntity>,
                         held: &[wire::RoleDto],
                         joined_at_ms: i64| {
-                // The user's own entry is what events keep fresh.
-                let user = state.cache.user(&keys::scoped(keys::USER, user_id)).or(row);
-                // The presence map follows the events; the online list only fills what it
-                // doesn't say.
-                let known = presence.and_then(|presence| presence.online.get(user_id).copied());
-                // This client is connected even before the map says so.
-                let is_online =
-                    user_id == me_id || known.unwrap_or_else(|| listed.contains_key(user_id));
-                let idle = match known {
-                    Some(_) => presence.is_some_and(|presence| presence.is_idle(user_id)),
-                    None => listed.get(user_id).copied().unwrap_or(false),
-                };
-                let (roles, display_role, colour) = display(user_id, held, styles.as_deref());
-                MemberView {
-                    user: user.map(user_view).unwrap_or_else(|| UserView {
-                        id: user_id.to_owned(),
-                        ..UserView::default()
-                    }),
-                    status: user.and_then(|user| user.status.clone()),
-                    online: is_online,
-                    idle,
-                    display_role,
-                    colour,
-                    roles,
-                    joined_at_ms: Some(joined_at_ms),
-                }
+                state.member_view(
+                    user_id,
+                    row,
+                    held,
+                    joined_at_ms,
+                    &MemberContext {
+                        me_id: &me_id,
+                        presence,
+                        styles: styles.as_deref(),
+                        listed_idle: listed.get(user_id).copied(),
+                    },
+                )
             };
             let paged: HashSet<&str> = pages
                 .members

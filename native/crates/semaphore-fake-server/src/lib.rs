@@ -96,6 +96,10 @@ pub(crate) struct Faults {
     /// `legacy_appearance`: appearance settings answer as a server before v0.11.0, without
     /// `loadRemoteContent`, and an update drops it.
     pub legacy_appearance: bool,
+    /// `legacy_channel_permissions`: the channel permission routes as a server before View
+    /// entries (no `isPrivate` or `overridableActions`, no `restricted`, no viewers route, and
+    /// the newer body fields refused).
+    pub legacy_channel_permissions: bool,
     /// `large_images`: the generated image of every full file (not thumbnails, not uploads) is
     /// this many pixels square, as originals users upload are: avatars and attachments without a
     /// thumbnail at a size nothing draws them at.

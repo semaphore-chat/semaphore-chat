@@ -16,12 +16,12 @@ use crate::cache::{CacheValue, keys as shared};
 use crate::client::Core;
 use crate::model::{
     AdminActionKind, BuiltPreset, ChannelOverwritesView, ChannelPreset, ColourChange,
-    DetectedPreset, MemberRolesView, NotAllowed, OverwriteRoleOption, OverwriteRow,
+    DetectedPreset, LoadState, MemberRolesView, NotAllowed, OverwriteRoleOption, OverwriteRow,
     OverwriteTarget, OverwritesDraft, PermissionGroup, PresetAccess, RoleBlock, RoleDraft,
     RoleMembersView, RolePatch, RoleRow, RolesView, UserView, ViewKey,
 };
 use crate::platform::CoreError;
-use semaphore_wire::enums::{self as wire_enums, OverwriteTarget as WireTarget};
+use semaphore_wire::enums::{self as wire_enums, ChannelType, OverwriteTarget as WireTarget};
 use semaphore_wire::types as wire;
 
 /// The web's role editor groups (`frontend/src/constants/rbacActions.ts`, `PERMISSION_GROUPS`),
@@ -142,7 +142,7 @@ fn wire_action(name: &str) -> wire_enums::RbacAction {
         .unwrap_or_else(|_| wire_enums::RbacAction::Unknown(name.to_owned()))
 }
 
-fn wire_preset(preset: ChannelPreset) -> wire_enums::ChannelPreset {
+pub(crate) fn wire_preset(preset: ChannelPreset) -> wire_enums::ChannelPreset {
     match preset {
         ChannelPreset::Normal => wire_enums::ChannelPreset::Normal,
         ChannelPreset::ReadOnly => wire_enums::ChannelPreset::ReadOnly,
@@ -160,6 +160,27 @@ fn uuid(id: &str, what: &str) -> Result<uuid::Uuid, CoreError> {
 
 /// What a save of channel permissions says when the stored set moved under it.
 const OVERWRITES_CONFLICT: &str = "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
+
+pub(crate) fn wire_rows(
+    rows: &[OverwriteRow],
+) -> Result<Vec<wire::ReplaceOverwriteInputDto>, CoreError> {
+    rows.iter()
+        .map(|row| {
+            let (target_type, role_id) = match &row.target {
+                OverwriteTarget::Everyone => (WireTarget::Everyone, None),
+                OverwriteTarget::Role { role_id, .. } => {
+                    (WireTarget::Role, Some(uuid(role_id, "The role")?))
+                }
+            };
+            Ok(wire::ReplaceOverwriteInputDto {
+                allow: row.allow.iter().map(|name| wire_action(name)).collect(),
+                deny: row.deny.iter().map(|name| wire_action(name)).collect(),
+                role_id,
+                target_type,
+            })
+        })
+        .collect()
+}
 
 /// The same actions, whatever their order.
 fn same_actions(a: &[String], b: &[String]) -> bool {
@@ -937,33 +958,7 @@ impl Core {
                 WireTarget::Role => row.role_id.is_none(),
                 _ => true,
             });
-            let overwrites: Vec<OverwriteRow> = stored
-                .iter()
-                .filter(|row| {
-                    matches!(row.target_type, WireTarget::Everyone)
-                        || (matches!(row.target_type, WireTarget::Role) && row.role_id.is_some())
-                })
-                .map(|row| {
-                    let known = row
-                        .role_id
-                        .as_ref()
-                        .and_then(|id| roles.iter().find(|role| role.id == *id));
-                    OverwriteRow {
-                        target: match (&row.target_type, &row.role_id) {
-                            (WireTarget::Role, Some(role_id)) => OverwriteTarget::Role {
-                                role_id: role_id.clone(),
-                                name: known
-                                    .map_or_else(|| role_id.clone(), |role| role.name.clone()),
-                            },
-                            _ => OverwriteTarget::Everyone,
-                        },
-                        allow: action_names(&row.allow).collect(),
-                        deny: action_names(&row.deny).collect(),
-                        role_missing: matches!(row.target_type, WireTarget::Role)
-                            && known.is_none(),
-                    }
-                })
-                .collect();
+            let overwrites = super::overwrites::editor_rows(&stored, &roles);
             let below = |role: &wire::RoleDto| me.owner || role.position > me.best;
             let preset_access = [
                 ChannelPreset::Normal,
@@ -984,8 +979,35 @@ impl Core {
                 },
             })
             .collect();
+            let found = match state.w5b_value(&key) {
+                Some(W5bValue::Overwrites(found)) => Some(found.clone()),
+                _ => None,
+            };
+            let channel = community_id.as_ref().and_then(|community_id| {
+                state
+                    .cache
+                    .channels(&shared::scoped(shared::CHANNELS, community_id))
+                    .and_then(|channels| channels.iter().find(|c| c.id == channel_id))
+                    .map(|c| (c.is_private, matches!(c.type_, ChannelType::Voice)))
+            });
+            let can_view = community_id
+                .as_ref()
+                .is_none_or(|community_id| state.can_view_channel(community_id, &channel_id));
+            let actor = super::overwrites::Actor {
+                held: (!me.owner).then(|| me.actions.clone()),
+                best: (!me.owner).then_some(me.best),
+                role_ids: me.role_ids.clone(),
+            };
+            // The editor needs the roles as well as the set.
+            let load = match (&community_id, state.load_of(&key)) {
+                (Some(community_id), LoadState::Ready) => super::overwrites::worst(
+                    LoadState::Ready,
+                    state.load_of(&shared::scoped(keys::ROLES, community_id)),
+                ),
+                (_, load) => load,
+            };
             ChannelOverwritesView {
-                state: state.load_of(&key),
+                state: load,
                 op: state.w5a_op(&ViewKey::ChannelOverwrites {
                     channel_id: channel_id.clone(),
                 }),
@@ -996,8 +1018,23 @@ impl Core {
                         members_can_attach: true,
                     }
                 } else {
-                    presets::detect(&overwrites)
+                    super::overwrites::detect_editor(
+                        &overwrites,
+                        &super::overwrites::preset_roles(&roles),
+                        &actor,
+                    )
                 },
+                overridable_actions: found
+                    .as_ref()
+                    .filter(|f| !f.overridable_actions.is_empty())
+                    .map(|f| action_names(&f.overridable_actions).collect()),
+                is_private: found
+                    .as_ref()
+                    .and_then(|f| f.is_private)
+                    .or(channel.map(|(private, _)| private))
+                    .unwrap_or(false),
+                voice: channel.is_some_and(|(_, voice)| voice),
+                can_view,
                 default_post_role_ids: roles
                     .iter()
                     .filter(|role| {
@@ -1075,35 +1112,18 @@ impl Core {
             AdminActionKind::ReplaceOverwrites,
             Some(channel_id.clone()),
         );
-        let mut rows = Vec::new();
-        let mut checked = Ok(());
-        for row in &draft.overwrites {
-            let (target_type, role_id) = match &row.target {
-                OverwriteTarget::Everyone => (WireTarget::Everyone, None),
-                OverwriteTarget::Role { role_id, .. } => match uuid(role_id, "The role") {
-                    Ok(id) => (WireTarget::Role, Some(id)),
-                    Err(error) => {
-                        checked = Err(error);
-                        break;
-                    }
-                },
-            };
-            rows.push(wire::ReplaceOverwriteInputDto {
-                allow: row.allow.iter().map(|name| wire_action(name)).collect(),
-                deny: row.deny.iter().map(|name| wire_action(name)).collect(),
-                role_id,
-                target_type,
-            });
-        }
+        let (rows, checked) = match wire_rows(&draft.overwrites) {
+            Ok(rows) => (rows, Ok(())),
+            Err(error) => (Vec::new(), Err(error)),
+        };
         let body = wire::ReplaceChannelOverwritesDto {
             expected_revision: draft.expected_revision,
-            // This editor doesn't show View (#1306): the server keeps what is stored.
+            // This draft has no View entries (#1306): the server keeps what is stored.
             includes_view: None,
+            expected_is_private: None,
+            is_private: None,
             overwrites: rows,
             preset: wire_preset(draft.preset),
-            // Privacy isn't this editor's to change.
-            is_private: None,
-            expected_is_private: None,
         };
         let id = channel_id.clone();
         let community = self.read(|state| state.community_of_channel(&channel_id));
@@ -1289,6 +1309,8 @@ pub mod presets {
     /// `detectPreset`. Role allows that are a strict subset of the preset's denies are the
     /// automatic allows, not post roles.
     pub fn detect(overwrites: &[OverwriteRow]) -> DetectedPreset {
+        // View entries say who sees the channel, not which preset it is.
+        let overwrites = &super::super::overwrites::split_view(overwrites).0;
         let custom = DetectedPreset {
             preset: ChannelPreset::Custom,
             post_role_ids: Vec::new(),

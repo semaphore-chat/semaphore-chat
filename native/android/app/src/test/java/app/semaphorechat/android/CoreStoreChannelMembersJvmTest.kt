@@ -79,7 +79,7 @@ class CoreStoreChannelMembersJvmTest {
         val communityList = AtomicReference<List<MemberView>?>(null)
         val communityState = AtomicReference<LoadState>(LoadState.Ready)
         val presence = AtomicReference<LoadState>(LoadState.Ready)
-        val privateView = AtomicReference(ChannelMembersView(LoadState.Loading, emptyList()))
+        val privateView = AtomicReference(ChannelMembersView(LoadState.Loading, emptyList(), false))
         val privateReads = AtomicInteger()
         val retries = AtomicInteger()
         val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("me", "me", null, null)))
@@ -114,7 +114,7 @@ class CoreStoreChannelMembersJvmTest {
     init {
         world.rows.set(listOf(channel("secret", private = true), channel("general", private = false)))
         world.communityList.set(listOf(member("me"), member("friend"), member("outsider")))
-        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"), member("friend"))))
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"), member("friend")), false))
     }
 
     @After
@@ -193,7 +193,7 @@ class CoreStoreChannelMembersJvmTest {
     @Test
     fun signingOutWithTheSheetOpenEmptiesIt() {
         val state = store.watchChannelMembers(community, "secret")
-        settle(ViewKey.PrivateMembers("secret")) { world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")))) }
+        settle(ViewKey.PrivateMembers("secret")) { world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")), false)) }
         assertEquals(listOf("me"), ids(state))
         world.session.set(SessionState.SignedOut)
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))
@@ -205,7 +205,7 @@ class CoreStoreChannelMembersJvmTest {
         val older = store.watchChannelMembers(community, "secret")
         val newer = store.watchChannelMembers(community, "secret")
         store.forgetChannelMembers("secret", older)
-        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"))))
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")), false))
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.PrivateMembers("secret")))
         until("the newer sheet to follow") { ids(newer) == listOf("me") }
     }
@@ -218,29 +218,29 @@ class CoreStoreChannelMembersJvmTest {
 
     @Test
     fun aFailedPrivateListIsAFailureNotTheCommunitysMembers() {
-        world.privateView.set(ChannelMembersView(failure, emptyList()))
+        world.privateView.set(ChannelMembersView(failure, emptyList(), false))
         assertEquals(Load.Failed("Forbidden (403)"), shown("secret"))
     }
 
     @Test
     fun aPrivateListStillLoadingIsASkeletonNotTheCommunitysMembers() {
-        world.privateView.set(ChannelMembersView(LoadState.Loading, emptyList()))
+        world.privateView.set(ChannelMembersView(LoadState.Loading, emptyList(), false))
         assertTrue(shown("secret") is Load.Loading)
     }
 
     @Test
     fun theOnlineMapFailingIsAFailureToo() {
         // Core says Failed when either the list or the online map failed (members may be present).
-        world.privateView.set(ChannelMembersView(failure, listOf(member("me"))))
+        world.privateView.set(ChannelMembersView(failure, listOf(member("me")), false))
         assertEquals(Load.Failed("Forbidden (403)"), shown("secret"))
     }
 
     @Test
     fun theOutsiderIsNeverShownInAnyStateOfThePrivateSheet() {
         val states = listOf(
-            ChannelMembersView(LoadState.Loading, emptyList()),
-            ChannelMembersView(failure, emptyList()),
-            ChannelMembersView(LoadState.Ready, listOf(member("me"))),
+            ChannelMembersView(LoadState.Loading, emptyList(), false),
+            ChannelMembersView(failure, emptyList(), false),
+            ChannelMembersView(LoadState.Ready, listOf(member("me")), false),
         )
         for (state in states) {
             world.privateView.set(state)
@@ -251,12 +251,12 @@ class CoreStoreChannelMembersJvmTest {
 
     @Test
     fun tryAgainReadsAgainAndShowsTheListOnceItLoads() {
-        world.privateView.set(ChannelMembersView(failure, emptyList()))
+        world.privateView.set(ChannelMembersView(failure, emptyList(), false))
         val state = store.watchChannelMembers(community, "secret")
         assertTrue(state.value.members is Load.Failed)
         val reads = world.privateReads.get()
 
-        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"), member("friend"))))
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"), member("friend")), false))
         store.retry()
         until("Try again to reach core and the list to load") { world.retries.get() == 1 && state.value.members is Load.Ready }
         assertTrue(world.privateReads.get() > reads)
@@ -267,7 +267,7 @@ class CoreStoreChannelMembersJvmTest {
     fun openingTheSheetAgainReadsAgain() {
         assertEquals(listOf("me", "friend"), ids("secret"))
         // The list changed while the sheet was closed (no event reached the closed sheet).
-        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"))))
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me")), false))
         assertEquals(listOf("me"), ids("secret"))
     }
 
@@ -282,7 +282,7 @@ class CoreStoreChannelMembersJvmTest {
     fun theSheetFollowsCoresPrivateMembersChange() {
         val state = store.watchChannelMembers(community, "secret")
         assertEquals(2, (state.value.members as Load.Ready).value.size)
-        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"), member("friend"), member("newcomer"))))
+        world.privateView.set(ChannelMembersView(LoadState.Ready, listOf(member("me"), member("friend"), member("newcomer")), false))
         pipe.onEvent(CoreEvent.ViewChanged(ViewKey.PrivateMembers("secret")))
         until("the newcomer") { (state.value.members as? Load.Ready)?.value?.size == 3 }
     }

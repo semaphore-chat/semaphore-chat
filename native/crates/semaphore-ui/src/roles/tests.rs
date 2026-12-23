@@ -2,17 +2,21 @@
 //! save sends, the group checkbox, moving, assignment changes, the presets), with property-style
 //! checks where cheap; then the views in a window: what each control sends.
 
+use super::fixtures::{access_for, current};
 use super::rules::*;
 use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use semaphore_core::commands::overwrites::{
+    ACCESS_CONFLICT_NOTHING_LEFT, SAVED_CHANNEL_NOT_PERMISSIONS,
+};
 use semaphore_core::model::{
-    AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView, ChannelPreset,
-    DetectedPreset, ErrorView, LoadState, MemberRolesView, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleDraft, RolePatch, RoleRow,
-    RolesView,
+    AccessDraft, AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView,
+    ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView, OverwriteRoleOption,
+    OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleDraft, RolePatch,
+    RoleRow, RolesView,
 };
 use std::collections::BTreeSet;
 
@@ -959,6 +963,10 @@ fn overrides_view(editable: bool, actions: Vec<AdminActionState>) -> ChannelOver
         op: op(actions),
         revision: None,
         rereading: false,
+        overridable_actions: None,
+        is_private: false,
+        can_view: true,
+        voice: false,
     }
 }
 
@@ -968,52 +976,123 @@ fn overrides_rig(
 ) -> Rig<ChannelOverrides, ChannelOverridesEvent> {
     rig(cx, 1200., move |_, cx| {
         let mut editor = ChannelOverrides::new("ch".into());
-        editor.set_overwrites(view, cx);
+        let access = access_for(&view);
+        editor.set_overwrites(view, Some(access), cx);
         editor
     })
 }
 
+fn show(
+    rig: &Rig<ChannelOverrides, ChannelOverridesEvent>,
+    cx: &mut TestAppContext,
+    view: ChannelOverwritesView,
+) {
+    rig.with(cx, |editor, _, cx| {
+        let access = access_for(&view);
+        editor.update(cx, |e, cx| e.set_overwrites(view, Some(access), cx))
+    });
+}
+
+/// Save, wherever it is scrolled to.
+fn press_save(rig: &Rig<ChannelOverrides, ChannelOverridesEvent>, cx: &mut TestAppContext) {
+    rig.with(cx, |editor, _, cx| editor.update(cx, |e, cx| e.save(cx)));
+}
+
+/// The drafts of every save sent so far.
+fn saved(events: &[ChannelOverridesEvent]) -> Vec<AccessDraft> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            ChannelOverridesEvent::Save { draft } => Some((**draft).clone()),
+            ChannelOverridesEvent::Retry => None,
+        })
+        .collect()
+}
+
 #[gpui_kit::test]
-fn presets_preview_then_save_the_choice(cx: &mut TestAppContext) {
+fn presets_are_chosen_then_saved(cx: &mut TestAppContext) {
     let rig = overrides_rig(cx, overrides_view(true, vec![]));
     rig.click(cx, "preset-read-only");
     rig.click(cx, "preset-mods-only");
     rig.click(cx, "preset-announcement");
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |e, cx| e.set_kept(Some(strings(&["top"])), cx))
-    });
     assert!(rig.has(cx, "poster-top"), "kept, locked");
     rig.click(cx, "poster-top");
     rig.click(cx, "overrides-save");
-    let choice = PresetChoice {
-        card: Card::Announcement,
-        post_role_ids: strings(&["mods"]),
-        members_can_attach: true,
-    };
+    let drafts = saved(&rig.events());
     assert_eq!(
-        rig.events(),
-        [
-            ChannelOverridesEvent::Preview {
-                channel_id: "ch".into(),
-                choice: choice.clone(),
-            },
-            ChannelOverridesEvent::Save {
-                channel_id: "ch".into(),
-                choice,
-                expected_revision: None,
-            },
-        ],
+        drafts.len(),
+        1,
         "read-only lacks an action, mods only isn't offered, a locked role isn't pressable"
     );
+    assert_eq!(drafts[0].preset, ChannelPreset::Announcement);
+    assert_eq!(drafts[0].post_role_ids, strings(&["mods"]));
+    assert!(drafts[0].members_can_attach);
 }
 
 #[gpui_kit::test]
 fn without_the_permission_nothing_is_sent(cx: &mut TestAppContext) {
-    let rig = overrides_rig(cx, overrides_view(false, vec![]));
+    let rig = overrides_rig(cx, current(overrides_view(false, vec![])));
     rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-private");
     rig.click(cx, "overrides-save");
     assert!(rig.events().is_empty());
     assert!(rig.has(cx, "overrides-locked"));
+}
+
+#[gpui_kit::test]
+fn an_older_server_is_said_and_offers_no_view(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, overrides_view(true, vec![]));
+    assert!(rig.has(cx, "overrides-old-server"));
+    rig.click(cx, "overrides-private");
+    assert!(!rig.has(cx, "view-roles"));
+    rig.click(cx, "overrides-save");
+    let drafts = saved(&rig.events());
+    assert_eq!(drafts[0].is_private, Some(true));
+}
+
+#[gpui_kit::test]
+fn a_private_channel_chooses_the_roles_that_see_it(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, current(overrides_view(true, vec![])));
+    assert!(!rig.has(cx, "overrides-old-server"));
+    assert!(!rig.has(cx, "view-roles"));
+    rig.click(cx, "overrides-private");
+    assert!(rig.has(cx, "view-roles"));
+    rig.click(cx, "view-role-mods");
+    rig.click(cx, "overrides-save");
+    let drafts = saved(&rig.events());
+    assert_eq!(drafts[0].is_private, Some(true));
+    assert_eq!(drafts[0].view.len(), 1);
+}
+
+#[gpui_kit::test]
+fn advanced_changes_are_made_locked_ones_not_and_cleared(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, current(overrides_view(true, vec![])));
+    rig.click(cx, "overrides-advanced");
+    assert!(rig.has(cx, "matrix"));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.set_target(Some("top".into()), cx))
+    });
+    // At or above the editor's own role: no deny.
+    rig.click(cx, "matrix-top-CREATE_MESSAGE-deny");
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.set_target(Some("mods".into()), cx))
+    });
+    rig.click(cx, "matrix-mods-CREATE_MESSAGE-deny");
+    rig.with(cx, |view, _, cx| {
+        assert!(view.read(cx).draft().is_some_and(|d| d.rows.is_some()));
+    });
+    // Below the fold of this window.
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.clear_target(cx))
+    });
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty(), "nothing left to save");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |e, cx| e.open_advanced(false, cx))
+    });
+    assert!(!rig.has(cx, "matrix"));
 }
 
 #[gpui_kit::test]
@@ -1030,18 +1109,14 @@ fn a_saved_choice_follows_the_new_stored_set(cx: &mut TestAppContext) {
             false,
         )],
     );
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |e, cx| e.set_overwrites(busy, cx))
-    });
-    let mut saved = overrides_view(true, vec![]);
-    saved.detected = detected(ChannelPreset::Announcement, &["mods"], false);
-    saved.op = with_ends(
-        saved.op,
+    show(&rig, cx, busy);
+    let mut done = overrides_view(true, vec![]);
+    done.detected = detected(ChannelPreset::Announcement, &["mods"], false);
+    done.op = with_ends(
+        done.op,
         &[(AdminActionKind::ReplaceOverwrites, Some("ch"), 1, false)],
     );
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |e, cx| e.set_overwrites(saved, cx))
-    });
+    show(&rig, cx, done);
     rig.clear();
     rig.click(cx, "overrides-save");
     assert!(rig.events().is_empty(), "nothing left to save");
@@ -1054,16 +1129,11 @@ fn revised(revision: &str) -> ChannelOverwritesView {
     }
 }
 
-/// The `expected_revision` of every save sent so far.
+/// The revision each save sent so far expects.
 fn expected_revisions(events: &[ChannelOverridesEvent]) -> Vec<Option<String>> {
-    events
-        .iter()
-        .filter_map(|event| match event {
-            ChannelOverridesEvent::Save {
-                expected_revision, ..
-            } => Some(expected_revision.clone()),
-            ChannelOverridesEvent::Preview { .. } | ChannelOverridesEvent::Retry => None,
-        })
+    saved(events)
+        .into_iter()
+        .map(|draft| draft.base.revision)
         .collect()
 }
 
@@ -1072,9 +1142,7 @@ fn a_save_expects_the_set_the_choice_started_from(cx: &mut TestAppContext) {
     let rig = overrides_rig(cx, revised("one"));
     rig.click(cx, "preset-announcement");
     // Someone else saves while the choice is unsaved.
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |e, cx| e.set_overwrites(revised("two"), cx))
-    });
+    show(&rig, cx, revised("two"));
     rig.click(cx, "overrides-save");
     assert_eq!(expected_revisions(&rig.events()), [Some("one".to_owned())]);
 
@@ -1095,9 +1163,7 @@ fn a_save_expects_the_set_the_choice_started_from(cx: &mut TestAppContext) {
     if let Some(error) = refused.op.actions[0].error.as_mut() {
         error.code = "CONFLICT".into();
     }
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |e, cx| e.set_overwrites(refused, cx))
-    });
+    show(&rig, cx, refused);
     rig.clear();
     assert!(rig.has(cx, "roles-overrides-conflict-action"));
     rig.click(cx, "overrides-save");
@@ -1125,9 +1191,7 @@ fn use_theirs_fills_the_choice_from_the_stored_set(cx: &mut TestAppContext) {
     if let Some(error) = refused.op.finished[0].error.as_mut() {
         error.code = "CONFLICT".into();
     }
-    rig.with(cx, |view, _, cx| {
-        view.update(cx, |e, cx| e.set_overwrites(refused, cx))
-    });
+    show(&rig, cx, refused);
     rig.click(cx, "roles-overrides-conflict-action");
     assert!(!rig.has(cx, "roles-overrides-conflict-action"));
     rig.clear();
@@ -1333,14 +1397,10 @@ fn normal_is_open_without_attach_files_but_attaching_cant_be_turned_off(cx: &mut
     rig.click(cx, "preset-normal");
     rig.click(cx, "overrides-attach");
     rig.click(cx, "overrides-save");
-    let events = rig.events();
-    let saved = events.iter().find_map(|event| match event {
-        ChannelOverridesEvent::Save { choice, .. } => Some(choice.clone()),
-        _ => None,
-    });
-    let saved = saved.expect("Normal was chosen and saved");
-    assert_eq!(saved.card, Card::Normal);
-    assert!(saved.members_can_attach);
+    let drafts = saved(&rig.events());
+    let draft = drafts.first().expect("Normal was chosen and saved");
+    assert_eq!(draft.preset, ChannelPreset::Normal);
+    assert!(draft.members_can_attach);
 }
 
 /// `revised("two")` with the save just sent refused because the set changed.
@@ -1363,16 +1423,6 @@ fn refused_as_changed(rereading: bool) -> ChannelOverwritesView {
         error.as_mut().expect("failed").code = "CONFLICT".into();
     }
     view
-}
-
-fn show(
-    rig: &Rig<ChannelOverrides, ChannelOverridesEvent>,
-    cx: &mut TestAppContext,
-    view: ChannelOverwritesView,
-) {
-    rig.with(cx, |editor, _, cx| {
-        editor.update(cx, |e, cx| e.set_overwrites(view, cx))
-    });
 }
 
 #[gpui_kit::test]
@@ -1418,8 +1468,8 @@ fn a_set_that_cant_be_read_is_said_and_can_be_tried_again(cx: &mut TestAppContex
     assert!(rig.has(cx, "roles-overrides-conflict-action"));
     rig.with(cx, |editor, _, cx| {
         assert_eq!(
-            editor.read(cx).choice().map(|choice| choice.card),
-            Some(Card::Announcement)
+            editor.read(cx).draft().map(|draft| draft.preset),
+            Some(ChannelPreset::Announcement)
         );
     });
 }
@@ -1437,4 +1487,126 @@ fn choosing_the_stored_set_ends_the_refusal_for_good(cx: &mut TestAppContext) {
         !rig.has(cx, "roles-overrides-conflict"),
         "an old alert doesn't come back"
     );
+}
+
+#[gpui_kit::test]
+fn a_refusal_stays_said_when_theirs_already_has_my_change(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    let written = rig.with(cx, |editor, _, cx| {
+        editor.read(cx).preview().expect("loaded").overwrites
+    });
+    rig.click(cx, "overrides-save");
+    rig.clear();
+    let mut theirs = refused_as_changed(false);
+    theirs.overwrites = written;
+    theirs.preset = ChannelPreset::Announcement;
+    theirs.detected = detected(ChannelPreset::Announcement, &[], false);
+    show(&rig, cx, theirs);
+    assert!(rig.has(cx, "roles-overrides-conflict"), "still said");
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty(), "nothing of mine is left");
+}
+
+#[gpui_kit::test]
+fn a_half_saved_change_moves_the_draft_onto_what_is_stored(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.click(cx, "overrides-save");
+    rig.clear();
+    let mut half = refused_as_changed(false);
+    for error in [
+        &mut half.op.actions[0].error,
+        &mut half.op.finished[0].error,
+    ] {
+        let error = error.as_mut().expect("failed");
+        error.code = "UNKNOWN".into();
+        error.message = SAVED_CHANNEL_NOT_PERMISSIONS.into();
+    }
+    show(&rig, cx, half);
+    assert!(!rig.has(cx, "roles-overrides-conflict"));
+    press_save(&rig, cx);
+    assert_eq!(expected_revisions(&rig.events()), [Some("two".to_owned())]);
+}
+
+#[gpui_kit::test]
+fn save_is_gone_while_core_cant_edit_the_set(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.clear();
+    rig.with(cx, |editor, _, cx| {
+        editor.update(cx, |e, cx| e.set_overwrites(revised("one"), None, cx))
+    });
+    assert!(!rig.has(cx, "overrides-save"));
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+    // The choice is still there when it can be edited again.
+    show(&rig, cx, revised("one"));
+    rig.click(cx, "overrides-save");
+    assert_eq!(saved(&rig.events()).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_clean_merge_says_nothing_of_mine_is_left(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    let written = rig.with(cx, |editor, _, cx| {
+        editor.read(cx).preview().expect("loaded").overwrites
+    });
+    rig.click(cx, "overrides-save");
+    let message = |rig: &Rig<ChannelOverrides, ChannelOverridesEvent>, cx: &mut TestAppContext| {
+        rig.with(cx, |editor, _, cx| editor.read(cx).conflict_message())
+    };
+    let mut theirs = refused_as_changed(false);
+    theirs.overwrites = written;
+    theirs.preset = ChannelPreset::Announcement;
+    theirs.detected = detected(ChannelPreset::Announcement, &[], false);
+    show(&rig, cx, theirs);
+    assert_eq!(
+        message(&rig, cx).as_deref(),
+        Some(ACCESS_CONFLICT_NOTHING_LEFT)
+    );
+}
+
+#[gpui_kit::test]
+fn use_theirs_puts_the_private_switch_back(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.with(cx, |editor, _, cx| {
+        editor.update(cx, |e, cx| e.set_private(true, cx))
+    });
+    rig.click(cx, "overrides-save");
+    show(&rig, cx, refused_as_changed(false));
+    rig.click(cx, "roles-overrides-conflict-action");
+    assert_eq!(
+        rig.with(cx, |editor, _, cx| editor
+            .read(cx)
+            .draft()
+            .and_then(|draft| draft.is_private)),
+        None
+    );
+    rig.clear();
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_role_still_loading_is_said_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.with(cx, |editor, _, cx| {
+        let view = revised("one");
+        let (mut rules, base) = access_for(&view);
+        rules.role_unknown = true;
+        editor.update(cx, |e, cx| e.set_overwrites(view, Some((rules, base)), cx))
+    });
+    assert!(!rig.has(cx, "overrides-save"));
+    rig.clear();
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+    rig.click(cx, "overrides-role-loading-action");
+    assert_eq!(rig.events(), [ChannelOverridesEvent::Retry]);
+    show(&rig, cx, revised("one"));
+    rig.clear();
+    rig.click(cx, "overrides-save");
+    assert_eq!(saved(&rig.events()).len(), 1, "the choice waited");
 }

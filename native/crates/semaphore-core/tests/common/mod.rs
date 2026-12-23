@@ -672,6 +672,17 @@ impl CommunitiesBackend for FakeBackend {
         }))
     }
 
+    async fn membership_controller_find_viewers_for_channel(
+        &self,
+        channel_id: String,
+        limit: Option<i64>,
+        token: Option<String>,
+    ) -> BackendResult<wire::PaginatedMembershipsResponseDto> {
+        let limit = limit.map(|n| n.to_string()).unwrap_or_default();
+        let token = token.unwrap_or_default();
+        self.w4.run("viewers", &[&channel_id, &limit, &token]).await
+    }
+
     async fn membership_controller_find_all_for_community(
         &self,
         _: String,
