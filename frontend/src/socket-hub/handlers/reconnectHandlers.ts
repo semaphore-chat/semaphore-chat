@@ -7,6 +7,7 @@ import {
   presenceControllerGetBulkPresenceQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 import type { PaginatedMessagesResponseDto } from '../../api-client/types.gen';
+import { checkForUpdate } from '../../utils/swUpdate';
 import { isDetachedFromLiveEdge } from '../../utils/messageCacheUpdaters';
 import { threadFromKey } from '../../utils/messagePages';
 import { markStale, startResync } from '../messageSync';
@@ -18,6 +19,9 @@ import { scheduleOnlineRefetch } from './roleStylesCache';
  * caches that may have missed updates during the disconnect gap.
  */
 export function handleReconnect(queryClient: QueryClient): void {
+  // A reconnect is the usual sign the server restarted, perhaps into a new version
+  checkForUpdate();
+
   // The lists around the messages, friend requests with their badge and alerts included, once per burst of reconnects.
   scheduleListsRefetch(queryClient);
 

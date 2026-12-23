@@ -1,9 +1,12 @@
 /**
- * Service-worker update coordination.
+ * Owns the service worker's registration and its updates.
  *
- * `registerSW` runs in main.tsx, outside the React tree, so we need a small
- * module-level store to bridge the "an update is waiting" signal into a React
- * component (UpdateToast). It holds:
+ * `startServiceWorker` runs from main.tsx, outside the React tree, so a small
+ * module-level store bridges the "an update is waiting" signal into React
+ * (UpdateToast, the new shell's banner). A browser only looks for a new worker
+ * on a navigation, and a hash change is not one, so this also asks: hourly,
+ * when the tab becomes visible and after a socket reconnect, at most once in
+ * 10 minutes. It holds:
  *   - the `updateSW` callback returned by registerSW (calling it with `true`
  *     posts SKIP_WAITING to the waiting SW and reloads once it activates),
  *   - an `updateAvailable` flag set from registerSW's `onNeedRefresh`,
@@ -16,6 +19,14 @@
 
 type UpdateSWFn = (reloadPage?: boolean) => Promise<void>;
 type Listener = () => void;
+type RegisterSW = typeof import('virtual:pwa-register').registerSW;
+
+const CHECK_EVERY_MS = 60 * 60 * 1000;
+const CHECK_GAP_MS = 10 * 60 * 1000;
+
+let registration: ServiceWorkerRegistration | null = null;
+let lastCheck = 0;
+let stopChecking: (() => void) | null = null;
 
 let updateSW: UpdateSWFn | null = null;
 let updateAvailable = false;
@@ -26,9 +37,47 @@ function notify(): void {
   listeners.forEach((listener) => listener());
 }
 
-/** Register the callback returned by vite-plugin-pwa's registerSW. */
+/** What applying the waiting update calls (vite-plugin-pwa's `updateSW`). */
 export function setUpdateSW(fn: UpdateSWFn): void {
   updateSW = fn;
+}
+
+/** Registers the service worker through vite-plugin-pwa's `registerSW` and keeps looking for a new one. */
+export function startServiceWorker(registerSW: RegisterSW): void {
+  const update = registerSW({
+    immediate: true,
+    onNeedRefresh() {
+      setUpdateAvailable(true);
+    },
+    onRegisteredSW(_url, registered) {
+      if (registered) watch(registered);
+    },
+  });
+  setUpdateSW(update);
+}
+
+/** Asks the server for a newer worker, unless it was asked in the last 10 minutes. */
+export function checkForUpdate(): void {
+  if (!registration || Date.now() - lastCheck < CHECK_GAP_MS) return;
+  lastCheck = Date.now();
+  // Offline or mid-deploy: the next trigger asks again
+  void registration.update().catch(() => undefined);
+}
+
+function watch(registered: ServiceWorkerRegistration): void {
+  stopChecking?.();
+  registration = registered;
+  // Registering just looked
+  lastCheck = Date.now();
+  const timer = setInterval(checkForUpdate, CHECK_EVERY_MS);
+  const onVisible = () => {
+    if (document.visibilityState === 'visible') checkForUpdate();
+  };
+  document.addEventListener('visibilitychange', onVisible);
+  stopChecking = () => {
+    clearInterval(timer);
+    document.removeEventListener('visibilitychange', onVisible);
+  };
 }
 
 /** Mark that a new service worker is waiting (registerSW onNeedRefresh). */
@@ -63,7 +112,7 @@ export function shouldShowUpdate(): boolean {
 
 /**
  * Apply the waiting update: triggers skipWaiting + reload. Rejects if
- * registerSW hasn't wired a callback yet (e.g. Electron, or before
+ * the worker isn't registered yet (e.g. Electron, or before
  * registration) so callers can reset their pending UI state.
  */
 export async function applyUpdate(): Promise<void> {
@@ -81,6 +130,9 @@ export function subscribeSwUpdate(listener: Listener): () => void {
 
 /** Test-only: reset all module state. */
 export function _resetSwUpdateForTests(): void {
+  stopChecking?.();
+  stopChecking = null;
+  registration = null;
   updateSW = null;
   updateAvailable = false;
   deferred = false;
