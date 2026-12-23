@@ -235,6 +235,7 @@ open class CallService : Service() {
             AppLog.d(TAG, "call service stop reason=foreground_refused")
             startAnswered()
             end()
+            refusals.value += 1
             return START_NOT_STICKY
         }
         running = true
@@ -423,6 +424,10 @@ open class CallService : Service() {
          */
         private val downgraded = MutableStateFlow(false)
         val micDowngraded: StateFlow<Boolean> = downgraded.asStateFlow()
+
+        /** Counts the starts the system refused outright: the service did not take the call. */
+        private val refusals = MutableStateFlow(0)
+        val startsRefused: StateFlow<Int> = refusals.asStateFlow()
 
         /** Whether the service is started (read by the tests). */
         @Volatile

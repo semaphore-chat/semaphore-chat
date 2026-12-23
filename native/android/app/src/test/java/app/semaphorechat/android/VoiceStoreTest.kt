@@ -362,6 +362,7 @@ class VoiceStoreTest {
         }
 
         override val micDowngraded = kotlinx.coroutines.flow.MutableStateFlow(false)
+        override val startsRefused = kotlinx.coroutines.flow.MutableStateFlow(0)
 
         override val volumes: ParticipantVolumeStorage = MemoryParticipantVolumes()
     }
@@ -547,6 +548,23 @@ class VoiceStoreTest {
         runCurrent()
         assertEquals(AnsweredJoin.Failed, result.await())
         assertEquals(0, core.dmJoins.size)
+    }
+
+    @Test
+    fun aCallItsServiceWouldNotTakeIsLeftAndSaysSo() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        platform.startsRefused.value++
+        runCurrent()
+        assertEquals(1, core.leaves)
+        assertNull(voice.call.value)
+        assertEquals(SERVICE_REFUSED, voice.joinError.value?.message)
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(2, core.dmJoins.size)
     }
 
     // ----- push to talk and the camera flip ---------------------------------------------------

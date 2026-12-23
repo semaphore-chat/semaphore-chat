@@ -265,6 +265,9 @@ interface CallPlatform {
     /** [CallService.micDowngraded]: the mic foreground type was refused after the start. */
     val micDowngraded: StateFlow<Boolean>
 
+    /** [CallService.startsRefused]: a start that was taken, and then refused the foreground. */
+    val startsRefused: StateFlow<Int> get() = MutableStateFlow(0)
+
     /** Where this device keeps the volumes set per person; null keeps them in memory only. */
     val volumes: ParticipantVolumeStorage? get() = null
 
@@ -301,6 +304,8 @@ class AndroidCallPlatform(private val context: Context) : CallPlatform {
         withContext(UiDispatcher) { CallService.updateOnHold(context, onHold) }
 
     override val micDowngraded: StateFlow<Boolean> get() = CallService.micDowngraded
+
+    override val startsRefused: StateFlow<Int> get() = CallService.startsRefused
 }
 
 /**
@@ -738,6 +743,8 @@ const val DETAILS_REFRESH_MS = 1_000L
 /** How long an answer waits to hear that its call is still on. */
 const val ANSWER_CHECK_MS = 8_000L
 
+const val SERVICE_REFUSED = "Android would not keep the call running, so it was left."
+
 const val ANSWER_UNCHECKED = "Couldn't check that the call is still on."
 
 /**
@@ -831,6 +838,9 @@ class VoiceStore(
     }
 
     private var retryTarget: RetryTarget? = null
+
+    /** The latest join or retry, for the alert of a call the service would not take. */
+    private var lastTarget: RetryTarget? = null
 
     /** The open details sheet's refresh loop; null while it is closed. */
     private var detailsLoop: Job? = null
@@ -971,6 +981,9 @@ class VoiceStore(
                 .collectMerged { refresh() }
         }
         work.launch { refresh() }
+        // Without its service the call dies, silently, once the app is off screen: say so instead.
+        val refusedBefore = platform.startsRefused.value
+        work.launch { platform.startsRefused.filter { it != refusedBefore }.collect { serviceRefused() } }
         // Route changes (a headset, Telecom's endpoint) update the bar's output and an open sheet.
         work.launch { outputs.changes.collect { if (callState.value != null) refresh() } }
         // The input mode is live: changing it in Settings updates the bar, and leaving push to
@@ -1336,6 +1349,7 @@ class VoiceStore(
         }
         val name = dm?.name ?: prejoinState.value?.roomName.orEmpty()
         val video = dm?.video == true
+        lastTarget = RetryTarget.Join(dm, muted, micAllowed)
         // Before anything shows a join: without the service there is none.
         if (answered != null && !startService(name, micAllowed, muted)) {
             attempt.value = null
@@ -1639,6 +1653,14 @@ class VoiceStore(
         stopServiceUnlessJoinedAgain(left)
     }
 
+    private suspend fun serviceRefused() {
+        if (attempt.value == null && callState.value == null) return
+        serviceUp = false
+        leaveCall()
+        retryTarget = lastTarget
+        joinErrorState.value = JoinFailureNotice(kind = null, fallback = SERVICE_REFUSED)
+    }
+
     /** Retry a call that ended on its own, as core said it was left (same mute, same deafen). */
     fun retry() {
         work.launch {
@@ -1649,6 +1671,7 @@ class VoiceStore(
             if (joining) return@launch
             val mine = JoinAttempt(ended.room)
             attempt.value = mine
+            lastTarget = RetryTarget.Ended(ended)
             val previous = Triple(callRoomName, lastMicAllowed, callVideo)
             callRoomName = ended.model.roomName
             callVideo = ended.room is DmCallRef && callVideo

@@ -126,6 +126,12 @@ class CallServiceRobolectricTest {
         }
     }
 
+    /** Refuses every foreground start. */
+    private class RefusedService : CallService() {
+        override fun startForegroundCompat(id: Int, notification: Notification, type: Int): Unit =
+            throw SecurityException("not now")
+    }
+
     private class NoCoreActions : CoreActions {
         override suspend fun answer(dm: String, video: Boolean, held: Boolean) = Unit
         override suspend fun decline(dm: String, token: String?) = Unit
@@ -401,6 +407,15 @@ class CallServiceRobolectricTest {
         // Listen-only: no mute action, since there is no mic.
         val shown = checkNotNull(shadowOf(service).lastForegroundNotification)
         assertNull(muteLabel(shown))
+    }
+
+    @Test
+    fun aRefusedStartIsSaid() {
+        val before = CallService.startsRefused.value
+        val service = Robolectric.buildService(RefusedService::class.java, startIntent()).create().get()
+        service.onStartCommand(startIntent(), 0, 1)
+        assertEquals(before + 1, CallService.startsRefused.value)
+        assertFalse(CallService.running)
     }
 
     @Test
