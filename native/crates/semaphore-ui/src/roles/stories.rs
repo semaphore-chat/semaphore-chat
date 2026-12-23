@@ -698,7 +698,7 @@ fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
     let mut refused = failed(
         K::ReplaceOverwrites,
         Some("ch-1"),
-        "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
+        ACCESS_CONFLICT,
     );
     if let Some(error) = refused.error.as_mut() {
         error.code = "CONFLICT".into();

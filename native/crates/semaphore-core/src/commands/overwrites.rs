@@ -29,7 +29,7 @@ const MANAGE: &str = "MANAGE_CHANNEL_PERMISSIONS";
 
 /// What a refused save says: the editor keeps the draft and shows what is stored now.
 pub const ACCESS_CONFLICT: &str =
-    "Someone else changed this channel's permissions. Check them, then save again.";
+    "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.";
 
 /// What a save that only half landed says (an older server takes the privacy apart).
 pub const SAVED_CHANNEL_NOT_PERMISSIONS: &str =
@@ -531,7 +531,8 @@ impl Context {
             self.role(id).is_some() || to.rows.iter().any(|row| target_of(row) == Some(id))
         };
         let was = &draft.base.rows;
-        let mine = self.drafted_rows(draft);
+        // Everything this draft would save, the allows kept for the roles above included.
+        let mine = draft_set(draft, &self.roles, &self.actor).rows;
         let mut merged = to.rows.clone();
         for row in was.iter().chain(&mine) {
             let target = target_of(row);

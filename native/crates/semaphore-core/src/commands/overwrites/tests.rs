@@ -533,6 +533,22 @@ fn a_merge_drops_a_deleted_roles_row_and_keeps_a_new_roles() {
     assert!(!context.preview(&merged).dirty);
 }
 
+/// What this user changed is everything their save would write, the allows that keep the roles
+/// above them included, as on the web.
+#[test]
+fn a_merge_counts_the_kept_allows_as_mine() {
+    let context = context(true);
+    let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
+    let kept = context.preview(&mine).kept_role_ids;
+    let above = kept.first().expect("a role above gets an allow").clone();
+    let base = theirs(&mine, vec![role_row(&above, &[], &[CREATE])], false);
+    let merged = context.rebase(&mine, base);
+    assert_eq!(
+        state_in(&context, &merged, &above, CREATE),
+        OverrideState::Allow
+    );
+}
+
 // --- Coverage the review named ---
 
 #[test]
