@@ -288,6 +288,7 @@ class Answering(
         // Before the state goes, so an ended answer's ring doesn't sound again meanwhile.
         turn.ended?.let { (answer, how) -> finish(answer, how) }
         val now = turn.answer
+        // Before ringChanged(), which withdraws the ring: the ring screen relies on this order (#1539).
         state.value = now
         if (now == null || before?.step?.javaClass != now.step.javaClass || turn.ended != null) restartTimer(now)
         if ((before == null) != (now == null) || turn.ended != null) actions.ringChanged()

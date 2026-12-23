@@ -3,6 +3,7 @@
 package app.semaphorechat.android
 
 import android.app.Application
+import app.semaphorechat.android.telecom.Answer
 import app.semaphorechat.android.telecom.AnswerActions
 import app.semaphorechat.android.telecom.AnswerEvent
 import app.semaphorechat.android.telecom.Answering
@@ -154,4 +155,33 @@ class IncomingCallActivityRobolectricTest {
         idle()
         assertEquals(1, joins())
     }
+
+    /**
+     * A headset answer while the screen is still opening: the answer and the ring's end arrive with
+     * the main thread busy, so no `idle()` between them or since the screen was built (#1539).
+     */
+    private fun answeredWhileOpening(resumed: Boolean) {
+        val screen = Robolectric.buildActivity(IncomingCallActivity::class.java, IncomingCallNotification.answeringIntent(app, ring)).create()
+        if (resumed) screen.start().resume()
+        try {
+            Answers.state.value = Answer(ring, false)
+            ActiveRings.gone(ring.dmGroupId)
+            idle()
+            assertFalse("closed itself under the answer", screen.get().isFinishing)
+            Answers.state.value = null
+            idle()
+            assertTrue("it still closes when all is over", screen.get().isFinishing)
+        } finally {
+            Answers.state.value = null
+            // A screen left resumed would count as one of ours in the next test.
+            if (resumed) screen.pause().stop()
+            screen.destroy()
+        }
+    }
+
+    @Test
+    fun anAnswerWhileTheScreenIsCreatedKeepsIt() = answeredWhileOpening(resumed = false)
+
+    @Test
+    fun anAnswerWhileTheScreenIsResumedKeepsIt() = answeredWhileOpening(resumed = true)
 }
