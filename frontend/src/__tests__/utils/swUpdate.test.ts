@@ -1,7 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
   _resetSwUpdateForTests,
+  applyUpdate,
   checkForUpdate,
+  setUpdateDeferred,
   shouldShowUpdate,
   startServiceWorker,
 } from '../../utils/swUpdate';
@@ -9,7 +11,7 @@ import {
 const MINUTE = 60_000;
 
 /** vite-plugin-pwa's registerSW, as far as the module uses it. */
-function fakeRegister() {
+function fakeRegister(reload?: () => void) {
   const update = vi.fn(() => Promise.resolve());
   const updateSW = vi.fn(() => Promise.resolve());
   let options: Record<string, (...args: unknown[]) => void> = {};
@@ -17,7 +19,7 @@ function fakeRegister() {
     options = given as typeof options;
     return updateSW;
   });
-  startServiceWorker(registerSW as never);
+  startServiceWorker(registerSW as never, reload);
   options.onRegisteredSW?.('/sw.js', { update });
   return { update, updateSW, options: () => options };
 }
@@ -79,5 +81,56 @@ describe('looking for a new web version', () => {
 
   it('does nothing without a registration', () => {
     expect(() => checkForUpdate()).not.toThrow();
+  });
+});
+
+// A tab that had no worker when it loaded: the plugin's onNeedReload never runs there (workbox's isUpdate is false).
+describe('a new worker taking control of a tab that loaded without one', () => {
+  const serviceWorker = new EventTarget();
+  const takeControl = () => serviceWorker.dispatchEvent(new Event('controllerchange'));
+
+  beforeEach(() => {
+    // One tab only: no question to other tabs to wait for
+    vi.stubGlobal('BroadcastChannel', undefined);
+    Object.defineProperty(navigator, 'serviceWorker', { value: serviceWorker, configurable: true });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    _resetSwUpdateForTests();
+    delete (navigator as { serviceWorker?: unknown }).serviceWorker;
+  });
+
+  function tab() {
+    const reload = vi.fn();
+    return { reload, ...fakeRegister(reload) };
+  }
+
+  it('reloads once after the update was accepted', async () => {
+    const { reload, options } = tab();
+    await applyUpdate();
+    await applyUpdate();
+    takeControl();
+    takeControl();
+    // Where the plugin calls it too
+    options().onNeedReload();
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not reload without an accepted update', () => {
+    const { reload } = tab();
+    takeControl();
+    expect(reload).not.toHaveBeenCalled();
+  });
+
+  it('waits for the user when a call started meanwhile', async () => {
+    const { reload, updateSW } = tab();
+    await applyUpdate();
+    setUpdateDeferred(true);
+    takeControl();
+    expect(reload).not.toHaveBeenCalled();
+    setUpdateDeferred(false);
+    await applyUpdate();
+    expect(reload).toHaveBeenCalledTimes(1);
+    expect(updateSW).toHaveBeenCalledTimes(1);
   });
 });

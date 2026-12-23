@@ -47,6 +47,8 @@ let reloadPage = (): void => window.location.reload();
 /** The new worker already serves this page, which was in a call: a plain reload applies it. */
 let reloadPending = false;
 let held = false;
+/** A new worker reloads this page once. */
+let reloaded = false;
 
 let updateSW: UpdateSWFn | null = null;
 let updateAvailable = false;
@@ -55,6 +57,15 @@ const listeners = new Set<Listener>();
 
 function notify(): void {
   listeners.forEach((listener) => listener());
+}
+
+/** The new worker serves this page: reload it, or leave that to the user while in a call. */
+function takeOver(): void {
+  if (deferred) reloadPending = true;
+  else if (!reloaded) {
+    reloaded = true;
+    reloadPage();
+  }
 }
 
 /** What applying the waiting update calls (vite-plugin-pwa's `updateSW`). */
@@ -76,10 +87,7 @@ export function startServiceWorker(registerSW: RegisterSW, reload?: () => void):
     onNeedRefresh() {
       setUpdateAvailable(true);
     },
-    onNeedReload() {
-      if (deferred) reloadPending = true;
-      else reloadPage();
-    },
+    onNeedReload: takeOver,
     onRegisteredSW(_url, registered) {
       if (registered) watch(registered);
     },
@@ -191,6 +199,9 @@ export async function applyUpdate(): Promise<'applied' | 'held'> {
   if (!updateSW) {
     throw new Error('Service worker update callback not registered');
   }
+  // The plugin reloads only a tab that had a worker when it loaded, so watch for the new one here too. Added on an
+  // accepted update only: the first worker taking control reloads nothing. The same listener is not added twice.
+  navigator.serviceWorker?.addEventListener('controllerchange', takeOver, { once: true });
   await updateSW(true);
   return 'applied';
 }
@@ -211,6 +222,8 @@ export function _resetSwUpdateForTests(): void {
   deferred = false;
   reloadPending = false;
   held = false;
+  reloaded = false;
+  navigator.serviceWorker?.removeEventListener('controllerchange', takeOver);
   channel?.close();
   channel = null;
   reloadPage = () => window.location.reload();
