@@ -551,6 +551,20 @@ fn a_download_takes_the_trim_and_nothing_captures_without_a_buffer(cx: &mut Test
     assert_eq!(rig.events(), [CaptureEvent::Close]);
 }
 
+/// The library with players for its clips.
+fn library_with_players(
+    cx: &mut TestAppContext,
+    width: f32,
+) -> crate::dms::rig::Rig<ClipLibrary, ClipEvent> {
+    use crate::player::fake::{FakeOpener, Script};
+    let (opener, _) = FakeOpener::rc(Script::video());
+    rig(cx, width, move |window, cx| {
+        let players =
+            crate::player::Players::new(opener, crate::voice::VideoFrames::for_window(window));
+        ClipLibrary::new(true, Some(players), cx)
+    })
+}
+
 /// A clip playing in a window `width` wide: the player, and whether Full screen is drawn whole
 /// inside the clip's card.
 fn clip_playing(
@@ -560,13 +574,7 @@ fn clip_playing(
     crate::dms::rig::Rig<ClipLibrary, ClipEvent>,
     gpui_kit::Entity<crate::player::VideoPlayer>,
 ) {
-    use crate::player::fake::{FakeOpener, Script};
-    let (opener, _) = FakeOpener::rc(Script::video());
-    let rig = rig(cx, width, move |window, cx| {
-        let players =
-            crate::player::Players::new(opener, crate::voice::VideoFrames::for_window(window));
-        ClipLibrary::new(true, Some(players), cx)
-    });
+    let rig = library_with_players(cx, width);
     let player = rig.with(cx, |library, _, cx| {
         library.update(cx, |library, cx| {
             library.set_view(ready(vec![clip("a", false)]), cx);
@@ -596,6 +604,31 @@ fn a_clip_goes_full_screen_from_its_card_at_any_width(cx: &mut TestAppContext) {
         assert!(
             rig.with(cx, |_, _, cx| player.read(cx).is_expanded()),
             "at {width}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_long_file_name_stays_inside_the_preview(cx: &mut TestAppContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    for width in [262., 420., 1000.] {
+        let rig = library_with_players(cx, width);
+        rig.with(cx, |library, _, cx| {
+            library.update(cx, |library, cx| {
+                let mut long = clip("a", false);
+                long.filename = format!("{}.mp4", "ranked finals ".repeat(12));
+                library.set_view(ready(vec![long]), cx)
+            })
+        });
+        let (label, card) = rig.with(cx, |_, window, _| {
+            (
+                window.find("player-caption").bounds(),
+                window.find("clip-card-a").bounds(),
+            )
+        });
+        assert!(
+            label.right() <= card.right(),
+            "at {width}: {label:?} runs out of {card:?}"
         );
     }
 }

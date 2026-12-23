@@ -650,14 +650,11 @@ impl VideoPlayer {
             self.source.filename,
             crate::format::file_size(self.source.size)
         );
-        div()
+        let pill = div()
             .id("player-caption")
             .test_support()
             .aria_label(label)
-            .absolute()
-            .left(px(8.))
-            .bottom(px(8.))
-            .max_w(px((self.size.0 - 16.).max(0.)))
+            .min_w_0()
             .flex()
             .items_center()
             .gap(px(6.))
@@ -673,10 +670,18 @@ impl VideoPlayer {
                     .truncate()
                     .child(text(Variant::Caption, self.source.filename.clone())),
             )
-            .child(text(
+            .child(div().flex_none().child(text(
                 Variant::Caption,
                 crate::format::file_size(self.source.size),
-            ))
+            )));
+        // Inside the tile as drawn, which a card may make narrower than the video asks for.
+        div()
+            .absolute()
+            .left(px(8.))
+            .right(px(8.))
+            .bottom(px(8.))
+            .flex()
+            .child(pill)
             .into_any_element()
     }
 
