@@ -63,6 +63,38 @@ published in one codec (H.264 for screen shares) that viewers who can't decode i
 | `src/rtc_engine/rtc_session.rs`, `src/rtc_engine/mod.rs` | `create_backup_sender` over a bare libwebrtc track (it doesn't replace the primary's bitrate figure for the offer). The primary's codec preferences list the backup codec after the primary | The SFU lets a viewer fall back only to codecs the primary's media section negotiated; the sender still encodes the first, the primary. Under the `Regression` policy the SFU can also move the primary sender itself to the backup codec |
 | `src/rtc_engine/rtc_session.rs`, `Cargo.toml` | Feature `semaphore-test-hooks`: `rtc_engine::receive_codec_filter::set(&["h264"])` stops new single-PC connections offering to receive those codecs | `tests/backup_codec.rs` needs a viewer that can't decode H.264. Only that test's dev-dependency turns the feature on |
 
+### Ours: the start bitrate stays out of the sections we receive on
+
+Marked `Semaphore patch`, in `src/rtc_engine/peer_transport.rs`. Upstream (still on its `main`,
+2026-12-22) writes `x-google-start-bitrate` into every video codec of the first offer that carries
+our video. On a single peer connection that offer also holds the sections we receive on, so
+publishing changed their codec parameters, and libwebrtc rebuilt the receive stream of every remote
+video (`WebRtcVideoReceiveStream::ReconfigureCodecs` compares decoders with their parameters). It
+happened once per connection, with the first camera or share, because the hint is written once.
+
+In M150 that can lose the picture. `Call::DeliverRtpPacket` finds a packet's stream on the network
+thread and hands it to the worker thread, which is busy rebuilding. The packet then has no stream,
+`MaybeCreateDefaultReceiveStream` tries to add one for an SSRC that exists, fails, and still calls
+`SetSink(ssrc, default_sink_)` with no default sink. The remote video is decoded and not drawn
+("VideoReceiveStreamInterface not connected to a VideoSink") until it is subscribed again. That last
+step is read from libwebrtc's source and matches a 0.14.1 user's log line by line; it is a race that
+48 calls against a local server, with software codecs, didn't hit. The rebuild happened in every one.
+
+`munge_senders_start_bitrate` writes the hint only into video sections that may send
+(not `recvonly` or `inactive`), so receive streams aren't touched. `tests/share_while_watching.rs` in
+`semaphore-media-livekit` (run by `proof/test-voice.sh`, also in PR CI) watches a video while our
+share or camera starts and stops: every picture must go on, from a receive stream that was not
+rebuilt. On a rebase that loses this hunk, it fails. `tests/start_bitrate_hint.rs` checks which
+sections get the hint, through `rtc_engine::munge_senders_start_bitrate` (feature
+`semaphore-test-hooks`); it needs no server.
+
+The first video offer therefore gives one payload type different parameters in different sections of
+the bundle. libwebrtc logs that as an error, "Bundled payload type collision: A BUNDLE group
+contains a codec collision between ...", and carries on. It refuses the description only with the
+field trial `WebRTC-SdpBundlePayloadTypeCollisionCheck`, which we don't set (Opus has the same
+mismatch in every offer). If a libwebrtc bump turns that check on, `set_local_description` fails and
+the first share or camera with it, so look for that line and the trial at each bump.
+
 ### Ours: the publisher connection's maximum bitrate
 
 Marked `Semaphore patch`. `RoomOptions::publisher_max_bitrate_bps` (default `None`, upstream's
