@@ -149,6 +149,21 @@ class CallTapCoreJvmTest {
     @Test
     fun anAnswerToARingThatRanOutMeanwhileIsStillAnswered() = answered(ring(-1_000))
 
+    /** Tapped with no network: the session came back long after, and the mic must not open by itself. */
+    @Test
+    fun anAnswerThatWaitedLongerThanARingOnlyOpensTheDm() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        session { core, model ->
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("signed in") { model.server != null }
+            val tap = CallTap(ring(-1_000), answer = true).apply { tappedAtMs -= RING_MS + 1_000 }
+            model.callTapped(tap)
+            until("the DM") { model.navigator.top == Route.Dm(dm) }
+            assertNull("nothing to join", model.answerRequest.value)
+            assertNull("nor is the call said to be over", model.linkNotice.value)
+        }
+    }
+
     @Test
     fun anAnswerToARingThatRanOutAndWasCancelledJoinsNothing() {
         val ring = ring(-1_000)

@@ -868,6 +868,11 @@ class AppModel(
 
     private fun goCall(tap: CallTap) {
         val ring = tap.ring
+        // Held too long (no network, say): the DM opens, and no call is joined out of the blue.
+        if (tap.stale(System.currentTimeMillis())) {
+            openDm(ring.dmGroupId)
+            return
+        }
         // A cancel push said this call was over, before or after the tap.
         val cancelled = tap.answer &&
             CancelledRings.cancelled(ring, heldRing(ring.dmGroupId)?.startedAtMs?.toLong(), System.currentTimeMillis())
@@ -1607,7 +1612,13 @@ private fun savedConnectState(url: String, notice: String? = null): ConnectState
 }
 
 /** A ring's notification tapped: the ring, and whether it was Answer. */
-data class CallTap(val ring: Ring, val answer: Boolean)
+data class CallTap(val ring: Ring, val answer: Boolean) {
+    /** When it was tapped: it may wait for the session (the app starting, or no network). */
+    internal var tappedAtMs: Long = System.currentTimeMillis()
+
+    /** An Answer nobody expects to join any more: it waited longer than a call rings. */
+    fun stale(nowMs: Long): Boolean = answer && nowMs - tappedAtMs > RING_MS
+}
 
 /** An Answer the screen carries out: the DM whose call to join, and its name for the call screen. */
 data class AnswerRequest(
