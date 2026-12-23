@@ -161,6 +161,7 @@ describe('DM call ring pushes (e2e)', () => {
     await waitFor(() => sentTo('bob', 'DM_CALL_CANCEL').length === 1);
     expect(sentTo('bob', 'DM_CALL_CANCEL')[0].payload.data).toMatchObject({
       reason: 'declined',
+      startedAt: sentTo('bob', 'DM_CALL_RING')[0].payload.data.startedAt,
     });
 
     // Idempotent
@@ -188,7 +189,11 @@ describe('DM call ring pushes (e2e)', () => {
     await waitFor(() => sentTo('carol', 'DM_CALL_CANCEL').length === 1);
 
     const [cancel] = sentTo('carol', 'DM_CALL_CANCEL');
-    expect(cancel.payload.data).toMatchObject({ reason: 'ended', v: 1 });
+    expect(cancel.payload.data).toMatchObject({
+      reason: 'ended',
+      v: 1,
+      startedAt: sentTo('carol', 'DM_CALL_RING')[0].payload.data.startedAt,
+    });
     expect(cancel.payload.title).toMatch(/^Missed call from /);
     expect(cancel.payload.tag).toBe(`dm-call:${carolAndAlice}`);
     expect(cancel.options).toMatchObject({ urgency: 'high', TTL: 86_400 });

@@ -28,6 +28,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.data.PushMessage
+import uniffi.semaphore.CallCancelReason
+import uniffi.semaphore.PushedCallCancel
 
 /**
  * A DM call's pushes (#1001) in a process with no core, against Android's NotificationManager: the
@@ -58,10 +60,10 @@ class CallPushRobolectricTest {
                  "startedAt":$startedAt,"expiresAt":${startedAt + RING_MS},"declineToken":"tok-1"}}
     """.trimIndent().toByteArray()
 
-    private fun cancel(reason: String) = """
+    private fun cancel(reason: String, startedAt: Long? = null) = """
         {"title":"Missed call from Priya","body":"Voice call","tag":"dm-call:$dm",
          "data":{"type":"DM_CALL_CANCEL","v":1,"directMessageGroupId":"$dm",
-                 "reason":"$reason","callerName":"Priya"}}
+                 "reason":"$reason","callerName":"Priya"${startedAt?.let { ""","startedAt":$it""" }.orEmpty()}}}
     """.trimIndent().toByteArray()
 
     private fun service() = Robolectric.buildService(SemaphorePushService::class.java).create().get()
@@ -157,6 +159,45 @@ class CallPushRobolectricTest {
             service().onMessage(PushMessage(cancel(reason), true), INSTANCE_DEFAULT)
             assertTrue(reason, manager.activeNotifications.isEmpty())
         }
+    }
+
+    @Test
+    fun aLateCancelOfAnEarlierCallLeavesTheNewRing() {
+        val start = System.currentTimeMillis()
+        service().onMessage(PushMessage(ring(startedAt = start), true), INSTANCE_DEFAULT)
+        service().onMessage(PushMessage(cancel("ended", start - 5_000), true), INSTANCE_DEFAULT)
+        assertNotNull("still ringing", posted(IncomingCallNotification.tag(dm)))
+        assertEquals("tok-1", RingTokens.get(dm))
+        assertNotNull(LastPushedRing.held)
+        assertNotNull("the earlier call was missed", posted(IncomingCallNotification.missedTag(dm)))
+        // The notification alone still knows its call once the held ring is taken.
+        LastPushedRing.take()
+        service().onMessage(PushMessage(cancel("answered", start - 5_000), true), INSTANCE_DEFAULT)
+        assertNotNull(posted(IncomingCallNotification.tag(dm)))
+        service().onMessage(PushMessage(cancel("answered", start), true), INSTANCE_DEFAULT)
+        assertNull("its own cancel stops it", posted(IncomingCallNotification.tag(dm)))
+    }
+
+    @Test
+    fun aCancelTheSessionsCoreRefusesLeavesTheRing() {
+        val start = System.currentTimeMillis()
+        service().onMessage(PushMessage(ring(startedAt = start), true), INSTANCE_DEFAULT)
+        // Core already rings a later call that isn't posted yet: the shown start alone would let
+        // this cancel take the notification down.
+        val core = object : CancelCore {
+            var asked: ULong? = null
+
+            override fun callCancelled(dmGroupId: String, startedAtMs: ULong?): Boolean {
+                asked = startedAtMs
+                return false
+            }
+
+            override fun inCall(dmGroupId: String) = false
+        }
+        service().cancel(PushedCallCancel(dm, CallCancelReason.ANSWERED, "Priya", start.toULong()), core)
+        assertEquals(start.toULong(), core.asked)
+        assertNotNull("still ringing", posted(IncomingCallNotification.tag(dm)))
+        assertEquals("tok-1", RingTokens.get(dm))
     }
 
     @Test

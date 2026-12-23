@@ -342,10 +342,8 @@ impl SemaphoreCore {
         })
     }
 
-    pub fn push_call_cancelled(&self, dm_group_id: String) {
-        self.sync(move |core| {
-            core.push_call_cancelled(dm_group_id);
-        })
+    pub fn push_call_cancelled(&self, dm_group_id: String, started_at_ms: Option<u64>) -> bool {
+        self.sync(move |core| core.push_call_cancelled(dm_group_id, started_at_ms))
     }
 
     pub fn expire_incoming_call(&self) {

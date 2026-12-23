@@ -129,10 +129,12 @@ pub(crate) struct StoppedRing {
 /// What stopped a ring.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RingStop {
-    /// This device: declined, answered or rang out. Certainly the call that was ringing.
+    /// Certainly the call that was ringing: this device declined or answered it or rang it out,
+    /// or a cancel push named it.
     Here,
-    /// The server: the call ended, or was answered or declined elsewhere. Its messages don't say
-    /// which call they are about, so a late one for the call before can stop a new call's ring.
+    /// The server, unnamed: the call ended, or was answered or declined elsewhere. Its socket
+    /// messages don't say which call they are about, so a late one for the call before can stop a
+    /// new call's ring.
     Server,
 }
 
@@ -469,9 +471,57 @@ impl State {
         }
     }
 
-    /// A cancel push (`DM_CALL_CANCEL`): that DM's ring stops, whatever the reason.
-    pub(crate) fn w4_pushed_cancel(&mut self, dm_group_id: &str) {
+    /// A cancel push (`DM_CALL_CANCEL`) for the call that started at `started_at_ms`: that DM's
+    /// ring stops, whatever the reason, unless it is for a later call (`false`). A copy of the
+    /// cancelled call that arrives after this doesn't ring. Without a start (an older server) it
+    /// is about whatever rings.
+    pub(crate) fn w4_pushed_cancel(
+        &mut self,
+        dm_group_id: &str,
+        started_at_ms: Option<u64>,
+        now: u64,
+    ) -> bool {
+        let ringing = self.ringing_for(dm_group_id);
+        let held = if ringing {
+            self.w4.incoming_call
+        } else if self.answering_for(dm_group_id) {
+            self.w4
+                .answering
+                .as_ref()
+                .and_then(|answering| answering.start)
+        } else {
+            None
+        };
+        if let Some(cancelled) = started_at_ms
+            && held
+                .and_then(|call| call.server_ms)
+                .is_some_and(|held| held > cancelled)
+        {
+            return false;
+        }
         self.w4_over(dm_group_id);
+        // A named stop is certainly about that call (`Here`), so it takes the place of the
+        // unnamed one just stored for it.
+        if self.me.is_some()
+            && started_at_ms.is_some()
+            && !self.w4.stopped.get(dm_group_id).is_some_and(|known| {
+                known.start.server_ms > started_at_ms
+                    || (known.start.server_ms == started_at_ms && known.by == RingStop::Here)
+            })
+        {
+            self.w4.stopped.insert(
+                dm_group_id.to_owned(),
+                StoppedRing {
+                    start: CallStart {
+                        server_ms: started_at_ms,
+                        local_ms: now,
+                    },
+                    expires_at_ms: now + RING_MS,
+                    by: RingStop::Here,
+                },
+            );
+        }
+        true
     }
 
     /// Rings for `dm_group_id`, replacing any other ring: the OS notification, the view, and the
@@ -1162,9 +1212,11 @@ impl Core {
         });
     }
 
-    /// A cancel push: the ring for this DM, if it is the one ringing, stops.
-    pub fn push_call_cancelled(&self, dm_group_id: String) {
-        self.write(|state, _| state.w4_pushed_cancel(&dm_group_id));
+    /// A cancel push: the ring for this DM, if it is the one ringing, stops. `started_at_ms` is
+    /// the cancelled call's start; `false` when a later call is ringing (or being answered), so
+    /// the host leaves that ring alone too.
+    pub fn push_call_cancelled(&self, dm_group_id: String, started_at_ms: Option<u64>) -> bool {
+        self.write(|state, now| state.w4_pushed_cancel(&dm_group_id, started_at_ms, now))
     }
 
     /// The host calls this at the ring's `expires_at_ms`: a ring past it stops. Does nothing

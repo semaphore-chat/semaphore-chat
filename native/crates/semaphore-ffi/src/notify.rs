@@ -240,6 +240,7 @@ pub struct PushedCallCancel {
     pub dm_group_id: String,
     pub reason: CallCancelReason,
     pub caller_name: String,
+    pub started_at_ms: Option<u64>,
 }
 
 #[uniffi::remote(Enum)]

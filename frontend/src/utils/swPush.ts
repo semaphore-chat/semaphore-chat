@@ -205,6 +205,23 @@ export function buildMissedCallNotification(
 }
 
 /**
+ * Whether a cancel is about an earlier call than the one a notification of its
+ * DM shows: that ring stays. Without both starts (an older server) it is not.
+ */
+export function isStaleCancel(
+  payload: DmCallCancelPushPayload,
+  shownData: readonly unknown[],
+): boolean {
+  const cancelled = payload.data.startedAt;
+  if (typeof cancelled !== 'number') return false;
+  return shownData.some((data) => {
+    const shown = (data as { startedAt?: unknown } | null | undefined)
+      ?.startedAt;
+    return typeof shown === 'number' && shown > cancelled;
+  });
+}
+
+/**
  * How long a ring's decline token stays valid: the server signs it for 60 s
  * (`DM_DECLINE_TOKEN_TTL_SECONDS`). A press after that would only be a 401,
  * so the worker closes the notification without posting.
