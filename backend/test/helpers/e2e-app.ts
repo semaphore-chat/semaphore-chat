@@ -21,9 +21,15 @@ import { Test, TestingModuleBuilder } from '@nestjs/testing';
 import { AppValidationPipe } from '@/common/pipes/app-validation.pipe';
 import { pinClientAddress } from '@/common/http/pin-client-address';
 import { configureBodyParsers } from '@/common/http/body-parsers';
+import {
+  dropStalledRequestBodies,
+  limitOtherBodies,
+  setRequestTimeouts,
+} from '@/common/http/request-limits';
 import { buildCorsOptions } from '@/common/http/cors-options';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import * as cookieParser from 'cookie-parser';
+import type { Server } from 'http';
 import type { Application } from 'express';
 import * as request from 'supertest';
 import { App } from 'supertest/types';
@@ -54,6 +60,11 @@ export async function createE2eApp(options?: {
    * clients through an X-Forwarded-For header (req.ip).
    */
   trustProxy?: boolean | number | string;
+  /**
+   * Apply src/main.ts's request timeouts, with shorter limits for a suite
+   * that tests them.
+   */
+  bodyLimits?: { idleMs: number; otherMs: number };
   /** Apply src/main.ts's CORS policy, for a suite that tests preflights. */
   corsOrigin?: string;
   /**
@@ -86,6 +97,11 @@ export async function createE2eApp(options?: {
     app.enableCors(buildCorsOptions(options.corsOrigin));
   }
   app.use(pinClientAddress);
+  if (options?.bodyLimits) {
+    setRequestTimeouts(app.getHttpServer() as unknown as Server);
+    app.use(dropStalledRequestBodies(options.bodyLimits.idleMs));
+    app.use(limitOtherBodies(options.bodyLimits.otherMs));
+  }
   // E2eApp is the generic INestApplication; the Express adapter (and
   // useBodyParser) is what main.ts configures, so mirror it here.
   configureBodyParsers(app as unknown as NestExpressApplication);
