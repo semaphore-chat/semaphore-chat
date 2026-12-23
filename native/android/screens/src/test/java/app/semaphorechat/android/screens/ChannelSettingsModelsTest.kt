@@ -89,18 +89,9 @@ class ChannelSettingsModelsTest {
     fun theDraftCountsEachChangedFieldWithTheNameTrimmed() {
         val saved = ChannelAdminItem("b", "clips", slowmodeSeconds = 10)
         assertEquals(0, channelChanges(saved, ChannelEdits.of(saved)))
-        assertEquals(0, channelChanges(saved, ChannelEdits(" clips ", 10, false)))
-        assertEquals(1, channelChanges(saved, ChannelEdits("clips2", 10, false)))
-        assertEquals(3, channelChanges(saved, ChannelEdits("x", 0, true)))
-    }
-
-    @Test
-    fun privateNeedsTheChannelsPermissionsRightToo() {
-        val channel = ChannelAdminItem("b", "clips", managePermissions = true)
-        assertTrue(ChannelEditForm(channel, canEdit = true).canChangePrivate)
-        assertFalse(ChannelEditForm(channel, canEdit = false).canChangePrivate)
-        assertFalse(ChannelEditForm(channel.copy(managePermissions = false), canEdit = true).canChangePrivate)
-        assertFalse(ChannelEditForm(channel.copy(managePermissions = null), canEdit = true).canChangePrivate)
+        assertEquals(0, channelChanges(saved, ChannelEdits(" clips ", 10)))
+        assertEquals(1, channelChanges(saved, ChannelEdits("clips2", 10)))
+        assertEquals(2, channelChanges(saved, ChannelEdits("x", 0)))
     }
 
     @Test
