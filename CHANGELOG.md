@@ -136,6 +136,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 
 #### Native desktop app
 
+- **Starting a screen share or camera no longer freezes the video you are watching.** (#1524)
 - **Your own screen share is sharp when you view it large.** (#1435)
 - **The member list and @mention suggestions of a restricted channel** show only people who can see it, and two admins editing one channel's permissions keep both changes. (#1520)
 - **Mute and deafen stay as you set them** when you join, switch or rejoin a call; cancelling and rejoining no longer throws you out; a retried call keeps push-to-talk working (also on Android). (#1494)
