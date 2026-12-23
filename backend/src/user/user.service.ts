@@ -8,6 +8,7 @@ import {
 import {
   BULK_DELETE_TRANSACTION,
   releaseOwnedFiles,
+  releaseUnusedProfilePictures,
 } from '@/common/utils/file-release.utils';
 import {
   Friendship,
@@ -442,58 +443,84 @@ export class UserService {
     userId: string,
     updateProfileDto: UpdateProfileDto,
   ): Promise<UserEntity> {
-    const user = await this.findById(userId);
-    if (!user) {
-      throw new NotFoundException('User not found');
-    }
+    // The longer timeout: a bulk delete can hold the user's row for longer than
+    // the default 5 s
+    const updatedUser = await this.databaseService.$transaction(async (tx) => {
+      // One profile update at a time, so each sees the pictures it replaces
+      await tx.$queryRaw`
+        SELECT "id" FROM "User" WHERE "id" = ${userId} FOR NO KEY UPDATE`;
+      const user = await tx.user.findUnique({ where: { id: userId } });
+      if (!user) {
+        throw new NotFoundException('User not found');
+      }
 
-    // Clients may resend the current value, so only a change is checked.
-    for (const [fileId, current, resourceType] of [
-      [updateProfileDto.avatar, user.avatarUrl, ResourceType.USER_AVATAR],
-      [updateProfileDto.banner, user.bannerUrl, ResourceType.USER_BANNER],
-    ] as const) {
-      if (fileId && fileId !== current) {
-        await assertOwnFiles(
-          this.databaseService,
-          userId,
-          [fileId],
-          [resourceType],
-          'You can only use images you uploaded',
+      const replaced: string[] = [];
+      // Clients may resend the current value, so only a change is checked.
+      for (const [fileId, current, resourceType] of [
+        [updateProfileDto.avatar, user.avatarUrl, ResourceType.USER_AVATAR],
+        [updateProfileDto.banner, user.bannerUrl, ResourceType.USER_BANNER],
+      ] as const) {
+        // An omitted field (undefined) leaves the current image alone
+        if (fileId === undefined || fileId === current) continue;
+        if (current) replaced.push(current);
+        if (fileId) {
+          // Holds off a release of the new file until this has committed
+          await tx.$queryRaw`
+            SELECT "id" FROM "File" WHERE "id" = ${fileId} FOR SHARE`;
+          await assertOwnFiles(
+            tx,
+            userId,
+            [fileId],
+            [resourceType],
+            'You can only use images you uploaded',
+          );
+        }
+      }
+
+      const updateData: Prisma.UserUpdateInput = {};
+
+      if (updateProfileDto.displayName !== undefined) {
+        updateData.displayName = updateProfileDto.displayName.trim();
+      }
+
+      if (updateProfileDto.avatar !== undefined) {
+        updateData.avatarFile = updateProfileDto.avatar
+          ? { connect: { id: updateProfileDto.avatar } }
+          : { disconnect: true };
+      }
+
+      if (updateProfileDto.banner !== undefined) {
+        updateData.bannerFile = updateProfileDto.banner
+          ? { connect: { id: updateProfileDto.banner } }
+          : { disconnect: true };
+      }
+
+      if (updateProfileDto.bio !== undefined) {
+        updateData.bio = updateProfileDto.bio.trim() || null;
+      }
+
+      if (updateProfileDto.status !== undefined) {
+        updateData.status = updateProfileDto.status.trim() || null;
+        updateData.statusUpdatedAt = new Date();
+      }
+
+      const updated = await tx.user.update({
+        where: { id: userId },
+        data: updateData,
+      });
+
+      // After the update, so this user's row no longer counts as a use. Only
+      // their own uploads.
+      if (replaced.length > 0) {
+        await releaseUnusedProfilePictures(
+          tx,
+          Prisma.sql`f."id" IN (${Prisma.join(replaced)})
+            AND f."uploadedById" = ${userId}`,
         );
       }
-    }
 
-    const updateData: Prisma.UserUpdateInput = {};
-
-    if (updateProfileDto.displayName !== undefined) {
-      updateData.displayName = updateProfileDto.displayName.trim();
-    }
-
-    if (updateProfileDto.avatar !== undefined) {
-      updateData.avatarFile = updateProfileDto.avatar
-        ? { connect: { id: updateProfileDto.avatar } }
-        : { disconnect: true };
-    }
-
-    if (updateProfileDto.banner !== undefined) {
-      updateData.bannerFile = updateProfileDto.banner
-        ? { connect: { id: updateProfileDto.banner } }
-        : { disconnect: true };
-    }
-
-    if (updateProfileDto.bio !== undefined) {
-      updateData.bio = updateProfileDto.bio.trim() || null;
-    }
-
-    if (updateProfileDto.status !== undefined) {
-      updateData.status = updateProfileDto.status.trim() || null;
-      updateData.statusUpdatedAt = new Date();
-    }
-
-    const updatedUser = await this.databaseService.user.update({
-      where: { id: userId },
-      data: updateData,
-    });
+      return updated;
+    }, BULK_DELETE_TRANSACTION);
 
     this.eventEmitter.emit(RoomEvents.USER_PROFILE_UPDATED, {
       userId,

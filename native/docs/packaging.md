@@ -850,8 +850,8 @@ goes 1001 → 12000). Docker images and the Helm chart come from the same tag th
    `SHA256SUMS` over every asset. It refuses a
    missing, extra or wrongly versioned file, two files of one name, and any native file
    electron-updater could read (`latest*.yml`). The body is `.github/scripts/release-notes.sh`:
-   the version's `CHANGELOG.md` section (or GitHub's generated notes), the Electron downloads, the
-   images and chart, and "Native clients (preview)" (`scripts/release-notes.sh --section`).
+   the version's `CHANGELOG.md` section (or GitHub's generated notes), "Desktop and Android apps"
+   (`scripts/release-notes.sh --section`), the images and chart, and the older Electron app.
 4. `publish`, the only job that writes the release (and never sees a key), creates it as a
    **draft** with every asset, checks the assets, and publishes it as **Latest** (what the
    Electron app's updater reads). Only then does the `feed` job move the feed

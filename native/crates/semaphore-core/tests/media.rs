@@ -4,9 +4,9 @@ mod common;
 
 use common::*;
 use semaphore_core::model::{
-    ConnectionQuality, LoadState, LocalMediaView, LocalShare, ParticipantView, UserView,
-    VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions, VoiceRoom, VoiceStatus,
-    VoiceView,
+    CAMERA_NOT_ALLOWED, ConnectionQuality, LoadState, LocalMediaView, LocalShare, ParticipantView,
+    UserView, VideoDemand, VideoTrackView, VoiceEndReason, VoiceJoinOptions, VoiceRoom,
+    VoiceStatus, VoiceView,
 };
 use semaphore_core::platform::CoreError;
 use semaphore_wire::enums::ErrorCode;
@@ -749,6 +749,20 @@ async fn a_share_that_ends_on_its_own_turns_off() {
 }
 
 #[tokio::test]
+async fn a_camera_the_engine_takes_away_turns_off_and_says_why() {
+    let rig = in_call(&["me"]).await;
+    rig.core.set_camera(true).await.unwrap();
+    rig.core.ingest_media(CALL, sending(true, false));
+    let mut lost = sending(false, false);
+    lost.local.camera = failed("the camera was not published again");
+    rig.core.ingest_media(CALL, lost);
+    assert_eq!(
+        local(&rig).camera,
+        failed("the camera was not published again")
+    );
+}
+
+#[tokio::test]
 async fn a_report_from_before_a_start_finished_does_not_undo_it() {
     let rig = in_call(&["me"]).await;
     rig.core.ingest_media(CALL, sending(false, false));
@@ -762,6 +776,121 @@ async fn a_report_from_before_a_start_finished_does_not_undo_it() {
         },
     );
     assert_eq!(local(&rig).camera, LocalShare::On);
+}
+
+/// Starts the camera with the engine holding it, and hands back the start and its release.
+async fn held_camera(
+    rig: &Rig,
+) -> (
+    tokio::task::JoinHandle<Result<(), CoreError>>,
+    tokio::sync::oneshot::Sender<()>,
+) {
+    let (release, hold) = tokio::sync::oneshot::channel();
+    *rig.media.hold_camera.lock().unwrap() = Some(hold);
+    let core = rig.core.clone();
+    let start = tokio::spawn(async move { core.set_camera(true).await });
+    while local(rig).camera != LocalShare::Starting {
+        tokio::task::yield_now().await;
+    }
+    (start, release)
+}
+
+fn lost(message: &str) -> VoiceView {
+    let mut view = sending(false, false);
+    view.local.camera = failed(message);
+    view
+}
+
+#[tokio::test]
+async fn a_camera_lost_while_it_is_starting_is_not_shown_on() {
+    let rig = in_call(&["me"]).await;
+    rig.core.ingest_media(CALL, sending(false, false));
+    let (start, release) = held_camera(&rig).await;
+    rig.core
+        .ingest_media(CALL, lost("the camera was not published again"));
+    assert_eq!(local(&rig).camera, LocalShare::Starting);
+    release.send(()).unwrap();
+    start.await.unwrap().unwrap();
+    assert_eq!(
+        local(&rig).camera,
+        failed("the camera was not published again")
+    );
+}
+
+#[tokio::test]
+async fn a_camera_published_again_before_the_start_returns_is_on() {
+    let rig = in_call(&["me"]).await;
+    let (start, release) = held_camera(&rig).await;
+    rig.core
+        .ingest_media(CALL, lost("the camera was not published again"));
+    rig.core.ingest_media(CALL, sending(true, false));
+    release.send(()).unwrap();
+    start.await.unwrap().unwrap();
+    assert_eq!(local(&rig).camera, LocalShare::On);
+}
+
+#[tokio::test]
+async fn a_camera_loss_is_taken_though_it_was_never_reported_on() {
+    let rig = in_call(&["me"]).await;
+    rig.core.set_camera(true).await.unwrap();
+    rig.core
+        .ingest_media(CALL, lost("the camera was not published again"));
+    assert_eq!(
+        local(&rig).camera,
+        failed("the camera was not published again")
+    );
+}
+
+#[tokio::test]
+async fn an_old_camera_failure_does_not_undo_a_new_attempt() {
+    let rig = in_call(&["me"]).await;
+    rig.core.set_camera(true).await.unwrap();
+    let old = lost("the camera was not published again");
+    rig.core.ingest_media(CALL, old.clone());
+    let (start, release) = held_camera(&rig).await;
+    // Sent before the engine heard of the new attempt.
+    rig.core.ingest_media(
+        CALL,
+        VoiceView {
+            muted: true,
+            ..old.clone()
+        },
+    );
+    release.send(()).unwrap();
+    start.await.unwrap().unwrap();
+    assert_eq!(local(&rig).camera, LocalShare::On);
+    rig.core.ingest_media(CALL, old);
+    assert_eq!(local(&rig).camera, LocalShare::On);
+}
+
+#[tokio::test]
+async fn a_withdrawn_camera_right_coming_back_clears_the_failure() {
+    let rig = in_call(&["me"]).await;
+    rig.core.set_camera(true).await.unwrap();
+    rig.core.ingest_media(CALL, sending(true, false));
+    let mut withdrawn = lost(CAMERA_NOT_ALLOWED);
+    withdrawn.local.may_camera = false;
+    rig.core.ingest_media(CALL, withdrawn);
+    assert_eq!(local(&rig).camera, failed(CAMERA_NOT_ALLOWED));
+    let mut back = lost(CAMERA_NOT_ALLOWED);
+    back.local.may_camera = true;
+    rig.core.ingest_media(CALL, back);
+    assert_eq!(local(&rig).camera, LocalShare::Off);
+}
+
+#[tokio::test]
+async fn other_camera_failures_stay_when_the_right_comes_back() {
+    let rig = in_call(&["me"]).await;
+    rig.core.set_camera(true).await.unwrap();
+    rig.core.ingest_media(CALL, sending(true, false));
+    let mut gone = lost("the camera was not published again");
+    gone.local.may_camera = false;
+    rig.core.ingest_media(CALL, gone);
+    rig.core.ingest_media(CALL, sending(false, false));
+    assert_eq!(
+        local(&rig).camera,
+        failed("the camera was not published again")
+    );
 }
 
 #[tokio::test]
