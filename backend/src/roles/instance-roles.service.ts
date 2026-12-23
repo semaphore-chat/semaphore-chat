@@ -33,6 +33,7 @@ import {
   getDefaultInstanceRoles,
   DefaultRoleConfig,
 } from './default-roles.config';
+import { assertNoDisplayFields, toRoleDto } from './role.mapper';
 
 @Injectable()
 export class InstanceRolesService implements OnModuleInit {
@@ -88,14 +89,7 @@ export class InstanceRolesService implements OnModuleInit {
       },
     });
 
-    const roles: RoleDto[] = userRoles.map((ur) => ({
-      id: ur.role.id,
-      name: ur.role.name,
-      actions: ur.role.actions,
-      createdAt: ur.role.createdAt,
-      isDefault: ur.role.isDefault,
-      position: ur.role.position,
-    }));
+    const roles: RoleDto[] = userRoles.map((ur) => toRoleDto(ur.role));
 
     return {
       userId,
@@ -260,14 +254,7 @@ export class InstanceRolesService implements OnModuleInit {
       orderBy: [{ position: 'asc' }, { createdAt: 'asc' }],
     });
 
-    return roles.map((role) => ({
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    }));
+    return roles.map((role) => toRoleDto(role));
   }
 
   /**
@@ -312,14 +299,7 @@ export class InstanceRolesService implements OnModuleInit {
 
     this.logger.log(`Created custom instance role: ${name}`);
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -350,6 +330,8 @@ export class InstanceRolesService implements OnModuleInit {
     if (role.communityId !== null) {
       throw new NotFoundException('Instance role not found');
     }
+
+    assertNoDisplayFields(dto);
 
     // Don't allow renaming any default instance role
     if (role.isDefault && dto.name && dto.name !== role.name) {
@@ -430,14 +412,7 @@ export class InstanceRolesService implements OnModuleInit {
 
     this.logger.log(`Updated instance role ${roleId}`);
 
-    return {
-      id: updated.id,
-      name: updated.name,
-      actions: updated.actions,
-      createdAt: updated.createdAt,
-      isDefault: updated.isDefault,
-      position: updated.position,
-    };
+    return toRoleDto(updated);
   }
 
   /**
@@ -661,14 +636,7 @@ export class InstanceRolesService implements OnModuleInit {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -749,14 +717,7 @@ export class InstanceRolesService implements OnModuleInit {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -769,13 +730,6 @@ export class InstanceRolesService implements OnModuleInit {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 }

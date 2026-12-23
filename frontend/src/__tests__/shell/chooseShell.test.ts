@@ -246,8 +246,8 @@ describe('chooseShell', () => {
   it('in Electron a real route is classic at every width; fixtures are unchanged', () => {
     for (const width of WIDTHS) {
       expect(chooseShell({ pathname: '/community/c-1', enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
-      expect(chooseShell({ pathname: LOUNGE_MARKER_PATH, enabled: true, width, electron: true }).kind, width).toBe('lounge');
-      expect(chooseShell({ pathname: loungeCommunityFixturePath('c-1'), enabled: true, width, electron: true }).kind, width).toBe('lounge');
+      expect(chooseShell({ pathname: LOUNGE_MARKER_PATH, enabled: true, fixtures: true, width, electron: true }).kind, width).toBe('lounge');
+      expect(chooseShell({ pathname: loungeCommunityFixturePath('c-1'), enabled: true, fixtures: true, width, electron: true }).kind, width).toBe('lounge');
     }
     // Any real route a later PR registers is gated too.
     const routes: LoungeRoute[] = [{ path: '/settings', widths: ['phone', 'compact', 'wide'], load: fakeLoad }];
@@ -257,7 +257,7 @@ describe('chooseShell', () => {
 
   it('with the new design on, the marker is the new shell at every width', () => {
     for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname: '/__lounge', enabled: true, width });
+      const choice = chooseShell({ pathname: '/__lounge', enabled: true, fixtures: true, width });
       expect(choice.kind).toBe('lounge');
       expect(choice.kind === 'lounge' && choice.route.path).toBe(LOUNGE_MARKER_PATH);
     }
@@ -265,17 +265,17 @@ describe('chooseShell', () => {
 
   it('with the new design on, the community fixture is the new shell at every width, with its community', () => {
     for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname: loungeCommunityFixturePath('c-1'), enabled: true, width });
+      const choice = chooseShell({ pathname: loungeCommunityFixturePath('c-1'), enabled: true, fixtures: true, width });
       expect(choice.kind === 'lounge' && choice.route.path).toBe(LOUNGE_COMMUNITY_FIXTURE_PATH);
       expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1' });
     }
     // Deeper paths under a channel are nobody's fixture: the old shell's (an unknown page).
-    expect(chooseShell({ pathname: '/__lounge/community/c-1/channel/ch-2/search', enabled: true, width: 'wide' })).toEqual({ kind: 'classic' });
+    expect(chooseShell({ pathname: '/__lounge/community/c-1/channel/ch-2/search', enabled: true, fixtures: true, width: 'wide' })).toEqual({ kind: 'classic' });
   });
 
   it('with the new design on, the chat fixture is the new shell at every width, with its community and channel', () => {
     for (const width of WIDTHS) {
-      const choice = chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, width });
+      const choice = chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, fixtures: true, width });
       expect(choice.kind === 'lounge' && choice.route.path).toBe(LOUNGE_CHAT_FIXTURE_PATH);
       expect(choice.kind === 'lounge' && choice.params).toEqual({ communityId: 'c-1', channelId: 'ch-2' });
     }
@@ -299,7 +299,7 @@ describe('chooseShell', () => {
         expect(chooseShell({ pathname, enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
       }
       // The chat fixture is not gated.
-      expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, width: 'phone', electron: true }).kind).toBe('lounge');
+      expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'ch-2'), enabled: true, fixtures: true, width: 'phone', electron: true }).kind).toBe('lounge');
     });
 
     it('matches the whole path: the channel search has its own route, and anything deeper is not found in the Lounge', () => {
@@ -322,9 +322,18 @@ describe('chooseShell', () => {
         expect(chooseShell({ pathname: '/community/c-1/channel/v-1', enabled: true, width }).kind, width).toBe('lounge');
         expect(chooseShell({ pathname, enabled: true, width }).kind, width).toBe('lounge');
         expect(chooseShell({ pathname: '/community/v-1', enabled: true, width }).kind, width).toBe('lounge');
-        expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'v-1'), enabled: true, width }).kind, width).toBe('lounge');
+        expect(chooseShell({ pathname: loungeChatFixturePath('c-1', 'v-1'), enabled: true, fixtures: true, width }).kind, width).toBe('lounge');
       }
     });
+  });
+
+  it('a fixture is the new shell only with the ?design=lounge preview, not for the account setting alone', () => {
+    for (const pathname of [LOUNGE_MARKER_PATH, loungeCommunityFixturePath('c-1'), loungeChatFixturePath('c-1', 'ch-2')]) {
+      for (const width of WIDTHS) {
+        expect(chooseShell({ pathname, enabled: true, width }), pathname).toEqual({ kind: 'classic' });
+        expect(chooseShell({ pathname, enabled: true, width, fixtures: true }).kind, pathname).toBe('lounge');
+      }
+    }
   });
 
   it('a registered route outside its widths is the old shell', () => {
@@ -343,7 +352,7 @@ describe('chooseShell', () => {
   it('matches the whole path only: a community route does not match one of its channels', () => {
     const routes: LoungeRoute[] = [{ path: '/community/:communityId', widths: ['wide'], load: fakeLoad }];
     expect(chooseShell({ pathname: '/community/c1/channel/ch2', enabled: true, width: 'wide', routes })).toEqual({ kind: 'classic' });
-    expect(chooseShell({ pathname: '/__lounge/more', enabled: true, width: 'wide' })).toEqual({ kind: 'classic' });
+    expect(chooseShell({ pathname: '/__lounge/more', enabled: true, fixtures: true, width: 'wide' })).toEqual({ kind: 'classic' });
   });
 
   it('the first registered match decides, even when it is not converted at this width', () => {
@@ -467,12 +476,12 @@ describe('the registry (LOUNGE_ROUTES)', () => {
     expect(list).toMatchObject({ template: 'settings', place: 'none', phonePane: 'nav' });
     expect(section).toMatchObject({ template: 'settings', place: 'none', phonePane: 'content' });
     expect(stage).toMatchObject({ template: 'stage', place: 'community' });
-    expect(chooseShell({ pathname: '/__lounge/settings/notifications', enabled: true, width: 'phone' })).toMatchObject({
+    expect(chooseShell({ pathname: '/__lounge/settings/notifications', enabled: true, fixtures: true, width: 'phone' })).toMatchObject({
       kind: 'lounge',
       params: { section: 'notifications' },
     });
     // The room path is its own pattern, never the chat fixture's.
-    expect(chooseShell({ pathname: '/__lounge/community/c-1/room/vc-1', enabled: true, width: 'wide' })).toMatchObject({
+    expect(chooseShell({ pathname: '/__lounge/community/c-1/room/vc-1', enabled: true, fixtures: true, width: 'wide' })).toMatchObject({
       kind: 'lounge',
       route: { path: LOUNGE_STAGE_FIXTURE_PATH },
     });
@@ -541,7 +550,7 @@ describe('the registry (LOUNGE_ROUTES)', () => {
       }
       const admin = chooseShell({ pathname: '/admin/users', enabled: true, width });
       expect(admin.kind === 'lounge' && admin.route.path, width).toBe(INSTANCE_ADMIN_USERS_PATH);
-      expect(chooseShell({ pathname: '/__lounge/more', enabled: true, width }), width).toEqual({ kind: 'classic' });
+      expect(chooseShell({ pathname: '/__lounge/more', enabled: true, fixtures: true, width }), width).toEqual({ kind: 'classic' });
       expect(chooseShell({ pathname: '/no/such/page', enabled: true, width, electron: true }), width).toEqual({ kind: 'classic' });
       const choice = chooseShell({ pathname: '/no/such/page', enabled: true, width });
       expect(choice.kind === 'lounge' && choice.route.path, width).toBe(NOT_FOUND_PATH);

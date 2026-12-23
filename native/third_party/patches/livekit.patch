@@ -1043,16 +1043,18 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
 --- a/src/rtc_engine/mod.rs
 +++ b/src/rtc_engine/mod.rs
-@@ -51,6 +51,8 @@
+@@ -51,6 +51,10 @@
  mod reconnect_strategy;
  mod rtc_events;
  mod rtc_session;
++#[cfg(feature = "semaphore-test-hooks")]
++pub use peer_transport::munge_senders_start_bitrate;
 +#[cfg(feature = "semaphore-test-hooks")]
 +pub use rtc_session::receive_codec_filter;
  
  // Re-exported to preserve the public `rtc_engine::RECONNECT_*` paths.
  #[allow(deprecated)]
-@@ -125,6 +127,8 @@
+@@ -125,6 +129,8 @@
      pub join_retries: u32,
      /// Enable single peer connection mode
      pub single_peer_connection: bool,
@@ -1061,7 +1063,7 @@ diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
  }
  
  #[derive(Debug)]
-@@ -431,6 +435,21 @@
+@@ -431,6 +437,21 @@
          session.create_sender(track, options, encodings).await
      }
  
@@ -1083,6 +1085,65 @@ diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
      pub fn publisher_negotiation_needed(&self) {
          let inner = self.inner.clone();
          tokio::spawn(async move {
+diff -ruN a/src/rtc_engine/peer_transport.rs b/src/rtc_engine/peer_transport.rs
+--- a/src/rtc_engine/peer_transport.rs
++++ b/src/rtc_engine/peer_transport.rs
+@@ -401,6 +401,32 @@
+             || codec.starts_with("H265/90000")
+     }
+ 
++    /// Semaphore patch: the hint goes only into the sections that may send. In single PC mode the
++    /// offer also carries the sections we receive on, where new fmtp parameters make libwebrtc
++    /// rebuild every receive stream (its decoders are compared with their parameters). A packet
++    /// still queued for the old stream can then clear the new one's sink, which leaves the remote
++    /// video decoded but not drawn (`tests/share_while_watching.rs` in semaphore-media-livekit).
++    fn munge_senders_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
++        let mut sections: Vec<String> = Vec::new();
++        for line in sdp.split_inclusive('\n') {
++            match sections.last_mut() {
++                Some(section) if !line.starts_with("m=") => section.push_str(line),
++                _ => sections.push(line.to_owned()),
++            }
++        }
++        sections
++            .iter()
++            .map(|section| {
++                let sends = !section.lines().any(|line| matches!(line, "a=recvonly" | "a=inactive"));
++                if section.starts_with("m=video") && sends {
++                    Self::munge_x_google_start_bitrate(section, start_bitrate_kbps)
++                } else {
++                    section.clone()
++                }
++            })
++            .collect()
++    }
++
+     fn munge_x_google_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
+         // Detect what line ending the original SDP uses
+         let uses_crlf = sdp.contains("\r\n");
+@@ -589,7 +615,7 @@
+                     inner.connection_setup_time.map(|t| t.as_millis())
+                 );
+ 
+-                let munged = Self::munge_x_google_start_bitrate(&sdp, start_kbps);
++                let munged = Self::munge_senders_start_bitrate(&sdp, start_kbps);
+                 if munged != sdp {
+                     log::debug!("SDP munged successfully for video codec");
+                     match SessionDescription::parse(&munged, offer.sdp_type()) {
+@@ -622,6 +648,13 @@
+     }
+ }
+ 
++/// Semaphore patch: [`PeerTransport::munge_senders_start_bitrate`], for a test in
++/// semaphore-media-livekit (this crate's own unit tests don't run there).
++#[cfg(feature = "semaphore-test-hooks")]
++pub fn munge_senders_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
++    PeerTransport::munge_senders_start_bitrate(sdp, start_bitrate_kbps)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::time::Duration;
 diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 --- a/src/rtc_engine/rtc_session.rs
 +++ b/src/rtc_engine/rtc_session.rs

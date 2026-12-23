@@ -30,6 +30,9 @@ pub mod helper;
 pub mod jsep;
 pub mod media_stream;
 pub mod media_stream_track;
+// Semaphore patch: the ICE interface filter.
+#[cfg(target_os = "linux")]
+pub mod network_filter;
 // Semaphore patch: Cisco's OpenH264 at runtime.
 pub mod openh264;
 // Semaphore patch: the Media Foundation H.264 encoder (Windows only).

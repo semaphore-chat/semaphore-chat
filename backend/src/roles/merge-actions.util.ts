@@ -45,6 +45,29 @@ export function actionsToStore(
 }
 
 /**
+ * What a role edit would store for a single-valued field: `next` as sent, or,
+ * when the editor also said what it started from, nothing if it didn't change
+ * it, and a 409 if someone else changed it to something else meanwhile.
+ */
+export function fieldToStore<T>(
+  current: T,
+  base: T | undefined,
+  next: T | undefined,
+): T | undefined {
+  if (next === undefined || base === undefined) return next;
+  if (next === base) return undefined;
+  if (current !== base && current !== next) throw new RoleChangedElsewhere();
+  return next;
+}
+
+/** Not retried: reading again would find the same conflict. */
+export class RoleChangedElsewhere extends ConflictException {
+  constructor() {
+    super('The role changed, reload and try again');
+  }
+}
+
+/**
  * Runs a role edit, again from the read if the role changed under it and
  * running it again is safe: its actions can be merged, or it sets none.
  * Actions without `baseActions` send the conflict to the caller.

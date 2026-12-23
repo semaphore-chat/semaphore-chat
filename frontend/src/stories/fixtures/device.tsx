@@ -8,7 +8,6 @@
  */
 import { useEffect, useState } from 'react';
 import { NATIVE_NUDGE_DISMISS_KEY } from '../../data/nativeAppNudge';
-import { NEW_DESIGN_BANNER_DISMISSED_KEY } from '../../shell/newDesignBanner';
 import type { NativeAppPlatform } from '../../utils/nativeApps';
 import type { LadleStoryComponent } from './screenStory';
 
@@ -78,16 +77,11 @@ export function onDevice(
     // In place before the story's first render; the effect restores the browser when the story goes.
     useState(() => {
       apply(device);
-      // The "new design" strip would hold the offer back.
-      localStorage.setItem(NEW_DESIGN_BANNER_DISMISSED_KEY, 'true');
       localStorage.removeItem(NATIVE_NUDGE_DISMISS_KEY);
     });
     useEffect(() => {
       apply(device);
-      return () => {
-        restore();
-        localStorage.removeItem(NEW_DESIGN_BANNER_DISMISSED_KEY);
-      };
+      return restore;
     }, []);
     return <Story />;
   };

@@ -28,6 +28,10 @@ tokio = { workspace = true, features = ["rt-multi-thread", "time", "macros"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# The interface name rule our webrtc-sys patch filters ICE gathering with (tests/network_filter.rs).
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+webrtc-sys = { version = "0.3.53", default-features = false }
+
 [dev-dependencies]
 anyhow.workspace = true
 gpui-kit = { workspace = true, features = ["test-support"] }

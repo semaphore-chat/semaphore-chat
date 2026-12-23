@@ -12,6 +12,7 @@ import {
 } from './permissions-cache.service';
 import {
   actionsToStore,
+  fieldToStore,
   retryRoleEdit,
   RoleChangedException,
 } from './merge-actions.util';
@@ -30,6 +31,7 @@ import { UserRolesResponseDto, RoleDto } from './dto/user-roles-response.dto';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { CommunityRolesResponseDto } from './dto/community-roles-response.dto';
+import { CommunityRoleStylesDto } from './dto/role-styles.dto';
 import {
   getDefaultCommunityRoles,
   DEFAULT_ADMIN_ROLE,
@@ -60,6 +62,7 @@ interface RoleStanding {
   held: Set<RbacActions>;
   heldRoleIds: Set<string>;
 }
+import { assertNoDisplayFields, toRoleDto } from './role.mapper';
 
 @Injectable()
 export class CommunityRolesService {
@@ -450,14 +453,7 @@ export class CommunityRolesService {
       },
     });
 
-    const roles: RoleDto[] = userRoles.map((ur) => ({
-      id: ur.role.id,
-      name: ur.role.name,
-      actions: ur.role.actions,
-      createdAt: ur.role.createdAt,
-      isDefault: ur.role.isDefault,
-      position: ur.role.position,
-    }));
+    const roles: RoleDto[] = userRoles.map((ur) => toRoleDto(ur.role));
 
     return {
       userId,
@@ -500,14 +496,7 @@ export class CommunityRolesService {
       },
     });
 
-    const roles: RoleDto[] = userRoles.map((ur) => ({
-      id: ur.role.id,
-      name: ur.role.name,
-      actions: ur.role.actions,
-      createdAt: ur.role.createdAt,
-      isDefault: ur.role.isDefault,
-      position: ur.role.position,
-    }));
+    const roles: RoleDto[] = userRoles.map((ur) => toRoleDto(ur.role));
 
     return {
       userId,
@@ -539,6 +528,7 @@ export class CommunityRolesService {
           isDefault: true,
           position: defaultRole.position,
           actions: defaultRole.actions,
+          hoist: defaultRole.hoist ?? false,
         },
       });
 
@@ -669,14 +659,7 @@ export class CommunityRolesService {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -694,14 +677,7 @@ export class CommunityRolesService {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -717,14 +693,7 @@ export class CommunityRolesService {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -759,7 +728,7 @@ export class CommunityRolesService {
   /**
    * Reset default community roles to their default permissions.
    * Creates missing default roles and resets permissions on existing ones.
-   * Preserves user assignments and custom roles.
+   * Preserves user assignments, custom roles, and colours and grouping.
    *
    * `check` sees each default role as stored, locked, right before it is
    * written; throwing from it rolls the whole reset back.
@@ -773,14 +742,17 @@ export class CommunityRolesService {
   ): Promise<CommunityRolesResponseDto> {
     const defaultRoles = getDefaultCommunityRoles();
 
-    await this.databaseService.$transaction(async (tx) => {
+    type Changed = { id: string; name: string; created: boolean };
+    const changed = await this.databaseService.$transaction(async (tx) => {
       await this.lockRoles(tx, communityId);
+      const written: Changed[] = [];
 
       for (const defaultRole of defaultRoles) {
         const existing = await tx.role.findFirst({
           where: { name: defaultRole.name, communityId },
         });
         check?.(defaultRole, existing);
+        const isMember = defaultRole.name === DEFAULT_MEMBER_ROLE.name;
 
         if (existing) {
           await tx.role.update({
@@ -789,23 +761,48 @@ export class CommunityRolesService {
               actions: defaultRole.actions,
               isDefault: true,
               position: defaultRole.position,
+              ...(isMember && { colour: null, hoist: false }),
             },
           });
+          const differs =
+            !existing.isDefault ||
+            existing.position !== defaultRole.position ||
+            existing.actions.length !== defaultRole.actions.length ||
+            defaultRole.actions.some((a) => !existing.actions.includes(a)) ||
+            (isMember && (!!existing.colour || existing.hoist));
+          if (differs) {
+            written.push({
+              id: existing.id,
+              name: existing.name,
+              created: false,
+            });
+          }
         } else {
-          await tx.role.create({
+          const role = await tx.role.create({
             data: {
               name: defaultRole.name,
               communityId,
               isDefault: true,
               position: defaultRole.position,
               actions: defaultRole.actions,
+              hoist: defaultRole.hoist ?? false,
             },
           });
+          written.push({ id: role.id, name: role.name, created: true });
         }
       }
+      return written;
     });
 
     await this.permissionsCacheService.bumpCommunityEpoch(communityId);
+
+    // Clients hold ranks and permissions: tell them what moved
+    for (const role of changed) {
+      this.eventEmitter.emit(
+        role.created ? RoomEvents.ROLE_CREATED : RoomEvents.ROLE_UPDATED,
+        { communityId, roleId: role.id, roleName: role.name },
+      );
+    }
 
     this.logger.log(`Reset default roles for community ${communityId}`);
     return this.getCommunityRoles(communityId);
@@ -825,18 +822,62 @@ export class CommunityRolesService {
       take: 200,
     });
 
-    const roleDtos: RoleDto[] = roles.map((role) => ({
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    }));
+    const roleDtos: RoleDto[] = roles.map((role) => toRoleDto(role));
 
     return {
       communityId,
       roles: roleDtos,
+    };
+  }
+
+  /**
+   * The roles that change how people look in a community (coloured or shown
+   * separately) and who holds them, so clients don't guess from the member
+   * pages they have loaded. Two queries whatever the size.
+   */
+  async getRoleStyles(communityId: string): Promise<CommunityRoleStylesDto> {
+    const roles = (
+      await this.databaseService.role.findMany({
+        where: {
+          communityId,
+          OR: [{ colour: { not: null } }, { hoist: true }],
+        },
+        // Equal positions: lower id first, so every client agrees
+        orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          position: true,
+          colour: true,
+          hoist: true,
+          isDefault: true,
+        },
+      })
+    ).filter((r) => !(r.isDefault && r.name === DEFAULT_MEMBER_ROLE.name));
+
+    const roleIds = roles.map((r) => r.id);
+    const holders = roleIds.length
+      ? await this.databaseService.userRoles.findMany({
+          where: {
+            communityId,
+            roleId: { in: roleIds },
+            isInstanceRole: false,
+          },
+          select: { userId: true, roleId: true },
+        })
+      : [];
+    const userIds = new Map<string, string[]>(roleIds.map((id) => [id, []]));
+    for (const { roleId, userId } of holders) userIds.get(roleId)?.push(userId);
+
+    return {
+      roles: roles.map(({ id, name, position, colour, hoist }) => ({
+        id,
+        name,
+        position,
+        colour,
+        hoist,
+        userIds: userIds.get(id) ?? [],
+      })),
     };
   }
 
@@ -1036,6 +1077,8 @@ export class CommunityRolesService {
         isDefault: false,
         position,
         actions: createRoleDto.actions,
+        colour: createRoleDto.colour ?? null,
+        hoist: createRoleDto.hoist ?? false,
       },
     });
 
@@ -1058,14 +1101,7 @@ export class CommunityRolesService {
       });
     }
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -1146,7 +1182,25 @@ export class CommunityRolesService {
       );
     }
 
+    if (
+      existingRole.isDefault &&
+      existingRole.name === DEFAULT_MEMBER_ROLE.name
+    ) {
+      assertNoDisplayFields(updateRoleDto);
+    }
+
     const actions = actionsToStore(existingRole.actions, updateRoleDto);
+    const { baseColour, baseHoist } = updateRoleDto;
+    const colour = fieldToStore(
+      existingRole.colour,
+      baseColour,
+      updateRoleDto.colour,
+    );
+    const hoist = fieldToStore(
+      existingRole.hoist,
+      baseHoist,
+      updateRoleDto.hoist,
+    );
 
     // Validate actions if provided
     if (updateRoleDto.actions) {
@@ -1193,8 +1247,9 @@ export class CommunityRolesService {
     }
 
     // The checks above compared against the role as read. Only write if what
-    // they relied on is still stored: its position for the actor's rank, and
-    // its actions when the edit sets them.
+    // they relied on is still stored: its position for the actor's rank, its
+    // actions when the edit sets them, and its colour and grouping when the
+    // edit compared against them.
     let updatedRole: Awaited<ReturnType<typeof database.role.update>>;
     try {
       updatedRole = await database.role.update({
@@ -1202,10 +1257,16 @@ export class CommunityRolesService {
           id: roleId,
           ...(st && { position: existingRole.position }),
           ...(actions && { actions: { equals: existingRole.actions } }),
+          ...(colour !== undefined &&
+            baseColour !== undefined && { colour: existingRole.colour }),
+          ...(hoist !== undefined &&
+            baseHoist !== undefined && { hoist: existingRole.hoist }),
         },
         data: {
           name: updateRoleDto.name ? newName : undefined,
           actions,
+          colour,
+          hoist,
           ...(updateRoleDto.position !== undefined && {
             position: updateRoleDto.position,
           }),
@@ -1237,14 +1298,7 @@ export class CommunityRolesService {
       });
     }
 
-    return {
-      id: updatedRole.id,
-      name: updatedRole.name,
-      actions: updatedRole.actions,
-      createdAt: updatedRole.createdAt,
-      isDefault: updatedRole.isDefault,
-      position: updatedRole.position,
-    };
+    return toRoleDto(updatedRole);
   }
 
   /**

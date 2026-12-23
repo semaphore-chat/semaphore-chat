@@ -93,6 +93,8 @@ describe('CommunityRolesService', () => {
             createdAt: role.createdAt,
             isDefault: role.isDefault,
             position: role.position,
+            colour: null,
+            hoist: false,
           },
         ],
       });
@@ -334,6 +336,8 @@ describe('CommunityRolesService', () => {
           isDefault: false,
           position: 21,
           actions: createRoleDto.actions,
+          colour: null,
+          hoist: false,
         },
       });
     });
@@ -1613,6 +1617,7 @@ describe('CommunityRolesService', () => {
           isDefault: true,
           position: 20,
           actions: expect.any(Array),
+          hoist: true,
         },
       });
       expect(mockDatabase.role.create).toHaveBeenCalledWith({
@@ -1622,6 +1627,7 @@ describe('CommunityRolesService', () => {
           isDefault: true,
           position: 100,
           actions: expect.any(Array),
+          hoist: false,
         },
       });
     });
@@ -1646,6 +1652,8 @@ describe('CommunityRolesService', () => {
           actions: expect.any(Array),
           isDefault: true,
           position: expect.any(Number),
+          // Only Member loses a colour or its own group
+          ...(args.data.position === 100 && { colour: null, hoist: false }),
         });
         expect(args.data).not.toHaveProperty('UserRoles');
       }

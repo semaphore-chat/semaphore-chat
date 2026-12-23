@@ -17,7 +17,7 @@ let dispatch: Dispatch<VoiceAction>;
 function ChoiceReadout() {
   const choice = useShellChoice();
   dispatch = useVoiceDispatch().dispatch;
-  return <span data-testid="shell">{choice.kind}</span>;
+  return <span data-testid="shell">{choice?.kind}</span>;
 }
 
 function renderAt(pathname: string) {
@@ -34,7 +34,7 @@ function renderAt(pathname: string) {
 
 beforeEach(() => {
   localStorage.clear();
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign: true }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign: true, newDesignVersion: 2, newDesignKnown: true }));
 });
 
 describe('useShellChoice with a DM call', () => {

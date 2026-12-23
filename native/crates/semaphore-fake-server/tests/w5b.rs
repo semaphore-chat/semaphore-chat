@@ -708,7 +708,7 @@ async fn overrides_are_replaced_whole_and_checked_like_the_backend() {
     assert_eq!(status, 400);
     assert_eq!(
         body["message"],
-        "READ_CHANNEL can't be overwritten per channel"
+        "EVERYONE can’t be allowed or denied View: make the channel private instead"
     );
     let (status, body) = put(
         &client,
@@ -756,6 +756,79 @@ async fn overrides_work_on_a_channel_made_at_runtime() {
         "/api/channels/00000000-0000-4000-8000-00000000dead/overwrites",
     )
     .await;
+    assert_eq!(status, 404);
+}
+
+/// View entries, the private switch in the same save and who sees the channel afterwards; and a
+/// server before View entries, which knows none of it.
+#[tokio::test]
+async fn view_and_privacy_are_saved_together_and_older_servers_refuse_them() {
+    let (_server, client, base) = showcase().await;
+    let general = id("cc-general");
+    let path = format!("/api/channels/{general}/overwrites");
+    let viewers = format!("/api/membership/channel/{general}/viewers");
+    let (_, body) = get(&client, &base, &path).await;
+    assert_eq!(body["isPrivate"], false);
+    assert!(
+        body["overridableActions"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("READ_CHANNEL"))
+    );
+    let (_, everyone) = get(&client, &base, &viewers).await;
+    let everyone = everyone["members"].as_array().unwrap().len();
+
+    let change = |expected_private: bool| {
+        json!({ "preset": "CUSTOM", "includesView": true, "isPrivate": true,
+            "expectedIsPrivate": expected_private, "overwrites": [
+                { "targetType": "ROLE", "roleId": role("role-moderator-c-couch"),
+                  "allow": ["READ_CHANNEL"], "deny": [] }
+            ] })
+    };
+    // Loaded before the channel's privacy changed: nothing is saved.
+    let (status, body) = put(&client, &base, &path, change(true)).await;
+    assert_eq!(status, 409, "{body}");
+    let (status, body) = put(&client, &base, &path, change(false)).await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["isPrivate"], true);
+    let (_, seen) = get(&client, &base, &viewers).await;
+    assert!(seen["members"].as_array().unwrap().len() <= everyone);
+
+    // An old web client's save (no `includesView`) keeps the View entries.
+    let (status, body) = put(
+        &client,
+        &base,
+        &path,
+        json!({ "preset": "NORMAL", "overwrites": [] }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["overwrites"][0]["allow"], json!(["READ_CHANNEL"]));
+
+    let (status, _) = post(
+        &client,
+        &base,
+        "/__control/legacy_channel_permissions",
+        json!({ "on": true }),
+    )
+    .await;
+    assert_eq!(status, 200);
+    let (_, body) = get(&client, &base, &path).await;
+    assert!(body.get("overridableActions").is_none(), "{body}");
+    assert!(body.get("isPrivate").is_none(), "{body}");
+    let (status, _) = put(&client, &base, &path, change(true)).await;
+    assert_eq!(status, 400);
+    // Nor a revision: it sends none and takes none.
+    assert!(body.get("revision").is_none(), "{body}");
+    let (status, body) = put(
+        &client,
+        &base,
+        &path,
+        json!({ "preset": "NORMAL", "overwrites": [], "expectedRevision": "r1" }),
+    )
+    .await;
+    assert_eq!(status, 400, "{body}");
+    let (status, _) = get(&client, &base, &viewers).await;
     assert_eq!(status, 404);
 }
 
@@ -909,4 +982,47 @@ async fn moderate_as_acts_with_the_moderators_own_checks_and_events() {
         let (status, _) = control(body).await;
         assert_eq!(status, 400);
     }
+}
+
+/// As the backend: a channel the caller can't view isn't in their capabilities at all.
+#[tokio::test]
+async fn capabilities_leave_hidden_channels_out() {
+    let (server, client, base) = showcase().await;
+    let couch = id("c-couch");
+    let general = id("cc-general");
+    let path = format!("/api/channels/community/{couch}/permissions/me");
+    let listed = |body: &Value| {
+        body["channels"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|channel| channel["channelId"] == general.as_str())
+    };
+    let (status, body) = get(&client, &base, &path).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(listed(&body), "{body}");
+    let (status, role) = post(
+        &client,
+        &base,
+        &format!("/api/roles/community/{couch}"),
+        json!({ "name": "Guest", "position": 50, "actions": ["READ_CHANNEL"] }),
+    )
+    .await;
+    assert_eq!(status, 201, "{role}");
+    let role = role["id"].as_str().unwrap().to_owned();
+    let (status, body) = put(
+        &client,
+        &base,
+        &format!("/api/channels/{general}/overwrites"),
+        json!({ "preset": "CUSTOM", "includesView": true, "overwrites": [
+            { "targetType": "ROLE", "roleId": role, "allow": [], "deny": ["READ_CHANNEL"] }
+        ] }),
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    server.act_as(&couch, Some(&id("u-marcus")), &[&role]);
+    let marcus = bearer_for(&client, &base, "dropbear", &id("u-marcus")).await;
+    let (status, body) = send(&client, reqwest::Method::GET, &base, &path, &marcus, None).await;
+    assert_eq!(status, 200);
+    assert!(!listed(&body), "{body}");
 }

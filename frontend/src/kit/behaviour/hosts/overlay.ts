@@ -105,8 +105,13 @@ export interface OverlayHost {
   pressedElement(): Element | null;
   /** The document listeners, for the router. */
   readonly handlers: RouterHandlers;
-  /** A layer appeared. `opener` is the element focus returns to, or null. */
-  open(id: string, registration: Registration, opener: Element | null, parent: string | null): void;
+  /**
+   * A layer appeared. `opener` is the element focus returns to, or null. `openerWasIn` is the layer that held it when
+   * it was read, for an opener that has left that layer since (a menu item gone as it is chosen).
+   */
+  open(id: string, registration: Registration, opener: Element | null, parent: string | null, openerWasIn?: string | null): void;
+  /** The topmost layer holding `element`, or null. */
+  layerOf(element: Element | null): string | null;
   /** A layer has gone (its owner closed it, or it unmounted). */
   closed(id: string): void;
   addScreenEscape(handler: () => boolean, priority: number): () => void;
@@ -367,7 +372,10 @@ export function createOverlayHost(options: {
       if (lastPress.upAt !== null && now() - lastPress.upAt > PRESS_OPENER_MS) return null;
       return lastPress.element;
     },
-    open(id, registration, opener, parent) {
+    layerOf(element) {
+      return layerAt(element, false);
+    },
+    open(id, registration, opener, parent, openerWasIn = null) {
       registry.set(id, registration);
       const tooltip = registration.kind === 'tooltip';
       const openerElement = tooltip ? null : (opener ?? null);
@@ -376,7 +384,7 @@ export function createOverlayHost(options: {
         openerId = ids.forElement(openerElement);
         openers.set(openerId, openerElement);
       }
-      const openerLayer = openerElement === null ? null : layerAt(openerElement, false);
+      const openerLayer = openerElement === null ? null : (layerAt(openerElement, false) ?? openerWasIn);
       if (!tooltip) opened += 1;
       machine.send({ open: { layer: { id, kind: registration.kind, parent, opener: openerId, openerLayer } } });
       onOpen();
@@ -465,8 +473,10 @@ export function useOverlayLayer(options: LayerOptions): LayerHandle {
   // `shown` as of the last commit, and the element focused in the render that opens the layer.
   const committed = useRef(false);
   const focusedAtOpen = useRef<Element | null>(null);
+  const focusedIn = useRef<string | null>(null);
   if (shown && !committed.current) {
     focusedAtOpen.current = overlay.doc.activeElement;
+    focusedIn.current = overlay.layerOf(focusedAtOpen.current);
   }
 
   // A forced close lasts until the owner closes the layer itself.
@@ -504,6 +514,7 @@ export function useOverlayLayer(options: LayerOptions): LayerHandle {
       },
       opener,
       parent,
+      opener === focused ? focusedIn.current : null,
     );
     // `parent` is read once, as the layer opens: the stack holds it from then on.
     // eslint-disable-next-line react-hooks/exhaustive-deps

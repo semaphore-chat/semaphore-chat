@@ -10,11 +10,14 @@ export interface CardGridProps {
    * phone, more as the content grows (a dashboard's stat tiles).
    */
   minColumn?: number;
+  /** `wide`: cards with a picture or video (a left column wide at the least), one a row on a phone. */
+  columns?: 'wide';
 }
 
 const Root = styled('div', { shouldForwardProp: transientProps })<{ $min: number }>(({ $min }) => ({
   display: 'grid',
-  gridTemplateColumns: `repeat(auto-fill, minmax(${$min}px, 1fr))`,
+  // `min()`: a column narrower than a card's minimum holds one card, not an overflow.
+  gridTemplateColumns: `repeat(auto-fill, minmax(min(${$min}px, 100%), 1fr))`,
   gap: `${tokens.space.sm}px`,
   minWidth: 0,
 }));
@@ -23,6 +26,7 @@ const Root = styled('div', { shouldForwardProp: transientProps })<{ $min: number
  * Cards in a grid that fills the width it is given: two a row on a phone, three or more in a wider island. The cells
  * are the caller's (a Card, a stat tile): the grid only decides how many fit and the gap between them.
  */
-export function CardGrid({ children, minColumn = tokens.control.lg * 3 }: CardGridProps): JSX.Element {
-  return <Root $min={minColumn}>{children}</Root>;
+export function CardGrid({ children, columns, minColumn }: CardGridProps): JSX.Element {
+  const min = minColumn ?? (columns === 'wide' ? tokens.layout.leftColumn : tokens.control.lg * 3);
+  return <Root $min={min}>{children}</Root>;
 }

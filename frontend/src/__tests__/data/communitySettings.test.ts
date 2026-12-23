@@ -70,7 +70,7 @@ describe('communitySettingsAccess', () => {
     expect(only('UPDATE_ALIAS_GROUP_MEMBER')).toEqual(['mention-groups']);
     expect(only('KICK_USER')).toEqual(['members']);
     expect(only('CREATE_MEMBER')).toEqual(['members']);
-    expect(only('TIMEOUT_USER')).toEqual(['moderation']);
+    expect(only('TIMEOUT_USER').sort()).toEqual(['members', 'moderation']);
     expect(only('VIEW_BAN_LIST')).toEqual(['moderation']);
   });
 

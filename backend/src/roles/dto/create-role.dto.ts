@@ -14,6 +14,7 @@ import { Transform } from 'class-transformer';
 import { RbacActions } from '@prisma/client';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { RbacActionsValues } from '@/common/enums/swagger-enums';
+import { IsRoleColour, IsRoleHoist } from './role-display';
 
 export class CreateRoleDto {
   @ApiProperty({ minLength: 1, maxLength: 50 })
@@ -44,4 +45,12 @@ export class CreateRoleDto {
   @Min(1)
   @Max(100000)
   position?: number;
+
+  @IsRoleColour('Name colour; null or missing for none. Community roles only.')
+  colour?: string | null;
+
+  @IsRoleHoist(
+    "Show the role's online members as their own group. Community roles only.",
+  )
+  hoist?: boolean;
 }

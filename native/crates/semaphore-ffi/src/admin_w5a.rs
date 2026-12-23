@@ -7,9 +7,9 @@ use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp, AliasGroupRow,
     AliasGroupView, AliasGroupsView, ChannelDraft, ChannelKind, ChannelMembersView, ChannelMove,
     CommunityPatch, CommunitySettingsView, CreatedWebhook, CustomEmojiRow, CustomEmojiView,
-    DraftFile, ErrorView, ImageChange, InviteDraft, InviteRow, InvitesView, LoadState, MemberView,
-    PrivateMemberRow, PrivateMembersView, SoundDraft, UploadView, UserView, WebhookRow,
-    WebhooksView,
+    DraftFile, ErrorView, ImageChange, InviteDraft, InviteRow, InvitesView, LoadState,
+    MemberSource, MemberView, PrivateMemberRow, PrivateMembersView, SoundDraft, UploadView,
+    UserView, WebhookRow, WebhooksView,
 };
 
 #[uniffi::remote(Record)]
@@ -152,6 +152,14 @@ pub struct PrivateMembersView {
 pub struct ChannelMembersView {
     pub state: LoadState,
     pub members: Vec<MemberView>,
+    pub truncated: bool,
+}
+
+#[uniffi::remote(Enum)]
+pub enum MemberSource {
+    Pending,
+    Community,
+    Channel,
 }
 
 #[uniffi::remote(Record)]
@@ -304,6 +312,10 @@ impl SemaphoreCore {
 
     pub fn private_members(&self, channel_id: String) -> PrivateMembersView {
         self.sync(move |core| core.private_members(channel_id))
+    }
+
+    pub fn member_source(&self, channel_id: String) -> MemberSource {
+        self.sync(move |core| core.member_source(channel_id))
     }
 
     pub fn channel_members(&self, channel_id: String) -> ChannelMembersView {

@@ -32,6 +32,8 @@ import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.NotifySound
 import uniffi.semaphore.OsNotification
+import uniffi.semaphore.PushPayload
+import uniffi.semaphore.parsePush
 
 /**
  * [SemaphorePushService.onMessage] against Android's own NotificationManager (Robolectric): the
@@ -51,6 +53,7 @@ class PushServiceRobolectricTest {
     fun freshState() {
         shadowOf(manager).setNotificationsEnabled(true)
         app.getSharedPreferences(PrefsPushStore.PREFS, Context.MODE_PRIVATE).edit().clear().commit()
+        app.getSharedPreferences("friend-request-alerts", Context.MODE_PRIVATE).edit().clear().commit()
         // A signed-in session owns the registration, as PushController sets it.
         PrefsPushStore(app).owner = PushOwner("https://chat.example.test", "me")
         manager.cancelAll()
@@ -384,5 +387,59 @@ class PushServiceRobolectricTest {
         store.playSound = false
         assertFalse(PrefsPushStore(app).playSound)
         assertFalse("survives a second instance", PrefsPushStore(app).playSound)
+    }
+
+    private val friendship = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d21"
+    private val friendTag = "friend-request:$friendship"
+
+    private fun friendPush(type: String = "FRIEND_REQUEST", v: Int = 1) = PushMessage(
+        """{"title":"x","body":"y","data":{"type":"$type","v":$v,"friendshipId":"$friendship",
+            "senderId":"0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d22","senderName":"Ada","sentAt":5}}""".toByteArray(),
+        true,
+    )
+
+    private fun deliver(message: PushMessage, onScreen: Boolean = false) =
+        service().also { it.appOnScreen = { onScreen } }.onMessage(message, INSTANCE_DEFAULT)
+
+    @Test
+    fun aFriendRequestPushInADeadProcessPostsAndItsWithdrawalRemovesIt() {
+        deliver(friendPush())
+        val shown = checkNotNull(posted(friendTag)) { "not posted" }
+        assertEquals(NotifyChannels.FRIEND_REQUESTS, shown.channelId)
+        assertEquals("Ada", shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+        assertEquals("Sent you a friend request", shown.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+        deliver(friendPush())
+        assertEquals("delivered twice, shown once", 1, manager.activeNotifications.size)
+        deliver(friendPush(type = "FRIEND_REQUEST_WITHDRAWN"))
+        assertNull(posted(friendTag))
+    }
+
+    @Test
+    fun aWithdrawalThatArrivesFirstOrWithNothingShownLeavesNothing() {
+        deliver(friendPush(type = "FRIEND_REQUEST_WITHDRAWN"))
+        deliver(friendPush())
+        assertTrue(manager.activeNotifications.isEmpty())
+    }
+
+    @Test
+    fun thePushAfterTheSocketsDeliveryAddsNothing() {
+        // What CoreStore hands the notifier from core's event, then the push of the same request.
+        val alert = (fromPushPayloadOf(friendPush()) as PushPayload.FriendRequest).request
+        AndroidNotifier(app).friendRequest(alert)
+        deliver(friendPush())
+        assertEquals(1, manager.activeNotifications.size)
+    }
+
+    private fun fromPushPayloadOf(message: PushMessage) = parsePush(message.content)
+
+    @Test
+    fun noneWithTheAppOnScreenSignedOutOrFromANewerSchema() {
+        deliver(friendPush(), onScreen = true)
+        assertTrue(manager.activeNotifications.isEmpty())
+        deliver(friendPush(v = 2))
+        assertTrue(manager.activeNotifications.isEmpty())
+        PrefsPushStore(app).owner = null
+        deliver(friendPush())
+        assertTrue(manager.activeNotifications.isEmpty())
     }
 }

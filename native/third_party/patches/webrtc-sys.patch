@@ -1,7 +1,7 @@
 diff -ruN --unidirectional-new-file a/build.rs b/build.rs
---- a/build.rs	2026-12-08 16:07:27.645489115 -0800
-+++ b/build.rs	2026-12-08 16:07:35.517500968 -0800
-@@ -56,14 +56,37 @@
+--- a/build.rs
++++ b/build.rs
+@@ -56,14 +56,42 @@
          "src/apm.rs",
          "src/audio_mixer.rs",
          "src/packet_trailer.rs",
@@ -28,6 +28,11 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
 +    if has_camera_capturer {
 +        rust_files.push("src/camera_capturer.rs");
 +    }
++
++    // Semaphore patch: the ICE interface filter (desktop Linux).
++    if target_os == "linux" {
++        rust_files.push("src/network_filter.rs");
++    }
  
      let mut builder = cxx_build::bridges(rust_files);
  
@@ -39,7 +44,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
      builder.files(&[
          "src/peer_connection.cpp",
          "src/peer_connection_factory.cpp",
-@@ -99,11 +122,22 @@
+@@ -99,11 +127,27 @@
          "src/av1_bitstream.cpp",
          "src/packet_trailer.cpp",
          "src/packet_trailer_av1.cpp",
@@ -53,6 +58,11 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
 +        "src/nvenc.cpp",
      ]);
  
++    // Semaphore patch: see the bridge above.
++    if target_os == "linux" {
++        builder.file("src/network_filter.cpp");
++    }
++
      if is_desktop {
          builder.file("src/desktop_capturer.cpp");
      }
@@ -62,7 +72,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
  
      let webrtc_dir = webrtc_sys_build::webrtc_dir();
      let webrtc_include = webrtc_dir.join("include");
-@@ -151,6 +185,13 @@
+@@ -151,6 +195,13 @@
              println!("cargo:rustc-link-lib=dylib=dxgi");
              println!("cargo:rustc-link-lib=dylib=dwmapi");
              println!("cargo:rustc-link-lib=dylib=shcore");
@@ -76,7 +86,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
  
              //let path = env::current_dir().unwrap();
              //println!("cargo:rustc-link-search=native={}/vaapi-windows/x64/lib", path.display());
-@@ -165,6 +206,10 @@
+@@ -165,6 +216,10 @@
                  //.file("src/vaapi/vaapi_h264_encoder_wrapper.cpp")
                  //.file("src/vaapi/vaapi_encoder_factory.cpp")
                  //.file("src/vaapi/h264_encoder_impl.cpp")
@@ -87,7 +97,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
                  .flag("/std:c++20")
                  //.flag("/wd4819")
                  //.flag("/wd4068")
-@@ -200,28 +245,35 @@
+@@ -200,28 +255,35 @@
              let x86 = target_arch == "x86_64" || target_arch == "i686";
              let arm = target_arch == "aarch64" || target_arch.contains("arm");
  
@@ -142,7 +152,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
              if arm {
                  println!("cargo:rerun-if-env-changed=LK_JETSON_MMAPI_DIR");
                  let jetson_mmapi_dir = PathBuf::from(match env::var("LK_JETSON_MMAPI_DIR") {
-@@ -300,6 +352,7 @@
+@@ -300,6 +362,7 @@
                          .file("src/nvidia/h265_decoder_impl.cpp")
                          .file("src/nvidia/nvidia_decoder_factory.cpp")
                          .file("src/nvidia/nvidia_encoder_factory.cpp")
@@ -150,7 +160,7 @@ diff -ruN --unidirectional-new-file a/build.rs b/build.rs
                          .file("src/nvidia/cuda_context.cpp")
                          .flag("-Wno-deprecated-declarations")
                          .flag("-DUSE_NVIDIA_VIDEO_CODEC=1");
-@@ -408,6 +461,11 @@
+@@ -408,6 +471,11 @@
          println!("cargo:rerun-if-changed={}", entry.unwrap().display());
      }
  
@@ -407,6 +417,55 @@ diff -ruN --unidirectional-new-file a/include/livekit/mediafoundation.h b/includ
 +
 +/// Back to the automatic order.
 +void mediafoundation_clear_preferred_encoder();
++}  // namespace livekit_ffi
+diff -ruN --unidirectional-new-file a/include/livekit/network_filter.h b/include/livekit/network_filter.h
+--- a/include/livekit/network_filter.h
++++ b/include/livekit/network_filter.h
+@@ -0,0 +1,45 @@
++// Semaphore patch: leave container and VM bridge interfaces out of ICE
++// gathering on Linux (Semaphore Chat #1200).
++
++#pragma once
++
++#include <memory>
++#include <string>
++#include <vector>
++
++#include "api/environment/environment.h"
++#include "rtc_base/network.h"
++#include "rtc_base/socket_factory.h"
++#include "rust/cxx.h"
++
++namespace livekit_ffi {
++
++// True for the names Docker (docker0, docker_gwbridge, br-<12 hex>, veth*),
++// libvirt (virbr0, virbr0-nic), Podman and CNI (podman0, cni-podman0, cni0) and
++// LXC/LXD (lxcbr0, lxdbr0) give their interfaces. A plain `br-lan` or `br0`
++// can be a machine's only real network, so those are not matched.
++bool is_virtual_interface(const std::string& name);
++
++// One flag per name: whether to gather candidates on it. A name flagged in
++// `keep_anyway` (it holds the default route's address) is kept whatever it is.
++// Keeps every name if dropping the virtual ones would leave nothing but
++// loopback, which ICE ignores.
++std::vector<bool> interfaces_to_keep(const std::vector<std::string>& names,
++                                     const std::vector<bool>& keep_anyway);
++
++// `interfaces_to_keep` for Rust, so the tests can call it.
++rust::Vec<bool> keep_interfaces(const rust::Vec<rust::String>& names);
++
++// libwebrtc's own network manager, minus the virtual interfaces. Its two
++// built-in filters don't fit: the adapter type mask would hit real networks,
++// and the ignore list takes exact names, which veth and br- names don't have.
++class FilteredNetworkManager : public webrtc::BasicNetworkManager {
++ public:
++  FilteredNetworkManager(const webrtc::Environment& env,
++                         webrtc::SocketFactory* socket_factory)
++      : webrtc::BasicNetworkManager(env, socket_factory) {}
++
++  std::vector<const webrtc::Network*> GetNetworks() const override;
++};
++
 +}  // namespace livekit_ffi
 diff -ruN --unidirectional-new-file a/include/livekit/nvenc.h b/include/livekit/nvenc.h
 --- a/include/livekit/nvenc.h	1969-12-31 16:00:00.000000000 -0800
@@ -870,8 +929,8 @@ diff -ruN --unidirectional-new-file a/src/desktop_capturer.rs b/src/desktop_capt
  
          fn width(self: &DesktopFrame) -> i32;
 diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
---- a/src/lib.rs	2026-12-08 16:07:27.646496657 -0800
-+++ b/src/lib.rs	2026-12-08 16:07:35.526704277 -0800
+--- a/src/lib.rs
++++ b/src/lib.rs
 @@ -19,6 +19,8 @@
  pub mod audio_mixer;
  pub mod audio_resampler;
@@ -881,10 +940,13 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  pub mod candidate;
  pub mod data_channel;
  #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
-@@ -28,6 +30,14 @@
+@@ -28,6 +30,17 @@
  pub mod jsep;
  pub mod media_stream;
  pub mod media_stream_track;
++// Semaphore patch: the ICE interface filter.
++#[cfg(target_os = "linux")]
++pub mod network_filter;
 +// Semaphore patch: Cisco's OpenH264 at runtime.
 +pub mod openh264;
 +// Semaphore patch: the Media Foundation H.264 encoder (Windows only).
@@ -896,7 +958,7 @@ diff -ruN --unidirectional-new-file a/src/lib.rs b/src/lib.rs
  pub mod packet_trailer;
  pub mod peer_connection;
  pub mod peer_connection_factory;
-@@ -38,6 +48,8 @@
+@@ -38,6 +51,8 @@
  pub mod rtp_sender;
  pub mod rtp_transceiver;
  pub mod video_frame;
@@ -4402,6 +4464,149 @@ diff -ruN --unidirectional-new-file a/src/mediafoundation.rs b/src/mediafoundati
 +
 +        /// Back to the automatic order.
 +        fn mediafoundation_clear_preferred_encoder();
++    }
++}
+diff -ruN --unidirectional-new-file a/src/network_filter.cpp b/src/network_filter.cpp
+--- a/src/network_filter.cpp
++++ b/src/network_filter.cpp
+@@ -0,0 +1,124 @@
++// Semaphore patch: see include/livekit/network_filter.h.
++
++#include "livekit/network_filter.h"
++
++#include <algorithm>
++#include <cstddef>
++#include <string_view>
++
++namespace livekit_ffi {
++
++namespace {
++
++bool all_of(std::string_view s, std::string_view allowed) {
++  return !s.empty() && s.find_first_not_of(allowed) == std::string_view::npos;
++}
++
++bool strip_prefix(std::string_view& s, std::string_view prefix) {
++  if (s.substr(0, prefix.size()) != prefix) {
++    return false;
++  }
++  s.remove_prefix(prefix.size());
++  return true;
++}
++
++// Whether one of the network's addresses is the one the default route sends
++// from.
++bool holds_default_address(const webrtc::NetworkManager& manager,
++                           const webrtc::Network& network) {
++  for (int family : {AF_INET, AF_INET6}) {
++    webrtc::IPAddress address;
++    if (!manager.GetDefaultLocalAddress(family, &address)) {
++      continue;
++    }
++    for (const webrtc::InterfaceAddress& ip : network.GetIPs()) {
++      if (static_cast<const webrtc::IPAddress&>(ip) == address) {
++        return true;
++      }
++    }
++  }
++  return false;
++}
++
++}  // namespace
++
++bool is_virtual_interface(const std::string& name) {
++  constexpr std::string_view kDigits = "0123456789";
++  std::string_view rest = name;
++  if (rest == "docker_gwbridge" || strip_prefix(rest, "veth")) {
++    return true;
++  }
++  if (strip_prefix(rest, "docker")) {
++    return all_of(rest, kDigits);
++  }
++  if (strip_prefix(rest, "virbr")) {
++    constexpr std::string_view kNic = "-nic";
++    if (rest.size() > kNic.size() &&
++        rest.substr(rest.size() - kNic.size()) == kNic) {
++      rest.remove_suffix(kNic.size());
++    }
++    return all_of(rest, kDigits);
++  }
++  // "cni-podman" before "cni", which is its start.
++  for (std::string_view prefix :
++       {"podman", "cni-podman", "cni", "lxcbr", "lxdbr"}) {
++    std::string_view number = name;
++    if (strip_prefix(number, prefix) && all_of(number, kDigits)) {
++      return true;
++    }
++  }
++  if (strip_prefix(rest, "br-")) {
++    return rest.size() == 12 && all_of(rest, "0123456789abcdef");
++  }
++  return false;
++}
++
++std::vector<bool> interfaces_to_keep(const std::vector<std::string>& names,
++                                     const std::vector<bool>& keep_anyway) {
++  std::vector<bool> keep(names.size());
++  bool usable = false;
++  for (size_t i = 0; i < names.size(); ++i) {
++    keep[i] = (i < keep_anyway.size() && keep_anyway[i]) ||
++              !is_virtual_interface(names[i]);
++    usable = usable || (keep[i] && names[i] != "lo");
++  }
++  if (!usable) {
++    std::fill(keep.begin(), keep.end(), true);
++  }
++  return keep;
++}
++
++rust::Vec<bool> keep_interfaces(const rust::Vec<rust::String>& names) {
++  std::vector<std::string> owned;
++  for (const rust::String& name : names) {
++    owned.emplace_back(name.data(), name.size());
++  }
++  rust::Vec<bool> keep;
++  for (bool k : interfaces_to_keep(owned, {})) {
++    keep.push_back(k);
++  }
++  return keep;
++}
++
++std::vector<const webrtc::Network*> FilteredNetworkManager::GetNetworks() const {
++  std::vector<const webrtc::Network*> all =
++      webrtc::BasicNetworkManager::GetNetworks();
++  std::vector<std::string> names;
++  names.reserve(all.size());
++  std::vector<bool> default_route;
++  default_route.reserve(all.size());
++  for (const webrtc::Network* network : all) {
++    names.emplace_back(network->name());
++    default_route.push_back(holds_default_address(*this, *network));
++  }
++  const std::vector<bool> keep = interfaces_to_keep(names, default_route);
++  std::vector<const webrtc::Network*> kept;
++  for (size_t i = 0; i < all.size(); ++i) {
++    if (keep[i]) {
++      kept.push_back(all[i]);
++    }
++  }
++  return kept;
++}
++
++}  // namespace livekit_ffi
+diff -ruN --unidirectional-new-file a/src/network_filter.rs b/src/network_filter.rs
+--- a/src/network_filter.rs
++++ b/src/network_filter.rs
+@@ -0,0 +1,11 @@
++// Semaphore patch: the interface name rule of `src/network_filter.cpp`, which
++// the peer connection factory applies on Linux, for tests.
++
++#[cxx::bridge(namespace = "livekit_ffi")]
++pub mod ffi {
++    unsafe extern "C++" {
++        include!("livekit/network_filter.h");
++
++        fn keep_interfaces(names: &Vec<String>) -> Vec<bool>;
 +    }
 +}
 diff -ruN --unidirectional-new-file a/src/nvenc.cpp b/src/nvenc.cpp
@@ -8393,6 +8598,33 @@ diff -ruN --unidirectional-new-file a/src/openh264.rs b/src/openh264.rs
 +        fn openh264_version() -> String;
 +    }
 +}
+diff -ruN --unidirectional-new-file a/src/peer_connection_factory.cpp b/src/peer_connection_factory.cpp
+--- a/src/peer_connection_factory.cpp
++++ b/src/peer_connection_factory.cpp
+@@ -37,6 +37,10 @@
+ #include "api/audio_options.h"
+ #include "livekit/adm_proxy.h"
+ #include "livekit/audio_track.h"
++// Semaphore patch: the ICE interface filter (desktop Linux).
++#if defined(__linux__) && !defined(__ANDROID__)
++#include "livekit/network_filter.h"
++#endif
+ #include "livekit/peer_connection.h"
+ #include "livekit/rtc_error.h"
+ #include "livekit/rtp_parameters.h"
+@@ -165,6 +169,12 @@
+   dependencies.event_log_factory = std::make_unique<webrtc::RtcEventLogFactory>();
+   dependencies.env = env_;
+ 
++#if defined(__linux__) && !defined(__ANDROID__)
++  // Semaphore patch: no ICE candidates on Docker or libvirt interfaces.
++  dependencies.network_manager = std::make_unique<FilteredNetworkManager>(
++      env_, rtc_runtime_->network_thread()->socketserver());
++#endif
++
+   if (zero_playout_delay) {
+     RTC_LOG(LS_INFO) << "WebRTC zero playout delay enabled with field trial: "
+                      << kForcePlayoutDelayFieldTrial;
 diff -ruN --unidirectional-new-file a/src/vaapi/h264_encoder_impl.cpp b/src/vaapi/h264_encoder_impl.cpp
 --- a/src/vaapi/h264_encoder_impl.cpp	2026-12-08 16:07:27.649009600 -0800
 +++ b/src/vaapi/h264_encoder_impl.cpp	2026-12-08 16:07:35.529028744 -0800

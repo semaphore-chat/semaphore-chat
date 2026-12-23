@@ -212,29 +212,69 @@ pub(crate) fn is_member(inner: &Inner, community_id: &str, user_id: &str) -> boo
         .any(|member| member.user_id == user_id)
 }
 
-/// Whether `user_id` sees the channel, as `ChannelAccessService.canViewChannel`: the instance owner
-/// sees every channel; anyone else must be a member of its community, and for a private channel
-/// also be on its membership list (no list: nobody but the owner).
+/// Whether `user_id` sees the channel, as `canViewChannel`: the instance owner sees every channel;
+/// anyone else must be a member of its community. A channel that isn't private starts visible;
+/// among the person's role rows any View allow shows it, else any View deny hides it; being on a
+/// private channel's member list shows it.
 pub(crate) fn sees(
     inner: &Inner,
     channel: &semaphore_wire::types::ChannelDto,
     user_id: &str,
 ) -> bool {
+    let rows = crate::lock(&inner.rbac)
+        .overwrites
+        .get(&channel.id)
+        .map(|stored| stored.rows.clone())
+        .unwrap_or_default();
+    sees_as(inner, channel, channel.is_private, &rows, user_id)
+}
+
+/// Whether the person is on the channel's member list.
+pub(crate) fn on_list(inner: &Inner, channel_id: &str, user_id: &str) -> bool {
+    let mut admin = lock(&inner.admin);
+    admin.seed(inner);
+    admin
+        .private_members
+        .get(channel_id)
+        .is_some_and(|members| members.iter().any(|member| member.user_id == user_id))
+}
+
+/// `sees` with the channel's privacy and rows as given: how a change is judged before it is saved.
+pub(crate) fn sees_as(
+    inner: &Inner,
+    channel: &semaphore_wire::types::ChannelDto,
+    private: bool,
+    rows: &[semaphore_wire::types::ChannelOverwriteDto],
+    user_id: &str,
+) -> bool {
+    use semaphore_wire::enums::{OverwriteTarget, RbacAction};
     if crate::rbac::is_owner(inner, user_id) {
         return true;
     }
     if !crate::rbac::is_member(inner, &channel.community_id, user_id) {
         return false;
     }
-    if !channel.is_private {
-        return true;
-    }
-    let mut admin = lock(&inner.admin);
-    admin.seed(inner);
-    admin
-        .private_members
-        .get(&channel.id)
-        .is_some_and(|members| members.iter().any(|member| member.user_id == user_id))
+    let roles: Vec<String> = crate::rbac::roles_of(inner, &channel.community_id, user_id)
+        .into_iter()
+        .map(|role| role.id)
+        .collect();
+    let mine = || {
+        rows.iter().filter(|row| {
+            row.target_type == OverwriteTarget::Role
+                && row.role_id.as_ref().is_some_and(|id| roles.contains(id))
+        })
+    };
+    let everyone_denies = rows.iter().any(|row| {
+        row.target_type == OverwriteTarget::Everyone && row.deny.contains(&RbacAction::ReadChannel)
+    });
+    let allowed = mine().any(|row| row.allow.contains(&RbacAction::ReadChannel));
+    let denied = !allowed && mine().any(|row| row.deny.contains(&RbacAction::ReadChannel));
+    let visible = if allowed {
+        true
+    } else {
+        !denied && !private && !everyone_denies
+    };
+    visible || (private && on_list(inner, &channel.id, user_id))
 }
 
 /// `sees` for a channel id: false when the fake has no such channel, as the backend's
