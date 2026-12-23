@@ -26,6 +26,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 - **Push notifications now end with the session that turned them on.** Signing out, revoking a session, a password change or a ban ends them. Subscriptions from before this release get a session the next time the app is opened; revoking any one session before then drops them, and those devices subscribe again when next opened. (#1457)
 - **Deleting messages, channels, communities or accounts now removes their files too.** (#1466)
 - **No new environment variables.**
+- **If you run your own LiveKit server, upgrade it to v1.14.1** ([release notes](https://github.com/livekit/livekit/releases/tag/v1.14.1)); 1.14.0 is a LiveKit security release. Upgrading Semaphore Chat does not do this for you. LiveKit 1.13 keeps working. (#1531)
 - **Update the server before the apps.** Soundboard events, friend request alerts, the server's per-type upload limits and "Mark all as read" in one step need this server.
 
 ### Upgrade notes
@@ -49,11 +50,15 @@ The **new web design is now the default** for everyone, with a switch back to th
 5. Tell your users that the web app looks different. **Settings > Appearance** switches back to the old design until the next release, which removes it.
 6. During a rolling upgrade, an old backend can still create settings with the new design off for an account that has none; those users can turn it on in Settings.
 7. Drafts saved in the web app before this release are dropped once, on the first load. (#1452)
+8. With LiveKit from the Compose file, set the image to `livekit/livekit-server:v1.14.1` and restart it when nobody is in a call.
+9. Optional: messages deleted before this release may have left their files behind. The `orphaned-files` script lists them, and deletes them when you ask it to; see [Orphaned files](https://docs.semaphorechat.app/operations/orphaned-files/). (#1466)
 
 ### Security
 
 - **Push notifications are tied to their session** (see the checklist), and checking your current password is rate limited. (#1457)
 - **Dependencies:** `es-toolkit` 1.54, and `parse5` 8.1.1 (used only in tests and the story sandbox), for security alerts. (#1510, #1458, #1460)
+- **The Electron desktop app moves to Electron 44.13.3 and the server images to Node.js 24.24,** for upstream security fixes. (#1529)
+- **The LiveKit server in the Compose files and docs is now v1.14.1.** (#1531)
 
 ### Added
 
@@ -116,6 +121,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 - **Deleting a busy channel no longer slows the server down.** (#1466)
 - **Large uploads on slow connections no longer fail after 5 minutes,** and an expired sign-in is refused before the file is sent. (#1471)
 - **Files with Cyrillic, Japanese, emoji or other non-Latin names open and download again.** (#1451)
+- **A refused upload no longer leaves its temporary file behind.** (#1527)
 - **Community admins can add members again,** and pinning at the same moment no longer sends updates twice. (#1438)
 - **Replay:** a long screen share no longer fills the disk, and fixes for leftover files, clips that couldn't be posted and two starts at once. (#1459, #1465)
 - **Member lists no longer end early** when someone leaves while they load, and the instance owner keeps getting live messages in a private channel. (#1464)
@@ -132,6 +138,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 - **Member lists and @mention suggestions of restricted channels** list the people who can see them (new design). (#1501)
 - **When someone else saves a channel's permissions while you edit them,** your changes go on top of theirs instead of replacing them (new design). (#1521)
 - **New design:** leaving or deleting a community on a phone or tablet no longer leaves the old screen showing, dismissing a mention updates your other tabs, and Custom Trim works (in the old design too). (#1505, #1514, #1512)
+- **Opening the home page or a community again while it was still loading** no longer leaves a blank page (new design). (#1530)
 - **Phones, old design:** member and role buttons in community settings no longer run off the screen. (#1463)
 
 #### Native desktop app
@@ -158,7 +165,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 
 #### Development
 
-- Tests and docs: flaky and out-of-date tests fixed, and the 0.14.1 changelog. (#1472, #1511, #1517, #1508)
+- Tests and docs: flaky and out-of-date tests fixed, and the 0.14.1 changelog. (#1472, #1511, #1517, #1508, #1528)
 
 ## [0.14.1] - 2026-12-22
 
