@@ -79,7 +79,14 @@ fun ColourField(
     val current = value?.let { parseHex(it) ?: it.lowercase() }
     var text by rememberSaveable { mutableStateOf(current.orEmpty()) }
     // A value from outside (a swatch, a reset) replaces the text; what typed it stays as typed.
-    LaunchedEffect(current) { if (parseHex(text) != current) text = current.orEmpty() }
+    // Saved with the text, so a rebuilt page doesn't take the unchanged value for a new one.
+    var seen by rememberSaveable { mutableStateOf(current) }
+    LaunchedEffect(current) {
+        if (current != seen) {
+            seen = current
+            if (parseHex(text) != current) text = current.orEmpty()
+        }
+    }
     val invalid = text.isNotBlank() && parseHex(text) == null
     val report by rememberUpdatedState(onInvalidChange)
     LaunchedEffect(invalid) { report(invalid) }

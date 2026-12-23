@@ -9,11 +9,13 @@ package app.semaphorechat.android.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import app.semaphorechat.android.design.Icons
@@ -106,13 +108,23 @@ private fun RoleRows(info: RolesInfo, model: RolesPageModel, actions: RolesPageA
                 ListRow(
                     role.name,
                     secondary = RoleText.permissions(role.actions.size),
-                    // A coloured role's dot takes the icon's place; its row still opens View or Edit.
+                    // A coloured role's dot takes the icon's place, so its lock moves to the end; the
+                    // row still opens View or Edit.
                     leading = {
                         val colour = role.colour
-                        if (colour != null) ColourDot(colour) else Icon(if (role.editable) Icons.ShieldUser else Icons.Lock, size = IconSize.Md)
+                        when {
+                            colour != null -> ColourDot(colour)
+                            role.editable -> Icon(Icons.ShieldUser, size = IconSize.Md)
+                            else -> Icon(Icons.Lock, size = IconSize.Md, label = RoleText.LOCKED)
+                        }
                     },
                     trailingLabel = if (role.isDefault) RoleText.DEFAULT_TAG else null,
-                    trailing = { Icon(Icons.EllipsisVertical, size = IconSize.Md) },
+                    trailing = {
+                        Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm), verticalAlignment = Alignment.CenterVertically) {
+                            if (role.colour != null && !role.editable) Icon(Icons.Lock, size = IconSize.Sm, label = RoleText.LOCKED)
+                            Icon(Icons.EllipsisVertical, size = IconSize.Md)
+                        }
+                    },
                     busy = model.moving == role.id,
                     onClick = { actions.onOpen(role.id) },
                     modifier = Modifier.testTag(RoleSettingsTags.row(role.id)),
@@ -233,11 +245,12 @@ fun RoleEditScreen(form: Load<RoleEditForm>, actions: RoleEditActions, onBack: (
                     text = current.saveError ?: when {
                         current.nameError != null || current.actionsError != null || current.colourInvalid -> SettingsText.FIX_FIELDS
                         current.flagged -> SettingsText.CAREFUL
+                        current.stale != null -> RoleText.CHANGED_BAR
                         current.creating -> RoleText.CREATE_HINT
                         else -> SettingsText.unsaved(current.changes)
                     },
                     danger = current.saveError != null || current.nameError != null || current.actionsError != null ||
-                        current.colourInvalid || current.flagged,
+                        current.colourInvalid || current.flagged || current.stale != null,
                     saving = current.saving,
                     onReset = actions.onReset,
                     onSave = actions.onSave,

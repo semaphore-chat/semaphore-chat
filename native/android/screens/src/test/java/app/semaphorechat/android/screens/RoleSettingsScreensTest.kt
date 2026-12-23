@@ -5,7 +5,13 @@ package app.semaphorechat.android.screens
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
@@ -203,6 +209,47 @@ class RoleSettingsScreensTest {
         rule.onNodeWithText(RoleText.nowSaved(StoredDisplay("#5fd49a", false)), substring = true).assertExists()
         rule.onNodeWithText(RoleText.USE_THEIRS).performScrollTo().performClick()
         assertEquals(1, theirs)
+    }
+
+    @Test
+    fun aRefusedSaveSaysSoInTheBarToo() {
+        val role = roles[1].copy(colour = "#ff8fb8", hoist = true)
+        show {
+            RoleEditScreen(
+                Load.Ready(
+                    RoleEditForm(
+                        role, RoleDraft.of(role), emptyList(), changes = 1, showDisplay = true,
+                        stale = StoredDisplay("#5fd49a", false),
+                    ),
+                ),
+                RoleEditActions(),
+                onBack = {},
+            )
+        }
+        rule.onNodeWithText(RoleText.CHANGED_BAR, useUnmergedTree = true).assertExists()
+    }
+
+    @Test
+    fun resetDropsAHalfTypedColour() {
+        val role = roles[1].copy(colour = "#ff8fb8", hoist = true)
+        val form = mutableStateOf(RoleEditForm(role, RoleDraft.of(role), emptyList(), showDisplay = true))
+        show { RoleEditScreen(Load.Ready(form.value), RoleEditActions(), onBack = {}) }
+        val hex = rule.onNodeWithContentDescription("${RoleText.NAME_COLOUR} (hex)")
+        hex.performScrollTo().performTextReplacement("#12")
+        form.value = form.value.copy(resets = 1)
+        hex.assert(SemanticsMatcher("shows the saved colour") { it.config[SemanticsProperties.EditableText].text == "#ff8fb8" })
+    }
+
+    @Test
+    fun aLockedRoleSaysSoWithOrWithoutAColour() {
+        val coloured = info.copy(roles = roles.map { if (it.id == "admin" || it.id == "mods") it.copy(colour = "#ff8fb8") else it })
+        val shown = mutableStateOf(coloured)
+        show { RolesScreen(RolesPageModel(Load.Ready(shown.value)), RolesPageActions(), onBack = {}) }
+        rule.onNodeWithTag(RoleSettingsTags.row("admin")).assert(hasContentDescription(RoleText.LOCKED))
+        rule.onAllNodesWithContentDescription(RoleText.LOCKED, useUnmergedTree = true).assertCountEquals(1)
+        shown.value = info
+        rule.onNodeWithTag(RoleSettingsTags.row("admin")).assert(hasContentDescription(RoleText.LOCKED))
+        rule.onAllNodesWithContentDescription(RoleText.LOCKED, useUnmergedTree = true).assertCountEquals(1)
     }
 
     @Test
