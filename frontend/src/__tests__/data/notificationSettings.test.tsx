@@ -148,6 +148,23 @@ describe('useNotificationSettingsForm', () => {
     expect(result.current.values.desktopEnabled).toBe(true);
   });
 
+  it('takes a change made elsewhere and keeps only the fields edited here as unsaved', async () => {
+    const state = serve();
+    const { result, queryClient } = renderForm();
+    await waitFor(() => expect(result.current.saved).not.toBeNull());
+    act(() => result.current.change('playSound', false));
+
+    // Another device changes the default level; its socket event re-reads the settings.
+    state.row = { ...state.row, defaultChannelLevel: 'none' };
+    await act(() => queryClient.invalidateQueries({ queryKey: notificationsControllerGetSettingsQueryKey() }));
+
+    await waitFor(() => expect(result.current.saved?.defaultChannelLevel).toBe('none'));
+    expect(result.current.values).toMatchObject({ playSound: false, defaultChannelLevel: 'none' });
+    expect(result.current.changes).toBe(1);
+    await act(() => result.current.save());
+    expect(state.puts[0]).toMatchObject({ playSound: false, defaultChannelLevel: 'none' });
+  });
+
   it('reports a load error', async () => {
     server.use(http.get(SETTINGS, () => HttpResponse.json({ message: 'nope' }, { status: 500 })));
     const { result } = renderForm();

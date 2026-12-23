@@ -69,6 +69,16 @@ export function valuesFromServer(server: UserNotificationSettingsDto): Notificat
 const sameValues = (a: NotificationSettingsValues, b: NotificationSettingsValues): boolean =>
   (Object.keys(a) as (keyof NotificationSettingsValues)[]).every((key) => a[key] === b[key]);
 
+/** The new server values, with the fields that were edited (they differ from the old ones) left as drafted. */
+function keepEdits(
+  draft: NotificationSettingsValues,
+  before: NotificationSettingsValues,
+  next: NotificationSettingsValues,
+): NotificationSettingsValues {
+  const edited = (Object.keys(draft) as (keyof NotificationSettingsValues)[]).filter((key) => draft[key] !== before[key]);
+  return { ...next, ...Object.fromEntries(edited.map((key) => [key, draft[key]])) };
+}
+
 export interface NotificationSettingsForm {
   /** The draft: what the form shows. The defaults until the server answers. */
   values: NotificationSettingsValues;
@@ -114,14 +124,14 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     setSavedState(next);
   }, []);
 
-  // A new server row replaces a clean draft (it follows the server) and keeps a dirty one (an edit made while a save
-  // or a refetch was in flight must survive); the saved values always follow the server.
+  // A new server row (a save, a refetch, a change on another device) updates the draft's unedited fields and keeps
+  // the edited ones, so Save doesn't put back what changed elsewhere; the saved values always follow the server.
   useEffect(() => {
     if (!data) return;
     const loaded = valuesFromServer(data);
     // Read before `setSaved` moves the ref: the updater below runs later.
     const before = savedRef.current;
-    setValues((prev) => (before === null || sameValues(prev, before) ? loaded : prev));
+    setValues((prev) => (before === null ? loaded : keepEdits(prev, before, loaded)));
     setSaved(loaded);
   }, [data, setSaved]);
 
