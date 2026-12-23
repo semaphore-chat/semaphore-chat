@@ -764,8 +764,10 @@ async fn the_overrides_editor_knows_the_roles_the_preset_and_what_is_missing() {
             .collect::<Vec<_>>(),
         [false, false, true]
     );
-    assert_eq!(view.detected.preset, ChannelPreset::Announcement);
-    assert_eq!(view.detected.post_role_ids, ["helper"]);
+    // As the web's `detectEditorPreset`: an allow a preset save would drop (the deleted role's)
+    // makes the set custom.
+    assert_eq!(view.detected.preset, ChannelPreset::Custom);
+    assert!(view.detected.post_role_ids.is_empty());
     let missing: Vec<(ChannelPreset, Vec<String>)> = view
         .preset_access
         .iter()
@@ -1034,13 +1036,6 @@ fn anything_else_is_custom() {
         (
             "two @everyone rows",
             vec![everyone(&["ATTACH_FILES"]), everyone(&["ATTACH_FILES"])],
-        ),
-        (
-            "an empty role allow in a read-only set",
-            vec![
-                everyone(&["CREATE_MESSAGE", "ATTACH_FILES", "CREATE_REACTION"]),
-                role_row("x", "x", &[]),
-            ],
         ),
         (
             "a normal files deny with a posting allow",
