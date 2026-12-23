@@ -7,7 +7,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ReactNode } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, useLocation } from 'react-router-dom';
@@ -16,6 +16,7 @@ import { server } from '../../msw/server';
 import { createTestQueryClient } from '../../test-utils';
 import { createTestHubWrapper } from '../../test-utils/wrappers';
 import { createEventBus } from '../../../socket-hub/emitter';
+import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -87,7 +88,7 @@ interface Setup {
   counts?: unknown[];
 }
 
-const calls = { markRead: [] as string[], markAll: 0 };
+const calls = { markRead: [] as string[], markAll: 0, dismissed: [] as string[] };
 
 function serve({ dms = [dmGracie, dmSquad], notifications = [mentionAiko, dmNotification], counts }: Setup = {}) {
   server.use(
@@ -181,10 +182,97 @@ beforeEach(() => {
   mocks.voiceState = {};
   calls.markRead = [];
   calls.markAll = 0;
+  calls.dismissed = [];
   location = '';
 });
 
 describe('InboxLeft', () => {
+  describe('a mention’s actions', () => {
+    /** The server answers `status`, after the caller has looked at the page. */
+    function hold(path: 'read' | 'dismiss', status = 200) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      server.use(
+        http.post(`${BASE}/api/notifications/:id/${path}`, async ({ params }) => {
+          calls[path === 'read' ? 'markRead' : 'dismissed'].push(String(params.id));
+          await gate;
+          return HttpResponse.json({}, { status });
+        }),
+      );
+      return () => release();
+    }
+    const mentionLink = () => within(inbox()).queryByRole('link', { name: /aiko in #general/ });
+
+    it('Mark as read: the row is read and the counts drop at once, without opening it', async () => {
+      serve();
+      const release = hold('read');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      expect(tab(/^Mentions/)).toHaveTextContent('2');
+      await user.click(within(inbox()).getByRole('button', { name: 'Mark as read' }));
+      await waitFor(() => expect(mentionLink()).not.toHaveAccessibleName(/unread/));
+      expect(tab(/^Mentions/)).toHaveTextContent('1');
+      expect(calls.markRead).toEqual(['n-aiko']);
+      expect(location).toBe('/notifications');
+      release();
+    });
+
+    it('Dismiss: the row goes and the counts drop at once', async () => {
+      serve();
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      await user.click(within(inbox()).getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      expect(tab(/^Mentions/)).toHaveTextContent('1');
+      expect(calls.dismissed).toEqual(['n-aiko']);
+      release();
+    });
+
+    it('a refused dismiss puts the row and the count back and says so', async () => {
+      serve();
+      const release = hold('dismiss', 500);
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      await user.click(within(inbox()).getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      release();
+      expect(await screen.findByText("Couldn't dismiss it")).toBeInTheDocument();
+      await waitFor(() => expect(mentionLink()).toHaveAccessibleName(/unread/));
+      expect(tab(/^Mentions/)).toHaveTextContent('2');
+    });
+
+    it('Shift+F10 on the row opens a menu with both actions', async () => {
+      serve();
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      const [link] = await rowLinks();
+      link.focus();
+      await user.keyboard('{Shift>}{F10}{/Shift}');
+      const menu = await screen.findByRole('menu', { name: 'Actions for aiko in #general' });
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark as read', 'Dismiss']);
+      await user.click(within(menu).getByRole('menuitem', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      release();
+    });
+
+    it('touch-first: no buttons on the row; a long press opens a sheet', async () => {
+      mockViewport(WIDTH.phone);
+      serve();
+      const release = hold('read');
+      const { user } = renderInbox('/notifications');
+      const [link] = await rowLinks();
+      expect(within(inbox()).queryByRole('button', { name: 'Dismiss' })).toBeNull();
+      fireEvent.pointerDown(link, { pointerType: 'touch', clientX: 5, clientY: 5 });
+      const sheet = await screen.findByRole('dialog', { name: 'aiko in #general' });
+      fireEvent.pointerUp(link, { pointerType: 'touch' });
+      await user.click(within(sheet).getByRole('button', { name: 'Mark as read' }));
+      await waitFor(() => expect(calls.markRead).toEqual(['n-aiko']));
+      expect(location).toBe('/notifications');
+      release();
+    });
+  });
+
   it('All: the tabs with the inbox counts, and conversations and mentions newest first', async () => {
     serve();
     renderInbox();

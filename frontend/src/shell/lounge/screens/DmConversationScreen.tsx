@@ -48,6 +48,7 @@ import {
 import { useConversation, type Conversation } from '../../../data/chat/useConversation';
 import { createEditingStore } from '../../../data/chat/editingStore';
 import { useReplyAndEdit } from '../../../data/chat/useReplyAndEdit';
+import { useSeenBy } from '../../../data/chat/seenBy';
 import { useDmBlockedPartner } from '../../../data/chat/useDmBlockedPartner';
 import { useAttachmentOpener } from '../../../data/chat/useAttachmentOpener';
 import { findLastEditableMessage } from '../../../data/chat/lastEditable';
@@ -79,6 +80,7 @@ import { DmCallPrompt } from './room/DmCallPrompt';
 import { DmInlineCall } from './room/DmInlineCall';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatList } from './chat/ChatList';
+import { SeenBySheet } from './chat/SeenBySheet';
 import { ChatRowContext, type ChatRowShared } from './chat/ChatRow';
 import { ChatComposer } from './chat/ChatComposer';
 import { MessageActionsSheet, type ActionsMenuPlacement } from './chat/MessageActionsSheet';
@@ -367,6 +369,11 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     [showReactions],
   );
   const closeReactions = useCallback(() => setReactionPeople(null), []);
+  // "Seen by" under your newest message, and the list its line opens (the row to return focus to; null: closed).
+  const seen = useSeenBy(dmGroupId, conversation.orderedMessages, conversation.me);
+  const [seenFrom, setSeenFrom] = useState<{ row: HTMLElement | null } | null>(null);
+  const showSeenBy = useCallback((row: HTMLElement | null) => setSeenFrom({ row }), []);
+  const closeSeenBy = useCallback(() => setSeenFrom(null), []);
   const [reactionPicker, setReactionPicker] = useState<ReactionPickerRequest | null>(null);
   const moreReactions = useCallback((message: Message) => setReactionPicker({ message, returnTo: actionsRow.current }), []);
   const closeReactionPicker = useCallback(() => setReactionPicker(null), []);
@@ -460,6 +467,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       pickReaction,
       openViewer,
       showReactions,
+      showSeenBy,
       editing,
       retrySend,
       removeFailed,
@@ -479,6 +487,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       pickReaction,
       openViewer,
       showReactions,
+      showSeenBy,
       editing,
       retrySend,
       removeFailed,
@@ -627,7 +636,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
         {...(callRatio === undefined ? {} : { callRatio })}
         onCallRatio={saveCallRatio}
         state={state}
-        list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} /> : undefined}
+        list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} seen={seen} /> : undefined}
         typing={<TypingLine names={typingNames} />}
         jump={
           face === 'list' && conversation.jump.shown ? (
@@ -664,6 +673,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
       />
       <ReactionPickerSheet request={reactionPicker} me={conversation.me} communityId="" touch={touch} onDone={closeReactionPicker} />
       <MessageMediaViewer request={viewer} opener={opener} onDone={closeViewer} />
+      <SeenBySheet open={seenFrom !== null} seen={seen} opener={seenFrom?.row ?? null} onClose={closeSeenBy} />
       <ReactionPeopleSheet request={reactionPeople} me={conversation.me} emoji={segments} onDone={closeReactions} />
     </ChatRowContext>
   );

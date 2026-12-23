@@ -5,7 +5,9 @@
  * is the shared layer's (its hooks have their own tests); this checks the screen's wiring.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen } from '@testing-library/react';
+import { fireEvent, screen, within } from '@testing-library/react';
+import { http, HttpResponse } from 'msw';
+import { server } from '../../msw/server';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { KitProvider } from '../../../kit';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
@@ -17,6 +19,14 @@ import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 import { createMessage, createTestQueryClient, renderWithProviders } from '../../test-utils';
 import { SpanType } from '../../../types/message.type';
+
+vi.mock('../../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
 
 vi.mock('virtua', async () => {
   const ReactMod = await import('react');
@@ -239,6 +249,53 @@ beforeEach(() => {
 });
 
 describe('DmConversation', () => {
+  describe('Seen by', () => {
+    const mine = (id: string, minute: number) =>
+      createMessage({
+        id,
+        channelId: null as never,
+        directMessageGroupId: 'dm-a',
+        authorId: 'me',
+        sentAt: `2026-01-01T12:0${minute}:00.000Z`,
+        spans: [{ type: SpanType.PLAINTEXT, text: id }],
+      });
+    const reads = (...userIds: string[]) =>
+      server.use(
+        http.get('http://localhost:3000/api/read-receipts/dm-peer-reads/:id', () =>
+          HttpResponse.json(userIds.map((userId) => ({ userId, lastReadAt: '2026-01-01T12:05:00.000Z' }))),
+        ),
+      );
+
+    it('goes under your newest message only, and names the reader in a 1:1 as plain text', async () => {
+      reads('u-aiko');
+      state.conversations['dm-a'] = makeConversation({
+        orderedMessages: [mine('first', 1), mine('second', 2), dmMessage('theirs', 'ok')],
+      });
+      setup();
+      const line = await screen.findByText('Seen by Aiko');
+      expect(screen.getAllByText(/Seen by/)).toHaveLength(1);
+      expect(line.closest('[role="article"]')).toHaveTextContent('second');
+      expect(line.closest('button')).toBeNull();
+    });
+
+    it('a group’s line lists everyone on a press', async () => {
+      reads('u-aiko', 'u-dropbear');
+      state.conversations['dm-g'] = makeConversation({ orderedMessages: [mine('hello', 1)] });
+      const { user } = setup(['/direct-messages/dm-g'], 'dm-g');
+      await user.click(await screen.findByRole('button', { name: 'Seen by Aiko, dropbear' }));
+      const sheet = await screen.findByRole('dialog', { name: 'Seen by 2' });
+      expect(within(sheet).getByText('dropbear')).toBeInTheDocument();
+    });
+
+    it('is absent while nobody has read it', async () => {
+      reads();
+      state.conversations['dm-a'] = makeConversation({ orderedMessages: [mine('hello', 1)] });
+      setup();
+      await screen.findByText('hello');
+      expect(screen.queryByText(/Seen by/)).not.toBeInTheDocument();
+    });
+  });
+
   it('is one conversation per group: a 1:1 header has the other person, their presence and the chat', () => {
     setup();
     expect(screen.getByRole('heading', { level: 1, name: 'Aiko' })).toBeInTheDocument();

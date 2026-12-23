@@ -7,10 +7,15 @@
  * Headless: no UI imports (see the `src/data` lint block in eslint.config.js).
  */
 import { useCallback, useMemo, useState } from 'react';
-import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from '@tanstack/react-query';
 import {
   directMessagesControllerCreateDmGroupMutation,
   directMessagesControllerFindUserDmGroupsOptions,
+  notificationsControllerDismissNotificationMutation,
+  notificationsControllerGetNotificationsQueryKey,
+  notificationsControllerGetUnreadCountQueryKey,
+  notificationsControllerMarkAsReadMutation,
+  readReceiptsControllerGetUnreadCountsQueryKey,
   userControllerSearchUsersOptions,
 } from '../api-client/@tanstack/react-query.gen';
 import type {
@@ -26,6 +31,7 @@ import { useDebounce } from '../hooks/useDebounce';
 import { useReadReceipts } from '../hooks/useReadReceipts';
 import { useVoiceConnection } from '../hooks/useVoiceConnection';
 import { stripBidiOverrides } from '../utils/bidi';
+import { handleNotificationRead } from '../socket-hub/handlers/notificationHandlers';
 import { invalidateDmGroupQueries } from '../utils/queryInvalidation';
 import { getDmHeaderName, getDmOtherUser } from '../utils/dmHelpers';
 import { spansToText } from '../utils/mentionParser';
@@ -280,9 +286,63 @@ export function useNoConversations(): boolean {
   return useQuery(directMessagesControllerFindUserDmGroupsOptions()).data?.length === 0;
 }
 
-/** The Mentions tab's rows (the notifications query of the old page, limit 50), and marking them read. */
+/** The caches one notification counts in: the list, the badge's count and the mention counts. */
+const notificationKeys = () => [
+  notificationsControllerGetNotificationsQueryKey(),
+  notificationsControllerGetUnreadCountQueryKey(),
+  readReceiptsControllerGetUnreadCountsQueryKey(),
+];
+
+/** Takes one notification off every cached list, counted out of the badge and mention counts if unread. */
+function removeNotification(queryClient: QueryClient, id: string): void {
+  // The read handler counts it out (and does nothing for a read one).
+  handleNotificationRead({ notificationId: id }, queryClient);
+  queryClient.setQueriesData<NotificationListResponseDto>({ queryKey: notificationsControllerGetNotificationsQueryKey() }, (old) =>
+    old?.notifications.some((n) => n.id === id)
+      ? { ...old, notifications: old.notifications.filter((n) => n.id !== id), total: old.total - 1 }
+      : old,
+  );
+}
+
+/**
+ * Applies a change to the caches at once, before the server answers: a refusal puts them back. Either way they are
+ * refetched afterwards.
+ */
+function optimistic(queryClient: QueryClient, apply: (id: string) => void) {
+  return {
+    onMutate: async ({ path }: { path: { id: string } }) => {
+      const keys = notificationKeys();
+      await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
+      const before = keys.flatMap((queryKey) => queryClient.getQueriesData({ queryKey }));
+      apply(path.id);
+      return { before };
+    },
+    onError: (_error: unknown, _variables: unknown, context: { before: [readonly unknown[], unknown][] } | undefined) => {
+      for (const [key, data] of context?.before ?? []) queryClient.setQueryData(key, data);
+    },
+    onSettled: () => {
+      for (const queryKey of notificationKeys()) void queryClient.invalidateQueries({ queryKey });
+    },
+  };
+}
+
+/**
+ * The Mentions tab's rows (the notifications query of the old page, limit 50), marking them read and dismissing
+ * them (the old list's calls). `markRead` and `dismiss` show at once and reject when the server refuses.
+ */
 export function useInboxMentions() {
-  const { notifications, query, handleMarkAsRead, handleMarkAllAsRead, isMarkingAllRead } = useNotifications();
+  const { notifications, query, handleMarkAllAsRead, isMarkingAllRead } = useNotifications();
+  const queryClient = useQueryClient();
+  const { mutateAsync: readOne } = useMutation({
+    ...notificationsControllerMarkAsReadMutation(),
+    ...optimistic(queryClient, (id) => handleNotificationRead({ notificationId: id }, queryClient)),
+  });
+  const { mutateAsync: dismissOne } = useMutation({
+    ...notificationsControllerDismissNotificationMutation(),
+    ...optimistic(queryClient, (id) => removeNotification(queryClient, id)),
+  });
+  const markRead = useCallback(async (id: string) => void (await readOne({ path: { id } })), [readOne]);
+  const dismiss = useCallback(async (id: string) => void (await dismissOne({ path: { id } })), [dismissOne]);
   const mentions = useMemo(
     () => (notifications as NotificationDto[]).filter(isMentionNotification).map(toInboxMention),
     [notifications],
@@ -291,7 +351,8 @@ export function useInboxMentions() {
     mentions,
     query: query as UseQueryResult<NotificationListResponseDto>,
     hasUnread: mentions.some((mention) => !mention.read),
-    markRead: handleMarkAsRead,
+    markRead,
+    dismiss,
     markAllRead: handleMarkAllAsRead,
     isMarkingAllRead,
   };

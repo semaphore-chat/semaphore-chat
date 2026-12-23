@@ -231,6 +231,7 @@ do.
 |`popupOpen`|true, false|false|The menu or panel it opens is showing: no tooltip. Native only: the web reads `aria-expanded`.|
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|
+|`hoverReplaces`|true, false|false|`hoverTrailing` takes `trailing`'s place while it shows, in the same room (the inbox's Dismiss over a mention's time), instead of keeping room of its own beside it. Without hover (touch) both show. Stories: `kit-list-row--hover-replaces`, `kit-list-row--hover-replaces-light`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list: today the Dock's. The button is then one stop of the list's single Tab stop. A disabled button ignores it. See [Dock](#dock).|
 |`aria-disabled`|true, false|false|Not available right now, but still a Tab stop with its name, as Button's: it reads as unavailable, looks dimmed, and a press does not run `onClick` or start a `hold`. Use it when the user must be able to find out why (the call bar's mic while a moderator has muted you), and say why with `onUnavailablePress` and a visible line. `disabled` and `loading` win over it. Web kit only so far.|
 |`onUnavailablePress`|a function|none|Called instead of `onClick` when an `aria-disabled` button is pressed (a click, Enter or Space): say why it cannot act, with `useAnnounce`. Web kit only so far.|
@@ -2077,6 +2078,28 @@ Stories: `kit-link-card--states`, `kit-link-card--states-light`,
 **Native.** `imageSrc` and `iconSrc` are `image` and `icon`, an image source:
 one given by address must pass the link's check (and is drawn at its parsed
 address); a picture the screen already decoded is drawn as it is.
+
+### SeenLine
+
+"Seen by" under the reader's own newest message of a direct message: an eye,
+who has read it ("Seen by Ava, Ben"), and how many more ("+3").
+
+**Use it when** the server says who has read the reader's newest message in a
+DM or group DM.
+
+**Do not use it when** the conversation is a channel, or for another person's
+message.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`names`|text|required|"Seen by Ava, Ben". Cut with an ellipsis when it does not fit.|
+|`more`|text|none|"+3". Never cut.|
+|`tip`|text|none|Everyone, in a tooltip on hover and keyboard focus (with `onShow`).|
+|`onShow`|a function|none|A press lists everyone. Without it the line is plain text (one reader: the line says it all).|
+
+Stories: `kit-seen-line--states`, `kit-seen-line--states-light`,
+`kit-seen-line--states-tinted`. The desktop client draws it in its message list
+and the Android kit has `SeenLine`.
 
 ### TypingLine
 

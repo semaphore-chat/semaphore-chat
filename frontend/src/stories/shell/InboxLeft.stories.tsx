@@ -3,7 +3,7 @@
  * / Messages / Mentions with their counts, conversations and mentions newest first. Views with the Inbox mock-up's
  * people; the connected island is in the `lounge-frame--inbox-*` stories. A phone shows the list.
  */
-import { useState, type JSX } from 'react';
+import { useEffect, useState, type JSX, type ReactNode } from 'react';
 import { AppFrame, ChatPane, Stack, Text, ThreeIslands } from '../../kit';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import type { InboxTab } from '../../data/inbox';
@@ -66,6 +66,83 @@ function Inbox({ mode = 'dark', tab: initialTab = 'all', view, rows = (tab) => r
     </KitFrameStage>
   );
 }
+
+const onAction = () => undefined;
+
+/** Does something to the first mention once it is on screen (a story cannot hover or press). */
+function OnFirstMention({ act, children }: { act: (row: HTMLElement) => void; children: ReactNode }): JSX.Element {
+  useEffect(() => {
+    let tries = 0;
+    let handle = 0;
+    const look = () => {
+      const row = document.querySelector<HTMLElement>('[data-lounge-row^="mention:"]');
+      if (row !== null) act(row);
+      else if (++tries < 300) handle = requestAnimationFrame(look);
+    };
+    handle = requestAnimationFrame(look);
+    return () => cancelAnimationFrame(handle);
+  }, [act]);
+  return <>{children}</>;
+}
+
+const focusRow = (row: HTMLElement) => row.focus({ focusVisible: true } as FocusOptions);
+const rightClick = (row: HTMLElement) => row.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+const longPress = (row: HTMLElement) =>
+  row.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'touch', clientX: 20, clientY: 20 }));
+
+const actionView = { onMentionAction: onAction };
+
+/** A mention row with focus: Mark as read and Dismiss take the time's place (hover does the same). */
+export const MentionHoverActions = () => (
+  <OnFirstMention act={focusRow}>
+    <Inbox tab="mentions" view={actionView} />
+  </OnFirstMention>
+);
+
+/** The same, light. */
+export const MentionHoverActionsLight = () => (
+  <OnFirstMention act={focusRow}>
+    <Inbox mode="light" tab="mentions" view={actionView} />
+  </OnFirstMention>
+);
+
+/** Long names with the actions showing. */
+export const MentionHoverActionsLongNames = () => (
+  <OnFirstMention act={focusRow}>
+    <Inbox
+      tab="mentions"
+      view={actionView}
+      rows={(tab) =>
+        rowsFor(
+          tab,
+          [],
+          MENTIONS.map((mention) => ({ ...mention, title: `Bartholomew Featherstonehaugh-Cholmondeley in #a-very-long-channel-name` })),
+        )
+      }
+    />
+  </OnFirstMention>
+);
+
+/** Right-click or Shift+F10: the actions as a menu. */
+export const MentionActionsMenu = () => (
+  <OnFirstMention act={rightClick}>
+    <Inbox tab="mentions" view={actionView} />
+  </OnFirstMention>
+);
+
+/** Touch-first: no buttons on the rows; a long press opens the sheet. */
+export const MentionActionsSheet = () => (
+  <OnFirstMention act={longPress}>
+    <Inbox tab="mentions" view={{ ...actionView, touch: true }} />
+  </OnFirstMention>
+);
+
+/** The same, light. */
+export const MentionActionsSheetLight = () => (
+  <OnFirstMention act={longPress}>
+    <Inbox mode="light" tab="mentions" view={{ ...actionView, touch: true }} />
+  </OnFirstMention>
+);
 
 /** mira is idle: her row's avatar has the away dot (gracie stays online). */
 export const IdlePartner = () => (

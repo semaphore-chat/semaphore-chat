@@ -459,3 +459,33 @@ function TheyBlockedMeDriver(): JSX.Element {
 /** gracie blocked you: nothing says so, the composer stays, and a refused send reads "Your message could not be
  *  delivered." with Retry and Delete. */
 export const TheyBlockedMe = story('dm-gracie', 'dark', [], { extra: <TheyBlockedMeDriver /> });
+
+// --- seen by ------------------------------------------------------------------------------------------------------
+
+/** These people have read the whole conversation. */
+const readBy = (...userIds: string[]): HttpHandler =>
+  http.get('/api/read-receipts/dm-peer-reads/:id', () =>
+    HttpResponse.json(userIds.map((userId) => ({ userId, lastReadAt: new Date().toISOString() }))),
+  );
+
+/** gracie has read your newest message: "Seen by gracie" under it (not under her replies). */
+export const SeenBy = story('dm-gracie', 'dark', [readBy('u-gracie')]);
+
+/** The same, light. */
+export const SeenByLight = story('dm-gracie', 'light', [readBy('u-gracie')]);
+
+/** A group: both names on the line. */
+export const SeenByGroup = story('dm-squad', 'dark', [readBy('u-pri', 'u-dropbear')]);
+
+/** Many readers with long names: the names are cut, the "+1" is not. */
+export const SeenByMany = story('dm-long', 'dark', [readBy('u-pri', 'u-gracie', 'u-dropbear')]);
+
+/** The line pressed: everyone who has seen it. */
+export const SeenByList = story('dm-long', 'dark', [readBy('u-pri', 'u-gracie', 'u-dropbear')], {
+  press: 'Seen by Priscilla Featherstonehaugh-Cholmondeley, gracie+1',
+});
+
+/** The same, light. */
+export const SeenByListLight = story('dm-long', 'light', [readBy('u-pri', 'u-gracie', 'u-dropbear')], {
+  press: 'Seen by Priscilla Featherstonehaugh-Cholmondeley, gracie+1',
+});

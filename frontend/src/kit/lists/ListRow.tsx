@@ -38,6 +38,11 @@ export interface ListRowProps {
    * accessibility tree and the keyboard reaches them as it reaches `trailing`.
    */
   hoverTrailing?: ReactNode;
+  /**
+   * `hoverTrailing` takes `trailing`'s place while it shows, in the same room (Discord's close button over a time),
+   * instead of keeping room of its own beside it. Without hover (touch) both show, side by side.
+   */
+  hoverReplaces?: boolean;
   /** `sm` is a compact one line; `md` is one line; `lg` has room for two. */
   size?: 'sm' | 'md' | 'lg';
   /** The current item: the solid accent pill. Sets `aria-current`. */
@@ -134,11 +139,16 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
       background: $selected ? palette.accent : 'transparent',
       color: $selected ? palette.onAccent : palette.textSecondary,
       transition: `background-color ${tokens.motion.fast}ms`,
-      // Hover is the row's. Pressed and the focus ring belong to the link or button (see `mainStyle`):
+      // Hover is the row's (below). Pressed and the focus ring belong to the link or button (see `mainStyle`):
       // pressing a trailing control must not show the row as pressed.
-      ...($interactive &&
-        !$disabled && {
-          '@media (hover: hover)': {
+      ...($disabled && { opacity: tokens.state.disabled }),
+      // A long press is the row's: no callout for the link, and no text selection under a finger.
+      ...($actions && { WebkitTouchCallout: 'none', '@media (pointer: coarse)': { userSelect: 'none' } }),
+      // The hover-only controls: shown while the row is hovered or holds focus; always on a device without hover.
+      [`&:hover [${HOVER_ATTRIBUTE}], &:focus-within [${HOVER_ATTRIBUTE}]`]: { opacity: 1 },
+      '@media (hover: hover)': {
+        ...($interactive &&
+          !$disabled && {
             '&:hover': {
               background: mix(
                 palette.text,
@@ -146,16 +156,30 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
                 $selected ? tokens.state.hoverOnFill : tokens.state.hover,
               ),
             },
-          },
-        }),
-      ...($disabled && { opacity: tokens.state.disabled }),
-      // A long press is the row's: no callout for the link, and no text selection under a finger.
-      ...($actions && { WebkitTouchCallout: 'none', '@media (pointer: coarse)': { userSelect: 'none' } }),
-      // The hover-only controls: shown while the row is hovered or holds focus; always on a device without hover.
-      [`&:hover [${HOVER_ATTRIBUTE}], &:focus-within [${HOVER_ATTRIBUTE}]`]: { opacity: 1 },
+          }),
+        [`&:hover [${REST_ATTRIBUTE}], &:focus-within [${REST_ATTRIBUTE}]`]: { opacity: 0 },
+      },
     };
   },
 );
+
+/** `trailing` while the hover-only controls can take its place (`hoverReplaces`). */
+const REST_ATTRIBUTE = 'data-row-rest';
+
+/** `trailing` and the hover-only controls in one cell, so the wider of the two sets the room. */
+const Swap = styled('span')({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'flex-end',
+  gap: `${tokens.space.xs}px`,
+  '@media (hover: hover)': {
+    display: 'inline-grid',
+    justifyItems: 'end',
+    '& > *': { gridArea: '1 / 1' },
+  },
+});
+
+const Rest = styled('span')({ display: 'inline-flex', alignItems: 'center' });
 
 const HoverSlot = styled('span')({
   display: 'inline-flex',
@@ -299,6 +323,7 @@ export function ListRow({
   leading,
   trailing,
   hoverTrailing,
+  hoverReplaces = false,
   size = 'md',
   selected = false,
   unread = false,
@@ -497,8 +522,17 @@ export function ListRow({
           // A Tooltip around the row describes its link or button, not a control in the slot.
           <TooltipDescriptionContext value={null}>
             <Trailing ref={trailingRef} {...(roving !== undefined && { [TRAILING_ATTRIBUTE]: '' })}>
-              {trailing}
-              {hoverTrailing !== undefined && <HoverSlot {...{ [HOVER_ATTRIBUTE]: '' }}>{hoverTrailing}</HoverSlot>}
+              {hoverReplaces && trailing !== undefined && hoverTrailing !== undefined ? (
+                <Swap>
+                  <Rest {...{ [REST_ATTRIBUTE]: '' }}>{trailing}</Rest>
+                  <HoverSlot {...{ [HOVER_ATTRIBUTE]: '' }}>{hoverTrailing}</HoverSlot>
+                </Swap>
+              ) : (
+                <>
+                  {trailing}
+                  {hoverTrailing !== undefined && <HoverSlot {...{ [HOVER_ATTRIBUTE]: '' }}>{hoverTrailing}</HoverSlot>}
+                </>
+              )}
             </Trailing>
           </TooltipDescriptionContext>
         )}

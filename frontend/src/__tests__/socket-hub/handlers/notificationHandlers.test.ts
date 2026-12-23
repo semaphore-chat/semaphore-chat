@@ -446,6 +446,16 @@ describe('notificationHandlers', () => {
   // =========================================================================
 
   describe('handleNotificationRead', () => {
+    it('counts nothing down for one this client already marked read', () => {
+      const notif = makeNotificationDto({ id: 'notif-1', read: true });
+      queryClient.setQueryData(notificationsKey, makeNotificationList([notif], { total: 1, unreadCount: 1 }));
+      queryClient.setQueryData(unreadCountKey, { count: 1 });
+
+      handleNotificationRead({ notificationId: 'notif-1' }, queryClient);
+
+      expect(queryClient.getQueryData<UnreadCountResponseDto>(unreadCountKey)).toEqual({ count: 1 });
+    });
+
     it('marks a notification as read in the cache and decrements unreadCount', () => {
       const notif = makeNotificationDto({ id: 'notif-1', read: false, type: 'CHANNEL_MESSAGE' });
       queryClient.setQueryData(
@@ -769,6 +779,8 @@ describe('notificationHandlers', () => {
       expect(invalidate.mock.calls).toEqual([
         [{ queryKey: notificationsKey }],
         [{ queryKey: unreadCountKey }],
+        // Dismissing an unread mention lowers its channel's mention count too.
+        [{ queryKey: readReceiptsControllerGetUnreadCountsQueryKey() }],
       ]);
     });
 
