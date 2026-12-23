@@ -1077,8 +1077,9 @@ class AppFlowJvmTest {
             recents = recents,
         )
         try {
-            until("the sign-in screens") { second.model.start.value is StartState.Starting }
-            assertEquals(Route.Connect, second.model.navigator.top)
+            // Not the start state: Starting is also its value before the restore.
+            until("the sign-in screens") { second.model.navigator.top == Route.Connect }
+            assertEquals(StartState.Starting, second.model.start.value)
             assertEquals("push stays", 0, ended.get())
             assertEquals("what was posted stays", 0, notifier.cleared.get())
             assertEquals(listOf("dm:kept"), recents.keys.value)

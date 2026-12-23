@@ -9,6 +9,7 @@ import android.app.Application
 import android.javax.sdp.SdpFactory
 import app.semaphorechat.android.NativeSharingTestRunner
 import io.livekit.android.room.util.MediaConstraintKeys
+import io.livekit.android.util.Either
 import io.livekit.android.webrtc.peerconnection.RTCThreadToken
 import java.lang.reflect.Proxy
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ import livekit.org.webrtc.MediaConstraints
 import livekit.org.webrtc.PeerConnection
 import livekit.org.webrtc.SessionDescription
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,13 +34,20 @@ import org.robolectric.annotation.Config
 
 /**
  * The LiveKit patch (native/android/livekit-patch, README.md "LiveKit patch"), on the SDK class
- * this module's build actually ships: a PeerConnectionTransport closed while libwebrtc is still
- * applying a remote description must not touch its disposed PeerConnection when that finishes.
- * Unpatched (livekit-android 2.31.0), it adds the candidates it queued, the native crash of #1258
- * (livekit/client-sdk-android#1090), and an ICE restart's rollback creates an offer on it.
+ * this module's build actually ships: PeerConnectionTransport.
+ *
+ * - #1258: a transport closed while libwebrtc is still applying a remote description must not
+ *   touch its disposed PeerConnection when that finishes. Unpatched (livekit-android 2.31.0), it
+ *   adds the candidates it queued, a native crash (livekit/client-sdk-android#1090), and an ICE
+ *   restart's rollback creates an offer on it.
+ * - #1303: a negotiation request must not cancel an offer that is already being set, and closing
+ *   the transport meanwhile must still keep it from the disposed connection.
  *
  * `./gradlew :app:testDebugUnitTest -Psemaphore.livekitPatch=off --tests '*LiveKitPatchTest'`
- * runs them on the unpatched SDK, where every one fails.
+ * runs them on the unpatched SDK, where the #1258 cases and
+ * [aRequestWhileAnOfferIsBeingSetStillSendsThatOffer] fail. The other #1303 cases are controls
+ * that pass either way: [twoRequestsWithinTheWaitSendOneOffer] and the two that close the
+ * transport while an offer is being set.
  */
 @RunWith(NativeSharingTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -87,6 +96,12 @@ class LiveKitPatchTest {
     private suspend fun awaitHeldDescription() {
         withTimeout(5_000) {
             while (pc.heldRemoteDescriptions == 0) delay(5)
+        }
+    }
+
+    private suspend fun awaitHeldLocalDescription() {
+        withTimeout(5_000) {
+            while (pc.heldLocalDescriptions == 0) delay(5)
         }
     }
 
@@ -163,6 +178,74 @@ class LiveKitPatchTest {
         delay(300)
 
         assertEquals("offers created on the disposed PeerConnection", 0, pc.offersAfterDispose)
+    }
+
+    /**
+     * A second negotiation request while libwebrtc is still setting the first one's offer, as a
+     * join makes (the data channels ask, then the join itself): the offer must still go out, and
+     * the second one only after its answer. Unpatched, the request cancels the first one's job between
+     * the two, and nothing this connection publishes ever reaches the server (#1303).
+     */
+    @Test
+    fun aRequestWhileAnOfferIsBeingSetStillSendsThatOffer() = runBlocking {
+        pc.holdLocalDescriptions = true
+        transport.negotiate(null)
+        awaitHeldLocalDescription()
+        assertEquals(PeerConnection.SignalingState.HAVE_LOCAL_OFFER, pc.signalingState())
+
+        transport.negotiate(null)
+        // Past the second request's 20 ms wait, so it is queued behind the first offer. Nothing
+        // outside the transport shows that, hence a fixed time.
+        delay(100)
+        pc.holdLocalDescriptions = false
+        pc.completeHeldLocalDescriptions()
+
+        awaitOffers(1)
+        delay(100)
+        assertEquals("offers sent before the answer", 1, synchronized(listener.offers) { listener.offers.size })
+        val answered = transport.setRemoteDescription(answer(), 1)
+        assertTrue("the answer was not applied: $answered", answered is Either.Left)
+        awaitOffers(2)
+    }
+
+    /** The control: the same two requests, the second one inside the first one's 20 ms wait. */
+    @Test
+    fun twoRequestsWithinTheWaitSendOneOffer() = runBlocking {
+        transport.negotiate(null)
+        transport.negotiate(null)
+
+        awaitOffers(1)
+        delay(100)
+        assertEquals("offers sent", 1, synchronized(listener.offers) { listener.offers.size })
+    }
+
+    @Test
+    fun anOfferBeingSetWhenTheTransportClosesIsNotSent() = runBlocking {
+        pc.holdLocalDescriptions = true
+        transport.negotiate(null)
+        awaitHeldLocalDescription()
+
+        transport.close()
+        pc.completeHeldLocalDescriptions()
+        delay(300)
+
+        assertEquals("offers sent from a closed transport", 0, synchronized(listener.offers) { listener.offers.size })
+        assertEquals("descriptions set on the disposed PeerConnection", 0, pc.descriptionsAfterDispose)
+    }
+
+    /** A refused local description is retried with the unmodified offer: not after a close. */
+    @Test
+    fun anOfferRefusedAfterTheTransportClosedIsNotSetAgain() = runBlocking {
+        pc.holdLocalDescriptions = true
+        transport.negotiate(null)
+        awaitHeldLocalDescription()
+
+        transport.close()
+        pc.failHeldLocalDescriptions()
+        delay(300)
+
+        assertEquals("descriptions set on the disposed PeerConnection", 0, pc.descriptionsAfterDispose)
+        assertEquals("offers sent from a closed transport", 0, synchronized(listener.offers) { listener.offers.size })
     }
 
     private companion object {

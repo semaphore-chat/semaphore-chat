@@ -23,6 +23,11 @@ class FakePeerConnection : PeerConnection(NativePeerConnectionFactory { 0L }) {
     var offersAfterDispose = 0
         private set
 
+    /** [setLocalDescription] and [setRemoteDescription] calls. */
+    @Volatile
+    var descriptionsAfterDispose = 0
+        private set
+
     /** What every [createOffer] returns. */
     var offerDescription = "local_offer"
 
@@ -39,6 +44,24 @@ class FakePeerConnection : PeerConnection(NativePeerConnectionFactory { 0L }) {
         observers.forEach { it.onSetSuccess() }
     }
 
+    /** While set, [setLocalDescription] keeps its observer until [completeHeldLocalDescriptions]. */
+    @Volatile
+    var holdLocalDescriptions = false
+    private val heldLocal = mutableListOf<SdpObserver>()
+
+    val heldLocalDescriptions: Int
+        get() = synchronized(heldLocal) { heldLocal.size }
+
+    fun completeHeldLocalDescriptions() {
+        val observers = synchronized(heldLocal) { heldLocal.toList().also { heldLocal.clear() } }
+        observers.forEach { it.onSetSuccess() }
+    }
+
+    fun failHeldLocalDescriptions() {
+        val observers = synchronized(heldLocal) { heldLocal.toList().also { heldLocal.clear() } }
+        observers.forEach { it.onSetFailure("refused") }
+    }
+
     private var local: SessionDescription? = null
     private var remote: SessionDescription? = null
     private var state = SignalingState.STABLE
@@ -50,12 +73,14 @@ class FakePeerConnection : PeerConnection(NativePeerConnectionFactory { 0L }) {
     override fun signalingState(): SignalingState = state
 
     override fun setLocalDescription(observer: SdpObserver, sdp: SessionDescription) {
+        if (disposed) descriptionsAfterDispose++
         local = sdp
         state = next(state, sdp.type, remote = false)
-        observer.onSetSuccess()
+        if (holdLocalDescriptions) synchronized(heldLocal) { heldLocal += observer } else observer.onSetSuccess()
     }
 
     override fun setRemoteDescription(observer: SdpObserver, sdp: SessionDescription) {
+        if (disposed) descriptionsAfterDispose++
         remote = sdp
         state = next(state, sdp.type, remote = true)
         if (holdRemoteDescriptions) synchronized(held) { held += observer } else observer.onSetSuccess()
