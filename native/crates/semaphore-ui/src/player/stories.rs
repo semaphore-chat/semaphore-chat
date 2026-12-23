@@ -383,6 +383,14 @@ pub fn stories() -> Vec<Story> {
             }
             .story(window, cx)
         }),
+        // Failed in full screen: no control bar, so a button leads out.
+        Story::new("player-video-expanded-error", |_, window, cx| {
+            VideoStory {
+                expanded: true,
+                ..VideoStory::new(Script::failing(PlayerError::Network))
+            }
+            .story(window, cx)
+        }),
         // The speed menu, over a video and by a voice note.
         Story::new("player-video-speed-menu", |_, window, cx| {
             let player = VideoStory::new(paused_at(42)).build(window, cx);

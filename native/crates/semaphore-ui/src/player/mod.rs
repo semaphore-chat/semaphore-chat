@@ -17,6 +17,7 @@ mod audio;
 mod controls;
 #[cfg(any(test, feature = "stories"))]
 pub mod fake;
+mod fullscreen;
 pub mod model;
 mod registry;
 mod session;

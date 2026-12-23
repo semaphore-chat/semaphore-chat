@@ -2,10 +2,11 @@
 //! screen, and the loading, buffering, ended and failed states.
 //!
 //! Full screen is an overlay filling the window, with the window itself full screen while the
-//! overlay is drawn ([`FullscreenHold`]).
+//! overlay is drawn ([`FullscreenHold`], [`super::fullscreen`]).
 
 use super::PlayerViewEvent;
 use super::controls::{self, Ink, PlayerView, Scrub, SpeedMenu};
+use super::fullscreen;
 use super::model::{self, Center, KeyCommand, Phase, Picture};
 use super::session::{Playback, PlayerOpener};
 use crate::kit::surface::{Surface, stand_out_fill};
@@ -25,34 +26,19 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-/// The window's full screen, held while the overlay is drawn: it lives in the element state of
-/// the frame, so it goes when the overlay closes, when the player goes, and when nothing draws
-/// it any more (another channel, a sign-out). Going puts the window back as it was.
-struct FullscreenHold {
-    /// The window wasn't full screen before: leave it again.
-    entered: bool,
-    /// The window has said it is full screen (it takes a moment).
-    seen: bool,
-}
+/// The overlay's claim on the window's full screen: it lives in the element state of the frame,
+/// so it goes when the overlay closes, when the player goes, and when nothing draws it any more
+/// (another channel, a sign-out).
+struct FullscreenHold;
 
 impl FullscreenHold {
     fn take(window: &mut Window, player: WeakEntity<VideoPlayer>, cx: &mut Context<Self>) -> Self {
-        let entered = !window.is_fullscreen();
-        if entered {
-            window.defer(cx, |window, _| window.toggle_fullscreen());
-        }
+        window.defer(cx, fullscreen::hold);
         let handle = window.window_handle();
-        cx.on_release(move |hold, cx| {
-            // `seen` false and not full screen yet: the request is still on its way, and a
-            // second toggle takes it back.
-            let (entered, seen) = (hold.entered, hold.seen);
+        cx.on_release(move |_, cx| {
             cx.defer(move |cx| {
                 handle
-                    .update(cx, |_, window, _| {
-                        if entered && (window.is_fullscreen() || !seen) {
-                            window.toggle_fullscreen();
-                        }
-                    })
+                    .update(cx, |_, window, cx| fullscreen::release(window, cx))
                     .ok();
                 player
                     .update(cx, |player, cx| player.full_screen_gone(cx))
@@ -60,10 +46,7 @@ impl FullscreenHold {
             });
         })
         .detach();
-        Self {
-            entered,
-            seen: false,
-        }
+        Self
     }
 }
 
@@ -78,6 +61,10 @@ pub struct VideoPlayer {
     /// The pointer moved within `HIDE_AFTER`: the controls show while playing.
     awake: bool,
     hide: Option<Task<()>>,
+    /// The control bar was drawn last frame.
+    had_bar: bool,
+    /// Something that had the keys has gone: focus the player at the next frame.
+    refocus: bool,
     focus: FocusHandle,
     volume: Entity<SliderState>,
     _inbox: Task<()>,
@@ -131,6 +118,8 @@ impl VideoPlayer {
             expanded: false,
             awake: true,
             hide: None,
+            had_bar: false,
+            refocus: false,
             focus: cx.focus_handle(),
             volume,
             _inbox: task,
@@ -190,6 +179,7 @@ impl VideoPlayer {
     /// Stops for good and frees the file (a sign-out); the next play opens it again.
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.full_screen_gone(cx);
+        self.speed.open = false;
         self.playback.close();
         cx.notify();
     }
@@ -246,6 +236,11 @@ impl VideoPlayer {
                 self.awake = true;
                 self.hide = None;
             }
+            // Failed: the bar and its menu are gone.
+            if self.speed.open && !self.controls_visible() {
+                self.speed.open = false;
+                self.refocus = true;
+            }
             cx.notify();
         }
     }
@@ -277,9 +272,12 @@ impl VideoPlayer {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        // The speed menu's keys are its own.
+        // The speed menu's keys are its own, while it is drawn.
         if self.speed.open {
-            return;
+            if self.controls_visible() && self.bar_parts(window).speed {
+                return;
+            }
+            self.speed.open = false;
         }
         let Some(command) = model::key_command(&event.keystroke.key, true) else {
             return;
@@ -487,7 +485,9 @@ impl VideoPlayer {
                         .primary()
                         .size(ButtonSize::Sm)
                         .start_icon(LoungeIcon::RefreshCw)
-                        .on_click(cx.listener(|view, _, _, cx| {
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            // This button goes with the failure.
+                            window.focus(&view.focus, cx);
                             view.playback.retry();
                             view.commanded(cx);
                         })),
@@ -523,6 +523,28 @@ impl VideoPlayer {
             .child(actions)
     }
 
+    fn bar_parts(&self, window: &Window) -> model::BarParts {
+        let width = if self.expanded {
+            f32::from(window.viewport_size().width)
+        } else {
+            self.size.0
+        };
+        model::bar_parts(
+            width,
+            model::time_label(self.playback.position, self.playback.duration).len(),
+        )
+    }
+
+    /// The way out of a full screen that has no control bar: a failed one.
+    fn exit_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div().absolute().top(px(8.)).right(px(8.)).child(
+            IconButton::new("player-expand", LoungeIcon::X, "Exit full screen")
+                .small()
+                .color(white())
+                .on_click(cx.listener(|view, _, window, cx| view.set_expanded(false, window, cx))),
+        )
+    }
+
     fn control_bar(
         &self,
         radius: Pixels,
@@ -535,15 +557,7 @@ impl VideoPlayer {
         } else {
             (LoungeIcon::Maximize, "Full screen")
         };
-        let width = if self.expanded {
-            f32::from(window.viewport_size().width)
-        } else {
-            self.size.0
-        };
-        let parts = model::bar_parts(
-            width,
-            model::time_label(self.playback.position, self.playback.duration).len(),
-        );
+        let parts = self.bar_parts(window);
         div()
             .id("player-controls")
             .test_support()
@@ -693,6 +707,10 @@ impl VideoPlayer {
                     .child(center)
             }))
             .children(caption)
+            .when(
+                self.expanded && matches!(self.playback.phase, Phase::Failed(_)),
+                |el| el.child(self.exit_button(cx)),
+            )
             .when(shown.controls, |el| {
                 el.child(self.control_bar(radius, window, cx))
             })
@@ -744,6 +762,14 @@ impl Render for VideoPlayer {
         if animating {
             window.request_animation_frame();
         }
+        // A button or menu that had the keys goes with the bar, so the player takes them back:
+        // Escape and f must go on working, and the list keeps the focused player's row drawn.
+        let bar = self.controls_visible();
+        let hid = std::mem::replace(&mut self.had_bar, bar) && !bar && self.expanded;
+        if std::mem::take(&mut self.refocus) || hid {
+            let focus = self.focus.clone();
+            window.defer(cx, move |window, cx| window.focus(&focus, cx));
+        }
         let (width, height) = self.size;
         let border = cx.sem().role.hairline;
         let inline = div()
@@ -767,13 +793,9 @@ impl Render for VideoPlayer {
                 .child(self.stage(px(RADIUS_MD - 1.), window, cx));
         }
         let player = cx.weak_entity();
-        let hold =
-            window.use_keyed_state(("player-fullscreen", cx.entity_id()), cx, |window, cx| {
-                FullscreenHold::take(window, player, cx)
-            });
-        if window.is_fullscreen() {
-            hold.update(cx, |hold, _| hold.seen = true);
-        }
+        window.use_keyed_state(("player-fullscreen", cx.entity_id()), cx, |window, cx| {
+            FullscreenHold::take(window, player, cx)
+        });
         let viewport = window.viewport_size();
         let overlay = div()
             .id("player-overlay")

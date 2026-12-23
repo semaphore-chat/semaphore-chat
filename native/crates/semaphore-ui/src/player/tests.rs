@@ -2,6 +2,7 @@
 //! commands, stale events), then both views in a window driven by the fake.
 
 use super::fake::{Call, FakeOpener, Script};
+use super::fullscreen::{self, LateWindow};
 use super::model::*;
 use super::session::Playback;
 use super::{AudioPlayer, PlayerViewEvent, VideoPlayer};
@@ -999,4 +1000,145 @@ fn closing_a_full_screen_player_gives_the_window_back(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "player-overlay"));
     assert!(!is_full_screen(&rig, cx));
     assert_eq!(rig.events().last(), Some(&PlayerViewEvent::Expanded(false)));
+}
+
+// ---- A failure or a hidden bar mustn't strand the keys. ----
+
+fn fail(fake: &FakeOpener, cx: &mut TestAppContext) {
+    fake.handle().emit(PlayerEvent::State(PlaybackState::Failed(
+        PlayerError::Network,
+    )));
+    settle(cx);
+}
+
+#[gpui_kit::test]
+fn a_failure_with_the_speed_menu_open_leaves_full_screen_escapable(cx: &mut TestAppContext) {
+    let (rig, fake) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    cx.simulate_keystrokes(rig.window, "f");
+    rig.click(cx, "player-speed");
+    assert!(rig.has(cx, "player-speed-menu"));
+    fail(&fake, cx);
+    assert!(rig.has(cx, "player-error"));
+    assert!(!rig.has(cx, "player-speed-menu"));
+    cx.simulate_keystrokes(rig.window, "escape");
+    settle(cx);
+    assert!(!rig.has(cx, "player-overlay"), "Escape leaves");
+    // Failed and full screen, there is a button out too.
+    cx.simulate_keystrokes(rig.window, "f");
+    assert!(rig.has(cx, "player-overlay"));
+    rig.click(cx, "player-expand");
+    settle(cx);
+    assert!(!rig.has(cx, "player-overlay"), "the exit button leaves");
+    // Retry goes with the failure; the keys don't go with it.
+    cx.simulate_keystrokes(rig.window, "f");
+    fake.set_script(Script::video());
+    rig.click(cx, "player-retry");
+    cx.simulate_keystrokes(rig.window, "escape");
+    settle(cx);
+    assert!(!rig.has(cx, "player-overlay"), "Escape leaves after Retry");
+}
+
+#[gpui_kit::test]
+fn an_audio_row_that_fails_with_the_speed_menu_open_keeps_its_keys(cx: &mut TestAppContext) {
+    let (rig, fake) = audio(cx, Script::audio());
+    rig.click(cx, "player-play");
+    rig.click(cx, "player-speed");
+    fail(&fake, cx);
+    rig.click(cx, "player-retry");
+    settle(cx);
+    assert!(!rig.has(cx, "player-speed-menu"), "it doesn't come back");
+    fake.clear();
+    cx.simulate_keystrokes(rig.window, "right");
+    settle(cx);
+    assert!(
+        matches!(fake.calls()[..], [Call::Seek(_)]),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[gpui_kit::test]
+fn keys_still_work_after_a_bar_button_and_the_bar_hiding(cx: &mut TestAppContext) {
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    cx.simulate_keystrokes(rig.window, "f");
+    rig.click(cx, "player-mute");
+    cx.executor().advance_clock(HIDE_AFTER);
+    settle(cx);
+    assert!(!rig.has(cx, "player-controls"), "the bar is hidden");
+    cx.simulate_keystrokes(rig.window, "escape");
+    settle(cx);
+    assert!(!rig.has(cx, "player-overlay"));
+}
+
+#[gpui_kit::test]
+fn closing_the_speed_menu_focuses_the_player(cx: &mut TestAppContext) {
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    rig.click(cx, "player-speed");
+    rig.click(cx, "player-speed");
+    settle(cx);
+    assert!(!rig.has(cx, "player-speed-menu"));
+    assert!(rig.with(cx, |view, window, cx| {
+        view.read(cx).focus_handle().is_focused(window)
+    }));
+}
+
+// ---- A window that takes its time over full screen (Wayland). ----
+
+/// The compositor answers, and the player sees it.
+fn answer(cx: &mut TestAppContext) {
+    settle(cx);
+    cx.update(LateWindow::answer);
+    cx.executor().advance_clock(fullscreen::POLL);
+    settle(cx);
+}
+
+fn late(cx: &mut TestAppContext) -> (bool, Option<bool>) {
+    settle(cx);
+    cx.update(|cx| {
+        let window = cx.global::<LateWindow>();
+        (window.full, window.asked)
+    })
+}
+
+fn late_video(cx: &mut TestAppContext, full: bool) -> VideoRig {
+    cx.update(|cx| cx.set_global(LateWindow { full, asked: None }));
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    rig
+}
+
+#[gpui_kit::test]
+fn leaving_before_the_window_has_answered_still_leaves(cx: &mut TestAppContext) {
+    let rig = late_video(cx, false);
+    cx.simulate_keystrokes(rig.window, "f escape");
+    for _ in 0..3 {
+        answer(cx);
+    }
+    assert_eq!(late(cx), (false, None));
+}
+
+#[gpui_kit::test]
+fn entering_again_while_the_window_is_still_leaving_ends_full_screen(cx: &mut TestAppContext) {
+    let rig = late_video(cx, false);
+    cx.simulate_keystrokes(rig.window, "f");
+    answer(cx);
+    cx.simulate_keystrokes(rig.window, "escape f");
+    for _ in 0..3 {
+        answer(cx);
+    }
+    assert!(rig.has(cx, "player-overlay"));
+    assert_eq!(late(cx), (true, None));
+    cx.simulate_keystrokes(rig.window, "escape");
+    answer(cx);
+    assert_eq!(late(cx), (false, None));
+}
+
+#[gpui_kit::test]
+fn a_late_window_that_was_full_screen_is_never_asked(cx: &mut TestAppContext) {
+    let rig = late_video(cx, true);
+    cx.simulate_keystrokes(rig.window, "f escape f escape");
+    assert_eq!(late(cx), (true, None));
 }

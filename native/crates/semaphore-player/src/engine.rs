@@ -605,10 +605,12 @@ impl Engine {
         if speed == self.speed {
             return;
         }
-        self.finish_tempo();
         self.speed = speed;
-        self.tempo = Tempo::new(self.channels, speed);
+        self.stretched.clear();
+        self.tempo.set_speed(speed, &mut self.stretched);
+        // What that handed over is already at the new speed, so it counts after the change.
         self.timeline.change(self.queued, speed);
+        self.queue_stretched();
         self.wall.set_speed(speed, Instant::now());
     }
 

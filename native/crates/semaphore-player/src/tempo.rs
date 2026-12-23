@@ -2,7 +2,8 @@
 //! 48 kHz `f32`, streaming. The output is stitched from 30 ms Hann-windowed pieces of the input,
 //! half overlapping; each piece is taken where the speed says, moved by up to 10 ms to where it
 //! best continues the one before, so a voice keeps its pitch and doesn't warble. Speed 1.0 passes
-//! through untouched.
+//! through untouched. One stretcher carries on across speed changes: the next piece overlaps the
+//! one before as any other does, and going to 1.0 fades into the input once, so nothing clicks.
 //!
 //! [`Timeline`] maps what the output device has played back to the media's own time, across speed
 //! changes.
@@ -29,9 +30,13 @@ pub struct Tempo {
     natural: Option<usize>,
     /// The second half of the last piece, windowed, waiting for the next one's first.
     tail: Vec<f32>,
-    /// Frames taken in and given out, so that the total comes out at exactly `taken / speed`.
+    /// Frames taken in, and frames dropped from the front of `input` since: the media position of
+    /// the next piece is `dropped + ideal`.
     taken: u64,
-    given: u64,
+    dropped: u64,
+    /// Frames moved to the front of `input`: what a test bounds to keep a long call linear.
+    #[cfg(test)]
+    shifted: u64,
 }
 
 impl Tempo {
@@ -46,39 +51,84 @@ impl Tempo {
             natural: None,
             tail: vec![0.0; HOP * channels],
             taken: 0,
-            given: 0,
+            dropped: 0,
+            #[cfg(test)]
+            shifted: 0,
         }
     }
 
     /// Appends the stretched frames of `input` (interleaved) to `out`. Some of it stays inside
     /// until more arrives, or [`Self::finish`].
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
-        if self.speed == 1.0 {
+        if self.speed == 1.0 && self.mono.is_empty() {
             out.extend_from_slice(input);
             return;
         }
         self.taken += (input.len() / self.channels) as u64;
         self.push(input);
+        if self.speed == 1.0 {
+            // Back to normal speed: hand over as soon as there is enough to fade into.
+            if self.mono.len() >= self.ideal.round() as usize + HOP {
+                self.splice(out);
+            }
+            return;
+        }
         while self.step(out) {}
+        self.compact();
+    }
+
+    /// Input from now on, and what is still inside, plays at `speed`. What was given out so far
+    /// stays exactly `media / speed` long, so a [`Timeline`] changed at the same place agrees.
+    pub fn set_speed(&mut self, speed: f32, out: &mut Vec<f32>) {
+        self.speed = f64::from(speed).clamp(0.5, 2.0);
+        self.process(&[], out);
     }
 
     /// Gives out what is still inside, so that everything taken has come out at its speed, and
     /// starts afresh.
     pub fn finish(&mut self, out: &mut Vec<f32>) {
-        if self.speed == 1.0 || self.taken == 0 {
+        if self.mono.is_empty() {
             return;
         }
-        let expected = (self.taken as f64 / self.speed).round() as u64;
+        // What is left of the input, at this speed; negative if the last piece already overshot.
+        let left = self.taken as f64 - (self.dropped as f64 + self.ideal);
+        let expected = (left / self.speed).round() as i64;
+        let from = out.len();
         let silence = vec![0.0; HOP * self.channels];
-        while self.given < expected {
-            if !self.step(out) {
+        if self.speed == 1.0 {
+            while self.mono.len() < self.ideal.round() as usize + HOP {
                 self.push(&silence);
+            }
+            self.splice(out);
+        } else {
+            while (((out.len() - from) / self.channels) as i64) < expected {
+                if !self.step(out) {
+                    self.compact();
+                    self.push(&silence);
+                }
             }
         }
         // The last piece overshoots: cut it back to the length the speed gives.
-        let extra = (self.given - expected) as usize * self.channels;
-        out.truncate(out.len().saturating_sub(extra));
+        let wanted = (from as i64 + expected * self.channels as i64).max(0) as usize;
+        out.truncate(wanted);
         *self = Self::new(self.channels, self.speed as f32);
+    }
+
+    /// To normal speed: the last piece's second half fades into the input at the media position
+    /// the clock expects, and the rest of the input follows as it is.
+    fn splice(&mut self, out: &mut Vec<f32>) {
+        let at = self.ideal.round() as usize;
+        let channels = self.channels;
+        if self.natural.is_some() {
+            for i in 0..HOP * channels {
+                let sample = self.input[at * channels + i];
+                out.push(self.tail[i] + sample * window(i / channels));
+            }
+            out.extend_from_slice(&self.input[(at + HOP) * channels..]);
+        } else {
+            out.extend_from_slice(&self.input[at * channels..]);
+        }
+        *self = Self::new(channels, 1.0);
     }
 
     fn push(&mut self, input: &[f32]) {
@@ -117,17 +167,28 @@ impl Tempo {
                     self.input[(at + HOP + i) * channels + c] * window(HOP + i);
             }
         }
-        self.given += HOP as u64;
         self.ideal += HOP as f64 * self.speed;
-        let natural = at + HOP;
-        // Drop what neither the next comparison nor the next search reaches.
+        self.natural = Some(at + HOP);
+        true
+    }
+
+    /// Drops what neither the next comparison nor the next search reaches. Once a call, not once
+    /// a piece: moving the rest of a long input for every piece would be quadratic.
+    fn compact(&mut self) {
+        let Some(natural) = self.natural else {
+            return;
+        };
         let drop = natural.min((self.ideal as usize).saturating_sub(SEARCH));
         let drop = drop.min(self.mono.len());
-        self.input.drain(..drop * channels);
+        #[cfg(test)]
+        {
+            self.shifted += (self.mono.len() - drop) as u64;
+        }
+        self.input.drain(..drop * self.channels);
         self.mono.drain(..drop);
         self.ideal -= drop as f64;
+        self.dropped += drop as u64;
         self.natural = Some(natural - drop);
-        true
     }
 
     /// Where within [`SEARCH`] of `ideal` a piece sounds most like the one at `natural`.
@@ -297,6 +358,90 @@ mod tests {
             let out = run(&input, 1, 2.0, 64);
             assert_eq!(out.len(), (frames as f64 / 2.0).round() as usize);
         }
+    }
+
+    /// The sound a speed change makes, as the engine drives it.
+    fn changed(from: f32, to: f32, input: &[f32], at: usize, chunk: usize) -> Vec<f32> {
+        let mut tempo = Tempo::new(1, from);
+        let mut out = Vec::new();
+        for piece in input[..at].chunks(chunk) {
+            tempo.process(piece, &mut out);
+        }
+        tempo.set_speed(to, &mut out);
+        for piece in input[at..].chunks(chunk) {
+            tempo.process(piece, &mut out);
+        }
+        tempo.finish(&mut out);
+        out
+    }
+
+    #[test]
+    fn a_speed_change_has_no_click_and_keeps_the_exact_length() {
+        let speeds = [0.5, 1.0, 1.25, 1.5, 2.0];
+        for hz in [110.0, 220.0, 440.0] {
+            let input = tone(RATE * 2, hz);
+            // The largest step the tone itself takes, and a little for two pieces fading.
+            let limit = (0.5 * 2.0 * PI * hz / RATE as f64) as f32 * 1.6;
+            for from in speeds {
+                for to in speeds {
+                    // The engine ignores a change to the same speed.
+                    if from == to {
+                        continue;
+                    }
+                    for at in [RATE, RATE + 317] {
+                        let out = changed(from, to, &input, at, 1024);
+                        let step = out
+                            .windows(2)
+                            .fold(0.0f32, |most, w| most.max((w[1] - w[0]).abs()));
+                        assert!(step <= limit, "{hz} Hz, {from} to {to}: {step} > {limit}");
+                        // Each side at its own speed, to within the piece the change falls in.
+                        let expected =
+                            at as f64 / f64::from(from) + (input.len() - at) as f64 / f64::from(to);
+                        assert!(
+                            (out.len() as f64 - expected).abs() <= 2.0 * WINDOW as f64,
+                            "{from} to {to}: {} for {expected}",
+                            out.len()
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_speed_change_keeps_the_clocks_mapping_exact() {
+        let input = tone(RATE, 220.0);
+        for from in SPEEDS {
+            for to in [0.5, 1.0, 1.5, 2.0] {
+                let mut tempo = Tempo::new(1, from);
+                let mut out = Vec::new();
+                tempo.process(&input[..RATE / 2], &mut out);
+                // What the timeline is told: everything queued so far played at `from`.
+                let queued = out.len();
+                tempo.set_speed(to, &mut out);
+                tempo.process(&input[RATE / 2..], &mut out);
+                tempo.finish(&mut out);
+                let media =
+                    queued as f64 * f64::from(from) + (out.len() - queued) as f64 * f64::from(to);
+                assert!(
+                    (media - input.len() as f64).abs() <= 2.0,
+                    "{from} to {to}: {media}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_call_is_linear() {
+        let frames = RATE * 60;
+        let mut tempo = Tempo::new(2, 1.5);
+        let mut out = Vec::new();
+        tempo.process(&vec![0.0; frames * 2], &mut out);
+        assert!(
+            tempo.shifted <= 2 * frames as u64,
+            "{} frames moved",
+            tempo.shifted
+        );
     }
 
     #[test]

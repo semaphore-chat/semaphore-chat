@@ -62,8 +62,11 @@ pub(crate) fn speed_control<V: PlayerView>(
         });
         let close = view.clone();
         let outside = view.clone();
-        let shut = |view: &mut V, cx: &mut Context<V>| {
+        // However the menu closes, the keys go back to the player. A press elsewhere that
+        // closes it takes the focus after this, if it takes any.
+        let shut = |view: &mut V, window: &mut Window, cx: &mut Context<V>| {
             view.speed_menu().open = false;
+            window.focus(view.keys(), cx);
             view.commanded(cx);
         };
         div().absolute().top_0().right_0().child(
@@ -79,14 +82,14 @@ pub(crate) fn speed_control<V: PlayerView>(
                             .occlude()
                             // The bar and the stage under it must not take its presses.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .on_mouse_down_out(move |_, _, cx| {
-                                outside.update(cx, shut).ok();
+                            .on_mouse_down_out(move |_, window, cx| {
+                                outside.update(cx, |view, cx| shut(view, window, cx)).ok();
                             })
-                            .child(
-                                Menu::new("Playback speed", items).on_close(move |_, _, cx| {
-                                    close.update(cx, shut).ok();
-                                }),
-                            ),
+                            .child(Menu::new("Playback speed", items).on_close(
+                                move |_, window, cx| {
+                                    close.update(cx, |view, cx| shut(view, window, cx)).ok();
+                                },
+                            )),
                     ),
             )
             // Over the full screen overlay.
@@ -104,9 +107,12 @@ pub(crate) fn speed_control<V: PlayerView>(
             PillButton::new("player-speed", format!("Playback speed, {label}"))
                 .text(label)
                 .tip(Some("Playback speed"))
-                .on_click(cx.listener(|view, _, _, cx| {
+                .on_click(cx.listener(|view, _, window, cx| {
                     let menu = view.speed_menu();
                     menu.open = !std::mem::take(&mut menu.was_open);
+                    if !menu.open {
+                        window.focus(view.keys(), cx);
+                    }
                     view.commanded(cx);
                 })),
         )
