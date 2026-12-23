@@ -28,6 +28,7 @@ export class ReplayClipCopyProcessor extends WorkerHost {
   ): Promise<CaptureReplayResponseDto | ReplayClipCopyResult> {
     const { copy, finalize } = job.data;
     let retried = false;
+    const endRun = await this.passthrough.holdClipRun(finalize);
     try {
       let made: ReplayClipCopyResult | undefined;
       let failure: string | undefined;
@@ -49,6 +50,7 @@ export class ReplayClipCopyProcessor extends WorkerHost {
       retried = job.attemptsMade + 1 < (job.opts?.attempts ?? 1);
       throw error;
     } finally {
+      await endRun();
       if (!retried) await this.passthrough.releaseClip(job.id!, finalize);
     }
   }

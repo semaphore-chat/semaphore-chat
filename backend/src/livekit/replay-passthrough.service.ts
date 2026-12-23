@@ -78,18 +78,31 @@ export const REPLAY_WORK_DIR = '_replay-work';
  * session.
  */
 const SNAPSHOT_IDLE_MS = 5 * 60 * 1000;
-/** A reference older than this is stale (its job or request is long gone). */
+/**
+ * A queued clip's reference lasts this long: its job waits in Redis, whoever
+ * runs it.
+ */
 const CLIP_REF_MAX_AGE_MS = 24 * 3600 * 1000;
+/** How often what is in use (a build, a request, a clip's run) is marked. */
+const IN_USE_REFRESH_MS = 30_000;
 /** A clip output the finalize never picked up goes after this long. */
 const CLIP_OUTPUT_MAX_AGE_MS = 24 * 3600 * 1000;
 /**
- * A snapshot's files: its last use (mtime, written first: a snapshot being
- * built counts as in use), its concat list, its preview, and one reference
- * per queued clip cut from it, download copying it or request reading it.
+ * A snapshot's files: its last use (mtime; marked while it is built), its
+ * concat list (mtime: when it was made), its preview, and its references.
+ * One per queued clip cut from it, and a live one per download copying it,
+ * request reading it or run of a clip job: marked while that goes on, and
+ * stale SNAPSHOT_IDLE_MS after it stopped.
  */
 const SNAPSHOT_USED_FILE = '.used';
 const SNAPSHOT_PLAN_FILE = 'plan.ffconcat';
 const CLIP_REF_PREFIX = 'ref-';
+const LIVE_REF_PREFIX = `${CLIP_REF_PREFIX}live-`;
+/**
+ * Written to read the time of the file system the marks are on, so ages
+ * don't depend on the clocks of the instances.
+ */
+const CLOCK_FILE = '.clock';
 /** Recorder events not yet consumed that a snapshot looks at, at most. */
 const UNCONSUMED_SCAN_MAX = 1000;
 /** How long a request that gave up on a clip keeps the finalize from posting it. */
@@ -429,9 +442,12 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const snapshotId = randomUUID();
     const dir = path.join(snapshotsDir, snapshotId);
     await this.storageService.ensureDirectory(dir);
+    const used = path.join(dir, SNAPSHOT_USED_FILE);
+    let stopMarking: (() => void) | undefined;
     try {
-      // In use from here on: the prune leaves it alone
-      await fs.writeFile(path.join(dir, SNAPSHOT_USED_FILE), '');
+      // In use from here until it is made: the prune leaves it alone
+      await fs.writeFile(used, '');
+      stopMarking = keepMarked(used);
       await this.tidySnapshots(snapshotsDir);
       // The open chunk first: the recorder reports a chunk before it moves
       // the open record on, so every chunk before the open one is reported
@@ -458,6 +474,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     } catch (error) {
       await fs.rm(dir, { recursive: true, force: true });
       throw error;
+    } finally {
+      stopMarking?.();
     }
   }
 
@@ -646,8 +664,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       concat,
       startWallMs: await this.startWallMs(session, plan),
     };
-    // The newest from the moment it can be asked for
-    await touch(path.join(dir, SNAPSHOT_USED_FILE));
+    // Its last use is now, from the moment it can be asked for
+    await mark(path.join(dir, SNAPSHOT_USED_FILE));
     await this.redis.set(
       snapshotKey(snapshotId),
       JSON.stringify(snapshot),
@@ -826,6 +844,14 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     await this.removeSnapshot(snapshot.dir);
   }
 
+  /** The time now by the clock of the work directory's file system. */
+  private async fileSystemNow(): Promise<number> {
+    await this.storageService.ensureDirectory(this.workPath());
+    const file = this.workPath(CLOCK_FILE);
+    await fs.writeFile(file, '.');
+    return (await fs.stat(file)).mtimeMs;
+  }
+
   /**
    * Remove a snapshot's record and directory, unless a reference holds it.
    * A hold writes its reference, then checks the record (holdSnapshot); here
@@ -853,13 +879,19 @@ export class ReplayPassthroughService implements OnModuleDestroy {
         if (error.code === 'ENOENT') return [] as string[];
         throw error;
       });
-    const stale = Date.now() - CLIP_REF_MAX_AGE_MS;
-    const times = await Promise.all(
-      files
-        .filter((f) => f.startsWith(CLIP_REF_PREFIX))
-        .map((f) => mtimeMs(path.join(dir, f))),
+    const refs = files.filter((f) => f.startsWith(CLIP_REF_PREFIX));
+    if (refs.length === 0) return false;
+    const now = await this.fileSystemNow();
+    const held = await Promise.all(
+      refs.map(async (ref) => {
+        const at = await mtimeMs(path.join(dir, ref));
+        const maxAge = ref.startsWith(LIVE_REF_PREFIX)
+          ? SNAPSHOT_IDLE_MS
+          : CLIP_REF_MAX_AGE_MS;
+        return at !== null && now - at < maxAge;
+      }),
     );
-    return times.some((t) => t !== null && t > stale);
+    return held.includes(true);
   }
 
   /**
@@ -879,11 +911,31 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
       throw previewExpired();
     }
-    if ((await stillThere(snapshotKey(snapshot.snapshotId))) !== 1) {
+    try {
+      if ((await stillThere(snapshotKey(snapshot.snapshotId))) !== 1) {
+        throw previewExpired();
+      }
+    } catch (error) {
       await fs.rm(ref, { force: true });
-      throw previewExpired();
+      throw error;
     }
     return ref;
+  }
+
+  /**
+   * holdSnapshot for work this process is doing now (a download, a read):
+   * returns what ends the hold. Should the process die, the hold goes stale
+   * by itself.
+   */
+  private async holdWhileRunning(
+    snapshot: ReplaySnapshot,
+  ): Promise<() => Promise<void>> {
+    const ref = await this.holdSnapshot(
+      snapshot,
+      `live-${randomUUID()}`,
+      (key) => this.redis.exists(key),
+    );
+    return endOfHold(ref);
   }
 
   /** The caller's snapshot, or 404 (unknown, expired, someone else's, removed). */
@@ -896,13 +948,13 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     if (!snapshot || snapshot.userId !== userId || !snapshot.dir) {
       throw previewExpired();
     }
-    // Its last use: the newest used are the ones kept
+    // Its last use
     try {
-      await touch(path.join(snapshot.dir, SNAPSHOT_USED_FILE));
+      await mark(path.join(snapshot.dir, SNAPSHOT_USED_FILE));
     } catch (error) {
+      // Not found here (a shared volume can lag): the record stays until it
+      // expires
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
-        // A record left behind by a removed directory
-        await this.redis.del(snapshotKey(snapshotId));
         throw previewExpired();
       }
     }
@@ -918,13 +970,11 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     snapshotId: string,
   ): Promise<{ snapshot: ReplaySnapshot; release: () => Promise<void> }> {
     const snapshot = await this.getSnapshot(userId, snapshotId);
-    const ref = await this.holdSnapshot(snapshot, randomUUID(), (key) =>
-      this.redis.exists(key),
-    );
+    const end = await this.holdWhileRunning(snapshot);
     return {
       snapshot,
       release: async () => {
-        await fs.rm(ref, { force: true }).catch(() => undefined);
+        await end();
         await this.tidySnapshots(path.dirname(snapshot.dir));
       },
     };
@@ -1081,9 +1131,7 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const dir = this.workPath('clips');
     await this.storageService.ensureDirectory(dir);
     // Hold the snapshot's files while copying, like a queued clip
-    const ref = await this.holdSnapshot(snapshot, id, (key) =>
-      this.redis.exists(key),
-    );
+    const end = await this.holdWhileRunning(snapshot);
     try {
       const { outputPath } = await this.copySlots.run(() =>
         this.copyClip(
@@ -1093,8 +1141,41 @@ export class ReplayPassthroughService implements OnModuleDestroy {
       );
       return outputPath;
     } finally {
-      await fs.rm(ref, { force: true });
+      await end();
     }
+  }
+
+  /**
+   * A clip job's run holds the snapshot itself, beside the job's reference:
+   * a stalled job can run again while its first run is still copying, and
+   * the run that ends first removes the job's reference. Returns what ends
+   * the run's hold.
+   */
+  async holdClipRun(
+    data: ReplayClipFinalizeJobData,
+  ): Promise<() => Promise<void>> {
+    const dir = this.snapshotDirOf(data);
+    const nothing = () => Promise.resolve();
+    if (!dir) return nothing;
+    const ref = path.join(dir, `${LIVE_REF_PREFIX}${randomUUID()}`);
+    try {
+      await fs.writeFile(ref, '');
+    } catch (error) {
+      // The copy says what is wrong, if anything is
+      this.logger.warn(
+        `Could not hold snapshot ${path.basename(dir)}: ${getErrorMessage(error)}`,
+      );
+      return nothing;
+    }
+    return endOfHold(ref);
+  }
+
+  private snapshotDirOf(data: ReplayClipFinalizeJobData): string | undefined {
+    if (!data.snapshotDir) return undefined;
+    const dir = path.resolve(data.snapshotDir);
+    return dir.startsWith(this.workPath('snapshots') + path.sep)
+      ? dir
+      : undefined;
   }
 
   /**
@@ -1105,9 +1186,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     jobId: string,
     data: ReplayClipFinalizeJobData,
   ): Promise<void> {
-    if (!data.snapshotDir) return;
-    const dir = path.resolve(data.snapshotDir);
-    if (!dir.startsWith(this.workPath('snapshots') + path.sep)) return;
+    const dir = this.snapshotDirOf(data);
+    if (!dir) return;
     await fs
       .rm(path.join(dir, `${CLIP_REF_PREFIX}${jobId}`), { force: true })
       .catch(() => undefined);
@@ -1197,10 +1277,10 @@ export class ReplayPassthroughService implements OnModuleDestroy {
   /**
    * Tidy a session's snapshots. Those a clip, a download or a read holds
    * (`ref-<id>` files) stay. Of the rest:
-   * - published previews (preview and record both there): the PREVIEWS_KEPT
-   *   last used stay (`current`, just made, among them) while the share
-   *   runs; older ones go at once, and all of them SNAPSHOT_IDLE_MS unused
-   *   once the share is over;
+   * - published previews (preview and record both there): PREVIEWS_KEPT
+   *   stay while the share runs, the newest made (`current`, when just
+   *   made) and then the last used; the others go at once, and all of them
+   *   SNAPSHOT_IDLE_MS unused once the share is over;
    * - anything else (being built, or left behind) goes after
    *   SNAPSHOT_IDLE_MS unused.
    */
@@ -1212,7 +1292,8 @@ export class ReplayPassthroughService implements OnModuleDestroy {
     const entries = await fs
       .readdir(snapshotsDir, { withFileTypes: true })
       .catch((): Dirent[] => []);
-    const now = Date.now();
+    if (entries.length === 0) return;
+    const now = await this.fileSystemNow();
     const infos = (
       await Promise.all(
         entries.map(async (entry) => {
@@ -1228,22 +1309,29 @@ export class ReplayPassthroughService implements OnModuleDestroy {
             (await this.redis.exists(snapshotKey(entry.name))) === 1;
           // After the record: publishing marks the use first. Never 0: a
           // snapshot whose marker isn't written yet is brand new
+          const madeAt =
+            (await mtimeMs(path.join(dir, SNAPSHOT_PLAN_FILE))) ?? 0;
           const usedAt =
             (await mtimeMs(path.join(dir, SNAPSHOT_USED_FILE))) ??
             (await mtimeMs(dir)) ??
             now;
-          return { dir, usedAt, published };
+          return { dir, usedAt, madeAt, published };
         }),
       )
     ).filter((info) => info !== null);
-    const rank = (info: (typeof infos)[number]) =>
-      info.dir === current ? Infinity : info.usedAt;
-    const kept = new Set(
-      infos
-        .filter((info) => info.published)
-        .sort((a, b) => rank(b) - rank(a))
-        .slice(0, PREVIEWS_KEPT),
-    );
+    const previews = infos.filter((info) => info.published);
+    const made = (info: (typeof infos)[number]) =>
+      info.dir === current ? Infinity : info.madeAt;
+    // The one just made may not have been asked for yet: it stays, however
+    // recently others were used
+    const newest = [...previews].sort((a, b) => made(b) - made(a)).slice(0, 1);
+    const kept = new Set([
+      ...newest,
+      ...previews
+        .filter((info) => !newest.includes(info))
+        .sort((a, b) => b.usedAt - a.usedAt)
+        .slice(0, PREVIEWS_KEPT - newest.length),
+    ]);
     await Promise.all(
       infos.map(async (info) => {
         const idle = now - info.usedAt > SNAPSHOT_IDLE_MS;
@@ -1344,9 +1432,34 @@ function previewExpired(): NotFoundException {
   );
 }
 
-async function touch(file: string): Promise<void> {
-  const now = new Date();
-  await fs.utimes(file, now, now);
+/**
+ * Set a file's mtime to now, by writing to it: the file system's clock, not
+ * this instance's. ENOENT for a missing file, which isn't made again.
+ */
+async function mark(file: string): Promise<void> {
+  const handle = await fs.open(file, 'r+');
+  try {
+    await handle.write('.', 0);
+  } finally {
+    await handle.close();
+  }
+}
+
+/** Mark `file` as in use every IN_USE_REFRESH_MS until the returned stop. */
+function keepMarked(file: string): () => void {
+  const timer = setInterval(() => {
+    mark(file).catch(() => undefined);
+  }, IN_USE_REFRESH_MS);
+  return () => clearInterval(timer);
+}
+
+/** Keep a live reference marked; returns what removes it. */
+function endOfHold(ref: string): () => Promise<void> {
+  const stopMarking = keepMarked(ref);
+  return async () => {
+    stopMarking();
+    await fs.rm(ref, { force: true }).catch(() => undefined);
+  };
 }
 
 async function fileExists(file: string): Promise<boolean> {

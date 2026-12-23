@@ -30,7 +30,9 @@ describe('ReplayClipCopyProcessor', () => {
     copyClip: jest.fn(),
     claimClipOutcome: jest.fn(),
     releaseClip: jest.fn(),
+    holdClipRun: jest.fn(),
   };
+  const endRun = jest.fn();
   const ws = { sendToRoom: jest.fn() };
   const processor = new ReplayClipCopyProcessor(
     passthrough as any,
@@ -42,6 +44,7 @@ describe('ReplayClipCopyProcessor', () => {
     jest.clearAllMocks();
     passthrough.claimClipOutcome.mockResolvedValue(true);
     passthrough.releaseClip.mockResolvedValue(undefined);
+    passthrough.holdClipRun.mockResolvedValue(endRun);
   });
 
   it('copies the clip, then saves it and tells the user', async () => {
@@ -62,6 +65,19 @@ describe('ReplayClipCopyProcessor', () => {
       { ...clip, jobId: 'job-1' },
     );
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
+  });
+
+  it('holds the snapshot for this run while it copies', async () => {
+    passthrough.copyClip.mockImplementation(() => {
+      expect(passthrough.holdClipRun).toHaveBeenCalledWith(finalize);
+      expect(endRun).not.toHaveBeenCalled();
+      return Promise.reject(new Error('ffmpeg exited with 1'));
+    });
+
+    await expect(processor.process(job)).rejects.toThrow();
+
+    expect(endRun).toHaveBeenCalled();
+    expect.assertions(4);
   });
 
   it('reports a copy that failed and lets go of the snapshot', async () => {

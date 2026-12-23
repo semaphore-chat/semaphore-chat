@@ -7,7 +7,10 @@ import { getQueueToken } from '@nestjs/bullmq';
 import { EgressSession } from '@prisma/client';
 import type { Queue } from 'bullmq';
 import { promises as fs } from 'fs';
+import * as http from 'http';
+import type { Server } from 'http';
 import type Redis from 'ioredis';
+import type { AddressInfo } from 'net';
 import * as os from 'os';
 import * as path from 'path';
 import { REPLAY_CLIP_QUEUE } from '@/jobs/jobs.constants';
@@ -242,7 +245,7 @@ describe('Replay snapshots (e2e)', () => {
       await expect(there(a)).resolves.toEqual(gone);
     });
 
-    it('record left without its folder: no longer available', async () => {
+    it('record left without its folder: no longer available, until it expires', async () => {
       const a = await make();
       await fs.rm(a.dir, { recursive: true, force: true });
 
@@ -250,7 +253,74 @@ describe('Replay snapshots (e2e)', () => {
         service().getSnapshot(f.id.owner, a.snapshotId),
       ).rejects.toThrow(NotFoundException);
       await expect(clip(a)).rejects.toThrow(NotFoundException);
-      await expect(there(a)).resolves.toEqual(gone);
+      await expect(there(a)).resolves.toEqual({ folder: false, key: true });
+      await expect(redis().ttl(key(a))).resolves.toBeGreaterThan(0);
+    });
+  });
+
+  describe('a preview request lets go of its snapshot', () => {
+    const url = (s: ReplaySnapshot) =>
+      `/api/livekit/replay/preview/snapshot/${s.snapshotId}`;
+    const refs = async (s: ReplaySnapshot) =>
+      (await fs.readdir(s.dir)).filter((name) => name.startsWith('ref-'));
+    /** The release runs just after the response ends */
+    const letGo = async (s: ReplaySnapshot) => {
+      for (let i = 0; i < 500 && (await refs(s)).length > 0; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+      return refs(s);
+    };
+    const get = (s: ReplaySnapshot) =>
+      f.http().get(url(s)).set('Authorization', f.bearer('owner'));
+
+    it('after sending all of it', async () => {
+      const a = await make();
+
+      await get(a).expect(200);
+
+      await expect(letGo(a)).resolves.toEqual([]);
+    });
+
+    it('after sending a range of it', async () => {
+      const a = await make();
+
+      await get(a).set('Range', 'bytes=0-99').expect(206);
+
+      await expect(letGo(a)).resolves.toEqual([]);
+    });
+
+    it('after the reader goes away half-way', async () => {
+      const a = await make();
+      // More than the sockets buffer, so it is still being sent
+      await fs.writeFile(a.path, Buffer.alloc(64 * 1024 * 1024));
+      const server = f.app.getHttpServer() as unknown as Server;
+      if (!server.listening) {
+        await new Promise<void>((resolve) => server.listen(0, resolve));
+      }
+      const { port } = server.address() as AddressInfo;
+      const request = http.get({
+        port,
+        path: url(a),
+        headers: { Authorization: f.bearer('owner') },
+      });
+      const response = await new Promise<http.IncomingMessage>((resolve) =>
+        request.on('response', resolve),
+      );
+      expect(response.statusCode).toBe(200);
+      await expect(refs(a)).resolves.toHaveLength(1);
+
+      request.destroy();
+
+      await expect(letGo(a)).resolves.toEqual([]);
+    });
+
+    it('after it could not be sent', async () => {
+      const a = await make();
+      await fs.rm(a.path);
+
+      await get(a).expect(404);
+
+      await expect(letGo(a)).resolves.toEqual([]);
     });
   });
 });

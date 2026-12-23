@@ -639,6 +639,212 @@ describe('ReplayPassthroughService', () => {
       );
     });
 
+    /** One snapshot of a share with one chunk */
+    async function oneChunkShare() {
+      const t = snapshotSetup();
+      await fs.writeFile(path.join(dir, h264(0).filename), '');
+      t.db.replayChunk.findMany.mockResolvedValue([h264(0)]);
+      t.db.egressSession.findMany.mockResolvedValue([{ id: 'session-1' }]);
+      return t;
+    }
+    const refs = async (snapshotDir: string) =>
+      (await fs.readdir(snapshotDir)).filter((f) => f.startsWith('ref-'));
+    const MINUTES = 60 * 1000;
+    /** Intervals only: file work and waits stay real */
+    const fakeIntervals = () =>
+      jest.useFakeTimers({
+        doNotFake: [
+          'Date',
+          'hrtime',
+          'nextTick',
+          'performance',
+          'queueMicrotask',
+          'setImmediate',
+          'clearImmediate',
+          'setTimeout',
+          'clearTimeout',
+        ],
+      });
+    async function until(condition: () => Promise<boolean>) {
+      for (let i = 0; i < 200; i++) {
+        if (await condition()) return;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      throw new Error('condition not met');
+    }
+    const freshened = (file: string) =>
+      until(async () => Date.now() - (await fs.stat(file)).mtimeMs < MINUTES);
+
+    it('leaves no reference when looking the record up fails', async () => {
+      const { service, redis } = await oneChunkShare();
+      const snapshot = await service.createSnapshot('user-1', session);
+      redis.get.mockImplementation((key: string) =>
+        Promise.resolve(
+          key.startsWith('replay:snapshot:') ? JSON.stringify(snapshot) : null,
+        ),
+      );
+      redis.exists.mockRejectedValueOnce(new Error('Redis timeout'));
+      await expect(
+        service.readSnapshot('user-1', snapshot.snapshotId),
+      ).rejects.toThrow('Redis timeout');
+      redis.exists.mockRejectedValueOnce(new Error('Redis timeout'));
+      await expect(
+        service.copyClipNow(snapshot, { startSeconds: 0, endSeconds: 1 }),
+      ).rejects.toThrow('Redis timeout');
+      redis.expire.mockRejectedValueOnce(new Error('Redis timeout'));
+      await expect(
+        service.enqueueClip({
+          snapshot,
+          range: { startSeconds: 0, endSeconds: 1 },
+          finalize: {} as never,
+        }),
+      ).rejects.toThrow('Redis timeout');
+
+      await expect(refs(snapshot.dir)).resolves.toEqual([]);
+    });
+
+    it('keeps a snapshot however long its build takes, then stops marking it', async () => {
+      const { service } = await oneChunkShare();
+      fakeIntervals();
+      let survived = false;
+      jest.mocked(ffmpegExec.runFfmpeg).mockImplementation(async (args) => {
+        const output = args[args.length - 1];
+        const building = path.dirname(output);
+        await age(building, 10 * MINUTES);
+        jest.advanceTimersByTime(30_000);
+        await freshened(path.join(building, '.used'));
+        await service.sweepWork();
+        await fs.writeFile(output, 'mp4');
+        survived = true;
+        return '';
+      });
+      try {
+        const snapshot = await service.createSnapshot('user-1', session);
+
+        expect(survived).toBe(true);
+        await expect(fs.access(snapshot.path)).resolves.toBeUndefined();
+        expect(jest.getTimerCount()).toBe(0);
+
+        jest
+          .mocked(ffmpegExec.runFfmpeg)
+          .mockRejectedValue(new Error('ffmpeg exited with 1'));
+        await expect(service.createSnapshot('user-1', session)).rejects.toThrow(
+          'ffmpeg exited with 1',
+        );
+        expect(jest.getTimerCount()).toBe(0);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it("tells idle time by the file system's clock, not this instance's", async () => {
+      const { service } = await oneChunkShare();
+      const snapshot = await service.createSnapshot('user-1', session, {
+        preview: false,
+      });
+      const ahead = Date.now() + 60 * MINUTES;
+      const now = jest.spyOn(Date, 'now').mockReturnValue(ahead);
+      try {
+        await service.sweepWork();
+      } finally {
+        now.mockRestore();
+      }
+
+      await expect(fs.access(snapshot.dir)).resolves.toBeUndefined();
+    });
+
+    it('answers 404 for a folder it cannot find, and leaves the record', async () => {
+      const { service, redis } = await oneChunkShare();
+      const snapshot = await service.createSnapshot('user-1', session);
+      redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      await fs.rm(snapshot.dir, { recursive: true });
+
+      await expect(
+        service.getSnapshot('user-1', snapshot.snapshotId),
+      ).rejects.toThrow(NotFoundException);
+
+      expect(redis.del).not.toHaveBeenCalled();
+      await expect(fs.access(snapshot.dir)).rejects.toThrow();
+    });
+
+    it('a read holds while it runs; one left by a dead process soon does not', async () => {
+      const { service, redis } = await oneChunkShare();
+      const snapshot = await service.createSnapshot('user-1', session, {
+        preview: false,
+      });
+      redis.get.mockResolvedValue(JSON.stringify(snapshot));
+      const old = async (file: string) =>
+        fs.utimes(file, ago(10 * MINUTES), ago(10 * MINUTES));
+      fakeIntervals();
+      try {
+        const reading = await service.readSnapshot(
+          'user-1',
+          snapshot.snapshotId,
+        );
+        const [ref] = await refs(snapshot.dir);
+        const file = path.join(snapshot.dir, ref);
+        await old(file);
+        jest.advanceTimersByTime(30_000);
+        await freshened(file);
+        await service.discardSnapshot(snapshot);
+        await expect(refs(snapshot.dir)).resolves.toEqual([ref]);
+
+        await reading.release();
+        expect(jest.getTimerCount()).toBe(0);
+        await expect(refs(snapshot.dir)).resolves.toEqual([]);
+
+        // As a process killed mid-request leaves it
+        await fs.writeFile(file, '');
+        await old(file);
+        await service.discardSnapshot(snapshot);
+        await expect(fs.access(snapshot.dir)).rejects.toThrow();
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('never removes the newest preview, however recently others were used', async () => {
+      const { service, redis } = await oneChunkShare();
+      const a = await service.createSnapshot('user-1', session);
+      const b = await service.createSnapshot('user-1', session);
+      // A clip holds `a` while `c` is made, so all three are there
+      await fs.writeFile(path.join(a.dir, 'ref-job-1'), '');
+      const c = await service.createSnapshot('user-1', session);
+      await fs.rm(path.join(a.dir, 'ref-job-1'));
+      await age(c.dir, 60_000);
+      redis.get.mockResolvedValue(JSON.stringify(b));
+      const reading = await service.readSnapshot('user-1', b.snapshotId);
+
+      await reading.release();
+
+      await expect(fs.access(c.path)).resolves.toBeUndefined();
+      await expect(fs.access(b.path)).resolves.toBeUndefined();
+      await expect(fs.access(a.path)).rejects.toThrow();
+    });
+
+    it("one run of a clip job ending does not let go of another run's files", async () => {
+      const { service } = await oneChunkShare();
+      const snapshot = await service.createSnapshot('user-1', session, {
+        preview: false,
+      });
+      const data = { snapshotDir: snapshot.dir } as never;
+      const jobId = await service.enqueueClip({
+        snapshot,
+        range: { startSeconds: 0, endSeconds: 1 },
+        finalize: {} as never,
+      });
+      const first = await service.holdClipRun(data);
+      const second = await service.holdClipRun(data);
+
+      await first();
+      await service.releaseClip(jobId, data);
+      await expect(fs.access(snapshot.dir)).resolves.toBeUndefined();
+
+      await second();
+      await service.releaseClip(jobId, data);
+      await expect(fs.access(snapshot.dir)).rejects.toThrow();
+    });
+
     it('finishes a removal that failed, on a later sweep', async () => {
       const { service, db } = snapshotSetup();
       await fs.writeFile(path.join(dir, row(0).filename), '');
@@ -919,7 +1125,10 @@ describe('ReplayPassthroughService', () => {
       const { service, redis } = setup();
       redis.get.mockResolvedValue(JSON.stringify(fixture));
       // the fixture has no directory on disk
-      jest.spyOn(fs, 'utimes').mockResolvedValueOnce(undefined);
+      jest.spyOn(fs, 'open').mockResolvedValueOnce({
+        write: jest.fn(),
+        close: jest.fn(),
+      } as never);
       await expect(service.getSnapshot('user-1', 'snap-1')).resolves.toEqual(
         fixture,
       );
