@@ -1031,7 +1031,7 @@ class CoreStore(
         return when (val state = view.state) {
             is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
             LoadState.Loading -> MembersModel()
-            LoadState.Ready -> membersOf(MemberList(view.members, truncated = false), rows)
+            LoadState.Ready -> membersOf(MemberList(view.members, truncated = false, onlineTotal = null, onlineTruncated = false), rows)
         }
     }
 

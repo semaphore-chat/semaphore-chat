@@ -32,6 +32,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.ColourChange
 import uniffi.semaphore.RolePatch
 import uniffi.semaphore.RoleRow
 import uniffi.semaphore.RolesView
@@ -65,9 +66,13 @@ class CoreRoles(private val core: SemaphoreCoreInterface) : RolesBackend {
     override fun roles(communityId: String) = core.roles(communityId).let { RolesRead(rolesInfo(it), rolesFailure(it)) }
     override fun catalog() = core.permissionCatalog().map { PermissionGroupItem(it.id, it.actions) }
     override suspend fun createRole(communityId: String, name: String, actions: List<String>) =
-        core.createRole(communityId, CoreRoleDraft(name, actions))
+        core.createRole(communityId, CoreRoleDraft(name, actions, colour = null, hoist = false))
     override suspend fun updateRole(communityId: String, roleId: String, name: String?, actions: List<String>?, baseActions: List<String>?) =
-        core.updateRole(communityId, roleId, RolePatch(name, actions, baseActions))
+        core.updateRole(
+            communityId,
+            roleId,
+            RolePatch(name, actions, baseActions, colour = ColourChange.Keep, baseColour = ColourChange.Keep, hoist = null, baseHoist = null),
+        )
     override suspend fun deleteRole(communityId: String, roleId: String) = core.deleteRole(communityId, roleId)
     override suspend fun reorderRoles(communityId: String, roleIds: List<String>) = core.reorderRoles(communityId, roleIds)
     override suspend fun resetDefaultRoles(communityId: String) = core.resetDefaultRoles(communityId)

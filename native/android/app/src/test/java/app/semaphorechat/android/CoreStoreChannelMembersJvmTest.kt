@@ -62,7 +62,7 @@ class CoreStoreChannelMembersJvmTest {
     )
 
     private fun member(id: String) =
-        MemberView(UserView(id, id, null, null), status = null, online = true, idle = false, displayRole = null, roles = emptyList(), joinedAtMs = null)
+        MemberView(UserView(id, id, null, null), status = null, online = true, idle = false, displayRole = null, colour = null, roles = emptyList(), joinedAtMs = null)
 
     private fun until(what: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
         val deadline = System.nanoTime() + timeoutMs * 1_000_000
@@ -97,7 +97,7 @@ class CoreStoreChannelMembersJvmTest {
             else -> LoadState.Ready
         }
         override fun channels(communityId: String): List<ChannelRow> = world.rows.get()
-        override fun members(communityId: String): MemberList? = world.communityList.get()?.let { MemberList(it, truncated = false) }
+        override fun members(communityId: String): MemberList? = world.communityList.get()?.let { MemberList(it, truncated = false, onlineTotal = null, onlineTruncated = false) }
         override fun membersPresence(): LoadState = world.presence.get()
         override fun channelMembers(channelId: String): ChannelMembersView {
             world.privateReads.incrementAndGet()
