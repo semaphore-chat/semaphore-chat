@@ -1153,6 +1153,16 @@ impl Core {
         })
     }
 
+    /// A stored row names a role that hasn't arrived: the editor says [`ROLE_LOADING`] and
+    /// nothing is edited or saved.
+    pub fn access_role_loading(&self, channel_id: String) -> bool {
+        self.write(|state, _| {
+            state
+                .access_context(&channel_id)
+                .is_some_and(|(context, _)| context.role_unknown)
+        })
+    }
+
     /// What the draft amounts to: the set a save writes, who sees the channel, the locks.
     pub fn access_preview(&self, draft: AccessDraft) -> AccessPreview {
         self.with_access(&draft.channel_id, AccessPreview::default(), |context| {

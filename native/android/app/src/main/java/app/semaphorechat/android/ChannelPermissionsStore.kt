@@ -7,120 +7,439 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.kit.TriStateValue
+import app.semaphorechat.android.screens.AccessModel
 import app.semaphorechat.android.screens.ChannelAdminItem
 import app.semaphorechat.android.screens.ChannelPermissionsInfo
 import app.semaphorechat.android.screens.ChannelPermissionsModel
 import app.semaphorechat.android.screens.ChannelPermissionsText
 import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.MatrixActionGroup
+import app.semaphorechat.android.screens.MatrixActionRow
+import app.semaphorechat.android.screens.MatrixModel
 import app.semaphorechat.android.screens.OverrideRow
 import app.semaphorechat.android.screens.OverrideTarget
 import app.semaphorechat.android.screens.PresetCard
 import app.semaphorechat.android.screens.PresetChoice
 import app.semaphorechat.android.screens.PresetRole
+import app.semaphorechat.android.screens.ViewRoleRow
 import app.semaphorechat.android.screens.canTurnOffAttach
 import app.semaphorechat.android.screens.choosePreset
 import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.presetBlock
-import app.semaphorechat.android.screens.presetDirty
-import app.semaphorechat.android.screens.sameChoice
 import app.semaphorechat.android.screens.togglePoster
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.semaphore.AccessDraft
+import uniffi.semaphore.AccessMatrix
+import uniffi.semaphore.AccessPreview
+import uniffi.semaphore.AccessTexts
 import uniffi.semaphore.ChannelOverwritesView
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.LockReason
+import uniffi.semaphore.OverrideState
+import uniffi.semaphore.OverwriteRow
 import uniffi.semaphore.OverwriteTarget
-import uniffi.semaphore.OverwritesDraft
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.ViewKey
 
-/** The calls a channel's Permissions page makes on core; a fake in the unit tests. */
+/** The calls a channel's Permissions makes on core; a fake in the unit tests. The rules are core's. */
 interface ChannelPermissionsBackend {
     fun read(communityId: String, channelId: String): PermissionsRead
-    /** The roles at or above the user that [choice] keeps (core's `build_preset` preview). */
-    fun preview(channelId: String, choice: PresetChoice): List<String>
-    /** Builds [choice]'s set and replaces the channel's with it, if it is still at [expectedRevision]. */
-    suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?)
+    fun texts(): AccessTexts
+    fun preview(draft: AccessDraft): AccessPreview
+    fun matrix(draft: AccessDraft, roleId: String?): AccessMatrix
+    /** The draft moved onto what is stored now: what the user didn't change follows it. */
+    fun rebase(draft: AccessDraft): AccessDraft
+    fun setOverride(draft: AccessDraft, roleId: String?, action: String, state: OverrideState): AccessDraft
+    fun clear(draft: AccessDraft, roleId: String?): AccessDraft
+    fun allowAbove(draft: AccessDraft, roleId: String, action: String): AccessDraft
+    fun setView(draft: AccessDraft, roleId: String, on: Boolean): AccessDraft
+    fun retry(channelId: String)
+    /** Saves the privacy and the permissions together. */
+    suspend fun save(draft: AccessDraft)
 }
 
-/**
- * A read of the channel's permissions: the page's data, and core's last read of the overrides
- * failing ([failure], its words) even while what came before still shows (a save waiting on that
- * read must end). A failed read of the roles or the rights fails a first load, but doesn't end a
- * wait: it isn't the read that shows the save.
- */
+/** A read of the channel's permissions. */
 data class PermissionsRead(
-    val info: Load<ChannelPermissionsInfo>,
-    val failure: String? = null,
-    /** Core is reading the overrides again: [info] may be from before the last change. */
+    val view: Load<ChannelOverwritesView>,
+    /** The draft that shows what is stored; null until the set can be edited. */
+    val stored: AccessDraft? = null,
+    /** A stored row names a role that hasn't arrived. */
+    val roleLoading: Boolean = false,
+    /** Core is reading the set again: [stored] may be from before the last change. */
     val rereading: Boolean = false,
-    /** The stored set's revision as core has it, even where [info] couldn't be read. */
-    val revision: String? = null,
 )
 
 /** [ChannelPermissionsBackend] over core. */
 class CoreChannelPermissions(private val core: SemaphoreCoreInterface) : ChannelPermissionsBackend {
     override fun read(communityId: String, channelId: String): PermissionsRead {
         // The overrides' own state covers only them: the roles and the user's standing (which
-        // decide `editable`, `below_me` and what each preset needs) load apart, so the page waits
-        // for all three rather than show "not editable, no roles" for a moment.
-        val rolesState = core.roles(communityId).state
-        val rightsState = core.communityPermissions(communityId).state
+        // decide `editable` and `below_me`) load apart, so the page waits for all three.
+        val others = listOf(core.roles(communityId).state, core.communityPermissions(communityId).state)
         val view = core.channelOverwrites(channelId)
-        return permissionsRead(view, listOf(rolesState, rightsState))
+        val states = listOf(view.state) + others
+        val failed = states.firstNotNullOfOrNull { it as? LoadState.Failed }
+        val load = when {
+            failed != null -> Load.Failed(errorText(failed.error.code, failed.error.message))
+            states.any { it == LoadState.Loading } -> Load.Loading
+            else -> Load.Ready(view)
+        }
+        return PermissionsRead(load, core.accessDraft(channelId), core.accessRoleLoading(channelId), view.rereading)
     }
 
-    override fun preview(channelId: String, choice: PresetChoice): List<String> =
-        core.buildPreset(channelId, choice.card.core(), choice.postRoleIds, choice.membersCanAttach).autoAllowedRoleIds
+    override fun texts() = core.accessTexts()
+    override fun preview(draft: AccessDraft) = core.accessPreview(draft)
+    override fun matrix(draft: AccessDraft, roleId: String?) = core.accessMatrix(draft, roleId)
+    override fun rebase(draft: AccessDraft) = core.rebaseAccessDraft(draft)
+    override fun setOverride(draft: AccessDraft, roleId: String?, action: String, state: OverrideState) =
+        core.setAccessOverride(draft, roleId, action, state)
+    override fun clear(draft: AccessDraft, roleId: String?) = core.clearAccessOverrides(draft, roleId)
+    override fun allowAbove(draft: AccessDraft, roleId: String, action: String) = core.allowAbove(draft, roleId, action)
+    override fun setView(draft: AccessDraft, roleId: String, on: Boolean) = core.setAccessView(draft, roleId, on)
+    override fun retry(channelId: String) = core.retryAccess(channelId)
+    override suspend fun save(draft: AccessDraft) = core.saveChannelAccess(draft)
+}
 
-    override suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?) {
-        val built = core.buildPreset(channelId, choice.card.core(), choice.postRoleIds, choice.membersCanAttach)
-        core.replaceChannelOverwrites(channelId, OverwritesDraft(built.preset, built.overwrites, expectedRevision))
+/** What the store holds for the two pages. */
+data class ChannelPermissionsState(
+    val info: Load<ChannelPermissionsInfo> = Load.Loading,
+    /** The draft, kept while the set can't be read; it shows what is stored until changed. */
+    val draft: AccessDraft? = null,
+    val access: AccessModel? = null,
+    val matrix: MatrixModel? = null,
+    /** The advanced page's target; null is @everyone. */
+    val target: String? = null,
+    val roleLoading: String? = null,
+    val saving: Boolean = false,
+    val saveError: String? = null,
+    /** The last save was refused because the set changed: core's words, until it is dealt with. */
+    val conflict: String? = null,
+    /** The last save only half landed (an older server): the draft moves onto what is stored. */
+    val halfSaved: Boolean = false,
+    /** Core is reading the set again. */
+    val rereading: Boolean = false,
+    val flagged: Boolean = false,
+    val notice: String? = null,
+    val changedElsewhere: Boolean = false,
+    /** Core's sentence for a refusal after which theirs already has every change. */
+    val nothingLeft: String = "",
+) {
+    fun page(channel: ChannelAdminItem): ChannelPermissionsModel {
+        val readingAgain = conflict != null && rereading
+        return ChannelPermissionsModel(
+            channel = channel,
+            info = info,
+            access = access,
+            matrix = matrix,
+            roleLoading = roleLoading,
+            saving = saving,
+            saveError = saveError,
+            flagged = flagged,
+            notice = notice,
+            conflict = conflict?.let { if (!readingAgain && access?.dirty == false) nothingLeft else it },
+            readingAgain = readingAgain,
+            // A save refused for that reason says it already.
+            changedElsewhere = changedElsewhere && saveError == null && conflict == null,
+        )
     }
 }
 
 /**
- * The page's data from core's view, once it and every one of [others] (the roles, the rights) is
- * ready; the first failure otherwise. [PermissionsRead.failure] is the overrides' own.
+ * A channel's Permissions, simple and advanced: one core `AccessDraft` over the stored set, saved
+ * as a whole with the unsaved-changes bar. Lives in [CoreStore] while either page is on the stack
+ * (a rotation and a move between the pages keep the draft and a save on its way).
+ *
+ * An untouched draft follows what is stored. A changed one stays as it is while others change the
+ * set: the server refuses a save made on an old revision, and the draft then moves onto theirs
+ * (core's `rebase`), to check and save again.
  */
-fun permissionsRead(view: ChannelOverwritesView, others: List<LoadState>): PermissionsRead {
-    fun words(state: LoadState) = (state as? LoadState.Failed)?.let { errorText(it.error.code, it.error.message) }
-    val states = listOf(view.state) + others
-    val failed = states.firstNotNullOfOrNull(::words)
-    val info = when {
-        failed != null -> Load.Failed(failed)
-        states.any { it == LoadState.Loading } -> Load.Loading
-        else -> Load.Ready(permissionsInfo(view))
+class ChannelPermissionsStore(
+    val channelId: String,
+    private val communityId: String,
+    private val backend: ChannelPermissionsBackend,
+    private val scope: CoroutineScope,
+) {
+    private val state = MutableStateFlow(ChannelPermissionsState())
+
+    val model: StateFlow<ChannelPermissionsState> = state
+
+    /** Reads and edits are one at a time: an older read never lands over a newer one, or over an edit. */
+    private val lock = Any()
+
+    private val texts by lazy { backend.texts() }
+
+    fun read() = synchronized(lock) {
+        val read = backend.read(communityId, channelId)
+        state.value = judged(landed(state.value, read))
     }
-    return PermissionsRead(info, words(view.state), view.rereading, view.revision)
+
+    private fun landed(before: ChannelPermissionsState, read: PermissionsRead): ChannelPermissionsState {
+        val current = before.copy(rereading = read.rereading, nothingLeft = texts.conflictNothingLeft)
+        val view = when (val load = read.view) {
+            is Load.Ready -> load.value
+            is Load.Failed -> return current.copy(info = load)
+            // Core reading again keeps what already shows.
+            Load.Loading -> return if (current.info is Load.Ready) current else current.copy(info = Load.Loading)
+        }
+        val next = current.copy(info = Load.Ready(permissionsInfo(view)))
+        if (read.roleLoading) return next.copy(roleLoading = texts.roleLoading)
+        // It can't be edited just now: the draft is kept for when it can.
+        val stored = read.stored ?: return next.copy(info = Load.Loading)
+        val shown = next.copy(roleLoading = null)
+        val draft = shown.draft
+        if (draft == null || !backend.preview(draft).dirty) return shown.copy(draft = stored, changedElsewhere = false)
+        val moved = draft.base != stored.base
+        return if ((shown.conflict != null || shown.halfSaved) && !read.rereading && moved && !shown.saving) {
+            shown.copy(draft = backend.rebase(draft), changedElsewhere = false)
+        } else {
+            shown.copy(changedElsewhere = moved && (draft.base.rows != stored.base.rows || draft.base.isPrivate != stored.base.isPrivate))
+        }
+    }
+
+    /** [current] with what core makes of its draft. */
+    private fun judged(current: ChannelPermissionsState): ChannelPermissionsState {
+        val draft = current.draft
+        if (draft == null || current.roleLoading != null || current.info !is Load.Ready) {
+            return current.copy(access = null, matrix = null)
+        }
+        val preview = backend.preview(draft)
+        val matrix = backend.matrix(draft, current.target)
+        return current.copy(
+            access = accessModel(draft, preview),
+            // A role deleted meanwhile falls back to @everyone.
+            target = matrix.roleId,
+            matrix = matrixModel(draft, preview, matrix),
+        )
+    }
+
+    fun refresh(views: Set<ViewKey>, requested: Boolean) {
+        val mine = views.any {
+            (it is ViewKey.ChannelOverwrites && it.channelId == channelId) ||
+                (it is ViewKey.Roles && it.communityId == communityId) ||
+                (it is ViewKey.CommunityPermissions && it.communityId == communityId)
+        }
+        if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
+    }
+
+    /** "Try again": the roles and the set are asked for anew. */
+    fun retry() {
+        backend.retry(channelId)
+        read()
+    }
+
+    /** Changes the draft, when the page is editable and nothing is on its way. */
+    private fun edit(change: (ChannelPermissionsInfo, AccessDraft) -> AccessDraft) = synchronized(lock) {
+        val current = state.value
+        val info = (current.info as? Load.Ready)?.value ?: return@synchronized
+        val draft = current.draft ?: return@synchronized
+        if (!info.editable || current.saving || current.roleLoading != null) return@synchronized
+        val next = change(info, draft)
+        if (next == draft) return@synchronized
+        // Theirs chosen: the refusal is over, and doesn't return with a later edit.
+        val theirs = !current.rereading && !backend.preview(next).dirty
+        state.value = judged(
+            current.copy(
+                draft = next,
+                conflict = current.conflict.takeUnless { theirs },
+                saveError = null,
+                flagged = false,
+                notice = null,
+                changedElsewhere = current.changedElsewhere && !theirs,
+            ),
+        )
+    }
+
+    /** A choice on the simple page replaces what the advanced page made. */
+    private fun choose(change: (ChannelPermissionsInfo, PresetChoice) -> PresetChoice?) = edit { info, draft ->
+        val choice = choiceOf(draft)
+        val next = change(info, choice)
+        if (next == null || next == choice) {
+            draft
+        } else {
+            draft.copy(preset = next.card.core(), postRoleIds = next.postRoleIds, membersCanAttach = next.membersCanAttach, rows = null)
+        }
+    }
+
+    /** A preset picked: one that can't be chosen (Mods only, Custom, one the user lacks the actions for) does nothing. */
+    fun pick(card: PresetCard) = choose { info, choice ->
+        if (!card.builds || presetBlock(card, choice.card, info.missing[card].orEmpty()) != null) {
+            null
+        } else {
+            choosePreset(choice, card, info.defaultPosters)
+        }
+    }
+
+    /** A poster's switch: only a role below the user's. */
+    fun poster(roleId: String) = choose { info, choice ->
+        if (!choice.card.hasPosters || info.roles.none { it.id == roleId && it.belowMe }) null else togglePoster(choice, roleId)
+    }
+
+    /** Normal's attach switch: off only when the user holds Attach files. */
+    fun setAttach(on: Boolean) = choose { info, choice ->
+        if (choice.card != PresetCard.Normal || (!on && !canTurnOffAttach(info))) null else choice.copy(membersCanAttach = on)
+    }
+
+    fun setPrivate(on: Boolean) = edit { _, draft -> draft.copy(isPrivate = on.takeIf { it != draft.base.isPrivate }) }
+
+    fun setViewRole(roleId: String, on: Boolean) = edit { _, draft -> backend.setView(draft, roleId, on) }
+
+    fun setTarget(roleId: String?) = synchronized(lock) { state.value = judged(state.value.copy(target = roleId)) }
+
+    fun setOverride(action: String, to: TriStateValue) = edit { _, draft ->
+        backend.setOverride(draft, state.value.target, action, to.core())
+    }
+
+    fun clearTarget() = edit { _, draft -> backend.clear(draft, state.value.target) }
+
+    fun allowAbove(action: String) = edit { _, draft ->
+        state.value.target?.let { backend.allowAbove(draft, it, action) } ?: draft
+    }
+
+    /** Drops the draft for what is stored ("Reset" and "Use theirs"). */
+    fun reset() = synchronized(lock) {
+        if (state.value.saving) return@synchronized
+        state.value = state.value.copy(
+            draft = null, conflict = null, halfSaved = false, saveError = null, flagged = false, changedElsewhere = false,
+        )
+        read()
+    }
+
+    fun useTheirs() = reset()
+
+    /** Back with unsaved changes: the bar says so, and the page stays. */
+    fun flag() = synchronized(lock) { state.value = state.value.copy(flagged = true) }
+
+    fun save() {
+        val draft = synchronized(lock) {
+            val current = state.value
+            if (current.saving || !current.page(NO_CHANNEL).canSave) return
+            state.value = current.copy(saving = true, saveError = null, conflict = null, halfSaved = false, flagged = false, changedElsewhere = false)
+            current.draft ?: return
+        }
+        scope.launch {
+            var changed = false
+            val error = try {
+                backend.save(draft)
+                null
+            } catch (failure: CoreException) {
+                changed = failure is CoreException.Refused && failure.code == "CONFLICT"
+                failureText(failure, ChannelPermissionsText.SAVE_FAILED)
+            }
+            synchronized(lock) {
+                val current = state.value
+                state.value = if (error == null) {
+                    // Core has the saved set now: the draft follows it.
+                    current.copy(saving = false, draft = null, notice = ChannelPermissionsText.SAVED)
+                } else {
+                    current.copy(
+                        saving = false,
+                        saveError = if (changed) ChannelPermissionsText.NOT_SAVED else error,
+                        conflict = error.takeIf { changed },
+                        halfSaved = listOf(texts.savedChannelNotPermissions, texts.savedPermissionsNotChannel).any { error.contains(it) },
+                        // Core reads the set again now; [read] says when it has.
+                        rereading = changed,
+                    )
+                }
+                read()
+            }
+        }
+    }
+
+    private companion object {
+        val NO_CHANNEL = ChannelAdminItem("", "")
+    }
 }
 
-fun permissionsInfo(view: ChannelOverwritesView): ChannelPermissionsInfo = ChannelPermissionsInfo(
-    // Core reads a read-only kind back with attach off (it denies it to everyone); the switch is
-    // Normal's, so outside Normal it starts on, and picking Normal doesn't take files away.
-    stored = presetCard(view.detected.preset).let { card ->
-        PresetChoice(card, view.detected.postRoleIds, view.detected.membersCanAttach || card != PresetCard.Normal).normalized()
-    },
-    overrides = view.overwrites.map { row ->
-        OverrideRow(
-            target = when (val target = row.target) {
-                is OverwriteTarget.Everyone -> OverrideTarget.Everyone
-                is OverwriteTarget.Role -> OverrideTarget.Role(target.roleId, target.name, row.roleMissing)
-            },
-            allow = row.allow,
-            deny = row.deny,
-        )
-    },
+/** What the page shows of core's view. */
+fun permissionsInfo(view: ChannelOverwritesView) = ChannelPermissionsInfo(
     editable = view.editable,
-    roles = view.roles.map { PresetRole(it.id, it.name, it.belowMe) },
+    roles = view.roles.sortedWith(compareBy({ it.position }, { it.name })).map { PresetRole(it.id, it.name, it.belowMe) },
     missing = view.presetAccess.associate { presetCard(it.preset) to it.missing },
     defaultPosters = view.defaultPostRoleIds,
-    revision = view.revision,
+    overrides = view.overwrites.map(::overrideRow),
 )
+
+private fun overrideRow(row: OverwriteRow) = OverrideRow(
+    target = when (val target = row.target) {
+        is OverwriteTarget.Everyone -> OverrideTarget.Everyone
+        is OverwriteTarget.Role -> OverrideTarget.Role(target.roleId, target.name, row.roleMissing)
+    },
+    allow = row.allow,
+    deny = row.deny,
+)
+
+/** The draft as the simple page's choice. */
+private fun choiceOf(draft: AccessDraft) =
+    PresetChoice(presetCard(draft.preset), draft.postRoleIds, draft.membersCanAttach).normalized()
+
+private fun accessModel(draft: AccessDraft, preview: AccessPreview) = AccessModel(
+    choice = choiceOf(draft),
+    storedCard = presetCard(draft.base.detected.preset),
+    storedPrivate = draft.base.isPrivate,
+    dirty = preview.dirty,
+    isPrivate = preview.isPrivate,
+    privacyChanged = preview.privacyChanged,
+    viewChanged = preview.viewChanged,
+    viewSupported = preview.viewSupported,
+    viewAllowed = preview.viewAllowed,
+    viewDenied = preview.viewDenied,
+    newlyAllowed = preview.newlyAllowed,
+    hidesMe = preview.hidesMe,
+    viewRoles = preview.viewRoles.map { role ->
+        ViewRoleRow(role.roleId, role.name, role.checked, role.locked, role.reason?.let { lockText(it, "READ_CHANNEL") })
+    },
+    keptOnList = preview.keptOnList?.toInt(),
+    keptRoleIds = preview.keptRoleIds,
+    overrides = preview.overwrites.map(::overrideRow),
+)
+
+private fun matrixModel(draft: AccessDraft, preview: AccessPreview, matrix: AccessMatrix) = MatrixModel(
+    roleId = matrix.roleId,
+    groups = matrix.groups.map { group ->
+        MatrixActionGroup(
+            group.id,
+            group.rows.map { row ->
+                MatrixActionRow(
+                    action = row.action,
+                    state = row.state.kit(),
+                    disabled = row.lock.disabled,
+                    blocked = row.lock.blocked.mapTo(HashSet()) { it.kit() },
+                    reason = row.lock.reason?.let { lockText(it, row.action) },
+                    inheritedAllowed = row.inheritedAllowed,
+                    needsAllowFor = row.needsAllowFor,
+                )
+            },
+        )
+    },
+    hiddenSettings = matrix.hiddenSettings,
+    clearable = matrix.clearable,
+    customTargets = (draft.rows ?: preview.overwrites).mapTo(HashSet()) { (it.target as? OverwriteTarget.Role)?.roleId },
+)
+
+private fun lockText(reason: LockReason, action: String): String = when (reason) {
+    LockReason.MISSING_ACTION -> ChannelPermissionsText.lockedMissing(action)
+    LockReason.CANNOT_VIEW -> ChannelPermissionsText.LOCK_CANNOT_VIEW
+    LockReason.HIGHER_ROLE_HAS_DENY -> ChannelPermissionsText.LOCK_HIGHER_HAS_DENY
+    LockReason.HIGHER_ROLE_DENY -> ChannelPermissionsText.LOCK_HIGHER_DENY
+    LockReason.ONLY_SOURCE_ABOVE -> ChannelPermissionsText.LOCK_ONLY_SOURCE
+}
+
+private fun OverrideState.kit() = when (this) {
+    OverrideState.ALLOW -> TriStateValue.Allow
+    OverrideState.INHERIT -> TriStateValue.Inherit
+    OverrideState.DENY -> TriStateValue.Deny
+}
+
+private fun TriStateValue.core() = when (this) {
+    TriStateValue.Allow -> OverrideState.ALLOW
+    TriStateValue.Inherit -> OverrideState.INHERIT
+    TriStateValue.Deny -> OverrideState.DENY
+}
 
 /** Core's preset as a card; one this app doesn't know shows as Custom. */
 fun presetCard(preset: ChannelPreset): PresetCard = when (preset) {
@@ -138,228 +457,3 @@ private fun PresetCard.core(): ChannelPreset = when (this) {
     PresetCard.ModsOnly -> ChannelPreset.MODS_ONLY
     PresetCard.Custom -> ChannelPreset.CUSTOM
 }
-
-/** What the store holds for the page. */
-data class ChannelPermissionsState(
-    val info: Load<ChannelPermissionsInfo> = Load.Loading,
-    /** The user's choice; null follows the stored set. */
-    val draft: PresetChoice? = null,
-    /**
-     * The stored set's revision when [draft] first differed from it: what a save expects to
-     * replace. Null (after a refusal because the set changed, once a change under the choice is
-     * shown, and after a taken save that didn't come back as sent): the one shown when saving.
-     */
-    val basis: String? = null,
-    /** Core's preview for [draft]; null until it answers. */
-    val autoAllowed: List<String>? = null,
-    val saving: Boolean = false,
-    /** The server took the save and core's re-read doesn't show it yet: the choice stays until it does. */
-    val landing: Boolean = false,
-    /** What was sent, and the stored set when it went: the re-read is checked against both. */
-    val sent: PresetChoice? = null,
-    val before: PresetChoice? = null,
-    val saveError: String? = null,
-    /** The last save was refused because the set changed: the server's words, until Save or Reset. */
-    val conflict: String? = null,
-    /** Core is reading the set again. */
-    val rereading: Boolean = false,
-    val flagged: Boolean = false,
-    val notice: String? = null,
-    val changedElsewhere: Boolean = false,
-) {
-    fun page(channel: ChannelAdminItem) = ChannelPermissionsModel(
-        channel = channel,
-        info = info,
-        draft = draft,
-        autoAllowed = autoAllowed?.takeIf { draft != null },
-        saving = saving || landing,
-        saveError = saveError,
-        flagged = flagged,
-        notice = notice,
-        conflict = conflict,
-        readingAgain = conflict != null && rereading,
-        // A save refused for that reason says it already.
-        changedElsewhere = changedElsewhere && saveError == null && conflict == null,
-    )
-}
-
-/**
- * A channel's Permissions: the preset choice over the stored set, saved as a whole with the
- * unsaved-changes bar. Lives in [CoreStore] while the page is on the stack (a rotation keeps the
- * choice and a save on its way).
- *
- * Core changes nothing before the server answers and reads the set again after, so Save stays
- * busy until the answer, and a save the server took keeps the choice until core's read shows it.
- * A save says which revision of the set it was made on, and the server refuses it if another admin
- * has changed the set since: the choice stays, to check and save again. (A server too old for
- * revisions lets the last save win.) A change landing under an unsaved choice is said at once.
- */
-class ChannelPermissionsStore(
-    val channelId: String,
-    private val communityId: String,
-    private val backend: ChannelPermissionsBackend,
-    private val scope: CoroutineScope,
-) {
-    private val state = MutableStateFlow(ChannelPermissionsState())
-
-    val model: StateFlow<ChannelPermissionsState> = state
-
-    /** Reads are one at a time, each applied before the next starts: an older read never lands over a newer one. */
-    private val reading = Any()
-
-    fun read() = synchronized(reading) {
-        val read = backend.read(communityId, channelId)
-        state.update { landed(it, read) }
-    }
-
-    /**
-     * [read] applied: a stored set that moved under an unsaved choice is said; a save waiting on
-     * core's read ends once the read shows it (or someone else's, or core's failure to read).
-     */
-    private fun landed(before: ChannelPermissionsState, read: PermissionsRead): ChannelPermissionsState {
-        val current = before.copy(rereading = read.rereading)
-        val was = (current.info as? Load.Ready)?.value
-        val info = (read.info as? Load.Ready)?.value
-        if (info == null) {
-            // Nothing new to show: the last set keeps showing; the overrides' own failed read ends a wait with its words.
-            // After a refused save the set shown is the old one: a failed read takes its place.
-            if (was == null || (current.conflict != null && read.failure != null)) return current.copy(info = read.info)
-            val failure = read.failure
-            return if (current.landing && failure != null) {
-                current.copy(landing = false, sent = null, before = null, basis = read.revision, saveError = ChannelPermissionsText.recheckFailed(failure))
-            } else {
-                current
-            }
-        }
-        var next = current.copy(info = read.info)
-        val pickable = info.pickable
-        if (current.landing) {
-            val sent = current.sent
-            val before = current.before
-            next = when {
-                sent == null || sameChoice(info.stored, sent, pickable) ->
-                    next.copy(landing = false, sent = null, before = null, draft = null, autoAllowed = null, notice = ChannelPermissionsText.SAVED)
-                // Someone else's set landed: the choice stays, unsaved, to check and save again.
-                before != null && !sameChoice(info.stored, before, pickable) ->
-                    next.copy(landing = false, sent = null, before = null, basis = null, saveError = ChannelPermissionsText.CHANGED_WHILE_SAVING)
-                else -> next
-            }
-            return next
-        }
-        val draft = current.draft ?: return next
-        if (current.saving || (current.conflict != null && read.rereading)) return next
-        return when {
-            // The stored set caught up with the choice: nothing is unsaved any more.
-            !presetDirty(draft, info.stored, pickable) -> next.copy(draft = null, autoAllowed = null, saveError = null, conflict = null, changedElsewhere = false)
-            // Nothing was changed in it (picked and picked back): it follows the stored set.
-            current.conflict == null && was != null && sameChoice(draft, was.stored, pickable) -> next.copy(draft = null, autoAllowed = null)
-            // The page shows theirs, so saving again is made on it.
-            was != null && !sameChoice(was.stored, info.stored, pickable) -> next.copy(changedElsewhere = true, basis = null)
-            else -> next
-        }
-    }
-
-    fun refresh(views: Set<ViewKey>, requested: Boolean) {
-        val mine = views.any {
-            (it is ViewKey.ChannelOverwrites && it.channelId == channelId) ||
-                (it is ViewKey.Roles && it.communityId == communityId) ||
-                (it is ViewKey.CommunityPermissions && it.communityId == communityId)
-        }
-        if (requested || mine || ViewKey.Session in views || ViewKey.InstancePermissions in views) read()
-    }
-
-    /** Changes the choice, when the page is editable and nothing is on its way; then asks core which roles it keeps. */
-    private fun choose(change: (ChannelPermissionsInfo, PresetChoice) -> PresetChoice?) {
-        var chosen: PresetChoice? = null
-        state.update { current ->
-            val info = (current.info as? Load.Ready)?.value ?: return@update current
-            if (!info.editable || current.saving || current.landing) return@update current
-            val choice = current.draft ?: info.stored
-            val next = change(info, choice) ?: return@update current
-            if (next == choice) return@update current
-            chosen = next
-            val fresh = current.draft == null || !presetDirty(current.draft, info.stored, info.pickable)
-            // Theirs chosen: the refusal is over, and doesn't return with a later edit.
-            val theirs = !current.rereading && !presetDirty(next, info.stored, info.pickable)
-            current.copy(
-                conflict = current.conflict.takeUnless { theirs },
-                draft = next, autoAllowed = null, saveError = null, flagged = false, notice = null,
-                basis = if (fresh) info.revision else current.basis,
-                changedElsewhere = !theirs && current.changedElsewhere && current.saveError == null,
-            )
-        }
-        val choice = chosen ?: return
-        scope.launch {
-            val kept = backend.preview(channelId, choice)
-            state.update { if (it.draft == choice) it.copy(autoAllowed = kept) else it }
-        }
-    }
-
-    /** A preset picked: one that can't be chosen (Mods only, Custom, one the user lacks the actions for) does nothing. */
-    fun pick(card: PresetCard) = choose { info, choice ->
-        if (!card.builds || presetBlock(card, choice.card, info.missing[card].orEmpty()) != null) {
-            null
-        } else {
-            choosePreset(choice, card, info.defaultPosters)
-        }
-    }
-
-    /** A poster's switch: only a role below the user's. */
-    fun poster(roleId: String) = choose { info, choice ->
-        if (!choice.card.hasPosters || roleId !in info.pickable) null else togglePoster(choice, roleId)
-    }
-
-    /** Normal's attach switch: off only when the user holds Attach files. */
-    fun setAttach(on: Boolean) = choose { info, choice ->
-        if (choice.card != PresetCard.Normal || (!on && !canTurnOffAttach(info))) null else choice.copy(membersCanAttach = on)
-    }
-
-    fun reset() = state.update {
-        if (it.saving || it.landing) it else it.copy(draft = null, autoAllowed = null, saveError = null, conflict = null, flagged = false, changedElsewhere = false)
-    }
-
-    /** Back with unsaved changes: the bar says so, and the page stays. */
-    fun flag() = state.update { it.copy(flagged = true) }
-
-    fun save() {
-        var send: PresetChoice? = null
-        var expected: String? = null
-        state.update { current ->
-            val info = (current.info as? Load.Ready)?.value ?: return@update current
-            val draft = current.draft ?: return@update current
-            if (!info.editable || current.saving || current.landing || (current.conflict != null && current.rereading)) return@update current
-            if (!presetDirty(draft, info.stored, info.pickable)) return@update current
-            send = draft
-            expected = current.basis ?: info.revision
-            current.copy(saving = true, saveError = null, conflict = null, flagged = false, changedElsewhere = false, before = info.stored)
-        }
-        val choice = send ?: return
-        scope.launch {
-            var changed = false
-            val error = try {
-                backend.save(channelId, choice, expected)
-                null
-            } catch (failure: CoreException) {
-                changed = failure is CoreException.Refused && failure.code == "CONFLICT"
-                failureText(failure, ChannelPermissionsText.SAVE_FAILED)
-            }
-            state.update {
-                if (error != null) {
-                    it.copy(
-                        saving = false,
-                        before = null,
-                        saveError = if (changed) ChannelPermissionsText.NOT_SAVED else error,
-                        conflict = error.takeIf { changed },
-                        // Core reads the set again now; [read] says when it has.
-                        rereading = changed,
-                        basis = if (changed) null else it.basis,
-                    )
-                } else {
-                    it.copy(saving = false, landing = true, sent = choice)
-                }
-            }
-            read()
-        }
-    }
-}
-
