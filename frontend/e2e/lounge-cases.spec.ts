@@ -63,7 +63,7 @@ test.describe('The Lounge edges', () => {
       await expect(row(page, 'posted while the thread is open')).toBeVisible(EVENTUAL);
       await expect(island(page, 'Thread')).toBeVisible();
 
-      await page.getByRole('button', { name: 'More' }).click();
+      await page.getByRole('button', { name: 'More', exact: true }).click();
       await page.getByRole('menuitem', { name: 'Pinned messages (1)' }).click();
       const pins = island(page, /^Pinned messages/);
       await expect(pins.getByRole('button', { name: /the thread parent/ })).toBeVisible(EVENTUAL);
@@ -109,7 +109,8 @@ test.describe('The Lounge edges', () => {
       await expect(member.page.getByText(/#lobby is read-only\. Only .+ can post/)).toBeVisible(EVENTUAL);
       await expect(composer(member.page)).toHaveCount(0);
       await owner.page.goto(`/#${chat}`);
-      await expect(owner.page.getByLabel('Announcement channel').first()).toBeVisible(EVENTUAL);
+      const marked = owner.page.getByRole('link', { name: /^lobby.*announcement channel/ });
+      await expect(marked).toBeVisible(EVENTUAL);
       await composer(owner.page).fill('an announcement');
       await composer(owner.page).press('Enter');
       await expect(row(member.page, 'an announcement')).toBeVisible(EVENTUAL);
@@ -121,14 +122,14 @@ test.describe('The Lounge edges', () => {
       await composer(member.page).press('Enter');
       await owner.page.goto(`/#${chat}`);
       await expect(row(owner.page, 'a member posts again')).toBeVisible(EVENTUAL);
-      await expect(owner.page.getByLabel('Announcement channel')).toHaveCount(0);
+      await expect(marked).toHaveCount(0);
     } finally {
       await owner.context.close();
       await member.context.close();
     }
   });
 
-  test('on a touch phone the chat controls are at least 44px @smoke', async ({ browser, request }) => {
+  test('on a touch phone the chat controls are full-size touch targets @smoke', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const context = await browser.newContext({
       viewport: { width: 412, height: 915 },
@@ -144,11 +145,13 @@ test.describe('The Lounge edges', () => {
       const page = await context.newPage();
       await page.goto(`/#${chatPath('real', world.c1.id, world.c1.lobbyId)}`);
       await composer(page).fill('a thumb-sized send');
+      // The kit's `control.md`, its touch minimum.
+      const minimum = 40;
       for (const name of ['Back to the community', 'More', 'Send message']) {
         const box = await page.getByRole('button', { name, exact: true }).boundingBox();
         expect(box, name).not.toBeNull();
-        expect(Math.round(box!.width), `${name} width`).toBeGreaterThanOrEqual(44);
-        expect(Math.round(box!.height), `${name} height`).toBeGreaterThanOrEqual(44);
+        expect(Math.round(box!.width), `${name} width`).toBeGreaterThanOrEqual(minimum);
+        expect(Math.round(box!.height), `${name} height`).toBeGreaterThanOrEqual(minimum);
       }
     } finally {
       await context.close();
