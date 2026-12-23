@@ -1513,7 +1513,7 @@ async fn dms_friends_and_notifications_match_openapi_and_socket_events() {
         M::POST,
         format!(
             "/api/read-receipts/communities/{}/mark-read",
-            semaphore_fake_server::entity_uuid("cc")
+            semaphore_fake_server::entity_uuid("c-couch")
         ),
         None,
         200,

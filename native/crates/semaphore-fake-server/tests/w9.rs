@@ -517,7 +517,7 @@ async fn marking_a_channel_read_records_the_callers_watermark() {
 #[tokio::test]
 async fn a_community_is_marked_read_in_one_request_and_an_old_server_lacks_the_route() {
     let (_server, client, base) = showcase().await;
-    let community = semaphore_fake_server::entity_uuid("cc");
+    let community = semaphore_fake_server::entity_uuid("c-couch");
     let mark = format!("/api/read-receipts/communities/{community}/mark-read");
     let overrides = "/api/notifications/channel-overrides";
 
