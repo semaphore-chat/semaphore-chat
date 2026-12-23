@@ -458,7 +458,7 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
       await theirs.getByRole('button', { name: /Advanced permissions/ }).click();
       await theirs.getByRole('combobox', { name: 'Permissions for' }).click();
       await second.page.getByRole('option', { name: /^@everyone/ }).click();
-      await theirs.getByRole('radiogroup', { name: 'Pin messages' }).getByRole('radio', { name: 'Deny' }).click();
+      await theirs.getByRole('radiogroup', { name: 'Pin messages', exact: true }).getByRole('radio', { name: 'Deny' }).click();
       await theirs.getByRole('button', { name: 'Save changes' }).click();
       await expect(theirs).toBeHidden(EVENTUAL);
 
