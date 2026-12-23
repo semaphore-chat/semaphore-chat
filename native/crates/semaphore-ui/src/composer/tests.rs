@@ -688,6 +688,20 @@ fn undo_takes_a_picked_mention_back(cx: &mut TestAppContext) {
     assert_eq!(rig.value(cx), "@b");
 }
 
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn ctrl_shift_z_and_ctrl_y_redo(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    rig.typed(cx, "@b");
+    rig.press(cx, "enter");
+    for redo in ["ctrl-shift-z", "ctrl-y"] {
+        rig.press(cx, "ctrl-z");
+        assert_eq!(rig.value(cx), "@b");
+        rig.press(cx, redo);
+        assert_eq!(rig.value(cx), "@ben ", "{redo}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_click_on_a_row_picks_it_and_the_field_keeps_focus(cx: &mut TestAppContext) {
     let rig = rig(cx);

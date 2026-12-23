@@ -214,6 +214,9 @@ pub trait MediaPlayer: Send {
     /// 0.0 to 1.0.
     fn set_volume(&self, volume: f32);
     fn set_muted(&self, muted: bool);
+    /// How fast it plays, 1.0 being as recorded; the sound keeps its pitch. Kept across pause and
+    /// seek.
+    fn set_speed(&self, speed: f32);
 }
 
 /// Opens players. The desktop one shares an output device, a cache and the one-active rule.
@@ -411,6 +414,8 @@ impl AudioClock {
 pub struct WallClock {
     base: Duration,
     started: Option<Instant>,
+    /// The speed, in thousandths.
+    speed: u32,
 }
 
 impl WallClock {
@@ -418,7 +423,17 @@ impl WallClock {
         Self {
             base,
             started: None,
+            speed: 1000,
         }
+    }
+
+    /// Runs at `speed` from `now` on.
+    pub fn set_speed(&mut self, speed: f32, now: Instant) {
+        self.base = self.position(now);
+        if self.started.is_some() {
+            self.started = Some(now);
+        }
+        self.speed = (speed * 1000.0).round() as u32;
     }
 
     pub fn start(&mut self, now: Instant) {
@@ -434,7 +449,7 @@ impl WallClock {
 
     pub fn position(&self, now: Instant) -> Duration {
         match self.started {
-            Some(started) => self.base + now.saturating_duration_since(started),
+            Some(started) => self.base + now.saturating_duration_since(started) * self.speed / 1000,
             None => self.base,
         }
     }
@@ -715,6 +730,24 @@ mod tests {
             clock.position(t0 + Duration::from_secs(9)),
             Duration::from_millis(1500)
         );
+    }
+
+    #[test]
+    fn the_wall_clock_changes_speed_without_jumping() {
+        let t0 = Instant::now();
+        let ms = Duration::from_millis;
+        let mut clock = WallClock::new(ms(1000));
+        clock.set_speed(2.0, t0);
+        clock.start(t0);
+        assert_eq!(clock.position(t0 + ms(500)), ms(2000));
+        clock.set_speed(0.5, t0 + ms(500));
+        assert_eq!(clock.position(t0 + ms(500)), ms(2000));
+        assert_eq!(clock.position(t0 + ms(1500)), ms(2500));
+        clock.stop(t0 + ms(1500));
+        clock.set_speed(1.25, t0 + ms(9000));
+        assert_eq!(clock.position(t0 + ms(9000)), ms(2500), "stopped stays put");
+        clock.start(t0 + ms(9000));
+        assert_eq!(clock.position(t0 + ms(9400)), ms(3000));
     }
 
     #[test]

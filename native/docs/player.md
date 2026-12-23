@@ -198,6 +198,11 @@ crate isn't linked at all. Bytes, MB = 10^6:
   even when paused. The first frame shows as the poster on open. Dropping a `Player` cancels
   its reads, stops its thread and removes its surface. The output device stays open while
   paused.
+- **Speed** (0.5x to 2x): the sound is stretched after resampling by our own overlap-add
+  (`tempo.rs`, WSOLA), which keeps its pitch; FFmpeg's `atempo` and libwebrtc's time stretching
+  aren't reachable from here. The clock maps what the device has played back to media time
+  across changes (`Timeline`), and the wall clock of silent video runs at the speed. A change is
+  heard once what is queued has played (about 300 ms).
 - **Timelines that don't start at zero**: a file is timed from its first timestamp (FFmpeg's
   `start_time`, the earliest of any stream, when it is after zero): frames come out and seeks go
   in relative to it, and a Matroska or Ogg duration (where the file ends on its timeline) has the

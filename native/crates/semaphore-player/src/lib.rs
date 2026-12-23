@@ -31,6 +31,7 @@ mod engine;
 mod ffi;
 pub mod resample;
 pub mod segments;
+mod tempo;
 
 pub mod buffered;
 pub mod range;

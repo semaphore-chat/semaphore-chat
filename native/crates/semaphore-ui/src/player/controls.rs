@@ -4,7 +4,7 @@
 
 use super::model::{self, Phase};
 use super::session::Playback;
-use crate::kit::{IconButton, Slider, Variant, text};
+use crate::kit::{IconButton, Menu, MenuItem, PillButton, Slider, Variant, text};
 use crate::theme::SemTheme as _;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::slider::SliderState;
@@ -18,8 +18,105 @@ use std::rc::Rc;
 pub(crate) trait PlayerView: Render + Sized + 'static {
     fn playback(&mut self) -> &mut Playback;
     fn scrub(&mut self) -> &mut Scrub;
+    fn speed_menu(&mut self) -> &mut SpeedMenu;
+    /// Where the keys go: the focus returns there once a speed is chosen.
+    fn keys(&self) -> &FocusHandle;
     /// After a command: take what the player answered, redraw, wake the controls.
     fn commanded(&mut self, cx: &mut Context<Self>);
+}
+
+/// The speed menu's state.
+#[derive(Default)]
+pub(crate) struct SpeedMenu {
+    pub open: bool,
+    /// It was open when the pill was pressed: the press closes it (as a press outside the menu),
+    /// so the click must not open it again.
+    was_open: bool,
+}
+
+/// The speed pill ("1x") and, pressed, the menu of [`model::SPEEDS`] above it.
+pub(crate) fn speed_control<V: PlayerView>(
+    speed: f32,
+    open: bool,
+    cx: &mut Context<V>,
+) -> impl IntoElement + use<V> {
+    let label = model::speed_label(speed);
+    let view = cx.weak_entity();
+    let menu = open.then(|| {
+        let items = model::SPEEDS.map(|choice| {
+            let view = view.clone();
+            MenuItem::new(
+                format!("player-speed-{}", (choice * 100.) as u32),
+                model::speed_label(choice),
+                move |window, cx| {
+                    view.update(cx, |view, cx| {
+                        view.playback().set_speed(choice);
+                        view.speed_menu().open = false;
+                        window.focus(view.keys(), cx);
+                        view.commanded(cx);
+                    })
+                    .ok();
+                },
+            )
+            .selected(choice == speed)
+        });
+        let close = view.clone();
+        let outside = view.clone();
+        // However the menu closes, the keys go back to the player. A press elsewhere that
+        // closes it takes the focus after this, if it takes any.
+        let shut = |view: &mut V, window: &mut Window, cx: &mut Context<V>| {
+            view.speed_menu().open = false;
+            window.focus(view.keys(), cx);
+            view.commanded(cx);
+        };
+        div().absolute().top_0().right_0().child(
+            deferred(
+                anchored()
+                    .anchor(Anchor::BottomRight)
+                    .snap_to_window_with_margin(px(8.))
+                    .child(
+                        div()
+                            .id("player-speed-menu")
+                            .test_support()
+                            .w(px(144.))
+                            .occlude()
+                            // The bar and the stage under it must not take its presses.
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_mouse_down_out(move |_, window, cx| {
+                                outside.update(cx, |view, cx| shut(view, window, cx)).ok();
+                            })
+                            .child(Menu::new("Playback speed", items).on_close(
+                                move |_, window, cx| {
+                                    close.update(cx, |view, cx| shut(view, window, cx)).ok();
+                                },
+                            )),
+                    ),
+            )
+            // Over the full screen overlay.
+            .with_priority(3),
+        )
+    });
+    div()
+        .relative()
+        .flex_none()
+        .capture_any_mouse_down(cx.listener(|view, _, _, _| {
+            let menu = view.speed_menu();
+            menu.was_open = menu.open;
+        }))
+        .child(
+            PillButton::new("player-speed", format!("Playback speed, {label}"))
+                .text(label)
+                .tip(Some("Playback speed"))
+                .on_click(cx.listener(|view, _, window, cx| {
+                    let menu = view.speed_menu();
+                    menu.open = !std::mem::take(&mut menu.was_open);
+                    if !menu.open {
+                        window.focus(view.keys(), cx);
+                    }
+                    view.commanded(cx);
+                })),
+        )
+        .children(menu)
 }
 
 /// The scrubber's pointer state.
@@ -304,7 +401,9 @@ pub(crate) fn volume_slider(state: &Entity<SliderState>) -> impl IntoElement {
     div()
         .id("player-volume")
         .test_support()
-        .flex_none()
+        // Gives way in a narrow attachment tile, where the speed and Download need the room.
+        .flex_shrink(1.)
+        .min_w(px(32.))
         .w(px(64.))
         .mx(px(6.))
         .child(Slider::new(state, "Volume").label_hidden())

@@ -627,6 +627,7 @@ mod tests {
         ("escape", "the pane, the menus and the dialogs"),
         ("ctrl-z", "the text inputs' undo"),
         ("ctrl-y", "the text inputs' redo"),
+        ("ctrl-shift-z", "the text inputs' redo"),
         ("ctrl-x", "the text inputs' cut"),
         ("ctrl-c", "the text inputs' copy, the message list's copy"),
         ("ctrl-v", "the text inputs' paste"),

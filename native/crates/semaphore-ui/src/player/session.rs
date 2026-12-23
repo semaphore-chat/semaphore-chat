@@ -207,6 +207,8 @@ pub(crate) struct Playback {
     pub natural: Option<(u32, u32)>,
     pub volume: f32,
     pub muted: bool,
+    /// One of [`model::SPEEDS`]: the player's, kept across pause, seek and Retry.
+    pub speed: f32,
 }
 
 impl Playback {
@@ -232,6 +234,7 @@ impl Playback {
             natural: None,
             volume: 1.0,
             muted: false,
+            speed: 1.0,
         }
     }
 
@@ -281,6 +284,9 @@ impl Playback {
         }
         if self.muted {
             player.set_muted(true);
+        }
+        if self.speed != 1.0 {
+            player.set_speed(self.speed);
         }
         // A snapshot's bytes open at their start: seek on, as the web does once the metadata is
         // read (the engine takes commands only once the file is open). Segments open at theirs.
@@ -358,6 +364,11 @@ impl Playback {
         self.muted = !self.muted;
         let muted = self.muted;
         self.command(|p| p.set_muted(muted));
+    }
+
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed;
+        self.command(|p| p.set_speed(speed));
     }
 
     pub fn play(&mut self) {
