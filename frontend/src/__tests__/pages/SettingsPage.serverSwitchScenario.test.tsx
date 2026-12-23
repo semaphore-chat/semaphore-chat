@@ -1,6 +1,6 @@
 /**
  * The server switch in Settings ends the session without the shared teardown (it clears the tokens
- * and reloads), so it calls clearShellSessionState itself. User A had the new design on and banner
+ * and reloads), so it calls clearShellSessionState itself. User A had the new design off and banner
  * state; after the switch, user B signing in on the reloaded tab gets the classic shell and none of it.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -48,7 +48,7 @@ function ConnectionProbe() {
   return <span data-testid="connection">{useConnectionState()}</span>;
 }
 
-describe('user A had the new design on; a switch to another server; user B signs in', () => {
+describe('user A had the new design off; a switch to another server; user B signs in', () => {
   const originalLocation = window.location;
 
   beforeEach(() => {
@@ -70,8 +70,8 @@ describe('user A had the new design on; a switch to another server; user B signs
     Object.defineProperty(window, 'location', { configurable: true, value: originalLocation });
   });
 
-  it('B gets the classic shell and none of A\'s banner state', async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: true }));
+  it('B gets the default design and none of A\'s banner state', async () => {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
     act(() => showDesktopSignInNotice());
     expect(takeFirstAnnouncement('banner:a-heard')).toBe(true);
     render(
@@ -89,8 +89,8 @@ describe('user A had the new design on; a switch to another server; user B signs
     await waitFor(() => expect(window.location.reload).toHaveBeenCalled(), { timeout: 4000 });
     unmount();
 
-    // The reloaded tab reads this browser's copy of the setting: off for B
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: false });
+    // The reloaded tab reads this browser's copy of the setting: the default for B
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
     expect(readDesktopSignInNotice()).toBe(false);
     expect(takeFirstAnnouncement('banner:a-heard')).toBe(true);
     render(<ConnectionProbe />);

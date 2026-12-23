@@ -1,4 +1,5 @@
 import * as request from 'supertest';
+import { DatabaseService } from '@/database/database.service';
 import {
   createE2eApp,
   resetDatabase,
@@ -63,5 +64,65 @@ describe('Appearance settings: loadRemoteContent (e2e)', () => {
     expect((await get().expect(200)).body).toMatchObject({
       loadRemoteContent: false,
     });
+  });
+});
+
+/** The new design is the default: for an account with no row, and for one whose row was made without saying. */
+describe('Appearance settings: newDesign default (e2e)', () => {
+  let app: E2eApp;
+  let token: string;
+  let userId: string;
+
+  const get = () =>
+    request(app.getHttpServer())
+      .get('/api/appearance-settings')
+      .set('Authorization', `Bearer ${token}`);
+  const patch = (body: Record<string, unknown>) =>
+    request(app.getHttpServer())
+      .patch('/api/appearance-settings')
+      .set('Authorization', `Bearer ${token}`)
+      .send(body);
+  const rows = () => app.get(DatabaseService).userAppearanceSettings;
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+    await resetDatabase(app);
+    await seedInstanceInvite(app);
+    await registerUser(app, { username: 'nd-user', password: 'Password123!' });
+    token = (await loginUser(app, 'nd-user', 'Password123!')).accessToken;
+    userId = (
+      await app
+        .get(DatabaseService)
+        .user.findFirstOrThrow({ where: { username: 'nd-user' } })
+    ).id;
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await rows().deleteMany({ where: { userId } });
+  });
+
+  it('is on for an account with no row', async () => {
+    expect((await get().expect(200)).body).toMatchObject({ newDesign: true });
+  });
+
+  it('is on for a row a first PATCH of something else creates', async () => {
+    const res = await patch({ intensity: 'vibrant' }).expect(200);
+    expect(res.body).toMatchObject({ newDesign: true });
+  });
+
+  it('is on for a row inserted with the column left to its default', async () => {
+    await app.get(DatabaseService).$executeRaw`
+      INSERT INTO "UserAppearanceSettings" ("id", "userId", "updatedAt")
+      VALUES ('nd-raw', ${userId}, NOW())`;
+    expect((await get().expect(200)).body).toMatchObject({ newDesign: true });
+  });
+
+  it('stays off once turned off', async () => {
+    await patch({ newDesign: false }).expect(200);
+    expect((await get().expect(200)).body).toMatchObject({ newDesign: false });
   });
 });

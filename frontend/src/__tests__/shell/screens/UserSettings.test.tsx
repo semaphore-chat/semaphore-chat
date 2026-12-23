@@ -498,13 +498,13 @@ describe('User settings: Appearance', () => {
   it('the New design switch flips the account setting both ways', async () => {
     const { user } = renderAt('/settings/appearance');
     const toggle = await screen.findByRole('switch', { name: /New design/ });
-    expect(toggle).toHaveAccessibleDescription('Try the redesigned app. Synced to your account.');
-    expect(toggle).not.toBeChecked();
+    expect(toggle).toHaveAccessibleDescription('The old design will be removed in the next release. Synced to your account.');
+    expect(toggle).toBeChecked();
     await user.click(toggle);
-    await waitFor(() => expect(screen.getByTestId('new-design')).toHaveTextContent('true'));
-    expect(screen.getByRole('switch', { name: /New design/ })).toBeChecked();
-    await user.click(screen.getByRole('switch', { name: /New design/ }));
     await waitFor(() => expect(screen.getByTestId('new-design')).toHaveTextContent('false'));
+    expect(screen.getByRole('switch', { name: /New design/ })).not.toBeChecked();
+    await user.click(screen.getByRole('switch', { name: /New design/ }));
+    await waitFor(() => expect(screen.getByTestId('new-design')).toHaveTextContent('true'));
   });
 
   it('intensity keeps the app’s words', async () => {

@@ -28,7 +28,9 @@ import {
   type ThemeIntensity,
   type ThemeSettings,
   STORAGE_KEY,
+  NEW_DESIGN_CACHE_VERSION,
   defaultSettings,
+  storedNewDesign,
   isAccentColor,
   isThemeIntensity,
   isThemeMode,
@@ -74,6 +76,13 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 const ServerSettingsAppliedContext = createContext(false);
 
 /**
+ * True once this browser holds the signed-in account's "new design" choice: the server's settings were applied here,
+ * now or on an earlier load (cached with the settings). False again after a local forget (sign-out). True outside a
+ * ThemeProvider, where there is nothing to wait for.
+ */
+const NewDesignKnownContext = createContext(true);
+
+/**
  * Stored JSON into current settings. An object written before `baseColor`
  * existed gets the primary of its stored accent, so the first paint matches.
  * Unknown or malformed values fall back to the defaults one field at a time
@@ -87,7 +96,7 @@ function migrateSettings(stored: Record<string, unknown>): ThemeSettings {
     intensity: isThemeIntensity(stored.intensity) ? stored.intensity : defaultSettings.intensity,
     baseColor: normalizeBaseColor(stored.baseColor) ?? ACCENT_PRIMARY[accentColor],
     matchSystem: typeof stored.matchSystem === 'boolean' ? stored.matchSystem : defaultSettings.matchSystem,
-    newDesign: typeof stored.newDesign === 'boolean' ? stored.newDesign : defaultSettings.newDesign,
+    newDesign: storedNewDesign(stored),
   };
 }
 
@@ -120,9 +129,24 @@ function loadSettings(): ThemeSettings {
   return defaultSettings;
 }
 
-function saveSettings(settings: ThemeSettings): void {
+function loadNewDesignKnown(): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    if (!parsed || typeof parsed !== 'object') return false;
+    const stored = parsed as Record<string, unknown>;
+    return stored.newDesignKnown === true && stored.newDesignVersion === NEW_DESIGN_CACHE_VERSION;
+  } catch (e) {
+    logger.warn('Failed to load theme settings:', e);
+    return false;
+  }
+}
+
+function saveSettings(settings: ThemeSettings, newDesignKnown: boolean): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...settings, newDesignVersion: NEW_DESIGN_CACHE_VERSION, newDesignKnown }),
+    );
   } catch (e) {
     logger.warn('Failed to save theme settings:', e);
   }
@@ -175,10 +199,12 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const unsyncedSettingsRef = useRef<ThemeSettings | null>(null);
   const [serverSettingsApplied, setServerSettingsApplied] = useState(false);
 
+  const [newDesignKnown, setNewDesignKnown] = useState(loadNewDesignKnown);
+
   // Save to localStorage whenever settings change
   useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+    saveSettings(settings, newDesignKnown);
+  }, [settings, newDesignKnown]);
 
   // Notify callbacks when settings change (but not when applying server settings,
   // nor for the settings forgetNewDesignSetting() made: those are local only)
@@ -230,6 +256,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
     isApplyingServerSettingsRef.current = true;
     setServerSettingsApplied(true);
+    setNewDesignKnown(true);
     setSettings((previous) => sanitizeSettings(serverSettings, previous));
     // Reset flag after state update
     setTimeout(() => {
@@ -244,9 +271,10 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   useEffect(() => {
     const forget = () => {
       setServerSettingsApplied(false);
+      setNewDesignKnown(false);
       const current = latestSettingsRef.current;
-      if (!current.newDesign) return;
-      const next = { ...current, newDesign: false };
+      if (current.newDesign === defaultSettings.newDesign) return;
+      const next = { ...current, newDesign: defaultSettings.newDesign };
       unsyncedSettingsRef.current = next;
       setSettings(next);
     };
@@ -310,7 +338,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   return (
     <ThemeContext.Provider value={contextValue}>
       <ServerSettingsAppliedContext.Provider value={serverSettingsApplied}>
-        <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+        <NewDesignKnownContext.Provider value={newDesignKnown}>
+          <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+        </NewDesignKnownContext.Provider>
       </ServerSettingsAppliedContext.Provider>
     </ThemeContext.Provider>
   );
@@ -335,17 +365,22 @@ export function useNewDesignSetting(): boolean {
   return useContext(ThemeContext)?.newDesign ?? false;
 }
 
+/** Whether the account's "new design" choice is known in this browser; see `NewDesignKnownContext`. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useNewDesignKnown(): boolean {
+  return useContext(NewDesignKnownContext);
+}
+
 /**
- * The "new design" setting and its setter, or null outside a ThemeProvider: for the classic shell's
- * opt-in banner, which must never break a tree rendered without the app's theme (it just stays away).
+ * The "new design" setting and whether the account's copy has arrived, or null outside a ThemeProvider: for the
+ * classic shell's native app offer, which must never break a tree rendered without the app's theme.
  */
 // eslint-disable-next-line react-refresh/only-export-components
 export function useNewDesignSwitch(): {
   newDesign: boolean;
-  setNewDesign: (newDesign: boolean) => void;
   serverSettingsApplied: boolean;
 } | null {
   const context = useContext(ThemeContext);
   const serverSettingsApplied = useContext(ServerSettingsAppliedContext);
-  return context ? { newDesign: context.newDesign, setNewDesign: context.setNewDesign, serverSettingsApplied } : null;
+  return context ? { newDesign: context.newDesign, serverSettingsApplied } : null;
 }

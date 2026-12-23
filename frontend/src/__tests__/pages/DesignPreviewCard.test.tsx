@@ -35,15 +35,15 @@ describe('DesignPreviewCard', () => {
   it('the switch turns the new design on and off in the account setting (setNewDesign)', async () => {
     const { user } = renderCard();
     const toggle = screen.getByLabelText('New design (saved to your account)');
-    expect(toggle).not.toBeChecked();
+    expect(toggle).toBeChecked();
+    expect(newDesign).toBe(true);
+
+    await user.click(toggle);
     expect(newDesign).toBe(false);
+    expect(toggle).not.toBeChecked();
 
     await user.click(toggle);
     expect(newDesign).toBe(true);
-    expect(toggle).toBeChecked();
-
-    await user.click(toggle);
-    expect(newDesign).toBe(false);
     // The tab's preview is untouched by the account switch.
     expect(readDesignPreview()).toBeNull();
   });

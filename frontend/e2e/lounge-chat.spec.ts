@@ -45,7 +45,7 @@ test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('The Lounge chat (390 px)', () => {
   for (const where of LOUNGE_WHERES) {
-  test(`a channel row opens the chat; history, a live message and the read reach the server; Back returns to the row (${where})`, async ({
+  test(`a channel row opens the chat; history, a live message and the read reach the server; Back returns to the row (${where})${where === 'real' ? ' @smoke' : ''}`, async ({
     browser,
     request,
   }, testInfo) => {
@@ -160,7 +160,7 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
-  test('the write side: send (a second user sees it), reply, react, edit, delete, attach and mention', async ({ browser, request }, testInfo) => {
+  test('the write side: send (a second user sees it), reply, react, edit, delete, attach and mention @smoke', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     await sendTestMessage(request, world.c1.lobbyId, 'who is around tonight?', world.owner.token);
     const n = await openSession(browser, world.member, PHONE);
@@ -248,8 +248,8 @@ test.describe('The Lounge chat (390 px)', () => {
   test(`a reader in the old shell sees the Lounge user’s message, edit, reaction and delete (${where})`, async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const n = await openSession(browser, world.member, PHONE);
-    // The owner reads the same channel in the old shell (the real route, the new design off).
-    const classic = await openSession(browser, TEST_USER, { width: 1280, height: 800 });
+    // The owner reads the same channel in the old shell (the real route).
+    const classic = await openSession(browser, TEST_USER, { width: 1280, height: 800 }, 'classic');
     try {
       if (where === 'real') {
         // From the community home, as a user gets there.
@@ -304,7 +304,7 @@ test.describe('The Lounge chat (390 px)', () => {
 
   test('the real channel route is the old shell’s with the new design off; the account setting turns it on', async ({ browser, request }) => {
     const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE);
+    const { context, page } = await openSession(browser, world.member, PHONE, 'off');
     const real = chatPath('real', world.c1.id, world.c1.lobbyId);
     try {
       await page.goto(`/#${real}`);
@@ -312,7 +312,7 @@ test.describe('The Lounge chat (390 px)', () => {
       await expect(page.locator('[data-shell="lounge"]')).toHaveCount(0);
       await expect(chatHeading(page, 'lobby')).toHaveCount(0);
 
-      // The account's (hidden) switch, no preview: a reload on the chat's URL is the new shell's chat.
+      // The account's switch, no preview: a reload on the chat's URL is the new shell's chat.
       const res = await request.patch(`${API_BASE}/appearance-settings`, {
         headers: { Authorization: `Bearer ${world.member.token}` },
         data: { newDesign: true },
@@ -478,7 +478,7 @@ test.describe('The Lounge chat (390 px)', () => {
 
   test("with the new design off the chat fixture is the old shell's Page not found", async ({ browser, request }) => {
     const world = await loungeWorld(request);
-    const { context, page } = await openSession(browser, world.member, PHONE);
+    const { context, page } = await openSession(browser, world.member, PHONE, 'off');
     try {
       await page.goto(`/#${chatFixturePath(world.c1.id, world.c1.lobbyId)}`);
       await expect(page.getByText('Page not found')).toBeVisible(EVENTUAL);
@@ -586,7 +586,7 @@ test.describe('The Lounge chat: threads and pinned messages (390 px, real route)
       await expect(field).toHaveValue('');
 
       // The classic user (1280 px, old shell) sees it in their thread panel.
-      const classic = await openSession(browser, { username: TEST_USER.username, password: TEST_USER.password }, { width: 1280, height: 800 });
+      const classic = await openSession(browser, { username: TEST_USER.username, password: TEST_USER.password }, { width: 1280, height: 800 }, 'classic');
       try {
         await classic.page.goto(`/#${real}`);
         await classic.page.getByRole('button', { name: /2 replies/ }).click({ timeout: 20_000 });

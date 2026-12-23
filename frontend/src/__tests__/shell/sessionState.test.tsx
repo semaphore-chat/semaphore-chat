@@ -26,14 +26,14 @@ describe('clearShellSessionState', () => {
   it('forgets the setting, its cached query, the preview, the sign-in notice and which banners were heard', () => {
     const queryClient = createTestQueryClient();
     queryClient.setQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }], { newDesign: true });
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: true }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
     setDesignPreview('lounge');
     const notice = renderHook(() => useDesktopSignInBanner());
     act(() => showDesktopSignInNotice());
     takeFirstAnnouncement('signIn');
 
     act(() => clearShellSessionState(queryClient));
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: false });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
     expect(queryClient.getQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }])).toBeUndefined();
     expect(readDesignPreview()).toBeNull();
     expect(notice.result.current).toBeNull();

@@ -474,7 +474,7 @@ const PREVIEW_LABEL = {
 } as const;
 
 /**
- * The switch for the new design while it is hidden: "saved to your account"
+ * The new design's debug switch: "saved to your account"
  * goes through the normal appearance settings (synced to the server and the
  * user's other devices by useThemeSync), and this tab's preview override
  * (`?design=` links) can be cleared here.

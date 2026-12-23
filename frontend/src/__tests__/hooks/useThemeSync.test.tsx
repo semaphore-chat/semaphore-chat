@@ -151,7 +151,7 @@ describe('useThemeSync with the appearance fields', () => {
     expect(latest.settings.intensity).toBe('vibrant');
     expect(latest.baseColor).toBe(ACCENT_PRIMARY.rose);
     expect(latest.matchSystem).toBe(false);
-    expect(latest.newDesign).toBe(false);
+    expect(latest.newDesign).toBe(true);
   });
 
   it('adopts the accent an older server holds when it sends no baseColor', async () => {
