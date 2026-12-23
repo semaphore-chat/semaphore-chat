@@ -1,7 +1,9 @@
 import { randomUUID } from 'crypto';
 import { getQueueToken } from '@nestjs/bullmq';
+import { EventEmitter2 } from '@nestjs/event-emitter';
 import { Queue } from 'bullmq';
 import * as request from 'supertest';
+import { emitClipMessageCreate } from '@/common/events/clip-message.events';
 import { DatabaseService } from '@/database/database.service';
 import {
   LINK_PREVIEWS_QUEUE,
@@ -22,7 +24,7 @@ import {
  * read for its author, and whether link previews are queued.
  *
  * author   writes the messages that get replies
- * replier  writes the replies
+ * replier  writes the replies and clips
  * member   mentioned; never writes
  * loud     notification level "all"
  * All four are in the community and in the group DM.
@@ -73,6 +75,32 @@ describe('Message effects by kind (e2e)', () => {
     post(who, '/api/messages/dm', { directMessageGroupId: group, spans });
   const reply = (who: Who, parent: string, spans = text()) =>
     post(who, `/api/threads/${parent}/replies`, { spans });
+
+  async function clip(destination: 'channel' | 'dm') {
+    const file = await db.file.create({
+      data: {
+        filename: 'clip.mp4',
+        mimeType: 'video/mp4',
+        fileType: 'VIDEO',
+        size: 1,
+        checksum: randomUUID(),
+        uploadedById: id.replier,
+        resourceType: 'REPLAY_CLIP',
+        fileUserId: id.replier,
+        storagePath: `/tmp/${randomUUID()}.mp4`,
+      },
+    });
+    const { messageId } = await emitClipMessageCreate(app.get(EventEmitter2), {
+      authorId: id.replier,
+      fileId: file.id,
+      durationSeconds: 30,
+      sizeMB: 1,
+      destination,
+      targetChannelId: destination === 'channel' ? channelId : undefined,
+      targetDirectMessageGroupId: destination === 'dm' ? group : undefined,
+    });
+    return messageId;
+  }
 
   /** Waits for the message's queued fan-out (nothing to wait for if none). */
   async function fannedOut(messageId: string) {
@@ -295,5 +323,22 @@ describe('Message effects by kind (e2e)', () => {
         where: { userId: id.member },
       });
     }
+  });
+
+  it('channel clip: all-level notification and read for its author', async () => {
+    const message = await clip('channel');
+    expect(await notified(message)).toEqual(['loud CHANNEL_MESSAGE']);
+    expect(await readFor('replier', message)).toBe(true);
+    expect(previewQueued(message)).toBe(false);
+  });
+
+  it('DM clip: notifies the group and is read for its author', async () => {
+    const message = await clip('dm');
+    expect(await notified(message)).toEqual([
+      'author DIRECT_MESSAGE',
+      'loud DIRECT_MESSAGE',
+      'member DIRECT_MESSAGE',
+    ]);
+    expect(await readFor('replier', message)).toBe(true);
   });
 });
