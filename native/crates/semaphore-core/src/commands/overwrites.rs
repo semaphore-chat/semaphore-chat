@@ -566,17 +566,18 @@ impl Context {
         AccessDraft { is_private, ..next }
     }
 
-    /// What the user chose, and none of what a save adds by itself: the advanced editor's
-    /// rows; for a preset pick, what the preset writes without the automatic allows for the
-    /// roles above that the base didn't already have.
+    /// `chosenRows`: what the user chose, and none of what a save adds by itself: the advanced
+    /// editor's rows; for a preset pick, what the preset writes without the allows of a role at
+    /// or above the user that the base didn't already have.
     fn chosen_rows(&self, draft: &AccessDraft) -> Vec<OverwriteRow> {
         if let Some(rows) = &draft.rows {
             return of_roles(rows, &self.roles);
         }
         let set = draft_set(draft, &self.roles, &self.actor);
         let mut rows = set.rows.clone();
-        for id in &set.kept_role_ids {
-            let target = Some(id.as_str());
+        let above = |role: &&Role| self.actor.best.is_some_and(|best| role.position <= best);
+        for role in self.roles.iter().filter(above) {
+            let target = Some(role.id.as_str());
             let Some(row) = row_for(&set.rows, target) else {
                 continue;
             };

@@ -593,6 +593,35 @@ fn a_merge_keeps_their_deny_on_my_own_role() {
 }
 
 #[test]
+fn a_merge_keeps_their_deny_on_my_own_role_that_already_posts() {
+    let context = context(true);
+    let stored = presets::build(
+        ChannelPreset::Announcement,
+        &["mod".to_owned()],
+        true,
+        &context.roles,
+        context.actor.best,
+    )
+    .overwrites;
+    let mut mine = draft_of(stored.clone());
+    assert_eq!(mine.base.detected.preset, ChannelPreset::Announcement);
+    mine.preset = ChannelPreset::ReadOnly;
+    let mut saved = with_state(
+        &stored,
+        Some("mod"),
+        "mod",
+        "CREATE_REACTION",
+        OverrideState::Deny,
+    );
+    saved.sort_by_key(|row| target_of(row).map(str::to_owned));
+    let merged = context.rebase(&mine, theirs(&mine, saved, false));
+    assert_eq!(
+        state_in(&context, &merged, "mod", "CREATE_REACTION"),
+        OverrideState::Deny
+    );
+}
+
+#[test]
 fn undoing_my_change_after_a_merge_leaves_no_automatic_allows() {
     let context = context(true);
     let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);

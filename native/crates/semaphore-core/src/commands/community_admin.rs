@@ -707,6 +707,7 @@ impl State {
         match event {
             ServerEvent::ChannelCreated(payload) => {
                 self.w5a_put_channel(&payload.community_id, payload.channel.clone());
+                self.w5a_capabilities_changed(&payload.community_id);
             }
             ServerEvent::ChannelUpdated(payload) => {
                 self.w5a_put_channel(&payload.community_id, payload.channel.clone());
@@ -790,6 +791,12 @@ impl State {
     fn w5a_private_channel_changed(&mut self, community_id: &str) {
         self.w5a_reread(&keys::scoped(keys::CHANNELS, community_id));
         self.w5a_reread(&keys::scoped(keys::MENTIONABLE, community_id));
+        self.w5a_reread(&keys::scoped(keys::CAPABILITIES, community_id));
+    }
+
+    /// The loaded capabilities say nothing of a new channel, and one they leave out is one this
+    /// user can't view: read them again. A read already out covers a burst of them.
+    fn w5a_capabilities_changed(&mut self, community_id: &str) {
         self.w5a_reread(&keys::scoped(keys::CAPABILITIES, community_id));
     }
 
@@ -1242,7 +1249,10 @@ impl Core {
             &view,
             change,
             result,
-            |state, _, channel| state.w5a_put_channel(&community_id, channel.clone()),
+            |state, _, channel| {
+                state.w5a_put_channel(&community_id, channel.clone());
+                state.w5a_capabilities_changed(&community_id);
+            },
             |_| {},
         )
         .map(|channel| channel.id)

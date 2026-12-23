@@ -393,6 +393,27 @@ async fn creating_a_channel_adds_it_once_the_server_agrees() {
 }
 
 #[tokio::test]
+async fn a_channel_i_create_reads_the_capabilities_again() {
+    let rig = Rig::new();
+    *rig.backend.capabilities.lock().unwrap() =
+        Some(json!({ "communityId": COMMUNITY, "channels": [] }));
+    let mut rig = rig.signed_in().await;
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    let reads = rig.backend.capability_requests.load(Ordering::SeqCst);
+    let new = "00000000-0000-4000-8000-00000000aa09";
+    rig.backend
+        .w4
+        .answer("create_channel", channel_json(new, "news", "TEXT", 2));
+    rig.core
+        .create_channel(COMMUNITY.into(), draft("news", true, 0))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(rig.backend.capability_requests.load(Ordering::SeqCst) > reads);
+}
+
+#[tokio::test]
 async fn a_refused_channel_shows_why_and_adds_nothing() {
     let rig = with_channels().await;
     rig.backend
