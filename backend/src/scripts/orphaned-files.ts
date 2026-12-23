@@ -1,6 +1,7 @@
 /**
- * Lists stored files that no database row points at (local storage and S3).
- * It only reports unless `--delete` is given.
+ * Lists stored files that no database row points at (local storage and S3),
+ * and avatars and banners that nothing uses any more. It only reports unless
+ * `--delete` is given.
  *
  *   node dist/src/scripts/orphaned-files.js [--delete] [--min-age-days=7]
  *     [--allow-mostly-orphans]
@@ -14,8 +15,13 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from '@aws-sdk/client-s3';
-import { PrismaClient, StorageType } from '@prisma/client';
+import { Prisma, PrismaClient, StorageType } from '@prisma/client';
 import { PrismaPg } from '@prisma/adapter-pg';
+import {
+  BULK_DELETE_TRANSACTION,
+  releaseUnusedProfilePictures,
+  UNUSED_PROFILE_PICTURE,
+} from '@/common/utils/file-release.utils';
 
 export interface StoredObject {
   storage: StorageType;
@@ -249,6 +255,42 @@ export async function run(
   return { orphans, deleted, refused: [...refusals.keys()] };
 }
 
+/**
+ * Avatars and banners replaced before replacing one deleted its file. These
+ * have a row, so they are not orphans: with --delete they are marked deleted,
+ * and the backend's clean-up job removes their files.
+ */
+export async function releaseOldProfilePictures(
+  db: Pick<PrismaClient, '$queryRaw' | '$transaction'>,
+  options: Options,
+  log: (line: string) => void,
+): Promise<void> {
+  const unused = await db.$queryRaw<
+    { id: string; size: number; uploadedAt: Date }[]
+  >`
+    SELECT f."id", f."size", f."uploadedAt" FROM "File" f
+    WHERE ${UNUSED_PROFILE_PICTURE} ORDER BY f."id"`;
+  for (const file of unused) {
+    log(`picture\t${file.size}\t${file.uploadedAt.toISOString()}\t${file.id}`);
+  }
+  log(`${unused.length} avatars and banners that nothing uses.`);
+  if (!options.delete || unused.length === 0) return;
+
+  // A new upload is not in use until the profile is saved
+  const picked = Prisma.sql`
+    f."id" IN (${Prisma.join(unused.map((file) => file.id))})
+    AND f."uploadedAt" < (now() AT TIME ZONE 'utc')
+      - make_interval(days => ${options.minAgeDays}::int)`;
+  await db.$transaction(
+    (tx) => releaseUnusedProfilePictures(tx, picked),
+    // Takes all those users' rows, and may wait for them
+    BULK_DELETE_TRANSACTION,
+  );
+  log(
+    `Marked those uploaded more than ${options.minAgeDays} days ago as deleted.`,
+  );
+}
+
 async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
   const env = process.env;
@@ -331,6 +373,7 @@ async function main(): Promise<void> {
       },
     );
     if (refused.length > 0) process.exitCode = 1;
+    await releaseOldProfilePictures(db, options, (line) => console.log(line));
   } finally {
     await db.$disconnect();
   }

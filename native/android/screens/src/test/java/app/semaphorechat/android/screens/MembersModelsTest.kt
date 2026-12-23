@@ -101,4 +101,39 @@ class MembersModelsTest {
         assertNull(onlineCount(MembersModel(Load.Failed("x"))))
         assertEquals("2 online", MembersText.around(2))
     }
+
+    @Test
+    fun groupsAreByRoleIdRankedByPositionThenIdWithNamesIgnoringCase() {
+        val groups = groupMembers(
+            listOf(
+                MemberItem("u1", "zed", role = "Crew", roleId = "r2", rolePosition = 1, online = true),
+                MemberItem("u2", "Ann", role = "Crew", roleId = "r1", rolePosition = 1, online = true),
+                MemberItem("u3", "bob", role = "Crew", roleId = "r1", rolePosition = 1, online = true),
+                MemberItem("u4", "Cat", role = "Crew", roleId = "r1", rolePosition = 1, online = false),
+            ),
+        )
+        assertEquals(listOf("Crew", "Crew", MembersText.OFFLINE), groups.map { it.title })
+        assertEquals(listOf(listOf("u2", "u3"), listOf("u1"), listOf("u4")), groups.map { group -> group.members.map { it.id } })
+    }
+
+    @Test
+    fun aCutOnlineListHeadsOnlineWithTheTrueCountAndSaysHowManyShow() {
+        val members = listOf(
+            MemberItem("u1", "Ann", role = "Admin", roleId = "a", rolePosition = 1, online = true),
+            MemberItem("u2", "Bob", online = true),
+        )
+        val model = MembersModel(Load.Ready(members), truncated = true, onlineTotal = 1_240, onlineTruncated = true)
+        assertEquals(listOf("Admin — 1", "Online — 1239"), groupMembers(members, model.onlineTotal).map(MembersText::groupTitle))
+        assertEquals(1_240, onlineCount(model))
+        assertEquals("Showing 2 online members", cutLine(model))
+        assertEquals("Showing 1,000 online members", MembersText.showingOnline(1_000))
+        // Only offline people are missing: everyone online is counted.
+        val offlineCut = model.copy(onlineTotal = 2, onlineTruncated = false)
+        assertEquals(2, onlineCount(offlineCut))
+        assertEquals(MembersText.OFFLINE_CUT, cutLine(offlineCut))
+        // An older server gives no total.
+        val old = offlineCut.copy(onlineTotal = null)
+        assertEquals(null, onlineCount(old))
+        assertEquals("Showing the first 2", cutLine(old))
+    }
 }

@@ -1301,6 +1301,10 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
             .channel_mention_candidates(COMMUNITY.into(), CHANNEL.into(), "@sa".into());
     let people: Vec<_> = offered.iter().map(|c| c.insert_text.as_str()).collect();
     assert_eq!(people, ["@sam"], "the channel's viewers, not the community");
+    assert_eq!(
+        rig.core.channel_member_ids(CHANNEL.into()),
+        Some(["sam".to_owned()].into())
+    );
     rig.core.ingest(event(
         "roleUpdated",
         json!({ "communityId": COMMUNITY, "roleId": "moderator", "roleName": "moderator" }),
@@ -1322,6 +1326,11 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
             LoadState::Failed { .. }
         ),
         "a refusal is a failure, not the community's list"
+    );
+    assert_eq!(
+        rig.core.channel_member_ids(CHANNEL.into()),
+        None,
+        "a list that may be out of date vouches for nobody"
     );
 }
 

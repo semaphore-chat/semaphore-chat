@@ -31,6 +31,7 @@ import app.semaphorechat.android.kit.Pill
 import app.semaphorechat.android.kit.ProfileCover
 import app.semaphorechat.android.kit.ProfileCoverSkeleton
 import app.semaphorechat.android.kit.personColour
+import app.semaphorechat.android.kit.roleColour
 import app.semaphorechat.android.kit.Sheet
 import app.semaphorechat.android.kit.Skeleton
 import app.semaphorechat.android.kit.SkeletonShape
@@ -123,7 +124,7 @@ private fun ColumnScope.Profile(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
                 verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
-            ) { model.roles.forEach { Pill(it) } }
+            ) { model.roles.forEachIndexed { index, role -> Pill(role, dotColour = roleColour(model.roleColours.getOrNull(index))) } }
         }
     }
     if (card.isMe) {

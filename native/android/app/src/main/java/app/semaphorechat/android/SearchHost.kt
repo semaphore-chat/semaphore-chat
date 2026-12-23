@@ -8,6 +8,8 @@
 package app.semaphorechat.android
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.screens.LocalAuthorColours
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import app.semaphorechat.android.kit.collectOnMain
@@ -39,5 +41,8 @@ fun SearchHost(model: AppModel, route: Route.Search, format: ChatFormat) {
             },
         )
     }
-    SearchScreen(model = state, format = format, actions = actions)
+    val colours by remember(route) { model.store.authorColours(route.communityId) }.collectOnMain()
+    CompositionLocalProvider(LocalAuthorColours provides colours) {
+        SearchScreen(model = state, format = format, actions = actions)
+    }
 }

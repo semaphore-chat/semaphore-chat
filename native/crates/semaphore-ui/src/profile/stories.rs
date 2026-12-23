@@ -249,7 +249,7 @@ fn member_modal(view: ProfileView, member: ProfileMember, cx: &mut App) -> AnyVi
 
 fn member(roles: &[&str]) -> ProfileMember {
     ProfileMember {
-        roles: roles.iter().map(|role| (*role).to_owned()).collect(),
+        roles: roles.iter().map(|role| (*role).into()).collect(),
         // 14 Mar 2025.
         joined_at_ms: Some(1_741_910_400_000),
     }
@@ -347,6 +347,12 @@ pub fn stories() -> Vec<Story> {
                 member(&["Admin", "Design", "Event Hosts"]),
                 cx,
             )
+        }),
+        Story::new("profile-modal-member-role-colours", |_, _, cx| {
+            let mut card = member(&["Admin", "Design", "Event Hosts"]);
+            card.roles[0].colour = Some("#e0564f".into());
+            card.roles[2].colour = Some("#000080".into());
+            member_modal(ready(ava()), card, cx)
         }),
         Story::new("profile-modal-member-default-role", |_, _, cx| {
             member_modal(ready(ava()), member(&[]), cx)

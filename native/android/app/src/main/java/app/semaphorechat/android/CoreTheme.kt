@@ -12,11 +12,13 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.KitPalette
+import app.semaphorechat.android.kit.LocalRoleColours
 import app.semaphorechat.android.kit.SemaphoreTheme
 import uniffi.semaphore.Appearance
 import uniffi.semaphore.DerivedPalette
@@ -54,5 +56,8 @@ fun CoreTheme(appearance: Appearance, content: @Composable () -> Unit) {
         val style = if (palette.dark) SystemBarStyle.dark(bar) else SystemBarStyle.light(bar, bar)
         activity?.enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
     }
-    SemaphoreTheme(palette = palette, content = content)
+    val roleColours = remember(appearance.base, appearance.intensity) { CoreRoleColours(appearance.base, appearance.intensity) }
+    SemaphoreTheme(palette = palette) {
+        CompositionLocalProvider(LocalRoleColours provides roleColours, content = content)
+    }
 }

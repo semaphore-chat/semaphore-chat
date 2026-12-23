@@ -326,3 +326,46 @@ export async function releaseOwnedFiles(
       'communityId' in owner ? { fileCommunityId: null } : { fileUserId: null },
   });
 }
+
+/**
+ * SQL over `"File" f`: a user's avatar or banner that nothing points at any
+ * more.
+ */
+export const UNUSED_PROFILE_PICTURE = Prisma.sql`
+  f."deletedAt" IS NULL
+  AND f."resourceType" IN (
+    ${ResourceType.USER_AVATAR}::"ResourceType",
+    ${ResourceType.USER_BANNER}::"ResourceType"
+  )
+  AND f."fileMessageId" IS NULL
+  AND NOT EXISTS (SELECT 1 FROM "User" x
+    WHERE x."avatarUrl" = f."id" OR x."bannerUrl" = f."id")
+  AND NOT EXISTS (SELECT 1 FROM "Community" x
+    WHERE x."avatar" = f."id" OR x."banner" = f."id")
+  AND NOT EXISTS (SELECT 1 FROM "MessageAttachment" x WHERE x."fileId" = f."id")
+  AND NOT EXISTS (SELECT 1 FROM "ReplayClip" x WHERE x."fileId" = f."id")
+  AND NOT EXISTS (SELECT 1 FROM "CustomEmoji" x WHERE x."fileId" = f."id")
+  AND NOT EXISTS (SELECT 1 FROM "SoundboardSound" x WHERE x."fileId" = f."id")`;
+
+/**
+ * Releases those of the files picked by `picked` (SQL over `"File" f`) that
+ * are unused profile pictures.
+ */
+export async function releaseUnusedProfilePictures(
+  tx: Prisma.TransactionClient,
+  picked: Prisma.Sql,
+): Promise<void> {
+  // The storage goes back to the uploaders: their rows come before the files
+  await tx.$queryRaw`
+    SELECT "id" FROM "User" WHERE "id" IN (
+      SELECT f."uploadedById" FROM "File" f WHERE ${picked}
+    )
+    ORDER BY "id" FOR NO KEY UPDATE`;
+  // Not those already deleted: the clean-up job locks such a file, then the
+  // users pointing at it
+  await lockFiles(tx, Prisma.sql`(${picked}) AND f."deletedAt" IS NULL`);
+  await softDeleteFiles(
+    tx,
+    Prisma.sql`(${picked}) AND ${UNUSED_PROFILE_PICTURE}`,
+  );
+}

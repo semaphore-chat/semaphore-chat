@@ -148,6 +148,8 @@ pub struct MemberSummary {
     pub file: Option<String>,
     /// The hoisted role, as written ("Mods").
     pub role: Option<String>,
+    /// The stored role colour; drawn on online members only.
+    pub colour: Option<String>,
     pub online: bool,
     /// Online but idle: the away dot, still in the Online groups and counts.
     pub idle: bool,

@@ -1227,6 +1227,7 @@ internal fun MessageItem(
         author = message.author,
         authorColourId = message.authorId,
         authorPicture = message.authorAvatarFileId,
+        authorColour = authorColour(message.authorId),
         time = format.time(message.sentAtMs),
         pieces = if (showGif) emptyList() else message.pieces,
         continued = entry.continued,
@@ -1238,7 +1239,9 @@ internal fun MessageItem(
             MessageState.Pending -> RowState.Pending
             is MessageState.Failed -> RowState.Failed(state.reason, state.retrying)
         },
-        quote = message.replyTo?.let { MessageQuoteItem(it.author, it.text, it.deleted) },
+        quote = message.replyTo?.let {
+            MessageQuoteItem(it.author, it.text, it.deleted, authorColour = authorColour(it.authorId.takeUnless { _ -> it.deleted }))
+        },
         replyCount = if (inThread) 0 else message.replyCount,
         extras = message.extras,
         attachments = if (!hasFiles && !showGif && cards.isEmpty()) null else {

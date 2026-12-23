@@ -579,6 +579,11 @@ impl MessageList {
             time: options.time,
             media: Media::new(media, cx),
             replies: RefCell::new(data.replies),
+            author_colours: RefCell::default(),
+            #[cfg(test)]
+            drawn_names: RefCell::default(),
+            #[cfg(test)]
+            drawn_quotes: RefCell::default(),
             frozen_decor: RefCell::default(),
             animation_started: Cell::new(None),
             next_animation_frame: Cell::new(None),
@@ -1509,6 +1514,19 @@ impl MessageList {
     /// Asks for the newest rows (`MessageListEvent::JumpToPresent`). The jump control calls it.
     pub fn request_jump_to_present(&mut self, cx: &mut Context<Self>) {
         cx.emit(MessageListEvent::JumpToPresent);
+    }
+
+    /// The role colours the rows draw from.
+    pub fn author_colours(&self) -> HashMap<String, String> {
+        self.shared.author_colours.borrow().clone()
+    }
+
+    /// `Core::author_colours` for the conversation's community. Rows read it as they draw.
+    pub fn set_author_colours(&mut self, colours: HashMap<String, String>, cx: &mut Context<Self>) {
+        if *self.shared.author_colours.borrow() != colours {
+            *self.shared.author_colours.borrow_mut() = colours;
+            cx.notify();
+        }
     }
 
     pub fn set_replies(&mut self, replies: HashMap<i64, ReplyPreview>, cx: &mut Context<Self>) {
