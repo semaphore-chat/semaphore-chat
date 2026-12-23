@@ -92,6 +92,7 @@ class DeviceDmCallTest {
     @After
     fun leaveNothingBehind() {
         setRespond(false)
+        wakeAndUnlock()
         shell("appops set ${context.packageName} USE_FULL_SCREEN_INTENT allow")
         context.getSharedPreferences("unifiedpush.connector", Context.MODE_PRIVATE).edit().clear().commit()
         PrefsPushStore(context).clear()
@@ -238,41 +239,54 @@ class DeviceDmCallTest {
         instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
         until("in the background again") { !SemaphoreHost.inForeground }
         until("the last call's service gone") { !CallService.running }
-        shell("input keyevent KEYCODE_SLEEP")
-        until("locked, with the screen off") { !power.isInteractive && keyguard.isKeyguardLocked }
+        // The emulator may come with no lock screen at all.
+        val lockScreenOff = shell("locksettings get-disabled").trim() == "true"
+        if (lockScreenOff) shell("locksettings set-disabled false")
+        Log.i(TAG, "lock screen disabled on this device: $lockScreenOff")
+        try {
+            until("the screen off") { (!power.isInteractive).also { off -> if (!off) shell("input keyevent KEYCODE_SLEEP") } }
+            until("the phone locked") { keyguard.isKeyguardLocked }
+            answerWithTheScreenOffAgain(server, token, dm, priya, keyguard)
+        } finally {
+            control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":0}""")
+            wakeAndUnlock()
+            if (lockScreenOff) shell("locksettings set-disabled true")
+        }
+        until("unlocked") { power.isInteractive && !keyguard.isKeyguardLocked }
+        leaveCall(server, dm, me)
+        control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
+    }
+
+    private fun wakeAndUnlock() {
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
+    }
+
+    private fun answerWithTheScreenOffAgain(server: String, token: String, dm: String, priya: String, keyguard: KeyguardManager) {
         control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
         pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
         val answer = hasText(IncomingCallText.ANSWER) and hasClickAction()
         DeviceUi.waitUntilAtLeastOneExists(compose, answer, timeoutMs)
         assertTrue("the ring is over the lock screen", keyguard.isKeyguardLocked)
         control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":$SLOW_MS}""")
-        try {
-            compose.onNode(answer).whenStill(compose).performClick()
-            untilShown("connecting, with the call service up") {
-                CallService.running && session().voice.call.value?.status == CallStatus.Connecting
-            }
-            shell("input keyevent KEYCODE_SLEEP")
-            until("off screen") { !SemaphoreHost.inForeground }
-            assertTrue("the server has not answered yet", session().voice.currentRoom() == null)
-            assertTrue("the service runs", CallService.running)
-            assertTrue("core stays connected", SemaphoreHost.keepsConnected)
-            until("joined with the screen off") {
-                session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
-            }
-            assertFalse("still off screen", SemaphoreHost.inForeground)
-            assertTrue("under its service", CallService.running)
-            assertFalse("which has the microphone", CallService.micDowngraded.value)
-            val service = shell("dumpsys activity services ${context.packageName}/.CallService")
-            Log.i(TAG, "answered from the lock screen: ${service.lines().filter { "isForeground" in it }.joinToString(" | ") { it.trim() }}")
-            assertTrue("in the foreground", "isForeground=true" in service)
-        } finally {
-            control(server, "delay_route", """{"operationId":"$PRESENCE_READ","ms":0}""")
-            shell("input keyevent KEYCODE_WAKEUP")
-            shell("wm dismiss-keyguard")
+        compose.onNode(answer).whenStill(compose).performClick()
+        untilShown("connecting, with the call service up") {
+            CallService.running && session().voice.call.value?.status == CallStatus.Connecting
         }
-        until("unlocked") { power.isInteractive && !keyguard.isKeyguardLocked }
-        leaveCall(server, dm, me)
-        control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
+        shell("input keyevent KEYCODE_SLEEP")
+        until("off screen") { !SemaphoreHost.inForeground }
+        assertTrue("the server has not answered yet", session().voice.currentRoom() == null)
+        assertTrue("the service runs", CallService.running)
+        assertFalse("and is all that keeps core connected", ConnectionService.running)
+        until("joined with the screen off") {
+            session().voice.call.value?.status == CallStatus.Connected && session().voice.currentRoom() == DmCallRef(dm)
+        }
+        assertFalse("still off screen", SemaphoreHost.inForeground)
+        assertTrue("under its service", CallService.running)
+        assertFalse("which has the microphone", CallService.micDowngraded.value)
+        val service = shell("dumpsys activity services ${context.packageName}/.CallService")
+        Log.i(TAG, "answered from the lock screen: ${service.lines().filter { "isForeground" in it }.joinToString(" | ") { it.trim() }}")
+        assertTrue("in the foreground", "isForeground=true" in service)
     }
 
     @Test
