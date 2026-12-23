@@ -1110,9 +1110,8 @@ class LiveKitMediaEngine(
         if (leaving || call != joined) return
         link = Link.Disconnected("could not reconnect")
         publish()
-        // What [disconnect] does, but in this turn: in a later one it could end a call joined meanwhile.
-        askMic { askedLeave = true }
-        leave()
+        // By its turn, another call may have been joined.
+        engineScope.launch { if (call == joined) disconnect() }
     }
 
     /** Connects the room; [restore] follows and sets the mic, whatever changed during the join. */
