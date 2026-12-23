@@ -38,6 +38,7 @@ describe('VoicePresenceService', () => {
   // DM joins use MULTI: SET, SADD members, SADD user DMs, SCARD members.
   // DM leaves use MULTI: DEL user, SREM members, SREM user DMs, SCARD members.
   const mockMulti = {
+    eval: jest.fn().mockReturnThis(),
     set: jest.fn().mockReturnThis(),
     sadd: jest.fn().mockReturnThis(),
     srem: jest.fn().mockReturnThis(),
@@ -61,6 +62,8 @@ describe('VoicePresenceService', () => {
     mget: jest.fn(),
     sadd: jest.fn(),
     srem: jest.fn(),
+    eval: jest.fn(),
+    scan: jest.fn(),
     pipeline: jest.fn(() => mockPipeline),
     multi: jest.fn(() => mockMulti),
   };
@@ -106,6 +109,7 @@ describe('VoicePresenceService', () => {
   // test must not leak into the next one.
   beforeEach(() => {
     mockRedis.expire.mockReset();
+    mockRedis.smembers.mockReset().mockResolvedValue([]);
   });
 
   it('should be defined', () => {
@@ -385,14 +389,31 @@ describe('VoicePresenceService', () => {
         null, // User 2 data expired
       ]);
 
+      livekitService.isParticipantInRoom.mockResolvedValue(false);
+      mockRedis.eval.mockResolvedValue(1);
+
       const result = await service.getChannelPresence(channelId);
 
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe('user-1');
-      expect(mockRedis.srem).toHaveBeenCalledWith(
-        expect.stringContaining(`voice_presence:channel:${channelId}:members`),
+      expect(mockRedis.eval).toHaveBeenCalledWith(
+        expect.any(String),
+        3,
+        `voice_presence:user:${channelId}:user-2`,
+        `voice_presence:channel:${channelId}:members`,
+        'voice_presence:user_channels:user-2',
         'user-2',
+        channelId,
       );
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        channelId,
+        ServerEvents.VOICE_CHANNEL_USER_LEFT,
+        expect.objectContaining({ channelId, userId: 'user-2' }),
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(VOICE_USER_LEFT, {
+        channelId,
+        userId: 'user-2',
+      });
     });
 
     it('should sort users by join time', async () => {
@@ -744,9 +765,88 @@ describe('VoicePresenceService', () => {
     });
   });
 
-  describe('cleanupExpiredPresence', () => {
-    it('should execute without errors', () => {
-      expect(() => service.cleanupExpiredPresence()).not.toThrow();
+  describe('presence that expired', () => {
+    beforeEach(() => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValue([null]);
+      mockRedis.eval.mockReset().mockResolvedValue(1);
+    });
+
+    const left = () =>
+      websocketService.sendToRoom.mock.calls.filter(
+        ([, event]) => event === ServerEvents.VOICE_CHANNEL_USER_LEFT,
+      );
+
+    it.each([
+      ['has them in the room', true],
+      ['cannot be asked', null],
+    ])('keeps a member when LiveKit %s', async (_, answer) => {
+      livekitService.isParticipantInRoom.mockResolvedValue(answer);
+
+      await service.getChannelPresence('ch');
+
+      expect(mockRedis.eval).not.toHaveBeenCalled();
+      expect(left()).toHaveLength(0);
+    });
+
+    it('says nothing when another replica or a rejoin got there first', async () => {
+      livekitService.isParticipantInRoom.mockResolvedValue(false);
+      mockRedis.eval.mockResolvedValue(0);
+
+      await service.getChannelPresence('ch');
+
+      expect(left()).toHaveLength(0);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('is removed and announced by a leave, without asking LiveKit', async () => {
+      mockRedis.get.mockResolvedValue(null);
+
+      await service.leaveVoiceChannel('ch', 'user-1');
+
+      expect(livekitService.isParticipantInRoom).not.toHaveBeenCalled();
+      expect(left()).toHaveLength(1);
+    });
+
+    it('is not restored by a heartbeat once LiveKit says they left', async () => {
+      mockRedis.expire.mockResolvedValue(0);
+      livekitService.isParticipantInRoom.mockResolvedValue(false);
+
+      await service.refreshPresence('ch', 'user-1');
+
+      expect(mockRedis.pipeline).not.toHaveBeenCalled();
+      expect(left()).toHaveLength(1);
+    });
+
+    it('is restored by a heartbeat when LiveKit cannot be asked', async () => {
+      mockRedis.expire.mockResolvedValue(0);
+      mockRedis.get.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        username: 'u',
+      });
+      livekitService.isParticipantInRoom.mockResolvedValue(null);
+
+      await service.refreshPresence('ch', 'user-1');
+
+      expect(mockPipeline.sadd).toHaveBeenCalledWith(
+        'voice_presence:channel:ch:members',
+        'user-1',
+      );
+    });
+
+    it('is found by the reconcile in channels and DM calls', async () => {
+      mockRedis.scan
+        .mockResolvedValueOnce(['7', ['voice_presence:channel:ch:members']])
+        .mockResolvedValueOnce(['0', ['dm_voice_presence:dm:d:members']]);
+      mockRedis.smembers.mockResolvedValue([]);
+
+      await service.reconcileExpiredPresence();
+
+      expect(mockRedis.smembers.mock.calls).toEqual([
+        ['voice_presence:channel:ch:members'],
+        ['dm_voice_presence:dm:d:members'],
+      ]);
     });
   });
 
@@ -1617,6 +1717,7 @@ describe('VoicePresenceService', () => {
       mockRedis.multi.mockImplementation(() => {
         let ops: Array<() => [null, unknown]> = [];
         const chain = {
+          eval: jest.fn(),
           set: jest.fn(),
           sadd: jest.fn(),
           srem: jest.fn(),
@@ -1906,6 +2007,11 @@ describe('VoicePresenceService', () => {
   });
 
   describe('getDmPresence', () => {
+    // Whoever expired here has left the LiveKit room
+    beforeEach(() => {
+      livekitService.isParticipantInRoom.mockResolvedValue(false);
+    });
+
     it('should return all users in DM voice call', async () => {
       const dmGroupId = 'dm-group-123';
       const userIds = ['user-1', 'user-2'];
@@ -1985,13 +2091,30 @@ describe('VoicePresenceService', () => {
         null, // User 2 data expired
       ]);
 
+      livekitService.isParticipantInRoom.mockResolvedValue(false);
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 1],
+        [null, 1],
+        [null, [null, null]],
+      ]);
+
       const result = await service.getDmPresence(dmGroupId);
 
       expect(result).toHaveLength(1);
       expect(result[0].id).toBe('user-1');
-      expect(mockMulti.srem).toHaveBeenCalledWith(
-        expect.stringContaining(`dm_voice_presence:dm:${dmGroupId}:members`),
+      expect(mockMulti.eval).toHaveBeenCalledWith(
+        expect.any(String),
+        3,
+        `dm_voice_presence:user:${dmGroupId}:user-2`,
+        `dm_voice_presence:dm:${dmGroupId}:members`,
+        'dm_voice_presence:user_dms:user-2',
         'user-2',
+        dmGroupId,
+      );
+      expect(websocketService.sendToRoom).toHaveBeenCalledWith(
+        `dm:${dmGroupId}`,
+        ServerEvents.DM_VOICE_USER_LEFT,
+        expect.objectContaining({ dmGroupId, userId: 'user-2' }),
       );
     });
 
