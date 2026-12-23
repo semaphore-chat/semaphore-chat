@@ -31,6 +31,7 @@ import { UserRolesResponseDto, RoleDto } from './dto/user-roles-response.dto';
 import { CreateRoleDto } from './dto/create-role.dto';
 import { UpdateRoleDto } from './dto/update-role.dto';
 import { CommunityRolesResponseDto } from './dto/community-roles-response.dto';
+import { CommunityRoleStylesDto } from './dto/role-styles.dto';
 import {
   getDefaultCommunityRoles,
   DEFAULT_ADMIN_ROLE,
@@ -826,6 +827,54 @@ export class CommunityRolesService {
     return {
       communityId,
       roles: roleDtos,
+    };
+  }
+
+  /**
+   * How each role looks in a community and who holds the ones that change how
+   * people look, so clients don't guess from the member pages they have loaded.
+   * Two queries whatever the size.
+   */
+  async getRoleStyles(communityId: string): Promise<CommunityRoleStylesDto> {
+    const roles = (
+      await this.databaseService.role.findMany({
+        where: { communityId },
+        // Equal positions: lower id first, so every client agrees
+        orderBy: [{ position: 'asc' }, { id: 'asc' }],
+        select: {
+          id: true,
+          name: true,
+          position: true,
+          colour: true,
+          hoist: true,
+          isDefault: true,
+        },
+      })
+    ).filter((r) => !(r.isDefault && r.name === DEFAULT_MEMBER_ROLE.name));
+
+    const styled = roles.filter((r) => r.colour || r.hoist).map((r) => r.id);
+    const holders = styled.length
+      ? await this.databaseService.userRoles.findMany({
+          where: {
+            communityId,
+            roleId: { in: styled },
+            isInstanceRole: false,
+          },
+          select: { userId: true, roleId: true },
+        })
+      : [];
+    const userIds = new Map<string, string[]>(styled.map((id) => [id, []]));
+    for (const { roleId, userId } of holders) userIds.get(roleId)?.push(userId);
+
+    return {
+      roles: roles.map(({ id, name, position, colour, hoist }) => ({
+        id,
+        name,
+        position,
+        colour,
+        hoist,
+        userIds: userIds.get(id) ?? [],
+      })),
     };
   }
 

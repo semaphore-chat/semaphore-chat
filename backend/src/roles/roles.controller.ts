@@ -35,6 +35,7 @@ import { ReorderRolesDto } from './dto/reorder-roles.dto';
 import { AssignRoleDto } from './dto/assign-role.dto';
 import { AssignInstanceRoleDto } from './dto/assign-instance-role.dto';
 import { CommunityRolesResponseDto } from './dto/community-roles-response.dto';
+import { CommunityRoleStylesDto } from './dto/role-styles.dto';
 import { AuthenticatedRequest } from '@/types';
 
 @Controller('roles')
@@ -149,6 +150,22 @@ export class RolesController {
     @Param('communityId', ParseUUIDPipe) communityId: string,
   ): Promise<CommunityRolesResponseDto> {
     return this.communityRolesService.getCommunityRoles(communityId);
+  }
+
+  // READ_MEMBER, not READ_ROLE: it says who holds what, as the member list does
+  @Get('community/:communityId/styles')
+  @UseGuards(RbacGuard)
+  @RequiredActions(RbacActions.READ_MEMBER)
+  @RbacResource({
+    type: RbacResourceType.COMMUNITY,
+    idKey: 'communityId',
+    source: ResourceIdSource.PARAM,
+  })
+  @ApiOkResponse({ type: CommunityRoleStylesDto })
+  async getRoleStyles(
+    @Param('communityId', ParseUUIDPipe) communityId: string,
+  ): Promise<CommunityRoleStylesDto> {
+    return this.communityRolesService.getRoleStyles(communityId);
   }
 
   @Patch('community/:communityId/reorder')

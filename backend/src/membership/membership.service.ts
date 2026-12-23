@@ -11,6 +11,10 @@ import {
   MembershipResponseDto,
   PaginatedMembershipsResponseDto,
 } from './dto/membership-response.dto';
+import { OnlineMembersDto } from './dto/online-members.dto';
+import { compareOnline, OnlineCandidate } from './online-order.util';
+import { PresenceService } from '@/presence/presence.service';
+import { UserEntity } from '@/user/dto/user-response.dto';
 import { InstanceRole, ModerationAction, Prisma } from '@prisma/client';
 import { ServerEvents } from '@semaphore-chat/shared';
 import { DatabaseService } from '@/database/database.service';
@@ -54,6 +58,7 @@ export class MembershipService {
   private readonly logger = new Logger(MembershipService.name);
 
   static readonly MAX_SEARCH_LIMIT = 50;
+  static readonly MAX_ONLINE_MEMBERS = 1000;
 
   constructor(
     private readonly databaseService: DatabaseService,
@@ -65,6 +70,7 @@ export class MembershipService {
     private readonly websocketService: WebsocketService,
     private readonly inviteService: InviteService,
     private readonly channelAccessService: ChannelAccessService,
+    private readonly presenceService: PresenceService,
   ) {}
 
   /**
@@ -394,6 +400,85 @@ export class MembershipService {
       continuationToken,
       viewers.where,
     );
+  }
+
+  /**
+   * The community's online members, whenever they joined. A fixed number of
+   * queries whatever the size; full rows only for those returned.
+   */
+  async findOnline(communityId: string): Promise<OnlineMembersDto> {
+    const presence =
+      await this.presenceService.getCommunityPresence(communityId);
+    if (presence.onlineCount === 0) {
+      return { members: [], total: 0, truncated: false };
+    }
+    const online = new Set(presence.onlineUserIds);
+    const idle = new Set(presence.idleUserIds);
+
+    const [memberships, hoisted] = await Promise.all([
+      // Filtered in memory: an id list this long would be slower than the scan
+      this.databaseService.membership.findMany({
+        where: { communityId },
+        select: {
+          userId: true,
+          joinedAt: true,
+          user: { select: { username: true, displayName: true } },
+        },
+      }),
+      this.databaseService.userRoles.findMany({
+        where: { communityId, isInstanceRole: false, role: { hoist: true } },
+        select: {
+          userId: true,
+          roleId: true,
+          role: { select: { position: true } },
+        },
+      }),
+    ]);
+
+    const groups = new Map<string, NonNullable<OnlineCandidate['group']>>();
+    for (const { userId, roleId, role } of hoisted) {
+      const best = groups.get(userId);
+      if (
+        !best ||
+        role.position < best.position ||
+        (role.position === best.position && roleId < best.roleId)
+      ) {
+        groups.set(userId, { position: role.position, roleId });
+      }
+    }
+
+    const sorted = memberships
+      .filter((m) => online.has(m.userId))
+      .map((m) => ({
+        userId: m.userId,
+        joinedAt: m.joinedAt,
+        group: groups.get(m.userId),
+        name: m.user.displayName || m.user.username,
+      }))
+      .sort(compareOnline);
+    const shown = sorted.slice(0, MembershipService.MAX_ONLINE_MEMBERS);
+
+    const users = await this.databaseService.user.findMany({
+      where: { id: { in: shown.map((m) => m.userId) } },
+      select: PUBLIC_USER_SELECT,
+    });
+    const byId = new Map(users.map((u) => [u.id, u]));
+
+    return {
+      members: shown.flatMap((m) => {
+        const user = byId.get(m.userId);
+        // Gone since the membership was read
+        if (!user) return [];
+        return {
+          userId: m.userId,
+          joinedAt: m.joinedAt,
+          idle: idle.has(m.userId),
+          user: new UserEntity(user),
+        };
+      }),
+      total: sorted.length,
+      truncated: sorted.length > shown.length,
+    };
   }
 
   async findAllForUser(userId: string): Promise<MembershipResponseDto[]> {

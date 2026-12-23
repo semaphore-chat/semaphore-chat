@@ -1839,6 +1839,46 @@
         ]
       }
     },
+    "/api/roles/community/{communityId}/styles": {
+      "get": {
+        "operationId": "RolesController_getRoleStyles",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityRoleStylesDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Roles"
+        ]
+      }
+    },
     "/api/roles/community/{communityId}/reorder": {
       "patch": {
         "operationId": "RolesController_reorderRoles",
@@ -6588,6 +6628,46 @@
         ]
       }
     },
+    "/api/membership/community/{communityId}/online": {
+      "get": {
+        "operationId": "MembershipController_findOnline",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnlineMembersDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Membership"
+        ]
+      }
+    },
     "/api/membership/channel/{channelId}/viewers": {
       "get": {
         "operationId": "MembershipController_findViewersForChannel",
@@ -6885,6 +6965,157 @@
         "summary": "",
         "tags": [
           "AcceptInvite"
+        ]
+      }
+    },
+    "/api/presence/user/{userId}": {
+      "get": {
+        "operationId": "PresenceController_getUserPresence",
+        "parameters": [
+          {
+            "name": "userId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Presence"
+        ]
+      }
+    },
+    "/api/presence/users/bulk": {
+      "get": {
+        "operationId": "PresenceController_getBulkPresence",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Presence"
+        ]
+      }
+    },
+    "/api/presence/users/{userIds}": {
+      "get": {
+        "operationId": "PresenceController_getMultipleUserPresence",
+        "parameters": [
+          {
+            "name": "userIds",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BulkPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Presence"
+        ]
+      }
+    },
+    "/api/presence/community/{communityId}": {
+      "get": {
+        "operationId": "PresenceController_getCommunityPresence",
+        "parameters": [
+          {
+            "name": "communityId",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunityPresenceResponseDto"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponseDto"
+                }
+              }
+            }
+          }
+        },
+        "tags": [
+          "Presence"
         ]
       }
     },
@@ -8519,157 +8750,6 @@
         "summary": "Mark a notification as read from a push notification action button.\nPOST /notifications/push/mark-read",
         "tags": [
           "PushActions"
-        ]
-      }
-    },
-    "/api/presence/user/{userId}": {
-      "get": {
-        "operationId": "PresenceController_getUserPresence",
-        "parameters": [
-          {
-            "name": "userId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Presence"
-        ]
-      }
-    },
-    "/api/presence/users/bulk": {
-      "get": {
-        "operationId": "PresenceController_getBulkPresence",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BulkPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Presence"
-        ]
-      }
-    },
-    "/api/presence/users/{userIds}": {
-      "get": {
-        "operationId": "PresenceController_getMultipleUserPresence",
-        "parameters": [
-          {
-            "name": "userIds",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/BulkPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Presence"
-        ]
-      }
-    },
-    "/api/presence/community/{communityId}": {
-      "get": {
-        "operationId": "PresenceController_getCommunityPresence",
-        "parameters": [
-          {
-            "name": "communityId",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CommunityPresenceResponseDto"
-                }
-              }
-            }
-          },
-          "default": {
-            "description": "Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponseDto"
-                }
-              }
-            }
-          }
-        },
-        "tags": [
-          "Presence"
         ]
       }
     },
@@ -12275,6 +12355,58 @@
           "roles"
         ]
       },
+      "RoleStyleDto": {
+        "type": "object",
+        "properties": {
+          "position": {
+            "type": "integer",
+            "description": "Lower is higher in rank."
+          },
+          "colour": {
+            "type": "string",
+            "nullable": true
+          },
+          "userIds": {
+            "description": "Who holds the role. Empty when it has neither a colour nor its own group.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "hoist": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "position",
+          "colour",
+          "userIds",
+          "id",
+          "name",
+          "hoist"
+        ]
+      },
+      "CommunityRoleStylesDto": {
+        "type": "object",
+        "properties": {
+          "roles": {
+            "description": "Every role but the default Member one, highest rank first (position, then id).",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RoleStyleDto"
+            }
+          }
+        },
+        "required": [
+          "roles"
+        ]
+      },
       "ReorderRolesDto": {
         "type": "object",
         "properties": {
@@ -15105,6 +15237,55 @@
           "members"
         ]
       },
+      "OnlineMemberDto": {
+        "type": "object",
+        "properties": {
+          "idle": {
+            "type": "boolean",
+            "description": "Online, but away. Still counted as online."
+          },
+          "userId": {
+            "type": "string"
+          },
+          "joinedAt": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "user": {
+            "$ref": "#/components/schemas/UserEntity"
+          }
+        },
+        "required": [
+          "idle",
+          "userId",
+          "joinedAt",
+          "user"
+        ]
+      },
+      "OnlineMembersDto": {
+        "type": "object",
+        "properties": {
+          "members": {
+            "description": "At most 1000. Holders of a role shown separately come first, by the rank of their highest such role; then by shown name. Roles are not repeated here: see the role styles.",
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OnlineMemberDto"
+            }
+          },
+          "total": {
+            "type": "integer",
+            "description": "How many members are online, including any left out."
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "members",
+          "total",
+          "truncated"
+        ]
+      },
       "InviteCommunityDto": {
         "type": "object",
         "properties": {
@@ -15169,6 +15350,96 @@
         "required": [
           "joined",
           "skipped"
+        ]
+      },
+      "PresenceStatus": {
+        "type": "string",
+        "enum": [
+          "online",
+          "idle",
+          "offline"
+        ],
+        "description": "online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== \"offline\"."
+      },
+      "UserPresenceResponseDto": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "description": "online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== \"offline\".",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/PresenceStatus"
+              }
+            ]
+          },
+          "userId": {
+            "type": "string"
+          },
+          "isOnline": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "userId",
+          "isOnline"
+        ]
+      },
+      "BulkPresenceResponseDto": {
+        "type": "object",
+        "properties": {
+          "presence": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "boolean"
+            }
+          },
+          "idleUserIds": {
+            "description": "The subset of the true presence keys whose user is idle. Idle users remain true in presence.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "presence",
+          "idleUserIds"
+        ]
+      },
+      "CommunityPresenceResponseDto": {
+        "type": "object",
+        "properties": {
+          "onlineUserIds": {
+            "description": "Ids of the community members who are online now.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "idleUserIds": {
+            "description": "The subset of onlineUserIds whose user is idle. Idle users are still counted as online.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "onlineCount": {
+            "type": "integer",
+            "example": 3,
+            "description": "onlineUserIds.length"
+          },
+          "memberCount": {
+            "type": "integer",
+            "example": 42,
+            "description": "Total members of the community."
+          }
+        },
+        "required": [
+          "onlineUserIds",
+          "idleUserIds",
+          "onlineCount",
+          "memberCount"
         ]
       },
       "ModerationBanUserDto": {
@@ -16380,96 +16651,6 @@
         },
         "required": [
           "token"
-        ]
-      },
-      "PresenceStatus": {
-        "type": "string",
-        "enum": [
-          "online",
-          "idle",
-          "offline"
-        ],
-        "description": "online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== \"offline\"."
-      },
-      "UserPresenceResponseDto": {
-        "type": "object",
-        "properties": {
-          "status": {
-            "description": "online when active, idle when every live connection has been idle past the grace, otherwise offline. isOnline is status !== \"offline\".",
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/PresenceStatus"
-              }
-            ]
-          },
-          "userId": {
-            "type": "string"
-          },
-          "isOnline": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "status",
-          "userId",
-          "isOnline"
-        ]
-      },
-      "BulkPresenceResponseDto": {
-        "type": "object",
-        "properties": {
-          "presence": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "boolean"
-            }
-          },
-          "idleUserIds": {
-            "description": "The subset of the true presence keys whose user is idle. Idle users remain true in presence.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          }
-        },
-        "required": [
-          "presence",
-          "idleUserIds"
-        ]
-      },
-      "CommunityPresenceResponseDto": {
-        "type": "object",
-        "properties": {
-          "onlineUserIds": {
-            "description": "Ids of the community members who are online now.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "idleUserIds": {
-            "description": "The subset of onlineUserIds whose user is idle. Idle users are still counted as online.",
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "onlineCount": {
-            "type": "integer",
-            "example": 3,
-            "description": "onlineUserIds.length"
-          },
-          "memberCount": {
-            "type": "integer",
-            "example": 42,
-            "description": "Total members of the community."
-          }
-        },
-        "required": [
-          "onlineUserIds",
-          "idleUserIds",
-          "onlineCount",
-          "memberCount"
         ]
       },
       "ChannelCapabilitiesDto": {
