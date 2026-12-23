@@ -29,7 +29,7 @@ interface VoiceEngineControls {
     /** Switches to the other camera; the choice lasts for the call. */
     fun switchCamera() {}
 
-    /** The mic could not be published, so it shows off; false again at the next mute or deafen. */
+    /** The mic could not be published, so it shows off; false again at the next mute or unmute. */
     val micUnpublished: StateFlow<Boolean> get() = NEVER
 
     companion object {

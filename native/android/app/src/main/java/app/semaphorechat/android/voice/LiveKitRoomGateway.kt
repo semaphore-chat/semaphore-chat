@@ -237,7 +237,7 @@ class LiveKitRoomGateway(
     }
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
-        check(liveRoom().localParticipant.setMicrophoneEnabled(on)) { "the mic was not published" }
+        liveRoom().localParticipant.enableMicrophone(on)
     }
 
     override fun setPushToTalk(held: Boolean) {
@@ -845,6 +845,11 @@ internal suspend fun LocalParticipant.enableCamera(capture: VideoCaptureParamete
         existing.stopCapture()
     }
     check(setCameraEnabled(true)) { "the camera was not published" }
+}
+
+/** Turns the mic on or off. Throws when it was not published: the SDK only answers false. */
+internal suspend fun LocalParticipant.enableMicrophone(on: Boolean) {
+    check(setMicrophoneEnabled(on)) { "the mic was not published" }
 }
 
 /**
