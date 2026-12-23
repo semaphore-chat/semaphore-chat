@@ -397,7 +397,7 @@ export const UnreadNotLoaded = story({
     http.get(messagesPath, ({ request }) =>
       // The newest twenty; the older page asked for near the top stays empty, so the last read one is never loaded.
       HttpResponse.json(
-        new URL(request.url).searchParams.has('continuationToken')
+        new URL(request.url).searchParams.get('continuationToken') === 'older'
           ? { messages: [], continuationToken: undefined }
           : { messages: NUMBERED.slice(-20).reverse(), continuationToken: 'older' },
       ),
