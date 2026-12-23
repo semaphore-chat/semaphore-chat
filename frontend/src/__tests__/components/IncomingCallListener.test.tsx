@@ -451,6 +451,45 @@ describe('IncomingCallListener', () => {
     });
   });
 
+  describe('the desktop notification', () => {
+    const shown = () => {
+      const notification = { close: vi.fn() };
+      vi.mocked(showNotification).mockResolvedValue(notification as never);
+      return notification;
+    };
+
+    it('closes when the ring ends, however it ends', async () => {
+      const notification = shown();
+      const view = renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      call.incomingCall = ringing;
+      view.rerender(<IncomingCallListener />);
+      expect(notification.close).not.toHaveBeenCalled();
+      call.incomingCall = null;
+      view.rerender(<IncomingCallListener />);
+      await act(async () => {});
+      expect(notification.close).toHaveBeenCalled();
+    });
+
+    it('is not raised while the window is visible and focused', () => {
+      const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      expect(showNotification).not.toHaveBeenCalled();
+      focus.mockRestore();
+    });
+
+    it('focuses the window on a click', () => {
+      shown();
+      const focus = vi.spyOn(window, 'focus').mockImplementation(() => {});
+      renderWithProviders(<IncomingCallListener />);
+      fireCall();
+      vi.mocked(showNotification).mock.calls[0][0].onClick?.();
+      expect(focus).toHaveBeenCalled();
+      focus.mockRestore();
+    });
+  });
+
   it('renders nothing', () => {
     const { container } = renderWithProviders(<IncomingCallListener />);
 
