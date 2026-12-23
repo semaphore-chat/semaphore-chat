@@ -46,8 +46,8 @@ export interface UseReadMarksResult {
   lastReadIndex: number;
   /** With `keepMarker`: the held divider, or null (nothing unread at open, or cleared). */
   marker: UnreadMarker | null;
-  /** Take the held divider away (Mark as read). */
-  clearMarker: () => void;
+  /** Take the held divider away (Mark as read). Returns the undo, for a read mark that failed. */
+  clearMarker: () => () => void;
 }
 
 /** An optimistic row the server hasn't confirmed yet (its id is temporary). */
@@ -192,24 +192,30 @@ export function useReadMarks({
   }, [orderedMessages, markAsRead]);
 
   // Read receipts - determine where to show unread divider
-  const { lastReadMessageId: getLastReadMessageId, unreadCount: getUnreadCount, allUnreadCounts } = useReadReceipts();
+  const { lastReadMessageId: getLastReadMessageId, unreadCount: getUnreadCount, allUnreadCounts, countsFetching } = useReadReceipts();
   const liveLastReadMessageId = getLastReadMessageId(contextKey);
   const liveUnreadCount = getUnreadCount(contextKey);
 
   // Taken once per conversation, during the first render that has the counts: before the list reports what is in
-  // view and marks it read.
-  const [held, setHeld] = useState<{ key?: string; marker: UnreadMarker | null } | null>(null);
-  if (keepMarker && allUnreadCounts !== undefined && (held === null || held.key !== contextKey)) {
-    setHeld({
-      key: contextKey,
-      marker:
+  // view and marks it read. Counts being refetched right then (a reconnect) are stale, so what that fetch brings is
+  // taken too, once. It left before this visit read anything; one that says nothing is unread changes nothing.
+  const [held, setHeld] = useState<{ key?: string; marker: UnreadMarker | null; provisional: boolean } | null>(null);
+  if (keepMarker && allUnreadCounts !== undefined) {
+    const isNew = held === null || held.key !== contextKey;
+    if (isNew || (held.provisional && !countsFetching)) {
+      const live =
         liveUnreadCount > 0 && liveLastReadMessageId
           ? { lastReadMessageId: liveLastReadMessageId, unreadCount: liveUnreadCount }
-          : null,
-    });
+          : null;
+      setHeld({ key: contextKey, marker: live ?? (isNew ? null : held.marker), provisional: isNew && countsFetching });
+    }
   }
   const marker = keepMarker && held !== null && held.key === contextKey ? held.marker : null;
-  const clearMarker = useCallback(() => setHeld({ key: contextKey, marker: null }), [contextKey]);
+  const clearMarker = useCallback(() => {
+    setHeld({ key: contextKey, marker: null, provisional: false });
+    return () =>
+      setHeld((now) => (now !== null && now.key === contextKey && now.marker === null ? { ...now, marker } : now));
+  }, [contextKey, marker]);
   const lastReadMessageId = marker?.lastReadMessageId ?? liveLastReadMessageId;
   const unreadCount = marker?.unreadCount ?? liveUnreadCount;
 

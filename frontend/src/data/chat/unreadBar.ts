@@ -31,5 +31,7 @@ export function unreadBarShown({ count, lastReadIndex, length, position, seen }:
 /** "12 new messages since 3:42 PM"; without the time when the first unread message is not loaded. */
 export function unreadBarLabel(count: number, since?: string, now?: Date, locale?: string): string {
   const messages = `${count} new ${count === 1 ? 'message' : 'messages'}`;
-  return since === undefined ? messages : `${messages} since ${formatListTime(since, now, locale)}`;
+  if (since === undefined) return messages;
+  // Inside a sentence, unlike in a list's time column.
+  return `${messages} since ${formatListTime(since, now, locale).replace(/^Yesterday$/, 'yesterday')}`;
 }

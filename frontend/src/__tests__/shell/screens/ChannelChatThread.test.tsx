@@ -147,6 +147,7 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
     },
     jump: { shown: false, newCount: 0, onJump: () => undefined },
     unreadBar: null,
+    clearDivider: null,
     typingUserIds: [],
     announcement: '',
     ...overrides,
@@ -310,6 +311,21 @@ describe('ChannelChat threads', () => {
     setup({ entries: [`${FIXTURE_CHAT}?thread=m-1`] });
     await screen.findByRole('heading', { level: 1, name: 'Thread' });
     expect(screen.queryByText('2 new messages from aiko')).toBeNull();
+  });
+
+  it('Escape with a thread open leaves the unread bar and the divider alone', async () => {
+    const onMarkRead = vi.fn(() => Promise.resolve(true));
+    const clearDivider = vi.fn();
+    conversation.current = makeConversation({
+      orderedMessages: [parent()],
+      unreadBar: { label: '2 new messages', onJump: () => undefined, onMarkRead },
+      clearDivider,
+    });
+    mockViewport(WIDTH.wide);
+    const { user } = setup({ entries: [`${FIXTURE_CHAT}?thread=m-1`], panelChrome: true });
+    await user.keyboard('{Escape}');
+    expect(onMarkRead).not.toHaveBeenCalled();
+    expect(clearDivider).not.toHaveBeenCalled();
   });
 
   it('Escape closes the thread; an Escape the composer used (a mention list) does not', async () => {

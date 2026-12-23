@@ -80,7 +80,7 @@ import { DmCallPrompt } from './room/DmCallPrompt';
 import { DmInlineCall } from './room/DmInlineCall';
 import { ChatHeader } from './chat/ChatHeader';
 import { ChatList } from './chat/ChatList';
-import { ChatUnreadBar } from './chat/ChatUnreadBar';
+import { ChatUnreadBar, useUnreadEscape } from './chat/ChatUnreadBar';
 import { SeenBySheet } from './chat/SeenBySheet';
 import { ChatRowContext, type ChatRowShared } from './chat/ChatRow';
 import { ChatComposer } from './chat/ChatComposer';
@@ -329,6 +329,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
   hapticsRef.current = haptics;
   const { data: group, error: groupError } = useDmGroup(dmGroupId);
   const conversation = useConversation({ target: { kind: 'dm', dmGroupId }, chatPath });
+  useUnreadEscape({ conversation, noun: 'conversation', enabled: !(callHere && callSize === 'full') });
   const { rightOpen, setRightOpen, showRight, panel: shownPanel } = useScreenChrome();
   // A cached group still stands when a refetch fails for another reason; a 403/404 is the conversation itself being
   // gone or closed to this reader, and then there is nothing to write to.
@@ -645,7 +646,7 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
         onCallRatio={saveCallRatio}
         state={state}
         list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} seen={seen} /> : undefined}
-        unread={face === 'list' && conversation.unreadBar ? <ChatUnreadBar bar={conversation.unreadBar} escape={!(inlineCall !== undefined && callSize === 'full')} /> : undefined}
+        unread={face === 'list' && conversation.unreadBar ? <ChatUnreadBar bar={conversation.unreadBar} noun="conversation" /> : undefined}
         typing={<TypingLine names={typingNames} />}
         jump={
           face === 'list' && conversation.jump.shown ? (

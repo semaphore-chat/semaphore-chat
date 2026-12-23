@@ -226,6 +226,85 @@ describe('useReadMarks', () => {
       expect(result.current.marker).toBeNull();
     });
 
+    /** The counts are stale and being refetched as the conversation opens (a reconnect). */
+    function openWhileFetching(stale?: UnreadCountDto) {
+      if (stale) seedUnread([stale]);
+      let answer!: (data: UnreadCountDto[]) => void;
+      let fail!: (error: Error) => void;
+      void queryClient
+        .fetchQuery({
+          queryKey: readReceiptsControllerGetUnreadCountsQueryKey(),
+          queryFn: () =>
+            new Promise<UnreadCountDto[]>((resolve, reject) => {
+              answer = resolve;
+              fail = reject;
+            }),
+          staleTime: 0,
+        })
+        .catch(() => undefined);
+      const view = renderReadMarks({ orderedMessages: ordered(), keepMarker: true });
+      const settle = async (finish: () => void) => {
+        await act(async () => {
+          finish();
+          await vi.advanceTimersByTimeAsync(1);
+        });
+      };
+      return {
+        ...view,
+        answer: (data: UnreadCountDto[]) => settle(() => answer(data)),
+        fail: () => settle(() => fail(new Error('offline'))),
+      };
+    }
+
+    it('takes the counts that arrive after the first render', async () => {
+      const view = openWhileFetching();
+      expect(view.result.current.marker).toBeNull();
+      await view.answer([entry({})]);
+      expect(view.result.current.marker).toEqual({ lastReadMessageId: 'a', unreadCount: 2 });
+    });
+
+    it('takes over what the refetch in flight at open brings, though the list has marked read since', async () => {
+      const view = openWhileFetching(entry({ unreadCount: 0, lastReadMessageId: 'c' }));
+      expect(view.result.current.marker).toBeNull();
+      act(() => view.result.current.handleVisibleRangeChange(0, 2));
+      await view.answer([entry({})]);
+      expect(view.result.current.marker).toEqual({ lastReadMessageId: 'a', unreadCount: 2 });
+      // Only that one: later changes are the reader's own reading.
+      await act(async () => {
+        seedUnread([entry({ unreadCount: 9 })]);
+        await vi.advanceTimersByTimeAsync(1);
+      });
+      expect(view.result.current.marker?.unreadCount).toBe(2);
+    });
+
+    it('keeps what it held when that refetch fails or says nothing is unread', async () => {
+      const view = openWhileFetching(entry({}));
+      act(() => view.result.current.handleVisibleRangeChange(0, 2));
+      await view.fail();
+      expect(view.result.current.marker).toEqual({ lastReadMessageId: 'a', unreadCount: 2 });
+    });
+
+    it('a divider cleared during that refetch stays cleared', async () => {
+      const view = openWhileFetching(entry({}));
+      act(() => {
+        view.result.current.clearMarker();
+      });
+      await view.answer([entry({ unreadCount: 5 })]);
+      expect(view.result.current.marker).toBeNull();
+    });
+
+    it('clearing can be undone (a failed Mark as read)', () => {
+      seedUnread([entry({})]);
+      const { result } = renderReadMarks({ orderedMessages: ordered(), keepMarker: true });
+      let undo!: () => void;
+      act(() => {
+        undo = result.current.clearMarker();
+      });
+      expect(result.current.marker).toBeNull();
+      act(() => undo());
+      expect(result.current.marker).toEqual({ lastReadMessageId: 'a', unreadCount: 2 });
+    });
+
     it('takes the next conversation\'s own on a switch', () => {
       seedUnread([entry({}), entry({ channelId: 'channel-2', unreadCount: 1, lastReadMessageId: 'b' })]);
       const messages = ordered();

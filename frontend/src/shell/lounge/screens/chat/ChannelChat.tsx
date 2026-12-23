@@ -59,7 +59,7 @@ import { useLoungeLinks } from '../../links';
 import { useScreenChrome, type LoungeScreenProps } from '../../screen';
 import { ChatHeader } from './ChatHeader';
 import { ChatList } from './ChatList';
-import { ChatUnreadBar } from './ChatUnreadBar';
+import { ChatUnreadBar, useUnreadEscape } from './ChatUnreadBar';
 import { ChatRowContext, type ChatRowShared } from './ChatRow';
 import { ChatComposer } from './ChatComposer';
 import { MessageActionsSheet, type ActionsMenuPlacement } from './MessageActionsSheet';
@@ -212,6 +212,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   const threadId = readThreadParam(searchParams);
   const range = useWidthRange();
   const conversation = useConversation({ communityId, channelId, chatPath, covered: threadId !== null && range !== 'wide' });
+  useUnreadEscape({ conversation, noun: 'channel', enabled: threadId === null });
   const { rightOpen, setRightOpen, showRight, panel: shownPanel, setPanel, panelTarget } = useScreenChrome();
   // Where a thread goes: over the channel on a phone, the frame's right panel at compact and wide.
   const threadInPanel = threadId !== null && range !== 'phone';
@@ -727,7 +728,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
         }
         state={state}
         list={face === 'list' ? <ChatList conversation={conversation} onEscapeToInput={escapeToInput} /> : undefined}
-        unread={face === 'list' && conversation.unreadBar ? <ChatUnreadBar bar={conversation.unreadBar} escape={threadId === null} /> : undefined}
+        unread={face === 'list' && conversation.unreadBar ? <ChatUnreadBar bar={conversation.unreadBar} noun="channel" /> : undefined}
         typing={<TypingLine names={typingNames} />}
         jump={
           face === 'list' && conversation.jump.shown ? (

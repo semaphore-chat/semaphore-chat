@@ -1944,8 +1944,9 @@ the unread divider (ListSeparator `unread`) is above the screen or not loaded,
 until the reader has been at the newest message or marks the conversation
 read: reading on below the divider, it takes them back to it. On the web,
 where a conversation opens at its newest message, it goes for good once the
-divider has been on screen. The label is "1 new message since 3:42 PM", "12
-new messages since Yesterday", or "40 new messages" when the first unread
+divider has been on screen; Escape takes the divider away too, whether or not
+the bar is showing. The label is "1 new message since 3:42 PM", "12
+new messages since yesterday", or "40 new messages" when the first unread
 message is not loaded, with the time as a list writes it.
 
 |Prop|Values|Default|Meaning|

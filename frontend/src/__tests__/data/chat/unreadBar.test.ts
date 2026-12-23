@@ -30,7 +30,7 @@ describe('unreadBarLabel', () => {
 
   it.each([
     [1, new Date(2026, 8, 18, 15, 42), '1 new message since 3:42 PM'],
-    [12, new Date(2026, 8, 17, 15, 42), '12 new messages since Yesterday'],
+    [12, new Date(2026, 8, 17, 15, 42), '12 new messages since yesterday'],
     [12, new Date(2026, 8, 15, 15, 42), '12 new messages since Sep 15'],
     [12, new Date(2025, 7, 14, 15, 42), '12 new messages since Aug 14, 2025'],
   ])('says %i since %s', (count, since, expected) => {

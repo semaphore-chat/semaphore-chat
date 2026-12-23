@@ -9,6 +9,7 @@ import { fireEvent, screen } from '@testing-library/react';
 import { useLocation } from 'react-router-dom';
 import { KitProvider, personColour } from '../../../kit';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
+import { VoiceStateContext } from '../../../contexts/VoiceContext';
 import { ChannelChat } from '../../../shell/lounge/screens/chat/ChannelChat';
 import { APP_LINKS, LoungeLinksContext, type LoungeLinks } from '../../../shell/lounge/links';
 import { FIXTURE_LINKS } from '../../../shell/lounge/screens/fixtureLinks';
@@ -112,6 +113,7 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
     },
     jump: { shown: false, newCount: 0, onJump: () => undefined },
     unreadBar: null,
+    clearDivider: null,
     typingUserIds: [],
     announcement: '',
     ...overrides,
@@ -129,6 +131,7 @@ function setup({
   rightOpen = false,
   links = FIXTURE_LINKS as LoungeLinks,
   type = 'TEXT' as 'TEXT' | 'VOICE',
+  connected = false,
 } = {}) {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData(channelsControllerFindAllForCommunityQueryKey({ path: { communityId: 'c-1' } }), [
@@ -149,7 +152,9 @@ function setup({
     <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
       <LoungeLinksContext value={links}>
         <ScreenChromeContext value={{ ...NO_SCREEN_CHROME, rightOpen, setRightOpen, showRight }}>
-          <ChannelChat params={{ communityId: 'c-1', channelId: 'ch-1' }} />
+          <VoiceStateContext value={{ isConnected: connected } as never}>
+            <ChannelChat params={{ communityId: 'c-1', channelId: 'ch-1' }} />
+          </VoiceStateContext>
           <Where />
         </ScreenChromeContext>
       </LoungeLinksContext>
@@ -346,6 +351,40 @@ describe('ChannelChat (the new shell’s chat, read side)', () => {
     expect(onMarkRead).toHaveBeenCalledTimes(1);
     await user.keyboard('{Escape}');
     expect(onMarkRead).toHaveBeenCalledTimes(2);
+  });
+
+  it('Escape clears a held divider when the bar is not showing', async () => {
+    const clearDivider = vi.fn();
+    conversation.current = makeConversation({ orderedMessages: [createMessage({ id: 'm-1' })], clearDivider });
+    const { user } = setup();
+    await user.keyboard('{Escape}');
+    expect(clearDivider).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape bound to push to talk in a call neither marks read nor clears the divider', async () => {
+    localStorage.setItem('semaphore_voice_settings', JSON.stringify({ inputMode: 'push_to_talk', pushToTalkKey: 'Escape' }));
+    const onMarkRead = vi.fn(() => Promise.resolve(true));
+    const clearDivider = vi.fn();
+    conversation.current = makeConversation({
+      orderedMessages: [createMessage({ id: 'm-1' })],
+      unreadBar: { label: '2 new messages', onJump: () => undefined, onMarkRead },
+      clearDivider,
+    });
+    const { user } = setup({ connected: true });
+    await user.keyboard('{Escape}');
+    expect(onMarkRead).not.toHaveBeenCalled();
+    expect(clearDivider).not.toHaveBeenCalled();
+    localStorage.removeItem('semaphore_voice_settings');
+  });
+
+  it('a failed Mark as read says so in a danger toast', async () => {
+    conversation.current = makeConversation({
+      orderedMessages: [createMessage({ id: 'm-1' })],
+      unreadBar: { label: '2 new messages', onJump: () => undefined, onMarkRead: () => Promise.reject(new Error('offline')) },
+    });
+    const { user } = setup();
+    await user.click(screen.getByRole('button', { name: 'Mark as read' }));
+    expect(await screen.findByText("Couldn't mark the channel as read")).toBeInTheDocument();
   });
 
   it('the typing line names who is typing', () => {

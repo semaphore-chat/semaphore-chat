@@ -19,6 +19,7 @@ import { useMessageListAnnouncer } from '../../hooks/useMessageListAnnouncer';
 import { useTypingUsers } from '../../hooks/useTypingUsers';
 import { useQueryClient } from '@tanstack/react-query';
 import { markConversationRead } from '../../utils/markConversationRead';
+import { readReceiptsControllerGetUnreadCountsQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { unreadBarLabel, unreadBarShown, type DividerPosition } from './unreadBar';
 import type { Message } from '../../types/message.type';
 import { useChannelChat } from './useChannelChat';
@@ -53,7 +54,10 @@ export interface ConversationUnreadBar {
   label: string;
   /** To the first unread message: scrolled to when loaded, else the window around the last read one is loaded. */
   onJump: () => void;
-  /** The divider goes and the conversation is read to its newest. True when a read mark had to be sent. */
+  /**
+   * The divider goes and the conversation is read to its newest. True when a read mark was sent. When that fails
+   * the divider comes back, the counts are read again and the promise rejects.
+   */
   onMarkRead: () => Promise<boolean>;
 }
 
@@ -87,6 +91,8 @@ export interface Conversation {
   jump: ConversationJump;
   /** The bar over the list while the first unread message is above it, else null. */
   unreadBar: ConversationUnreadBar | null;
+  /** Takes the held divider away (Escape while the bar is not showing), else null. Sends no read mark. */
+  clearDivider: (() => void) | null;
   /** Who is typing (user ids, not the reader). */
   typingUserIds: string[];
   /** The polite announcement of new messages while away from the bottom. */
@@ -197,6 +203,10 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     [contextKey],
   );
   const here = divider?.key === contextKey ? divider : null;
+  // The list says nothing while the last read message is not loaded. In the commit that loads it, its divider still
+  // counts as above the view, so the bar does not drop out until the list's first word.
+  const notLoadedRef = useRef<string | null>(null);
+  if (marker && !isLoading && lastReadIndex === -1) notLoadedRef.current = contextKey;
   const unreadBar: ConversationUnreadBar | null =
     !!marker &&
     !covered &&
@@ -205,7 +215,7 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
       count: marker.unreadCount,
       lastReadIndex,
       length: orderedMessages.length,
-      position: here?.position ?? null,
+      position: here?.position ?? (notLoadedRef.current === contextKey ? 'above' : null),
       seen: here?.seen ?? false,
     })
       ? (() => {
@@ -214,8 +224,13 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
             label: unreadBarLabel(marker.unreadCount, first?.sentAt),
             onJump: () => (first ? listRef.current?.scrollToMessage(first.id) : jumpToMessage(marker.lastReadMessageId)),
             onMarkRead: () => {
-              clearMarker();
-              return markConversationRead(queryClient, target.kind, contextKey);
+              const undo = clearMarker();
+              return markConversationRead(queryClient, target.kind, contextKey, { force: true }).catch((error: unknown) => {
+                undo();
+                // The counts were cleared ahead of the request: read the server's again.
+                void queryClient.invalidateQueries({ queryKey: readReceiptsControllerGetUnreadCountsQueryKey() });
+                throw error;
+              });
             },
           };
         })()
@@ -256,6 +271,7 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     },
     jump,
     unreadBar,
+    clearDivider: marker ? () => void clearMarker() : null,
     typingUserIds,
     announcement: covered ? '' : announcement,
   };

@@ -171,6 +171,7 @@ function makeConversation(orderedMessages: Message[]): Conversation {
     },
     jump: { shown: false, newCount: 0, onJump: () => undefined },
     unreadBar: null,
+    clearDivider: null,
     typingUserIds: [],
     announcement: '',
   };
