@@ -394,7 +394,14 @@ export const UnreadAboveLight = story({ mode: 'light', handlers: [numberedHandle
 /** The first unread message is older than what is loaded: the count alone, and a press loads the window around it. */
 export const UnreadNotLoaded = story({
   handlers: [
-    http.get(messagesPath, () => HttpResponse.json({ messages: NUMBERED.slice(-20).reverse(), continuationToken: 'older' })),
+    http.get(messagesPath, ({ request }) =>
+      // The newest twenty; the older page asked for near the top stays empty, so the last read one is never loaded.
+      HttpResponse.json(
+        new URL(request.url).searchParams.has('continuationToken')
+          ? { messages: [], continuationToken: undefined }
+          : { messages: NUMBERED.slice(-20).reverse(), continuationToken: 'older' },
+      ),
+    ),
     http.get(`${messagesPath}/around/:messageId`, () =>
       HttpResponse.json({ messages: NUMBERED.slice(0, 30).reverse(), newerContinuationToken: 'newer' }),
     ),
