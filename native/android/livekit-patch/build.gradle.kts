@@ -3,11 +3,13 @@
 // Two source files of the LiveKit Android SDK, patched, from its v2.31.0 tag:
 // - io.livekit.android.room.PeerConnectionTransport with livekit/client-sdk-android#1091 applied
 //   (livekit-pr-1091.patch). Without it the SDK can add a queued ICE candidate to a PeerConnection
-//   it has already disposed (#1258, livekit/client-sdk-android#1090).
+//   it has already disposed (#1258, livekit/client-sdk-android#1090). Then the
+//   PeerConnectionTransport part of #1097 (livekit-pr-1097.patch): without it an offer can be set
+//   and never sent, and nothing published reaches the server (#1303, client-sdk-android#1088).
 // - io.livekit.android.room.participant.LocalParticipant, trimmed to the class and the file's
 //   top-level functions, with a track's id read on the RTC thread (livekit-local-participant.patch).
 //   Without it a room closing mid-publish can free the track under the read (#1296).
-// Both are native crashes that take the whole app down.
+// #1258 and #1296 are native crashes that take the whole app down.
 //
 // This module only compiles those files against the SDK they patch. Nothing depends on it as a
 // library: app/build.gradle.kts swaps the compiled classes into the SDK's AAR with an artifact

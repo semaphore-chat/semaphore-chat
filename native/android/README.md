@@ -356,8 +356,12 @@ Gradle, so the runtime cannot change behind a `docker build`.
 
 ## LiveKit patch
 
-The app ships fixes for two native crashes in livekit-android 2.31.0, and for one fault in how it
-reconnects, as patches of two of its source files.
+The app ships fixes for two native crashes in livekit-android 2.31.0, for an offer it can leave
+unsent, and for one fault in how it reconnects, as patches of two of its source files.
+
+**Don't move to livekit-android 2.32.0 without the `PeerConnectionTransport` fix for #1303**
+(livekit/client-sdk-android#1097, below). 2.32.0 does not have it, and it defaults to a single peer
+connection, where the same unsent offer also stops the user receiving everyone else.
 
 **`PeerConnectionTransport` (#1258).** A native SIGSEGV in `PeerConnection.addIceCandidate` on
 `LK_RTC_THREAD_1`. `PeerConnectionTransport` applies a remote description inside
@@ -369,6 +373,21 @@ rollback has the same gap and creates an offer on it. Upstream: issue
 [livekit/client-sdk-android#1090](https://github.com/livekit/client-sdk-android/issues/1090), fix
 [livekit/client-sdk-android#1091](https://github.com/livekit/client-sdk-android/pull/1091) (open,
 not in 2.32.0; checked 2026-12-12).
+
+**`PeerConnectionTransport` (#1303).** A call where nothing the phone publishes (mic, camera, screen
+share) reaches anyone, with no error. `negotiate` waits 20 ms, then creates an offer, sets it as
+the local description and sends it, and a newer request cancels the older one's job even when that
+job is past the wait. A cancel between "set" and "send" leaves the connection in
+`have-local-offer` with an offer the server never got, so every later negotiation waits for an
+answer that can't come. A join makes two requests (the data channels, then the join itself), so it
+happens when the second lands after the wait but before the offer is sent, and again possibly after a full reconnect or with
+two publishes close together. Upstream: issue
+[livekit/client-sdk-android#1088](https://github.com/livekit/client-sdk-android/issues/1088), fix
+[livekit/client-sdk-android#1097](https://github.com/livekit/client-sdk-android/pull/1097) (merged
+2026-12-15, in no release; 2.32.0 does not have it; checked 2026-12-23). Its
+`PeerConnectionTransport` part is applied: the offer is made and sent in
+`withContext(NonCancellable)`, and not sent if the transport closed meanwhile. The rest of #1097
+(`publishData` in single peer connection mode) is not: we use two connections.
 
 **`LocalParticipant` (#1296).** A native SIGSEGV in `MediaStreamTrack.nativeGetId` (fault address
 0) when a room closes during the mic publish right after a join. `publishTrackImpl` checks
@@ -412,7 +431,8 @@ How the patch is built:
 - `livekit-patch/` compiles the two files against the SDK they patch, each under a modification
   notice:
   - `PeerConnectionTransport.kt` from the `v2.31.0` tag with #1091's three `isClosed()` re-checks
-    applied (`livekit-pr-1091.patch` is that diff);
+    applied (`livekit-pr-1091.patch` is that diff), then #1097's change to `negotiate` and
+    `createAndSendOffer` (`livekit-pr-1097.patch`, against the file with #1091 applied);
   - `participant/LocalParticipant.kt` from the `v2.31.0` tag, trimmed to the `LocalParticipant`
     class and the file's top-level functions, values and typealias (its top-level classes, the
     publish options, `ParticipantTrackPermission`, `RpcInvocationData` and so on, are not
@@ -439,8 +459,13 @@ How the patch is built:
     file, or the module compiles a class of no patched file.
 - `app/src/test/.../io/livekit/android/room/LiveKitPatchTest.kt`, ported from #1091's
   `PeerConnectionTransportCloseRaceTest`, closes a transport while a held remote description is
-  being applied, on the SDK class the build ships. Without the patch every case fails (1, 2 and 2
-  candidates reach the disposed connection, and the rollback creates 1 offer on it).
+  being applied, on the SDK class the build ships. Without the patch each of those cases fails (1,
+  2 and 2 candidates reach the disposed connection, and the rollback creates 1 offer on it). One
+  #1303 case makes a second negotiation request while libwebrtc's answer to "set local
+  description" is held, and checks the first offer is still sent and the second only after its
+  answer; without the patch no offer is sent. Three more cases are controls that pass either way:
+  two requests inside the 20 ms wait send one offer, and a transport closed while an offer is being
+  set sends nothing and sets nothing more, whether libwebrtc then accepts or refuses it.
 - `app/src/test/.../io/livekit/android/room/participant/LocalParticipantPatchTest.kt` builds a
   real `Room` over the SDK's own test harness (`io.livekit:livekit-android-test`, test-only) with
   a real single RTC thread, holds a fake track's `id()` open during a publish and during
@@ -486,7 +511,8 @@ Three guards in `gradle.properties` tie the patch to the SDK it was taken from, 
 
 On a LiveKit bump, for each file:
 
-- if the new release has the fix (for `PeerConnectionTransport`, #1091 or another fix for #1090;
+- if the new release has the fix (for `PeerConnectionTransport`, both #1091 or another fix for
+  #1090, and #1097 or another fix for #1088: drop only the `.patch` of the one it has;
   for `LocalParticipant`, every `rtcTrack.id()` in the file read inside `withRTCTrack`, and a
   change made during a full reconnect held until the republish, an off never republished): delete the
   file and its `.patch`, its entry in `LiveKitPatch.FILES` and its sha256 property, and check that
@@ -494,8 +520,8 @@ On a LiveKit bump, for each file:
   its `include` in `settings.gradle.kts`, the transform section of `app/build.gradle.kts` and the
   version property;
 - if not, port it:
-  - `PeerConnectionTransport.kt`: take the new tag's file and apply `livekit-pr-1091.patch` (or
-    port it by hand);
+  - `PeerConnectionTransport.kt`: take the new tag's file and apply `livekit-pr-1091.patch`, then
+    `livekit-pr-1097.patch` (or port them by hand);
   - `LocalParticipant.kt`: take the new tag's
     `livekit-android-sdk/src/main/java/io/livekit/android/room/participant/LocalParticipant.kt`,
     delete its top-level classes, interfaces and enums (keep the `LocalParticipant` class and every
@@ -529,27 +555,25 @@ with it:
 ANDROID_TEST_CLASS=app.semaphorechat.android.DeviceAudioInitRaceTest native/scripts/android-device-test.sh
 ```
 
-**A call whose publisher never negotiates (#1303).** In CI, `DeviceVoiceTest.cameraPublishesWhenTurnedOn`
-sometimes found no camera on LiveKit although the emulator's camera had opened and delivered
-frames. In those runs the call's sending (publisher) connection made its first offer before the
-server's first offer to the receiving connection was handled, and stayed in `have-local-offer`
-for the whole call: no answer was ever applied, and the camera's offer queued behind it (the SDK
-sets `renegotiate` and waits for that answer). Whether the server never answered or the SDK
-dropped the answer is not known yet, so three things now record it:
+**A call whose publisher never negotiates (#1303).** In CI, a call sometimes published nothing:
+the sending (publisher) connection stayed in `have-local-offer` for the whole call. The phone had
+set its offer and never sent it (livekit/client-sdk-android#1088; "LiveKit patch" above). What
+records such a call:
 
 - debug builds turn on the LiveKit SDK's log (`SemaphoreApp`), so a refused or stale answer is in
   the per-test logcat;
 - `android-device-test.sh` runs the test LiveKit server at debug level and saves its whole log as
   `app/build/outputs/androidTest-results/livekit-server.log` (CI uploads it with the results): it
   shows each offer the server received and each answer it sent;
-- the camera test fails, not skips, when the camera does not arrive, and its message gives each
-  open peer connection's state (`PeerConnectionLog`, read from libwebrtc's logcat lines). It skips
-  only on a device whose `CameraManager` lists no camera.
+- `DeviceVoiceTest` fails, not skips, when the mic or camera does not arrive, and its message gives
+  each open peer connection's state (`PeerConnectionLog`, read from libwebrtc's logcat lines). It
+  skips only on a device that says it has no microphone (`FEATURE_MICROPHONE`) or no camera
+  (`CameraManager` lists none).
 
 `DevicePublishLoopTest` (a `@StressTest`) joins the room 100 times on one session, every other
 join with busy threads loading the CPU, and checks each join's mic reaches LiveKit, logging which
-connection changed state first. Two local runs (200 joins) never had the publisher go first and
-never hung, so it does not reproduce the race on a local emulator:
+connection changed state first. It did not reproduce the hang on a local emulator before the fix
+either (two runs, 200 joins), so a clean run is a regression check; `LiveKitPatchTest` is the proof:
 
 ```
 ANDROID_TEST_CLASS=app.semaphorechat.android.DevicePublishLoopTest native/scripts/android-device-test.sh

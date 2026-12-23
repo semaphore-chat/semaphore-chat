@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.camera2.CameraManager
 import android.os.ParcelFileDescriptor
 import androidx.compose.ui.semantics.SemanticsActions
@@ -78,11 +79,10 @@ import uniffi.semaphore.VoiceStatus
  * until Watch is pressed on its tile, then the engine must (a mandatory assertion). Turning our camera on must publish a
  * CAMERA track the server lists.
  *
- * Publishing the mic needs an audio capture device. When the emulator has none, the track never
- * reaches the server within [MIC_WAIT_MS] and that assertion is skipped (an assumption that
- * fails, with the reason), which `android-device-test.sh` counts as a failed run: a run that
- * proved nothing about publishing must not look green. The camera test skips only on a device
- * whose CameraManager lists no camera; a camera that does not reach the server fails it (#1303).
+ * A mic or camera that does not reach the server fails the test (#1303). The only skips are for a
+ * device that itself says it has no such capture device: PackageManager's FEATURE_MICROPHONE for
+ * the mic, CameraManager listing none for the camera. `android-device-test.sh` counts a skip as a
+ * failed run, so a run that proved nothing about publishing does not look green.
  */
 @OptIn(ExperimentalTestApi::class)
 @RunWith(AndroidJUnit4::class)
@@ -1069,9 +1069,9 @@ class DeviceVoiceTest {
     }
 
     /**
-     * Waits, bounded, for our MICROPHONE track to be on the server and returns it. Without one the
-     * emulator has no capture device (or the publish failed): the test is skipped with that
-     * reason and the engine's own error lines, never passed.
+     * Waits, bounded, for our MICROPHONE track to be on the server and returns it. A missing one
+     * fails the test with what the peer connections, LiveKit and the engine say; it is skipped
+     * only on a device that itself says it has no microphone (#1303).
      */
     private fun awaitPublishedMic(): JSONObject {
         val deadline = System.currentTimeMillis() + MIC_WAIT_MS
@@ -1081,11 +1081,14 @@ class DeviceVoiceTest {
             Thread.sleep(250)
         }
         assumeTrue(
-            "no MICROPHONE track from $identity reached LiveKit in ${MIC_WAIT_MS / 1000}s: the emulator has no audio " +
-                "capture device, or the publish failed. Engine errors: ${engineErrors()}",
-            false,
+            "this device has no microphone (PackageManager.FEATURE_MICROPHONE)",
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_MICROPHONE),
         )
-        error("unreachable: the assumption above always fails")
+        throw AssertionError(
+            "no MICROPHONE track from $identity reached LiveKit in ${MIC_WAIT_MS / 1000}s. " +
+                "Peer connections: ${PeerConnectionLog.describe(PeerConnectionLog.read())}. " +
+                "LiveKit lists: ${liveKit.describe(room)}. Engine errors: ${engineErrors()}",
+        )
     }
 
     /** The engine's own error lines (the tag `SemaphoreVoice`), as the device logged them. */
