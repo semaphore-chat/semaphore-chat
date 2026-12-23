@@ -145,7 +145,8 @@ data class TextChannelItem(
 
 data class PersonItem(val id: String, val name: String, val speaking: Boolean = false, val avatarFileId: String? = null)
 
-data class VoiceRoomItem(val id: String, val name: String, val people: List<PersonItem> = emptyList())
+/** [live]: who is sharing their screen, known only for the room you are in. */
+data class VoiceRoomItem(val id: String, val name: String, val people: List<PersonItem> = emptyList(), val live: List<PersonItem> = emptyList())
 
 /** A community's channels, in the two sections the web's community home shows. */
 data class CommunityChannels(val text: List<TextChannelItem>, val voice: List<VoiceRoomItem>)

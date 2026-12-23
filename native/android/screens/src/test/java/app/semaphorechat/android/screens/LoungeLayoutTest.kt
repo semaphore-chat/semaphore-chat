@@ -272,6 +272,23 @@ class LoungeLayoutTest {
     }
 
     @Test
+    fun theRoomsCardNamesWhoIsLiveAndAPressAsksForTheirShare() {
+        val rooms = CommunityChannels(emptyList(), listOf(VoiceRoomItem("v1", "Lounge", live = listOf(PersonItem("u-sam", "Sam")))))
+        val asked = mutableListOf<String>()
+        themed {
+            CommunityLeft(
+                Load.Ready(communities), CommunityHomeModel(communities[0], Load.Ready(rooms)),
+                onOpenChannel = {}, onRetry = {}, onJoinVoice = null, onOpenMembers = null, onAddCommunity = null,
+                canCreateCommunity = false, onChannelOptions = null, selectedChannelId = null, onOpenMenu = null,
+                menuOpen = false, onWatchLive = { asked += it },
+            )
+        }
+        rule.onNodeWithText("Live", useUnmergedTree = true).assertExists()
+        rule.onNodeWithText("Sam").performClick()
+        assertEquals(listOf("u-sam"), asked)
+    }
+
+    @Test
     fun theHomeWithOnlyRoomsPointsAtTheRooms() {
         val rooms = CommunityChannels(emptyList(), listOf(VoiceRoomItem("v1", "Lounge", emptyList())))
         themed { CommunityHomeCentre(CommunityHomeModel(communities[0], Load.Ready(rooms)), null, {}) }

@@ -11,6 +11,7 @@ import app.semaphorechat.android.kit.voice.CallQuality
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.PUSH_TO_TALK_BUTTON
 import app.semaphorechat.android.kit.voice.VoiceParticipant
+import app.semaphorechat.android.kit.voice.liveLine
 
 /**
  * What the voice screens draw, as plain Kotlin. The app's CoreStore builds these from core's
@@ -183,8 +184,16 @@ fun voiceStatusLine(model: VoiceCallModel): String = when {
     model.onHold -> "On hold"
     model.status == CallStatus.Connecting -> callStatusLine(model.status, model.reconnectAttempt)
     model.deafened && !model.muted && !model.serverMuted -> "Deafened · your mic is on"
-    else -> callStatusLine(model.status, model.reconnectAttempt)
+    else -> callBarStatus(model)
 }
+
+/**
+ * The call bar's line (and, past its warnings, the call screen's): who is live while the call is
+ * fine, so a share that starts is noticed from anywhere; else how the call is.
+ */
+fun callBarStatus(model: VoiceCallModel): String =
+    liveLine(model.participants).takeIf { model.status == CallStatus.Connected }
+        ?: callStatusLine(model.status, model.reconnectAttempt)
 
 /** The line under the call's name: how the call is, as the web and desktop bars say it. */
 fun callStatusLine(status: CallStatus, reconnectAttempt: Int?): String = when (status) {

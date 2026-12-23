@@ -77,6 +77,7 @@ import app.semaphorechat.android.kit.voice.VideoTileRequest
 import app.semaphorechat.android.kit.voice.VoiceParticipant
 import app.semaphorechat.android.kit.voice.WatchText
 import app.semaphorechat.android.kit.voice.icon
+import app.semaphorechat.android.kit.voice.live
 import app.semaphorechat.android.kit.voice.shownName
 import app.semaphorechat.android.kit.voice.tileDemand
 import kotlinx.coroutines.delay
@@ -144,6 +145,9 @@ fun VoiceCallScreen(
     fullscreenWindow: FullscreenWindow = NoFullscreenWindow,
     /** A story opens on the focused share fullscreen. */
     fullscreenOpen: Boolean = false,
+    /** Someone whose share was asked for from outside the call view (their row on the home). */
+    openShare: String? = null,
+    onShareOpened: () -> Unit = {},
     /** Resume a DM call the phone put on hold ([VoiceCallModel.onHold]). */
     onResume: () -> Unit,
 ) {
@@ -158,6 +162,19 @@ fun VoiceCallScreen(
             focusedId = null
             fullscreen = false
         }
+    }
+    // Watch stream and View large are one press, as Discord's tap on a stream.
+    val openLarge = { id: String ->
+        if (model.participants.any { it.id == id && !it.screenWatched }) {
+            participants.watch(id, StreamKind.Screen, true)
+        }
+        focusedId = id
+    }
+    // Declared after the forgetting above, so a request on the first frame is not forgotten.
+    LaunchedEffect(openShare) {
+        val wanted = openShare ?: return@LaunchedEffect
+        if (model.participants.any { it.id == wanted && it.live }) openLarge(wanted)
+        onShareOpened()
     }
     // Back from the large view returns to the grid; fullscreen handles its own Back.
     BackHandler(enabled = sharer != null && !fullscreen) { focusedId = null }
@@ -227,18 +244,13 @@ fun VoiceCallScreen(
                         onOpenPerson = participants.open,
                         onFullscreen = { fullscreen = true },
                         onStopWatching = stopWatching,
+                        onOpenShare = openLarge,
                     )
                 } else {
                     ParticipantGrid(
                         model.participants,
                         onVideoTiles = onVideoTiles,
-                        onOpenShare = { id ->
-                            // Watch stream and View large are one press, as Discord's tap on a stream.
-                            if (model.participants.any { it.id == id && !it.screenWatched }) {
-                                participants.watch(id, StreamKind.Screen, true)
-                            }
-                            focusedId = id
-                        },
+                        onOpenShare = openLarge,
                         onOpenPerson = participants.open,
                         onWatch = { id, kind -> participants.watch(id, kind, true) },
                     )

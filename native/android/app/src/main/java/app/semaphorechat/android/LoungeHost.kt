@@ -71,6 +71,9 @@ import app.semaphorechat.android.screens.CommunityMenuOverlay
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.InboxLeft
 import app.semaphorechat.android.screens.LoungeLayout
+import app.semaphorechat.android.screens.PersonItem
+import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.kit.voice.live
 import app.semaphorechat.android.screens.LoungePaneText
 import app.semaphorechat.android.screens.MentionOptionsSheet
 import app.semaphorechat.android.kit.Overlay
@@ -114,6 +117,7 @@ internal fun LoungeLeft(
     onNewMessage: () -> Unit,
     onOpenMembers: () -> Unit,
     onOpenChannelMenu: (String) -> Unit,
+    calls: LoungeCalls,
 ) {
     when (route) {
         is Route.Community -> {
@@ -124,7 +128,7 @@ internal fun LoungeLeft(
             val home = community?.let {
                 val channels by remember(it.id) { model.store.watch(it.id) }.collectOnMain()
                 val members by remember(it.id) { model.store.watchMembers(it.id) }.collectOnMain()
-                CommunityHomeModel(it, channels, onlineCount(members))
+                CommunityHomeModel(it, withLive(channels, calls.callRoom, calls.call), onlineCount(members))
             }
             val leave by model.communityLeave.collectOnMain()
             // Only this community's question: another's never shows here.
@@ -185,6 +189,7 @@ internal fun LoungeLeft(
                     model.openVoicePrejoin(communityId, channelId, micDenied = context.voicePermissionState().micDenied)
                 },
                 onOpenMembers = onOpenMembers,
+                onWatchLive = calls.onWatchLive,
                 onAddCommunity = model::addCommunity,
                 canCreateCommunity = canCreateCommunity,
                 onChannelOptions = onOpenChannelMenu,
@@ -306,6 +311,7 @@ internal fun LoungeHost(
                 onNewMessage = onNewMessage,
                 onOpenMembers = onOpenMembers,
                 onOpenChannelMenu = onOpenChannelMenu,
+                calls = calls,
             )
         },
         centre = {
@@ -335,6 +341,16 @@ internal fun LoungeHost(
     )
 }
 
+/** [channels] with who is live on the card of the voice room you are in ([callRoom]). */
+internal fun withLive(channels: Load<CommunityChannels>, callRoom: CallRoomRef?, call: VoiceCallModel?): Load<CommunityChannels> {
+    val room = callRoom as? VoiceRoomRef ?: return channels
+    val loaded = (channels as? Load.Ready)?.value ?: return channels
+    val live = call?.participants.orEmpty().filter { it.live }
+        .map { PersonItem(it.id, it.name, it.speaking, it.picture) }
+    if (live.isEmpty()) return channels
+    return Load.Ready(loaded.copy(voice = loaded.voice.map { if (it.id == room.channelId) it.copy(live = live) else it }))
+}
+
 /** The centre of a community with no channel open: its name, a line and Members. */
 @Composable
 private fun LoungeHomeCentre(model: AppModel, place: Route.Community, onOpenMembers: () -> Unit) {
@@ -360,6 +376,10 @@ internal class LoungeCalls(
     val onMore: () -> Unit,
     val onSoundboard: (() -> Unit)?,
     val onDmCall: (String, String, Boolean) -> Unit,
+    /** A share asked for from the home's card: the call view opens it large, then says so. */
+    val openShare: String?,
+    val onWatchLive: (String) -> Unit,
+    val onShareOpened: () -> Unit,
 )
 
 /** The Lounge's detail pane: a channel, DM, thread, search, Friends, voice room or DM call. */
@@ -435,6 +455,8 @@ internal fun LoungeDetail(
                 onFlipCamera = calls.voice::switchCamera,
                 fullscreenWindow = calls.fullscreenWindow,
                 onResume = calls.voice::resumeHeld,
+                openShare = calls.openShare,
+                onShareOpened = calls.onShareOpened,
             )
         }
         is Route.Channel -> {
@@ -526,6 +548,8 @@ internal fun LoungeDetail(
                 onFlipCamera = calls.voice::switchCamera,
                 fullscreenWindow = calls.fullscreenWindow,
                 onResume = calls.voice::resumeHeld,
+                openShare = calls.openShare,
+                onShareOpened = calls.onShareOpened,
             )
         }
         else -> Unit

@@ -32,12 +32,12 @@ class VoiceModelsTest {
     private val noor = VoiceParticipant("u-noor", "Noor")
 
     @Test
-    fun aShareIsATileRightAfterItsSharer() {
+    fun sharesComeFirstAndNeverYourOwn() {
         assertEquals(
-            listOf("person:u-me", "person:u-sam", "screen:u-sam", "person:u-noor"),
+            listOf("screen:u-sam", "person:u-me", "person:u-sam", "person:u-noor"),
             callTiles(listOf(me, sam, noor)).map { it.key },
         )
-        assertEquals("the bucket counts the share tiles too", GridBucket.Many, gridBucket(callTiles(listOf(me, sam, noor)).size))
+        assertEquals("the bucket counts the share tiles too", GridBucket.Few, gridBucket(callTiles(listOf(me, sam, noor)).size))
     }
 
     @Test
@@ -67,6 +67,22 @@ class VoiceModelsTest {
         assertEquals("Sam's screen", sam.screenName())
         assertEquals("View large", shareTileAction(focused = false))
         assertEquals("Back to all tiles", shareTileAction(focused = true))
+    }
+
+    @Test
+    fun theStatusLineSaysWhoIsLive() {
+        val call = VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, noor))
+        assertEquals("our own share is not news", "Connected", callBarStatus(call))
+        val one = call.copy(participants = listOf(me, sam, noor))
+        assertEquals("Live: Sam", callBarStatus(one))
+        assertEquals("Live: Sam", voiceStatusLine(one))
+        val two = call.copy(participants = listOf(sam, sam.copy(id = "u-amy", name = "Amy")))
+        assertEquals("Live: 2 people", callBarStatus(two))
+        // A call in trouble says that instead.
+        assertEquals("Reconnecting voice (2)…", callBarStatus(one.copy(status = CallStatus.Reconnecting, reconnectAttempt = 2)))
+        assertEquals("Deafened · your mic is on", voiceStatusLine(one.copy(deafened = true)))
+        assertEquals("On hold", voiceStatusLine(one.copy(onHold = true)))
+        assertEquals("Sam, live", sam.description())
     }
 
     @Test

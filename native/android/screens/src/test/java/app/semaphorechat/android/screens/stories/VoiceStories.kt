@@ -3,6 +3,7 @@
 package app.semaphorechat.android.screens.stories
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -32,6 +33,12 @@ import app.semaphorechat.android.screens.PrejoinContent
 import app.semaphorechat.android.screens.PrejoinModel
 import app.semaphorechat.android.screens.RemovalState
 import app.semaphorechat.android.screens.VoiceCallModel
+import app.semaphorechat.android.screens.callBarStatus
+import app.semaphorechat.android.screens.CommunitySummary
+import app.semaphorechat.android.screens.CommunityLeft
+import app.semaphorechat.android.screens.CommunityHomeModel
+import app.semaphorechat.android.screens.CommunityChannels
+import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.screens.VoiceCallScreen
 import app.semaphorechat.android.screens.VoiceRoomItem
 import app.semaphorechat.android.screens.removeError
@@ -104,6 +111,18 @@ private fun unwatched(people: List<VoiceParticipant>, cameras: Set<Int>, share: 
         if (i == share) q = q.copy(screenTrack = "screen-$i")
         q
     }
+
+@Composable
+private fun LiveCard(live: List<PersonItem>) {
+    val room = VoiceRoomItem("vc-lounge", "Lounge", live + PersonItem("u-noor", "Noor"), live = live)
+    val home = CommunityHomeModel(CommunitySummary("c-1", "Lumen Studio"), Load.Ready(CommunityChannels(emptyList(), listOf(room, VoiceRoomItem("vc-standup", "Standup")))))
+    CommunityLeft(
+        Load.Ready(listOf(home.community)), home,
+        onOpenChannel = {}, onRetry = none, onJoinVoice = { _, _ -> }, onOpenMembers = none, onAddCommunity = null,
+        canCreateCommunity = false, onChannelOptions = null, selectedChannelId = null, onOpenMenu = null,
+        menuOpen = false, onWatchLive = {},
+    )
+}
 
 private fun call(
     people: List<VoiceParticipant> = voiceRoom(4),
@@ -296,6 +315,37 @@ val VOICE_STORIES: List<Story> = listOf(
             if (i == 1) p.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder") else p
         }
         Call(call(people = people), focused = "u-1")
+    },
+    // Several shares: the others lead the strip under the large one. Also at tablet sizes.
+    Story("screen-voice-share-focused-several") {
+        val people = sharing(sharing(sharing(CLEAN(4), 1), 2), 3).map {
+            if (it.id == "u-3") it.copy(screenVideo = null, screenWatched = false) else it
+        }
+        Call(call(people = people), focused = "u-1")
+    },
+    Story("screen-voice-share-several-long-names") {
+        val people = sharing(sharing(CLEAN(3), 1), 2).map {
+            if (it.self) it else it.copy(name = "Wolfeschlegelsteinhausenbergerdorff the Elder")
+        }
+        Call(call(people = people, name = "A voice room with a name too long to fit on a phone"))
+    },
+    Story("screen-voice-share-wide", ALL_STORY_SIZES) {
+        WideLounge(phonePane = PhonePane.Centre) {
+            VoiceCallScreen(call(people = sharing(sharing(CLEAN(5), 1), 3)), none, none, none, none, none, onResume = none)
+        }
+    },
+    // The community home's card of the room you are in: who is live, a press opens their share.
+    Story("screen-lounge-live-one") { LiveCard(listOf(PersonItem("u-sam", "Sam"))) },
+    Story("screen-lounge-live-several-long-names", ALL_STORY_SIZES) {
+        LiveCard(listOf(PersonItem("u-priya", "Priya", speaking = true), PersonItem("u-long", "Wolfeschlegelsteinhausenbergerdorff the Elder")))
+    },
+    // Another screen while someone shares: the call bar says so.
+    Story("screen-call-bar-live") {
+        Column(Modifier.padding(Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+            listOf(sharing(CLEAN(3), 1), sharing(sharing(CLEAN(3), 1), 2), sharing(CLEAN(2), 1).map { it.copy(name = "Wolfeschlegelsteinhausenbergerdorff") }).forEach { people ->
+                CallBar("Lounge", callBarStatus(call(people = people)), muted = false, deafened = false, onMute = none, onDeafen = none, onLeave = none, onOpen = none, onResume = none)
+            }
+        }
     },
     // A share alone on the screen (#994), with its call controls up and hidden. The story sizes are
     // phones held upright (the harness has no landscape size), so the letterboxing shows sideways.

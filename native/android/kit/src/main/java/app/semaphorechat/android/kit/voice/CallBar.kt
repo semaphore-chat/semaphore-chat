@@ -149,7 +149,8 @@ fun CallBar(
                 Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
                     val line = if (onHold) CallBarText.ON_HOLD else status
                     if (LocalWidthRange.current == WidthRange.Phone) {
-                        Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary)
+                        // A long name is cut short; how the call is doing still wraps in full.
+                        Text(line, variant = TextVariant.Meta, tone = TextTone.Secondary, truncate = line.startsWith(LIVE_PREFIX))
                     } else {
                         CallStatusLine(line)
                     }

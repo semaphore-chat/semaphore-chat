@@ -139,6 +139,28 @@ fun voiceBadges(serverMuted: Boolean, deafened: Boolean, muted: Boolean): List<V
 
 fun VoiceParticipant.badges(): List<VoiceBadge> = voiceBadges(serverMuted, deafened, muted)
 
+/** Sharing their screen: the Live mark. Never yourself, as the phone does not share. */
+val VoiceParticipant.live: Boolean get() = screenTrack != null && !self
+
+/**
+ * "Live: Sam", or "Live: 2 people", for a call's status line; null while nobody shares. The word
+ * comes first, so a long name cut short still says it.
+ */
+fun liveLine(people: List<VoiceParticipant>): String? {
+    val sharing = people.filter { it.live }
+    return when (sharing.size) {
+        0 -> null
+        1 -> LIVE_PREFIX + sharing.single().name
+        else -> "$LIVE_PREFIX${sharing.size} people"
+    }
+}
+
+/** How [liveLine] starts: the call bar keeps such a line to one row. */
+internal const val LIVE_PREFIX = "Live: "
+
+/** The mark's word, shared with the tests. */
+const val LIVE_MARK = "Live"
+
 /** The name a tile shows: "You" for the signed-in user. */
 fun VoiceParticipant.shownName(): String = if (self) "You" else name
 
@@ -158,6 +180,7 @@ fun voiceDescription(name: String, speaking: Boolean, badges: List<VoiceBadge>):
 
 fun VoiceParticipant.description(): String =
     voiceDescription(shownName(), speaking, badges()) +
+        (if (live) ", live" else "") +
         (if (quality.isTrouble()) ", " + quality.label().lowercase() else "") +
         (sound?.let { ", playing " + it.name } ?: "")
 

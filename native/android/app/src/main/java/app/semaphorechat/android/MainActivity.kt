@@ -101,7 +101,7 @@ import app.semaphorechat.android.screens.UpdateState
 import app.semaphorechat.android.screens.StartScreen
 import app.semaphorechat.android.screens.StartState
 import app.semaphorechat.android.screens.busy
-import app.semaphorechat.android.screens.callStatusLine
+import app.semaphorechat.android.screens.callBarStatus
 import app.semaphorechat.android.screens.micOff
 import androidx.lifecycle.Lifecycle
 import app.semaphorechat.android.kit.layout.LocalWidthRange
@@ -546,6 +546,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             watch = voice::setWatching,
         )
 
+    var openShare by remember { mutableStateOf<String?>(null) }
+
     // The call state and controls the Lounge's detail screens share with Screens's top overlay.
     val loungeCalls = LoungeCalls(
         call = call,
@@ -560,6 +562,12 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         onMore = { callMenuOpen = true },
         onSoundboard = onSoundboard,
         onDmCall = onDmCall,
+        openShare = openShare,
+        onWatchLive = { id ->
+            openShare = id
+            model.openCurrentCall()
+        },
+        onShareOpened = { openShare = null },
     )
 
     // The call bar: in the top overlay on a phone (and outside the Lounge), under the list at
@@ -568,7 +576,7 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     fun CallBarRow(current: VoiceCallModel) {
         CallBar(
             roomName = current.roomName,
-            status = callStatusLine(current.status, current.reconnectAttempt),
+            status = callBarStatus(current),
             muted = micOff(current),
             deafened = current.deafened,
             onMute = onMute,
