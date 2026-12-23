@@ -4,6 +4,7 @@ import type { SocketEventHandler } from './types';
 import { invalidateChannelPermissionQueries } from './communityHandlers';
 import { invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { userControllerGetProfileQueryKey } from '../../api-client/@tanstack/react-query.gen';
+import { invalidateRoleStyles, refetchOnlineIfUnknown, refreshForReader, setRoleHolder } from './roleStylesCache';
 
 /** Which channels `userId` sees may have changed: only their own client refetches the list. */
 function invalidateOwnChannels(queryClient: QueryClient, userId: string) {
@@ -37,6 +38,7 @@ export const handleRoleCreated: SocketEventHandler<typeof ServerEvents.ROLE_CREA
 ) => {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetCommunityRoles' }] });
   invalidateMembershipQueries(queryClient);
+  invalidateRoleStyles(queryClient);
 };
 
 export const handleRoleUpdated: SocketEventHandler<typeof ServerEvents.ROLE_UPDATED> = (
@@ -49,6 +51,7 @@ export const handleRoleUpdated: SocketEventHandler<typeof ServerEvents.ROLE_UPDA
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
+  invalidateRoleStyles(queryClient);
 };
 
 export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELETED> = (
@@ -61,6 +64,7 @@ export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELE
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
+  invalidateRoleStyles(queryClient);
 };
 
 export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASSIGNED> = (
@@ -74,6 +78,9 @@ export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASS
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
+  setRoleHolder(queryClient, payload, true);
+  refetchOnlineIfUnknown(queryClient, payload.communityId, payload.userId);
+  refreshForReader(queryClient, payload.communityId, payload.userId);
 };
 
 export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_UNASSIGNED> = (
@@ -87,6 +94,8 @@ export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_U
   invalidateChannelPermissionQueries(queryClient);
   invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
+  setRoleHolder(queryClient, payload, false);
+  refreshForReader(queryClient, payload.communityId, payload.userId);
 };
 
 /**

@@ -5,6 +5,7 @@ import { createLoungeTheme, type LoungeTheme } from './createLoungeTheme';
 // The kit bundles its own fonts; import them wherever a KitProvider renders.
 import '../fonts';
 import { BehaviourHost } from '../behaviour/hosts/BehaviourHost';
+import { KitAppearanceContext } from './KitAppearance';
 
 export interface KitProviderProps {
   base: string;
@@ -27,10 +28,13 @@ export function KitProvider({ base, mode, intensity, children }: KitProviderProp
     [base, mode, intensity],
   );
   const themeFn = useCallback(() => theme, [theme]);
+  const appearance = useMemo(() => ({ base, intensity }), [base, intensity]);
   return (
-    <ThemeProvider theme={themeFn}>
-      <BehaviourHost>{children}</BehaviourHost>
-    </ThemeProvider>
+    <KitAppearanceContext.Provider value={appearance}>
+      <ThemeProvider theme={themeFn}>
+        <BehaviourHost>{children}</BehaviourHost>
+      </ThemeProvider>
+    </KitAppearanceContext.Provider>
   );
 }
 

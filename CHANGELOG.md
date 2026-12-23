@@ -7,6 +7,166 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
+The **new web design is now the default** for everyone, with a switch back to the old one for this release. The web app gains much of what the new design was missing (channel permissions per role, moderation menus, replay clips) and is far better at catching up after a dropped connection. Roles can now open or close single channels, friend requests notify you, and soundboard sounds are played by each app. The native desktop app (still a **preview**) and the Android app (still an **alpha**) get many fixes and more of what the other apps do; the Electron app keeps the old design.
+
+### ⚠️ Breaking changes / upgrade checklist
+
+- **Back up the database before you upgrade.** Five migrations run with the normal `prisma migrate deploy`:
+  - `20261221120000_remove_roles_without_membership` **deletes** community roles held by people who are not members of that community. If such a role was a community's only admin, the instance owner must appoint a new one. (#1455)
+  - `20261222073205_push_subscription_session` adds `PushSubscription.sessionId`. (#1457)
+  - `20261222090000_add_friend_request_notifications` adds the friend request notification setting, on by default. (#1462)
+  - `20261222120000_add_message_attachment_file_index` adds an index on message attachments. (#1466)
+  - `20261222150000_new_design_default_on` makes the new design the default and **turns it on for every existing account, including anyone who had turned it off.** (#1516)
+- **If you run your own proxy in front, check how it handles uploads.** Allow 512 MB and slow request bodies on `/api/file-upload`, and turn request buffering off there. Traefik cuts requests after 60 seconds by default. See "Large uploads behind your own proxy" in [Docker Compose](https://docs.semaphorechat.app/installation/docker-compose/). (#1471)
+- **Helm:** the default ingress `proxy-body-size` is now `512m` (was `100m`), so raise it yourself if you override it. With ingress-nginx the chart adds a second Ingress, `<fullname>-upload`. (#1430, #1471)
+- **The "View soundboard sounds" permission is now "Use soundboard"** and decides who may play sounds; playing also needs Speak. Check your roles. (#1484)
+- **A private channel can now be opened to roles, and people who get in this way can read its earlier messages.** (#1501)
+- **Push notifications now end with the session that turned them on.** Signing out, revoking a session, a password change or a ban ends them. Subscriptions from before this release get a session the next time the app is opened; revoking any one session before then drops them, and those devices subscribe again when next opened. (#1457)
+- **Deleting messages, channels, communities or accounts now removes their files too.** (#1466)
+- **No new environment variables.**
+- **If you run your own LiveKit server, upgrade it to v1.14.1** ([release notes](https://github.com/livekit/livekit/releases/tag/v1.14.1)); 1.14.0 is a LiveKit security release. Upgrading Semaphore Chat does not do this for you. LiveKit 1.13 keeps working. Do it after this release is running and the native desktop apps have updated: with LiveKit 1.14, a small screen share (under 960 pixels wide) from native desktop 0.14.1 or older stays blank for viewers whose browser can't play H.264. (#1531)
+- **Update the server before the apps.** Soundboard events, friend request alerts, the server's per-type upload limits and "Mark all as read" in one step need this server.
+
+### Upgrade notes
+
+1. Take a database backup. Migrations are not reverted when you go back to an older version, and the deleted role rows only come back from the backup.
+2. To see which roles the upgrade will delete, run this on the database first. It changes nothing; `is_admin_role` marks roles that can delete the community:
+   ```sql
+   select c.name community, r.name role, u.username,
+          'DELETE_COMMUNITY' = any(r.actions) as is_admin_role
+   from "UserRoles" ur
+   join "Role" r on r.id = ur."roleId"
+   join "Community" c on c.id = ur."communityId"
+   join "User" u on u.id = ur."userId"
+   where ur."communityId" is not null and ur."isInstanceRole" = false
+     and not exists (select 1 from "Membership" m
+       where m."userId" = ur."userId" and m."communityId" = ur."communityId")
+   order by 1, 2, 3;
+   ```
+3. Pull the new images (or upgrade the chart) and run the migrations; the Compose and Helm setups do this at start.
+4. Check your proxy or ingress settings for uploads, your roles' "Use soundboard" permission, and that every community still has an admin.
+5. Tell your users that the web app looks different. **Settings > Appearance** switches back to the old design until the next release, which removes it.
+6. During a rolling upgrade, an old backend can still create settings with the new design off for an account that has none; those users can turn it on in Settings.
+7. Drafts saved in the web app before this release are dropped once, on the first load. (#1452)
+8. Last, with LiveKit from the Compose file, set the image to `livekit/livekit-server:v1.14.1` and restart it when nobody is in a call.
+9. Optional: messages deleted before this release may have left their files behind. The `orphaned-files` script lists them, and deletes them when you ask it to; see [Orphaned files](https://docs.semaphorechat.app/operations/orphaned-files/). (#1466)
+
+### Security
+
+- **Push notifications are tied to their session** (see the checklist), and checking your current password is rate limited. (#1457)
+- **Dependencies:** `es-toolkit` 1.54, and `parse5` 8.1.1 (used only in tests and the story sandbox), for security alerts. (#1510, #1458, #1460)
+- **The Electron desktop app moves to Electron 44.13.3 and the server images to Node.js 24.24,** for upstream security fixes. (#1529)
+- **The LiveKit server in the Compose files and docs is now v1.14.1.** (#1531)
+
+### Added
+
+#### Web app
+
+- **Roles can allow or deny seeing a single channel,** and channel settings have permissions per role (allow, inherit or deny), in the new design. (#1495, #1486, #1492, #1501)
+- **Moderation from the member list and voice rooms:** right-click or long-press someone to view their profile, message them, or kick, time out or ban them with a reason and a length. Phones also get an Instance admin link. (#1509)
+- **Right-click or long-press a channel** to mark it as read or change its notifications; muted channels are dimmed. (#1456)
+- **Mark all as read** for a whole community, in the web and Electron apps. (#1485)
+- **Replays in the new design:** capture one from the call controls, find your clips under Settings > Clips, and see public clips on profiles. (#1512)
+- **"Seen by"** under your latest direct or group message, and mark as read or dismiss a single mention from the inbox (new design). (#1514)
+- **Soundboard volume, per-person "Mute soundboard",** a Stop button for your own sound, and a badge showing who is playing what, in the web and Electron apps. (#1493)
+- **A notification for incoming friend requests,** with a switch to turn it off (web and Electron). (#1478)
+- **Get the app:** the web app offers the desktop app on Windows and Linux and the Android app on Android, and lists the downloads in settings. Each release has download links that never change. (#1496)
+- **Icon buttons say what they do when you hover them,** in both designs. (#1437, #1439)
+
+#### Electron desktop app
+
+- **On Linux, a notice offers the new native desktop app** and says how to remove the old one once you have signed in. The native app picks up your server address, volumes and voice settings on its first start. (#1503, #1450)
+
+#### Native desktop app
+
+- **Channel permissions per role:** choose which roles can see a private channel, and allow or deny single permissions in one channel. The Private switch is now on the channel's Permissions tab. (#1520)
+- **Navigation and chat:** Mark all as read and notification settings from the community menu, right-click a channel, dimmed muted channels, community banners, the full date on hover, why a message failed to send (with Retry), when a thread's last reply was, and Shift+Insert, Ctrl+Insert and Shift+Delete. (#1428)
+- **Calls:** more call sounds, moderator mutes told apart from self-mutes, a green ring while you are heard, a dot while replay records, and rejoining the call you were in after a crash or restart. (#1428)
+- **Zoom** from 50 to 200 % with Ctrl +, Ctrl - and Ctrl 0, or in Settings > Appearance. (#1491)
+- **A notification for incoming friend requests,** with its own switch; the badge counts pending requests. (#1498)
+- **Every icon-only button says what it does on hover.** (#1454)
+
+#### Android app
+
+- **Notifications for incoming friend requests,** with Accept and Decline, and a "Friend requests" switch. (#1513)
+- **Rotating or folding no longer restarts the screen.** (#1431)
+
+#### Server (all apps)
+
+- **Friend request notifications,** over the socket and by push. (#1462)
+- **Soundboard sounds as events** that each app plays itself. (#1484)
+- **The server publishes its size limit per file type,** and the web, Electron and native apps refuse a file over it before uploading. (#1430, #1483)
+- **One request each to mark a community read** and to read all your channel notification levels. (#1444)
+- **A list of who can see a channel** (API). (#1464)
+- **An `orphaned-files` script** lists stored files that nothing in the database names. (#1466)
+
+### Changed
+
+- **The new design is the default on the web,** including the sign-in pages, and the "Try the new design?" banner is gone. You can switch back in Settings > Appearance; the old design will be removed in the next release. The Electron app is unchanged. (#1516)
+- **Every page has the new look when the new design is on,** including old links to home, profiles and community settings. (#1505)
+- **Editing a channel's permissions only needs the permissions you actually change.** (#1486)
+- **Privacy and permissions are saved together,** the dialog says who will see the channel before a save hides or opens it, and "Mods only: coming soon" is gone (new design). (#1501)
+- **Soundboard sounds are played by each app** instead of being sent as audio; older apps and servers keep working. (#1484, #1493)
+- **Web pages load a little faster the first time.** (#1496)
+- **Native desktop: large uploads are no longer held in memory.** Android sends large attachments from disk, with progress and Cancel. (#1483, #1497)
+
+### Fixed
+
+#### Server
+
+- **Two admins editing the same role or channel's permissions no longer overwrite each other,** in the web, Electron, native desktop and Android apps. (#1432, #1461, #1499)
+- **Bans, joins, role changes and community deletion behave correctly when they happen at the same time,** and an expired temporary ban can be replaced. (#1455)
+- **Deleting a busy channel no longer slows the server down.** (#1466)
+- **Large uploads on slow connections no longer fail after 5 minutes,** and an expired sign-in is refused before the file is sent. (#1471)
+- **Files with Cyrillic, Japanese, emoji or other non-Latin names open and download again.** (#1451)
+- **A refused upload no longer leaves its temporary file behind.** (#1527)
+- **Community admins can add members again,** and pinning at the same moment no longer sends updates twice. (#1438)
+- **Replay:** a long screen share no longer fills the disk, and fixes for leftover files, clips that couldn't be posted and two starts at once. (#1459, #1465)
+- **Member lists no longer end early** when someone leaves while they load, and the instance owner keeps getting live messages in a private channel. (#1464)
+
+#### Web and Electron apps
+
+- **After a dropped connection, missed messages and thread replies are filled in,** deleted ones disappear, and channel, DM, friend, role and member lists are refreshed. (#1449, #1477, #1480)
+- **The chat no longer throws you back to the newest message** while you scroll up. (#1489)
+- **One notification per message,** clicking it opens the right conversation, and your desktop notification, sound and Do Not Disturb settings are followed. (#1488, #1490)
+- **Calls:** you can get back in after the media connection fails, a notice says when a reconnect left your microphone off, and it stays off after a reload or Retry if it was off before. (#1470, #1448)
+- **Voice:** fixes for push-to-talk when switching to voice activity, soundboard clips during a reconnect, a microphone that can't be opened and the mic level meter. (#1436)
+- **Messages:** editing keeps channel and group mentions, DM mentions reach people, a double Enter sends once, a failed reply keeps its target, and search results in threads open the thread. (#1434)
+- **Push notifications come back after you sign in again,** drafts survive an expired session, and switching accounts tidies up properly. (#1452)
+- **Member lists and @mention suggestions of restricted channels** list the people who can see them (new design). (#1501)
+- **When someone else saves a channel's permissions while you edit them,** your changes go on top of theirs instead of replacing them (new design). (#1521)
+- **New design:** leaving or deleting a community on a phone or tablet no longer leaves the old screen showing, dismissing a mention updates your other tabs, and Custom Trim works (in the old design too). (#1505, #1514, #1512)
+- **Opening the home page or a community again while it was still loading** no longer leaves a blank page (new design). (#1530)
+- **Phones, old design:** member and role buttons in community settings no longer run off the screen. (#1463)
+
+#### Native desktop app
+
+- **Starting a screen share or camera no longer freezes the video you are watching.** (#1524)
+- **Your own screen share is sharp when you view it large.** (#1435)
+- **The member list and @mention suggestions of a restricted channel** show only people who can see it, and two admins editing one channel's permissions keep both changes. (#1520)
+- **Mute and deafen stay as you set them** when you join, switch or rejoin a call; cancelling and rejoining no longer throws you out; a retried call keeps push-to-talk working (also on Android). (#1494)
+- **Conversations open at the first unread message** and keep your place, messages are marked read only once on screen, and none go missing while reconnecting (also on Android). (#1504)
+- **Switching accounts shows the right connection state** (also on Android), messages read while reconnecting are marked read, and failed pictures are tried again. (#1468)
+- **Uploads:** no more stopping after 10 minutes, an unresponsive drive ends with an error, and the progress bar no longer jumps. (#1483)
+- **Windows: the installer no longer shares the old app's folder,** so updating the old app can't remove the new one. (#1446)
+- **Linux: `semaphore://` links follow you from the old desktop app.** (#1506)
+
+#### Android app
+
+- **Chats you leave while they load no longer come back empty** ("No messages yet"), or stop counting as open while you read them. (#1523)
+- **Mic, camera and screen share come back as you left them** after a dropped connection. (#1467)
+- **Notifications and calls:** Reply and Mark as read work after a failed start, push stays on after a storage error, and incoming calls ring and clear correctly. (#1469)
+- **Settings pages no longer stay on "loading"** when two updates arrive at almost the same time. (#1427)
+- **Do Not Disturb keeps its time zone, and password reset links always open with their details.** (#1433)
+- **Attachments:** an error is no longer cleared before you see it, sharing a large file right after launch works, and file names keep their leading dot. (#1497)
+- **The role editor no longer stays "unsaved"** after saving. (#1499)
+
+#### Development
+
+- Tests and docs: flaky and out-of-date tests fixed, and the 0.14.1 changelog. (#1472, #1511, #1517, #1508, #1528)
+
 ## [0.14.1] - 2026-12-22
 
 A fix for the native apps. The server, the web app and the old desktop app work the same as in 0.14.0, and there are no migrations.
