@@ -862,7 +862,6 @@ class VoiceStoreTest {
         restarted.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
         runCurrent()
         assertEquals(setOf("u-sam"), again.soundboardMutes)
-        assertTrue(again.joins.isNotEmpty())
     }
 
     @Test

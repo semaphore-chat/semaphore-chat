@@ -106,8 +106,8 @@ class ParticipantSheetTest {
     fun theSheetWatchesAndStopsWatchingSomeonesStreams() {
         model = model.copy(participants = listOf(me, bob.copy(cameraTrack = "cam-bob", screenTrack = "screen-bob")), sheet = ParticipantSheetState("bob"))
         show()
-        rule.onNodeWithText(WatchText.WATCH_CAMERA).performClick()
-        rule.onNodeWithText(WatchText.WATCH_STREAM).performClick()
+        rule.onNodeWithText(WatchText.WATCH_CAMERA).performScrollTo().performClick()
+        rule.onNodeWithText(WatchText.WATCH_STREAM).performScrollTo().performClick()
         assertEquals(listOf("watch bob Camera true", "watch bob Screen true"), log)
 
         log.clear()
@@ -117,8 +117,8 @@ class ParticipantSheetTest {
             )
         }
         rule.waitForIdle()
-        rule.onNodeWithText(WatchText.STOP_WATCHING_CAMERA).performClick()
-        rule.onNodeWithText(WatchText.STOP_WATCHING_STREAM).performClick()
+        rule.onNodeWithText(WatchText.STOP_WATCHING_CAMERA).performScrollTo().performClick()
+        rule.onNodeWithText(WatchText.STOP_WATCHING_STREAM).performScrollTo().performClick()
         assertEquals(listOf("watch bob Camera false", "watch bob Screen false"), log)
     }
 
