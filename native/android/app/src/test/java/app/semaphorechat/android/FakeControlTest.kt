@@ -48,13 +48,16 @@ class FakeControlTest {
         assertEquals(count, accepted.size)
     }
 
-    private fun stall(server: String, name: String): String = assertThrows(IOException::class.java) {
-        fakeControl(server, name, "{}", readTimeoutMs = 300)
-    }.message.orEmpty()
+    private fun stall(server: String, name: String, logged: MutableList<String> = mutableListOf()): String =
+        assertThrows(IOException::class.java) {
+            fakeControl(server, name, "{}", readTimeoutMs = 300, log = logged::add)
+        }.message.orEmpty()
 
     @Test(timeout = 10_000)
     fun aStalledControlFailsAtTheReadTimeoutAndIsNotSentAgain() = withServer(null) { server, accepted ->
-        val message = stall(server, "friend_request")
+        val logged = mutableListOf<String>()
+        val message = stall(server, "friend_request", logged)
+        assertEquals(emptyList<String>(), logged)
         assertTrue(message, message.startsWith("fake server control friend_request"))
         assertTrue(message, Regex("waited \\d+ ms, attempts: 1;").containsMatchIn(message))
         assertAccepted(1, accepted)
@@ -62,8 +65,13 @@ class FakeControlTest {
 
     @Test(timeout = 10_000)
     fun aStalledRepeatableControlIsSentTwice() = withServer(null) { server, accepted ->
-        val message = stall(server, "requests")
+        val logged = mutableListOf<String>()
+        val message = stall(server, "requests", logged)
         assertTrue(message, message.contains("attempts: 2;"))
+        assertTrue(
+            logged.toString(),
+            logged.single().startsWith("SemaphoreFakeControl: requests: no answer, sending it again"),
+        )
         assertAccepted(2, accepted)
     }
 
@@ -71,13 +79,24 @@ class FakeControlTest {
     fun aConnectionThatDoesNotOpenIsTriedAgainForAnyControl() =
         withServer("HTTP/1.1 200 OK\r\n\r\n{}") { server, accepted ->
             var opened = 0
-            fun send(failures: Int) = fakeControl(server, "friend_request", "{}") { address, _ ->
+            val logged = mutableListOf<String>()
+            val timeouts = mutableSetOf<Int>()
+            fun send(failures: Int) = fakeControl(server, "friend_request", "{}", log = logged::add) { address, timeout ->
+                timeouts += timeout
                 if (++opened <= failures) throw SocketTimeoutException("no connection $opened")
                 Socket(address.address, address.port)
             }
             assertEquals("{}", send(failures = 2))
             assertEquals(3, opened)
             assertAccepted(1, accepted)
+            assertEquals(setOf(10_000), timeouts)
+            assertEquals(
+                (1..2).map {
+                    "SemaphoreFakeControl: friend_request: connection attempt $it of 3 failed, " +
+                        "trying again: java.net.SocketTimeoutException: no connection $it"
+                },
+                logged,
+            )
 
             opened = 0
             val error = assertThrows(IOException::class.java) { send(failures = 3) }
