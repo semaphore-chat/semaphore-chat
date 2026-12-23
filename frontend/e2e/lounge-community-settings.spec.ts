@@ -339,7 +339,7 @@ test.describe('The Lounge community settings', () => {
 });
 
 test.describe('The Lounge community settings: channels (U3a part 2)', () => {
-  test('a channel is created from the list, renamed from its gear, and deleted from Channels', async ({ browser, request }, testInfo) => {
+  test('a channel is created from the list, renamed from its gear, and deleted from Channels @smoke', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}`);
     try {

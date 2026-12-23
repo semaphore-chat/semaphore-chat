@@ -45,7 +45,7 @@ test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('The Lounge chat (390 px)', () => {
   for (const where of LOUNGE_WHERES) {
-  test(`a channel row opens the chat; history, a live message and the read reach the server; Back returns to the row (${where})`, async ({
+  test(`a channel row opens the chat; history, a live message and the read reach the server; Back returns to the row (${where})${where === 'real' ? ' @smoke' : ''}`, async ({
     browser,
     request,
   }, testInfo) => {
@@ -160,7 +160,7 @@ test.describe('The Lounge chat (390 px)', () => {
     }
   });
 
-  test('the write side: send (a second user sees it), reply, react, edit, delete, attach and mention', async ({ browser, request }, testInfo) => {
+  test('the write side: send (a second user sees it), reply, react, edit, delete, attach and mention @smoke', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     await sendTestMessage(request, world.c1.lobbyId, 'who is around tonight?', world.owner.token);
     const n = await openSession(browser, world.member, PHONE);

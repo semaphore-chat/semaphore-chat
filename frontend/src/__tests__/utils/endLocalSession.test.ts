@@ -69,7 +69,7 @@ describe('endLocalSession: the new design session state', () => {
     act(() => endLocalSession(queryClient));
     unregister();
 
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2 });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
     expect(queryClient.getQueryData(APPEARANCE_KEY)).toBeUndefined();
     expect(providerForgot).toHaveBeenCalledTimes(1);
     expect(readDesignPreview()).toBeNull();

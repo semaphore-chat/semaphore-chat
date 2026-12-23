@@ -12,7 +12,7 @@ test.use({ classicShell: true });
 
 test.describe('Community Management', () => {
   test.describe('Switch Communities', () => {
-    test('can switch between communities @smoke', async ({ authenticatedPage, request }) => {
+    test('can switch between communities', async ({ authenticatedPage, request }) => {
       const { accessToken } = await loginViaApi(request, TEST_USER);
 
       // Create two test communities

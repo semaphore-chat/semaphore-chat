@@ -366,7 +366,7 @@ describe('useLogout', () => {
     await act(async () => {
       await result.current.handleLogout();
     });
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2 });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
     expect(queryClient.getQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }])).toBeUndefined();
     expect(notice.result.current).toBeNull();
   });

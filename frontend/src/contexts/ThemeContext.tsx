@@ -76,6 +76,13 @@ const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 const ServerSettingsAppliedContext = createContext(false);
 
 /**
+ * True once this browser holds the signed-in account's "new design" choice: the server's settings were applied here,
+ * now or on an earlier load (cached with the settings). False again after a local forget (sign-out). True outside a
+ * ThemeProvider, where there is nothing to wait for.
+ */
+const NewDesignKnownContext = createContext(true);
+
+/**
  * Stored JSON into current settings. An object written before `baseColor`
  * existed gets the primary of its stored accent, so the first paint matches.
  * Unknown or malformed values fall back to the defaults one field at a time
@@ -122,9 +129,24 @@ function loadSettings(): ThemeSettings {
   return defaultSettings;
 }
 
-function saveSettings(settings: ThemeSettings): void {
+function loadNewDesignKnown(): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...settings, newDesignVersion: NEW_DESIGN_CACHE_VERSION }));
+    const parsed: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null');
+    if (!parsed || typeof parsed !== 'object') return false;
+    const stored = parsed as Record<string, unknown>;
+    return stored.newDesignKnown === true && stored.newDesignVersion === NEW_DESIGN_CACHE_VERSION;
+  } catch (e) {
+    logger.warn('Failed to load theme settings:', e);
+    return false;
+  }
+}
+
+function saveSettings(settings: ThemeSettings, newDesignKnown: boolean): void {
+  try {
+    localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({ ...settings, newDesignVersion: NEW_DESIGN_CACHE_VERSION, newDesignKnown }),
+    );
   } catch (e) {
     logger.warn('Failed to save theme settings:', e);
   }
@@ -177,10 +199,12 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const unsyncedSettingsRef = useRef<ThemeSettings | null>(null);
   const [serverSettingsApplied, setServerSettingsApplied] = useState(false);
 
+  const [newDesignKnown, setNewDesignKnown] = useState(loadNewDesignKnown);
+
   // Save to localStorage whenever settings change
   useEffect(() => {
-    saveSettings(settings);
-  }, [settings]);
+    saveSettings(settings, newDesignKnown);
+  }, [settings, newDesignKnown]);
 
   // Notify callbacks when settings change (but not when applying server settings,
   // nor for the settings forgetNewDesignSetting() made: those are local only)
@@ -232,6 +256,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   const applyServerSettings = useCallback((serverSettings: ThemeSettings) => {
     isApplyingServerSettingsRef.current = true;
     setServerSettingsApplied(true);
+    setNewDesignKnown(true);
     setSettings((previous) => sanitizeSettings(serverSettings, previous));
     // Reset flag after state update
     setTimeout(() => {
@@ -246,6 +271,7 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   useEffect(() => {
     const forget = () => {
       setServerSettingsApplied(false);
+      setNewDesignKnown(false);
       const current = latestSettingsRef.current;
       if (current.newDesign === defaultSettings.newDesign) return;
       const next = { ...current, newDesign: defaultSettings.newDesign };
@@ -312,7 +338,9 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   return (
     <ThemeContext.Provider value={contextValue}>
       <ServerSettingsAppliedContext.Provider value={serverSettingsApplied}>
-        <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+        <NewDesignKnownContext.Provider value={newDesignKnown}>
+          <MuiThemeProvider theme={theme}>{children}</MuiThemeProvider>
+        </NewDesignKnownContext.Provider>
       </ServerSettingsAppliedContext.Provider>
     </ThemeContext.Provider>
   );
@@ -335,6 +363,12 @@ export function useTheme(): ThemeContextValue {
 // eslint-disable-next-line react-refresh/only-export-components
 export function useNewDesignSetting(): boolean {
   return useContext(ThemeContext)?.newDesign ?? false;
+}
+
+/** Whether the account's "new design" choice is known in this browser; see `NewDesignKnownContext`. */
+// eslint-disable-next-line react-refresh/only-export-components
+export function useNewDesignKnown(): boolean {
+  return useContext(NewDesignKnownContext);
 }
 
 /**

@@ -52,6 +52,7 @@ export function forgetNewDesignSetting(queryClient: QueryClient): void {
           ...(parsed as Record<string, unknown>),
           newDesign: defaultSettings.newDesign,
           newDesignVersion: NEW_DESIGN_CACHE_VERSION,
+          newDesignKnown: false,
         };
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
       }

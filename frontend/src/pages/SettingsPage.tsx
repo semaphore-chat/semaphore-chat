@@ -44,6 +44,7 @@ import { useIsFetching, useQueryClient } from '@tanstack/react-query';
 import { useParams } from 'react-router-dom';
 import { usePrivacySettings } from '../data/privacySettings';
 import { clearShellSessionState } from '../shell/sessionState';
+import { clearDesignPreview } from '../shell/designPreview';
 import { normalizeUrlForComparison } from '../config/env';
 import { FormPageShell, type FormPageSection } from '../components/Common/PageShell';
 import { useScrollSpy } from '../hooks/useScrollSpy';
@@ -264,7 +265,16 @@ export const AppearanceSettings: React.FC = () => {
               Design
             </Typography>
             <FormControlLabel
-              control={<Switch checked={newDesign} onChange={(e) => setNewDesign(e.target.checked)} />}
+              control={
+                <Switch
+                  checked={newDesign}
+                  onChange={(e) => {
+                    // The switch says what this tab shows: a preview or "Use the old design" must not outrank it.
+                    clearDesignPreview();
+                    setNewDesign(e.target.checked);
+                  }}
+                />
+              }
               label="New design"
             />
             <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>

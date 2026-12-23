@@ -109,14 +109,15 @@ test.describe('The call across the shell switch', () => {
     await toggle.check();
     await expect(toggle).toBeChecked();
     await expectCallUntouched(a, before, 'after the account switch');
-    await goTo(a.page, '/__lounge');
-    await expect(marker(a.page)).toBeVisible();
-    await expectCallUntouched(a, before, 'on the marker by the account setting');
+    await goTo(a.page, '/friends');
+    const newShell = a.page.locator('[data-shell="lounge"]');
+    await expect(newShell).toBeAttached();
+    await expectCallUntouched(a, before, 'in the new shell by the account setting');
 
     for (const width of [1000, 700, 390, 1440]) {
       await a.page.setViewportSize({ width, height: HEIGHT });
-      await expect(marker(a.page)).toBeVisible();
-      await expectCallUntouched(a, before, `marker at ${width}px`);
+      await expect(newShell).toBeAttached();
+      await expectCallUntouched(a, before, `new shell at ${width}px`);
       await waitForAudioFlow(a, b);
       await waitForAudioFlow(b, a);
     }
@@ -213,7 +214,7 @@ test.describe('The call across the shell switch', () => {
     await expect.poll(() => micOn(a), { ...POLL, message: 'letting go stops' }).toBe(false);
   });
 
-  test("step 8: the new shell's chunk fails to load: back to the current design keeps the call, Try again recovers", async () => {
+  test("step 8: the new shell's chunk fails to load: the old design keeps the call, Try again recovers", async () => {
     test.setTimeout(180_000);
     a = await launchParticipant(TEST_USER, 'sample-a.wav');
     b = await launchParticipant(TEST_USER_2, 'sample-b.wav');
@@ -240,9 +241,9 @@ test.describe('The call across the shell switch', () => {
     await a.page.getByRole('button', { name: 'Try again' }).click();
     await expect(a.page.getByText('The new design could not be shown')).toBeVisible();
 
-    await a.page.getByRole('button', { name: 'Back to the current design' }).click();
+    await a.page.getByRole('button', { name: 'Use the old design' }).click();
     await expect(voiceBar(a.page)).toBeVisible();
-    await expectCallUntouched(a, before, 'back to the current design');
+    await expectCallUntouched(a, before, 'back in the old design');
     await waitForAudioFlow(a, b);
     await waitForAudioFlow(b, a);
 

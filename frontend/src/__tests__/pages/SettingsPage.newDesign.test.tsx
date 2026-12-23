@@ -18,6 +18,7 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
 });
 
 import SettingsPage from '../../pages/SettingsPage';
+import { readDesignPreview, setDesignPreview } from '../../shell/designPreview';
 
 function Setting() {
   return <p data-testid="setting">{String(useTheme().newDesign)}</p>;
@@ -43,6 +44,13 @@ describe('SettingsPage: New design switch (old shell)', () => {
     expect(screen.getByRole('switch', { name: 'New design' })).not.toBeChecked();
     await user.click(screen.getByRole('switch', { name: 'New design' }));
     expect(screen.getByTestId('setting')).toHaveTextContent('true');
+  });
+
+  it('the switch drops this tab\'s design preview, so it shows what it says', async () => {
+    setDesignPreview('classic');
+    const { user } = renderWithProviders(page());
+    await user.click(await screen.findByRole('switch', { name: 'New design' }));
+    expect(readDesignPreview()).toBeNull();
   });
 
   it('has a "Get the app" card and nav entry where there is a native app', async () => {

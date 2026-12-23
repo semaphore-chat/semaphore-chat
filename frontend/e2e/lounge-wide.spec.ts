@@ -57,7 +57,7 @@ test.describe('The Lounge chat at tablet and desktop (real routes)', () => {
   for (const [label, viewport] of VIEWPORTS) {
     const wide = viewport === WIDE;
 
-    test(`the community home opens the first text channel, then the last one opened (${label} px)`, async ({ browser, request }, testInfo) => {
+    test(`the community home opens the first text channel, then the last one opened (${label} px)${wide ? ' @smoke' : ''}`, async ({ browser, request }, testInfo) => {
       const world = await loungeWorld(request);
       const { context, page } = await openSession(browser, world.member, viewport);
       const home = `/community/${world.c1.id}`;
@@ -104,7 +104,7 @@ test.describe('The Lounge chat at tablet and desktop (real routes)', () => {
       }
     });
 
-    test(`a thread opens in the ${wide ? 'right island' : 'right Sheet'}, takes a reply, and Close returns to the channel (${label} px)`, async ({
+    test(`a thread opens in the ${wide ? 'right island' : 'right Sheet'}, takes a reply, and Close returns to the channel (${label} px)${wide ? ' @smoke' : ''}`, async ({
       browser,
       request,
     }, testInfo) => {

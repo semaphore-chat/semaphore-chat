@@ -33,7 +33,7 @@ describe('clearShellSessionState', () => {
     takeFirstAnnouncement('signIn');
 
     act(() => clearShellSessionState(queryClient));
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2 });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
     expect(queryClient.getQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }])).toBeUndefined();
     expect(readDesignPreview()).toBeNull();
     expect(notice.result.current).toBeNull();

@@ -21,7 +21,7 @@ test.use({ classicShell: true });
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('Release smoke: docked side panel', () => {
-  test('thread and pins dock beside the chat, Esc closes, narrow windows use a drawer @smoke', async ({
+  test('thread and pins dock beside the chat, Esc closes, narrow windows use a drawer', async ({
     browser,
     request,
   }, testInfo) => {

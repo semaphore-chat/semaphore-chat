@@ -21,7 +21,7 @@ test.use({ classicShell: true });
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('Release smoke: navigation', () => {
-  test('opening a community lands in a text channel, not the placeholder @smoke', async ({
+  test('opening a community lands in a text channel, not the placeholder', async ({
     browser,
     request,
   }, testInfo) => {
@@ -53,7 +53,7 @@ test.describe('Release smoke: navigation', () => {
     }
   });
 
-  test('a community that does not exist shows the full-page error with Go home @smoke', async ({
+  test('a community that does not exist shows the full-page error with Go home', async ({
     browser,
   }, testInfo) => {
     const { context, page } = await openSession(browser, TEST_USER);
@@ -77,7 +77,7 @@ test.describe('Release smoke: navigation', () => {
     }
   });
 
-  test('a private channel is hidden from a member who is not on its list @smoke', async ({
+  test('a private channel is hidden from a member who is not on its list', async ({
     browser,
     request,
   }, testInfo) => {

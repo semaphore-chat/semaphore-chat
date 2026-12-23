@@ -161,8 +161,12 @@ test.describe('Shell switch', () => {
 
       const other = await openSession(browser, user);
       try {
+        await other.page.goto('/#/friends');
+        await expect(lounge(other.page)).toBeAttached(eventually);
+        // The test pages stay closed to the account setting: they need a `?design=lounge` link.
         await other.page.goto('/#/__lounge');
-        await expect(marker(other.page)).toBeVisible();
+        await expect(other.page.getByText('Page not found')).toBeVisible();
+        await expect(marker(other.page)).toHaveCount(0);
       } finally {
         await other.context.close();
       }
@@ -206,6 +210,66 @@ test.describe('Shell switch', () => {
       const savedOn = saved(page);
       await on.click();
       expect((await savedOn).ok()).toBe(true);
+      await expect(lounge(page)).toBeAttached(eventually);
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('with it off, signing out and in again lands on the old Home, never on the new design @smoke', async ({
+    browser,
+    request,
+  }) => {
+    const user = await registerFreshUser(request);
+    const { context, page } = await openSession(browser, user, undefined, 'off');
+    try {
+      await expect(oldShell(page)).toBeAttached(eventually);
+      await page.getByRole('button', { name: 'Account menu' }).click();
+      await page.getByRole('menuitem', { name: 'Log out…' }).click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Log out', exact: true }).click();
+      await expect(page.locator('[data-lounge-auth]')).toBeAttached(eventually);
+
+      // Recorded from inside the page: a new shell that only flashes would still move the address.
+      await page.evaluate(() => {
+        new MutationObserver(() => {
+          if (document.querySelector('[data-shell="lounge"]')) sessionStorage.setItem('saw-new-shell', '1');
+        }).observe(document.body, { childList: true, subtree: true });
+      });
+      await page.locator('input[name="username"]').fill(user.username);
+      await page.locator('input[name="password"]').fill(user.password);
+      await page.getByRole('button', { name: 'Sign in' }).click();
+      await expect(oldShell(page)).toBeAttached(eventually);
+      await expect(page).toHaveURL(/#\/$/);
+      expect(await page.evaluate(() => sessionStorage.getItem('saw-new-shell'))).toBeNull();
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('after a new shell that fails to load, "Use the old design" keeps the page and Settings brings the new one back @smoke', async ({
+    browser,
+    request,
+  }) => {
+    const user = await registerFreshUser(request);
+    const { context, page } = await openSession(browser, user);
+    try {
+      await expect(lounge(page)).toBeAttached(eventually);
+      const chunk = /\/src\/shell\/lounge\/LoungeRoot\.tsx|\/assets\/LoungeRoot-[^/]*\.js/;
+      await page.route(chunk, (route) => route.fulfill({ status: 404, body: 'Not found' }));
+      await page.goto('/#/settings');
+      await page.reload();
+      await page.getByRole('button', { name: 'Use the old design' }).click(eventually);
+      await expect(oldShell(page)).toBeAttached(eventually);
+      await expect(page).toHaveURL(/#\/settings$/);
+
+      await page.unroute(chunk);
+      const toggle = page.getByRole('switch', { name: 'New design' });
+      const off = saved(page);
+      await toggle.click();
+      expect((await off).ok()).toBe(true);
+      const on = saved(page);
+      await toggle.click();
+      expect((await on).ok()).toBe(true);
       await expect(lounge(page)).toBeAttached(eventually);
     } finally {
       await context.close();

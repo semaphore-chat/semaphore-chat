@@ -130,6 +130,8 @@ describe('ThemeProvider appearance settings', () => {
       matchSystem: false,
       newDesign: true,
       newDesignVersion: NEW_DESIGN_CACHE_VERSION,
+      // Nothing from the account yet.
+      newDesignKnown: false,
     });
   });
 

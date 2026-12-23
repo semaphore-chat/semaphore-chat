@@ -180,7 +180,7 @@ test.describe('The Lounge pieces on the community fixture', () => {
     });
   }
 
-  test("the left island shows the server's channels and rooms; a private channel stays hidden from a member; only the owner's community menu has Community settings", async ({
+  test("the left island shows the server's channels and rooms; a private channel stays hidden from a member; only the owner's community menu has Community settings @smoke", async ({
     browser,
     request,
   }, testInfo) => {

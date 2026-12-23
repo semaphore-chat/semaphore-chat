@@ -998,7 +998,7 @@ describe('AuthGate', () => {
       await waitFor(() => {
         expect(screen.getByTestId('login')).toBeInTheDocument();
       });
-      expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'light', newDesign: true, newDesignVersion: 2 });
+      expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'light', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
       expect(queryClient.getQueryData(appearanceSettingsControllerGetSettingsQueryKey())).toBeUndefined();
     });
 
