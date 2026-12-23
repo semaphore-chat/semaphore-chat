@@ -72,14 +72,20 @@ export function toSeenBy(
   };
 }
 
-/** The conversation's "Seen by" (`messages` oldest first). Stable while nothing it shows changes. */
-export function useSeenBy(dmGroupId: string, messages: Message[], me: string): SeenBy | null {
+/**
+ * The conversation's "Seen by" (`messages` oldest first). Stable while nothing it shows changes. Null while the
+ * loaded window does not reach the present: your newest message in it may not be your newest.
+ */
+export function useSeenBy(dmGroupId: string, messages: Message[], me: string, reachesPresent: boolean): SeenBy | null {
   const { data: peers } = useQuery({
     ...readReceiptsControllerGetDmPeerReadsOptions({ path: { directMessageGroupId: dmGroupId } }),
     staleTime: 60_000,
   });
   const { data: group } = useDmGroup(dmGroupId);
-  const target = useMemo(() => findLastEditableMessage([...messages].reverse(), me), [messages, me]);
+  const target = useMemo(
+    () => (reachesPresent ? findLastEditableMessage([...messages].reverse(), me) : null),
+    [messages, me, reachesPresent],
+  );
   return useMemo(
     () => (target === null || peers === undefined || group === undefined ? null : toSeenBy(target, peers, group.members ?? [], me)),
     [target, peers, group, me],

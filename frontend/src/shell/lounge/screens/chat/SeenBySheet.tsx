@@ -1,5 +1,5 @@
 /** Everyone who has seen your latest message in a group DM (`data/chat/seenBy`), from a press on its line. */
-import type { JSX } from 'react';
+import { useState, type JSX } from 'react';
 import { Avatar, ListRow, Sheet, Stack, Text, personColour } from '../../../../kit';
 import type { SeenBy, SeenReader } from '../../../../data/chat/seenBy';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
@@ -26,12 +26,16 @@ export function SeenBySheet({
   opener: HTMLElement | null;
   onClose: () => void;
 }): JSX.Element | null {
-  if (seen === null) return null;
-  const rest = seen.total - seen.readers.length;
+  // The last list shown stays for the sheet's way out, which hands focus back.
+  const [last, setLast] = useState(seen);
+  if (seen !== null && seen !== last) setLast(seen);
+  const shown = seen ?? last;
+  if (shown === null) return null;
+  const rest = shown.total - shown.readers.length;
   return (
-    <Sheet open={open} onClose={onClose} title={seen.title} opener={opener}>
+    <Sheet open={open} onClose={onClose} title={shown.title} opener={opener}>
       <Stack gap="xs">
-        {seen.readers.map((reader) => (
+        {shown.readers.map((reader) => (
           <Reader key={reader.id} reader={reader} />
         ))}
         {rest > 0 && (

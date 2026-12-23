@@ -22,6 +22,8 @@ import type {
   DmGroupResponseDto,
   NotificationDto,
   NotificationListResponseDto,
+  UnreadCountDto,
+  UnreadCountResponseDto,
   UserControllerSearchUsersData,
 } from '../api-client/types.gen';
 import { VoiceSessionType } from '../contexts/VoiceContext';
@@ -304,22 +306,82 @@ function removeNotification(queryClient: QueryClient, id: string): void {
   );
 }
 
+/** The badge's count, and the mention count of one channel or DM, as cached. */
+function countsOf(queryClient: QueryClient, context: string | null | undefined) {
+  const badge = queryClient.getQueryData<UnreadCountResponseDto>(notificationsControllerGetUnreadCountQueryKey())?.count;
+  const mentions = queryClient
+    .getQueryData<UnreadCountDto[]>(readReceiptsControllerGetUnreadCountsQueryKey())
+    ?.find((c) => (c.channelId || c.directMessageGroupId) === context)?.mentionCount;
+  return { badge: badge ?? 0, mentions: mentions ?? 0 };
+}
+
 /**
- * Applies a change to the caches at once, before the server answers: a refusal puts them back. Either way they are
+ * Applies a change to one notification at once, and returns how to take back just that: what arrived or changed
+ * in the caches meanwhile stays.
+ */
+function applyUndoably(queryClient: QueryClient, id: string, apply: () => void, removes: boolean): () => void {
+  const listKey = notificationsControllerGetNotificationsQueryKey();
+  const had = queryClient.getQueriesData<NotificationListResponseDto>({ queryKey: listKey }).flatMap(([key, data]) => {
+    const row = data?.notifications.find((n) => n.id === id);
+    return row ? [{ key, row }] : [];
+  });
+  const context = had[0]?.row.channelId || had[0]?.row.directMessageGroupId;
+  const before = countsOf(queryClient, context);
+  apply();
+  const after = countsOf(queryClient, context);
+
+  return () => {
+    // Whether this put the row back as it was: a refetch meanwhile has already done so, counts and all.
+    let restored = false;
+    for (const { key, row } of had) {
+      queryClient.setQueryData<NotificationListResponseDto>(key, (old) => {
+        if (!old) return old;
+        const current = old.notifications.find((n) => n.id === id);
+        const unreadAgain = !row.read && (current === undefined || current.read);
+        let notifications = old.notifications;
+        if (current === undefined) {
+          // A dismissed row goes back in its place, newest first. A refused mark-read finds its row dismissed
+          // since: that is the dismissal's to undo.
+          if (!removes) return old;
+          const at = notifications.findIndex((n) => Date.parse(n.createdAt) < Date.parse(row.createdAt));
+          const index = at < 0 ? notifications.length : at;
+          notifications = [...notifications.slice(0, index), row, ...notifications.slice(index)];
+        } else if (unreadAgain) notifications = notifications.map((n) => (n.id === id ? { ...n, read: false } : n));
+        else return old;
+        restored ||= unreadAgain;
+        return {
+          ...old,
+          notifications,
+          total: old.total + (current === undefined ? 1 : 0),
+          unreadCount: old.unreadCount + (unreadAgain ? 1 : 0),
+        };
+      });
+    }
+    if (!restored) return;
+    if (before.badge > after.badge) {
+      queryClient.setQueryData<UnreadCountResponseDto>(notificationsControllerGetUnreadCountQueryKey(), (old) =>
+        old ? { count: old.count + 1 } : old,
+      );
+    }
+    if (before.mentions > after.mentions) {
+      queryClient.setQueryData<UnreadCountDto[]>(readReceiptsControllerGetUnreadCountsQueryKey(), (old) =>
+        old?.map((c) => ((c.channelId || c.directMessageGroupId) === context ? { ...c, mentionCount: c.mentionCount + 1 } : c)),
+      );
+    }
+  };
+}
+
+/**
+ * Applies a change to the caches at once, before the server answers: a refusal takes it back. Either way they are
  * refetched afterwards.
  */
-function optimistic(queryClient: QueryClient, apply: (id: string) => void) {
+function optimistic(queryClient: QueryClient, apply: (id: string) => void, removes: boolean) {
   return {
     onMutate: async ({ path }: { path: { id: string } }) => {
-      const keys = notificationKeys();
-      await Promise.all(keys.map((queryKey) => queryClient.cancelQueries({ queryKey })));
-      const before = keys.flatMap((queryKey) => queryClient.getQueriesData({ queryKey }));
-      apply(path.id);
-      return { before };
+      await Promise.all(notificationKeys().map((queryKey) => queryClient.cancelQueries({ queryKey })));
+      return { undo: applyUndoably(queryClient, path.id, () => apply(path.id), removes) };
     },
-    onError: (_error: unknown, _variables: unknown, context: { before: [readonly unknown[], unknown][] } | undefined) => {
-      for (const [key, data] of context?.before ?? []) queryClient.setQueryData(key, data);
-    },
+    onError: (_error: unknown, _variables: unknown, context: { undo: () => void } | undefined) => context?.undo(),
     onSettled: () => {
       for (const queryKey of notificationKeys()) void queryClient.invalidateQueries({ queryKey });
     },
@@ -335,11 +397,11 @@ export function useInboxMentions() {
   const queryClient = useQueryClient();
   const { mutateAsync: readOne } = useMutation({
     ...notificationsControllerMarkAsReadMutation(),
-    ...optimistic(queryClient, (id) => handleNotificationRead({ notificationId: id }, queryClient)),
+    ...optimistic(queryClient, (id) => handleNotificationRead({ notificationId: id }, queryClient), false),
   });
   const { mutateAsync: dismissOne } = useMutation({
     ...notificationsControllerDismissNotificationMutation(),
-    ...optimistic(queryClient, (id) => removeNotification(queryClient, id)),
+    ...optimistic(queryClient, (id) => removeNotification(queryClient, id), true),
   });
   const markRead = useCallback(async (id: string) => void (await readOne({ path: { id } })), [readOne]);
   const dismiss = useCallback(async (id: string) => void (await dismissOne({ path: { id } })), [dismissOne]);

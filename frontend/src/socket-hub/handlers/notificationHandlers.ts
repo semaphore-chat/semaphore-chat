@@ -178,8 +178,15 @@ export const handleNotificationRead: SocketEventHandler<typeof ServerEvents.NOTI
 
   if (alreadyRead && !readNotification) return;
 
-  // Decrement unread count cache
   const unreadCountQueryKey = notificationsControllerGetUnreadCountQueryKey();
+  // In no cached list (dismissed here before this event, or past the first page): whether it has been counted
+  // down cannot be told, so ask the server.
+  if (!readNotification) {
+    void queryClient.invalidateQueries({ queryKey: unreadCountQueryKey });
+    return;
+  }
+
+  // Decrement unread count cache
   queryClient.setQueryData(
     unreadCountQueryKey,
     (old: UnreadCountResponseDto | undefined) => {

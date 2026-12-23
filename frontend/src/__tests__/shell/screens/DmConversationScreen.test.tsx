@@ -5,9 +5,11 @@
  * is the shared layer's (its hooks have their own tests); this checks the screen's wiring.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
+import type { QueryClient } from '@tanstack/react-query';
+import { handleReadReceiptUpdated } from '../../../socket-hub/handlers/messageHandlers';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { KitProvider } from '../../../kit';
 import { FileCacheProvider } from '../../../contexts/AvatarCacheContext';
@@ -117,6 +119,7 @@ function makeConversation(overrides: Record<string, unknown> = {}) {
     me: 'me',
     orderedMessages: [],
     isLoading: false,
+    reachesPresent: true,
     error: null,
     listRef: { current: null },
     list: {
@@ -285,6 +288,62 @@ describe('DmConversation', () => {
       await user.click(await screen.findByRole('button', { name: 'Seen by Aiko, dropbear' }));
       const sheet = await screen.findByRole('dialog', { name: 'Seen by 2' });
       expect(within(sheet).getByText('dropbear')).toBeInTheDocument();
+    });
+
+    const readEvent = (queryClient: QueryClient, userId: string, lastReadAt: string, dmGroupId = 'dm-g') =>
+      act(() =>
+        handleReadReceiptUpdated(
+          { channelId: null, directMessageGroupId: dmGroupId, lastReadMessageId: 'x', lastReadAt, userId, username: userId, displayName: null, avatarUrl: null },
+          queryClient,
+        ),
+      );
+
+    it('a live read event updates the line', async () => {
+      reads('u-aiko');
+      state.conversations['dm-g'] = makeConversation({ orderedMessages: [mine('hello', 1)] });
+      const { queryClient } = setup(['/direct-messages/dm-g'], 'dm-g');
+      await screen.findByText('Seen by Aiko');
+      readEvent(queryClient, 'u-dropbear', '2026-01-01T12:06:00.000Z');
+      expect(await screen.findByText('Seen by Aiko, dropbear')).toBeInTheDocument();
+    });
+
+    it('a sheet whose message stops being your newest closes and stays closed', async () => {
+      reads('u-aiko', 'u-dropbear');
+      state.conversations['dm-g'] = makeConversation({ orderedMessages: [mine('hello', 1)] });
+      const { user, queryClient, show } = setup(['/direct-messages/dm-g'], 'dm-g');
+      await user.click(await screen.findByRole('button', { name: 'Seen by Aiko, dropbear' }));
+      await screen.findByRole('dialog', { name: 'Seen by 2' });
+      state.conversations['dm-g'] = makeConversation({ orderedMessages: [mine('hello', 1), mine('from my phone', 7)] });
+      show('dm-g');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      readEvent(queryClient, 'u-aiko', '2026-01-01T12:08:00.000Z');
+      readEvent(queryClient, 'u-dropbear', '2026-01-01T12:09:00.000Z');
+      await screen.findByRole('button', { name: 'Seen by Aiko, dropbear' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('is absent while the loaded window does not reach the present', async () => {
+      reads('u-aiko');
+      state.conversations['dm-a'] = makeConversation({ orderedMessages: [mine('old', 1)], reachesPresent: false });
+      const { queryClient } = setup();
+      await screen.findByText('old');
+      await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+      expect(screen.queryByText(/Seen by/)).not.toBeInTheDocument();
+    });
+
+    it('skips a newest message that is pending, failed or deleted', async () => {
+      reads('u-aiko');
+      state.conversations['dm-a'] = makeConversation({
+        orderedMessages: [
+          mine('sent', 1),
+          { ...mine('pending', 2), sendStatus: 'pending' as const },
+          { ...mine('failed', 3), sendStatus: 'failed' as const },
+          { ...mine('deleted', 4), deletedAt: '2026-01-01T12:04:30.000Z' },
+        ],
+      });
+      setup();
+      const line = await screen.findByText('Seen by Aiko');
+      expect(line.closest('[role="article"]')).toHaveTextContent('sent');
     });
 
     it('is absent while nobody has read it', async () => {

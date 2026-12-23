@@ -163,6 +163,27 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
     [rows],
   );
   const list = useListFocus({ rows: focusRows, selected: null, onSelect: onActivate });
+  // Dismissing the only row takes the list with it, and focus would fall to the body: give it to the tab. With
+  // rows left the list hands it to one of them.
+  const dismissedLast = useRef(false);
+  const rowCount = useRef(rows.length);
+  rowCount.current = rows.length;
+  // Stable while `onMentionAction` is, so the memoised rows are not all redrawn when one comes or goes.
+  const onRowAction = useMemo(
+    () =>
+      onMentionAction &&
+      ((id: string, action: MentionAction) => {
+        dismissedLast.current = action === 'dismiss' && rowCount.current === 1;
+        onMentionAction(id, action);
+      }),
+    [onMentionAction],
+  );
+  useEffect(() => {
+    if (rows.length > 0 || !dismissedLast.current) return;
+    dismissedLast.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) document.getElementById(tabElementId(tabsId, tab))?.focus();
+  }, [rows.length, tabsId, tab]);
   const marker = useRowMarkers();
   const empty = EMPTY[tab];
 
@@ -231,19 +252,19 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
                     now={now}
                     busy={row.key === busyKey}
                     pointer={!touch}
-                    onAction={onMentionAction}
+                    onAction={onRowAction}
                     onOpenActions={onMentionAction === undefined ? undefined : openActions}
                   />
                 ),
               )}
             </div>
           </LoadState>
-          {actionsFor !== null && actionsRow?.kind === 'mention' && onMentionAction !== undefined && (
+          {actionsFor !== null && actionsRow?.kind === 'mention' && onRowAction !== undefined && (
             <MentionActions
               key={actionsFor.id}
               mention={actionsRow.mention}
               request={actionsFor.request}
-              onAction={onMentionAction}
+              onAction={onRowAction}
               onClose={closeActions}
             />
           )}

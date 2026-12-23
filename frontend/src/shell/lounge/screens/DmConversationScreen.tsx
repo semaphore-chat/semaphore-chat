@@ -369,10 +369,17 @@ function DmChatBody({ dmGroupId, chatPath }: { dmGroupId: string; chatPath: stri
     [showReactions],
   );
   const closeReactions = useCallback(() => setReactionPeople(null), []);
-  // "Seen by" under your newest message, and the list its line opens (the row to return focus to; null: closed).
-  const seen = useSeenBy(dmGroupId, conversation.orderedMessages, conversation.me);
-  const [seenFrom, setSeenFrom] = useState<{ row: HTMLElement | null } | null>(null);
-  const showSeenBy = useCallback((row: HTMLElement | null) => setSeenFrom({ row }), []);
+  // "Seen by" under your newest message, and the list its line opens (for which message, and the row to return
+  // focus to; null: closed).
+  const seen = useSeenBy(dmGroupId, conversation.orderedMessages, conversation.me, conversation.reachesPresent);
+  const [seenFrom, setSeenFrom] = useState<{ messageId: string; row: HTMLElement | null } | null>(null);
+  // The line moved to another message, or went: the list closes, and stays closed.
+  if (seenFrom !== null && seen?.messageId !== seenFrom.messageId) setSeenFrom(null);
+  const seenRef = useRef(seen);
+  seenRef.current = seen;
+  const showSeenBy = useCallback((row: HTMLElement | null) => {
+    if (seenRef.current !== null) setSeenFrom({ messageId: seenRef.current.messageId, row });
+  }, []);
   const closeSeenBy = useCallback(() => setSeenFrom(null), []);
   const [reactionPicker, setReactionPicker] = useState<ReactionPickerRequest | null>(null);
   const moreReactions = useCallback((message: Message) => setReactionPicker({ message, returnTo: actionsRow.current }), []);

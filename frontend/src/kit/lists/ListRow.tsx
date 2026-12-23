@@ -1,4 +1,4 @@
-import { useCallback, useId, useLayoutEffect, useRef, type JSX, type MouseEvent, type ReactNode, type Ref } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, type JSX, type MouseEvent, type PointerEvent, type ReactNode, type Ref } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -158,6 +158,11 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
             },
           }),
         [`&:hover [${REST_ATTRIBUTE}], &:focus-within [${REST_ATTRIBUTE}]`]: { opacity: 0 },
+        // Hidden controls lying over the trailing content take no press: it goes to the row.
+        [`[${REST_ATTRIBUTE}] + [${HOVER_ATTRIBUTE}]`]: { pointerEvents: 'none' },
+        [`&:hover [${HOVER_ATTRIBUTE}], &:focus-within [${HOVER_ATTRIBUTE}]`]: { pointerEvents: 'auto' },
+        // Not for the finger whose tap is what shows them (see `coverProps`).
+        [`&[${COVERED_ATTRIBUTE}] [${REST_ATTRIBUTE}] + [${HOVER_ATTRIBUTE}]`]: { pointerEvents: 'none' },
       },
     };
   },
@@ -165,6 +170,28 @@ const Wrapper = styled('div', { shouldForwardProp: transientProps })<LookProps>(
 
 /** `trailing` while the hover-only controls can take its place (`hoverReplaces`). */
 const REST_ATTRIBUTE = 'data-row-rest';
+
+/** On the row: a finger came down while the hover-only controls were hidden. */
+const COVERED_ATTRIBUTE = 'data-row-covered';
+
+const uncover = (event: PointerEvent<HTMLElement>) => {
+  if (event.pointerType === 'mouse') event.currentTarget.removeAttribute(COVERED_ATTRIBUTE);
+};
+
+/**
+ * A tap hovers the row before the browser picks what was pressed, so the controls it reveals would take that very
+ * tap. A finger that comes down on a row not yet showing them keeps them out of reach until the next one, or until
+ * a mouse moves over the row.
+ */
+const coverProps = {
+  onPointerDownCapture: (event: PointerEvent<HTMLElement>) => {
+    uncover(event);
+    if (event.pointerType !== 'touch') return;
+    const row = event.currentTarget;
+    row.toggleAttribute(COVERED_ATTRIBUTE, !row.matches(':hover, :focus-within'));
+  },
+  onPointerMoveCapture: uncover,
+};
 
 /** `trailing` and the hover-only controls in one cell, so the wider of the two sets the room. */
 const Swap = styled('span')({
@@ -514,6 +541,7 @@ export function ListRow({
       $actions={actionable}
       {...(roving !== undefined && { [ROW_ATTRIBUTE]: '' })}
       {...actions}
+      {...(hoverReplaces && coverProps)}
     >
       {/* A selected row is the accent pill; an unselected one keeps the layer around it. */}
       <SurfaceContext value={selected ? 'accent' : on}>
