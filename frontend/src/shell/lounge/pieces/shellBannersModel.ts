@@ -31,7 +31,7 @@ export interface ShellBannersModel {
     | { state: 'error'; onDismiss(): void }
     | null;
   /** A new web version is waiting (the service worker); never during a call. */
-  webUpdate: { onReload(): void } | null;
+  webUpdate: { onReload(): void; held?: boolean } | null;
   /** The offer to install the app; on iOS the manual steps instead of Install. */
   install: { ios: boolean; onInstall(): void; onDismiss(): void } | null;
   /** The offer of the native app (data/nativeAppNudge); it only shows alone. */
@@ -171,7 +171,7 @@ export function useShellBannersModel(): ShellBannersModel {
           : update.state === 'downloading'
             ? { state: 'downloading', progress: update.progress }
             : null,
-    webUpdate: webUpdate && { onReload: webUpdate.reload },
+    webUpdate: webUpdate && { onReload: webUpdate.reload, held: webUpdate.held },
     install: installOffer && {
       ios: installOffer.ios,
       onInstall: () => {
