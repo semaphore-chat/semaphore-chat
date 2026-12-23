@@ -572,7 +572,7 @@ impl State {
         self.channels_edit(community_id, |channels| {
             channels.retain(|channel| channel.id != channel_id)
         });
-        for op in [k::PRIVATE_MEMBERS, k::WEBHOOKS] {
+        for op in [k::PRIVATE_MEMBERS, k::VIEWERS, k::WEBHOOKS] {
             self.cache.remove_prefix(&keys::scoped(op, channel_id));
         }
         // What core held of the channel itself: its messages (the window and the rows a UI is
