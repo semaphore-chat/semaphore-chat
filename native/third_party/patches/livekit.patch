@@ -1043,16 +1043,18 @@ diff -ruN a/src/room/track/local_video_track.rs b/src/room/track/local_video_tra
 diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
 --- a/src/rtc_engine/mod.rs
 +++ b/src/rtc_engine/mod.rs
-@@ -51,6 +51,8 @@
+@@ -51,6 +51,10 @@
  mod reconnect_strategy;
  mod rtc_events;
  mod rtc_session;
++#[cfg(feature = "semaphore-test-hooks")]
++pub use peer_transport::munge_senders_start_bitrate;
 +#[cfg(feature = "semaphore-test-hooks")]
 +pub use rtc_session::receive_codec_filter;
  
  // Re-exported to preserve the public `rtc_engine::RECONNECT_*` paths.
  #[allow(deprecated)]
-@@ -125,6 +127,8 @@
+@@ -125,6 +129,8 @@
      pub join_retries: u32,
      /// Enable single peer connection mode
      pub single_peer_connection: bool,
@@ -1061,7 +1063,7 @@ diff -ruN a/src/rtc_engine/mod.rs b/src/rtc_engine/mod.rs
  }
  
  #[derive(Debug)]
-@@ -431,6 +435,21 @@
+@@ -431,6 +437,21 @@
          session.create_sender(track, options, encodings).await
      }
  
@@ -1128,6 +1130,20 @@ diff -ruN a/src/rtc_engine/peer_transport.rs b/src/rtc_engine/peer_transport.rs
                  if munged != sdp {
                      log::debug!("SDP munged successfully for video codec");
                      match SessionDescription::parse(&munged, offer.sdp_type()) {
+@@ -622,6 +648,13 @@
+     }
+ }
+ 
++/// Semaphore patch: [`PeerTransport::munge_senders_start_bitrate`], for a test in
++/// semaphore-media-livekit (this crate's own unit tests don't run there).
++#[cfg(feature = "semaphore-test-hooks")]
++pub fn munge_senders_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
++    PeerTransport::munge_senders_start_bitrate(sdp, start_bitrate_kbps)
++}
++
+ #[cfg(test)]
+ mod tests {
+     use std::time::Duration;
 diff -ruN a/src/rtc_engine/rtc_session.rs b/src/rtc_engine/rtc_session.rs
 --- a/src/rtc_engine/rtc_session.rs
 +++ b/src/rtc_engine/rtc_session.rs

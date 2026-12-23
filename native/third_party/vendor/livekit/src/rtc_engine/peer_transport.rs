@@ -648,6 +648,13 @@ impl PeerTransport {
     }
 }
 
+/// Semaphore patch: [`PeerTransport::munge_senders_start_bitrate`], for a test in
+/// semaphore-media-livekit (this crate's own unit tests don't run there).
+#[cfg(feature = "semaphore-test-hooks")]
+pub fn munge_senders_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
+    PeerTransport::munge_senders_start_bitrate(sdp, start_bitrate_kbps)
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;

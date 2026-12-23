@@ -232,12 +232,16 @@ impl Peer {
         self.engine.set_video_demands(Vec::new());
     }
 
-    async fn decoded(&self, sid: &str) -> (String, u32) {
-        self.engine
-            .inbound_video()
-            .await
-            .remove(sid)
-            .unwrap_or_default()
+    /// `sid`'s codec and the frames its receive stream has decoded. The stats can lack a track for a
+    /// moment, so this asks for up to a second; `None` means they never had it.
+    async fn decoded(&self, sid: &str) -> Option<(String, u32)> {
+        for _ in 0..10 {
+            if let Some(stats) = self.engine.inbound_video().await.remove(sid) {
+                return Some(stats);
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        None
     }
 
     /// 15 more frames of `sid` reach the sink.
@@ -252,14 +256,13 @@ impl Peer {
             tokio::time::sleep(Duration::from_millis(20)).await;
         }
         let drawn = self.frames.of(sid) - start;
-        let (codec, before) = self.decoded(sid).await;
+        let before = self.decoded(sid).await;
         tokio::time::sleep(Duration::from_secs(1)).await;
-        let (_, after) = self.decoded(sid).await;
+        let after = self.decoded(sid).await;
         panic!(
-            "{when}: {} drew {drawn} frames of {sid} in {DRAWN_WITHIN:?}; its {codec} receive \
-             stream decoded {} in the next second",
+            "{when}: {} drew {drawn} frames of {sid} in {DRAWN_WITHIN:?}; its receive stream had \
+             decoded {before:?}, and {after:?} a second later",
             self.identity,
-            i64::from(after) - i64::from(before)
         );
     }
 
@@ -267,8 +270,9 @@ impl Peer {
     async fn settled(&self, sid: &str) -> u32 {
         let started = Instant::now();
         while started.elapsed() < WAIT {
-            let (_, frames) = self.decoded(sid).await;
-            if frames >= 60 {
+            if let Some((_, frames)) = self.decoded(sid).await
+                && frames >= 60
+            {
                 return frames;
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -290,22 +294,39 @@ async fn eventually(what: &str, mut check: impl FnMut() -> bool) {
 }
 
 /// Runs `step` on our side while we watch `sids`. Every picture must go on being drawn, from the
-/// same receive stream.
+/// same receive stream: its decoded count is polled all the while and may never go down.
 async fn keeps_drawing(me: &Peer, sids: &[String], what: &str, step: impl Future<Output = ()>) {
-    let mut before = Vec::new();
+    let mut counts = Vec::new();
     for sid in sids {
-        before.push(me.settled(sid).await);
+        counts.push(me.settled(sid).await);
     }
-    step.await;
-    for sid in sids {
-        me.drawn(sid, what).await;
-    }
-    for (sid, before) in sids.iter().zip(before) {
-        let (codec, after) = me.decoded(sid).await;
-        assert!(
-            after > before,
-            "{what}: {sid}'s {codec} receive stream was rebuilt ({before} frames decoded, then {after})"
-        );
+    let never_rebuilt = async {
+        loop {
+            for (sid, last) in sids.iter().zip(&mut counts) {
+                let (codec, now) = me
+                    .decoded(sid)
+                    .await
+                    .unwrap_or_else(|| panic!("{what}: no inbound stats for {sid}"));
+                assert!(
+                    now >= *last,
+                    "{what}: {sid}'s {codec} receive stream was rebuilt ({last} frames decoded, then {now})"
+                );
+                *last = now;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    let drawing = async {
+        step.await;
+        for sid in sids {
+            me.drawn(sid, what).await;
+        }
+        // The poll reads the count at least once more after the last frame above.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    tokio::select! {
+        () = never_rebuilt => unreachable!("the poll only ends by failing"),
+        () = drawing => {}
     }
 }
 
@@ -324,7 +345,7 @@ async fn sharing_keeps_the_friends_screen(
     let friend = Peer::join(&url, &room, "friend", FRIENDS_TONE, friends_codec).await;
     friend.share().await;
     let sids = me.watch(&[(&friend, Kind::Screen)]).await;
-    let (codec, _) = me.decoded(&sids[0]).await;
+    let (codec, _) = me.decoded(&sids[0]).await.expect("inbound stats");
     let wanted = match friends_codec {
         ShareVideoCodec::H264 => "h264",
         ShareVideoCodec::Vp8 => "vp8",

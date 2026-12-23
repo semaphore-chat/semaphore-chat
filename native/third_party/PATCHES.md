@@ -84,7 +84,16 @@ step is read from libwebrtc's source and matches a 0.14.1 user's log line by lin
 (not `recvonly` or `inactive`), so receive streams aren't touched. `tests/share_while_watching.rs` in
 `semaphore-media-livekit` (run by `proof/test-voice.sh`, also in PR CI) watches a video while our
 share or camera starts and stops: every picture must go on, from a receive stream that was not
-rebuilt. On a rebase that loses this hunk, it fails.
+rebuilt. On a rebase that loses this hunk, it fails. `tests/start_bitrate_hint.rs` checks which
+sections get the hint, through `rtc_engine::munge_senders_start_bitrate` (feature
+`semaphore-test-hooks`); it needs no server.
+
+The first video offer therefore gives one payload type different parameters in different sections of
+the bundle. libwebrtc logs that as an error, "Bundled payload type collision: A BUNDLE group
+contains a codec collision between ...", and carries on. It refuses the description only with the
+field trial `WebRTC-SdpBundlePayloadTypeCollisionCheck`, which we don't set (Opus has the same
+mismatch in every offer). If a libwebrtc bump turns that check on, `set_local_description` fails and
+the first share or camera with it, so look for that line and the trial at each bump.
 
 ### Ours: the publisher connection's maximum bitrate
 
