@@ -431,6 +431,28 @@ describe('useChannelMembers (the chat screen’s members)', () => {
     expect(asked).toEqual([]);
   });
 
+  it('a restricted channel with role styles lists only its viewers and never asks who of the community is online', async () => {
+    const online = vi.fn();
+    server.use(
+      restrictedChannel(true),
+      http.get(`${BASE}/api/roles/community/c-1/styles`, () =>
+        HttpResponse.json({ roles: [{ id: 'r-mod', name: 'mod', position: 5, colour: '#ff0000', hoist: true, userIds: ['user-1', 'user-9'] }] }),
+      ),
+      http.get(`${BASE}/api/membership/community/c-1/online`, () => {
+        online();
+        return HttpResponse.json({ total: 0, truncated: false, members: [] });
+      }),
+      http.get(`${BASE}/api/membership/channel/ch-staff/viewers`, () => HttpResponse.json({ members: [membership(1), membership(2)] })),
+      bulkPresence({ 'user-1': true, 'user-9': true }),
+      noRooms(),
+    );
+    const { result } = renderChannelMembers({ id: 'ch-staff', isPrivate: true });
+    await waitFor(() => expect(result.current.groups.map((g) => g.title)).toEqual(['mod', 'Offline']));
+    expect(result.current.groups.flatMap((g) => g.members.map((m) => m.id))).toEqual(['user-1', 'user-2']);
+    expect(inGroup(result.current, 'role:r-mod')[0].colour).toBe('#ff0000');
+    expect(online).not.toHaveBeenCalled();
+  });
+
   it('a private channel whose list fails reports an error', async () => {
     server.use(
       memberPages(2),
