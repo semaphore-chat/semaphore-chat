@@ -160,6 +160,7 @@ export function RoomTile({
     return (
       <VideoTile
         {...video}
+        topLayer={tile.kind === 'screen'}
         action={
           <Stack direction="row" gap="xs" wrap>
             <Button
