@@ -242,6 +242,148 @@ pub struct ChannelOverwritesView {
     /// A read of the set is on its way: what is here may be from before the last change (after
     /// a refused save, say).
     pub rereading: bool,
+    /// The actions this server accepts in an override. `None` from a server that doesn't say (one
+    /// too old for View entries): offer no View controls and tell the user to update it.
+    pub overridable_actions: Option<Vec<String>>,
+    /// Whether the channel is private, as stored (the channel list's when the server doesn't
+    /// say).
+    pub is_private: bool,
+    /// Whether this user sees the channel now.
+    pub can_view: bool,
+    /// The channel is a voice channel, so the voice actions apply.
+    pub voice: bool,
+}
+
+/// One action of one target: allowed, denied, or left to what the person's roles give.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum OverrideState {
+    Allow,
+    #[default]
+    Inherit,
+    Deny,
+}
+
+/// Why some states of a control can't be chosen. These say what the server would refuse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LockReason {
+    /// "You need {action} to change this."
+    MissingAction,
+    /// "Only people who can see this channel can change who sees it."
+    CannotView,
+    /// "Only someone above this role can change it."
+    HigherRoleHasDeny,
+    /// "You can't deny this to a role at or above yours."
+    HigherRoleDeny,
+    /// "Only someone above this role can take this away."
+    OnlySourceAbove,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ControlLock {
+    pub disabled: bool,
+    /// Never `Inherit`.
+    pub blocked: Vec<OverrideState>,
+    pub reason: Option<LockReason>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MatrixRow {
+    pub action: String,
+    pub state: OverrideState,
+    pub lock: ControlLock,
+    /// For a role: what leaving this to inherit comes to. `None` for @everyone.
+    pub inherited_allowed: Option<bool>,
+    /// Roles at or above this user that would need an allow for this drafted deny to be saved
+    /// (`Core::allow_above`); empty when none.
+    pub needs_allow_for: Vec<String>,
+}
+
+/// "general", "chat" or "voice".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct MatrixGroup {
+    pub id: String,
+    pub rows: Vec<MatrixRow>,
+}
+
+/// `Core::access_matrix`: the advanced editor for one target.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessMatrix {
+    /// `None`: @everyone.
+    pub role_id: Option<String>,
+    pub groups: Vec<MatrixGroup>,
+    /// The target also has settings the groups don't list; they are kept.
+    pub hidden_settings: bool,
+    /// Something "Clear changes" would set back to inherit.
+    pub clearable: bool,
+}
+
+/// The stored state a draft started from.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessBase {
+    pub revision: Option<String>,
+    /// The stored privacy the server told us; `None` from an older server.
+    pub server_private: Option<bool>,
+    pub is_private: bool,
+    pub rows: Vec<OverwriteRow>,
+    /// What the stored rows are to this editor.
+    pub detected: DetectedPreset,
+    /// The preset value the server has stored.
+    pub saved: ChannelPreset,
+}
+
+/// A channel's permissions being edited: a preset choice (or the advanced editor's rows), who
+/// may see it, and the privacy. Start with `Core::access_draft`; what it amounts to is
+/// `Core::access_preview`; save it with `Core::save_channel_access`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessDraft {
+    pub channel_id: String,
+    pub preset: ChannelPreset,
+    pub post_role_ids: Vec<String>,
+    pub members_can_attach: bool,
+    /// Role View allows and denies.
+    pub view: Vec<OverwriteRow>,
+    /// Set by the advanced editor: the whole drafted set, in place of the preset choice.
+    pub rows: Option<Vec<OverwriteRow>>,
+    /// `None` while the Private switch is untouched.
+    pub is_private: Option<bool>,
+    pub base: AccessBase,
+}
+
+/// A role's place in "Roles that can see this channel".
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ViewRole {
+    pub role_id: String,
+    pub name: String,
+    pub checked: bool,
+    /// Can't be changed to the other state.
+    pub locked: bool,
+    pub reason: Option<LockReason>,
+}
+
+/// `Core::access_preview`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AccessPreview {
+    /// The set a save writes.
+    pub preset: ChannelPreset,
+    pub overwrites: Vec<OverwriteRow>,
+    /// Roles given an allow so they lose nothing.
+    pub kept_role_ids: Vec<String>,
+    pub dirty: bool,
+    pub is_private: bool,
+    pub privacy_changed: bool,
+    pub view_changed: bool,
+    /// The server can take View entries (`ChannelOverwritesView::overridable_actions`).
+    pub view_supported: bool,
+    /// Role names allowed and denied View by the set.
+    pub view_allowed: Vec<String>,
+    pub view_denied: Vec<String>,
+    /// Roles newly allowed View by this draft.
+    pub newly_allowed: Vec<String>,
+    /// The save would hide the channel from this user: the server refuses it.
+    pub hides_me: bool,
+    pub view_roles: Vec<ViewRole>,
+    /// Making a public channel private: how many on its list keep seeing it.
+    pub kept_on_list: Option<u32>,
 }
 
 /// What `Core::replace_channel_overwrites` sends: the whole set.

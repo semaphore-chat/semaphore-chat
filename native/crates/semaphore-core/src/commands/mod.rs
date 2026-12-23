@@ -42,6 +42,7 @@ pub mod messages;
 pub(crate) mod moderation;
 pub(crate) mod notify;
 pub mod onboarding;
+pub mod overwrites;
 mod permissions;
 mod profile;
 mod queries;
@@ -418,10 +419,18 @@ impl State {
         if key.op() == keys::ROLE_STYLES {
             let community_id = key.segments.get(1).cloned().unwrap_or_default();
             views.push(ViewKey::Members { community_id });
+            // A restricted channel's list waits for the styles too.
+            views.extend(self.private_member_views(None));
         }
         // The private members sheet joins the presence map, so its failure is its failed state.
         if key.op() == keys::PRESENCE {
             views.extend(self.private_member_views(None));
+        }
+        // Whose list a channel's member list shows waits for the capabilities, failed or not.
+        if key.op() == keys::CAPABILITIES {
+            views.push(ViewKey::Channels {
+                community_id: key.segments.get(1).cloned().unwrap_or_default(),
+            });
         }
         views
     }
@@ -510,6 +519,9 @@ impl State {
                 self.view_changed(ViewKey::Members { community_id: id });
             }
             keys::ROLE_STYLES => self.role_styles_changed(&id),
+            community_admin::admin_keys::VIEWERS => {
+                self.view_changed(ViewKey::PrivateMembers { channel_id: id });
+            }
             keys::PRESENCE => {
                 self.members_changed(None);
                 self.w2_presence_changed();

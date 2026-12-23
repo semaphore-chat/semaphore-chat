@@ -159,4 +159,29 @@ test.describe('Profiles on the Lounge', () => {
       await context.close();
     }
   });
+
+  test('home asked for again while the inbox is still loading: the inbox, not a blank page', async ({ browser, request }) => {
+    const user = await registerFreshUser(request);
+    await setNewDesign(request, user.token);
+    const { page, context } = await openSession(browser, user, WIDE);
+    try {
+      // The inbox's code arrives when the test says so (the dev server's module, or a build's chunk).
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(/\/InboxScreen[.-]/, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.goto('/#/');
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      await page.goto('/#/friends');
+      await page.goto('/#/');
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      release();
+      await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible(EVENTUAL);
+      await expect(page).toHaveURL(/#\/direct-messages$/);
+    } finally {
+      await context.close();
+    }
+  });
 });

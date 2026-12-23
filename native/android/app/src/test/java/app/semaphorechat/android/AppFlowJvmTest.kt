@@ -9,6 +9,7 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelIcon
 import app.semaphorechat.android.screens.ConnectFailure
+import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.CommunityAddStart
 import app.semaphorechat.android.screens.CommunityAddState
@@ -892,6 +893,47 @@ class AppFlowJvmTest {
     }
 
     @Test
+    fun aFriendRequestsTapOpensPendingForItsOwnAccountOnlyAndThroughARestore() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-friends").toFile()
+        val secrets = MemorySecrets()
+        val first = launch(dir, secrets, MemoryLastCommunity())
+        val me = try {
+            // On the sign-in screens there is no session for it.
+            first.model.openFriendRequests(FriendsTap(null))
+            signInThroughModel(first.model, url)
+            until("the signed-in Lounge") { (first.model.navigator.top as? Route.Community)?.id != null }
+            val me = (first.host.core().session() as SessionState.SignedIn).me.id
+            first.model.openFriendRequests(FriendsTap("another-account"))
+            assertTrue(first.model.navigator.top is Route.Community)
+            first.model.openFriendRequests(FriendsTap(me))
+            assertEquals(Route.Friends, first.model.navigator.top)
+            assertEquals(FriendsTab.Pending, first.model.store.friends.model.value.tab)
+            me
+        } finally {
+            first.close()
+        }
+
+        // The tap that started the app waits for the restore, another account's included.
+        for ((user, opens) in listOf(me to true, "another-account" to false)) {
+            val run = launch(dir, secrets, MemoryLastCommunity())
+            try {
+                run.model.openFriendRequests(FriendsTap(user))
+                until("the restored session") { run.host.core().session() is SessionState.SignedIn }
+                if (opens) {
+                    until("Friends") { run.model.navigator.top == Route.Friends }
+                } else {
+                    until("the Lounge") { run.model.navigator.top is Route.Community }
+                    assertTrue(run.model.navigator.stack.value.none { it == Route.Friends })
+                }
+            } finally {
+                run.close()
+            }
+        }
+    }
+
+    @Test
     fun aColdStartIsNotASessionEndButSigningOutIs() {
         assumeTrue("android.sh passes the fake server", server != null)
         val url = server!!
@@ -1053,6 +1095,8 @@ class AppFlowJvmTest {
     }
 
     private class Replies : ActionNotifier {
+        override fun friendRequestSending(action: FriendAction) = Unit
+        override fun friendRequestFailed(action: FriendAction, text: String) = Unit
         val sent = CopyOnWriteArrayList<String>()
         val failed = CopyOnWriteArrayList<ReplyFailure>()
         override fun replied(target: ActionTarget, text: String) {

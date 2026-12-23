@@ -45,6 +45,10 @@ pub(super) fn routes() -> Router<Arc<Inner>> {
             "/api/presence/community/{communityId}",
             get(community_presence),
         )
+        .route(
+            "/api/membership/channel/{channelId}/viewers",
+            get(viewers_of_channel),
+        )
         .route("/api/presence/users/bulk", get(bulk_presence))
         .route("/api/notifications/unread-count", get(notification_count))
         .route(
@@ -62,6 +66,9 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/community/mine") => "CommunityController_findAllMine",
         ("GET", "/api/channels/community/{communityId}") => {
             "ChannelsController_findAllForCommunity"
+        }
+        ("GET", "/api/membership/channel/{channelId}/viewers") => {
+            "MembershipController_findViewersForChannel"
         }
         ("GET", "/api/channels/community/{communityId}/mentionable") => {
             "ChannelsController_getMentionableChannels"
@@ -180,12 +187,25 @@ async fn channel_permissions(
     let pin = allows("PIN_MESSAGE");
     let delete_any = allows("DELETE_ANY_MESSAGE");
     let caps_overrides = lock(&inner.faults).channel_caps.clone();
+    let legacy = lock(&inner.faults).legacy_channel_permissions;
     let channels: Vec<ChannelCapabilitiesDto> = community
         .channels
         .iter()
+        // As the backend: a channel the caller can't view isn't listed.
+        .filter(|channel| crate::admin::sees(&inner, channel, &user))
         .map(|channel| {
+            let restricted = channel.is_private
+                || crate::lock(&inner.rbac)
+                    .overwrites
+                    .get(&channel.id)
+                    .is_some_and(|stored| {
+                        stored.rows.iter().any(|row| {
+                            row.deny
+                                .contains(&semaphore_wire::enums::RbacAction::ReadChannel)
+                        })
+                    });
             let mut caps = ChannelCapabilitiesDto {
-                restricted: Some(channel.is_private),
+                restricted: (!legacy).then_some(restricted),
                 attach: true,
                 channel_id: channel.id.clone(),
                 connect: true,
@@ -243,7 +263,18 @@ async fn members_of_community(
     };
     // W5-A: with the members added since.
     let all = crate::admin::members(&inner, &community_id);
-    let all = all.as_slice();
+    member_page(&inner, &community_id, &all, limit, &query)
+}
+
+/// One page of `all`, as both member lists page: by the last row's id.
+fn member_page(
+    inner: &Inner,
+    community_id: &str,
+    all: &[semaphore_wire::types::MembershipResponseDto],
+    limit: usize,
+    query: &std::collections::HashMap<String, String>,
+) -> Response {
+    let invalid = |message: &str| inner.error(400, "BAD_REQUEST", message, false);
     let start = match query.get("continuationToken") {
         Some(token) => match all.iter().position(|member| member.id == *token) {
             Some(index) => index + 1,
@@ -255,7 +286,7 @@ async fn members_of_community(
     let members: Vec<_> = all
         .iter()
         .skip(start)
-        .filter(|member| !crate::calls::is_kicked(&inner, &community_id, &member.user_id))
+        .filter(|member| !crate::calls::is_kicked(inner, community_id, &member.user_id))
         .take(limit)
         .cloned()
         .collect();
@@ -354,6 +385,39 @@ async fn community_presence(
             "idleUserIds": idle,
         }),
     )
+}
+
+/// `GET /membership/channel/:channelId/viewers`: who sees the channel, for someone who does and
+/// may read members.
+async fn viewers_of_channel(
+    State(inner): State<Arc<Inner>>,
+    headers: axum::http::HeaderMap,
+    Path(channel_id): Path<String>,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let me = inner.user_of(super::bearer_token(&headers));
+    let found = crate::admin::channel_of(&inner, &channel_id);
+    let Some((community, channel)) = found else {
+        return inner.error(404, "NOT_FOUND", "Channel not found", false);
+    };
+    // A server older than the route.
+    if lock(&inner.faults).legacy_channel_permissions {
+        return inner.error(404, "NOT_FOUND", "Cannot GET", false);
+    }
+    if !crate::rbac::allows(&inner, &me, &community.id, "READ_MEMBER")
+        || !crate::admin::sees(&inner, &channel, &me)
+    {
+        return inner.error(403, "FORBIDDEN", "Forbidden resource", false);
+    }
+    let limit = query
+        .get("limit")
+        .and_then(|raw| raw.parse::<usize>().ok())
+        .map_or(100, |limit| limit.clamp(1, 500));
+    let viewers: Vec<_> = crate::admin::members(&inner, &community.id)
+        .into_iter()
+        .filter(|member| crate::admin::sees(&inner, &channel, &member.user_id))
+        .collect();
+    member_page(&inner, &community.id, &viewers, limit, &query)
 }
 
 /// Only the online are listed; the idle ones are a subset of them.

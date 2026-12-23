@@ -210,6 +210,24 @@ class RoleColourTest(unittest.TestCase):
                         worst[name] = min(worst[name], ref.contrast(ref.parse(drawn), tint))
         self.assertEqual({k: round(v, 2) for k, v in worst.items()}, {"pressed": 3.8, "hoverOnFill": 3.18})
 
+    def test_hovered_rows_dip_and_text_reads_on_every_tint(self):
+        # The guide's other two figures: a hovered row mixes `text` in at `state.hover` and keeps the
+        # role colour; `text`, which the accent tints fall back to, stays readable on all of them.
+        state = json.loads((ROOT / "design" / "tokens.json").read_text(encoding="utf-8"))["state"]
+        hovered, text = 21.0, 21.0
+        for row in gen.role_vectors({"colour": ref.PARAMS}):
+            palette = ref.derive(row["base"], row["mode"], row["intensity"])
+            ink = ref.parse(palette["text"])
+            for under in ref.ROLE_SURFACES:
+                tint = _mixed(palette["text"], palette[under], state["hover"])
+                text = min(text, ref.contrast(ink, tint))
+                for name in ("pressed", "hoverOnFill"):
+                    text = min(text, ref.contrast(ink, _mixed(palette["accent"], palette[under], state[name])))
+                for drawn in row["colours"].values():
+                    hovered = min(hovered, ref.contrast(ref.parse(drawn), tint))
+        self.assertEqual(round(hovered, 2), 4.04)
+        self.assertGreaterEqual(text, 4.5)
+
 
 if __name__ == "__main__":
     unittest.main()

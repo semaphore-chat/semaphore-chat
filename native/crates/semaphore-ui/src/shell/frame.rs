@@ -33,7 +33,7 @@ use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
     ChannelKind, ChannelNotifyLevelView, ChannelPreset, ChannelRow, CommunityRow, LoadState,
-    NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
+    MemberSource, NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
@@ -708,25 +708,33 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> MembersIsland {
         let channel_id = self.nav.current().channel_id().map(str::to_owned);
-        // A private channel's members are its own: never the community's. Until the channel list
-        // is in, or when listing it failed, there is no safe list to show.
-        // What the list holds: the whole community's, or a private channel's own.
+        // A restricted channel's members are those who see it: never the whole community, its
+        // list or its count. Until the channel list is in, or when listing it failed, there is no
+        // safe list to show.
+        // What the list holds: the whole community's, or a restricted channel's own.
         let mut online = OnlineCount::default();
         let mut scope = community_id.to_owned();
+        let own_page;
         let (channels, list, truncated) = match self.source.channels(community_id) {
             Load::Loading => (Vec::new(), Cow::Owned(Load::Loading), false),
             Load::Failed(error) => (Vec::new(), Cow::Owned(Load::Failed(error)), false),
             Load::Ready(channels) => {
-                let private = channel_id
+                let source = channel_id
                     .as_deref()
-                    .is_some_and(|id| channels.iter().any(|row| row.id == id && row.is_private));
-                if private {
-                    let id = channel_id.as_deref().unwrap_or_default();
-                    scope = id.to_owned();
-                    (channels, Cow::Owned(self.source.channel_members(id)), false)
-                } else {
-                    online = page.online;
-                    (channels, Cow::Borrowed(&page.rows), page.truncated)
+                    .map(|id| (id, self.source.member_source(community_id, id)));
+                match source {
+                    Some((_, MemberSource::Pending)) => {
+                        (channels, Cow::Owned(Load::Loading), false)
+                    }
+                    Some((id, MemberSource::Channel)) => {
+                        scope = id.to_owned();
+                        own_page = self.source.channel_list(id);
+                        (channels, Cow::Borrowed(&own_page.rows), own_page.truncated)
+                    }
+                    Some((_, MemberSource::Community)) | None => {
+                        online = page.online;
+                        (channels, Cow::Borrowed(&page.rows), page.truncated)
+                    }
                 }
             }
         };

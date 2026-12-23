@@ -43,6 +43,12 @@ pub trait CommunitiesBackend: Send + Sync {
         limit: Option<i64>,
         continuation_token: Option<String>,
     ) -> BackendResult<wire::PaginatedMembershipsResponseDto>;
+    async fn membership_controller_find_viewers_for_channel(
+        &self,
+        channel_id: String,
+        limit: Option<i64>,
+        continuation_token: Option<String>,
+    ) -> BackendResult<wire::PaginatedMembershipsResponseDto>;
     async fn presence_controller_get_bulk_presence(
         &self,
     ) -> BackendResult<wire::BulkPresenceResponseDto>;

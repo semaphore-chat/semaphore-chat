@@ -132,6 +132,8 @@ const TYPING_IDLE: Duration = Duration::from_secs(5);
 struct CoreMentions {
     core: Arc<Core>,
     community_id: RefCell<Option<String>>,
+    /// The channel on screen: people who can't see it aren't suggested.
+    channel_id: RefCell<Option<String>>,
     dm_id: RefCell<Option<String>>,
 }
 
@@ -143,9 +145,16 @@ impl MentionSource for CoreMentions {
         let Some(community_id) = self.community_id.borrow().clone() else {
             return Vec::new();
         };
-        let mut candidates = self
-            .core
-            .mention_candidates(community_id.clone(), query.to_owned());
+        let mut candidates = match self.channel_id.borrow().clone() {
+            Some(channel_id) => self.core.channel_mention_candidates(
+                community_id.clone(),
+                channel_id,
+                query.to_owned(),
+            ),
+            None => self
+                .core
+                .mention_candidates(community_id.clone(), query.to_owned()),
+        };
         candidates.extend(
             self.core
                 .mention_candidates(community_id, format!("#{query}")),
@@ -265,6 +274,7 @@ impl ConversationPane {
             mentions: Rc::new(CoreMentions {
                 core: core.clone(),
                 community_id: RefCell::new(None),
+                channel_id: RefCell::new(None),
                 dm_id: RefCell::new(None),
             }),
             core,
@@ -429,6 +439,7 @@ impl ConversationPane {
         let community_changed = self.community_id != community_id;
         self.channel = channel;
         *self.mentions.community_id.borrow_mut() = community_id.clone();
+        *self.mentions.channel_id.borrow_mut() = self.channel.as_ref().map(|row| row.id.clone());
         *self.mentions.dm_id.borrow_mut() = dm_id;
         *self.media.community.borrow_mut() = community_id.clone();
         self.community_id = community_id;
@@ -1074,11 +1085,13 @@ impl ConversationPane {
                     }
                 }
             }
-            // A community's mention groups arrived, or a DM's members: suggestions the composer
-            // asked for and found missing.
-            CoreEvent::ViewChanged {
-                view: ViewKey::AliasGroups { .. },
-            } => self.refresh_composer(cx),
+            // A community's mention groups arrived, or who sees the channel on screen:
+            // suggestions the composer asked for and found missing.
+            CoreEvent::ViewChanged { view }
+                if suggestions_arrived(view, self.channel_id().as_deref()) =>
+            {
+                self.refresh_composer(cx)
+            }
             // A DM's members, or my block list: suggestions, and whether the partner is blocked.
             CoreEvent::ViewChanged {
                 view: ViewKey::DirectMessages | ViewKey::Friends,
@@ -1411,6 +1424,15 @@ impl Render for ConversationPane {
             .child(pane)
             .children(picker)
             .children(self.announce.node("pane-announcer", Live::Polite))
+    }
+}
+
+/// Whether a changed view may answer suggestions the composer asked for and found missing.
+fn suggestions_arrived(view: &ViewKey, channel: Option<&str>) -> bool {
+    match view {
+        ViewKey::AliasGroups { .. } => true,
+        ViewKey::PrivateMembers { channel_id } => channel == Some(channel_id.as_str()),
+        _ => false,
     }
 }
 
@@ -2376,6 +2398,20 @@ mod tests {
             "the main box reopens without stealing focus"
         );
         assert!(!composer_focus(&rig, cx, &main));
+    }
+
+    #[test]
+    fn suggestions_that_arrive_late_reach_the_composer() {
+        let viewers = |channel: &str| ViewKey::PrivateMembers {
+            channel_id: channel.into(),
+        };
+        assert!(suggestions_arrived(&viewers("ch1"), Some("ch1")));
+        assert!(!suggestions_arrived(&viewers("ch2"), Some("ch1")));
+        assert!(!suggestions_arrived(&viewers("ch1"), None));
+        let groups = ViewKey::AliasGroups {
+            community_id: "c1".into(),
+        };
+        assert!(suggestions_arrived(&groups, Some("ch1")));
     }
 
     #[test]
