@@ -308,6 +308,49 @@ person would change colour. The generator refuses any other list.
 All nine take the dark initials at 4.5:1 or more in both modes, so the Avatar
 shows them exactly as listed.
 
+### Role colours
+
+A community role can have a colour. The role stores the hex its admin chose,
+and **a screen never draws that hex**: navy on a dark theme or pale yellow on a
+light one cannot be read, and each user chooses their own theme. Pass it
+through the role-colour function first, with the user's own palette and mode:
+
+|Client|Function|
+|---|---|
+|Web|`roleColour(hex, palette, mode)` in `frontend/src/theme/derive/roleColour.ts`|
+|Desktop|`semaphore_design::role_colour(hex, &palette, mode)`|
+|Android|`roleColour(hex, palette, mode)` over the FFI|
+
+The function converts the hex to OKLCH and moves its lightness in steps of
+0.002, lighter in dark mode and darker in light mode, until it reaches 4.5 on
+ground, surface and fill. A colour that already does stays as it is. The hue is
+kept, so black turns grey in dark mode and two dark blues may look alike.
+Anything but `#rrggbb` gives nothing, and the caller uses `text`.
+
+- **Use it when** you draw the name of a person who has a coloured role (a
+  message author, a reply quote, a search or pin result, a member row), or the
+  dot on a role pill.
+- **Do not use it when** you would paint a background with it, or in DMs, on
+  voice member names, mentions, webhooks, avatars or group headings. An
+  offline name stays dim. Colour is never the only sign: the role's name is in
+  the heading or on the pill.
+- **Mentioned and highlighted message rows draw the name in `text`.** Those
+  rows mix accent into the surface, and over the shared vectors the lowest
+  contrast of a role colour there is 3.80 on a mentioned row and 3.18 on a
+  highlighted one, under 4.5.
+  A plain row under the pointer also dips, to 4.04; the rule does not cover
+  that passing state, and the name keeps its colour there.
+
+On the web a screen gets the drawn colour from the kit's `useRoleColour(hex)`, which caches it per palette, and
+passes it on as `authorColour` (MessageRow, MessageQuote), `primaryColour` (ListRow) or `dotColour` (Pill).
+
+The presets an editor offers are the nine [people colours](#people-colours),
+next to free hex and "No colour". A saved role keeps its own hex.
+`design/gen/colour_ref.py` (`role_colour`) is the reference, and
+`design/vectors/role-colour.json` holds the test vectors every client matches.
+The search costs up to half a millisecond on the web: work a colour out once per
+palette and keep it, never once per row.
+
 ## Rules
 
 1. **Never write a hex colour or a pixel number on a screen.** Pick the role

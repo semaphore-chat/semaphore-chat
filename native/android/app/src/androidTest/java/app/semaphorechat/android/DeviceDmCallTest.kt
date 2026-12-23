@@ -29,14 +29,12 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.kit.voice.IncomingCallText
 import app.semaphorechat.android.screens.CallStatus
 import app.semaphorechat.android.screens.DmCallText
 import app.semaphorechat.android.screens.Route
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.After
@@ -157,22 +155,8 @@ class DeviceDmCallTest {
     }
 
     private fun control(server: String, name: String, json: String): JSONObject {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name: ${response.substringBefore("\r\n")}", response.substringBefore("\r\n").contains(" 200 "))
-            val text = response.substringAfter("\r\n\r\n").trim()
-            return if (text.startsWith("{")) JSONObject(text) else JSONObject()
-        }
+        val text = fakeControl(server, name, json).trim()
+        return if (text.startsWith("{")) JSONObject(text) else JSONObject()
     }
 
     /** Pushes a DM call payload the fake server builds and encrypts, through the fake distributor. */

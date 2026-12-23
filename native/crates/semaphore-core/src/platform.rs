@@ -327,6 +327,48 @@ pub trait MediaEngine: Send + Sync {
     /// W4: stops the soundboard sound playing, if any.
     fn stop_soundboard(&self) {}
 
+    /// Whether this engine can play soundboard sounds itself, from the server's events (#1309).
+    /// False by default: core then doesn't offer it when it asks for a call's token, and the
+    /// server keeps the old way (`play_soundboard`'s track) for calls this client is in.
+    fn plays_sound_events(&self) -> bool {
+        false
+    }
+
+    /// Plays one sound of an event into our own speakers only, never into the call: deafen, the
+    /// soundboard volume, `identity`'s voice volume and "Mute soundboard" apply to it, and change
+    /// it while it plays. `bytes` is the sound's file; the engine may keep what it decodes by
+    /// `file_id`. Sounds of different `play_id`s overlap. Returns once it has started, with its
+    /// length in milliseconds; `None` when it doesn't play because it was stopped, or wasn't ready
+    /// within `start_within_ms` of this call. Ending the call stops it.
+    async fn play_sound_event(
+        &self,
+        _play_id: String,
+        _identity: String,
+        _file_id: String,
+        _bytes: Vec<u8>,
+        _start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError> {
+        Err(CoreError::Unavailable {
+            what: "soundboard".into(),
+        })
+    }
+
+    /// Stops the event sound `play_id`, started or starting.
+    fn stop_sound_event(&self, _play_id: String) {}
+
+    /// The soundboard's overall volume, 0 to 100 (100 by default). Remembered across calls. Also
+    /// for other people's `soundboard` tracks.
+    fn set_soundboard_volume(&self, _percent: u32) {}
+
+    /// "Mute soundboard" for one person, by identity. Remembered across calls.
+    fn set_soundboard_muted(&self, _identity: String, _muted: bool) {}
+
+    /// Whether `play_soundboard` can send its track in the call right now (the room lets us
+    /// publish it): sent with a press as `canSendTrack`.
+    fn can_send_soundboard_track(&self) -> bool {
+        false
+    }
+
     /// W4: how loud this participant plays here, 0 to 200 percent (100 is as sent). Remembered
     /// across calls, like the other setters.
     fn set_participant_volume(&self, _identity: String, _percent: u32) {}

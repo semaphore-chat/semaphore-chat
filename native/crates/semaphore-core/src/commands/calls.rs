@@ -24,6 +24,7 @@ use std::sync::Arc;
 
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
+use crate::commands::soundboard_events::{SoundFiles, Sounds};
 use crate::model::{
     Conversation, ErrorView, IncomingCallView, JoinFailure, JoinFailureClass, LoadState,
     LocalShare, MediaDiagnostics, MessageLink, NotificationKind, OsNotification, PushedCallRing,
@@ -154,8 +155,10 @@ pub struct W4State {
     pub(crate) answering: Option<Answering>,
     /// The call that rang here last, by DM, once it stopped ringing (`State::w4_seen`).
     pub(crate) stopped: HashMap<String, StoppedRing>,
-    /// Soundboard files read so far, by file id. A sound is at most 1 MiB.
-    pub(crate) sound_bytes: HashMap<String, Vec<u8>>,
+    /// Soundboard files read so far (`commands/soundboard_events.rs`).
+    pub(crate) sound_files: SoundFiles,
+    /// The sounds playing in the call, and what decides them.
+    pub(crate) sounds: Sounds,
     /// The sound starting now, with its community.
     pub(crate) sound_playing: Option<(String, String)>,
     /// Why the last play failed, with its community.
@@ -816,6 +819,7 @@ impl State {
 
         self.w4_roster();
         self.w4_server_mute();
+        self.w4_sounds();
         self.w4_replay();
     }
 

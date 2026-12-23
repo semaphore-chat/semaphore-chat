@@ -24,6 +24,9 @@ every registered output through the `OUTPUTS` mapping:
 |`frontend/src/kit/icons/generated.ts`|web client (`export const iconNodes`, the shape elements; `IconName`, `iconNames`)|
 |`native/crates/semaphore-design/src/lounge_icons.rs`|Rust client (`LoungeIcon`: `ALL`, `name`, `asset_path`, `svg`)|
 |`native/crates/semaphore-design/assets/lucide/<file>.svg`|Rust client (one asset per icon, `currentColor` replaced by `#000`)|
+|`design/vectors/role-colour.json`|the shared role-colour vectors (`colour_ref.role_colour`), the contract for the ports|
+|`frontend/src/theme/generated/roleColourVectors.ts`|web client (`export const roleColourVectors`, the same data)|
+|`native/crates/semaphore-design/src/role_colour_vectors.rs`|Rust client (the same data, test-only)|
 |`design/vectors/behaviour.json`|the shared behaviour vectors, the contract for the reducer ports|
 |`frontend/src/kit/behaviour/generated/vectors.ts`|web client (`export const behaviourVectors`, the same data)|
 |`native/crates/semaphore-design/src/behaviour_vectors.rs`|Rust client (the same data as canonical JSON strings, test-only)|

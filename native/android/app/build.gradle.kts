@@ -97,6 +97,11 @@ android {
         // open_source_licences.txt, written by openSourceLicences below.
         assets.srcDir(layout.buildDirectory.dir("generated/licenceAssets"))
     }
+
+    // The device tests' fake-server control request, so a JVM test reaches it too (FakeControlTest).
+    sourceSets.getByName("test") {
+        java.srcDir("src/androidTest/java/app/semaphorechat/android/fakecontrol")
+    }
 }
 
 /**

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, Text, type RowActionsRequest } from '../../kit';
+import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, Text, useRoleColour, type RowActionsRequest } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
 const noop = () => undefined;
@@ -278,5 +278,34 @@ export const HoverReplacesLight = () => (
     <div style={{ width: 320 }}>
       <HoverReplacesBody />
     </div>
+  </KitStage>
+);
+
+function Named({ name, colour, ...rest }: { name: string; colour: string; selected?: boolean; muted?: boolean }) {
+  return <ListRow size="lg" primary={name} primaryColour={useRoleColour(colour)} primarySuffix=" · 14:05" secondary="a message" onClick={noop} {...rest} />;
+}
+
+const RoleColourRows = () => (
+  <div style={{ width: 288, maxWidth: '100%' }}>
+    <Island padding="md">
+      <Named name="Pink" colour="#FF8FB8" />
+      <Named name="Near black" colour="#050505" />
+      <Named name="Near white" colour="#fafafa" />
+      <Named name="Selected keeps the accent ink" colour="#FF8FB8" selected />
+      <Named name="Muted keeps the dim ink" colour="#FF8FB8" muted />
+    </Island>
+  </div>
+);
+
+/** A coloured name (`primaryColour`) before the row's own words (`primarySuffix`), as search results and pins draw it. */
+export const RoleColours = () => (
+  <KitStage mode="dark">
+    <RoleColourRows />
+  </KitStage>
+);
+
+export const RoleColoursLight = () => (
+  <KitStage mode="light">
+    <RoleColourRows />
   </KitStage>
 );

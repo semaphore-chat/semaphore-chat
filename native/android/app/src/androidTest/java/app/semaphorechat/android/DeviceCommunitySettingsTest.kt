@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.kit.chat.ReactionText
 import app.semaphorechat.android.kit.chat.ImageLoad
 import android.content.ClipDescription
@@ -72,14 +73,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import uniffi.semaphore.ChannelPreset
-import uniffi.semaphore.OverwritesDraft
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -157,22 +154,9 @@ class DeviceCommunitySettingsTest {
         compose.onNode(matcher).performScrollTo()
     }
 
-    /** The fake server's control API, over a plain socket. */
+    /** The fake server's control API ([fakeControl]). */
     private fun control(server: String, name: String, json: String) {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name: $response", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
-        }
+        fakeControl(server, name, json)
     }
 
     private fun closeAndAwaitDetach(scenario: ActivityScenario<MainActivity>) {
@@ -330,6 +314,16 @@ class DeviceCommunitySettingsTest {
             waitFor(hasText(ChannelPermissionsText.POSTERS))
             compose.onNode(preset(PresetCard.ReadOnly)).assertIsSelected()
 
+            // The advanced page edits the same draft; Back keeps it, Reset drops it.
+            tap(hasTestTag(ChannelPermissionsTags.ADVANCED))
+            waitFor(hasTestTag(ChannelPermissionsTags.action("CREATE_REACTION")))
+            tap(hasContentDescription("Allow") and hasAnyAncestor(hasTestTag(ChannelPermissionsTags.action("PIN_MESSAGE"))))
+            waitFor(hasTestTag(SettingsTags.SAVE))
+            back(owner)
+            waitFor(hasTestTag(SettingsTags.SAVE))
+            tap(hasTestTag(SettingsTags.RESET))
+            gone(hasTestTag(SettingsTags.SAVE))
+
             // Back to Normal.
             tap(preset(PresetCard.Normal))
             tap(hasTestTag(SettingsTags.SAVE))
@@ -343,7 +337,11 @@ class DeviceCommunitySettingsTest {
             val id = channelId
             val core = SemaphoreHost.current()?.host?.core()
             if (id != null && core != null) {
-                runCatching { runBlocking { core.replaceChannelOverwrites(id, OverwritesDraft(ChannelPreset.NORMAL, emptyList(), null)) } }
+                runCatching {
+                    runBlocking {
+                        core.accessDraft(id)?.let { core.saveChannelAccess(it.copy(preset = ChannelPreset.NORMAL, membersCanAttach = true, view = emptyList(), rows = emptyList())) }
+                    }
+                }
             }
             closeAndAwaitDetach(owner)
         }
