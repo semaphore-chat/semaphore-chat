@@ -39,6 +39,10 @@ on:
         description: 'Build and ship the native clients (off: Electron only, feed untouched)'
         type: boolean
         default: true
+      electron_source_ref:
+        description: 'Build Electron from this branch, tag or SHA (empty: ELECTRON_SOURCE_REF)'
+        type: string
+        required: false
   pull_request:
     paths:
       - '.github/workflows/release.yml'
@@ -66,6 +70,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # The branch, tag or commit SHA the Electron app is built from; everything else, the version
+  # included, comes from the released commit. Empty: Electron is built from that commit too.
+  ELECTRON_SOURCE_REF: ''
+
 jobs:
   prepare:
     name: Version and mode
@@ -79,6 +88,7 @@ jobs:
       publish: ${{ steps.meta.outputs.publish }}
       include_native: ${{ steps.meta.outputs.include_native }}
       previous: ${{ steps.meta.outputs.previous }}
+      electron_source_ref: ${{ steps.meta.outputs.electron_source_ref }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -95,6 +105,7 @@ jobs:
           REF_TYPE: ${{ github.ref_type }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_NATIVE: ${{ inputs.include_native }}
+          INPUT_SOURCE_REF: ${{ inputs.electron_source_ref }}
         run: |
           set -euo pipefail
           include_native=true
@@ -131,6 +142,9 @@ jobs:
               || { echo "::error::version '$version' is not a semantic version"; exit 1; }
           fi
           tag="v$version"
+          electron_source_ref="${INPUT_SOURCE_REF:-$ELECTRON_SOURCE_REF}"
+          [[ "$electron_source_ref" =~ ^[A-Za-z0-9._/-]*$ ]] \
+            || { echo "::error::the Electron source ref is not a branch, tag or commit SHA"; exit 1; }
           # native-v* is the retired native-only release path; its tags (native-v0.1.0, native-v0.1.1)
           # still exist. One version, one build: such a tag of this version would clash with it.
           if git rev-parse --quiet --verify "refs/tags/native-v$version" >/dev/null; then
@@ -146,12 +160,14 @@ jobs:
             echo "publish=$publish"
             echo "include_native=$include_native"
             echo "previous=$previous"
+            echo "electron_source_ref=$electron_source_ref"
           } >> "$GITHUB_OUTPUT"
           {
             echo "### Release $version"
             echo "- tag: \`$tag\` (previous: \`${previous:-none}\`)"
             echo "- publishes: **$publish**"
             echo "- native: **$include_native**"
+            echo "- Electron source: \`${electron_source_ref:-the released commit}\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
   electron:
@@ -166,6 +182,7 @@ jobs:
     with:
       version: ${{ needs.prepare.outputs.version }}
       platforms: all
+      source_ref: ${{ needs.prepare.outputs.electron_source_ref }}
 
   native:
     name: Native

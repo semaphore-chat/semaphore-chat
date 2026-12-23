@@ -84,6 +84,18 @@ git tag helm-v1.0.1 && git push origin helm-v1.0.1
 
 Go to GitHub Actions, select the workflow, click "Run workflow", optionally specify a version.
 
+## Building Electron from another branch
+
+A release can build the desktop app from a different branch than the one you tag. Everything else (server, web, native, release notes) still comes from the tag.
+
+- **To set it:** put a branch, tag or commit SHA in `ELECTRON_SOURCE_REF` at the top of `.github/workflows/release.yml`, and commit that before tagging. Empty (the default) builds Electron from the tagged commit.
+- **To try a ref without committing:** `gh workflow run release.yml -f version=X.Y.Z -f electron_source_ref=<ref>`. This is a dry run and publishes nothing.
+- **Version:** the app, `latest.yml`, `latest-linux.yml` and the file names take the release's version, whatever that branch's `package.json` says.
+- **What the branch must keep:** the `frontend/package.json` build scripts, the artifact names in `frontend/electron-builder.yml` (the release refuses any other set of files) and the `ELECTRON_SMOKE_OK` smoke marker. The workflow steps and Node version come from the tagged commit.
+- **Which commit was built:** the ref is resolved once per run, and the commit is in the run's summary. A ref that doesn't exist fails the first Electron job.
+- **Changelog:** the release notes come from the tagged commit, so describe the branch's fixes in its `CHANGELOG.md`.
+- **Electron-only re-release:** an `electron-v*` tag ignores `ELECTRON_SOURCE_REF` and builds the tagged commit, so put the tag on a commit of that branch.
+
 ## Release Artifacts
 
 ### GitHub Release (Electron)
