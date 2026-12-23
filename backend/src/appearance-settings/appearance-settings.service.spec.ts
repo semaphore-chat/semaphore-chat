@@ -44,7 +44,7 @@ describe('AppearanceSettingsService', () => {
     baseColor: '#8e75ff',
     accentColor: 'purple',
     matchSystem: false,
-    newDesign: false,
+    newDesign: true,
     loadRemoteContent: true,
   };
 
@@ -81,7 +81,7 @@ describe('AppearanceSettingsService', () => {
   });
 
   describe('getUserSettings', () => {
-    it('creates a new row with the violet base, purple accent and both flags off', async () => {
+    it('creates a new row with the violet base, purple accent, match system off and the new design on', async () => {
       upsert.mockResolvedValue(mockSettings);
 
       const result = await service.getUserSettings('user-1');

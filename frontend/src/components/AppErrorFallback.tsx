@@ -90,7 +90,7 @@ export const NewDesignErrorFallback: React.FC<NewDesignErrorFallbackProps> = ({ 
     </Typography>
     <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
       <Button variant="contained" color="primary" onClick={onBack}>
-        Back to the current design
+        Use the old design
       </Button>
       <Button variant="outlined" onClick={onRetry}>
         Try again

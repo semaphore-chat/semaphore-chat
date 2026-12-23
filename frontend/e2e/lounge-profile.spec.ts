@@ -130,9 +130,9 @@ test.describe('Profiles on the Lounge', () => {
     try {
       // Sign-in goes to `/`, which the inbox replaces once the account's design is known.
       await page.goto('/#/login');
-      await page.getByRole('textbox', { name: 'Username' }).fill(world.member.username);
-      await page.getByRole('textbox', { name: 'Password' }).fill(world.member.password);
-      await page.getByRole('button', { name: 'Login' }).click();
+      await page.locator('input[name="username"]').fill(world.member.username);
+      await page.locator('input[name="password"]').fill(world.member.password);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
 

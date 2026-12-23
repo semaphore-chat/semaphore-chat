@@ -1,8 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render } from '@testing-library/react';
+import { act, render } from '@testing-library/react';
 import { ACCENT_PRIMARY } from '@semaphore-chat/shared';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import { useAppearance, type Appearance } from '../../hooks/useAppearance';
+import { useAppearance, useAppearanceSettings, type Appearance } from '../../hooks/useAppearance';
+import { readDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { STORAGE_KEY } from '../../theme/constants';
 
 let appearance: Appearance;
@@ -19,6 +20,22 @@ describe('useAppearance', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it('setting the new design drops this tab\'s design preview (the new Settings switch)', () => {
+    setDesignPreview('classic');
+    let setNewDesign: (on: boolean) => void = () => {};
+    function SettingsProbe() {
+      setNewDesign = useAppearanceSettings().setNewDesign;
+      return null;
+    }
+    render(
+      <ThemeProvider>
+        <SettingsProbe />
+      </ThemeProvider>,
+    );
+    act(() => setNewDesign(false));
+    expect(readDesignPreview()).toBeNull();
   });
 
   it('reports the stored base colour, mode, intensity and new-design flag', () => {

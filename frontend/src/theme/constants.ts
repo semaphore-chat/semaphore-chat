@@ -84,5 +84,19 @@ export const defaultSettings: ThemeSettings = {
   intensity: 'minimal',
   baseColor: ACCENT_PRIMARY.teal,
   matchSystem: false,
-  newDesign: false,
+  newDesign: true,
 };
+
+/**
+ * Marks a cached theme entry (localStorage) written since the new design became the default. An entry without it
+ * holds the old default's `newDesign: false`, which says nothing about what the user wants, so it is ignored;
+ * a `false` written with the mark is the user's own choice.
+ */
+export const NEW_DESIGN_CACHE_VERSION = 2;
+
+/** `newDesign` as a stored theme entry holds it, or the default. */
+export function storedNewDesign(stored: Record<string, unknown>): boolean {
+  return stored.newDesignVersion === NEW_DESIGN_CACHE_VERSION && typeof stored.newDesign === 'boolean'
+    ? stored.newDesign
+    : defaultSettings.newDesign;
+}

@@ -3,7 +3,6 @@ import {
   BOTTOM_CHROME_ORDER,
   TOAST_PRIORITY,
   useBottomChromeOffset,
-  useHasChromeItem,
   useMeasuredChromeItem,
   useSnackbarGap,
   useToastPlacement,
@@ -23,27 +22,22 @@ const MAX_WIDTH = 400;
 
 /**
  * The classic shell's floating offer. One snackbar at a time (BottomChromeContext); it also waits while another banner
- * is on screen (the "new design" strip, a web or desktop app update). With `givesWayToNewDesign` it also stays away
- * while the account has the new design on, because this shell is about to be replaced: true in a browser only, as
- * the desktop app keeps this shell (shell/chooseShell.ts).
+ * is on screen (a web or desktop app update).
  *
  * `covered` keeps the offer in place but unseen, under a dialog it opened, so focus can return to its button.
  */
 export const ClassicOffer: React.FC<{
   wanted: boolean;
   testId: string;
-  givesWayToNewDesign?: boolean;
   covered?: boolean;
   children: React.ReactNode;
-}> = ({ wanted: offered, testId, givesWayToNewDesign = false, covered = false, children }) => {
-  const newDesignStrip = useHasChromeItem('new-design-strip');
+}> = ({ wanted: offered, testId, covered = false, children }) => {
   const design = useNewDesignSwitch();
   const webUpdate = useWebUpdate();
   const appUpdate = useAppUpdate().state !== 'none';
-  // The strip waits for the account's settings, so wait with it rather than show first and be covered.
+  // Wait for the account's settings rather than show first and vanish with the shell.
   const settling = design !== null && !design.serverSettingsApplied;
-  const switching = givesWayToNewDesign && design?.newDesign === true;
-  const wanted = offered && !newDesignStrip && !settling && !switching && webUpdate === null && !appUpdate;
+  const wanted = offered && !settling && webUpdate === null && !appUpdate;
   const isMyTurn = useToastQueue('native-app', TOAST_PRIORITY.INSTALL, wanted);
   const open = wanted && isMyTurn;
   const placement = useToastPlacement();
@@ -87,7 +81,7 @@ export const ClassicOffer: React.FC<{
 const NativeAppSnackbar: React.FC = () => {
   const nudge = useNativeAppNudge();
   return (
-    <ClassicOffer wanted={nudge !== null} testId="native-app-offer" givesWayToNewDesign>
+    <ClassicOffer wanted={nudge !== null} testId="native-app-offer">
       {nudge && <NativeAppCard download={nudge.download} onDismiss={nudge.dismiss} />}
     </ClassicOffer>
   );

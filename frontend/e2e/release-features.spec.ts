@@ -17,6 +17,9 @@ import {
 } from './fixtures';
 import type { Page } from '@playwright/test';
 
+// Classic shell: its channel editor, composer notice and message toolbar (the new design's: lounge-release.spec.ts).
+test.use({ classicShell: true });
+
 const messageList = (page: Page) => page.getByRole('list', { name: 'Messages' });
 
 /** Owner side: community settings -> the channel's Edit dialog -> Permissions tab. */
@@ -43,7 +46,7 @@ async function savePreset(page: Page, preset: RegExp) {
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('Release smoke: channel permission presets', () => {
-  test('Announcement preset: icon, read-only member, admin posts, back to Normal @smoke', async ({
+  test('Announcement preset: icon, read-only member, admin posts, back to Normal', async ({
     browser,
     request,
   }, testInfo) => {
@@ -150,7 +153,7 @@ test.describe('Release smoke: live permission changes', () => {
 });
 
 test.describe('Release smoke: #channel mentions', () => {
-  test('a member mentions a channel with #name and it renders as a link @smoke', async ({
+  test('a member mentions a channel with #name and it renders as a link', async ({
     browser,
     request,
   }, testInfo) => {
@@ -192,7 +195,7 @@ test.describe('Release smoke: #channel mentions', () => {
     }
   });
 
-  test('a private channel mentioned by an admin reads "#private-channel" for a member @smoke', async ({
+  test('a private channel mentioned by an admin reads "#private-channel" for a member', async ({
     browser,
     request,
   }, testInfo) => {
@@ -241,7 +244,7 @@ test.describe('Release smoke: #channel mentions', () => {
 });
 
 test.describe('Release smoke: message authorization', () => {
-  test('a member cannot edit or delete someone else\'s message, in the UI or the API @smoke', async ({
+  test('a member cannot edit or delete someone else\'s message, in the UI or the API', async ({
     browser,
     request,
   }, testInfo) => {
