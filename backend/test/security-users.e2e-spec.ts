@@ -861,7 +861,7 @@ describe('Authorization of voice, DMs, users and push (e2e)', () => {
       });
       await app
         .get(NotificationsService)
-        .processThreadReplyNotifications(reply, parent.id, a.id);
+        .processMessageForNotifications({ ...reply, spans: [] });
       expect(await notifiedFor(leaver, reply.id)).toBe(0);
 
       await seedMessage(a.id, { directMessageGroupId: groupId }, 'newer');

@@ -91,9 +91,17 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
   locationRef.current = location;
 
   const navigateToNotification = useCallback(
-    (notification: { communityId?: string | null; channelId?: string | null; directMessageGroupId?: string | null }) => {
+    (notification: {
+      communityId?: string | null;
+      channelId?: string | null;
+      directMessageGroupId?: string | null;
+      parentMessageId?: string | null;
+    }) => {
       if (notification.communityId && notification.channelId) {
-        navigate(`/community/${notification.communityId}/channel/${notification.channelId}`);
+        // A thread reply is not in the channel's timeline: open its thread
+        const parent = notification.parentMessageId;
+        const thread = parent ? `?highlight=${parent}&thread=${parent}` : '';
+        navigate(`/community/${notification.communityId}/channel/${notification.channelId}${thread}`);
       } else if (notification.directMessageGroupId) {
         navigate(`/direct-messages?group=${notification.directMessageGroupId}`);
       }
@@ -149,6 +157,7 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
       channelId: payload.channelId,
       communityId: payload.communityId,
       directMessageGroupId: payload.directMessageGroupId,
+      parentMessageId: payload.parentMessageId,
     };
     expectMessageAlert(data);
 

@@ -495,3 +495,30 @@ describe('message alerts before the settings have loaded (#1479)', () => {
     await answer(null);
   });
 });
+
+describe('a click on an alert about a thread reply', () => {
+  it('opens the channel with the thread', async () => {
+    let click: (id: string) => void = () => {};
+    setElectronAPIOverride(
+      createFakeElectronAPI({
+        onNotificationClick: (callback: (id: string) => void) => {
+          click = callback;
+          return () => {};
+        },
+      }),
+    );
+    const { emit, path } = setup();
+    const payload = message({
+      type: NotificationType.USER_MENTION,
+      channelId: 'c-1',
+      communityId: 'co-1',
+      directMessageGroupId: null,
+      parentMessageId: 'p-1',
+    });
+
+    await emit(ServerEvents.NEW_NOTIFICATION, payload);
+    act(() => click(payload.notificationId));
+
+    expect(path()).toBe('/community/co-1/channel/c-1?highlight=p-1&thread=p-1');
+  });
+});

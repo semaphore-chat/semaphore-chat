@@ -33,6 +33,12 @@ describe('swPush', () => {
       ).toBe('#/community/c1/channel/ch1');
     });
 
+    it("opens a thread reply's thread", () => {
+      expect(
+        getNavigationHash({ communityId: 'c1', channelId: 'ch1', parentMessageId: 'p1' }),
+      ).toBe('#/community/c1/channel/ch1?highlight=p1&thread=p1');
+    });
+
     it('builds a DM hash when only a directMessageGroupId is present', () => {
       expect(getNavigationHash({ directMessageGroupId: 'g1' })).toBe(
         '#/direct-messages/g1',

@@ -1,0 +1,299 @@
+import { randomUUID } from 'crypto';
+import { getQueueToken } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import * as request from 'supertest';
+import { DatabaseService } from '@/database/database.service';
+import {
+  LINK_PREVIEWS_QUEUE,
+  MESSAGE_FANOUT_QUEUE,
+} from '@/jobs/jobs.constants';
+import { NotificationsService } from '@/notifications/notifications.service';
+import {
+  createE2eApp,
+  E2eApp,
+  loginUser,
+  registerUser,
+  resetDatabase,
+  seedInstanceInvite,
+} from './helpers/e2e-app';
+
+/**
+ * What each kind of message does: who is notified (and how), whether it is
+ * read for its author, and whether link previews are queued.
+ *
+ * author   writes the messages that get replies
+ * replier  writes the replies
+ * member   mentioned; never writes
+ * loud     notification level "all"
+ * All four are in the community and in the group DM.
+ */
+describe('Message effects by kind (e2e)', () => {
+  let app: E2eApp;
+  let db: DatabaseService;
+  let fanout: Queue;
+  let previewQueue: Queue;
+  let previews: jest.SpyInstance;
+
+  const names = ['owner', 'author', 'replier', 'member', 'loud'] as const;
+  type Who = (typeof names)[number];
+  const token = {} as Record<Who, string>;
+  const id = {} as Record<Who, string>;
+
+  let communityId: string;
+  let channelId: string;
+  let group: string;
+
+  const http = () => request(app.getHttpServer());
+  const auth = (who: Who) => `Bearer ${token[who]}`;
+  const span = (over: Record<string, unknown>) => ({
+    type: 'PLAINTEXT',
+    text: 'hi',
+    userId: null,
+    specialKind: null,
+    communityId: null,
+    aliasId: null,
+    ...over,
+  });
+  const text = () => [span({ text: randomUUID() })];
+  const mention = (who: Who) => [
+    span({ type: 'USER_MENTION', text: `@${who}`, userId: id[who] }),
+  ];
+
+  const post = async (who: Who, url: string, body: object) => {
+    const res = await http()
+      .post(url)
+      .set('Authorization', auth(who))
+      .send({ attachments: [], ...body })
+      .expect(201);
+    return (res.body as { id: string }).id;
+  };
+  const inChannel = (who: Who, spans = text()) =>
+    post(who, '/api/messages', { channelId, spans });
+  const inDm = (who: Who, spans = text()) =>
+    post(who, '/api/messages/dm', { directMessageGroupId: group, spans });
+  const reply = (who: Who, parent: string, spans = text()) =>
+    post(who, `/api/threads/${parent}/replies`, { spans });
+
+  /** Waits for the message's queued fan-out (nothing to wait for if none). */
+  async function fannedOut(messageId: string) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const job = await fanout.getJob(`fanout-${messageId}`);
+      if (job && (await job.isCompleted())) return true;
+      // Enqueued just after the response; give up if it never shows
+      if (!job && attempt > 20) return false;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    throw new Error(`fan-out of ${messageId} did not complete`);
+  }
+
+  /** `who type` of every notification for the message, sorted. */
+  async function notified(messageId: string) {
+    await fannedOut(messageId);
+    const rows = await db.notification.findMany({ where: { messageId } });
+    const who = (userId: string) => names.find((n) => id[n] === userId)!;
+    return rows.map((r) => `${who(r.userId)} ${r.type}`).sort();
+  }
+
+  async function readFor(who: Who, messageId: string) {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      const receipt = await db.readReceipt.findFirst({
+        where: { userId: id[who], lastReadMessageId: messageId },
+      });
+      if (receipt) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  }
+
+  const previewQueued = (messageId: string) =>
+    (previews.mock.calls as unknown[][]).some(
+      (call) => (call[1] as { messageId: string }).messageId === messageId,
+    );
+
+  /** A worker took the preview job and finished it. */
+  async function previewDone(messageId: string) {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const job = await previewQueue.getJob(`preview-${messageId}`);
+      if (job && (await job.isCompleted())) return true;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    return false;
+  }
+
+  beforeAll(async () => {
+    app = await createE2eApp();
+    db = app.get(DatabaseService);
+    await resetDatabase(app);
+    await seedInstanceInvite(app);
+    fanout = app.get<Queue>(getQueueToken(MESSAGE_FANOUT_QUEUE));
+    previewQueue = app.get<Queue>(getQueueToken(LINK_PREVIEWS_QUEUE));
+    previews = jest.spyOn(previewQueue, 'add');
+
+    for (const who of names) {
+      const creds = { username: `me-${who}`, password: 'Password123!' };
+      id[who] = (await registerUser(app, creds)).id;
+      token[who] = (
+        await loginUser(app, creds.username, creds.password)
+      ).accessToken;
+    }
+    const community = await http()
+      .post('/api/community')
+      .set('Authorization', auth('owner'))
+      .send({ name: 'Effects', description: 'e2e' })
+      .expect(201);
+    communityId = (community.body as { id: string }).id;
+    for (const who of ['author', 'replier', 'member', 'loud'] as const) {
+      await http()
+        .post('/api/membership')
+        .set('Authorization', auth('owner'))
+        .send({ userId: id[who], communityId })
+        .expect(201);
+    }
+    const channel = await http()
+      .post('/api/channels')
+      .set('Authorization', auth('owner'))
+      .send({ name: 'effects', communityId, type: 'TEXT', isPrivate: false })
+      .expect(201);
+    channelId = (channel.body as { id: string }).id;
+    const dm = await http()
+      .post('/api/direct-messages')
+      .set('Authorization', auth('author'))
+      .send({ userIds: [id.replier, id.member, id.loud] })
+      .expect(201);
+    group = (dm.body as { id: string }).id;
+    // The owner must not add "all" rows of their own
+    await db.userNotificationSettings.upsert({
+      where: { userId: id.loud },
+      create: { userId: id.loud, defaultChannelLevel: 'all' },
+      update: { defaultChannelLevel: 'all' },
+    });
+  });
+
+  afterAll(async () => {
+    await app.close();
+  });
+
+  beforeEach(async () => {
+    await db.notification.deleteMany({});
+  });
+
+  it('channel message: mention, all-level, read, preview', async () => {
+    const message = await inChannel('replier', mention('member'));
+    expect(await notified(message)).toEqual([
+      'loud CHANNEL_MESSAGE',
+      'member USER_MENTION',
+    ]);
+    expect(await readFor('replier', message)).toBe(true);
+    expect(previewQueued(message)).toBe(true);
+    expect(await previewDone(message)).toBe(true);
+  });
+
+  it('DM message: mention and everyone else, read, preview', async () => {
+    const message = await inDm('replier', mention('member'));
+    expect(await notified(message)).toEqual([
+      'author DIRECT_MESSAGE',
+      'loud DIRECT_MESSAGE',
+      'member DIRECT_MESSAGE',
+    ]);
+    expect(await readFor('replier', message)).toBe(true);
+    expect(previewQueued(message)).toBe(true);
+  });
+
+  it('thread reply in a channel: mention and the parent author, nobody else', async () => {
+    const parent = await inChannel('author');
+    await fannedOut(parent);
+    const message = await reply('replier', parent, mention('member'));
+
+    expect(await notified(message)).toEqual([
+      'author THREAD_REPLY',
+      'member USER_MENTION',
+    ]);
+    const rows = await db.notification.findMany({
+      where: { messageId: message },
+    });
+    expect(rows.map((r) => r.parentMessageId)).toEqual([parent, parent]);
+    // A reply is not in the timeline, so it moves no read position
+    expect(await readFor('replier', message)).toBe(false);
+    expect(previewQueued(message)).toBe(true);
+    expect(await previewDone(message)).toBe(true);
+  });
+
+  it('thread reply in a DM: mention and the parent author, nobody else', async () => {
+    const parent = await inDm('author');
+    await fannedOut(parent);
+    const message = await reply('replier', parent, mention('member'));
+
+    expect(await notified(message)).toEqual([
+      'author THREAD_REPLY',
+      'member DIRECT_MESSAGE',
+    ]);
+    expect(previewQueued(message)).toBe(true);
+  });
+
+  it('gives a subscriber who is also mentioned one notification, and a retry none', async () => {
+    const parent = await inChannel('author');
+    await fannedOut(parent);
+    const message = await reply('replier', parent, mention('author'));
+    expect(await notified(message)).toEqual(['author USER_MENTION']);
+
+    const row = await db.message.findUniqueOrThrow({
+      where: { id: message },
+      include: { spans: true },
+    });
+    await app.get(NotificationsService).processMessageForNotifications(row);
+    expect(await notified(message)).toEqual(['author USER_MENTION']);
+  });
+
+  it('keeps the parent author unsubscribed once they leave the thread', async () => {
+    const parent = await inChannel('author');
+    const first = await reply('replier', parent);
+    expect(await notified(first)).toEqual(['author THREAD_REPLY']);
+
+    await http()
+      .delete(`/api/threads/${parent}/subscribe`)
+      .set('Authorization', auth('author'))
+      .expect(204);
+    const second = await reply('replier', parent);
+    expect(await notified(second)).toEqual([]);
+  });
+
+  it('does not subscribe an author who replies to their own message', async () => {
+    const parent = await inChannel('author');
+    await reply('author', parent);
+    const subscribers = await db.threadSubscriber.findMany({
+      where: { parentMessageId: parent },
+    });
+    expect(subscribers.map((s) => s.userId)).toEqual([id.author]);
+  });
+
+  it('respects a muted channel and lost access for a mention in a thread', async () => {
+    const hidden = await db.channel.create({
+      data: { name: 'hidden', communityId, type: 'TEXT', isPrivate: true },
+    });
+    await db.channelMembership.createMany({
+      data: [id.author, id.replier].map((userId) => ({
+        userId,
+        channelId: hidden.id,
+      })),
+    });
+    const parent = await post('author', '/api/messages', {
+      channelId: hidden.id,
+      spans: text(),
+    });
+    const outside = await reply('replier', parent, mention('member'));
+    expect(await notified(outside)).toEqual(['author THREAD_REPLY']);
+
+    await db.channelNotificationOverride.create({
+      data: { userId: id.member, channelId, level: 'none' },
+    });
+    try {
+      const open = await inChannel('author');
+      const muted = await reply('replier', open, mention('member'));
+      expect(await notified(muted)).toEqual(['author THREAD_REPLY']);
+    } finally {
+      await db.channelNotificationOverride.deleteMany({
+        where: { userId: id.member },
+      });
+    }
+  });
+});
