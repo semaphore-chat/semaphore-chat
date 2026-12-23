@@ -159,6 +159,15 @@ impl SemaphoreCore {
         self.sync(move |core| core.channel_notify_level(channel_id))
     }
 
+    pub fn channel_notify_level_known(&self, channel_id: String) -> Option<ChannelNotifyLevelView> {
+        self.sync(move |core| core.channel_notify_level_known(channel_id))
+    }
+
+    pub async fn load_channel_levels(&self, community_id: String) {
+        self.run(move |core| async move { core.load_channel_levels(community_id).await })
+            .await
+    }
+
     pub async fn set_channel_notify_level(
         &self,
         channel_id: String,

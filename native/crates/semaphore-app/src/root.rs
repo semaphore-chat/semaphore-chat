@@ -1429,7 +1429,7 @@ impl AppRoot {
                 root.update(cx, |root, cx| root.call_card(stage_shown, window, cx))
             });
             let shell = Shell::new(
-                Rc::new(CoreSource(core.clone())),
+                Rc::new(CoreSource::new(core.clone())),
                 Route::Home,
                 content,
                 connection,

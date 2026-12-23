@@ -25,6 +25,7 @@ pub struct MessageQuote {
     author: SharedString,
     line: SharedString,
     deleted: bool,
+    author_colour: Option<Hsla>,
     on: Option<Surface>,
     on_open: Option<Action>,
 }
@@ -40,9 +41,23 @@ impl MessageQuote {
             author: author.into(),
             line: line.into(),
             deleted: false,
+            author_colour: None,
             on: None,
             on_open: None,
         }
+    }
+
+    /// The quoted author's role colour. A screen passes none inside a mentioned or highlighted
+    /// row.
+    pub fn author_colour(mut self, colour: Option<Hsla>) -> Self {
+        self.author_colour = colour;
+        self
+    }
+
+    /// The colour the author is drawn in, when it isn't the text ink.
+    #[cfg(test)]
+    pub(crate) fn drawn_author_colour(&self) -> Option<Hsla> {
+        self.author_colour.filter(|_| !self.deleted)
     }
 
     /// The message replied to was deleted: no author or words, and nothing to open.
@@ -107,7 +122,7 @@ impl RenderOnce for MessageQuote {
                 .flex_shrink_0()
                 .max_w(relative(0.5))
                 .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
-                .text_color(sem.role.text)
+                .text_color(self.author_colour.unwrap_or(sem.role.text))
         });
         let line = if self.deleted {
             one_line(TEXT_SMALL, DELETED_LINE).italic()

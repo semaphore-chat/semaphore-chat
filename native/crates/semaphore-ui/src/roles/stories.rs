@@ -10,7 +10,7 @@ use super::{ChannelOverrides, RoleAssignmentDialog, RolesPanel};
 use crate::kit::{Variant, spacing, text};
 use crate::messages::fixture::NOW_MS;
 use crate::stories::{Story, StoryEnv};
-use crate::theme::SemTheme;
+use crate::theme::{DEFAULT_BASE, SemTheme, ThemeInput};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::commands::overwrites::ACCESS_CONFLICT;
@@ -22,6 +22,7 @@ use semaphore_core::model::{
     PresetAccess, RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
 };
 use semaphore_design::lounge::RADIUS_CARD;
+use semaphore_design::{Intensity, Mode};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -247,6 +248,28 @@ fn base_roles() -> Vec<RoleRow> {
         ),
         role("r-member", "Member", 100, true, member_actions()),
     ]
+}
+
+/// `base_roles` as a server with role colours sends them.
+fn coloured_roles() -> Vec<RoleRow> {
+    base_roles()
+        .into_iter()
+        .map(|mut role| {
+            role.colour = match role.id.as_str() {
+                "r-admin" => Some("#e25d9f"),
+                "r-hosts" => Some("#000080"),
+                "r-long" => Some("#ffff66"),
+                _ => None,
+            }
+            .map(str::to_owned);
+            role.hoist = Some(matches!(role.id.as_str(), "r-admin" | "r-mod"));
+            role
+        })
+        .collect()
+}
+
+fn light() -> ThemeInput {
+    ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal)
 }
 
 fn viewer_rank(viewer: Viewer) -> (Vec<String>, i32, [bool; 4]) {
@@ -1133,6 +1156,85 @@ pub(super) fn all() -> Vec<Story> {
             editing(view, Some("r-hosts"), w, cx, |panel, window, cx| {
                 panel.type_name("Bots ", window, cx);
             })
+        }),
+        // ---- Colour and grouping. ----
+        ("role-list-colours", |_, w, cx| {
+            panel(
+                roles_for(Viewer::Owner, coloured_roles()),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("role-editor-colour", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Owner, coloured_roles()),
+                Some("r-hosts"),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("role-editor-colour-light", |_, w, cx| {
+            crate::theme::apply(light(), cx);
+            editing(
+                roles_for(Viewer::Owner, coloured_roles()),
+                Some("r-hosts"),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("role-editor-colour-long-name", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Owner, coloured_roles()),
+                Some("r-long"),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("role-editor-colour-create", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Owner, coloured_roles()),
+                None,
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("role-editor-colour-readonly", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Admin, coloured_roles()),
+                Some("r-admin"),
+                w,
+                cx,
+                |_, _, _| {},
+            )
+        }),
+        ("role-editor-colour-conflict", |_, w, cx| {
+            let view = with_op(
+                roles_for(Viewer::Owner, coloured_roles()),
+                vec![failed(
+                    K::UpdateRole,
+                    Some("r-hosts"),
+                    "This role was changed by someone else",
+                )],
+            );
+            editing(view, Some("r-hosts"), w, cx, |panel, _, cx| {
+                panel.toggle_hoist(cx);
+                panel.role_changed("r-hosts", Some("#e8825a".into()), Some(false), cx);
+            })
+        }),
+        // A server before the fields: neither control, and no dots.
+        ("role-editor-colour-old-server", |_, w, cx| {
+            editing(
+                roles_for(Viewer::Owner, base_roles()),
+                Some("r-hosts"),
+                w,
+                cx,
+                |_, _, _| {},
+            )
         }),
         // ---- The assignment dialog. ----
         ("role-assign", |_, _, cx| {

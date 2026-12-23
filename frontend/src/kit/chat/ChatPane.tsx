@@ -28,6 +28,8 @@ export interface ChatPaneProps {
   state?: ReactNode;
   /** The typing line, floating at the bottom of the list region over the space the list keeps for it. */
   typing?: ReactNode;
+  /** An `UnreadBar`, floating over the top of the list region, before the list in the tab order. */
+  unread?: ReactNode;
   /** A `JumpToLatest`, floating over the bottom of the list region. */
   jump?: ReactNode;
   /** New messages the reader cannot see, said politely ("2 new messages from aiko"). Never shown. */
@@ -300,6 +302,7 @@ export function ChatPane({
   list,
   state,
   typing,
+  unread,
   jump,
   announcement,
   composer,
@@ -373,6 +376,18 @@ export function ChatPane({
     }
   }, [callSize, hasCall]);
 
+  // The unread bar goes once used: the focus that was on it goes to the list, not to the top of the page.
+  const unreadHadFocus = useRef(false);
+  const hasUnread = unread !== undefined && unread !== null && unread !== false;
+  useLayoutEffect(() => {
+    if (hasUnread || !unreadHadFocus.current) return;
+    unreadHadFocus.current = false;
+    const region = listRegion.current;
+    if (region === null || (document.activeElement !== null && document.activeElement !== document.body)) return;
+    region.setAttribute('tabindex', '-1');
+    region.focus({ preventScroll: true });
+  }, [hasUnread]);
+
   const conversation = (
     <Conversation
       ref={conversationBox}
@@ -384,6 +399,18 @@ export function ChatPane({
       }}
     >
       <ListRegion ref={listRegion} tabIndex={hasCall ? -1 : undefined}>
+        {hasUnread && (
+          <div
+            onFocus={() => {
+              unreadHadFocus.current = true;
+            }}
+            onBlur={(event) => {
+              if (event.relatedTarget !== null) unreadHadFocus.current = false;
+            }}
+          >
+            {unread}
+          </div>
+        )}
         {state !== undefined ? <State>{state}</State> : list}
         {typing !== undefined && <Typing>{typing}</Typing>}
         {jump}

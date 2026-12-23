@@ -302,6 +302,7 @@ impl ConversationPane {
             let mut panel = PinsPanel::new(cx);
             panel.set_clock(self.panel_clock, cx);
             panel.set_media(self.media.clone(), cx);
+            panel.set_author_colours(self.author_colours.clone(), cx);
             panel
         });
         panel.update(cx, |panel, cx| panel.focus_in(window, cx));
@@ -337,6 +338,7 @@ impl ConversationPane {
         let panel = cx.new(|cx| {
             let mut panel = SearchPanel::new(community_scope, window, cx);
             panel.set_clock(self.panel_clock, cx);
+            panel.set_author_colours(self.author_colours.clone(), cx);
             panel
         });
         panel.update(cx, |panel, cx| panel.focus_field(window, cx));
@@ -364,6 +366,20 @@ impl ConversationPane {
             _subscription: subscription,
         });
         self.sync_side(cx);
+    }
+
+    /// The open panel's names follow the conversation's role colours.
+    pub(crate) fn colour_side(&mut self, cx: &mut Context<Self>) {
+        let colours = self.author_colours.clone();
+        match &self.side {
+            Some(Side::Pins { panel, .. }) => {
+                panel.update(cx, |panel, cx| panel.set_author_colours(colours, cx));
+            }
+            Some(Side::Search { panel, .. }) => {
+                panel.update(cx, |panel, cx| panel.set_author_colours(colours, cx));
+            }
+            _ => {}
+        }
     }
 
     /// The channel's pins: into the panel if it's open, and the header's count.

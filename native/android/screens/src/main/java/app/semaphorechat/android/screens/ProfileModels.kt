@@ -77,6 +77,8 @@ data class ProfileModel(
     val message: MessagePhase = MessagePhase.Idle,
     /** Online but idle: the away dot and "Idle". */
     val idle: Boolean = false,
+    /** The stored colour of each of [roles], in their order, for the pills' dots. */
+    val roleColours: List<String?> = emptyList(),
 )
 
 /** The sheet's actions. */
@@ -109,11 +111,14 @@ fun profileModel(
     dmIdle: Boolean = false,
 ): ProfileModel {
     val online = member?.online ?: dmOnline
+    // The roles core lists, else the members row's one role (a row built without them).
+    val held = member?.roles?.takeIf { it.isNotEmpty() } ?: listOfNotNull(member?.role)
+    val pills = held.mapIndexed { index, name -> name to member?.roleColours?.getOrNull(index) }.filter { it.first.isNotBlank() }
     return ProfileModel(
         state = state,
         online = online,
-        // The roles core lists, else the members row's one role (a row built without them).
-        roles = (member?.roles?.takeIf { it.isNotEmpty() } ?: listOfNotNull(member?.role)).filter { it.isNotBlank() },
+        roles = pills.map { it.first },
+        roleColours = pills.map { it.second },
         memberSince = member?.joinedAtMs?.let(format::date),
         message = message,
         idle = online == true && (member?.idle ?: dmIdle),

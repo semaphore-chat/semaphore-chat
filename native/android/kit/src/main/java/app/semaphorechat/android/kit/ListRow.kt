@@ -78,6 +78,12 @@ fun ListRow(
     capTrailing: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     longClickLabel: String? = null,
+    /** The primary text's own colour (a person's role colour); not on a selected row. */
+    primaryColour: Color? = null,
+    /** After the primary text, in the row's usual colour; the primary text cuts first. */
+    primarySuffix: String? = null,
+    /** State words TalkBack says and nobody sees ("muted"). */
+    spokenState: String? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -96,7 +102,7 @@ fun ListRow(
     val shape = if (size == ListRowSize.Md) CircleShape else RoundedCornerShape(Tokens.Radius.Card)
     val minHeight = if (size == ListRowSize.Md) Kit.density.listRowMd else Kit.density.listRowLg
     val ink = if (selected) palette.onAccent else palette.textSecondary
-    val primaryColour = when {
+    val rowColour = when {
         selected -> palette.onAccent
         muted -> palette.textDim
         unread || strong -> palette.text
@@ -129,6 +135,7 @@ fun ListRow(
                     if (busy) KitText.BUSY else null,
                     if (unread && !selected) "unread" else null,
                     trailingLabel,
+                    spokenState,
                 )
                 if (spoken.isNotEmpty()) stateDescription = spoken.joinToString(", ")
             }
@@ -162,12 +169,25 @@ fun ListRow(
             }
             Column(modifier = Modifier.weight(1f).padding(vertical = Tokens.Space.Sm)) {
                 val weight: FontWeight = if (unread || strong) Tokens.Text.BodyStrong.weight else Tokens.Text.Body.weight
-                BasicText(
-                    text = primary,
-                    style = kitTextStyle(TextVariant.Body).copy(color = primaryColour, fontWeight = weight),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
+                    BasicText(
+                        text = primary,
+                        modifier = Modifier.weight(1f, fill = false),
+                        style = kitTextStyle(TextVariant.Body).copy(
+                            color = primaryColour?.takeUnless { selected } ?: rowColour,
+                            fontWeight = weight,
+                        ),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (primarySuffix != null) {
+                        BasicText(
+                            text = primarySuffix,
+                            style = kitTextStyle(TextVariant.Body).copy(color = rowColour, fontWeight = weight),
+                            maxLines = 1,
+                        )
+                    }
+                }
                 if (secondary != null) {
                     BasicText(
                         text = secondary,

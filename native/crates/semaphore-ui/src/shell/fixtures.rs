@@ -3,8 +3,9 @@
 
 use super::{Load, MemberRow, RailCounts, ShellSource};
 use semaphore_core::model::{
-    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState,
-    LocalMediaView, NotifyLevel, ParticipantView, SessionState, UserView, VoiceStatus, VoiceView,
+    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, DisplayRole, ErrorView,
+    LoadState, LocalMediaView, NotifyLevel, ParticipantView, SessionState, UserView, VoiceStatus,
+    VoiceView,
 };
 use semaphore_core::scenario::ScenarioViews;
 use serde_json::Value;
@@ -294,10 +295,15 @@ fn member_row(membership: &Value) -> MemberRow {
         .filter_map(|role| {
             let name = text(&role["name"])?;
             let position = role["position"].as_i64()? as i32;
-            Some((name, position))
+            Some(DisplayRole {
+                id: text(&role["id"]).unwrap_or_else(|| name.clone()),
+                name,
+                position,
+                colour: None,
+            })
         })
-        .filter(|(name, _)| name != "Member")
-        .min_by_key(|(_, position)| *position);
+        .filter(|role| role.name != "Member")
+        .min_by_key(|role| role.position);
     MemberRow {
         online: id == "me" || status.is_some(),
         idle: false,
@@ -309,5 +315,6 @@ fn member_row(membership: &Value) -> MemberRow {
         },
         status,
         display_role,
+        colour: None,
     }
 }

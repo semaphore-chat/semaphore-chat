@@ -3,7 +3,12 @@
 package app.semaphorechat.android.screens
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.text.TextLayoutResult
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.WithRoleColours
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
@@ -184,5 +189,34 @@ class MembersSheetTest {
         }
         rule.onNodeWithText("12 online").performClick()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun anOfflineNameStaysDimWhateverTheirRole() {
+        themed {
+            WithRoleColours {
+                MembersSheet(
+                    open = true,
+                    model = MembersModel(
+                        Load.Ready(
+                            listOf(
+                                MemberItem("u-a", "Ann", online = true, colour = STORY_PINK),
+                                MemberItem("u-b", "Bo", online = false, colour = STORY_PINK),
+                            ),
+                        ),
+                    ),
+                    onRetry = {},
+                    onClose = {},
+                )
+            }
+        }
+        fun ink(name: String): Color {
+            val results = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(name, useUnmergedTree = true).fetchSemanticsNode()
+                .config[SemanticsActions.GetTextLayoutResult].action!!.invoke(results)
+            return results.single().layoutInput.style.color
+        }
+        assertEquals(Color(0xFFFF8FB8), ink("Ann"))
+        assertEquals(STORY_THEMES.first().palette.textDim, ink("Bo"))
     }
 }

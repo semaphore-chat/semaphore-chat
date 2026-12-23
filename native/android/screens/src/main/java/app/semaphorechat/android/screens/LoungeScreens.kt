@@ -477,7 +477,9 @@ private fun ChannelRow(channel: TextChannelItem, selected: Boolean, onOpenChanne
             } else {
                 null
             },
-            unread = channel.unread || channel.mentions > 0,
+            unread = !channel.muted && (channel.unread || channel.mentions > 0),
+            muted = channel.muted,
+            spokenState = if (channel.muted) "muted" else null,
             selected = selected,
             onClick = { onOpenChannel(channel.id) },
             onLongClick = onChannelOptions?.let { options -> { options(channel.id) } },

@@ -5,6 +5,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.concurrent.thread
 import org.junit.Assert.assertEquals
@@ -65,6 +66,24 @@ class FakeControlTest {
         assertTrue(message, message.contains("attempts: 2;"))
         assertAccepted(2, accepted)
     }
+
+    @Test(timeout = 10_000)
+    fun aConnectionThatDoesNotOpenIsTriedAgainForAnyControl() =
+        withServer("HTTP/1.1 200 OK\r\n\r\n{}") { server, accepted ->
+            var opened = 0
+            fun send(failures: Int) = fakeControl(server, "friend_request", "{}") { address, _ ->
+                if (++opened <= failures) throw SocketTimeoutException("no connection $opened")
+                Socket(address.address, address.port)
+            }
+            assertEquals("{}", send(failures = 2))
+            assertEquals(3, opened)
+            assertAccepted(1, accepted)
+
+            opened = 0
+            val error = assertThrows(IOException::class.java) { send(failures = 3) }
+            assertTrue(error.message, error.message.orEmpty().contains("no connection 3"))
+            assertEquals(3, opened)
+        }
 
     @Test(timeout = 10_000)
     fun answersTheBodyAndFailsOnARefusal() {

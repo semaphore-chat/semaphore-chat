@@ -271,6 +271,7 @@ private fun Results(items: List<SearchItem>, model: SearchModel, format: ChatFor
         items(items, key = { it.messageId }) { item ->
             ListRow(
                 item.author,
+                primaryColour = authorColour(item.authorId),
                 modifier = Modifier.semantics { contentDescription = SearchText.label(item) },
                 secondary = SearchText.secondary(item),
                 trailingLabel = format.listTime(item.sentAtMs),

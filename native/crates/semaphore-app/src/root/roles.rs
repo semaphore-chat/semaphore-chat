@@ -12,7 +12,7 @@
 
 use super::AppRoot;
 use gpui_kit::*;
-use semaphore_core::model::{UserView, ViewKey};
+use semaphore_core::model::{RolePatch, UserView, ViewKey};
 use semaphore_core::{Core, CoreError, CoreEvent};
 use semaphore_ui::roles::{
     ChannelOverrides, ChannelOverridesEvent, RoleAssignmentDialog, RoleAssignmentEvent, RolesEvent,
@@ -246,6 +246,46 @@ impl AppRoot {
         }
     }
 
+    /// A role edit. Refused because the colour or grouping moved meanwhile, the editor hears
+    /// what is saved now.
+    fn save_role(
+        &mut self,
+        community_id: String,
+        role_id: String,
+        patch: RolePatch,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(services)) = (self.core(), &self.services) else {
+            return;
+        };
+        let role = role_id.clone();
+        let saving = services.exec.task(cx, async move {
+            Ok(match core.update_role(community_id, role, patch).await {
+                Ok(_) => None,
+                Err(error) => {
+                    log::warn!("saving a role: {error}");
+                    match error {
+                        CoreError::RoleChanged { colour, hoist, .. } => Some((colour, hoist)),
+                        _ => None,
+                    }
+                }
+            })
+        });
+        let Some(panel) = self.roles.panel.as_ref().map(|p| p.view.downgrade()) else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            if let Ok(Some((colour, hoist))) = saving.await {
+                panel
+                    .update(cx, |panel, cx| {
+                        panel.role_changed(&role_id, colour, hoist, cx)
+                    })
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
     /// Signed out: no roles view of the last session stays.
     pub(super) fn drop_roles(&mut self) {
         self.roles = Roles::default();
@@ -432,9 +472,7 @@ impl AppRoot {
             RolesEvent::Create { draft } => self.w5_fire("creating a role", async move {
                 core.create_role(id, draft).await.map(|_| ())
             }),
-            RolesEvent::Update { role_id, patch } => self.w5_fire("saving a role", async move {
-                core.update_role(id, role_id, patch).await.map(|_| ())
-            }),
+            RolesEvent::Update { role_id, patch } => self.save_role(id, role_id, patch, cx),
             RolesEvent::Delete { role_id } => self.w5_fire("deleting a role", async move {
                 core.delete_role(id, role_id).await
             }),
@@ -987,6 +1025,117 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "the save never ended");
             std::thread::sleep(std::time::Duration::from_millis(5));
             cx.run_until_parked();
+        }
+    }
+
+    /// A save the server refuses because the role's colour moved reaches the editor, which says
+    /// so: the click, core's command and the way back.
+    #[gpui_kit::test]
+    fn a_save_refused_as_changed_reaches_the_open_editor(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use gpui_kit::test::TestWindowExt as _;
+        use semaphore_core::backend::SessionBackend as _;
+        use semaphore_core::model::{ColourChange, LoadState, RolePatch};
+        use semaphore_fake_server::{FakeServer, ScenarioSource};
+        // The command's result comes back from the net runtime.
+        cx.executor().allow_parking();
+        let net = crate::runtime::net_runtime();
+        let server = net
+            .block_on(FakeServer::start(ScenarioSource::Named("showcase")))
+            .expect("the scenario loads");
+        let backend = semaphore_net::HttpBackend::new(
+            std::sync::Arc::new(NoSecrets),
+            semaphore_net::ClientInfo::desktop(),
+        );
+        backend.set_server_url(server.base_url());
+        let (services, core) = crate::services::test_services(
+            backend,
+            std::sync::Arc::new(Now),
+            std::sync::Arc::new(crate::runtime::Activity::default()),
+        );
+        net.block_on(core.sign_in(server.base_url(), "me".into(), "pw".into()))
+            .expect("signed in");
+        let rig = super::super::inbox::tests::app_rig(cx, false);
+        let driver = core.clone();
+        net.spawn(async move { driver.drive().await });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let wait = |cx: &mut gpui_kit::TestAppContext, what: &str| {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+        };
+        let (community, roles, role) = loop {
+            let found = core.communities().into_iter().find_map(|community| {
+                let roles = core.roles(community.id.clone());
+                let role = roles
+                    .roles
+                    .iter()
+                    .find(|role| role.editable && !role.is_default)?
+                    .clone();
+                (roles.state == LoadState::Ready).then_some((community.id, roles, role))
+            });
+            if let Some(found) = found {
+                break found;
+            }
+            wait(cx, "no role to edit");
+        };
+        let mut made = None;
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::open_window(Default::default(), cx, |window, cx| {
+                let view = cx.new(|cx| RolesPanel::new(window, cx));
+                view.update(cx, |panel, cx| panel.set_roles(roles, cx));
+                made = Some(view.clone());
+                view
+            })
+            .expect("window")
+        });
+        let view = made.expect("built");
+        // What `roles_slot` wires up.
+        rig.root.update(cx, |root, cx| {
+            root.services = Some(services);
+            let events = cx.subscribe(&view, AppRoot::on_roles_panel);
+            root.roles.panel = Some(Panel {
+                community_id: community.clone(),
+                view: view.clone(),
+                members_of: None,
+                _events: events,
+            });
+        });
+        let click = |cx: &mut gpui_kit::TestAppContext, id: String| {
+            cx.update_window(window, |_, window, cx| {
+                window.render_frame(cx);
+                window.click(id, cx);
+                window.render_frame(cx);
+            })
+            .expect("window");
+            cx.run_until_parked();
+        };
+        click(cx, format!("role-edit-{}", role.id));
+        // Someone else colours it while it's open.
+        net.block_on(core.update_role(
+            community.clone(),
+            role.id.clone(),
+            RolePatch {
+                colour: ColourChange::Set {
+                    value: "#112233".into(),
+                },
+                ..RolePatch::default()
+            },
+        ))
+        .expect("their save");
+        click(cx, "role-colour-swatch-ff8fb8".into());
+        click(cx, "role-editor-save".into());
+        loop {
+            let said = cx
+                .update_window(window, |_, window, cx| {
+                    window.render_frame(cx);
+                    window.try_find("roles-editor-stale").is_some()
+                })
+                .expect("window");
+            if said {
+                break;
+            }
+            wait(cx, "the refusal never reached the editor");
         }
     }
 }

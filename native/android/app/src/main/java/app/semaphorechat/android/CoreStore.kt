@@ -41,6 +41,7 @@ import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
+import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
@@ -136,6 +137,9 @@ class CoreStore(
     private val communityState = MutableStateFlow(readCommunities())
     private val channelStates = ConcurrentHashMap<String, MutableStateFlow<Load<CommunityChannels>>>()
     private val memberStates = ConcurrentHashMap<String, MutableStateFlow<MembersModel>>()
+    /** Each community's stored role colours by user id, for names on messages and results. */
+    private val authorColourStates = ConcurrentHashMap<String, MutableStateFlow<Map<String, String>>>()
+    private val noAuthorColours = MutableStateFlow(emptyMap<String, String>())
 
     /** A members sheet open over a channel: the community it is in, and what it shows. */
     private class ChannelMembersWatch(val communityId: String, val state: MutableStateFlow<MembersModel>)
@@ -294,8 +298,37 @@ class CoreStore(
         // the entry is stored: that burst found no entry and skipped it, so the first value would
         // stay stale until a later event. Re-read on the collector, after that burst.
         if (created) onCollector { channelStates[communityId]?.let { it.value = readChannels(communityId) } }
+        loadChannelLevels(communityId)
         return state
     }
+
+    /**
+     * Core reads the levels that dim muted channels, once per community per session; nothing until
+     * the channel list is in, so its arrival asks again.
+     */
+    private fun loadChannelLevels(communityId: String) {
+        scope.launch { core.loadChannelLevels(communityId) }
+    }
+
+    /**
+     * The stored colour of each coloured person in [communityId] by user id (core's
+     * `author_colours`), read again only when core says the role styles changed: names look it up
+     * as they are drawn. Empty for a DM (null).
+     */
+    fun authorColours(communityId: String?): StateFlow<Map<String, String>> {
+        if (communityId == null) return noAuthorColours
+        var created = false
+        val state = authorColourStates.getOrPut(communityId) {
+            created = true
+            MutableStateFlow(readAuthorColours(communityId))
+        }
+        // As [watch]: the styles can land between the read and the entry being stored.
+        if (created) onCollector { authorColourStates[communityId]?.let { it.value = readAuthorColours(communityId) } }
+        return state
+    }
+
+    private fun readAuthorColours(communityId: String): Map<String, String> =
+        if (core.session() is SessionState.SignedIn) core.authorColours(communityId) else emptyMap()
 
     /**
      * A community's members with who is online, read now and kept current from here on: presence
@@ -859,6 +892,7 @@ class CoreStore(
             memberStates.values.forEach { it.value = MembersModel() }
             channelMemberStates.values.forEach { it.state.value = MembersModel() }
             profileStates.values.forEach { it.value = ProfileState.Loading }
+            authorColourStates.values.forEach { it.value = emptyMap() }
             settings.reset()
             synchronized(composers) { composers.values.toList().also { composers.clear() } }.forEach { it.close() }
         } else {
@@ -934,12 +968,19 @@ class CoreStore(
         val everything = requested || only.any { it == null }
         val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
+        only.filterNotNull().toSet().forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
+        // The names' colours: only when the role styles changed, as `author_colours` copies them all.
+        val stylesTouched = views.mapNotNull { (it as? ViewKey.RoleStyles)?.communityId }.toSet()
+        authorColourStates.forEach { (id, state) ->
+            if (requested || id in stylesTouched || ViewKey.Session in views) state.value = readAuthorColours(id)
+        }
         // The members: those whose list or channels (the voice rooms) changed, and any still
         // loading (the online map's arrival or failure need not name a community).
         val membersTouched = views.mapNotNull {
             when (it) {
                 is ViewKey.Members -> it.communityId
                 is ViewKey.Channels -> it.communityId
+                is ViewKey.RoleStyles -> it.communityId
                 else -> null
             }
         }.toSet()
@@ -983,11 +1024,15 @@ class CoreStore(
         val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows))
-            LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows))
-            LoadState.Ready -> Load.Ready(channelsOf(rows))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows, ::isMuted))
+            LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows, ::isMuted))
+            LoadState.Ready -> Load.Ready(channelsOf(rows, ::isMuted))
         }
     }
+
+    /** Core's rule for a muted channel (its own level, else the default, is Nothing), if the level is known. */
+    private fun isMuted(channelId: String): Boolean =
+        core.channelNotifyLevelKnown(channelId)?.effective == NotifyLevel.MUTED
 
     /**
      * The members once both they and the online map have loaded: until the map has, everyone but
@@ -1100,8 +1145,11 @@ class CoreStore(
                             name = user.displayName?.takeIf { it.isNotBlank() } ?: user.username,
                             avatarFileId = user.avatarFileId,
                             role = member.displayRole?.name,
+                            roleId = member.displayRole?.id,
                             rolePosition = member.displayRole?.position,
+                            colour = member.colour,
                             roles = member.roles.map { it.name },
+                            roleColours = member.roles.map { it.colour },
                             online = member.online,
                             idle = member.idle,
                             status = member.status,
@@ -1111,6 +1159,8 @@ class CoreStore(
                     },
                 ),
                 truncated = list.truncated,
+                onlineTotal = list.onlineTotal?.toInt(),
+                onlineTruncated = list.onlineTruncated,
             )
         }
 
@@ -1123,7 +1173,7 @@ class CoreStore(
         )
 
         /** Text channels, then voice rooms, each in core's order (by position). */
-        fun channelsOf(rows: List<ChannelRow>): CommunityChannels = CommunityChannels(
+        fun channelsOf(rows: List<ChannelRow>, muted: (String) -> Boolean = { false }): CommunityChannels = CommunityChannels(
             text = rows.filter { it.kind == ChannelKind.TEXT }.map { row ->
                 TextChannelItem(
                     id = row.id,
@@ -1135,6 +1185,7 @@ class CoreStore(
                     },
                     unread = row.unreadCount > 0u,
                     mentions = row.mentionCount.toInt(),
+                    muted = muted(row.id),
                 )
             },
             voice = rows.filter { it.kind == ChannelKind.VOICE }.map { row ->

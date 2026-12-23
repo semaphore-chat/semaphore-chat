@@ -8,6 +8,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -251,5 +252,42 @@ class ChannelMenuSheetTest {
         assertNull(entered)
         rule.onNodeWithText("general").performClick()
         assertEquals("ch-1", entered)
+    }
+
+    @Test
+    fun aMutedChannelRowSaysSoAndIsNeverUnread() {
+        themed {
+            LoungeScreen(
+                communities = Load.Ready(listOf(CommunitySummary("c-1", "Lumen"))),
+                home = CommunityHomeModel(
+                    CommunitySummary("c-1", "Lumen"),
+                    Load.Ready(
+                        CommunityChannels(
+                            text = listOf(
+                                TextChannelItem("ch-1", "general", unread = true, muted = true),
+                                TextChannelItem("ch-2", "design", unread = true, mentions = 2, muted = true),
+                                TextChannelItem("ch-3", "dev", unread = true),
+                            ),
+                            voice = emptyList(),
+                        ),
+                    ),
+                ),
+                allOpen = false,
+                sheetQuery = "",
+                onSheetQuery = {},
+                onOpenCommunity = {},
+                onOpenAll = {},
+                onCloseAll = {},
+                onOpenChannel = {},
+                onRetry = {},
+            )
+        }
+        fun says(name: String, state: String) = rule.onNodeWithText(name).assert(
+            SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, state),
+        )
+        says("general", "muted")
+        says("design", "muted")
+        says("dev", "unread")
+        rule.onNodeWithContentDescription("2 mentions").assertExists()
     }
 }

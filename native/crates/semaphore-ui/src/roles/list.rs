@@ -17,7 +17,9 @@ use super::rules::{
 use crate::community_settings::common::settings_page;
 use crate::community_settings::rules::ROLE_MERGED_NOTICE;
 use crate::kit::IconButtonVariant;
-use crate::kit::{Alert, Button, Dialog, Pill, Severity, Spinner, Variant, spacing, text};
+use crate::kit::{
+    Alert, Button, ColourDot, Dialog, Pill, Severity, Spinner, Variant, spacing, text,
+};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -336,11 +338,31 @@ impl RolesPanel {
             .items_center()
             .gap(spacing(1.))
             .min_w_0()
+            // The dot stays on the name's first line: only the chip wraps below.
             .child(
-                text(Variant::Body2, role.name.clone())
-                    .font_weight(FontWeight(500.))
-                    .text_color(sem.role.text)
-                    .min_w_0(),
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(spacing(0.5))
+                    .min_w_0()
+                    .max_w_full()
+                    .children(role.colour.clone().map(|colour| {
+                        div()
+                            .id(SharedString::from(format!("role-dot-{id}")))
+                            .test_support()
+                            .child(ColourDot::new(colour))
+                    }))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("role-name-{id}")))
+                            .test_support()
+                            .min_w_0()
+                            .child(
+                                text(Variant::Body2, role.name.clone())
+                                    .font_weight(FontWeight(500.))
+                                    .text_color(sem.role.text),
+                            ),
+                    ),
             )
             .child(kind_chip);
         let (shown, more) = actions_preview(&role.actions, 3);

@@ -8,6 +8,8 @@
 package app.semaphorechat.android
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import app.semaphorechat.android.screens.LocalAuthorColours
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -42,11 +44,14 @@ fun PinsHost(model: AppModel, communityId: String, channelId: String, format: Ch
             onDismissError = store::dismissError,
         )
     }
-    PinsSheet(
-        open = true,
-        model = PinsModel(state.pins, canUnpin = state.canUnpin, unpinFailed = state.unpinFailed),
-        format = format,
-        actions = actions,
-        onClose = onClose,
-    )
+    val colours by remember(communityId) { model.store.authorColours(communityId) }.collectOnMain()
+    CompositionLocalProvider(LocalAuthorColours provides colours) {
+        PinsSheet(
+            open = true,
+            model = PinsModel(state.pins, canUnpin = state.canUnpin, unpinFailed = state.unpinFailed),
+            format = format,
+            actions = actions,
+            onClose = onClose,
+        )
+    }
 }

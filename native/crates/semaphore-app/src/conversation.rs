@@ -185,6 +185,9 @@ pub struct ConversationPane {
     /// The DM's composer placeholder ("Message @Ava"), once its row is known.
     dm_placeholder: Option<String>,
     list: Option<Entity<MessageList>>,
+    /// The community's role colours (`Core::author_colours`), read once per `RoleStyles` event
+    /// and handed to every list and panel.
+    author_colours: HashMap<String, String>,
     composer: Option<Entity<Composer>>,
     drafts: Entity<DraftStore>,
     mentions: Rc<CoreMentions>,
@@ -290,6 +293,7 @@ impl ConversationPane {
             community_id: None,
             channel: None,
             dm_placeholder: None,
+            author_colours: HashMap::new(),
             list: None,
             composer: None,
             drafts: cx.new(|_| DraftStore::default()),
@@ -439,12 +443,16 @@ impl ConversationPane {
             != channel.as_ref().map(|row| &row.permissions)
             || self.channel.as_ref().map(|row| row.slowmode_seconds)
                 != channel.as_ref().map(|row| row.slowmode_seconds);
+        let community_changed = self.community_id != community_id;
         self.channel = channel;
         *self.mentions.community_id.borrow_mut() = community_id.clone();
         *self.mentions.channel_id.borrow_mut() = self.channel.as_ref().map(|row| row.id.clone());
         *self.mentions.dm_id.borrow_mut() = dm_id;
         *self.media.community.borrow_mut() = community_id.clone();
         self.community_id = community_id;
+        if community_changed {
+            self.read_author_colours(cx);
+        }
         if changed {
             // Leaving the conversation on screen: its readers stop seeing "typing" at once.
             if let Some(left) = self.conversation.clone() {
@@ -565,6 +573,7 @@ impl ConversationPane {
             self.conversation.as_ref(),
             Some(Conversation::DirectMessage { .. })
         );
+        let author_colours = self.author_colours.clone();
         cx.new(|cx| {
             let mut list = MessageList::new(
                 ListData {
@@ -583,8 +592,23 @@ impl ConversationPane {
             );
             list.set_direct_message(direct_message, cx);
             list.set_third_party_media(third_party, cx);
+            list.set_author_colours(author_colours, cx);
             list
         })
+    }
+
+    fn read_author_colours(&mut self, cx: &mut Context<Self>) {
+        self.author_colours = match &self.community_id {
+            Some(community_id) => self.core.author_colours(community_id.clone()),
+            None => HashMap::new(),
+        };
+        for which in [Which::Main, Which::Thread] {
+            if let Some(list) = self.list_of(which) {
+                let colours = self.author_colours.clone();
+                list.update(cx, |list, cx| list.set_author_colours(colours, cx));
+            }
+        }
+        self.colour_side(cx);
     }
 
     /// The divider from core's snapshot of where reading stopped when the conversation opened.
@@ -1043,6 +1067,9 @@ impl ConversationPane {
                     });
                 }
             }
+            CoreEvent::ViewChanged {
+                view: ViewKey::RoleStyles { community_id },
+            } if self.community_id.as_ref() == Some(community_id) => self.read_author_colours(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::UnreadMarker { conversation: of },
             } if *of == conversation => self.refresh_unread(cx),
