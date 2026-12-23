@@ -4,6 +4,7 @@ import { renderWithProviders } from '../test-utils';
 import MessageContainer from '../../components/Message/MessageContainer';
 import { createMessage, resetFactoryCounter } from '../test-utils/factories';
 import { SpanType } from '../../types/message.type';
+import { isNewMessageSeen, NOTHING_VIEWED, setViewedConversation } from '../../utils/activeContextTracking';
 
 // ── Mock child components ──────────────────────────────────────────────
 vi.mock('../../components/Message/MessageSkeleton', () => ({
@@ -307,6 +308,22 @@ describe('MessageContainer', () => {
         (lastVirtualListProps!.onAtBottomChange as (b: boolean) => void)(true);
       });
       expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    });
+
+    it('counts a new message as seen only while the list is at the live bottom', () => {
+      vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+      setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
+      const messages = [createMessage({ id: 'msg-1' })];
+      renderWithProviders(<MessageContainer {...defaultProps} channelId="ch-1" messages={messages} />);
+      const atBottom = (value: boolean) =>
+        act(() => (lastVirtualListProps!.onAtBottomChange as (b: boolean) => void)(value));
+
+      expect(isNewMessageSeen({ channelId: 'ch-1' })).toBe(true);
+      atBottom(false);
+      expect(isNewMessageSeen({ channelId: 'ch-1' })).toBe(false);
+      atBottom(true);
+      expect(isNewMessageSeen({ channelId: 'ch-1' })).toBe(true);
+      setViewedConversation(NOTHING_VIEWED);
     });
 
     it('shows Jump to Present in normal mode when detached from the live edge, even at bottom', () => {

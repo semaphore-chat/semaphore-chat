@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useCallback, useRef } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ServerEvents, NotificationType } from '@semaphore-chat/shared';
 import type {
@@ -32,10 +32,9 @@ import {
   raiseMessageAlert,
 } from '../utils/messageAlerts';
 import { isNotificationShown, markNotificationAsShown } from '../utils/notificationTracking';
-import { getActiveDmGroupId } from '../utils/activeDmTracking';
+import { isViewedAndFocused } from '../utils/activeContextTracking';
 import { useElectronAPI } from '../contexts/ElectronContext';
 import { listenForNotificationOpen } from '../utils/notificationOpen';
-import { useWindowFocus } from './useWindowFocus';
 import { FRIEND_REQUEST_TAG_PREFIX } from '../utils/friendRequestAlerts';
 import { friendsTabPath } from '../data/friends';
 import { logger } from '../utils/logger';
@@ -68,8 +67,6 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
   } = options;
 
   const navigate = useNavigate();
-  const location = useLocation();
-  const isFocused = useWindowFocus();
   const electronAPI = useElectronAPI();
   const notificationsRef = useRef<Map<string, NewNotificationPayload>>(new Map());
 
@@ -83,12 +80,6 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
       unmounted.current = true;
     };
   }, []);
-
-  // Use refs to avoid stale closures in the useServerEvent callback
-  const isFocusedRef = useRef(isFocused);
-  isFocusedRef.current = isFocused;
-  const locationRef = useRef(location);
-  locationRef.current = location;
 
   const navigateToNotification = useCallback(
     (notification: { communityId?: string | null; channelId?: string | null; directMessageGroupId?: string | null }) => {
@@ -128,17 +119,7 @@ export function useNotificationSideEffects(options: UseNotificationSideEffectsOp
     onNotificationReceived?.(payload);
 
     // Suppress sound + desktop notification when actively viewing the same channel/DM
-    const isViewingContext = () => {
-      if (!isFocusedRef.current) return false;
-      const { pathname } = locationRef.current;
-      if (payload.channelId && payload.communityId) {
-        return pathname.includes(`/channel/${payload.channelId}`);
-      }
-      if (payload.directMessageGroupId) {
-        return getActiveDmGroupId() === payload.directMessageGroupId;
-      }
-      return false;
-    };
+    const isViewingContext = () => isViewedAndFocused(payload);
 
     if (isViewingContext()) return;
 

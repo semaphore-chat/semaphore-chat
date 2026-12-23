@@ -14,6 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { MessageListCoreHandle } from '../../features/chat/MessageListCore';
 import { useAnchoredModeTransition } from '../../hooks/useAnchoredModeTransition';
 import { useAutoMarkNotificationsRead } from '../../hooks/useAutoMarkNotificationsRead';
+import { useReportListAtPresent } from '../../hooks/useReportListAtPresent';
 import { useCurrentUser } from '../../hooks/useCurrentUser';
 import { useMessageListAnnouncer } from '../../hooks/useMessageListAnnouncer';
 import { useTypingUsers } from '../../hooks/useTypingUsers';
@@ -188,6 +189,7 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     contextKey,
     live: mode === 'normal' && !isDetachedFromPresent,
   });
+  useReportListAtPresent(contextKey, !isLoading && mode === 'normal' && !isDetachedFromPresent && atBottom);
   const typingUserIds = useTypingUsers({ ...ids, currentUserId: me });
 
   // Where the list says the unread divider is, and whether it has been on screen.

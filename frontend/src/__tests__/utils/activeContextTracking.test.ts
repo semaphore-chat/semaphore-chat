@@ -1,78 +1,56 @@
-import { isContextViewedAndFocused } from '../../utils/activeContextTracking';
-import { setActiveDmGroupId } from '../../utils/activeDmTracking';
+import {
+  isOnScreen,
+  isViewedAndFocused,
+  NOTHING_VIEWED,
+  setViewedConversation,
+} from '../../utils/activeContextTracking';
+
+const channel = { ...NOTHING_VIEWED, channelId: 'ch-1' };
 
 describe('activeContextTracking', () => {
   let hasFocusSpy: ReturnType<typeof vi.spyOn>;
 
+  const visibility = (value: DocumentVisibilityState) =>
+    Object.defineProperty(document, 'visibilityState', { value, configurable: true });
+
   beforeEach(() => {
     hasFocusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
-    Object.defineProperty(document, 'visibilityState', {
-      value: 'visible',
-      configurable: true,
-    });
+    visibility('visible');
   });
 
   afterEach(() => {
     hasFocusSpy.mockRestore();
-    window.history.pushState({}, '', '/');
-    setActiveDmGroupId(null);
+    setViewedConversation(NOTHING_VIEWED);
   });
 
-  it('returns false when the tab is blurred, even if the channel route matches', () => {
+  it('is viewed when shown and focused', () => {
+    setViewedConversation(channel);
+    expect(isViewedAndFocused({ channelId: 'ch-1' })).toBe(true);
+    expect(isViewedAndFocused({ channelId: 'ch-10' })).toBe(false);
+    expect(isViewedAndFocused({})).toBe(false);
+    expect(isViewedAndFocused({ channelId: null, directMessageGroupId: null })).toBe(false);
+  });
+
+  it('is not viewed in a blurred or hidden window, though still on screen', () => {
+    setViewedConversation(channel);
     hasFocusSpy.mockReturnValue(false);
-    window.history.pushState({}, '', '/community/c1/channel/ch-1');
-
-    expect(isContextViewedAndFocused('ch-1', undefined)).toBe(false);
+    expect(isViewedAndFocused({ channelId: 'ch-1' })).toBe(false);
+    hasFocusSpy.mockReturnValue(true);
+    visibility('hidden');
+    expect(isViewedAndFocused({ channelId: 'ch-1' })).toBe(false);
+    expect(isOnScreen({ channelId: 'ch-1' })).toBe(true);
   });
 
-  it('returns false when the tab is hidden, even if the channel route matches', () => {
-    Object.defineProperty(document, 'visibilityState', {
-      value: 'hidden',
-      configurable: true,
-    });
-    window.history.pushState({}, '', '/community/c1/channel/ch-1');
-
-    expect(isContextViewedAndFocused('ch-1', undefined)).toBe(false);
+  it('matches a DM group', () => {
+    setViewedConversation({ ...NOTHING_VIEWED, directMessageGroupId: 'dm-1' });
+    expect(isViewedAndFocused({ directMessageGroupId: 'dm-1' })).toBe(true);
+    expect(isViewedAndFocused({ directMessageGroupId: 'dm-2' })).toBe(false);
   });
 
-  it('returns true when focused and the pathname matches the given channel', () => {
-    window.history.pushState({}, '', '/community/c1/channel/ch-1');
-
-    expect(isContextViewedAndFocused('ch-1', undefined)).toBe(true);
-  });
-
-  it('returns false when focused but viewing a different channel', () => {
-    window.history.pushState({}, '', '/community/c1/channel/other');
-
-    expect(isContextViewedAndFocused('ch-1', undefined)).toBe(false);
-  });
-
-  it('does not prefix-match a channel id against a longer id in the route', () => {
-    window.history.pushState({}, '', '/community/c1/channel/ch-10');
-
-    expect(isContextViewedAndFocused('ch-1', undefined)).toBe(false);
-  });
-
-  it('matches when the channel segment is followed by a sub-route', () => {
-    window.history.pushState({}, '', '/community/c1/channel/ch-1/threads');
-
-    expect(isContextViewedAndFocused('ch-1', undefined)).toBe(true);
-  });
-
-  it('returns true when focused and the active DM group matches', () => {
-    setActiveDmGroupId('dm-1');
-
-    expect(isContextViewedAndFocused(undefined, 'dm-1')).toBe(true);
-  });
-
-  it('returns false when focused but a different DM group is active', () => {
-    setActiveDmGroupId('dm-other');
-
-    expect(isContextViewedAndFocused(undefined, 'dm-1')).toBe(false);
-  });
-
-  it('returns false when neither channelId nor dmGroupId is provided', () => {
-    expect(isContextViewedAndFocused(undefined, undefined)).toBe(false);
-    expect(isContextViewedAndFocused(null, null)).toBe(false);
+  it('under a covering thread shows only that thread', () => {
+    setViewedConversation({ ...channel, threadId: 'p-1', threadCovers: true });
+    expect(isOnScreen({ channelId: 'ch-1' })).toBe(false);
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-1' })).toBe(true);
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-2' })).toBe(false);
   });
 });

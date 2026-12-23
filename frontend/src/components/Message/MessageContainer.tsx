@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { retryFailedQueries } from "../../socket-hub/messageSync";
 import { refreshFloatDockRegion, useFloatRegionRef } from "../../hooks/useFloatDockRegion";
+import { useReportListAtPresent } from "../../hooks/useReportListAtPresent";
 import { Box, Fab, Tooltip } from "@mui/material";
 import { visuallyHidden } from "@mui/utils";
 import KeyboardArrowDownIcon from "@mui/icons-material/KeyboardArrowDown";
@@ -161,6 +162,7 @@ const MessageContainer: React.FC<MessageContainerProps> = ({
   // newer-direction pagination.
   const virtualListRef = useRef<VirtualMessageListHandle>(null);
   const [atBottom, setAtBottom] = useState(true);
+  useReportListAtPresent(contextKey, !isLoading && mode === "normal" && !isDetachedFromPresent && atBottom);
   const scrollToBottom = useCallback(() => {
     virtualListRef.current?.scrollToBottom();
   }, []);
