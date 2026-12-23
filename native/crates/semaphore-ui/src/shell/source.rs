@@ -3,9 +3,12 @@
 
 use semaphore_core::Core;
 use semaphore_core::model::{
-    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView, LoadState,
-    MemberSource, MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
+    ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, DisplayRole, ErrorView,
+    LoadState, MemberSource, MemberView, OwnPresence, SessionState, UserView, ViewKey, VoiceView,
 };
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::Arc;
 
 /// A list that may still be on its way.
@@ -24,8 +27,10 @@ pub struct MemberRow {
     pub online: bool,
     /// Online but idle (the away dot; still counted online).
     pub idle: bool,
-    /// A hoisted role: its name and position. The rest group under Online and Offline.
-    pub display_role: Option<(String, i32)>,
+    /// Their highest role shown separately. The rest group under Online and Offline.
+    pub display_role: Option<DisplayRole>,
+    /// The stored colour of their highest coloured role, drawn through `Sem::role_colour`.
+    pub colour: Option<String>,
 }
 
 fn member_row(member: MemberView) -> MemberRow {
@@ -34,7 +39,95 @@ fn member_row(member: MemberView) -> MemberRow {
         status: member.status,
         online: member.online,
         idle: member.idle,
-        display_role: member.display_role.map(|role| (role.name, role.position)),
+        display_role: member.display_role,
+        colour: member.colour,
+    }
+}
+
+/// `MemberList`'s online numbers. `total` is none where the server can't say.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct OnlineCount {
+    pub total: Option<u32>,
+    pub truncated: bool,
+}
+
+/// One read of a community's members, or of a restricted channel's own.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberPage {
+    pub rows: Load<Vec<MemberRow>>,
+    /// The community has more members than these.
+    pub truncated: bool,
+    pub online: OnlineCount,
+}
+
+/// The last list each community and each restricted channel drew: core answers nothing again
+/// while it reads the styles or the online list anew, and the list must not go back to its
+/// skeleton. Channels are kept apart, so one list never stands in for another.
+#[derive(Default)]
+struct Drawn {
+    communities: RefCell<HashMap<String, Rc<MemberPage>>>,
+    channels: RefCell<HashMap<String, Rc<MemberPage>>>,
+}
+
+impl Drawn {
+    fn keep(&self, community_id: &str, page: MemberPage) -> Rc<MemberPage> {
+        let mut drawn = self.communities.borrow_mut();
+        match page.rows {
+            Load::Loading => drawn
+                .get(community_id)
+                .cloned()
+                .unwrap_or_else(|| Rc::new(page)),
+            Load::Ready(_) => {
+                let page = Rc::new(page);
+                drawn.insert(community_id.to_owned(), page.clone());
+                page
+            }
+            // Nothing from before a failure is drawn again: after a kick and a rejoin it is
+            // another roster.
+            Load::Failed(_) => {
+                drawn.remove(community_id);
+                Rc::new(page)
+            }
+        }
+    }
+
+    /// As `keep`, for a restricted channel. Its kept list is drawn again only while core still
+    /// holds exactly those people as the channel's (`held`, `Core::channel_member_ids`): once
+    /// who sees it may have changed, it is dropped.
+    fn keep_channel(
+        &self,
+        channel_id: &str,
+        page: MemberPage,
+        held: impl FnOnce() -> Option<HashSet<String>>,
+    ) -> Rc<MemberPage> {
+        let mut drawn = self.channels.borrow_mut();
+        match &page.rows {
+            Load::Loading => {
+                let same = drawn.get(channel_id).is_some_and(|kept| {
+                    let Load::Ready(rows) = &kept.rows else {
+                        return false;
+                    };
+                    held().is_some_and(|held| {
+                        held.len() == rows.len()
+                            && rows.iter().all(|row| held.contains(&row.user.id))
+                    })
+                });
+                if same {
+                    return drawn[channel_id].clone();
+                }
+                drawn.remove(channel_id);
+                Rc::new(page)
+            }
+            Load::Ready(_) => {
+                let page = Rc::new(page);
+                drawn.insert(channel_id.to_owned(), page.clone());
+                page
+            }
+            Load::Failed(_) => {
+                drawn.remove(channel_id);
+                Rc::new(page)
+            }
+        }
     }
 }
 
@@ -71,9 +164,26 @@ pub trait ShellSource {
     fn channel_members(&self, _channel_id: &str) -> Load<Vec<MemberRow>> {
         Load::Loading
     }
+    /// A restricted channel's members with what the list knows about them, in one read. The
+    /// server counts no online members for a channel, so the listed rows are counted.
+    fn channel_list(&self, channel_id: &str) -> Rc<MemberPage> {
+        Rc::new(MemberPage {
+            rows: self.channel_members(channel_id),
+            truncated: self.channel_members_truncated(channel_id),
+            online: OnlineCount::default(),
+        })
+    }
     /// The community has more members than `members` lists.
     fn members_truncated(&self, _community_id: &str) -> bool {
         false
+    }
+    /// The community's members with what the list knows about them, in one read.
+    fn member_list(&self, community_id: &str) -> Rc<MemberPage> {
+        Rc::new(MemberPage {
+            rows: self.members(community_id),
+            truncated: self.members_truncated(community_id),
+            online: OnlineCount::default(),
+        })
     }
     fn rail_counts(&self) -> RailCounts;
     /// The channel mentions waiting for this user, the inbox's own count
@@ -128,9 +238,13 @@ pub trait ShellSource {
 }
 
 /// The app's source: core's reads, with `Core::load_state` saying whether each list is there yet.
-pub struct CoreSource(pub Arc<Core>);
+pub struct CoreSource(pub Arc<Core>, Drawn);
 
 impl CoreSource {
+    pub fn new(core: Arc<Core>) -> Self {
+        Self(core, Drawn::default())
+    }
+
     fn load<T>(&self, view: ViewKey, read: impl FnOnce() -> T) -> Load<T> {
         // Read first: the read is what asks core to fetch.
         let value = read();
@@ -159,13 +273,22 @@ impl ShellSource for CoreSource {
     }
 
     fn members(&self, community_id: &str) -> Load<Vec<MemberRow>> {
+        self.member_list(community_id).rows.clone()
+    }
+
+    fn member_list(&self, community_id: &str) -> Rc<MemberPage> {
         let view = ViewKey::Members {
             community_id: community_id.to_owned(),
         };
         let list = self.0.members(community_id.to_owned());
         // Online comes from the presence map: without it everyone would read as offline.
         let presence = self.0.members_presence();
-        match (self.0.load_state(view), presence, list) {
+        let truncated = list.as_ref().is_some_and(|list| list.truncated);
+        let online = list.as_ref().map(|list| OnlineCount {
+            total: list.online_total,
+            truncated: list.online_truncated,
+        });
+        let rows = match (self.0.load_state(view), presence, list) {
             (LoadState::Failed { error }, _, _) | (_, LoadState::Failed { error }, _) => {
                 Load::Failed(error)
             }
@@ -173,7 +296,13 @@ impl ShellSource for CoreSource {
             (_, LoadState::Ready, Some(list)) => {
                 Load::Ready(list.members.into_iter().map(member_row).collect())
             }
-        }
+        };
+        let page = MemberPage {
+            rows,
+            truncated,
+            online: online.unwrap_or_default(),
+        };
+        self.1.keep(community_id, page)
     }
 
     fn community_banner(&self, community_id: &str) -> Option<String> {
@@ -197,24 +326,34 @@ impl ShellSource for CoreSource {
     }
 
     fn channel_members_truncated(&self, channel_id: &str) -> bool {
-        self.0.channel_members(channel_id.to_owned()).truncated
+        self.channel_list(channel_id).truncated
     }
 
     fn channel_members(&self, channel_id: &str) -> Load<Vec<MemberRow>> {
+        self.channel_list(channel_id).rows.clone()
+    }
+
+    fn channel_list(&self, channel_id: &str) -> Rc<MemberPage> {
         // The view's state is Failed if either the list or presence failed, so never fall back
         // to the community's members.
         let view = self.0.channel_members(channel_id.to_owned());
-        match view.state {
+        let rows = match view.state {
             LoadState::Loading => Load::Loading,
             LoadState::Failed { error } => Load::Failed(error),
             LoadState::Ready => Load::Ready(view.members.into_iter().map(member_row).collect()),
-        }
+        };
+        let page = MemberPage {
+            rows,
+            truncated: view.truncated,
+            online: OnlineCount::default(),
+        };
+        self.1.keep_channel(channel_id, page, || {
+            self.0.channel_member_ids(channel_id.to_owned())
+        })
     }
 
     fn members_truncated(&self, community_id: &str) -> bool {
-        self.0
-            .members(community_id.to_owned())
-            .is_some_and(|list| list.truncated)
+        self.member_list(community_id).truncated
     }
 
     fn rail_counts(&self) -> RailCounts {
@@ -258,5 +397,95 @@ impl ShellSource for CoreSource {
             return None;
         };
         self.0.profile(me.id).profile?.status
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_drawn_member_list_stays_while_core_reads_again() {
+        let page = |rows| MemberPage {
+            rows,
+            truncated: false,
+            online: OnlineCount::default(),
+        };
+        let drawn = Drawn::default();
+        assert_eq!(drawn.keep("c", page(Load::Loading)).rows, Load::Loading);
+        let listed = page(Load::Ready(Vec::new()));
+        drawn.keep("c", listed.clone());
+        assert_eq!(*drawn.keep("c", page(Load::Loading)), listed);
+        assert_eq!(drawn.keep("other", page(Load::Loading)).rows, Load::Loading);
+        let failed = Load::Failed(ErrorView {
+            code: "X".into(),
+            message: "failed".into(),
+            retryable: true,
+            retry_after_ms: None,
+        });
+        assert_eq!(drawn.keep("c", page(failed.clone())).rows, failed);
+        assert_eq!(drawn.keep("c", page(Load::Loading)).rows, Load::Loading);
+    }
+
+    #[test]
+    fn a_kept_channel_list_stays_only_while_core_holds_the_same_people() {
+        let page = |rows| MemberPage {
+            rows,
+            truncated: false,
+            online: OnlineCount::default(),
+        };
+        let row = |id: &str| MemberRow {
+            user: UserView {
+                id: id.into(),
+                ..UserView::default()
+            },
+            status: None,
+            online: true,
+            idle: false,
+            display_role: None,
+            colour: None,
+        };
+        let listed = page(Load::Ready(vec![row("ana")]));
+        let held = |ids: &[&str]| Some(ids.iter().map(|id| id.to_string()).collect());
+        let drawn = Drawn::default();
+        drawn.keep_channel("secret", listed.clone(), || None);
+        assert_eq!(
+            *drawn.keep_channel("secret", page(Load::Loading), || held(&["ana"])),
+            listed
+        );
+        // Another channel, and the community, never get it.
+        assert_eq!(
+            drawn
+                .keep_channel("other", page(Load::Loading), || held(&["ana"]))
+                .rows,
+            Load::Loading
+        );
+        assert_eq!(
+            drawn.keep("secret", page(Load::Loading)).rows,
+            Load::Loading
+        );
+        // Someone else sees it now, or core holds no list to trust: dropped for good.
+        for changed in [held(&["bob"]), held(&["ana", "bob"]), held(&[]), None] {
+            drawn.keep_channel("secret", listed.clone(), || None);
+            let kept = drawn.keep_channel("secret", page(Load::Loading), || changed);
+            assert_eq!(kept.rows, Load::Loading);
+            let kept = drawn.keep_channel("secret", page(Load::Loading), || held(&["ana"]));
+            assert_eq!(kept.rows, Load::Loading);
+        }
+        let failed = Load::Failed(ErrorView {
+            code: "X".into(),
+            message: "failed".into(),
+            retryable: true,
+            retry_after_ms: None,
+        });
+        drawn.keep_channel("secret", listed.clone(), || None);
+        assert_eq!(
+            drawn
+                .keep_channel("secret", page(failed.clone()), || None)
+                .rows,
+            failed
+        );
+        let kept = drawn.keep_channel("secret", page(Load::Loading), || held(&["ana"]));
+        assert_eq!(kept.rows, Load::Loading);
     }
 }

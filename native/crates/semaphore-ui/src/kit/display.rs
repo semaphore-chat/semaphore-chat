@@ -1106,6 +1106,7 @@ pub struct Pill {
     label: SharedString,
     tone: PillTone,
     dot: bool,
+    dot_colour: Option<Hsla>,
     icon: Option<LoungeIcon>,
     size: PillSize,
     on: Option<Surface>,
@@ -1117,6 +1118,7 @@ impl Pill {
             label: label.into(),
             tone: PillTone::Neutral,
             dot: false,
+            dot_colour: None,
             icon: None,
             size: PillSize::Md,
             on: None,
@@ -1131,6 +1133,13 @@ impl Pill {
     /// A leading dot in the tone colour.
     pub fn dot(mut self, dot: bool) -> Self {
         self.dot = dot;
+        self
+    }
+
+    /// A leading dot in this colour instead: a role's pill (`Sem::role_colour`). Without one,
+    /// no dot unless `dot`.
+    pub fn dot_colour(mut self, colour: Option<Hsla>) -> Self {
+        self.dot_colour = colour;
         self
     }
 
@@ -1173,13 +1182,13 @@ impl RenderOnce for Pill {
             .rounded_full()
             .bg(background)
             .text_color(color)
-            .when(self.dot, |pill| {
+            .when(self.dot || self.dot_colour.is_some(), |pill| {
                 pill.child(
                     div()
                         .flex_shrink_0()
                         .size(px(SPACE_SM))
                         .rounded_full()
-                        .bg(color),
+                        .bg(self.dot_colour.unwrap_or(color)),
                 )
             })
             .children(self.icon.map(|name| Icon::new(name).size(icon)))

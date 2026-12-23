@@ -9,9 +9,9 @@
 //! truncated list says so under the heading. A right-click on a row asks for the moderation menu,
 //! as W5's members panel did. Row ids are `member-<id>`.
 
-use super::lines::{MemberGroups, around_line, member_line};
+use super::lines::{MemberGroup, MemberGroups, around_line, grouped, listed_notice, member_line};
 use super::{Face, IdAct, MemberSummary, Rows, column, focused, text_line};
-use crate::kit::{Avatar, AvatarSize, ListRow, Pill, PillSize, Presence, RowSize};
+use crate::kit::{Avatar, AvatarSize, Button, ListRow, Pill, PillSize, Presence, RowSize};
 use crate::shell::press::{LONG_PRESS, Press, moved_too_far};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -19,6 +19,7 @@ use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_design::lounge::{self as t, SPACE_LG, SPACE_XS};
 use semaphore_design::person_colour;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 type MenuAct = Rc<dyn Fn(&str, Point<Pixels>, &mut Window, &mut App)>;
@@ -28,6 +29,9 @@ pub struct MembersIsland {
     groups: MemberGroups,
     around: Option<u32>,
     truncated: bool,
+    online_truncated: bool,
+    /// The community or channel listed: "Show more" starts over for another.
+    scope: SharedString,
     face: Face,
     on_profile: Option<IdAct>,
     on_menu: Option<MenuAct>,
@@ -40,6 +44,8 @@ impl MembersIsland {
             groups,
             around: None,
             truncated: false,
+            online_truncated: false,
+            scope: SharedString::default(),
             face,
             on_profile: None,
             on_menu: None,
@@ -56,6 +62,17 @@ impl MembersIsland {
     /// The community has more members than these.
     pub fn truncated(mut self, truncated: bool) -> Self {
         self.truncated = truncated;
+        self
+    }
+
+    /// The server left online members out of the list.
+    pub fn online_truncated(mut self, truncated: bool) -> Self {
+        self.online_truncated = truncated;
+        self
+    }
+
+    pub fn scope(mut self, scope: impl Into<SharedString>) -> Self {
+        self.scope = scope.into();
         self
     }
 
@@ -85,6 +102,17 @@ impl MembersIsland {
 /// name is dimmed by `muted`, an ink that keeps 4.5:1, not by an alpha.
 const OFFLINE_AVATAR_OPACITY: f32 = 0.5;
 
+/// A group's rows drawn at first, and added by each "Show more": the list isn't windowed.
+pub(crate) const GROUP_ROWS: usize = 100;
+
+/// How many rows each group shows beyond the first `GROUP_ROWS`, and the row "Show more" just
+/// added first, to take focus once it is drawn.
+#[derive(Default)]
+struct Limits {
+    more: HashMap<String, usize>,
+    focus: Option<String>,
+}
+
 /// A member's dot: offline, away when idle, else online.
 pub(crate) fn member_presence(member: &MemberSummary) -> Presence {
     if !member.online {
@@ -111,6 +139,7 @@ fn member_row(
     )
     .size(RowSize::Lg)
     .muted(offline)
+    .primary_colour(cx.sem().role_colour(member.colour.as_deref()))
     .leading(
         div()
             .when(offline, |avatar| avatar.opacity(OFFLINE_AVATAR_OPACITY))
@@ -272,10 +301,22 @@ impl RenderOnce for MembersIsland {
         // A phone's long press (W5), kept while the island is drawn.
         let phone = crate::kit::WidthRange::current(window).is_phone();
         let press = window.use_keyed_state("members-press", cx, |_, _| Pressing::default());
+        let limits = window.use_keyed_state(
+            SharedString::from(format!("members-limits-{}", self.scope)),
+            cx,
+            |_, _| Limits::default(),
+        );
+        let shown_of = |group: &MemberGroup| {
+            let more = limits.read(cx).more.get(&group.key).copied().unwrap_or(0);
+            group.members.len().min(GROUP_ROWS + more)
+        };
+        let shown_counts: Vec<usize> = groups.iter().map(shown_of).collect();
         let rows = Rows::new(
             "members-list",
-            self.groups
-                .members()
+            groups
+                .iter()
+                .zip(&shown_counts)
+                .flat_map(|(group, shown)| &group.members[..*shown])
                 .map(|member| (member.id.clone(), member.name.clone()))
                 .collect(),
             None,
@@ -283,20 +324,28 @@ impl RenderOnce for MembersIsland {
             window,
             cx,
         );
+        if let Some(id) = limits.update(cx, |limits, _| limits.focus.take())
+            && let Some((handle, _)) = rows.focus(&id)
+        {
+            // After the frame: the row it belongs to is in the tree by then.
+            window.defer(cx, move |window, cx| window.focus(&handle, cx));
+        }
         let sections: Vec<AnyElement> = groups
             .iter()
-            .filter(|group| !group.members.is_empty())
-            .map(|group| {
+            .zip(&shown_counts)
+            .filter(|(group, _)| !group.members.is_empty())
+            .map(|(group, &shown)| {
+                let count = group.total.unwrap_or(group.members.len() as u32);
                 column()
                     .gap(px(SPACE_XS))
                     .child(
                         text_line(
                             t::TEXT_SECTION,
-                            format!("{} — {}", group.title, group.members.len()),
+                            format!("{} — {}", group.title, grouped(count)),
                         )
                         .text_color(secondary),
                     )
-                    .children(group.members.iter().map(|member| {
+                    .children(group.members[..shown].iter().map(|member| {
                         member_row(
                             member,
                             &rows,
@@ -306,10 +355,31 @@ impl RenderOnce for MembersIsland {
                             cx,
                         )
                     }))
+                    .when(shown < group.members.len(), |section| {
+                        let (limits, key) = (limits.clone(), group.key.clone());
+                        let first_new = group.members[shown].id.clone();
+                        section.child(
+                            div().child(
+                                Button::new(
+                                    SharedString::from(format!("members-more-{}", group.key)),
+                                    "Show more",
+                                )
+                                .accessibility_label(format!("Show more {} members", group.title))
+                                .soft()
+                                .on_click(move |_, _, cx| {
+                                    limits.update(cx, |limits, cx| {
+                                        *limits.more.entry(key.clone()).or_default() += GROUP_ROWS;
+                                        limits.focus = Some(first_new.clone());
+                                        cx.notify();
+                                    });
+                                }),
+                            ),
+                        )
+                    })
                     .into_any_element()
             })
             .collect();
-        let shown = self.groups.members().count();
+        let notice = listed_notice(self.truncated, self.online_truncated, &self.groups);
         let line = around_line(self.around);
         column()
             .gap(px(SPACE_LG))
@@ -320,11 +390,8 @@ impl RenderOnce for MembersIsland {
                     .when_some(line, |heading, line| {
                         heading.child(text_line(t::TEXT_META, line).text_color(secondary))
                     })
-                    .when(self.truncated, |heading| {
-                        heading.child(
-                            text_line(t::TEXT_META, format!("Showing the first {shown}"))
-                                .text_color(secondary),
-                        )
+                    .when_some(notice, |heading, notice| {
+                        heading.child(text_line(t::TEXT_META, notice).text_color(secondary))
                     }),
             )
             .child(

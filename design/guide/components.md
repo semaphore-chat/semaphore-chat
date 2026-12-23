@@ -537,7 +537,8 @@ Stories: on the web `kit-password-field--empty`, `--filled-hidden`, `--shown`,
 A colour: a row of ready-made swatches, then a hex field for any other colour.
 
 **Use it when** the user picks a colour that can be anything, with a few good
-choices offered first: the base colour in Settings > Appearance.
+choices offered first: the base colour in Settings > Appearance, a role's name
+colour in the role editor.
 
 **Do not use it when** the choice is one of a fixed few with names (use
 RadioGroup), or the colour is a person's (people colours are derived, never
@@ -546,10 +547,10 @@ picked).
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
-|`value`|`#rrggbb`, any case; also `null` with `noneLabel`|none (required)|The colour.|
-|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also `null`.|
-|`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No colour"). `value` is then `null` when it is chosen.|
-|`onInvalidChange`|a function|none|Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save.|
+|`value`|`#rrggbb`, any case; also none (`null` on the web) with `noneLabel`|none (required)|The colour.|
+|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also with none.|
+|`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No colour"). Emptying the hex field chooses it too.|
+|`onInvalidChange`|a function|none|Web and Android. Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save. Desktop: `ColourField::is_invalid`.|
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
@@ -563,22 +564,25 @@ calls `onChange`; until then it says "Enter a colour like #8e75ff." An empty
 field is not an error. A value from outside (a swatch, a reset) replaces the
 text. `parseHex` (from the kit) is the same parsing for other code.
 
-On the web and Android; the desktop kit has not caught up (see
-[Extending the system](extending.md#the-native-kit-is-catching-up)). Android's
-takes `value` as a colour or none, `noneLabel` for the "no colour" choice and
-`onInvalidChange`, and its swatches are 48 dp targets. Its stories are
-`kit-colour-field` (preset, none, custom, invalid, disabled). Beside it,
-`NameColourPreview` draws a name in a colour on the dark and light themes, and
-`ColourDot` marks a role in a list (`kit-role-colour`).
+**Desktop.** `kit::ColourField` is an entity (`ColourField::new(..).none_label(..).helper(..)`)
+that emits `ColourFieldEvent::Changed`; `set_value` puts in a value from outside and `reset`
+also drops whatever is typed. A form saves `typed_value`: the text counts before Enter or a blur
+has taken it.
+
+**Android.** `value` is a colour or none, and the swatches are 48 dp targets. Its stories are
+`kit-colour-field` (preset, none, custom, invalid, disabled). Beside it, `NameColourPreview`
+draws a name in a colour on the dark and light themes, and `ColourDot` marks a role in a list
+(`kit-role-colour`).
 
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
-`kit-colour-field--none`.
+`kit-colour-field--none`. Desktop also `--invalid`.
 
 ## ColourDot
 
-The mark of a role's colour, in an icon's place in a list row.
+The mark of a role's colour, beside the role's name or in an icon's place in a
+list row.
 
 **Use it when** a row stands for a role that has a colour.
 
@@ -587,10 +591,10 @@ name goes beside it. For a person, use Avatar.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`colour`|`#rrggbb` or `null`|none (required)|The role's stored colour. The component draws it through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+|`colour`|`#rrggbb`; on the web also `null`|none (required)|The role's stored colour, drawn through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
 
-It is hidden from screen readers. Web kit only so far. Stories:
-`kit-colour-field--dots`.
+It is hidden from screen readers. Stories: `kit-colour-field--dots`; desktop also
+`--dots-light`.
 
 ## NameColourPreview
 
@@ -599,14 +603,17 @@ whichever theme is on now.
 
 **Use it when** the user chooses a colour for names: the role editor.
 
+**Do not use it when** you show a person's name: draw the name in its colour
+(MessageRow, ListRow).
+
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
-|`name`|text|none (required)|The name drawn. Long names are cut with an ellipsis.|
-|`colour`|`#rrggbb` or `null`|none (required)|The chosen colour; `null` draws `text`.|
+|`name`|text|none (required)|The name drawn. A long one is cut with an ellipsis.|
+|`colour`|`#rrggbb` or none (`null` on the web)|none (required)|The chosen colour; none draws `text`.|
 
-Both themes are derived from the colour and intensity of the `KitProvider` it
-is in. It is a group named "Name preview"; each half says which theme it shows. Web kit
-only so far. Stories: `kit-colour-field--preview`.
+Both themes are derived from the colour and intensity in use. It is a group named
+"Name preview"; each half says which theme it shows. Stories:
+`kit-colour-field--preview`; desktop also `--preview-light`.
 
 ## SelectField
 

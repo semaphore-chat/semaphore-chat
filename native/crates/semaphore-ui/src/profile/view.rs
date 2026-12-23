@@ -139,7 +139,10 @@ fn member_sections(member: &ProfileMember, time: &TimeFormat, cx: &App) -> Div {
                     .flex()
                     .flex_wrap()
                     .gap(spacing(0.5))
-                    .children(member.roles.iter().map(|role| Pill::new(role.clone()))),
+                    .children(member.roles.iter().map(|role| {
+                        Pill::new(role.name.clone())
+                            .dot_colour(sem.role_colour(role.colour.as_deref()))
+                    })),
                 cx,
             ))
         })

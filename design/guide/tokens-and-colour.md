@@ -341,6 +341,11 @@ Anything but `#rrggbb` gives nothing, and the caller uses `text`.
   A plain row under the pointer also dips, to 4.04; the rule does not cover
   that passing state, and the name keeps its colour there.
 
+On the desktop a screen gets the drawn colour from `Sem::role_colour(hex)`, which caches it per theme, and passes
+it on as `author_colour` (MessageRow, MessageQuote), `primary_colour` (ListRow, with `primary_suffix` for words after
+the name that keep the row's ink) or `dot_colour` (Pill). MessageRow keeps the text ink on a mentioned or
+highlighted row; a screen passes its quote no colour there. Stories: `kit-message-row-role-colours`.
+
 On the web a screen gets the drawn colour from the kit's `useRoleColour(hex)`, which caches it per palette, and
 passes it on as `authorColour` (MessageRow, MessageQuote), `primaryColour` (ListRow) or `dotColour` (Pill).
 
