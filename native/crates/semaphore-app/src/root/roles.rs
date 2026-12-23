@@ -12,7 +12,7 @@
 
 use super::AppRoot;
 use gpui_kit::*;
-use semaphore_core::model::{OverwritesDraft, UserView, ViewKey};
+use semaphore_core::model::{OverwritesDraft, RolePatch, UserView, ViewKey};
 use semaphore_core::{Core, CoreError, CoreEvent};
 use semaphore_ui::roles::rules::stored_choice;
 use semaphore_ui::roles::{
@@ -240,6 +240,46 @@ impl AppRoot {
         }
     }
 
+    /// A role edit. Refused because the colour or grouping moved meanwhile, the editor hears
+    /// what is saved now.
+    fn save_role(
+        &mut self,
+        community_id: String,
+        role_id: String,
+        patch: RolePatch,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(services)) = (self.core(), &self.services) else {
+            return;
+        };
+        let role = role_id.clone();
+        let saving = services.exec.task(cx, async move {
+            Ok(match core.update_role(community_id, role, patch).await {
+                Ok(_) => None,
+                Err(error) => {
+                    log::warn!("saving a role: {error}");
+                    match error {
+                        CoreError::RoleChanged { colour, hoist, .. } => Some((colour, hoist)),
+                        _ => None,
+                    }
+                }
+            })
+        });
+        let Some(panel) = self.roles.panel.as_ref().map(|p| p.view.downgrade()) else {
+            return;
+        };
+        cx.spawn(async move |_, cx| {
+            if let Ok(Some((colour, hoist))) = saving.await {
+                panel
+                    .update(cx, |panel, cx| {
+                        panel.role_changed(&role_id, colour, hoist, cx)
+                    })
+                    .ok();
+            }
+        })
+        .detach();
+    }
+
     /// Signed out: no roles view of the last session stays.
     pub(super) fn drop_roles(&mut self) {
         self.roles = Roles::default();
@@ -440,9 +480,7 @@ impl AppRoot {
             RolesEvent::Create { draft } => self.w5_fire("creating a role", async move {
                 core.create_role(id, draft).await.map(|_| ())
             }),
-            RolesEvent::Update { role_id, patch } => self.w5_fire("saving a role", async move {
-                core.update_role(id, role_id, patch).await.map(|_| ())
-            }),
+            RolesEvent::Update { role_id, patch } => self.save_role(id, role_id, patch, cx),
             RolesEvent::Delete { role_id } => self.w5_fire("deleting a role", async move {
                 core.delete_role(id, role_id).await
             }),

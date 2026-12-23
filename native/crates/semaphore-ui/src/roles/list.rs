@@ -17,7 +17,9 @@ use super::rules::{
 use crate::community_settings::common::settings_page;
 use crate::community_settings::rules::ROLE_MERGED_NOTICE;
 use crate::kit::IconButtonVariant;
-use crate::kit::{Alert, Button, Dialog, Pill, Severity, Spinner, Variant, spacing, text};
+use crate::kit::{
+    Alert, Button, ColourDot, Dialog, Pill, Severity, Spinner, Variant, spacing, text,
+};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
@@ -336,6 +338,7 @@ impl RolesPanel {
             .items_center()
             .gap(spacing(1.))
             .min_w_0()
+            .children(role.colour.clone().map(ColourDot::new))
             .child(
                 text(Variant::Body2, role.name.clone())
                     .font_weight(FontWeight(500.))

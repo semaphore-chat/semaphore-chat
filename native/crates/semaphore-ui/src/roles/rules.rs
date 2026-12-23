@@ -5,9 +5,9 @@
 //! Permission and rank rules are core's: these read its flags and turn its reasons into words.
 
 use semaphore_core::model::{
-    AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelPreset, DetectedPreset,
-    ErrorView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup,
-    PresetAccess, RoleBlock, RolePatch, RoleRow, RolesView,
+    AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelPreset, ColourChange,
+    DetectedPreset, ErrorView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget,
+    PermissionGroup, PresetAccess, RoleBlock, RolePatch, RoleRow, RolesView,
 };
 use std::collections::BTreeSet;
 
@@ -220,7 +220,39 @@ pub fn check_role_name<'a>(
 
 /// Whether a patch changes nothing.
 pub fn patch_is_empty(patch: &RolePatch) -> bool {
-    patch.name.is_none() && patch.actions.is_none()
+    patch.name.is_none()
+        && patch.actions.is_none()
+        && patch.colour == ColourChange::Keep
+        && patch.hoist.is_none()
+}
+
+/// Whether the editor offers the colour and "Show members separately": not for the Member role,
+/// and not on a server whose roles have no such fields (`hoist` is `None`), which would drop both
+/// without saying so. `role` is `None` for a new one.
+pub fn shows_display(role: Option<&RoleRow>, roles: &[RoleRow]) -> bool {
+    match role {
+        Some(role) => !role.fixed && role.hoist.is_some(),
+        None => roles.iter().any(|role| role.hoist.is_some()),
+    }
+}
+
+fn colour_change(colour: Option<&String>) -> ColourChange {
+    colour.map_or(ColourChange::Clear, |value| ColourChange::Set {
+        value: value.clone(),
+    })
+}
+
+/// "Now saved: #ff0000, shown separately."
+pub fn saved_display(colour: Option<&str>, hoist: bool) -> String {
+    format!(
+        "Now saved: {}, {}.",
+        colour.unwrap_or("no colour"),
+        if hoist {
+            "shown separately"
+        } else {
+            "not shown separately"
+        }
+    )
 }
 
 /// A group checkbox's state.
@@ -231,13 +263,18 @@ pub enum Tri {
     All,
 }
 
-/// The role being made or edited: the typed name and the chosen actions, against what it was.
+/// The role being made or edited: the typed name, the chosen actions, colour and grouping,
+/// against what they were.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleDraftState {
     pub original_name: Option<String>,
     pub original_actions: BTreeSet<String>,
     pub name: String,
     pub actions: BTreeSet<String>,
+    pub original_colour: Option<String>,
+    pub colour: Option<String>,
+    pub original_hoist: bool,
+    pub hoist: bool,
 }
 
 impl RoleDraftState {
@@ -247,6 +284,10 @@ impl RoleDraftState {
             original_actions: BTreeSet::new(),
             name: String::new(),
             actions: BTreeSet::new(),
+            original_colour: None,
+            colour: None,
+            original_hoist: false,
+            hoist: false,
         }
     }
 
@@ -257,7 +298,36 @@ impl RoleDraftState {
             original_actions: actions.clone(),
             name: role.name.clone(),
             actions,
+            original_colour: role.colour.clone(),
+            colour: role.colour.clone(),
+            original_hoist: role.hoist.unwrap_or(false),
+            hoist: role.hoist.unwrap_or(false),
         }
+    }
+
+    /// A save was refused and these are saved now: what the user didn't change takes them, what
+    /// they did stays on top, and the next save starts from them. `false`: neither moved.
+    pub fn rebase_display(&mut self, colour: Option<&str>, hoist: Option<bool>) -> bool {
+        let colour = colour.map(str::to_owned);
+        let hoist = hoist.unwrap_or(false);
+        if colour == self.original_colour && hoist == self.original_hoist {
+            return false;
+        }
+        if self.colour == self.original_colour {
+            self.colour.clone_from(&colour);
+        }
+        if self.hoist == self.original_hoist {
+            self.hoist = hoist;
+        }
+        self.original_colour = colour;
+        self.original_hoist = hoist;
+        true
+    }
+
+    /// Drops the user's colour and grouping for what is saved.
+    pub fn use_saved_display(&mut self) {
+        self.colour.clone_from(&self.original_colour);
+        self.hoist = self.original_hoist;
     }
 
     pub fn is_new(&self) -> bool {
@@ -312,6 +382,8 @@ impl RoleDraftState {
     pub fn changes(&self) -> RolePatch {
         let name = clean_name(&self.name);
         let changed = self.actions != self.original_actions;
+        let recoloured = self.colour != self.original_colour;
+        let regrouped = self.hoist != self.original_hoist;
         RolePatch {
             name: match &self.original_name {
                 Some(original) if original.trim() == name => None,
@@ -320,7 +392,18 @@ impl RoleDraftState {
             actions: changed.then(|| self.actions.iter().cloned().collect()),
             base_actions: (changed && !self.is_new())
                 .then(|| self.original_actions.iter().cloned().collect()),
-            ..RolePatch::default()
+            colour: if recoloured {
+                colour_change(self.colour.as_ref())
+            } else {
+                ColourChange::Keep
+            },
+            base_colour: if recoloured && !self.is_new() {
+                colour_change(self.original_colour.as_ref())
+            } else {
+                ColourChange::Keep
+            },
+            hoist: regrouped.then_some(self.hoist),
+            base_hoist: (regrouped && !self.is_new()).then_some(self.original_hoist),
         }
     }
 

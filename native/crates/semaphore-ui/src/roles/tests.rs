@@ -10,9 +10,9 @@ use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView, ChannelPreset,
-    DetectedPreset, ErrorView, LoadState, MemberRolesView, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleDraft, RolePatch, RoleRow,
-    RolesView,
+    ColourChange, DetectedPreset, ErrorView, LoadState, MemberRolesView, OverwriteRoleOption,
+    OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RoleDraft, RolePatch,
+    RoleRow, RolesView,
 };
 use std::collections::BTreeSet;
 
@@ -1437,4 +1437,221 @@ fn choosing_the_stored_set_ends_the_refusal_for_good(cx: &mut TestAppContext) {
         !rig.has(cx, "roles-overrides-conflict"),
         "an old alert doesn't come back"
     );
+}
+
+// ---- Colour and grouping. ----
+
+/// `roles_view` from a server with role colours: "a" has one, "b" is shown separately.
+fn coloured_view(actions: Vec<AdminActionState>) -> RolesView {
+    let mut view = roles_view(actions);
+    for role in &mut view.roles {
+        role.colour = (role.id == "a").then(|| "#ff0000".to_owned());
+        role.hoist = Some(role.id == "b");
+    }
+    view
+}
+
+fn open(rig: &Rig<RolesPanel, RolesEvent>, cx: &mut TestAppContext, id: Option<&'static str>) {
+    rig.with(cx, move |view, window, cx| {
+        view.update(cx, |panel, cx| match id {
+            Some(id) => panel.open_edit(id, window, cx),
+            None => panel.open_create(window, cx),
+        })
+    });
+}
+
+fn shows_controls(rig: &Rig<RolesPanel, RolesEvent>, cx: &mut TestAppContext) -> bool {
+    let colour = rig.has(cx, "role-colour");
+    assert_eq!(colour, rig.has(cx, "role-hoist"));
+    assert_eq!(colour, rig.has(cx, "name-preview"));
+    colour
+}
+
+#[test]
+fn a_draft_sends_colour_and_grouping_only_when_changed_with_their_bases() {
+    let mut row = role("r", "R", &["SPEAK"]);
+    row.colour = Some("#ff0000".into());
+    row.hoist = Some(false);
+    let draft = RoleDraftState::edit(&row);
+    assert!(!draft.is_dirty());
+
+    let mut changed = draft.clone();
+    changed.colour = None;
+    changed.hoist = true;
+    assert!(changed.is_dirty());
+    assert_eq!(
+        changed.changes(),
+        RolePatch {
+            colour: ColourChange::Clear,
+            base_colour: ColourChange::Set {
+                value: "#ff0000".into()
+            },
+            hoist: Some(true),
+            base_hoist: Some(false),
+            ..RolePatch::default()
+        }
+    );
+    let mut back = changed;
+    back.colour = Some("#ff0000".into());
+    back.hoist = false;
+    assert!(!back.is_dirty());
+}
+
+#[test]
+fn a_refused_save_keeps_the_users_change_on_top_of_theirs() {
+    let mut row = role("r", "R", &["SPEAK"]);
+    row.hoist = Some(false);
+    let mut draft = RoleDraftState::edit(&row);
+    draft.colour = Some("#00ff00".into());
+    assert!(!draft.rebase_display(None, Some(false)), "nothing moved");
+    // They set a colour and grouping: mine stays, the grouping I left alone takes theirs.
+    assert!(draft.rebase_display(Some("#ff0000"), Some(true)));
+    assert_eq!(draft.colour.as_deref(), Some("#00ff00"));
+    assert!(draft.hoist);
+    assert_eq!(
+        draft.changes().base_colour,
+        ColourChange::Set {
+            value: "#ff0000".into()
+        }
+    );
+    assert_eq!(draft.changes().hoist, None);
+    draft.use_saved_display();
+    assert!(!draft.is_dirty());
+}
+
+#[test]
+fn colour_and_grouping_are_not_offered_on_member_or_an_old_server() {
+    let new = coloured_view(vec![]);
+    assert!(shows_display(Some(&new.roles[0]), &new.roles));
+    assert!(!shows_display(Some(&new.roles[2]), &new.roles), "Member");
+    assert!(shows_display(None, &new.roles));
+    let old = roles_view(vec![]);
+    assert!(!shows_display(Some(&old.roles[0]), &old.roles));
+    assert!(!shows_display(None, &old.roles));
+}
+
+#[gpui_kit::test]
+fn the_editor_hides_colour_and_grouping_where_they_cant_be_set(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, coloured_view(vec![]));
+    open(&rig, cx, Some("a"));
+    assert!(shows_controls(&rig, cx));
+    open(&rig, cx, Some("r-member"));
+    assert!(!shows_controls(&rig, cx));
+    open(&rig, cx, None);
+    assert!(shows_controls(&rig, cx));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| panel.set_roles(roles_view(vec![]), cx))
+    });
+    assert!(!shows_controls(&rig, cx), "a server without the fields");
+    open(&rig, cx, Some("a"));
+    assert!(!shows_controls(&rig, cx));
+}
+
+#[gpui_kit::test]
+fn a_save_sends_the_chosen_colour_and_grouping_and_a_bad_hex_holds_it(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, coloured_view(vec![]));
+    rig.with(cx, |_, window, _| window.activate_window());
+    open(&rig, cx, Some("a"));
+    rig.click(cx, "role-hoist");
+    rig.click(cx, "role-colour-hex");
+    cx.simulate_keystrokes(rig.window, "ctrl-a");
+    cx.simulate_input(rig.window, "nope");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| panel.save(cx))
+    });
+    assert!(rig.events().is_empty(), "not a colour");
+    cx.simulate_keystrokes(rig.window, "ctrl-a");
+    cx.simulate_input(rig.window, "00FF00");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| panel.save(cx))
+    });
+    assert_eq!(
+        rig.events(),
+        [RolesEvent::Update {
+            role_id: "a".into(),
+            patch: RolePatch {
+                colour: ColourChange::Set {
+                    value: "#00ff00".into()
+                },
+                base_colour: ColourChange::Set {
+                    value: "#ff0000".into()
+                },
+                hoist: Some(true),
+                base_hoist: Some(false),
+                ..RolePatch::default()
+            },
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_new_role_is_created_with_its_colour(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, coloured_view(vec![]));
+    open(&rig, cx, None);
+    rig.click(cx, "role-colour-swatch-ff8fb8");
+    rig.click(cx, "role-hoist");
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |panel, cx| {
+            panel.type_name("Crew", window, cx);
+            panel.toggle_action("SPEAK", cx);
+            panel.save(cx);
+        })
+    });
+    assert_eq!(
+        rig.events(),
+        [RolesEvent::Create {
+            draft: RoleDraft {
+                name: "Crew".into(),
+                actions: strings(&["SPEAK"]),
+                colour: Some("#ff8fb8".into()),
+                hoist: true,
+            },
+        }]
+    );
+}
+
+#[gpui_kit::test]
+fn a_refused_save_says_what_is_saved_and_can_take_theirs(cx: &mut TestAppContext) {
+    let rig = roles_rig(cx, coloured_view(vec![]));
+    open(&rig, cx, Some("a"));
+    rig.click(cx, "role-hoist");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| {
+            panel.role_changed("other", Some("#111111".into()), Some(true), cx)
+        })
+    });
+    assert!(!rig.has(cx, "roles-editor-stale"), "another role's");
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| {
+            panel.role_changed("a", Some("#0000ff".into()), Some(false), cx)
+        })
+    });
+    assert!(rig.has(cx, "roles-editor-stale"));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| panel.save(cx))
+    });
+    assert_eq!(
+        rig.events(),
+        [RolesEvent::Update {
+            role_id: "a".into(),
+            patch: RolePatch {
+                hoist: Some(true),
+                base_hoist: Some(false),
+                ..RolePatch::default()
+            },
+        }],
+        "the colour I left alone is theirs now; my grouping stays"
+    );
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| {
+            panel.role_changed("a", Some("#222222".into()), Some(false), cx)
+        })
+    });
+    rig.click(cx, "roles-editor-stale-action");
+    assert!(!rig.has(cx, "roles-editor-stale"));
+    rig.clear();
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |panel, cx| panel.save(cx))
+    });
+    assert!(rig.events().is_empty(), "nothing of mine left to save");
 }
