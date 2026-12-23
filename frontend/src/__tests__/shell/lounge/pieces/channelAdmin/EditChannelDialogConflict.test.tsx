@@ -41,10 +41,10 @@ const NORMAL = { preset: 'NORMAL', overwrites: [] };
 
 /** A stored set another admin can move (`db.stored`); a PUT with an old revision is a 409. */
 function serve(first: object) {
-  const db = { stored: { ...first, revision: 'r1' } as Record<string, unknown>, puts: [] as Record<string, unknown>[] };
+  const db = { stored: { ...first, revision: 'r1' } as Record<string, unknown>, roles: ROLES, puts: [] as Record<string, unknown>[] };
   server.use(
     http.get(`${BASE}/api/users/profile`, () => HttpResponse.json({ id: 'current-user-1', username: 'me', role: 'OWNER' })),
-    http.get(`${BASE}/api/roles/community/:c`, () => HttpResponse.json({ communityId: 'c-1', roles: ROLES })),
+    http.get(`${BASE}/api/roles/community/:c`, () => HttpResponse.json({ communityId: 'c-1', roles: db.roles })),
     http.get(`${BASE}/api/roles/my/community/:c`, () =>
       HttpResponse.json({ resourceType: 'COMMUNITY', userId: 'current-user-1', resourceId: 'c-1', roles: [] })),
     http.get(`${BASE}/api/channels/:id/overwrites`, () => HttpResponse.json({ channelId: 'ch-1', ...db.stored })),
@@ -112,7 +112,7 @@ describe('EditChannelDialog permissions, two admins', () => {
     expect(db.puts[0].expectedRevision).toBe('r1');
   });
 
-  it('after a 409 keeps the draft, says what is saved now, and saving again replaces it', async () => {
+  it('after a 409 says what is saved now, and saving again keeps both changes', async () => {
     const db = serve(readOnly('r-y'));
     const { user } = renderWithProviders(<Harness />);
     await openPermissions(user);
@@ -122,11 +122,65 @@ describe('EditChannelDialog permissions, two admins', () => {
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Saving again replaces their changes with yours.');
     expect(alert).toHaveTextContent("Now saved:Read-only@everyone: can't send messages");
-    expect(screen.getByRole('checkbox', { name: 'Yankee' })).toBeChecked();
+    // They took Yankee off, which this user did not touch
+    expect(screen.getByRole('checkbox', { name: 'Yankee' })).not.toBeChecked();
+    expect(screen.getByRole('checkbox', { name: 'Xray' })).toBeChecked();
     await user.click(save());
     await waitFor(() => expect(db.puts).toHaveLength(2));
-    expect(allowed(db.puts[1])).toEqual([null, 'r-x', 'r-y']);
-    expect(db.puts[1].expectedRevision).toBe('r2');
+    expect(db.puts[1]).toEqual({ preset: 'READ_ONLY', overwrites: readOnly('r-x').overwrites, expectedRevision: 'r2' });
+    expect(allowed(db.puts[1])).toEqual([null, 'r-x']);
+  });
+
+  it('turns Save off when they already saved what this user changed', async () => {
+    const db = serve(NORMAL);
+    const { user } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    db.stored = { preset: 'ANNOUNCEMENT', overwrites: [{ targetType: 'EVERYONE', roleId: null, allow: [], deny: ['CREATE_MESSAGE', 'ATTACH_FILES'] }], revision: 'r2' };
+    await user.click(save());
+    await screen.findByRole('alert');
+    expect(screen.getByRole('radio', { name: /Announcement/ })).toBeChecked();
+    expect(save()).toBeDisabled();
+  });
+
+  it('keeps the privacy they saved when this user did not touch the switch', async () => {
+    const db = serve({ ...NORMAL, isPrivate: false, overridableActions: ['READ_CHANNEL', ...POSTING] });
+    const { user } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    db.stored = { ...db.stored, isPrivate: true, revision: 'r2' };
+    await user.click(save());
+    await screen.findByRole('alert');
+    expect(screen.getByRole('switch', { name: /Private channel/ })).toBeChecked();
+    await user.click(save());
+    await waitFor(() => expect(db.puts).toHaveLength(2));
+    expect(db.puts[1]).toMatchObject({ expectedIsPrivate: true, expectedRevision: 'r2' });
+    expect(db.puts[1]).not.toHaveProperty('isPrivate');
+  });
+
+  it('keeps Save off for a stored role it does not know, until the roles load again', async () => {
+    const db = serve(NORMAL);
+    const { user, queryClient } = renderWithProviders(<Harness />);
+    await openPermissions(user);
+    await user.click(screen.getByRole('radio', { name: /Announcement/ }));
+    db.stored = { preset: 'CUSTOM', overwrites: [{ targetType: 'ROLE', roleId: 'r-z', allow: [], deny: ['CREATE_REACTION'] }], revision: 'r2' };
+    let asked = 0;
+    server.use(http.get(`${BASE}/api/roles/community/:c`, () => {
+      asked += 1;
+      return HttpResponse.json({ communityId: 'c-1', roles: db.roles });
+    }));
+    await user.click(save());
+    await screen.findByRole('alert');
+    // Asked again by the conflict, and once more for the role that is still missing
+    await waitFor(() => expect(asked).toBeGreaterThanOrEqual(2));
+    expect(save()).toBeDisabled();
+    // The list catches up (a `rolesUpdated` event invalidates it)
+    db.roles = [...ROLES, role('r-z', 'Zulu', 70)];
+    await act(async () => queryClient.invalidateQueries());
+    await waitFor(() => expect(save()).toBeEnabled());
+    await user.click(save());
+    await waitFor(() => expect(db.puts).toHaveLength(2));
+    expect(allowed(db.puts[1])).toEqual(['r-z', null]);
   });
 
   it('"Use theirs" fills the form from the stored set and clears the message', async () => {

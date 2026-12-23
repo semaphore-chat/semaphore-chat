@@ -185,7 +185,7 @@ describe('EditChannelDialog, two admins editing at once', () => {
 
   it('keeps the editor open on a 409, reloads, and saves again with the new revision', async () => {
     stored.revision = 'r1';
-    stored.reload.mockResolvedValue({ stored: { preset: 'CUSTOM', postRoleIds: [], membersCanAttach: true }, revision: 'r2' });
+    stored.reload.mockResolvedValue({ stored: { preset: 'CUSTOM', postRoleIds: [], membersCanAttach: true }, revision: 'r2', rows: [], roles: [] });
     const bodies = capture((expected) => (expected === 'r2' ? 200 : 409));
     const { user, onClose } = renderEditor();
 

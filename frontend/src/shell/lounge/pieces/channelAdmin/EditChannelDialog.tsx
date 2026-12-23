@@ -7,9 +7,9 @@
  * The draft starts from the channel as it was when the editor opened (and the preset as it loads, following reloads
  * until the user edits it), and only what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this
  * user did not touch. The privacy it started from is the one stored with the permissions, and an untouched switch
- * follows it. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
+ * follows it. A save refused because someone else changed the permissions keeps both changes (`rebaseDraft`). Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
-import { useCallback, useId, useState, type JSX } from 'react';
+import { useCallback, useEffect, useId, useState, type JSX } from 'react';
 import { Alert, Button, Stack, Tabs, Text, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
 import {
   CHANNEL_NAME_MAX,
@@ -101,6 +101,17 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
 
   const nameError = channelNameError(name);
   const { roles, actor } = presetData;
+  // A stored row for a role the list lacks: the role is newer than the list, so load it before anything is saved
+  const unknownRoles = presetData.overwrites
+    .filter((row) => presetData.status === 'success' && row.targetType === 'ROLE' && !roles.some((role) => role.id === row.roleId))
+    .map((row) => row.roleId)
+    .join();
+  const { refetch } = presetData;
+  useEffect(() => {
+    if (unknownRoles !== '') refetch();
+    // Once for each set of missing roles (not for a new `refetch`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownRoles]);
   const viewSupported = presetData.overridableActions?.includes(VIEW) === true;
   // From the permissions once loaded; an older server does not say, so then as the editor opened
   const basePrivate = presetBase?.isPrivate ?? base.isPrivate;
@@ -164,6 +175,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       setTab('general');
       return;
     }
+    if (unknownRoles !== '') return;
     const change =
       permissionsDirty && drafted !== null
         ? {
@@ -190,8 +202,8 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         const latest = await presetData.reload();
         setTab('permissions');
         if (latest !== null) {
-          // What this user did not touch follows theirs
-          if (preset !== null && presetBase !== null) setPreset(rebaseDraft(preset, presetBase, latest));
+          // What this user changed, on top of theirs
+          if (preset !== null && presetBase !== null) setPreset(rebaseDraft(preset, { ...presetBase, roles }, latest, actor));
           // The draft stays, so it no longer follows reloads.
           setPresetTouched(true);
           setPresetBase(latest);
@@ -283,7 +295,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             <Button variant="ghost" onClick={close} disabled={saving}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut}>
+            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut || unknownRoles !== ''}>
               Save changes
             </Button>
           </>

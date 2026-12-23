@@ -440,6 +440,44 @@ test.describe('The Lounge community settings: channels (U3a part 2)', () => {
     }
   });
 
+  test('two admins editing the same channel at once keep both changes', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const first = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/channels`);
+    const second = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/channels`);
+    const edit = async (page: Page) => {
+      await page.getByRole('button', { name: 'Edit #lobby' }).click();
+      const editor = page.getByRole('dialog', { name: 'Edit #lobby' });
+      await editor.getByRole('tab', { name: 'Permissions' }).click();
+      return editor;
+    };
+    try {
+      const mine = await edit(first.page);
+      await mine.getByRole('switch', { name: 'Members can attach files' }).click();
+
+      const theirs = await edit(second.page);
+      await theirs.getByRole('button', { name: /Advanced permissions/ }).click();
+      await theirs.getByRole('combobox', { name: 'Permissions for' }).click();
+      await second.page.getByRole('option', { name: /^@everyone/ }).click();
+      await theirs.getByRole('radiogroup', { name: 'Pin messages' }).getByRole('radio', { name: 'Deny' }).click();
+      await theirs.getByRole('button', { name: 'Save changes' }).click();
+      await expect(theirs).toBeHidden(EVENTUAL);
+
+      await mine.getByRole('button', { name: 'Save changes' }).click();
+      await expect(mine.getByText(/Someone else changed this channel's permissions/)).toBeVisible(EVENTUAL);
+      await shot(first.page, testInfo, 'merged');
+      await mine.getByRole('button', { name: 'Save changes' }).click();
+      await expect(mine).toBeHidden(EVENTUAL);
+
+      const res = await request.get(`${API_BASE}/channels/${world.c1.lobbyId}/overwrites`, { headers: auth(world.owner.token) });
+      expect(res.ok(), `GET /channels/:id/overwrites: ${res.status()}`).toBe(true);
+      const stored = (await res.json()) as { overwrites: { targetType: string; deny: string[] }[] };
+      expect(stored.overwrites.find((overwrite) => overwrite.targetType === 'EVERYONE')?.deny.sort()).toEqual(['ATTACH_FILES', 'PIN_MESSAGE']);
+    } finally {
+      await first.context.close();
+      await second.context.close();
+    }
+  });
+
   test('denying a role Send turns the member\'s composer read-only while they watch', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const roleName = generateTestName('e2e-crew');
