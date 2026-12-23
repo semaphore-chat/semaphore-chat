@@ -188,7 +188,7 @@ object ChatText {
     /** The unread bar: "12 new messages since 3:42 PM", or without the time when it isn't loaded. */
     fun unreadSince(count: Int, since: String?): String {
         val messages = if (count == 1) "1 new message" else "$count new messages"
-        return if (since == null) messages else "$messages since ${if (since == "Yesterday") "yesterday" else since}"
+        return if (since == null) messages else "$messages since $since"
     }
 
     /** What TalkBack says for several arriving messages: "3 new messages" (#1193). */

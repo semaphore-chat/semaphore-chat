@@ -137,7 +137,7 @@ class ChatFormatTest {
     @Test
     fun theUnreadBarSaysHowManyAndSince() {
         assertEquals("1 new message since 3:42 PM", ChatText.unreadSince(1, "3:42 PM"))
-        assertEquals("12 new messages since yesterday", ChatText.unreadSince(12, "Yesterday"))
+        assertEquals("12 new messages since Yesterday", ChatText.unreadSince(12, "Yesterday"))
         assertEquals("40 new messages", ChatText.unreadSince(40, null))
     }
 }
