@@ -841,6 +841,9 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
 
       // The card's join opened the room's stage; back to the community's home for the moves (a phone stage has no
       // dock and no island). On the fixture that home keeps the dock on the fixture's own links.
+      // Wait for the stage itself first: connected can come before the stage screen has loaded, and leaving while
+      // it is still loading lets it show up late, over the home, under the steps below.
+      await expect(a.page.getByTestId('lounge-room-stage')).toBeVisible({ timeout: 20_000 });
       await goTo(a.page, loungePath(where, testId));
       await expect(
         shell(a.page).getByRole('heading', { name: 'Test Community', level: 2, exact: true }),
@@ -1277,6 +1280,13 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
 
     await controls.getByRole('button', { name: 'Turn camera on', exact: true }).click();
     await expect.poll(() => publishes(a, 'camera'), { timeout: 20_000, message: 'the camera is published' }).toBe(true);
+    // As V13's share: the watch hook subscribes only to publications B already has.
+    await expect
+      .poll(async () => (await getSubscriptionState(b, a.identity))?.camera.published ?? false, {
+        timeout: 15_000,
+        message: 'B sees A\'s camera',
+      })
+      .toBe(true);
     await watchCameraOf(b, a.identity);
     await waitForVideoFlow(b, a, 'camera');
     expect((await getSubscriptionState(b, a.identity))?.camera.subscribed, 'B watches A\'s camera').toBe(true);
