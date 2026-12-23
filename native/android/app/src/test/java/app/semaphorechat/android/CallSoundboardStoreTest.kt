@@ -17,6 +17,7 @@ import org.junit.Test
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.ErrorView
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.SoundboardBlocked
 import uniffi.semaphore.SoundboardSound
 import uniffi.semaphore.SoundboardView
 import uniffi.semaphore.ViewKey
@@ -33,7 +34,6 @@ class CallSoundboardStoreTest {
             null,
             null,
         )
-        var blocked: String? = null
         var listReads = 0
         val plays = mutableListOf<String>()
         var stops = 0
@@ -45,7 +45,6 @@ class CallSoundboardStoreTest {
             listReads++
             return view
         }
-        override fun blocked() = blocked
         override suspend fun play(soundId: String) {
             plays += soundId
             playGate?.await()
@@ -142,27 +141,48 @@ class CallSoundboardStoreTest {
     }
 
     @Test
-    fun nothingPlaysWhileTheMicCantCarryIt() = runTest {
-        val core = FakeBackend().apply { blocked = CallSoundboardText.MUTED }
+    fun coresReasonShowsAndStopsAPress() = runTest {
+        val core = FakeBackend().apply { view = view.copy(blocked = SoundboardBlocked.DEAFENED) }
         val store = CallSoundboardStore("c1", core, this)
         store.open()
-        assertEquals(CallSoundboardText.MUTED, store.model.value.sheet.blocked)
+        assertEquals(CallSoundboardText.DEAFENED, store.model.value.sheet.blocked)
         store.play("s1")
         runCurrent()
         assertTrue(core.plays.isEmpty())
 
-        core.blocked = null
+        core.view = core.view.copy(blocked = null)
         store.refresh(setOf(ViewKey.Voice), requested = false)
-        assertNull("an unmute is heard from core's voice view", store.model.value.sheet.blocked)
+        assertNull("an undeafen is heard from core's voice view", store.model.value.sheet.blocked)
     }
 
     @Test
-    fun theBlockReasonsComeInTheOrderTheyMatter() {
-        assertEquals(CallSoundboardText.NOT_IN_CALL, soundboardBlock(false, deafened = true, serverMuted = true, muted = true, maySpeak = false))
-        assertEquals(CallSoundboardText.DEAFENED, soundboardBlock(true, deafened = true, serverMuted = true, muted = true, maySpeak = true))
-        assertEquals(CallSoundboardText.SERVER_MUTED, soundboardBlock(true, deafened = false, serverMuted = true, muted = true, maySpeak = false))
-        assertEquals(CallSoundboardText.CANT_SPEAK, soundboardBlock(true, deafened = false, serverMuted = false, muted = true, maySpeak = false))
-        assertEquals(CallSoundboardText.MUTED, soundboardBlock(true, deafened = false, serverMuted = false, muted = true, maySpeak = true))
-        assertNull(soundboardBlock(true, deafened = false, serverMuted = false, muted = false, maySpeak = true))
+    fun aCooldownTurnsTheBoardOffWithoutWords() = runTest {
+        val core = FakeBackend().apply { view = view.copy(cooldownUntilMs = 5_000u) }
+        val store = CallSoundboardStore("c1", core, this)
+        store.open()
+        assertTrue(store.model.value.sheet.cooling)
+        assertNull(store.model.value.sheet.blocked)
+        assertNull(store.model.value.sheet.error)
+        store.play("s1")
+        runCurrent()
+        assertTrue(core.plays.isEmpty())
+
+        core.view = core.view.copy(cooldownUntilMs = null)
+        store.refresh(setOf(ViewKey.Soundboard("c1")), requested = false)
+        assertFalse(store.model.value.sheet.cooling)
+    }
+
+    @Test
+    fun everyReasonCoreGivesHasWords() {
+        assertEquals(
+            listOf(
+                CallSoundboardText.NOT_IN_CALL,
+                CallSoundboardText.DEAFENED,
+                CallSoundboardText.SERVER_MUTED,
+                CallSoundboardText.CANT_SPEAK,
+            ),
+            SoundboardBlocked.entries.map(::soundboardBlockText),
+        )
+        assertNull(soundboardBlockText(null))
     }
 }

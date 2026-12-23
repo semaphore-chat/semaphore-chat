@@ -132,7 +132,6 @@ pub struct SoundboardView {
     pub sounds: Vec<SoundboardSound>,
     pub playing: Option<String>,
     pub error: Option<ErrorView>,
-    // Defaulted until Android's board shows them (#1309).
     #[uniffi(default = None)]
     pub blocked: Option<SoundboardBlocked>,
     #[uniffi(default = None)]
@@ -424,6 +423,14 @@ impl SemaphoreCore {
     pub fn stop_sound(&self) {
         self.sync(move |core| {
             core.stop_sound();
+        })
+    }
+
+    /// The soundboard's volume on this device, 0 to 100 (0 is off). The host keeps it and hands
+    /// it over at start and on a change.
+    pub fn set_soundboard_volume(&self, percent: u32) {
+        self.sync(move |core| {
+            core.set_soundboard_volume(percent);
         })
     }
 

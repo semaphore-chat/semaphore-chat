@@ -124,6 +124,21 @@ pub trait MediaEngineHost: Send + Sync {
     async fn play_soundboard(&self, sound_id: String, bytes: Vec<u8>) -> Result<(), MediaError>;
     /// Stops the soundboard sound playing, if any.
     fn stop_soundboard(&self) -> Result<(), MediaError>;
+    /// Whether the engine plays other people's (and our own) sounds from the server's events
+    /// (#1309); see core's `MediaEngine` for each of these.
+    fn plays_sound_events(&self) -> bool;
+    async fn play_sound_event(
+        &self,
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        start_within_ms: u64,
+    ) -> Result<Option<u32>, MediaError>;
+    fn stop_sound_event(&self, play_id: String) -> Result<(), MediaError>;
+    fn set_soundboard_volume(&self, percent: u32) -> Result<(), MediaError>;
+    fn set_soundboard_muted(&self, identity: String, muted: bool) -> Result<(), MediaError>;
+    fn can_send_soundboard_track(&self) -> bool;
 }
 
 /// The call's state, as the engine sees it.
@@ -381,6 +396,43 @@ impl MediaEngine for ForeignMedia {
     fn stop_soundboard(&self) {
         logged("stop_soundboard", self.0.stop_soundboard());
     }
+
+    fn plays_sound_events(&self) -> bool {
+        self.0.plays_sound_events()
+    }
+
+    async fn play_sound_event(
+        &self,
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError> {
+        self.0
+            .play_sound_event(play_id, identity, file_id, bytes, start_within_ms)
+            .await
+            .map_err(CoreError::from)
+    }
+
+    fn stop_sound_event(&self, play_id: String) {
+        logged("stop_sound_event", self.0.stop_sound_event(play_id));
+    }
+
+    fn set_soundboard_volume(&self, percent: u32) {
+        logged("set_soundboard_volume", self.0.set_soundboard_volume(percent));
+    }
+
+    fn set_soundboard_muted(&self, identity: String, muted: bool) {
+        logged(
+            "set_soundboard_muted",
+            self.0.set_soundboard_muted(identity, muted),
+        );
+    }
+
+    fn can_send_soundboard_track(&self) -> bool {
+        self.0.can_send_soundboard_track()
+    }
 }
 
 #[uniffi::export]
@@ -542,6 +594,41 @@ mod tests {
             Err(MediaError::Failed {
                 reason: "a stop's failure is only logged".into(),
             })
+        }
+
+        fn plays_sound_events(&self) -> bool {
+            true
+        }
+
+        async fn play_sound_event(
+            &self,
+            _play_id: String,
+            _identity: String,
+            _file_id: String,
+            bytes: Vec<u8>,
+            _start_within_ms: u64,
+        ) -> Result<Option<u32>, MediaError> {
+            Ok(Some(bytes.len() as u32))
+        }
+
+        fn stop_sound_event(&self, _play_id: String) -> Result<(), MediaError> {
+            Ok(())
+        }
+
+        fn set_soundboard_volume(&self, _percent: u32) -> Result<(), MediaError> {
+            Ok(())
+        }
+
+        fn set_soundboard_muted(
+            &self,
+            _identity: String,
+            _muted: bool,
+        ) -> Result<(), MediaError> {
+            Ok(())
+        }
+
+        fn can_send_soundboard_track(&self) -> bool {
+            true
         }
     }
 

@@ -287,6 +287,26 @@ class FakeRoomGateway : RoomGateway {
         soundboardEnd = onEnd
     }
 
+    /** The clips that played on a track of their own, the playout not having taken them. */
+    class Spoken(val clip: SoundboardClip, var gain: Float) : ClipVoice {
+        var stopped = false
+
+        override fun setGain(gain: Float) {
+            this.gain = gain
+        }
+
+        override fun stop() {
+            stopped = true
+        }
+    }
+
+    val spoken = mutableListOf<Spoken>()
+
+    override val eventSounds = EventSounds { clip, gain -> Spoken(clip, gain).also { spoken += it } }
+
+    /** One frame of the playout, as WebRTC would ask for: what the event sounds put in it. */
+    fun playout(): FloatArray = FloatArray(4).also { eventSounds.mix(it, it.size, 48_000) }
+
     override fun stopSoundboard(): Boolean {
         soundboardStops++
         val was = soundboardEnd != null

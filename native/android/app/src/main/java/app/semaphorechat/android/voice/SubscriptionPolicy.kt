@@ -49,7 +49,7 @@ private fun TrackSource.remote(): RemoteSource = when (this) {
 /**
  * What to do with each of [tracks], in order: core's answer for the [watched] streams and the
  * tiles on screen ([demands]), with the soundboard dropped while [soundboard] is off (Settings >
- * Voice & video, "Soundboard sounds"; core has no such setting).
+ * Voice & video, "Soundboard volume" at 0; core has no such setting).
  *
  * Turning the soundboard off can't silence a sound an Android phone plays: the SDK can only mix it
  * into that person's mic (#1182).

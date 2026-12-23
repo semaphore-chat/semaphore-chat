@@ -195,8 +195,25 @@ class LiveKitMediaEngine(
     /** Each play's number: a stop or a newer play makes an older one's end do nothing. */
     private var soundTurn = 0
 
+    /** Settings > Voice & video's soundboard volume, 0 to 100, as core says it. */
+    private var soundboardVolume = 100u
+
+    /** "Mute soundboard", by identity: a device preference, kept across calls and accounts. */
+    private val soundboardMuted = mutableSetOf<String>()
+
+    /** A server event's sound playing on this phone, and the timer that ends it. */
+    private class EventSound(val identity: String, val ending: Job)
+
+    private val eventSounds = mutableMapOf<String, EventSound>()
+
+    /** Play ids being decoded: a stop takes theirs out, and they never start. */
+    private val startingSounds = mutableSetOf<String>()
+
+    /** What [canSendSoundboardTrack] answers, from any thread. */
+    @Volatile private var trackPlayable = false
+
     /**
-     * Decoded sounds by id, the most recently played last, for this call only: as many as fit in
+     * Decoded sounds by id (or file id), the most recently played last, for this call only: as many as fit in
      * [KEPT_SAMPLES] samples (a 30 s sound at 48 kHz is 5.8 MB of floats).
      */
     private val clips = object : LinkedHashMap<String, SoundboardClip>(8, 0.75f, true) {
@@ -245,6 +262,7 @@ class LiveKitMediaEngine(
         gateway.setPushToTalk(false)
         endShare()
         endSound()
+        endEventSounds()
         videoDemands = emptyList()
         watched = emptyList()
         try {
@@ -289,6 +307,8 @@ class LiveKitMediaEngine(
         gateway.setPushToTalk(false)
         endShare()
         endSound()
+        endEventSounds()
+        trackPlayable = false
         clips.clear()
         videoDemands = emptyList()
         watched = emptyList()
@@ -640,13 +660,7 @@ class LiveKitMediaEngine(
     override suspend fun playSoundboard(soundId: String, bytes: ByteArray) = onEngine {
         soundRefusal()?.let { throw MediaException.Failed(reason = it) }
         val forCall = call
-        val clip = clips[soundId] ?: try {
-            withContext(decoding) { decoder.decode(bytes) }
-        } catch (cancelled: CancellationException) {
-            throw cancelled
-        } catch (failed: Exception) {
-            throw MediaException.Failed(reason = failed.message ?: CallSoundboardText.UNREADABLE)
-        }.also { clips[soundId] = it }
+        val clip = clip(soundId, bytes)
         // The decode let other work run: the call may have ended (or another begun), or the mic
         // gone off, meanwhile. A sound tapped in one call never plays into the next.
         soundRefusal()?.let { throw MediaException.Failed(reason = it) }
@@ -664,6 +678,98 @@ class LiveKitMediaEngine(
             endSound()
             publish()
         }
+    }
+
+    /** [key]'s decoded clip, decoded once per call, off the engine's thread. */
+    private suspend fun clip(key: String, bytes: ByteArray): SoundboardClip = clips[key] ?: try {
+        withContext(decoding) { decoder.decode(bytes) }.also { clips[key] = it }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failed: Exception) {
+        throw MediaException.Failed(reason = failed.message ?: CallSoundboardText.UNREADABLE)
+    }
+
+    override fun playsSoundEvents(): Boolean = true
+
+    /** The mic can carry a sound now (not muted, among others): an old client can be sent it. */
+    override fun canSendSoundboardTrack(): Boolean = trackPlayable
+
+    /**
+     * Plays an event's sound into this phone's own ears (#1309): into the playout, or on its own
+     * track if the playout has not taken it [FALLBACK_MS] later. Null when it doesn't play: stopped,
+     * the call over, or not ready within [startWithinMs].
+     */
+    override suspend fun playSoundEvent(
+        playId: String,
+        identity: String,
+        fileId: String,
+        bytes: ByteArray,
+        startWithinMs: ULong,
+    ): UInt? = onEngine {
+        val forCall = call ?: return@onEngine null
+        val asked = clock()
+        startingSounds += playId
+        val clip = try {
+            clip(fileId, bytes)
+        } catch (failed: Exception) {
+            startingSounds -= playId
+            throw failed
+        }
+        val wanted = startingSounds.remove(playId)
+        if (!wanted || call != forCall || clock() - asked > startWithinMs.toLong()) return@onEngine null
+        endEventSound(playId)
+        gateway.eventSounds.play(playId, clip, eventGain(identity))
+        eventSounds[playId] = EventSound(
+            identity,
+            launchEngine("a soundboard sound was not ended") {
+                delay(FALLBACK_MS)
+                gateway.eventSounds.fallBack(playId)
+                delay((clip.durationMs - FALLBACK_MS + TAIL_MS).coerceAtLeast(0))
+                endEventSound(playId)
+            },
+        )
+        clip.durationMs.toUInt()
+    }
+
+    override fun stopSoundEvent(playId: String) {
+        launchEngine("the soundboard sound $playId could not be stopped") {
+            startingSounds -= playId
+            endEventSound(playId)
+        }
+    }
+
+    override fun setSoundboardVolume(percent: UInt) {
+        launchEngine("the soundboard volume could not be set") {
+            soundboardVolume = percent.coerceAtMost(100u)
+            applyAudio()
+            applySubscriptions()
+        }
+    }
+
+    override fun setSoundboardMuted(identity: String, muted: Boolean) {
+        launchEngine("the soundboard of $identity could not be muted") {
+            if (muted) soundboardMuted += identity else soundboardMuted -= identity
+            applyAudio()
+        }
+    }
+
+    private fun endEventSound(playId: String) {
+        eventSounds.remove(playId)?.ending?.cancel()
+        gateway.eventSounds.stop(playId)
+    }
+
+    private fun endEventSounds() {
+        startingSounds.clear()
+        eventSounds.values.forEach { it.ending.cancel() }
+        eventSounds.clear()
+        gateway.eventSounds.stopAll()
+    }
+
+    /** Output times soundboard volume times their voice's; nothing while deafened or muted. */
+    private fun eventGain(identity: String): Float {
+        if (deafened || identity in soundboardMuted) return 0f
+        val output = settings.outputVolume / 100.0
+        return (output * (soundboardVolume.toInt() / 100.0) * volume(volumes[identity])).toFloat()
     }
 
     /** Why a sound can't go into the call now, or null when it can. */
@@ -768,6 +874,7 @@ class LiveKitMediaEngine(
                     rejoin = null
                     endSettle()
                     forgetCamera()
+                    endEventSounds()
                     link = Link.Disconnected(event.reason)
                 }
             }
@@ -976,7 +1083,7 @@ class LiveKitMediaEngine(
         val tracks = publications.map { (identity, publication) ->
             RemoteTrackInfo(identity, publication.sid, publication.name, publication.source, publication.video)
         }
-        receptions(tracks, watched, videoDemands, soundboard = settings.soundboardSounds).forEachIndexed { index, answer ->
+        receptions(tracks, watched, videoDemands, soundboard = soundboardVolume > 0u).forEachIndexed { index, answer ->
             val publication = publications[index].second
             when (answer) {
                 Reception.RECEIVE -> if (!publication.desired) publication.setSubscribed(true)
@@ -993,21 +1100,32 @@ class LiveKitMediaEngine(
      */
     private fun applyAudio() {
         val output = settings.outputVolume.toDouble() / 100.0
+        val soundboard = soundboardVolume.toInt() / 100.0
         gateway.setPlayback(
             RoomGateway.Playback(
                 enabled = !deafened,
                 micVolumes = volumes.mapValues { volume(it.value) * output },
                 shareVolumes = screenShareVolumes.mapValues { volume(it.value) * output },
                 defaultVolume = output,
-                soundboardVolume = output,
+                soundboardVolume = output * soundboard,
+                soundboardTracks = soundboard,
+                soundboardMuted = soundboardMuted.toSet(),
             ),
         )
+        eventSounds.forEach { (playId, sound) -> gateway.eventSounds.setGain(playId, eventGain(sound.identity)) }
         for (participant in gateway.snapshot().participants) {
             val micVolume = volume(volumes[participant.identity]) * output
             val shareVolume = volume(screenShareVolumes[participant.identity]) * output
             for (track in participant.audioTracks) {
                 track.setEnabled(!deafened)
-                track.setVolume(if (track.screenShareAudio) shareVolume else micVolume)
+                track.setVolume(
+                    when {
+                        track.screenShareAudio -> shareVolume
+                        !track.soundboard -> micVolume
+                        participant.identity in soundboardMuted -> 0.0
+                        else -> micVolume * soundboard
+                    },
+                )
             }
         }
     }
@@ -1057,6 +1175,7 @@ class LiveKitMediaEngine(
         // Shown off from here on, so off: it ended without us (the server unpublished it, a
         // publish failed), and no later reconnect may bring it back.
         if (cameraCalls == 0 && snapshot.localCamera == null && roomSettled(snapshot)) forgetCameraOn()
+        trackPlayable = soundRefusal() == null
         val report = report(snapshot)
         if (report == lastReport) return
         lastReport = report
@@ -1148,6 +1267,12 @@ class LiveKitMediaEngine(
 
     private companion object {
         const val TAG = "SemaphoreVoice"
+
+        /** How long the playout has to take an event's sound before it plays on its own. */
+        const val FALLBACK_MS = 100L
+
+        /** A sound is kept this much past its length, for a late start in the playout. */
+        const val TAIL_MS = 200L
 
         /** Decoded samples kept at once, across sounds: about 24 MB of floats. */
         const val KEPT_SAMPLES = 6_000_000L

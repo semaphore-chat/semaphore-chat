@@ -548,8 +548,12 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-soundboard-play-failed") {
         Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), error = "The call refused the soundboard."))
     },
-    Story("screen-voice-soundboard-muted") {
-        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.MUTED))
+    Story("screen-voice-soundboard-deafened") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.DEAFENED))
+    },
+    Story("screen-voice-soundboard-cooldown") { Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), cooling = true)) },
+    Story("screen-voice-soundboard-playing-deleted") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), playing = "gone"))
     },
     // A server mute ends the sound playing: what's left is the reason, nothing playing.
     Story("screen-voice-soundboard-server-muted") {
