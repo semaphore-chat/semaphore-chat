@@ -589,7 +589,8 @@ fn overwrites(
             .collect(),
     })
     .collect();
-    ChannelOverwritesView {
+    // A current server: View entries too.
+    current(ChannelOverwritesView {
         state,
         channel_id: "ch-1".into(),
         preset: found.preset,
@@ -620,7 +621,7 @@ fn overwrites(
         is_private: false,
         can_view: true,
         voice: false,
-    }
+    })
 }
 
 fn read_only_rows() -> Vec<OverwriteRow> {
@@ -676,11 +677,11 @@ fn advanced(
     cx: &mut App,
     tweak: impl FnOnce(&mut ChannelOverrides, &mut Context<ChannelOverrides>),
 ) -> AnyView {
-    let view = current(ready(
+    let view = ready(
         viewer,
         Vec::new(),
         detected(ChannelPreset::Normal, &[], true),
-    ));
+    );
     overrides(ChannelOverwritesView { voice, ..view }, cx, |editor, cx| {
         editor.open_advanced(true, cx);
         tweak(editor, cx);
@@ -1167,11 +1168,11 @@ pub(super) fn all() -> Vec<Story> {
         }),
         // ---- Who sees it, and the advanced permissions. ----
         ("overrides-private", |_, _, cx| {
-            let view = current(ready(
+            let view = ready(
                 Viewer::Admin,
                 vec![row(on_role("r-hosts", "Event Hosts"), &[VIEW], &[])],
                 detected(ChannelPreset::Normal, &[], true),
-            ));
+            );
             overrides(
                 ChannelOverwritesView {
                     is_private: true,
@@ -1183,11 +1184,11 @@ pub(super) fn all() -> Vec<Story> {
         }),
         ("overrides-made-private", |_, _, cx| {
             overrides(
-                current(ready(
+                ready(
                     Viewer::Owner,
                     Vec::new(),
                     detected(ChannelPreset::Normal, &[], true),
-                )),
+                ),
                 cx,
                 |editor, cx| {
                     editor.set_private(true, cx);
@@ -1197,11 +1198,11 @@ pub(super) fn all() -> Vec<Story> {
         }),
         ("overrides-hides-me", |_, _, cx| {
             overrides(
-                current(ready(
+                ready(
                     Viewer::Admin,
                     Vec::new(),
                     detected(ChannelPreset::Normal, &[], true),
-                )),
+                ),
                 cx,
                 |editor, cx| {
                     editor.open_advanced(true, cx);
@@ -1212,12 +1213,17 @@ pub(super) fn all() -> Vec<Story> {
             )
         }),
         ("overrides-old-server", |_, _, cx| {
+            // No list of what an overwrite can hold: a server from before View entries.
+            let view = ready(
+                Viewer::Owner,
+                Vec::new(),
+                detected(ChannelPreset::Normal, &[], true),
+            );
             overrides(
-                ready(
-                    Viewer::Owner,
-                    Vec::new(),
-                    detected(ChannelPreset::Normal, &[], true),
-                ),
+                ChannelOverwritesView {
+                    overridable_actions: None,
+                    ..view
+                },
                 cx,
                 |_, _| {},
             )
