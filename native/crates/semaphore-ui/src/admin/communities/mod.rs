@@ -433,7 +433,7 @@ impl CommunitiesPage {
         let member = self
             .member_of
             .as_ref()
-            .map(|ids| ids.iter().any(|mine| *mine == community.id));
+            .map(|ids| ids.contains(&community.id));
         let visit = locked_button(
             Button::new("admin-community-open", "Open community")
                 .primary()
