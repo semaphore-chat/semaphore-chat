@@ -35,6 +35,10 @@ class FakeRoomGateway : RoomGateway {
     var pushToTalkHeld = false
         private set
 
+    /** Whether what the mic captures may go out, as the engine last said. */
+    @Volatile var micOpen = true
+        private set
+
     /** Every [applySettings] call, in order. */
     val settings = mutableListOf<MediaSettings>()
 
@@ -432,6 +436,10 @@ class FakeRoomGateway : RoomGateway {
                 serverEnded = false,
             ),
         )
+    }
+
+    override fun setMicOpen(open: Boolean) {
+        micOpen = open
     }
 
     override fun setPushToTalk(held: Boolean) {

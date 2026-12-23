@@ -234,6 +234,12 @@ interface RoomGateway {
     /** Publishes or stops the mic. */
     suspend fun setMicrophoneEnabled(on: Boolean)
 
+    /**
+     * Whether what the mic captures may go out. Closed, only silence does, from the next frame on:
+     * this is our own audio path, apart from [setMicrophoneEnabled]. From any thread.
+     */
+    fun setMicOpen(open: Boolean)
+
     /** The push-to-talk button's gate, on the audio thread's side of the processor. */
     fun setPushToTalk(held: Boolean)
 

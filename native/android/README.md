@@ -407,8 +407,15 @@ disposes any track, so an off can't touch a disposed one; it opens the gate last
 waiting finds the room closed. It also ends the tracks the reconnect had not republished yet. Not
 covered here: a first publish cut off by a quick (resume) reconnect, which the SDK tells nobody
 about. The publish fails when the socket closes, or after 20 s if only its request or answer was
-lost. The engine (`syncMic` and `retryMic`, #1481) makes a failed mic publish again for up to 30 s,
-then shows the mic off.
+lost. The engine (`syncMic` and `retryMic`, #1481) makes a failed mic publish again for up to 14 s,
+then leaves the room and joins it again for the mic, once, and if that fails too shows the mic off.
+It joins again rather than publish a new track in the same session: a server that has the first
+request queues every later one for that track id without an answer, and it gives audio of a track
+it doesn't know to any open mic request (`getPendingTrack`, livekit-server v1.13.7).
+
+Muting silences the mic at once, also while it is being published again: the engine closes it in our
+own audio path (`RoomGateway.setMicOpen`, `MicProcessor.setOpen`) the moment a mute or deafen is
+asked for, and opens it only while the newest state wants the mic.
 
 How the patch is built:
 

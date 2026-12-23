@@ -9,10 +9,16 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -105,11 +111,34 @@ class LiveKitMediaEngine(
     private var muted = false
     private var deafened = false
 
+    /** Guards [askedMuted] and [askedDeafened] with the mic's gate ([applyMicGate]). */
+    private val micGate = Any()
+
+    /** The mute and deafen as last asked for, before the engine's turn to act on them comes. */
+    private var askedMuted = false
+    private var askedDeafened = false
+
     /** Counts [syncMic]'s calls: one that fails late leaves the mic to a newer one. */
     private var micTurn = 0
 
     /** Publishes the mic again after a failed publish ([retryMic]). */
     private var micRetry: Job? = null
+
+    /** The mic publishes the room has not answered. */
+    private val micPublishes = mutableSetOf<Deferred<Unit>>()
+
+    /** Our session with the server: a join or a full reconnect starts another. */
+    private var micSession = Any()
+
+    /**
+     * The session a mic publish failed in, until one works there. The server may have got the
+     * request and only its answer was lost: it then queues every later one for the same track, and
+     * never answers. Only another session is sure to publish the mic then, once ([rejoinForMic]).
+     */
+    private var micDoubt: Any? = null
+
+    /** The room was joined again for the mic, which has not been published since. */
+    private var micRejoined = false
 
     private val micUnpublishedState = MutableStateFlow(false)
     override val micUnpublished: StateFlow<Boolean> = micUnpublishedState.asStateFlow()
@@ -249,6 +278,7 @@ class LiveKitMediaEngine(
         flipHeld = false
         endMicRetry()
         micUnpublishedState.value = false
+        micRejoined = false
         this@LiveKitMediaEngine.call = call
         this@LiveKitMediaEngine.url = url
         link = Link.Connecting
@@ -256,6 +286,7 @@ class LiveKitMediaEngine(
         statsTotals = null
         forgetCamera()
         roomUp = false
+        applyMicGate()
         pttHeld = false
         gateway.setPushToTalk(false)
         endShare()
@@ -285,7 +316,13 @@ class LiveKitMediaEngine(
         publish()
     }
 
-    override suspend fun disconnect() = onEngine {
+    override suspend fun disconnect() {
+        // Before the engine's turn: nothing said from here on goes out.
+        gateway.setMicOpen(false)
+        onEngine { leave() }
+    }
+
+    private fun leave() {
         // The call ends: no share is left to start with a consent from its dialog.
         ScreenConsent.clear()
         leaving = true
@@ -302,6 +339,7 @@ class LiveKitMediaEngine(
         statsTotals = null
         forgetCamera()
         roomUp = false
+        applyMicGate()
         pttHeld = false
         gateway.setPushToTalk(false)
         endShare()
@@ -365,9 +403,11 @@ class LiveKitMediaEngine(
         }
 
     override fun setMuted(muted: Boolean) {
+        askMic { askedMuted = muted }
         launchEngine("the mic could not be set to $muted") {
             this@LiveKitMediaEngine.muted = muted
             micUnpublishedState.value = false
+            micRejoined = false
             // Muted stays muted: holding the talk button does not unmute it, so its gate closes too.
             if (muted) applyPushToTalk(false)
             // A muted mic captures nothing, so the sound could not go on: it stops, not pauses.
@@ -378,6 +418,7 @@ class LiveKitMediaEngine(
     }
 
     override fun setDeafened(deafened: Boolean) {
+        askMic { askedDeafened = deafened }
         launchEngine("the deafen could not be set to $deafened") {
             this@LiveKitMediaEngine.deafened = deafened
             if (deafened) endSound()
@@ -762,8 +803,10 @@ class LiveKitMediaEngine(
                 link = Link.Reconnecting((link as? Link.Reconnecting)?.attempt ?: 1u)
             is RoomGateway.Event.Reconnected -> {
                 link = Link.Connected
-                // Its request went with the old session: the settle's publish must not wait it out.
+                micSession = Any()
+                // Their requests went with the old session: the settle's publish must not wait them out.
                 endMicRetry()
+                micPublishes.toList().forEach { it.cancel() }
                 startSettle()
             }
             is RoomGateway.Event.Disconnected -> {
@@ -815,6 +858,7 @@ class LiveKitMediaEngine(
                 }
             else -> {}
         }
+        applyMicGate()
         applyAudio()
         applySubscriptions()
         publish()
@@ -881,6 +925,7 @@ class LiveKitMediaEngine(
         val url = url ?: return
         val joined = call ?: return
         roomUp = false
+        applyMicGate()
         // The dropped room ended the share's projection, so its consent cannot start another.
         ScreenConsent.clear()
         rejoin?.cancel()
@@ -923,7 +968,10 @@ class LiveKitMediaEngine(
         joining = mine
         try {
             gateway.connect(url, token)
-            if (joining === mine) roomUp = true
+            if (joining === mine) {
+                roomUp = true
+                micSession = Any()
+            }
         } finally {
             // A cancelled rejoin can end after the next call's join began.
             if (joining === mine) joining = null
@@ -936,35 +984,69 @@ class LiveKitMediaEngine(
      * Tries once. A publish can fail without a word from the room: a quick reconnect cuts it off,
      * and says nothing when it is over (#1481). [retryMic] then makes it again, on its own, so
      * nobody waits for it. The SDK runs mic calls one at a time and in order, so of several only
-     * the newest answers for the outcome.
+     * the newest answers for the outcome. The mic is silent before an off goes to the room
+     * ([applyMicGate]).
      */
     private suspend fun syncMic() {
+        if (call != null && joining == null) muteWithoutSpeech()
+        // An on opens it before the room's mic goes on, so nothing said is cut off.
+        applyMicGate()
         if (call == null || joining != null) return
-        muteWithoutSpeech()
         val turn = ++micTurn
         if (!micWanted()) {
+            endMicRetry()
             gateway.setMicrophoneEnabled(false)
-        } else if (!publishMic() && micStillDue(turn)) {
-            micRetry = launchEngine("the mic could not be published again") { retryMic(turn) }
+            return
+        }
+        // After a failed one this one may never be answered either, so it has the retries' limit.
+        val doubted = micDoubt === micSession
+        if (doubted || (!publishMic() && micStillDue(turn))) {
+            endMicRetry()
+            micRetry = launchEngine("the mic could not be published again") {
+                retryMic(turn, if (doubted) 0 else MIC_RETRY_FIRST_MS)
+            }
         }
     }
 
     /**
-     * Publishes the mic again until it works, something newer sets it, or [MIC_RETRY_MS] is up:
-     * then it shows off. The SDK has no public sign that a quick reconnect is done. It opens the
-     * new connection within half a second of losing the old one and holds requests until that is
-     * up, so the first wait is only long enough not to send into the old one.
+     * Lets what the mic captures out, or only silence, at once and on our side. Open only
+     * while the newest state wants the mic in a room that is up, and no mute or deafen is waiting
+     * for the engine's turn.
      */
-    private suspend fun retryMic(turn: Int) {
+    private fun applyMicGate() {
+        val wanted = roomUp && micWanted()
+        synchronized(micGate) { gateway.setMicOpen(wanted && !askedMuted && !askedDeafened) }
+    }
+
+    /** Takes a mute or deafen as asked, on the caller's thread: it only ever closes the mic. */
+    private fun askMic(ask: () -> Unit) = synchronized(micGate) {
+        ask()
+        if (askedMuted || askedDeafened) gateway.setMicOpen(false)
+    }
+
+    /**
+     * Publishes the mic again until it works, something newer sets it, or [MIC_RETRY_MS] is up:
+     * then the room is joined again for it, and if that didn't help either, it shows off. The SDK
+     * has no public sign that a quick reconnect is done. It opens the new connection within half a
+     * second of losing the old one and holds requests until that is up, so the first wait is only
+     * long enough not to send into the old one.
+     */
+    private suspend fun retryMic(turn: Int, first: Long) {
         val settled = withTimeoutOrNull(MIC_RETRY_MS) {
-            var wait = MIC_RETRY_FIRST_MS
+            var wait = first
             do {
                 delay(wait)
-                wait *= 2
+                wait = (wait * 2).coerceAtLeast(MIC_RETRY_FIRST_MS)
             } while (micStillDue(turn) && !publishMic())
             true
         }
         if (settled == true || !micStillDue(turn)) return
+        // What follows sets the mic itself, and must not end the job it runs in.
+        micRetry = null
+        if (!micRejoined) {
+            rejoinForMic()
+            return
+        }
         muted = true
         micUnpublishedState.value = true
         applyPushToTalk(false)
@@ -972,6 +1054,21 @@ class LiveKitMediaEngine(
         // The last try may have got through as its time ran out: off in the room as well.
         syncMicSafely()
         publish()
+    }
+
+    /**
+     * Leaves the room and joins it again, as after a drop, for a mic it doesn't take. A new track
+     * in the same session is not enough: the server gives the old one's audio, once it arrives, to
+     * any mic request still open. Leaving takes down whatever it holds of the old one.
+     */
+    private fun rejoinForMic() {
+        micRejoined = true
+        // As for a drop: the share's projection ends with the room.
+        endShare()
+        endSound()
+        endSettle()
+        gateway.disconnect()
+        startRejoin()
     }
 
     /**
@@ -984,14 +1081,32 @@ class LiveKitMediaEngine(
     private fun micWanted(): Boolean =
         !muted && !deafened && gateway.snapshot().permissions.canPublishMicrophone
 
-    private suspend fun publishMic(): Boolean = try {
-        gateway.setMicrophoneEnabled(true)
-        true
-    } catch (cancelled: CancellationException) {
-        throw cancelled
-    } catch (failed: Exception) {
-        log.error("the mic was not published", failed)
-        false
+    private suspend fun publishMic(): Boolean {
+        val session = micSession
+        try {
+            coroutineScope {
+                // Undispatched: the room gets the mic calls in the order they were made.
+                val publish = async(start = CoroutineStart.UNDISPATCHED) { gateway.setMicrophoneEnabled(true) }
+                micPublishes += publish
+                try {
+                    publish.await()
+                } finally {
+                    micPublishes -= publish
+                }
+            }
+            if (micDoubt === session) micDoubt = null
+            micRejoined = false
+            return true
+        } catch (cancelled: CancellationException) {
+            micDoubt = session
+            // Unless only the publish was cancelled, by the end of its session.
+            currentCoroutineContext().ensureActive()
+            return false
+        } catch (failed: Exception) {
+            micDoubt = session
+            log.error("the mic was not published", failed)
+            return false
+        }
     }
 
     private fun endMicRetry() {
@@ -1236,7 +1351,10 @@ class LiveKitMediaEngine(
         /** The wait before the mic is published again, doubled after every try. */
         const val MIC_RETRY_FIRST_MS = 1_000L
 
-        /** How long that goes on: a quick reconnect's own limits (10 s to connect, 20 s for ICE). */
-        const val MIC_RETRY_MS = 30_000L
+        /**
+         * How long that goes on. A quick reconnect's new connection is up within 10 s, or the room
+         * reconnects in full; a mic it still has no answer for then is not going to get one.
+         */
+        const val MIC_RETRY_MS = 14_000L
     }
 }

@@ -383,6 +383,47 @@ class MicProcessorTest {
     }
 
     @Test
+    fun aClosedMicSendsOnlySilenceWhateverElseIsOpen() {
+        val sounds = SoundboardMixer()
+        val mic = MicProcessor(nowMs = { clock }, soundboard = sounds)
+        mic.update(inputVolume = 100, sensitivity = 0, pushToTalk = true)
+        mic.setPushToTalkHeld(true)
+        sounds.play(SoundboardClip(FloatArray(48_000) { 5_000f }, 48_000)) {}
+        val tone = Tone(1_000.0, 10_000.0)
+        assertTrue(run(tone.next(480), mic).any { it != 0f })
+
+        mic.setOpen(false)
+        assertTrue("voice and sound", run(tone.next(480), mic).all { it == 0f })
+        assertEquals(false, mic.state()?.sending)
+        mic.setPushToTalkHeld(false)
+        mic.setPushToTalkHeld(true)
+        mic.newCall()
+        assertTrue("neither the button nor a call opens it", run(tone.next(480), mic).all { it == 0f })
+
+        mic.setOpen(true)
+        assertTrue(run(tone.next(480), mic).any { it != 0f })
+        mic.setPushToTalkHeld(false)
+        sounds.stop()
+        assertTrue("push to talk still rules an open mic", run(tone.next(480), mic).all { it == 0f })
+    }
+
+    @Test
+    fun aMicOpenedAgainSendsItsFirstFrameWhole() {
+        mic.update(inputVolume = 100, sensitivity = 40)
+        val quiet = Tone(1_000.0, 2.0)
+        mic.setOpen(false)
+        repeat(40) { run(quiet.next(480)) }
+        mic.setOpen(true)
+        val first = quiet.next(480)
+        assertArrayEquals("not cut off by a gate that closed meanwhile", first, run(first), 0f)
+
+        repeat(40) { run(quiet.next(480)) }
+        mic.setOpen(true)
+        assertEquals("opening an open one changes nothing", false, mic.state()?.sending)
+        assertTrue(run(quiet.next(480)).all { it == 0f })
+    }
+
+    @Test
     fun webrtcRestartingProcessingOpensTheGateAtTheSameRate() {
         mic.update(inputVolume = 100, sensitivity = 40)
         val quiet = Tone(1_000.0, 2.0)

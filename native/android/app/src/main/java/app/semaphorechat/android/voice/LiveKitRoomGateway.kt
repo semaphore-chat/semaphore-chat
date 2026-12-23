@@ -240,6 +240,8 @@ class LiveKitRoomGateway(
         liveRoom().localParticipant.enableMicrophone(on)
     }
 
+    override fun setMicOpen(open: Boolean) = mic.setOpen(open)
+
     override fun setPushToTalk(held: Boolean) {
         mic.setPushToTalkHeld(held)
     }
