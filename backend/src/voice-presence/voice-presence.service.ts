@@ -32,6 +32,7 @@ import {
 import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { randomUUID } from 'node:crypto';
 import { RoomName } from '@/common/utils/room-name.util';
+import { Cron, CronExpression } from '@nestjs/schedule';
 
 /**
  * Voice presence user data
@@ -61,7 +62,60 @@ export interface VoicePresenceUser {
    * ignored. Absent for REST-only presence.
    */
   sid?: string;
+  /**
+   * DM calls: restored by a heartbeat that couldn't ask LiveKit whether this is
+   * still the session it was. The webhook of a new session settles it.
+   */
+  unsure?: boolean;
 }
+
+/**
+ * Take an expired presence out of its sets, unless the user has rejoined since
+ * it was read (their data key is back). Of two replicas only one is told 1.
+ *
+ * KEYS: user data, room members, user's rooms
+ * ARGV: userId, roomId
+ */
+const REMOVE_EXPIRED_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+redis.call('SREM', KEYS[3], ARGV[2])
+return redis.call('SREM', KEYS[2], ARGV[1])
+`;
+
+/**
+ * Take a user out of a DM call, and when they were the last, end it: its id,
+ * start and declines go in the same step, so a call that starts right after
+ * keeps its own. Only while their data is what the caller read (ARGV 3, '' for
+ * expired), so a session that began since stays.
+ *
+ * KEYS: user data, call members, user's DMs, call id, call start, declines
+ * ARGV: userId, dmGroupId, the data read
+ * Returns: removed, ended, the ended call's id, its start
+ */
+const REMOVE_FROM_DM_SCRIPT = `
+if (redis.call('GET', KEYS[1]) or '') ~= ARGV[3] then return {0, 0} end
+local present = redis.call('DEL', KEYS[1])
+local listed = redis.call('SREM', KEYS[2], ARGV[1])
+redis.call('SREM', KEYS[3], ARGV[2])
+if listed == 0 or redis.call('SCARD', KEYS[2]) > 0 then
+  return {math.max(present, listed), 0}
+end
+local call = redis.call('MGET', KEYS[4], KEYS[5])
+redis.call('DEL', KEYS[4], KEYS[5], KEYS[6])
+return {1, 1, call[1], call[2]}
+`;
+
+/**
+ * What a DM registration knows of the user's LiveKit session:
+ * - `new`: it began since they were last seen (a join). Rings when they're alone.
+ * - `running`: a heartbeat of a session that was there before. Never rings.
+ * - `unsure`: a heartbeat that couldn't ask LiveKit. Doesn't ring; the webhook
+ *   of a new session still can.
+ */
+type DmSession = 'new' | 'running' | 'unsure';
+
+/** A DM call that ended, with its start when still known. */
+type EndedDmCall = Omit<DmCallEndedEvent, 'dmGroupId'>;
 
 /**
  * A voice user as it goes out on the socket: without `sid`, which is only for
@@ -111,6 +165,12 @@ export class VoicePresenceService {
   private readonly DM_VOICE_CALL_START_PREFIX = 'dm_voice_presence:call_start';
   private readonly DM_VOICE_CALL_START_TTL = 24 * 60 * 60;
   private readonly VOICE_PRESENCE_TTL = 90; // 90 seconds (3 missed heartbeats at 30s interval)
+  /**
+   * A LiveKit session younger than this can't be the one whose presence
+   * expired. Below the TTL, to leave room for LiveKit's clock being off.
+   */
+  private readonly NEW_SESSION_MAX_AGE_MS = 60_000;
+  private reconciling = false;
   // A moderator's server mute, per channel and user: it outlives the call
   private readonly VOICE_SERVER_MUTE_PREFIX = 'voice_server_mute';
   private readonly VOICE_SERVER_MUTE_TTL = 30 * 24 * 60 * 60; // 30 days
@@ -208,23 +268,21 @@ export class VoicePresenceService {
       const channelMembersKey = `${this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX}:${channelId}:members`;
       const userChannelsKey = `${this.VOICE_PRESENCE_USER_CHANNELS_PREFIX}:${userId}`;
 
-      // Get user info before removing
-      const userDataStr = await this.redis.get(userDataKey);
-      if (!userDataStr) {
-        this.logger.warn(
-          `User ${userId} not found in voice channel ${channelId}`,
-        );
+      const userDataStr = await this.departingData(
+        userDataKey,
+        channelMembersKey,
+        channelId,
+        userId,
+        sid,
+      );
+      if (userDataStr === undefined) return;
+      if (userDataStr === null) {
+        // The data may only have expired, with the member still listed
+        await this.removeExpiredFromChannel(channelId, userId);
         return;
       }
 
       const userData = JSON.parse(userDataStr) as VoicePresenceUser;
-
-      if (sid && userData.sid && userData.sid !== sid) {
-        this.logger.log(
-          `Ignoring stale participant_left for user ${userId} in channel ${channelId}: left session ${sid} is not the current session ${userData.sid}`,
-        );
-        return;
-      }
 
       // Use pipeline for atomic operations
       const pipeline = this.redis.pipeline();
@@ -240,24 +298,7 @@ export class VoicePresenceService {
 
       await pipeline.exec();
 
-      // Notify other users in the channel
-      this.websocketService.sendToRoom(
-        channelId,
-        ServerEvents.VOICE_CHANNEL_USER_LEFT,
-        {
-          channelId,
-          userId,
-          user: toWireVoiceUser(userData),
-        },
-      );
-
-      // Fire-and-forget: notify listeners (e.g. the LiveKit module stops this
-      // user's replay recording). Uses a domain event so
-      // this module does not depend on the LiveKit module.
-      this.eventEmitter.emit(VOICE_USER_LEFT, {
-        userId,
-        channelId,
-      } satisfies VoiceUserLeftEvent);
+      this.announceChannelLeave(channelId, userData);
 
       this.logger.log(`User ${userId} left voice channel ${channelId}`);
     } catch (error) {
@@ -269,49 +310,239 @@ export class VoicePresenceService {
     }
   }
 
+  private announceChannelLeave(
+    channelId: string,
+    user: VoicePresenceUser,
+  ): void {
+    // Notify other users in the channel
+    this.websocketService.sendToRoom(
+      channelId,
+      ServerEvents.VOICE_CHANNEL_USER_LEFT,
+      { channelId, userId: user.id, user: toWireVoiceUser(user) },
+    );
+
+    // Fire-and-forget: notify listeners (e.g. the LiveKit module stops this
+    // user's replay recording). Uses a domain event so
+    // this module does not depend on the LiveKit module.
+    this.eventEmitter.emit(VOICE_USER_LEFT, {
+      userId: user.id,
+      channelId,
+    } satisfies VoiceUserLeftEvent);
+  }
+
   /**
-   * Get all users currently in a voice channel
+   * The stored presence a leave is about: null when it expired or never was,
+   * undefined when the leave must be ignored because the user is still there in
+   * another session. Without a stored sid to compare the departing one with,
+   * LiveKit is asked; while it can't answer they stay, and the reconcile
+   * removes them.
+   */
+  private async departingData(
+    userDataKey: string,
+    membersKey: string,
+    roomId: string,
+    userId: string,
+    sid?: string,
+  ): Promise<string | null | undefined> {
+    const sidOf = (data: string | null) =>
+      data ? (JSON.parse(data) as VoicePresenceUser).sid : undefined;
+
+    let data = await this.redis.get(userDataKey);
+    if (!sid) return data;
+    if (!sidOf(data)) {
+      // Already gone altogether (a REST leave came first)
+      if (!data && (await this.redis.sismember(membersKey, userId)) === 0) {
+        return undefined;
+      }
+      const sessions = await this.livekitService.roomSessions(roomId);
+      const current = sessions?.get(userId);
+      if (!sessions || (current && current.sid !== sid)) {
+        this.logger.log(
+          `Ignoring participant_left of session ${sid}: user ${userId} may still be in room ${roomId}`,
+        );
+        return undefined;
+      }
+      data = await this.redis.get(userDataKey);
+    }
+    const storedSid = sidOf(data);
+    if (storedSid && storedSid !== sid) {
+      this.logger.log(
+        `Ignoring stale participant_left for user ${userId} in room ${roomId}: left session ${sid} is not the current session ${storedSid}`,
+      );
+      return undefined;
+    }
+    return data;
+  }
+
+  /** The members of a room: those with live data, and the ids without. */
+  private async readMembers(
+    membersKey: string,
+    userDataPrefix: string,
+  ): Promise<{ users: VoicePresenceUser[]; expired: string[] }> {
+    const users: VoicePresenceUser[] = [];
+    const expired: string[] = [];
+    const userIds = await this.redis.smembers(membersKey);
+    if (userIds.length === 0) return { users, expired };
+
+    const values = await this.redis.mget(
+      userIds.map((userId) => `${userDataPrefix}:${userId}`),
+    );
+    values.forEach((value, i) => {
+      if (!value) {
+        expired.push(userIds[i]);
+        return;
+      }
+      try {
+        users.push(JSON.parse(value) as VoicePresenceUser);
+      } catch (error) {
+        this.logger.warn('Failed to parse voice presence data', error);
+      }
+    });
+    return { users, expired };
+  }
+
+  /**
+   * Of the members whose data expired, those who are really gone, with what is
+   * needed to announce it: `gone`, whom the caller knows about, and everyone
+   * LiveKit says is not in the room. While LiveKit can't be asked the others
+   * stay, so an outage doesn't empty every call.
+   */
+  private async departedUsers(
+    roomId: string,
+    expired: string[],
+    gone?: string,
+  ): Promise<VoicePresenceUser[]> {
+    let departed = expired;
+    if (expired.some((userId) => userId !== gone)) {
+      const sessions = await this.livekitService.roomSessions(roomId);
+      departed = expired.filter(
+        (userId) => userId === gone || sessions?.has(userId) === false,
+      );
+    }
+    // Looked up before the removal, so the leave goes out right behind it
+    return Promise.all(
+      departed.map(async (userId) => {
+        const user = await this.databaseService.user.findUnique({
+          where: { id: userId },
+          select: PUBLIC_USER_SELECT,
+        });
+        return {
+          id: userId,
+          username: user?.username ?? '',
+          displayName: user?.displayName ?? undefined,
+          avatarUrl: user?.avatarUrl ?? undefined,
+          joinedAt: new Date(),
+          isDeafened: false,
+          isServerMuted: false,
+        };
+      }),
+    );
+  }
+
+  /** Remove and announce the channel members who expired and are gone. */
+  private async removeExpiredFromChannel(
+    channelId: string,
+    gone?: string,
+  ): Promise<void> {
+    const membersKey = `${this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX}:${channelId}:members`;
+    const dataPrefix = `${this.VOICE_PRESENCE_USER_DATA_PREFIX}:${channelId}`;
+    const { expired } = await this.readMembers(membersKey, dataPrefix);
+
+    for (const user of await this.departedUsers(channelId, expired, gone)) {
+      const removed = await this.redis.eval(
+        REMOVE_EXPIRED_SCRIPT,
+        3,
+        `${dataPrefix}:${user.id}`,
+        membersKey,
+        `${this.VOICE_PRESENCE_USER_CHANNELS_PREFIX}:${user.id}`,
+        user.id,
+        channelId,
+      );
+      if (removed !== 1) continue;
+      this.logger.log(
+        `Presence of user ${user.id} in channel ${channelId} expired`,
+      );
+      this.announceChannelLeave(channelId, user);
+    }
+  }
+
+  /**
+   * Remove and announce the DM call members who expired and are gone. When that
+   * ends the call, the caller gets it back and must emit DM_CALL_ENDED.
+   */
+  private async removeExpiredFromDm(
+    dmGroupId: string,
+    gone?: string,
+  ): Promise<EndedDmCall | undefined> {
+    const { expired } = await this.readMembers(
+      `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
+      `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}`,
+    );
+    let ended: EndedDmCall | undefined;
+    for (const user of await this.departedUsers(dmGroupId, expired, gone)) {
+      ended = (await this.removeFromDm(dmGroupId, user, '')) ?? ended;
+    }
+    return ended;
+  }
+
+  /**
+   * Announce the presence that expired without a leave (a missed webhook, a
+   * dead client, a backend restart). Safe on every replica.
+   */
+  @Cron(CronExpression.EVERY_MINUTE)
+  async reconcileExpiredPresence(): Promise<void> {
+    // A slow LiveKit can make one scan outlast the minute
+    if (this.reconciling) return;
+    this.reconciling = true;
+    try {
+      await this.scanExpiredPresence();
+    } finally {
+      this.reconciling = false;
+    }
+  }
+
+  private async scanExpiredPresence(): Promise<void> {
+    let cursor = '0';
+    do {
+      const [next, keys] = await this.redis.scan(
+        cursor,
+        'MATCH',
+        '*voice_presence:*:members',
+        'COUNT',
+        500,
+      );
+      cursor = next;
+      for (const key of keys) {
+        const [prefix, type, roomId] = key.split(':');
+        const members = `${prefix}:${type}`;
+        try {
+          if (members === this.DM_VOICE_PRESENCE_MEMBERS_PREFIX) {
+            const ended = await this.removeExpiredFromDm(roomId);
+            if (ended) this.emitDmCallEnded(roomId, ended);
+          } else if (members === this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX) {
+            await this.removeExpiredFromChannel(roomId);
+          }
+        } catch (error) {
+          // The other rooms still get their turn
+          this.logger.error(
+            `Failed to remove expired presence from room ${roomId}`,
+            error,
+          );
+        }
+      }
+    } while (cursor !== '0');
+  }
+
+  /**
+   * Get all users currently in a voice channel. Expired members are left out
+   * here and removed by the reconcile, so a read never waits for LiveKit.
    */
   async getChannelPresence(channelId: string): Promise<VoicePresenceUserDto[]> {
     try {
-      const channelMembersKey = `${this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX}:${channelId}:members`;
-
-      // Get all user IDs in the channel (O(1) operation)
-      const userIds = await this.redis.smembers(channelMembersKey);
-
-      if (userIds.length === 0) {
-        return [];
-      }
-
-      // Build keys for user data
-      const userDataKeys = userIds.map(
-        (userId) =>
-          `${this.VOICE_PRESENCE_USER_DATA_PREFIX}:${channelId}:${userId}`,
+      const { users } = await this.readMembers(
+        `${this.VOICE_PRESENCE_CHANNEL_MEMBERS_PREFIX}:${channelId}:members`,
+        `${this.VOICE_PRESENCE_USER_DATA_PREFIX}:${channelId}`,
       );
-
-      // Fetch all user data in one operation (O(m) where m is number of users)
-      const values = await this.redis.mget(userDataKeys);
-
-      const users: VoicePresenceUser[] = [];
-
-      for (let i = 0; i < values.length; i++) {
-        const value = values[i];
-        if (value) {
-          try {
-            const user = JSON.parse(value) as VoicePresenceUser;
-            users.push(user);
-          } catch (error) {
-            this.logger.warn('Failed to parse voice presence data', error);
-          }
-        } else {
-          // User data expired but still in set - clean up
-          const userId = userIds[i];
-          this.logger.debug(
-            `Cleaning up expired presence for user ${userId} in channel ${channelId}`,
-          );
-          await this.redis.srem(channelMembersKey, userId);
-        }
-      }
 
       // Sort by join time, then drop internal fields (sid) and normalise
       // joinedAt the same way the socket payload does.
@@ -367,11 +598,24 @@ export class VoicePresenceService {
       );
 
       if (result === 0) {
+        // A heartbeat can outlive the call (a laptop waking from sleep): no
+        // leave would ever come for someone re-registered then. Fails open.
+        const sessions = await this.livekitService.roomSessions(channelId);
+        if (sessions && !sessions.has(userId)) {
+          await this.removeExpiredFromChannel(channelId, userId);
+          return;
+        }
         // Key expired or missing — re-register the user
         this.logger.log(
           `Presence expired for user ${userId} in channel ${channelId}, re-registering`,
         );
-        await this.handleWebhookChannelParticipantJoined(channelId, userId);
+        await this.handleWebhookChannelParticipantJoined(
+          channelId,
+          userId,
+          undefined,
+          undefined,
+          sessions?.get(userId)?.sid,
+        );
       }
     } catch (error) {
       this.logger.error(
@@ -412,17 +656,39 @@ export class VoicePresenceService {
       // blocked side of a 1:1 DM can't, and nobody can without actually
       // being in the call (unless LiveKit can't be asked: fail open)
       await assertNotBlockedInDm(this.databaseService, userId, dmGroupId);
-      if (
-        (await this.livekitService.isParticipantInRoom(dmGroupId, userId)) ===
-        false
-      ) {
+      const sessions = await this.livekitService.roomSessions(dmGroupId);
+      const session = sessions?.get(userId);
+      if (sessions && !session) {
         throw new ConflictException('You are not connected to this call');
+      }
+
+      // Clients heartbeat right after connecting, so this may be a new call
+      // whose webhook is still on its way: the session's age tells
+      let kind: DmSession;
+      if (session) {
+        kind =
+          Date.now() - session.joinedAt < this.NEW_SESSION_MAX_AGE_MS
+            ? 'new'
+            : 'running';
+      } else {
+        const listed = await this.redis.sismember(
+          `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
+          userId,
+        );
+        kind = listed === 1 ? 'unsure' : 'new';
       }
 
       this.logger.log(
         `DM presence expired for user ${userId} in DM ${dmGroupId}, re-registering`,
       );
-      await this.handleWebhookDmParticipantJoined(dmGroupId, userId);
+      await this.handleWebhookDmParticipantJoined(
+        dmGroupId,
+        userId,
+        undefined,
+        undefined,
+        session?.sid,
+        { kind, heartbeat: true },
+      );
     } catch (error) {
       // A non-member, a block or no connection is an expected refusal
       if (
@@ -436,19 +702,6 @@ export class VoicePresenceService {
       }
       throw error;
     }
-  }
-
-  /**
-   * Clean up expired presence entries (called periodically)
-   * Note: This is now less critical since getChannelPresence automatically
-   * cleans up stale entries when detected.
-   */
-  cleanupExpiredPresence(): void {
-    // With the new SET architecture, cleanup happens automatically:
-    // 1. User data keys have TTL and expire naturally
-    // 2. getChannelPresence() removes stale set members when detected
-    // 3. This method is kept for potential future needs but is essentially a no-op
-    this.logger.debug('Cleanup cron triggered (passive cleanup in use)');
   }
 
   /**
@@ -694,17 +947,30 @@ export class VoicePresenceService {
     participantName?: string,
     metadata?: string,
     sid?: string,
+    { kind, heartbeat }: { kind: DmSession; heartbeat: boolean } = {
+      kind: 'new',
+      heartbeat: false,
+    },
   ): Promise<void> {
     // Check if user is already in the DM call
     const userDataKey = `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${userId}`;
     const existingData = await this.redis.get(userDataKey);
 
-    if (existingData) {
+    const userData = existingData
+      ? (JSON.parse(existingData) as VoicePresenceUser)
+      : null;
+    // A heartbeat just got here first but couldn't tell: this webhook can. Much
+    // later it is a reconnect.
+    const settles =
+      !!userData?.unsure &&
+      !!sid &&
+      Date.now() - new Date(userData.joinedAt).getTime() <
+        this.NEW_SESSION_MAX_AGE_MS;
+
+    if (userData && !settles) {
       // User already in DM call - refresh TTL and store a new session's sid
       // (so a stale participant_left from the old session is ignored). Never
       // clear a stored sid: the REST/refresh path lands here without one.
-      const userData = JSON.parse(existingData) as VoicePresenceUser;
-
       if (sid && userData.sid !== sid) {
         this.logger.debug(
           `User ${userId} rejoined DM ${dmGroupId} with new session ${sid}, refreshing presence`,
@@ -758,7 +1024,28 @@ export class VoicePresenceService {
       isDeafened,
       isServerMuted: false,
       ...(sid ? { sid } : {}),
+      ...(kind === 'unsure' ? { unsure: true } : {}),
     };
+
+    // Members whose presence expired must not count, or a call that ended
+    // uncleanly stops this one from ringing. A new session takes the user's own
+    // leftover out too; a heartbeat of a running one continues it.
+    let replaced: EndedDmCall | undefined;
+    if (kind === 'new') {
+      try {
+        if (userData && existingData) {
+          replaced = await this.removeFromDm(dmGroupId, userData, existingData);
+        }
+        replaced =
+          (await this.removeExpiredFromDm(dmGroupId, userId)) ?? replaced;
+      } catch (error) {
+        // The join itself must still register
+        this.logger.error(
+          `Failed to remove expired presence from DM ${dmGroupId}`,
+          error,
+        );
+      }
+    }
 
     // Keys for Redis SET architecture (DM-specific)
     const dmMembersKey = `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`;
@@ -767,14 +1054,15 @@ export class VoicePresenceService {
     // Store the presence, add the member and read the resulting count in one
     // transaction. Reading the set separately (before the write) let two
     // simultaneous joins both see an empty set and both announce the call.
-    const results = await this.redis
-      .multi()
-      .set(
-        userDataKey,
-        JSON.stringify(voiceUser),
-        'EX',
-        this.VOICE_PRESENCE_TTL,
-      )
+    const transaction = this.redis.multi();
+    const data = JSON.stringify(voiceUser);
+    if (heartbeat) {
+      // A webhook that got in since knows the session better
+      transaction.set(userDataKey, data, 'EX', this.VOICE_PRESENCE_TTL, 'NX');
+    } else {
+      transaction.set(userDataKey, data, 'EX', this.VOICE_PRESENCE_TTL);
+    }
+    const results = await transaction
       .sadd(dmMembersKey, userId)
       .sadd(userDmsKey, dmGroupId)
       .scard(dmMembersKey)
@@ -788,12 +1076,13 @@ export class VoicePresenceService {
         `Could not register DM voice presence for ${userId} in ${dmGroupId}`,
         failed?.[0],
       );
+      if (replaced) this.emitDmCallEnded(dmGroupId, replaced);
       return;
     }
 
     const addedToCall = results[1]?.[1] === 1;
     const memberCount = results[3]?.[1];
-    const isFirstUser = addedToCall && memberCount === 1;
+    const isFirstUser = kind === 'new' && addedToCall && memberCount === 1;
 
     if (isFirstUser) {
       // A new call: any decline left over from a previous one is void, and
@@ -844,6 +1133,7 @@ export class VoicePresenceService {
           username: user.username,
           displayName: user.displayName,
         },
+        ...(replaced ? { replaced } : {}),
       } satisfies DmCallStartedEvent);
       this.logger.log(
         `[Webhook] User ${userId} started DM voice call in ${dmGroupId}`,
@@ -1028,58 +1318,24 @@ export class VoicePresenceService {
     sid?: string,
   ): Promise<void> {
     try {
-      // Keys for Redis SET architecture (DM-specific)
-      const userDataKey = `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${userId}`;
-      const dmMembersKey = `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`;
-      const userDmsKey = `${this.DM_VOICE_PRESENCE_USER_DMS_PREFIX}:${userId}`;
-
-      // Get user info before removing
-      const userDataStr = await this.redis.get(userDataKey);
-      if (!userDataStr) {
-        this.logger.warn(
-          `User ${userId} not found in DM voice call ${dmGroupId}`,
-        );
-        return;
-      }
-
-      const userData = JSON.parse(userDataStr) as VoicePresenceUser;
-
-      if (sid && userData.sid && userData.sid !== sid) {
-        this.logger.log(
-          `Ignoring stale participant_left for user ${userId} in DM call ${dmGroupId}: left session ${sid} is not the current session ${userData.sid}`,
-        );
-        return;
-      }
-
-      // Remove the presence in one transaction that also counts what is left:
-      // the count is what tells the last leave apart from every other one.
-      const results = await this.redis
-        .multi()
-        .del(userDataKey)
-        .srem(dmMembersKey, userId)
-        .srem(userDmsKey, dmGroupId)
-        .scard(dmMembersKey)
-        // In the same transaction, so a call started after it can't answer
-        .mget(this.dmCallStartKeys(dmGroupId))
-        .exec();
-
-      // Notify other users in the DM call
-      this.websocketService.sendToRoom(
-        RoomName.dmGroup(dmGroupId),
-        ServerEvents.DM_VOICE_USER_LEFT,
-        {
-          dmGroupId,
-          userId,
-          user: toWireVoiceUser(userData),
-        },
-      );
-
-      await this.announceDmCallEndIfEmpty(
+      const userDataStr = await this.departingData(
+        `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${userId}`,
+        `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
         dmGroupId,
-        results?.[1]?.[1],
-        results?.[3]?.[1],
-        results?.[4]?.[1],
+        userId,
+        sid,
       );
+      if (userDataStr === undefined) return;
+
+      const ended = userDataStr
+        ? await this.removeFromDm(
+            dmGroupId,
+            JSON.parse(userDataStr) as VoicePresenceUser,
+            userDataStr,
+          )
+        : // The data may only have expired, with the member still listed
+          await this.removeExpiredFromDm(dmGroupId, userId);
+      if (ended) this.emitDmCallEnded(dmGroupId, ended);
 
       this.logger.log(`User ${userId} left DM voice call ${dmGroupId}`);
     } catch (error) {
@@ -1089,6 +1345,54 @@ export class VoicePresenceService {
       );
       throw error;
     }
+  }
+
+  /**
+   * Take a user out of a DM call, unless their data is no longer what was read
+   * (`data`, '' for expired), and tell the DM. When that ends the call, its
+   * sockets hear it here and the caller, who gets the call back, says it to the
+   * push side: of two simultaneous leaves only one does.
+   */
+  private async removeFromDm(
+    dmGroupId: string,
+    user: VoicePresenceUser,
+    data: string,
+  ): Promise<EndedDmCall | undefined> {
+    const [removed, ended, ...storedStart] = (await this.redis.eval(
+      REMOVE_FROM_DM_SCRIPT,
+      6,
+      `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${user.id}`,
+      `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
+      `${this.DM_VOICE_PRESENCE_USER_DMS_PREFIX}:${user.id}`,
+      ...this.dmCallStartKeys(dmGroupId),
+      this.dmDeclinesKey(dmGroupId),
+      user.id,
+      dmGroupId,
+      data,
+    )) as [number, number, ...(string | null)[]];
+    if (!removed) return undefined;
+
+    this.websocketService.sendToRoom(
+      RoomName.dmGroup(dmGroupId),
+      ServerEvents.DM_VOICE_USER_LEFT,
+      { dmGroupId, userId: user.id, user: toWireVoiceUser(user) },
+    );
+    if (!ended) return undefined;
+
+    this.websocketService.sendToRoom(
+      RoomName.dmGroup(dmGroupId),
+      ServerEvents.DM_VOICE_CALL_ENDED,
+      { dmGroupId },
+    );
+    this.logger.log(`DM voice call ${dmGroupId} ended`);
+    return this.callStart(storedStart);
+  }
+
+  private emitDmCallEnded(dmGroupId: string, ended: EndedDmCall): void {
+    this.eventEmitter.emit(DM_CALL_ENDED, {
+      dmGroupId,
+      ...ended,
+    } satisfies DmCallEndedEvent);
   }
 
   /**
@@ -1181,39 +1485,6 @@ export class VoicePresenceService {
     return `${this.DM_VOICE_PRESENCE_DECLINES_PREFIX}:${dmGroupId}`;
   }
 
-  /**
-   * Announce that a DM call is over once its last participant is gone, so the
-   * devices still ringing stop and this call's declines are forgotten.
-   *
-   * `removed` and `remaining` come from the same Redis transaction as the
-   * removal, so of two simultaneous leaves exactly one sees the empty set and
-   * the event goes out once.
-   */
-  private async announceDmCallEndIfEmpty(
-    dmGroupId: string,
-    removed: unknown,
-    remaining: unknown,
-    storedStart: unknown,
-  ): Promise<void> {
-    if (removed !== 1 || remaining !== 0) return;
-
-    await this.redis.del(
-      this.dmDeclinesKey(dmGroupId),
-      this.dmCallIdKey(dmGroupId),
-      this.dmCallStartKey(dmGroupId),
-    );
-    this.websocketService.sendToRoom(
-      RoomName.dmGroup(dmGroupId),
-      ServerEvents.DM_VOICE_CALL_ENDED,
-      { dmGroupId },
-    );
-    this.eventEmitter.emit(DM_CALL_ENDED, {
-      dmGroupId,
-      ...this.callStart(storedStart),
-    } satisfies DmCallEndedEvent);
-    this.logger.log(`DM voice call ${dmGroupId} ended`);
-  }
-
   /** Throws unless the user is in the DM group, instance owners included. */
   async assertDmMember(dmGroupId: string, userId: string): Promise<void> {
     const member =
@@ -1227,74 +1498,15 @@ export class VoicePresenceService {
   }
 
   /**
-   * Get all users currently in a DM voice call
+   * Get all users currently in a DM voice call. Like getChannelPresence, it
+   * only reads.
    */
   async getDmPresence(dmGroupId: string): Promise<VoicePresenceUserDto[]> {
     try {
-      const dmMembersKey = `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`;
-
-      // Get all user IDs in the DM call (O(1) operation)
-      const userIds = await this.redis.smembers(dmMembersKey);
-
-      if (userIds.length === 0) {
-        return [];
-      }
-
-      // Build keys for user data
-      const userDataKeys = userIds.map(
-        (userId) =>
-          `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${userId}`,
+      const { users } = await this.readMembers(
+        `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`,
+        `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}`,
       );
-
-      // Fetch all user data in one operation (O(m) where m is number of users)
-      const values = await this.redis.mget(userDataKeys);
-
-      const users: VoicePresenceUser[] = [];
-      const expiredUserIds: string[] = [];
-
-      for (let i = 0; i < values.length; i++) {
-        const value = values[i];
-        if (value) {
-          try {
-            const user = JSON.parse(value) as VoicePresenceUser;
-            users.push(user);
-          } catch (error) {
-            this.logger.warn('Failed to parse DM voice presence data', error);
-          }
-        } else {
-          // User data expired but still in set - clean up
-          const userId = userIds[i];
-          this.logger.debug(
-            `Cleaning up expired presence for user ${userId} in DM ${dmGroupId}`,
-          );
-          expiredUserIds.push(userId);
-        }
-      }
-
-      if (expiredUserIds.length > 0) {
-        // Drop the expired members and count what is left in one transaction,
-        // so reading the presence is also what ends a call whose every
-        // participant stopped heartbeating.
-        const cleanup = this.redis.multi();
-        for (const expiredUserId of expiredUserIds) {
-          cleanup.srem(dmMembersKey, expiredUserId);
-        }
-        cleanup.scard(dmMembersKey);
-        cleanup.mget(this.dmCallStartKeys(dmGroupId));
-        const results = await cleanup.exec();
-
-        const removed = results
-          ?.slice(0, expiredUserIds.length)
-          .some(([, count]) => count === 1)
-          ? 1
-          : 0;
-        await this.announceDmCallEndIfEmpty(
-          dmGroupId,
-          removed,
-          results?.[expiredUserIds.length]?.[1],
-          results?.[expiredUserIds.length + 1]?.[1],
-        );
-      }
 
       // Sort by join time, then drop internal fields (sid) and normalise
       // joinedAt the same way the socket payload does.

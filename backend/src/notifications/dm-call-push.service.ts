@@ -44,6 +44,12 @@ export const DM_CALL_CALLER_WINDOW_SECONDS = 10 * 60;
  */
 export const DM_CALL_RUNG_TTL_SECONDS = 24 * 60 * 60;
 
+/** Who a call rang by push, and the caller's name. */
+interface Rung {
+  userIds: string[];
+  callerName: string;
+}
+
 /**
  * Rings DM call recipients whose app is closed, with a Web Push through the
  * server's own VAPID sender (also UnifiedPush endpoints), and stops the ring
@@ -90,26 +96,7 @@ export class DmCallPushService {
   async onCallEnded(event: DmCallEndedEvent): Promise<void> {
     try {
       if (!this.pushNotificationsService.isEnabled()) return;
-      const results = await this.redis
-        .multi()
-        .smembers(this.rungKey(event.dmGroupId))
-        .get(this.callerKey(event.dmGroupId))
-        .del(this.rungKey(event.dmGroupId), this.callerKey(event.dmGroupId))
-        .exec();
-      const rung = results?.[0]?.[1];
-      const callerName = results?.[1]?.[1];
-      if (!Array.isArray(rung) || rung.length === 0) return;
-      await Promise.all(
-        (rung as string[]).map((userId) =>
-          this.sendCancel(
-            userId,
-            event.dmGroupId,
-            'ended',
-            typeof callerName === 'string' ? callerName : 'Someone',
-            event.startedAt,
-          ),
-        ),
-      );
+      await this.cancelEnded(event, await this.takeRung(event.dmGroupId));
     } catch (error) {
       this.logger.error(
         `Failed to send DM call end pushes for ${event.dmGroupId}`,
@@ -118,30 +105,65 @@ export class DmCallPushService {
     }
   }
 
+  /** Who the last ring of a DM still rings, and by whom; forgets both. */
+  private async takeRung(dmGroupId: string): Promise<Rung> {
+    const results = await this.redis
+      .multi()
+      .smembers(this.rungKey(dmGroupId))
+      .get(this.callerKey(dmGroupId))
+      .del(this.rungKey(dmGroupId), this.callerKey(dmGroupId))
+      .exec();
+    const userIds = results?.[0]?.[1];
+    const callerName = results?.[1]?.[1];
+    return {
+      userIds: Array.isArray(userIds) ? (userIds as string[]) : [],
+      callerName: typeof callerName === 'string' ? callerName : 'Someone',
+    };
+  }
+
+  private async cancelEnded(
+    { dmGroupId, startedAt }: DmCallEndedEvent,
+    { userIds, callerName }: Rung,
+  ): Promise<void> {
+    await Promise.all(
+      userIds.map((userId) =>
+        this.sendCancel(userId, dmGroupId, 'ended', callerName, startedAt),
+      ),
+    );
+  }
+
   private async ring(event: DmCallStartedEvent): Promise<void> {
     if (!this.pushNotificationsService.isEnabled()) return;
 
     const { dmGroupId, starter } = event;
-    const group = await this.databaseService.directMessageGroup.findUnique({
-      where: { id: dmGroupId },
-      select: { isGroup: true, members: { select: { userId: true } } },
-    });
-    if (!group) return;
-
-    const candidates = group.members
-      .map((member) => member.userId)
-      .filter((userId) => userId !== starter.id);
-    if (candidates.length === 0) return;
-
-    const recipients = await this.ringableRecipients(candidates, starter.id);
-    if (recipients.length === 0) return;
-
-    if (!(await this.ringAllowed(dmGroupId, starter.id))) {
-      this.logger.debug(
-        `Not ringing DM call ${dmGroupId} by push: rate limited`,
+    // Anyone still rung here is rung for an earlier call that didn't end
+    // cleanly. Whoever this ring reaches needs no cancel, and must not get one:
+    // an app that can't tell the calls apart would silence this ring with it.
+    const earlier = await this.takeRung(dmGroupId);
+    let recipients: string[] = [];
+    let isGroup = false;
+    let cancelled: Promise<void>;
+    try {
+      const group = await this.databaseService.directMessageGroup.findUnique({
+        where: { id: dmGroupId },
+        select: { isGroup: true, members: { select: { userId: true } } },
+      });
+      isGroup = group?.isGroup ?? false;
+      recipients = await this.recipientsOf(
+        event,
+        (group?.members ?? []).map((member) => member.userId),
       );
-      return;
+    } finally {
+      // Not waited for here: a slow push endpoint mustn't delay the ring
+      cancelled = this.cancelEnded(
+        { dmGroupId, startedAt: event.replaced?.startedAt },
+        {
+          ...earlier,
+          userIds: earlier.userIds.filter((id) => !recipients.includes(id)),
+        },
+      );
     }
+    if (recipients.length === 0) return cancelled;
 
     const callerName = stripBidiControls(
       starter.displayName || starter.username,
@@ -170,9 +192,7 @@ export class DmCallPushService {
         );
         const payload: DmCallRingPushPayload = {
           title: `${callerName} is calling`,
-          body: group.isGroup
-            ? 'Incoming group voice call'
-            : 'Incoming voice call',
+          body: isGroup ? 'Incoming group voice call' : 'Incoming voice call',
           tag: dmCallPushTag(dmGroupId),
           data: {
             type: 'DM_CALL_RING',
@@ -180,7 +200,7 @@ export class DmCallPushService {
             directMessageGroupId: dmGroupId,
             callerId: starter.id,
             callerName,
-            isGroup: group.isGroup,
+            isGroup,
             startedAt: event.startedAt,
             expiresAt,
             ...(declineToken ? { declineToken } : {}),
@@ -199,6 +219,26 @@ export class DmCallPushService {
         }
       }),
     );
+  }
+
+  /** Who a new call rings by push: nobody when it is rate limited. */
+  private async recipientsOf(
+    { dmGroupId, starter }: DmCallStartedEvent,
+    memberIds: string[],
+  ): Promise<string[]> {
+    const candidates = memberIds.filter((userId) => userId !== starter.id);
+    if (candidates.length === 0) return [];
+
+    const recipients = await this.ringableRecipients(candidates, starter.id);
+    if (recipients.length === 0) return [];
+
+    if (!(await this.ringAllowed(dmGroupId, starter.id))) {
+      this.logger.debug(
+        `Not ringing DM call ${dmGroupId} by push: rate limited`,
+      );
+      return [];
+    }
+    return recipients;
   }
 
   /**
