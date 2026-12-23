@@ -16,11 +16,19 @@ import androidx.test.runner.lifecycle.ActivityLifecycleCallback
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.telecom.AnswerEvent
+import app.semaphorechat.android.telecom.AnswerStep
 import app.semaphorechat.android.telecom.Answers
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -221,6 +229,44 @@ class DeviceTelecomIncomingTest : DeviceTelecom() {
             until("no call left in telecom") { ourCallState(dm) == null }
         } finally {
             ActivityLifecycleMonitorRegistry.getInstance().removeLifecycleCallback(hold)
+            cleanupDmCall(server, dm, me, priya)
+            endSession(scenario)
+        }
+    }
+
+    /** An answer whose join fails must not leave the call up in Telecom (#1570). */
+    @Test
+    fun anAnsweredCallThatFailsToJoinLeavesTelecom() {
+        val server = argument("server")
+        val dm = argument("dmGroup")
+        val priya = argument("author")
+        val me = argument("voiceIdentity")
+        val failed = AtomicBoolean()
+        var watch: Job? = null
+        val scenario = prepareSession(server, telecomOn = true)
+        try {
+            val token = checkNotNull(connectorToken())
+            instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
+            until("in the background") { !SemaphoreHost.inForeground }
+            sleepTheScreen()
+
+            control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
+            until("our call RINGING in dumpsys telecom") { ourCallState(dm) == "RINGING" }
+            // The join takes far longer than this: the answer hears it failed while it is on its way.
+            watch = CoroutineScope(Dispatchers.Default).launch {
+                val joining = Answers.answer.filterNotNull().first { it.step is AnswerStep.Joining }
+                Answers.driver?.send(AnswerEvent.JoinEnded(joining.ring, AnsweredJoin.Failed))
+                failed.set(true)
+            }
+            shell("input keyevent KEYCODE_HEADSETHOOK")
+
+            until("the join failed") { failed.get() && Answers.answer.value == null }
+            until("no call left in telecom") { ourCallState(dm) == null }
+            until("no call in the app") { session().voice.call.value == null }
+            evidence("answered, then failed")
+        } finally {
+            watch?.cancel()
             cleanupDmCall(server, dm, me, priya)
             endSession(scenario)
         }

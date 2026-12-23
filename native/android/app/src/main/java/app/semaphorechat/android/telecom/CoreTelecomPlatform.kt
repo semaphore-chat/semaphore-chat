@@ -80,7 +80,10 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             if (call.video) CallAttributesCompat.CALL_TYPE_VIDEO_CALL else CallAttributesCompat.CALL_TYPE_AUDIO_CALL,
         )
         AppLog.d(TAG, "adding a call dm=${call.dmGroupId}")
-        scope.launch {
+        var adding: Job? = null
+        // Cancels addCall, and with it what this process holds for the call.
+        val abandon: () -> Unit = { adding?.cancel() }
+        adding = scope.launch {
             val scopeRef = CompletableDeferred<CallControlScope>()
             // What follows the call's endpoints lives as long as the call.
             val during = CoroutineScope(coroutineContext + SupervisorJob(coroutineContext[Job]))
@@ -103,7 +106,10 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                                 false
                             }
                             if (ok) pickedUp.value = true
-                            if (!ok) runCatching { control().disconnect(DisconnectCause(DisconnectCause.ERROR)) }
+                            if (!ok) {
+                                val call = control()
+                                disconnectCall(code(EndCause.ERROR), { call.tryDisconnect(it) }, abandon)
+                            }
                         },
                         { cause ->
                             disconnected.set(true)
@@ -115,7 +121,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                     ) {
                         accepted = true
                         scopeRef.complete(this)
-                        ready.complete(Handle(this, during, pickedUp))
+                        ready.complete(Handle(this, during, pickedUp, abandon))
                     }
                     null
                 } catch (stopped: Exception) {
@@ -145,6 +151,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         private val control: CallControlScope,
         scope: CoroutineScope,
         override val pickedUp: MutableStateFlow<Boolean>,
+        private val abandon: () -> Unit,
     ) : TelecomCallHandle {
         private val endpointsCompat: StateFlow<List<CallEndpointCompat>> =
             control.availableEndpoints.stateIn(scope, SharingStarted.Eagerly, emptyList())
@@ -158,7 +165,7 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         override suspend fun setInactive(): Boolean = ok { control.setInactive() }
 
         override suspend fun disconnect(cause: EndCause) {
-            ok { control.disconnect(DisconnectCause(code(cause))) }
+            disconnectCall(code(cause), { control.tryDisconnect(it) }, abandon)
         }
 
         override val endpoints: StateFlow<List<AudioOutput>> = endpointsCompat
@@ -177,7 +184,12 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         }
 
         override val systemMuted: Flow<Boolean> = emptyFlow()
+    }
 
+    companion object {
+        private const val TAG = "SemaphoreTelecom"
+
+        /** Whether Telecom did what [block] asked; a refusal or a throw is logged. */
         private suspend fun ok(block: suspend () -> CallControlResult): Boolean = try {
             val result = block()
             if (result !is CallControlResult.Success) {
@@ -190,23 +202,35 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
             AppLog.w(TAG, "telecom call change failed: ${failed.javaClass.simpleName}")
             false
         }
-    }
 
-    companion object {
-        private const val TAG = "SemaphoreTelecom"
+        private suspend fun CallControlScope.tryDisconnect(code: Int): Boolean =
+            ok { disconnect(DisconnectCause(code)) }
+
+        /**
+         * Ends a call in Telecom. A refused or failed [disconnect] is tried once more as LOCAL; if
+         * that fails too there is nothing left to ask, and [abandon] frees what we hold.
+         */
+        internal suspend fun disconnectCall(code: Int, disconnect: suspend (Int) -> Boolean, abandon: () -> Unit) {
+            if (disconnect(code)) return
+            if (code != DisconnectCause.LOCAL && disconnect(DisconnectCause.LOCAL)) return
+            abandon()
+        }
 
         /** The address scheme of a call: never a phone number, only the DM's id. */
         const val ADDRESS_SCHEME = "semaphore-call"
 
-        /** [EndCause] as a `DisconnectCause` code. */
+        /**
+         * [EndCause] as the `DisconnectCause` code to disconnect with. core-telecom takes LOCAL,
+         * REMOTE, REJECTED and MISSED only, and the platform throws on any other.
+         */
         fun code(cause: EndCause): Int = when (cause) {
             EndCause.LOCAL -> DisconnectCause.LOCAL
             EndCause.REMOTE -> DisconnectCause.REMOTE
             EndCause.REJECTED -> DisconnectCause.REJECTED
             EndCause.MISSED -> DisconnectCause.MISSED
-            EndCause.ANSWERED_ELSEWHERE -> DisconnectCause.ANSWERED_ELSEWHERE
-            EndCause.ERROR -> DisconnectCause.ERROR
-            EndCause.BUSY -> DisconnectCause.BUSY
+            EndCause.ANSWERED_ELSEWHERE -> DisconnectCause.REMOTE
+            EndCause.ERROR -> DisconnectCause.LOCAL
+            EndCause.BUSY -> DisconnectCause.REJECTED
         }
 
         /** A `DisconnectCause` code as [EndCause]; the ones we never ask for read as a remote hang-up. */
