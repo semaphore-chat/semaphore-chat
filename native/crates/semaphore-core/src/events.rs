@@ -179,6 +179,12 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "notificationsControllerGetNotifications",
             "notificationsControllerGetUnreadCount",
         ]),
+        // This user's own levels and settings, changed here or on another device (#1556).
+        "channelNotificationLevelUpdated" => invalidates(&[
+            "notificationsControllerGetChannelOverride",
+            "notificationsControllerGetChannelOverrides",
+        ]),
+        "notificationSettingsUpdated" => invalidates(&["notificationsControllerGetSettings"]),
         "newThreadReply" => sets(&["threadsControllerGetReplies:parentMessageId"]),
         "reactionAdded" | "reactionRemoved" => REACTION_RULE,
         "readReceiptUpdated" => sets(&[
@@ -1041,6 +1047,16 @@ impl State {
             // An instance role assignment: the next read of the instance roles (W6's screens, and
             // the admin entry) picks it up, as it did before the event existed.
             ServerEvent::InstanceRolesUpdated(_) => {}
+            ServerEvent::ChannelNotificationLevelUpdated(event) => {
+                let level = event
+                    .level
+                    .as_ref()
+                    .map(|level| crate::commands::notify::level_from_wire(&level.as_str()));
+                self.w2_on_channel_level(&event.channel_id, level, now);
+            }
+            ServerEvent::NotificationSettingsUpdated(event) => {
+                self.w2_on_settings_updated(event, now);
+            }
             ServerEvent::NotificationDismissed(event) => {
                 let key = keys::op(keys::NOTIFICATIONS);
                 self.note_direct_update(&key);

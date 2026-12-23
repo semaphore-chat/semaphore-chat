@@ -138,7 +138,7 @@ pub enum CacheValue {
     Notifications(NotificationPages),
     NotifySettings(wire::UserNotificationSettingsDto),
     /// A channel's own level, keyed by channel. `None`: it has none.
-    ChannelLevel(Option<wire::ChannelNotificationOverrideDto>),
+    ChannelLevel(Option<crate::model::NotifyLevel>),
     /// W3: this account's sessions.
     Sessions(Vec<wire::SessionInfoDto>),
     /// W3: the theme the server keeps.
@@ -330,7 +330,7 @@ impl QueryCache {
         channel_level,
         channel_level_mut,
         ChannelLevel,
-        Option<wire::ChannelNotificationOverrideDto>
+        Option<crate::model::NotifyLevel>
     );
     typed_read!(profile, profile_mut, Profile, wire::UserEntity);
     typed_read!(

@@ -62,8 +62,6 @@ pub(crate) struct W2State {
     /// The community whose channels' levels are loading, and which load it is.
     levels_loading: Option<(String, u64)>,
     levels_loads: u64,
-    /// Communities whose channels' levels have all been asked for.
-    levels_loaded: HashSet<String>,
     /// A next page of notifications is on its way.
     more_loading: bool,
     /// Notification ids raised lately, oldest first.
@@ -398,7 +396,7 @@ impl State {
         }
         self.cache
             .channel_level(&keys::scoped(keys::CHANNEL_LEVEL, channel_id))
-            .map(|level| level.as_ref().map(|dto| level_from_wire(&dto.level)))
+            .copied()
     }
 
     pub(crate) fn channel_name(&self, channel_id: &str) -> Option<String> {
@@ -813,6 +811,41 @@ impl State {
         }
     }
 
+    /// `channelNotificationLevelUpdated`: a level of this user's, set or cleared here or on another
+    /// device. It is newer than any read on its way, and than the answer of a change made here
+    /// before it arrived.
+    pub(crate) fn w2_on_channel_level(
+        &mut self,
+        channel_id: &str,
+        level: Option<NotifyLevel>,
+        now: u64,
+    ) {
+        let key = keys::scoped(keys::CHANNEL_LEVEL, channel_id);
+        self.note_direct_update(&key);
+        let change = self.next_change();
+        self.w2.level_applied.insert(channel_id.to_owned(), change);
+        self.failed_queries.remove(&key);
+        self.cache
+            .set(key.clone(), CacheValue::ChannelLevel(level), now);
+        self.query_changed(&key);
+    }
+
+    /// `notificationSettingsUpdated`: the settings as saved, here or on another device. Changes
+    /// still on their way stay on top.
+    pub(crate) fn w2_on_settings_updated(
+        &mut self,
+        settings: wire::UserNotificationSettingsDto,
+        now: u64,
+    ) {
+        let key = keys::op(keys::NOTIFY_SETTINGS);
+        self.note_direct_update(&key);
+        self.w2.settings_applied = self.next_change();
+        self.failed_queries.remove(&key);
+        self.cache
+            .set(key.clone(), CacheValue::NotifySettings(settings), now);
+        self.query_changed(&key);
+    }
+
     /// `notificationRead`, from any device: the row is read, and no rollback may undo it.
     pub(crate) fn w2_on_notification_read(&mut self, notification_id: &str) {
         let key = keys::op(keys::NOTIFICATIONS);
@@ -1094,11 +1127,12 @@ impl Core {
             .services()
             .ok_or_else(|| unavailable("the backend"))?
             .backend;
+        let dto = backend
+            .notifications_controller_get_channel_override(channel_id)
+            .await
+            .map_err(|error| self.backend_failed(error))?;
         Ok(CacheValue::ChannelLevel(
-            backend
-                .notifications_controller_get_channel_override(channel_id)
-                .await
-                .map_err(|error| self.backend_failed(error))?,
+            dto.map(|dto| level_from_wire(&dto.level)),
         ))
     }
 
@@ -1391,40 +1425,67 @@ impl Core {
         })
     }
 
-    /// Reads the level of each text channel in the community's cached list, once per community per
-    /// session: all of them in one request, or on a server without it one channel at a time,
-    /// `LEVEL_PACE` apart (the server's rate limits), which another community's call stops. Does
-    /// nothing until the channel list is in.
+    /// Reads the level of each text channel in the community's cached list that isn't known, or is
+    /// stale after a reconnect: all of them in one request, or on a server without it one channel
+    /// at a time, `LEVEL_PACE` apart (the server's rate limits), which another community's call
+    /// stops. Nothing to read once they are known (events keep them current), so call it whenever
+    /// the channel list changes: that is how a new channel gets its level. Does nothing until the
+    /// list is in.
     pub async fn load_channel_levels(&self, community_id: String) {
+        // Channels that arrive while one pass is out get the next one; each is asked for once, so
+        // a failure isn't asked again from here.
+        let mut asked = HashSet::new();
+        while self
+            .load_channel_levels_pass(&community_id, &mut asked)
+            .await
+        {}
+    }
+
+    /// One pass of [`Core::load_channel_levels`]. True when it ran to its end, so there may be
+    /// channels that arrived meanwhile.
+    async fn load_channel_levels_pass(
+        &self,
+        community_id: &str,
+        asked: &mut HashSet<String>,
+    ) -> bool {
+        // Not known (or stale), and no read on its way.
+        let wanted = |state: &State, id: &str| {
+            let key = keys::scoped(keys::CHANNEL_LEVEL, id);
+            state.cache.get(&key).is_none_or(|entry| entry.stale)
+                && !state.fetching.contains_key(&key)
+        };
         // The one request's failure, waited out like any query's (every community's, as it's one
         // request).
         let bulk = keys::op(keys::CHANNEL_LEVEL);
         let begun = self.write(|state, now| {
             let loading = state.w2.levels_loading.as_ref();
-            if loading.is_some_and(|(id, _)| *id == community_id) {
+            if loading.is_some_and(|(id, _)| id == community_id) {
                 return None;
             }
             state.w2.levels_loading = None;
-            if state.w2.levels_loaded.contains(&community_id)
-                || state.failed_queries.waiting(&bulk, now)
-            {
+            if state.failed_queries.waiting(&bulk, now) {
                 return None;
             }
             let channels: Vec<String> = state
                 .cache
-                .channels(&keys::scoped(keys::CHANNELS, &community_id))?
+                .channels(&keys::scoped(keys::CHANNELS, community_id))?
                 .iter()
                 .filter(|channel| channel.type_ == semaphore_wire::enums::ChannelType::Text)
+                .filter(|channel| !asked.contains(&channel.id) && wanted(state, &channel.id))
                 .map(|channel| channel.id.clone())
                 .collect();
+            if channels.is_empty() {
+                return None;
+            }
             state.w2.levels_loads += 1;
             let load = state.w2.levels_loads;
-            state.w2.levels_loading = Some((community_id.clone(), load));
+            state.w2.levels_loading = Some((community_id.to_owned(), load));
             Some((state.session_epoch, load, channels))
         });
         let Some((epoch, load, channels)) = begun else {
-            return;
+            return false;
         };
+        asked.extend(channels.iter().cloned());
         let current = |state: &State| {
             state.session_epoch == epoch
                 && state
@@ -1433,13 +1494,7 @@ impl Core {
                     .as_ref()
                     .is_some_and(|(_, now)| *now == load)
         };
-        let wanted = |state: &State, id: &str| {
-            let key = keys::scoped(keys::CHANNEL_LEVEL, id);
-            state.cache.get(&key).is_none() && !state.fetching.contains_key(&key)
-        };
-        let any = self.read(|state| channels.iter().any(|id| wanted(state, id)));
-        let services = self.services();
-        if any && let Some(services) = services {
+        if let Some(services) = self.services() {
             self.write(|state, _| state.ensure_query(keys::op(keys::NOTIFY_SETTINGS)));
             match services
                 .backend
@@ -1460,7 +1515,7 @@ impl Core {
                             let level = overrides
                                 .iter()
                                 .find(|row| row.channel_id == *channel_id)
-                                .cloned();
+                                .map(|row| level_from_wire(&row.level));
                             let key = keys::scoped(keys::CHANNEL_LEVEL, channel_id);
                             state
                                 .cache
@@ -1486,7 +1541,7 @@ impl Core {
                             state.w2.levels_loading = None;
                         }
                     });
-                    return;
+                    return false;
                 }
             }
         }
@@ -1496,25 +1551,26 @@ impl Core {
                     return None;
                 }
                 state.ensure_query(keys::op(keys::NOTIFY_SETTINGS));
-                let key = keys::scoped(keys::CHANNEL_LEVEL, &channel_id);
-                if state.cache.get(&key).is_some() || state.fetching.contains_key(&key) {
+                if !wanted(state, &channel_id) {
                     return Some(false);
                 }
+                let key = keys::scoped(keys::CHANNEL_LEVEL, &channel_id);
                 state.ensure_query(key.clone());
                 Some(state.fetching.contains_key(&key))
             });
             match asked {
-                None => return,
+                None => return false,
                 Some(true) => tokio::time::sleep(LEVEL_PACE).await,
                 Some(false) => {}
             }
         }
         self.write(|state, _| {
-            if current(state) {
+            let finished = current(state);
+            if finished {
                 state.w2.levels_loading = None;
-                state.w2.levels_loaded.insert(community_id);
             }
-        });
+            finished
+        })
     }
 
     /// Gives a channel its own level, or (`None`) puts it back to the default. Shown at once; back
@@ -1577,9 +1633,10 @@ impl Core {
                 *applied = change;
                 let key = keys::scoped(keys::CHANNEL_LEVEL, &channel_id);
                 state.note_direct_update(&key);
+                let level = dto.as_ref().map(|dto| level_from_wire(&dto.level));
                 state
                     .cache
-                    .set(key.clone(), CacheValue::ChannelLevel(dto.clone()), now);
+                    .set(key.clone(), CacheValue::ChannelLevel(level), now);
                 state.failed_queries.remove(&key);
             }
             state.view_changed(ViewKey::ChannelNotifyLevel {

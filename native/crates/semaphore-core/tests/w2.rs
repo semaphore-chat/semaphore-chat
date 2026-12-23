@@ -2443,3 +2443,169 @@ async fn channel_levels_answered_after_sign_out_leave_nothing_behind() {
     });
     assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
 }
+
+// Levels and settings changed on another device (#1556).
+
+fn level_event(channel: &str, level: Option<&str>) -> semaphore_core::realtime::RealtimeEvent {
+    event(
+        "channelNotificationLevelUpdated",
+        json!({ "channelId": channel, "level": level }),
+    )
+}
+
+fn settings_event(overrides: Value) -> semaphore_core::realtime::RealtimeEvent {
+    event("notificationSettingsUpdated", settings_json(overrides))
+}
+
+fn known(rig: &Rig, id: &str) -> (Option<NotifyLevel>, NotifyLevel) {
+    let view = rig.core.channel_notify_level_known(id.into()).unwrap();
+    (view.level, view.effective)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_level_and_the_default_changed_elsewhere_apply_without_a_read() {
+    let rig = with_channels(&[("one", &["a", "b"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    rig.backend.w2.answer("settings", settings_json(json!({})));
+    rig.core.load_channel_levels("one".into()).await;
+    rig.core.run_until_idle().await;
+    let reads = rig.backend.w2.calls().len();
+
+    rig.core.ingest(level_event("a", Some("all")));
+    rig.core
+        .ingest(settings_event(json!({ "defaultChannelLevel": "none" })));
+    rig.core.run_until_idle().await;
+    assert_eq!(known(&rig, "a"), (Some(NotifyLevel::All), NotifyLevel::All));
+    assert_eq!(known(&rig, "b"), (None, NotifyLevel::Muted));
+
+    rig.core.ingest(level_event("a", None));
+    rig.core.run_until_idle().await;
+    assert_eq!(known(&rig, "a"), (None, NotifyLevel::Muted));
+    assert_eq!(rig.backend.w2.calls().len(), reads, "nothing was read");
+}
+
+#[tokio::test]
+async fn an_older_answer_does_not_replace_a_level_changed_while_it_was_read() {
+    let rig = w2_rig().await;
+    rig.backend.w2.answer("channel_level", Value::Null);
+    let release = rig.backend.w2.hold_answer("channel_level");
+    rig.core.channel_notify_level(CHANNEL.into());
+    tokio::task::yield_now().await;
+    rig.core.ingest(level_event(CHANNEL, Some("none")));
+    release.send(()).unwrap();
+    rig.core.run_until_idle().await;
+    assert_eq!(known(&rig, CHANNEL).0, Some(NotifyLevel::Muted));
+    assert_eq!(rig.backend.w2.count("channel_level"), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_answer_for_all_the_levels_does_not_replace_a_newer_one() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend
+        .w2
+        .answer("channel_overrides", json!([override_json("a", "all")]));
+    let release = rig.backend.w2.hold_answer("channel_overrides");
+    tokio::join!(rig.core.load_channel_levels("one".into()), async {
+        tokio::task::yield_now().await;
+        rig.core.ingest(level_event("a", Some("none")));
+        release.send(()).unwrap();
+    });
+    rig.core.run_until_idle().await;
+    assert_eq!(known(&rig, "a").0, Some(NotifyLevel::Muted));
+}
+
+#[tokio::test]
+async fn an_older_answer_does_not_replace_settings_saved_while_they_were_read() {
+    let rig = w2_rig().await;
+    let release = rig.backend.w2.hold_answer("settings");
+    rig.core.invalidate(&semaphore_core::cache::keys::op(
+        "notificationsControllerGetSettings",
+    ));
+    tokio::task::yield_now().await;
+    rig.core
+        .ingest(settings_event(json!({ "defaultChannelLevel": "none" })));
+    release.send(()).unwrap();
+    rig.core.run_until_idle().await;
+    let view = rig.core.notification_settings();
+    assert_eq!(view.settings.default_level, NotifyLevel::Muted);
+}
+
+#[tokio::test]
+async fn the_answer_of_a_change_here_does_not_replace_a_later_one_heard_meanwhile() {
+    let rig = w2_rig().await;
+    rig.backend
+        .w2
+        .answer("set_channel_level", override_json(CHANNEL, "all"));
+    let release = rig.backend.w2.hold("set_channel_level");
+    let (result, ()) = tokio::join!(
+        rig.core
+            .set_channel_notify_level(CHANNEL.into(), Some(NotifyLevel::All)),
+        async {
+            tokio::task::yield_now().await;
+            // Ours, then another device's after it: both before our answer.
+            rig.core.ingest(level_event(CHANNEL, Some("all")));
+            rig.core.ingest(level_event(CHANNEL, Some("none")));
+            release.send(()).unwrap();
+        }
+    );
+    result.unwrap();
+    assert_eq!(known(&rig, CHANNEL).0, Some(NotifyLevel::Muted));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_channel_that_arrives_after_the_levels_gets_its_own() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.core
+        .ingest(settings_event(json!({ "defaultChannelLevel": "none" })));
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    rig.core.load_channel_levels("one".into()).await;
+    rig.core.run_until_idle().await;
+
+    // "new" is new; "back" was hidden when the levels were read and has an override.
+    let mut list = rig.backend.channels.lock().unwrap().clone();
+    for id in ["new", "back"] {
+        let mut channel = list[0].clone();
+        channel["id"] = json!(id);
+        channel["name"] = json!(id);
+        list.push(channel);
+    }
+    *rig.backend.channels.lock().unwrap() = list;
+    rig.core.invalidate(&semaphore_core::cache::keys::scoped(
+        "channelsControllerFindAllForCommunity",
+        "one",
+    ));
+    rig.core.channels("one".into());
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.core.channel_notify_level_known("new".into()), None);
+
+    rig.backend
+        .w2
+        .answer("channel_overrides", json!([override_json("back", "all")]));
+    rig.core.load_channel_levels("one".into()).await;
+    rig.core.run_until_idle().await;
+    assert_eq!(known(&rig, "new"), (None, NotifyLevel::Muted));
+    assert_eq!(known(&rig, "back").0, Some(NotifyLevel::All));
+    assert_eq!(rig.backend.w2.count("channel_overrides"), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn levels_and_settings_missed_while_offline_are_read_again() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    rig.backend.w2.answer("settings", settings_json(json!({})));
+    rig.core.load_channel_levels("one".into()).await;
+    rig.core.run_until_idle().await;
+    let settings_reads = rig.backend.w2.count("settings");
+
+    rig.backend
+        .w2
+        .answer("channel_overrides", json!([override_json("a", "none")]));
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.core.run_until_idle().await;
+    assert!(rig.backend.w2.count("settings") > settings_reads);
+    // Shown as before until read, which the channel list changing asks for.
+    assert_eq!(known(&rig, "a").0, None);
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(known(&rig, "a").0, Some(NotifyLevel::Muted));
+}

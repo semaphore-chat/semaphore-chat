@@ -24,7 +24,10 @@ use std::collections::HashSet;
 /// is the web's list, and a test holds this to it.
 pub const RECONNECT_INVALIDATES: &[&str] = &[
     "dmVoicePresenceControllerGetDmPresence",
+    "notificationsControllerGetChannelOverride",
+    "notificationsControllerGetChannelOverrides",
     "notificationsControllerGetNotifications",
+    "notificationsControllerGetSettings",
     "notificationsControllerGetUnreadCount",
     "readReceiptsControllerGetDmPeerReads",
     "readReceiptsControllerGetUnreadCounts",
@@ -47,7 +50,8 @@ const NATIVE_RECONNECT_INVALIDATES: &[&str] = &[
 
 /// Fetched again at once on reconnect, used or not: no view's read asks for these (the call bar
 /// and an incoming ring read DM call presence straight from the cache), so a stale one would stay.
-const RECONNECT_FETCHES_NOW: &[&str] = &[keys::DM_VOICE_PRESENCE];
+/// Muted dimming and local notifications read the settings without asking for them, likewise.
+const RECONNECT_FETCHES_NOW: &[&str] = &[keys::DM_VOICE_PRESENCE, keys::NOTIFY_SETTINGS];
 
 /// The most pages a resync reads looking for where the loaded rows begin: the web's page cap.
 const MAX_RESYNC_PAGES: usize = MAX_ROWS / PAGE_SIZE as usize;
@@ -169,6 +173,21 @@ impl State {
             }
             keys::NOTIFICATION_COUNT => vec![ViewKey::Badge, ViewKey::Rail],
             keys::NOTIFICATIONS => vec![ViewKey::Notifications],
+            // The channel list too: its UI asks `load_channel_levels` again when it changes.
+            keys::CHANNEL_LEVEL => key
+                .segments
+                .get(1)
+                .into_iter()
+                .flat_map(|channel_id| {
+                    let channel = ViewKey::ChannelNotifyLevel {
+                        channel_id: channel_id.clone(),
+                    };
+                    let list = self
+                        .community_of_channel(channel_id)
+                        .map(|community_id| ViewKey::Channels { community_id });
+                    std::iter::once(channel).chain(list)
+                })
+                .collect(),
             keys::FRIENDS => vec![ViewKey::Friends, ViewKey::Badge],
             keys::ROLE_STYLES => key
                 .segments

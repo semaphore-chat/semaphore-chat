@@ -203,7 +203,7 @@ fn the_event_rules_match_the_web_handlers() {
         }
     }
     assert!(mismatches.is_empty(), "core != web: {mismatches:#?}");
-    assert_eq!(events.len(), 45, "server events in the contract");
+    assert_eq!(events.len(), 47, "server events in the fixture");
 }
 
 #[test]

@@ -50,6 +50,15 @@ impl Core {
                     state.failed_queries.remove(&key);
                     state.invalidate(&key);
                 }
+                // A level or the settings written while this read was out (an event, or a
+                // change's answer): the cache is newer than the answer.
+                Ok(_)
+                    if dirty
+                        && matches!(key.op(), keys::CHANNEL_LEVEL | keys::NOTIFY_SETTINGS)
+                        && state.cache.get(&key).is_some_and(|entry| !entry.stale) =>
+                {
+                    state.failed_queries.remove(&key);
+                }
                 Ok(mut value) => {
                     if dirty && key.op() == keys::NOTIFICATIONS {
                         state.w2_keep_newer_notifications(&key, &mut value);
