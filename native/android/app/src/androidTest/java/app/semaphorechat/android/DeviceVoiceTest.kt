@@ -884,7 +884,10 @@ class DeviceVoiceTest {
         try {
             val core = checkNotNull(SemaphoreHost.current()).host.core()
             DeviceUi.waitUntil(compose, DeviceSignIn.timeoutMs) { core.voice().status == VoiceStatus.CONNECTED }
-            assertEquals("no one else is here", 1, core.voice().participants.size)
+            // Presence lists someone in AFK; what counts is that no one is in LiveKit's room to hear.
+            val channel = (core.voice().room as uniffi.semaphore.VoiceRoom.Channel).channelId
+            waitForServerParticipant(identity, channel)
+            assertEquals("no one else is in the room", listOf(identity), liveKit.participants(channel).map { it.optString("identity") })
             withOutputMix { mix ->
                 openSoundboard()
                 assertAirhornIsHeardHereOnly(mix, "alone", ownTracks = 1)
@@ -1030,10 +1033,10 @@ class DeviceVoiceTest {
         closeAndAwaitDetach(scenario)
     }
 
-    private fun waitForServerParticipant(who: String): JSONObject? {
+    private fun waitForServerParticipant(who: String, inRoom: String = room): JSONObject? {
         val deadline = System.currentTimeMillis() + DeviceSignIn.timeoutMs
         while (System.currentTimeMillis() < deadline) {
-            val found = liveKit.participants(room).firstOrNull { it.optString("identity") == who }
+            val found = liveKit.participants(inRoom).firstOrNull { it.optString("identity") == who }
             if (found != null) return found
             Thread.sleep(250)
         }
