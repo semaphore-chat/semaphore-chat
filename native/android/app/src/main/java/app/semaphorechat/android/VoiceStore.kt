@@ -30,6 +30,7 @@ import app.semaphorechat.android.screens.VoiceCallModel
 import app.semaphorechat.android.screens.micOff
 import app.semaphorechat.android.screens.removeError
 import app.semaphorechat.android.screens.serverMuteError
+import app.semaphorechat.android.screens.showsRemove
 import app.semaphorechat.android.voice.CallAudioOwnership
 import app.semaphorechat.android.voice.CallAudioRoutes
 import app.semaphorechat.android.voice.CallWatches
@@ -152,6 +153,9 @@ interface VoiceCore {
     /** What we may do to others in this channel's call (core's `voice_moderation_caps`). */
     fun moderation(channelId: String): CallModeration = CallModeration()
 
+    /** Reads this channel's voice presence again, for who may be moderated. */
+    fun rereadPresence(channelId: String) = Unit
+
     /** A moderator's mute or unmute of someone in this channel call. */
     suspend fun serverMute(identity: String, mute: Boolean) = Unit
 
@@ -218,6 +222,8 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override fun moderation(channelId: String): CallModeration =
         core.voiceModerationCaps(channelId).let { CallModeration(canServerMute = it.canServerMute, canRemove = it.canServerMute) }
+
+    override fun rereadPresence(channelId: String) = core.rereadVoicePresence(channelId)
 
     override suspend fun serverMute(identity: String, mute: Boolean) = core.serverMute(identity, mute)
 
@@ -568,6 +574,7 @@ fun voiceCallModel(
                 muted = participant.muted,
                 deafened = participant.deafened,
                 serverMuted = participant.serverMuted,
+                mayModerate = participant.canModerate != false,
                 cameraTrack = participant.camera?.trackSid,
                 video = participant.camera
                     ?.takeIf { participant.isSelf || cameraWatched }
@@ -1385,6 +1392,8 @@ class VoiceStore(
     fun openParticipant(id: String) {
         work.launch {
             sheet = ParticipantSheetState(id)
+            // Who joined since presence was last read has no `canModerate` yet.
+            callChannelId?.let { core.rereadPresence(it) }
             publishSheet()
         }
     }
@@ -1491,6 +1500,15 @@ class VoiceStore(
             }
             publishSheet()
         }
+    }
+
+    /** An unanswered Remove confirm goes once you may no longer remove them. */
+    private fun dropStaleRemove(model: VoiceCallModel?, moderation: CallModeration) {
+        val open = sheet ?: return
+        val removal = open.removal ?: return
+        if (removal.busy || removal.error != null) return
+        val person = model?.participants?.firstOrNull { it.id == open.id } ?: return
+        if (!showsRemove(person, moderation)) sheet = open.copy(removal = null)
     }
 
     private fun participant(id: String) = core.view().participants.firstOrNull { it.identity == id }
@@ -1865,6 +1883,7 @@ class VoiceStore(
         )
         // Someone who left takes their open sheet with them.
         if (model == null || model.participants.none { it.id == sheet?.id }) sheet = null
+        dropStaleRemove(model, moderation)
         // A mic that cannot talk now cannot hold the gate: no call, a mute (ours or a moderator's),
         // no permission, or a join still connecting.
         if (model == null || model.status == CallStatus.Connecting || !model.micAllowed || micOff(model)) {

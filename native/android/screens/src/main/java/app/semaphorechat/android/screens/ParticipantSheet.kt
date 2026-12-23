@@ -110,9 +110,11 @@ fun showsCameraWatch(person: VoiceParticipant): Boolean = !person.self && person
 /** Watch stream / Stop watching stream: someone else's screen share. */
 fun showsScreenWatch(person: VoiceParticipant): Boolean = !person.self && person.screenTrack != null
 
-fun showsServerMute(person: VoiceParticipant, moderation: CallModeration): Boolean = !person.self && moderation.canServerMute
+fun showsServerMute(person: VoiceParticipant, moderation: CallModeration): Boolean =
+    !person.self && person.mayModerate && moderation.canServerMute
 
-fun showsRemove(person: VoiceParticipant, moderation: CallModeration): Boolean = !person.self && moderation.canRemove
+fun showsRemove(person: VoiceParticipant, moderation: CallModeration): Boolean =
+    !person.self && person.mayModerate && moderation.canRemove
 
 /** The person the sheet is open on; null once they left the call (the sheet closes with them). */
 fun sheetPerson(model: VoiceCallModel): VoiceParticipant? =

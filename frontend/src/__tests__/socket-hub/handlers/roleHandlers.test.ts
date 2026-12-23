@@ -58,8 +58,8 @@ describe('roleHandlers', () => {
       const keys = queryKeysInvalidated();
       expect(keys).not.toContain('membershipControllerGetMembers');
       // Invalidates community roles + role styles + my roles + membership + the 5
-      // channel-permission queries (effective permissions depend on roles)
-      expect(invalidateSpy).toHaveBeenCalledTimes(11);
+      // channel-permission queries (effective permissions depend on roles) + voice presence
+      expect(invalidateSpy).toHaveBeenCalledTimes(12);
     });
   });
 
@@ -71,7 +71,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(11);
+      expect(invalidateSpy).toHaveBeenCalledTimes(12);
     });
   });
 
@@ -83,7 +83,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(13);
+      expect(invalidateSpy).toHaveBeenCalledTimes(14);
     });
   });
 
@@ -95,7 +95,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(13);
+      expect(invalidateSpy).toHaveBeenCalledTimes(14);
     });
   });
 
@@ -169,5 +169,19 @@ describe('channel list refetch on a role change', () => {
     expect(refetched(handle, 'someone', 'me')).toBe(false);
     // Not known yet who this is: refetch rather than miss a channel
     expect(refetched(handle, 'someone')).toBe(true);
+  });
+});
+
+describe('voice moderation after a role change (#1274)', () => {
+  it.each([
+    ['updated', handleRoleUpdated],
+    ['deleted', handleRoleDeleted],
+    ['assigned', handleRoleAssigned],
+    ['unassigned', handleRoleUnassigned],
+  ] as const)('role %s reads voice presence again for canModerate', (_name, handle) => {
+    const queryClient = new QueryClient();
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+    handle({} as never, queryClient);
+    expect(spy).toHaveBeenCalledWith({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
   });
 });

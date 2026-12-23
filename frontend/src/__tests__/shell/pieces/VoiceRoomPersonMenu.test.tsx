@@ -23,11 +23,12 @@ vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   };
 });
 vi.mock('../../../hooks/useAuthenticatedImage', () => ({ useAuthenticatedImage: () => ({ blobUrl: null }) }));
+const room = vi.hoisted(() => ({ left: false, youAreHere: false }));
 vi.mock('../../../data/voiceRoom', () => ({
   useVoiceRoomPeople: () => ({
-    people: [{ id: 'u-bo', name: 'bo', avatarFileId: null, serverMuted: false, deafened: false }],
+    people: room.left ? [] : [{ id: 'u-bo', name: 'bo', avatarFileId: null, serverMuted: false, deafened: false }],
     speaking: new Set(),
-    youAreHere: false,
+    youAreHere: room.youAreHere,
   }),
   useJoinVoiceRoom: () => vi.fn(),
 }));
@@ -43,7 +44,7 @@ vi.mock('../../../data/participantVolume', () => ({
 vi.mock('../../../data/soundboard', () => ({ useSoundboardMute: () => ({ muted: false, toggle: vi.fn() }) }));
 vi.mock('../../../data/voiceUserMenu', () => ({
   // What the hook says of your own call: the card must not offer it for another room.
-  useVoiceUserMenu: () => ({ isLocal: false, canServerMute: true, serverMuted: false, muteFailed: false, toggleServerMute: vi.fn(), openProfile: vi.fn() }),
+  useVoiceUserMenu: () => ({ isLocal: false, canServerMute: true, serverMuted: false, muteFailed: false, toggleServerMute: vi.fn(), removeFromCall: vi.fn(), openProfile: vi.fn() }),
 }));
 
 const API = 'http://localhost:3000/api';
@@ -52,6 +53,8 @@ const role = (position: number, actions: string[]) => ({ id: `r-${position}`, na
 let actions: string[];
 
 beforeEach(() => {
+  room.left = false;
+  room.youAreHere = false;
   actions = ['KICK_USER', 'TIMEOUT_USER', 'BAN_USER'];
   mockViewport(WIDTH.wide);
   server.use(
@@ -99,6 +102,30 @@ describe('a person listed under a voice room you are not in', () => {
     person().focus();
     await user.keyboard('{Shift>}{F10}{/Shift}');
     expect(await screen.findByRole('dialog', { name: 'Options for bo' })).toBeInTheDocument();
+  });
+
+  it('the menu and its confirm close when they leave the room', async () => {
+    room.youAreHere = true;
+    const card = () => (
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        <ModerationHost>
+          <VoiceRoomCardConnected room={{ id: 'ch-1', name: 'Lounge', type: 'VOICE' } as Channel} communityId="c-1" />
+        </ModerationHost>
+      </KitProvider>
+    );
+    const { user, rerender } = renderWithProviders(card());
+    await user.click(person());
+    const menu = await screen.findByRole('dialog', { name: 'Options for bo' });
+    await user.click(within(menu).getByRole('button', { name: 'Remove from call' }));
+    await screen.findByRole('dialog', { name: 'Remove bo from the call?' });
+    room.left = true;
+    rerender(card());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove bo from the call?' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Options for bo' })).toBeNull());
+    // Back again: the menu does not come back by itself.
+    room.left = false;
+    rerender(card());
+    expect(screen.queryByRole('dialog', { name: 'Options for bo' })).toBeNull();
   });
 
   it('without moderation permissions there is none', async () => {

@@ -23,7 +23,8 @@
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
         "channelsControllerFindAllForCommunity",
-        "channelsControllerFindOne:id"
+        "channelsControllerFindOne:id",
+        "voicePresenceControllerGetChannelPresence:channelId"
       ],
       "remove": [],
       "reset": [],
@@ -249,7 +250,8 @@
         "membershipControllerGetMembers",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
-        "rolesControllerGetMyRolesForCommunity"
+        "rolesControllerGetMyRolesForCommunity",
+        "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
       "reset": [],
@@ -273,7 +275,8 @@
         "membershipControllerFindAllForCommunity",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
-        "rolesControllerGetMyRolesForCommunity"
+        "rolesControllerGetMyRolesForCommunity",
+        "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
       "reset": [],
@@ -289,7 +292,8 @@
         "membershipControllerGetMembers",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
-        "rolesControllerGetMyRolesForCommunity"
+        "rolesControllerGetMyRolesForCommunity",
+        "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
       "reset": [],
@@ -304,7 +308,8 @@
         "membershipControllerFindAllForCommunity",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
-        "rolesControllerGetMyRolesForCommunity"
+        "rolesControllerGetMyRolesForCommunity",
+        "voicePresenceControllerGetChannelPresence"
       ],
       "remove": [],
       "reset": [],

@@ -14,7 +14,7 @@
  * Join is offered only when the classic pre-join screen would offer it (`useChannelPermissions(...).can('connect')`);
  * without it the speaker is a lock and the row only opens the room.
  */
-import { lazy, memo, Suspense, useCallback, useMemo, useState, type JSX } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type JSX } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { ActionArea, Avatar, Icon, IconButton, ListRow, Pill, Spinner, Text, personColour, useKitPalette, useWidthRange, visuallyHidden, type RowActionsRequest } from '../../../../kit';
 import type { Channel } from '../../../../types/channel.type';
@@ -277,6 +277,11 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
   );
 
   const closeMenu = () => setMenu((current) => current && { ...current, open: false });
+  // The menu (and an unanswered confirm) belongs to someone still here.
+  const menuPersonLeft = menu !== null && !people.some((person) => person.id === menu.person.id);
+  useEffect(() => {
+    if (menuPersonLeft) setMenu(null);
+  }, [menuPersonLeft]);
 
   return (
     <>
@@ -294,7 +299,7 @@ export function VoiceRoomCardConnected({ room, communityId, onEdit }: VoiceRoomC
       onEdit={onEdit ? editRoom : undefined}
       onPersonActions={onPersonActions}
     />
-    {menu !== null && (
+    {menu !== null && !menuPersonLeft && (
       <Suspense fallback={null}>
         <RoomUserMenu
           key={menu.asked}

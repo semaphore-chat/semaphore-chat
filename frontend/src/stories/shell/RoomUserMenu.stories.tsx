@@ -4,7 +4,7 @@
  * move in the story (their state is local), as in the room; the profile and server actions are inert.
  */
 import { useState, type JSX } from 'react';
-import { Button, IconButton, Popover, Stack, Text } from '../../kit';
+import { Button, ConfirmDialog, IconButton, Popover, Stack, Text } from '../../kit';
 import { RoomShareVolumeView, RoomUserMenuView, type RoomUserMenuViewProps } from '../../shell/lounge/screens/room/RoomUserMenu';
 import { RoomOverlay } from '../../shell/lounge/screens/room/RoomOverlay';
 import type { ModeName } from '../../theme/derive/derivePalette';
@@ -64,12 +64,12 @@ export function SharingWithAudio() {
   const stream = useVolume(80);
   return <Menu options={{ stream }} />;
 }
-/** A moderator: Server mute below View profile. */
-export const Moderator = () => <Menu options={{ canServerMute: true }} />;
+/** A moderator: Server mute and Remove from call below View profile. */
+export const Moderator = () => <Menu options={{ canServerMute: true, canRemove: true }} />;
 /** They are already server-muted: Server unmute, and the mark beside their name. */
-export const ServerMuted = () => <Menu options={{ canServerMute: true, serverMuted: true }} />;
+export const ServerMuted = () => <Menu options={{ canServerMute: true, canRemove: true, serverMuted: true }} />;
 /** The server mute failed: the menu stays open and says so under the action. */
-export const MuteFailed = () => <Menu options={{ canServerMute: true, serverMuteFailed: true }} />;
+export const MuteFailed = () => <Menu options={{ canServerMute: true, canRemove: true, serverMuteFailed: true }} />;
 /** You: only View profile. */
 export const Yourself = () => <Menu options={{ isLocal: true }} />;
 /** A deafened person keeps every option, with the mark beside the name. */
@@ -87,7 +87,35 @@ const moderation = (['kick', 'timeout', 'ban'] as const).map((id) => ({
 }));
 
 /** A moderator with every permission: Server mute, then Kick, Time out and Ban. */
-export const FullModeration = () => <Menu options={{ canServerMute: true, moderation }} />;
+export const FullModeration = () => <Menu options={{ canServerMute: true, canRemove: true, moderation }} />;
+
+/** Someone who outranks you: no server mute, Remove from call or Kick. */
+export const OutranksYou = () => <Menu options={{ moderation: [] }} />;
+
+function RemoveConfirm({ phase, error = null }: { phase: 'confirming' | 'working' | 'failed'; error?: string | null }) {
+  return (
+    <KitStage>
+      <ConfirmDialog
+        phase={phase}
+        error={error}
+        title="Remove dropbear from the call?"
+        description="They can join again."
+        confirmLabel="Remove"
+        onConfirm={noop}
+        onCancel={noop}
+        onPresence={noop}
+      />
+    </KitStage>
+  );
+}
+
+/** "Remove from call" asks first. */
+export const RemoveFromCallConfirm = () => <RemoveConfirm phase="confirming" />;
+export const RemoveFromCallWorking = () => <RemoveConfirm phase="working" />;
+/** The server refused: its words, in the dialog. */
+export const RemoveFromCallRefused = () => (
+  <RemoveConfirm phase="failed" error="You can only remove someone you outrank" />
+);
 
 /** Someone in a room you are not in, timed out already: no server mute, Remove timeout. */
 export const ElsewhereTimedOut = () => (

@@ -1387,6 +1387,28 @@ impl Core {
         })
     }
 
+    /// `canModerate` for one person in a voice channel, from its cached presence: for a menu on a
+    /// room you aren't in. `None` while unknown, which counts as allowed.
+    pub fn voice_can_moderate(&self, channel_id: String, user_id: String) -> Option<bool> {
+        self.read(|state| {
+            state
+                .cache
+                .voice_presence(&keys::scoped(keys::VOICE_PRESENCE, &channel_id))?
+                .users
+                .iter()
+                .find(|user| user.id == user_id)?
+                .can_moderate
+        })
+    }
+
+    /// Reads a voice channel's presence again, keeping what's there meanwhile. A menu on someone
+    /// in it asks, as the web's does: who joined since the last read has no `canModerate` yet.
+    pub fn reread_voice_presence(&self, channel_id: String) {
+        self.write(|state, _| {
+            state.invalidate(&keys::scoped(keys::VOICE_PRESENCE, &channel_id));
+        });
+    }
+
     /// W4: how loud a participant plays here, 0 to 200 percent. Straight to the media engine,
     /// which remembers it.
     pub fn set_participant_volume(&self, identity: String, percent: u32) {
@@ -1482,6 +1504,7 @@ impl Core {
                         server_muted: user.is_server_muted,
                         volume_percent: 100,
                         screen_share_volume_percent: 100,
+                        can_moderate: user.can_moderate,
                     }
                 })
                 .collect();

@@ -99,6 +99,10 @@ export const handleChannelPermissionsUpdated: SocketEventHandler<
   });
   // Who sees the channel may have changed
   invalidateViewerQueries(queryClient);
+  // Overrides carry MUTE_PARTICIPANT, so each person's `canModerate` may have flipped
+  queryClient.invalidateQueries({
+    queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence', path: { channelId: payload.channelId } }],
+  });
   // Only the changed channel's detail query (keys match on a subset)
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'channelsControllerFindOne', path: { id: payload.channelId } }],

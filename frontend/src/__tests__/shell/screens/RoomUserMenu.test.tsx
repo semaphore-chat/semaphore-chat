@@ -24,12 +24,25 @@ function renderMenu(overrides: Partial<ComponentProps<typeof RoomUserMenuView>> 
       volume={volume()}
       onViewProfile={noop}
       onToggleServerMute={noop}
+      onRemove={noop}
       {...overrides}
     />,
   );
 }
 
 describe('RoomUserMenuView', () => {
+  it('offers "Remove from call" to a moderator, never on yourself', async () => {
+    const onRemove = vi.fn();
+    const { user } = renderMenu({ canRemove: true, onRemove });
+    await user.click(screen.getByRole('button', { name: 'Remove from call' }));
+    expect(onRemove).toHaveBeenCalledTimes(1);
+  });
+
+  it('has no "Remove from call" for yourself', () => {
+    renderMenu({ canRemove: true, isLocal: true, volume: undefined });
+    expect(screen.queryByRole('button', { name: 'Remove from call' })).toBeNull();
+  });
+
   it('another person: their name, mute for me, user volume and View profile; no stream or server action', () => {
     renderMenu();
     expect(screen.getByText('dropbear')).toBeInTheDocument();

@@ -254,6 +254,8 @@ impl MediaParticipant {
             server_muted: self.server_muted,
             volume_percent: 100,
             screen_share_volume_percent: 100,
+            // Only voice presence says.
+            can_moderate: None,
         }
     }
 }
