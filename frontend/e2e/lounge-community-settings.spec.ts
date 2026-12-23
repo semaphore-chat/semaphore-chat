@@ -646,7 +646,7 @@ test.describe('The Lounge community settings: Roles and Members (U3b)', () => {
     }
   });
 
-  test('a member is found by search, given a role, and removed', async ({ browser, request }, testInfo) => {
+  test('a member is found by search, given a role, and kicked', async ({ browser, request }, testInfo) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/members`);
     try {
@@ -666,9 +666,10 @@ test.describe('The Lounge community settings: Roles and Members (U3b)', () => {
       await expect.poll(() => userRoleIds(request, world.owner.token, world.c1.id, world.member.id), EVENTUAL).toContain(moderatorId);
 
       await page.getByRole('button', { name: `More for ${world.member.username}` }).click();
-      await page.getByRole('menuitem', { name: 'Remove from community' }).click();
-      const confirm = page.getByRole('dialog', { name: `Remove ${world.member.username}?` });
-      await confirm.getByRole('button', { name: 'Remove member' }).click();
+      // Kick stands in for "Remove from community" wherever it is allowed.
+      await page.getByRole('menuitem', { name: 'Kick', exact: true }).click();
+      const confirm = page.getByRole('dialog', { name: `Kick ${world.member.username}` });
+      await confirm.getByRole('button', { name: 'Kick user' }).click();
       await expect(confirm).toBeHidden(EVENTUAL);
       await expect.poll(async () => memberIdsOf(request, world.owner.token, world.c1.id), EVENTUAL).not.toContain(world.member.id);
     } finally {

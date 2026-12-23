@@ -446,6 +446,27 @@ describe('notificationHandlers', () => {
   // =========================================================================
 
   describe('handleNotificationRead', () => {
+    it('refetches the badge instead of counting down for a row in no cached list', () => {
+      // Dismissed here (the row is gone) before the read event arrived, or past the first page.
+      queryClient.setQueryData(notificationsKey, makeNotificationList([], { total: 0, unreadCount: 1 }));
+      queryClient.setQueryData(unreadCountKey, { count: 1 });
+
+      handleNotificationRead({ notificationId: 'gone' }, queryClient);
+
+      expect(queryClient.getQueryData<UnreadCountResponseDto>(unreadCountKey)).toEqual({ count: 1 });
+      expect(queryClient.getQueryState(unreadCountKey)?.isInvalidated).toBe(true);
+    });
+
+    it('counts nothing down for one this client already marked read', () => {
+      const notif = makeNotificationDto({ id: 'notif-1', read: true });
+      queryClient.setQueryData(notificationsKey, makeNotificationList([notif], { total: 1, unreadCount: 1 }));
+      queryClient.setQueryData(unreadCountKey, { count: 1 });
+
+      handleNotificationRead({ notificationId: 'notif-1' }, queryClient);
+
+      expect(queryClient.getQueryData<UnreadCountResponseDto>(unreadCountKey)).toEqual({ count: 1 });
+    });
+
     it('marks a notification as read in the cache and decrements unreadCount', () => {
       const notif = makeNotificationDto({ id: 'notif-1', read: false, type: 'CHANNEL_MESSAGE' });
       queryClient.setQueryData(
@@ -632,9 +653,10 @@ describe('notificationHandlers', () => {
       expect(listData!.notifications[0].read).toBe(false);
       expect(listData!.unreadCount).toBe(1);
 
-      // Badge count still decrements because the badge update runs unconditionally
+      // Nor is the badge guessed at: it is refetched.
       const countData = queryClient.getQueryData<UnreadCountResponseDto>(unreadCountKey);
-      expect(countData!.count).toBe(0);
+      expect(countData!.count).toBe(1);
+      expect(queryClient.getQueryState(unreadCountKey)?.isInvalidated).toBe(true);
     });
 
     it('returns undefined unchanged when unread count cache does not exist', () => {
@@ -769,6 +791,8 @@ describe('notificationHandlers', () => {
       expect(invalidate.mock.calls).toEqual([
         [{ queryKey: notificationsKey }],
         [{ queryKey: unreadCountKey }],
+        // Dismissing an unread mention lowers its channel's mention count too.
+        [{ queryKey: readReceiptsControllerGetUnreadCountsQueryKey() }],
       ]);
     });
 

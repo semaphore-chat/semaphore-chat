@@ -11,8 +11,12 @@ import { useProfileMembership } from '../../../../data/members';
 import { useUserPresence } from '../../../../data/presence';
 import { ProfileActions } from './ProfileActions';
 import { ProfileSkeleton, ProfileViewConnected } from './ProfileView';
+import { retryableLazy } from '../retryableLazy';
+import { ClipsUnavailable } from '../replay/unavailable';
 
 export const PROFILE_SHEET_TITLE = 'Profile';
+
+const PublicClips = retryableLazy(() => import('../replay/PublicClips'));
 
 interface ProfileBodyProps {
   userId: string;
@@ -51,12 +55,23 @@ export function ProfileBody({ userId, communityId, open, onLeave }: ProfileBodyP
       );
     case 'ready':
       return (
-        <ProfileViewConnected
-          profile={load.profile}
-          {...(presence === undefined ? {} : { presence })}
-          {...(membership === undefined ? {} : { membership })}
-          actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
-        />
+        <Stack gap="lg">
+          <ProfileViewConnected
+            profile={load.profile}
+            {...(presence === undefined ? {} : { presence })}
+            {...(membership === undefined ? {} : { membership })}
+            actions={<ProfileActions userId={load.profile.id} own={load.own} onLeave={onLeave} />}
+          />
+          {/* No placeholder: most people have no public clips, and then nothing shows. */}
+          {!load.own && (
+            <PublicClips
+              resetKey={load.profile.id}
+              pending={null}
+              failed={(retry) => <ClipsUnavailable onRetry={retry} />}
+              props={{ userId: load.profile.id, headingAs: 'h3' }}
+            />
+          )}
+        </Stack>
       );
   }
 }

@@ -131,10 +131,19 @@ describe('moderationHandlers', () => {
       );
     });
 
+    it('invalidates the timeout list another moderator may have open', () => {
+      handleUserTimedOut({} as never, queryClient);
+      expect(invalidateSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          queryKey: [{ _id: 'moderationControllerGetTimeoutList' }],
+        }),
+      );
+    });
+
     it('does NOT invalidate communities (timeout is not removal)', () => {
       handleUserTimedOut({} as never, queryClient);
-      // members + timeout status + the 4 channel-permission queries
-      expect(invalidateSpy).toHaveBeenCalledTimes(8);
+      // members + timeout status + the timeout list + the 4 channel-permission queries + the log and lists
+      expect(invalidateSpy).toHaveBeenCalledTimes(9);
       expect(invalidateSpy).not.toHaveBeenCalledWith(
         expect.objectContaining({ queryKey: [{ _id: 'communityControllerFindAllMine' }] }),
       );

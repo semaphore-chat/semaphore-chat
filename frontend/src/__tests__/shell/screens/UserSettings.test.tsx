@@ -201,7 +201,7 @@ describe('User settings: the nav', () => {
     await screen.findByRole('textbox', { name: /Display name/ });
     const rows = within(nav()).getAllByRole('button').map((row) => row.textContent);
     expect(rows[0]).toContain('Back');
-    expect(rows.slice(1)).toEqual(['Profile', 'Notifications', 'Voice & video', 'Appearance', 'Privacy', 'Sessions']);
+    expect(rows.slice(1)).toEqual(['Profile', 'Clips', 'Notifications', 'Voice & video', 'Appearance', 'Privacy', 'Sessions']);
     expect(within(nav()).getByRole('button', { name: /^Profile/ })).toHaveAttribute('aria-current');
   });
 
