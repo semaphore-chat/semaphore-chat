@@ -106,17 +106,22 @@ const payloads = [
   { ...common, channelId: null, directMessageGroupId: 'dm', message: message({ channelId: null, directMessageGroupId: 'dm' }) },
 ];
 const profile = (id: string) => ({ id });
+/**
+ * A handler that writes to a list or thread skips a write that changes nothing (`writeFromEvent`),
+ * so each shape a handler needs in order to write has to be here: empty (a new message or reply is
+ * added) and holding the payload's message (a reaction, edit or delete finds it). `replies` is the
+ * thread cache's shape; every key gets every shape, so it sits beside `pages`.
+ */
+const cacheOf = (messages: object[], pageParam: string, me: string) => (key: string) =>
+  key === 'userControllerGetProfile'
+    ? profile(me)
+    : { users: [], notifications: [], pages: [{ messages }], pageParams: [pageParam], replies: messages };
 const caches: Array<(key: string) => unknown> = [
   () => undefined,
-  (key) =>
-    key === 'userControllerGetProfile'
-      ? profile('me')
-      : { users: [], notifications: [], pages: [{ messages: [] }], pageParams: [''] },
+  cacheOf([], '', 'me'),
   // The sender's own message, in a window detached from the live edge.
-  (key) =>
-    key === 'userControllerGetProfile'
-      ? profile('someone')
-      : { users: [], notifications: [], pages: [{ messages: [] }], pageParams: ['cursor'] },
+  cacheOf([], 'cursor', 'someone'),
+  cacheOf([message({})], '', 'me'),
 ];
 
 const sorted = (set: Set<string>) => [...set].sort();

@@ -594,3 +594,20 @@ async fn a_new_connection_reads_the_roles_again() {
     rig.core.run_until_idle().await;
     assert_eq!(rig.backend.w4.count("w6e_roles"), 2);
 }
+
+/// An instance role given while signed in shows the admin entry without a restart.
+#[tokio::test]
+async fn an_instance_role_event_reads_my_roles_again() {
+    let rig = member_with(&[], vec![]).await;
+    assert!(!rig.core.instance_permissions().admin.show_admin);
+    rig.backend.w3.answer(
+        "instance_roles",
+        my_roles_json(vec![role_json("r1", "Helper", 1, &["READ_USER"])]),
+    );
+    rig.core.ingest(event(
+        "instanceRolesUpdated",
+        json!({ "roleId": "r1", "userId": ME }),
+    ));
+    rig.core.run_until_idle().await;
+    assert!(rig.core.instance_permissions().admin.show_admin);
+}

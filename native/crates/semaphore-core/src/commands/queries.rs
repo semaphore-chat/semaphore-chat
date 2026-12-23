@@ -10,6 +10,9 @@ use crate::realtime::RealtimeEvent;
 use crate::resync::{failed, unavailable};
 use crate::retry::RetryClass;
 
+/// How many outdated counts in a row are dropped before one is shown anyway.
+const MAX_DROPPED_COUNTS: u8 = 2;
+
 /// Whether the server has no such route (it is older than the call), as opposed to a 404 about
 /// the thing asked for: Nest's own "Cannot GET /api/..." for a path nothing handles.
 pub(crate) fn route_missing(error: &crate::backend::BackendError) -> bool {
@@ -30,6 +33,8 @@ impl Core {
         let class = probe
             .take_probed_failure()
             .map_or(RetryClass::Permanent, |error| RetryClass::of(&error));
+        // An outdated count was dropped, so its waiters wait on for the next one.
+        let mut dropped = false;
         self.write(|state, now| {
             // A session has ended since: this answer, and the `fetching` mark, aren't the next one's.
             if state.session_epoch != epoch {
@@ -39,6 +44,7 @@ impl Core {
             let Some(dirty) = state.fetching.remove(&key) else {
                 return;
             };
+            let dropped_in_a_row = state.w2.dropped_counts.remove(&key).unwrap_or(0);
             match result {
                 // Role styles that changed while this was in flight: the cached ones have the
                 // change patched in, and this answer may not. The next read replaces them.
@@ -58,6 +64,23 @@ impl Core {
                         && state.cache.get(&key).is_some_and(|entry| !entry.stale) =>
                 {
                     state.failed_queries.remove(&key);
+                }
+                // A count that changed while this was in flight: showing the answer would move
+                // the badge back until the next read. Only so many in a row, or a steady stream
+                // of events would keep the count from ever landing.
+                Ok(_)
+                    if dirty
+                        && matches!(key.op(), keys::UNREAD | keys::NOTIFICATION_COUNT)
+                        && dropped_in_a_row < MAX_DROPPED_COUNTS
+                        && state.cache.get(&key).is_some() =>
+                {
+                    dropped = true;
+                    state
+                        .w2
+                        .dropped_counts
+                        .insert(key.clone(), dropped_in_a_row + 1);
+                    state.failed_queries.remove(&key);
+                    state.invalidate(&key);
                 }
                 Ok(mut value) => {
                     if dirty && key.op() == keys::NOTIFICATIONS {
@@ -138,7 +161,7 @@ impl Core {
                 }
             }
         });
-        if key.op() == keys::UNREAD {
+        if key.op() == keys::UNREAD && !dropped {
             self.counts_read_ended().notify_waiters();
         }
     }

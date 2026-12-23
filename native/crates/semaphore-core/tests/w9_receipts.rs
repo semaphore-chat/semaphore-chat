@@ -413,3 +413,20 @@ async fn a_thread_has_no_readers_and_asks_nothing() {
     assert_eq!(rig.backend.w4.count("w9_readers"), 0);
     assert_eq!(rig.backend.w4.count("w9_peer_reads"), 0);
 }
+
+/// The first read of a DM's watermarks, on its way when a peer reads, is asked again.
+#[tokio::test]
+async fn a_peer_read_during_the_first_read_of_watermarks_asks_again() {
+    let rig = dm_rig().await;
+    rig.backend.w4.answer("w9_peer_reads", peer_reads(&[]));
+    rig.core.dm_peer_reads(GROUP.into());
+    rig.core.ingest(RealtimeEvent::Event {
+        name: "readReceiptUpdated".into(),
+        payload: json!({
+            "channelId": null, "directMessageGroupId": GROUP, "userId": PRI,
+            "lastReadMessageId": "m1", "lastReadAt": "2026-09-22T19:00:00Z",
+        }),
+    });
+    rig.core.run_until_idle().await;
+    assert_eq!(rig.backend.w4.count("w9_peer_reads"), 2);
+}
