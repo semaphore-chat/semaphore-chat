@@ -241,6 +241,10 @@ pub struct FakeBackend {
     pub community_online: Mutex<Vec<String>>,
     /// The next styles read waits for this.
     pub styles_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next online-members read waits for this.
+    pub online_gate: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next `GET /presence/community` fails with this.
+    pub community_presence_error: Mutex<Option<BackendError>>,
     pub page_requests: AtomicU64,
     /// Holds the next page until this fires, to test what happens while one is in flight.
     pub gate: Mutex<Option<oneshot::Receiver<()>>>,
@@ -641,7 +645,13 @@ impl CommunitiesBackend for FakeBackend {
         id: String,
     ) -> BackendResult<wire::OnlineMembersDto> {
         self.w5b.note(format!("online {id}"));
-        match self.online_members.lock().unwrap().clone() {
+        // What the server held when asked, even if the answer is slow.
+        let answer = self.online_members.lock().unwrap().clone();
+        let gate = self.online_gate.lock().unwrap().take();
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
+        match answer {
             Some(value) => decoded(value),
             None => Err(w5b::refusal(404, "Cannot GET")),
         }
@@ -652,6 +662,9 @@ impl CommunitiesBackend for FakeBackend {
         id: String,
     ) -> BackendResult<wire::CommunityPresenceResponseDto> {
         self.w5b.note(format!("community_presence {id}"));
+        if let Some(error) = self.community_presence_error.lock().unwrap().take() {
+            return Err(error);
+        }
         let online = self.community_online.lock().unwrap().clone();
         decoded(json!({
             "communityId": id, "onlineCount": online.len(), "memberCount": 2000,

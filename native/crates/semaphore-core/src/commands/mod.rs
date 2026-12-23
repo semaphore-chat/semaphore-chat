@@ -343,6 +343,8 @@ impl State {
         self.cache.clear();
         self.fetching.clear();
         self.failed_queries.clear();
+        self.failed_extras.clear();
+        self.style_indexes.clear();
         self.windows.clear();
         // Unsettled sends die with the session: remembered, so nobody reads them as delivered.
         let ended: Vec<String> = self.sends.drain().map(|(nonce, _)| nonce).collect();
@@ -412,6 +414,11 @@ impl State {
         } else {
             view_for(key).into_iter().collect()
         };
+        // The member list waits for its first styles, so their failure is its news too.
+        if key.op() == keys::ROLE_STYLES {
+            let community_id = key.segments.get(1).cloned().unwrap_or_default();
+            views.push(ViewKey::Members { community_id });
+        }
         // The private members sheet joins the presence map, so its failure is its failed state.
         if key.op() == keys::PRESENCE {
             views.extend(self.private_member_views(None));

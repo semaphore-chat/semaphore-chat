@@ -16,10 +16,13 @@ use crate::model::{DisplayRole, MemberList, MemberView, UserView, ViewKey};
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types as wire;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 pub(crate) const ONLINE_REFETCH_INTERVAL_MS: u64 = 10_000;
 pub(crate) const ONLINE_REFETCH_JITTER_MS: u64 = 5_000;
+/// Failed presence checks in a row after which the people waiting on one wait for an event.
+const PRESENCE_CHECK_TRIES: u32 = 3;
 
 /// Online-list refetches waiting for their turn.
 #[derive(Default)]
@@ -33,38 +36,71 @@ pub(crate) struct OnlineRefetch {
     /// People seen coming online whom a list lacks: a reason to ask again only if they are of
     /// that community (presence events also come from DMs and friends).
     candidates: BTreeMap<String, BTreeSet<String>>,
+    /// Presence checks that failed in a row.
+    failures: u32,
+}
+
+#[cfg(test)]
+thread_local! {
+    static INDEX_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The stored colour of each person who has one, shared with the index.
+#[derive(Default)]
+pub(crate) struct Colours(Option<Arc<StyleIndex>>);
+
+impl Colours {
+    pub(crate) fn get(&self, user_id: &str) -> Option<&String> {
+        self.0.as_ref()?.colours.get(user_id)
+    }
+
+    fn to_map(&self) -> HashMap<String, String> {
+        self.0
+            .as_ref()
+            .map(|index| index.colours.clone())
+            .unwrap_or_default()
+    }
 }
 
 /// A person's role on each of the two counts: the first in rank order that has the property.
-/// The server lists highest rank first (position, then id), so the first one met wins.
-struct Styles<'a> {
-    colour: HashMap<&'a str, &'a wire::RoleStyleDto>,
-    group: HashMap<&'a str, &'a wire::RoleStyleDto>,
-    held: HashMap<&'a str, Vec<&'a wire::RoleStyleDto>>,
-    by_id: HashMap<&'a str, &'a wire::RoleStyleDto>,
+/// The server lists highest rank first (position, then id), so the first one met wins. Roles are
+/// held as indexes into `roles`.
+#[derive(Default)]
+pub(crate) struct StyleIndex {
+    roles: Vec<DisplayRole>,
+    by_id: HashMap<String, usize>,
+    /// Each person's stored colour.
+    colours: HashMap<String, String>,
+    group: HashMap<String, usize>,
+    held: HashMap<String, Vec<usize>>,
 }
 
-impl<'a> Styles<'a> {
-    fn of(dto: &'a wire::CommunityRoleStylesDto) -> Self {
-        let mut styles = Self {
-            colour: HashMap::new(),
-            group: HashMap::new(),
-            held: HashMap::new(),
-            by_id: HashMap::new(),
-        };
-        for role in &dto.roles {
-            styles.by_id.insert(&role.id, role);
+impl StyleIndex {
+    fn of(dto: &wire::CommunityRoleStylesDto) -> Self {
+        #[cfg(test)]
+        INDEX_BUILDS.with(|builds| builds.set(builds.get() + 1));
+        let mut index = Self::default();
+        for (at, role) in dto.roles.iter().enumerate() {
+            index.roles.push(style_role(role));
+            index.by_id.insert(role.id.clone(), at);
             for user_id in &role.user_ids {
-                if role.colour.is_some() {
-                    styles.colour.entry(user_id).or_insert(role);
+                if let Some(colour) = &role.colour {
+                    index
+                        .colours
+                        .entry(user_id.clone())
+                        .or_insert_with(|| colour.clone());
                 }
                 if role.hoist {
-                    styles.group.entry(user_id).or_insert(role);
+                    index.group.entry(user_id.clone()).or_insert(at);
                 }
-                styles.held.entry(user_id).or_default().push(role);
+                index.held.entry(user_id.clone()).or_default().push(at);
             }
         }
-        styles
+        index
+    }
+
+    fn role(&self, at: usize) -> DisplayRole {
+        self.roles[at].clone()
     }
 }
 
@@ -82,7 +118,7 @@ fn style_role(role: &wire::RoleStyleDto) -> DisplayRole {
 fn display(
     user_id: &str,
     held: &[wire::RoleDto],
-    styles: Option<&Styles<'_>>,
+    styles: Option<&StyleIndex>,
 ) -> (Vec<DisplayRole>, Option<DisplayRole>, Option<String>) {
     let mut held: Vec<&wire::RoleDto> = held.iter().filter(|role| !is_fixed(role)).collect();
     held.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
@@ -92,8 +128,8 @@ fn display(
             id: role.id.clone(),
             name: role.name.clone(),
             position: role.position as i32,
-            colour: match styles.and_then(|styles| styles.by_id.get(role.id.as_str())) {
-                Some(style) => style.colour.clone(),
+            colour: match styles.and_then(|styles| styles.by_id.get(&role.id)) {
+                Some(&at) => styles.and_then(|styles| styles.roles[at].colour.clone()),
                 None => role.colour.clone(),
             },
         })
@@ -113,26 +149,14 @@ fn display(
             .get(user_id)
             .into_iter()
             .flatten()
-            .map(|role| style_role(role))
+            .map(|&at| styles.role(at))
             .collect();
     }
     (
         roles,
-        styles.group.get(user_id).map(|role| style_role(role)),
-        styles
-            .colour
-            .get(user_id)
-            .and_then(|role| role.colour.clone()),
+        styles.group.get(user_id).map(|&at| styles.role(at)),
+        styles.colours.get(user_id).cloned(),
     )
-}
-
-/// The stored colour of each person who has one.
-fn colours(dto: &wire::CommunityRoleStylesDto) -> HashMap<String, String> {
-    Styles::of(dto)
-        .colour
-        .iter()
-        .filter_map(|(user_id, role)| Some(((*user_id).to_owned(), role.colour.clone()?)))
-        .collect()
 }
 
 fn styles_key(community_id: &str) -> QueryKey {
@@ -145,16 +169,26 @@ fn online_key(community_id: &str) -> QueryKey {
 
 impl State {
     /// As [`Core::author_colours`], asking for the styles.
-    pub(crate) fn colours_of(&mut self, community_id: &str) -> HashMap<String, String> {
-        let key = styles_key(community_id);
-        self.ensure_query(key.clone());
-        match self.cache.role_styles(&key) {
-            Some(Some(dto)) => colours(dto),
-            _ => HashMap::new(),
-        }
+    pub(crate) fn colours_of(&mut self, community_id: &str) -> Colours {
+        self.ensure_query(styles_key(community_id));
+        Colours(self.style_index(community_id))
+    }
+
+    /// The cached styles' index, built on the first read after they change.
+    fn style_index(&mut self, community_id: &str) -> Option<Arc<StyleIndex>> {
+        let dto = self
+            .cache
+            .role_styles(&styles_key(community_id))?
+            .as_ref()?;
+        let index = self
+            .style_indexes
+            .entry(community_id.to_owned())
+            .or_insert_with(|| Arc::new(StyleIndex::of(dto)));
+        Some(index.clone())
     }
 
     pub(crate) fn role_styles_changed(&mut self, community_id: &str) {
+        self.style_indexes.remove(community_id);
         let community_id = community_id.to_owned();
         self.view_changed(ViewKey::RoleStyles {
             community_id: community_id.clone(),
@@ -166,14 +200,15 @@ impl State {
     }
 
     /// Whether a member list still waits for its first styles or online list: drawn before them,
-    /// its groups would move under the reader. A failure is not waited for.
+    /// its groups would move under the reader. A failure is not waited for, then or when it is
+    /// asked again: the list has been drawn without it.
     pub(crate) fn member_extras_pending(&self, community_id: &str) -> bool {
         [styles_key(community_id), online_key(community_id)]
             .iter()
             .any(|key| {
                 self.cache.get(key).is_none()
                     && self.fetching.contains_key(key)
-                    && self.failed_queries.get(key).is_none()
+                    && !self.failed_extras.contains(key)
             })
     }
 
@@ -268,10 +303,11 @@ impl State {
         }
     }
 
-    /// Whether asking again could not add this person: listed already, or the list is cut.
+    /// Whether the list has this person. A cut list without them is asked again like any other:
+    /// they may be in the next one.
     fn online_lists(&self, community_id: &str, user_id: &str) -> bool {
         matches!(self.cache.online_members(&online_key(community_id)), Some(Some(online))
-            if online.truncated || online.members.iter().any(|m| m.user_id == user_id))
+            if online.members.iter().any(|m| m.user_id == user_id))
     }
 
     fn online_refetch_entry(&mut self) -> &mut OnlineRefetch {
@@ -284,6 +320,23 @@ impl State {
         &mut self.online_refetch
     }
 
+    /// Puts back people whose presence check failed, for another turn.
+    fn requeue_online(&mut self, epoch: u64, community_id: &str, users: Vec<String>) {
+        if self.session_epoch != epoch {
+            return;
+        }
+        let pending = self.online_refetch_entry();
+        pending
+            .candidates
+            .entry(community_id.to_owned())
+            .or_default()
+            .extend(users);
+        pending.failures = pending.failures.saturating_add(1);
+        if pending.failures < PRESENCE_CHECK_TRIES {
+            self.schedule_online_refetch();
+        }
+    }
+
     fn schedule_online_refetch(&mut self) {
         let pending = self.online_refetch_entry();
         if !pending.scheduled {
@@ -293,6 +346,12 @@ impl State {
     }
 
     fn online_presence(&mut self, user_id: &str, online: bool, idle: bool) {
+        if !online {
+            // A read on its way may still list them: it is repeated.
+            for (key, dirty) in &mut self.fetching {
+                *dirty |= key.op() == keys::ONLINE_MEMBERS;
+            }
+        }
         for key in self.cache.keys_with_op(keys::ONLINE_MEMBERS) {
             let community_id = key.segments.get(1).cloned().unwrap_or_default();
             if !online {
@@ -350,11 +409,15 @@ impl State {
             ServerEvent::RoleCreated(e) => {
                 self.invalidate(&styles_key(&e.community_id));
             }
+            // An edit can give or take the right to read the online list, and a role without a
+            // style doesn't say who holds it: both are asked again.
             ServerEvent::RoleUpdated(e) => {
                 self.invalidate(&styles_key(&e.community_id));
+                self.invalidate(&online_key(&e.community_id));
             }
             ServerEvent::RoleDeleted(e) => {
                 self.invalidate(&styles_key(&e.community_id));
+                self.invalidate(&online_key(&e.community_id));
             }
             ServerEvent::MemberAddedToCommunity(e) => {
                 if e.user_id == me {
@@ -401,13 +464,9 @@ impl Core {
                 return None;
             }
             let me_id = state.me_id().to_owned();
+            let styles = state.style_index(&community_id);
             let pages = state.cache.members(&key)?;
             let presence = state.cache.presence(&presence_key);
-            let styles = state
-                .cache
-                .role_styles(&styles_key(&community_id))
-                .and_then(Option::as_ref)
-                .map(Styles::of);
             let online = state
                 .cache
                 .online_members(&online_key(&community_id))
@@ -433,7 +492,7 @@ impl Core {
                     Some(_) => presence.is_some_and(|presence| presence.is_idle(user_id)),
                     None => listed.get(user_id).copied().unwrap_or(false),
                 };
-                let (roles, display_role, colour) = display(user_id, held, styles.as_ref());
+                let (roles, display_role, colour) = display(user_id, held, styles.as_deref());
                 MemberView {
                     user: user.map(user_view).unwrap_or_else(|| UserView {
                         id: user_id.to_owned(),
@@ -489,11 +548,12 @@ impl Core {
     }
 
     /// The stored colour (`#rrggbb`) of each person in the community who has one, by user id, for
-    /// message rows: a UI reads it when it draws a name, passes it through `role_colour`, and
-    /// reads again on `ViewKey::RoleStyles`. Empty until the styles load, on an older server, and
+    /// message rows: a UI reads it once per `ViewKey::RoleStyles` event (it copies the whole map),
+    /// keeps it, and passes a colour through `role_colour` when it draws a name. Empty until the styles load, on an older server, and
     /// without the right to read them.
     pub fn author_colours(&self, community_id: String) -> HashMap<String, String> {
         self.write(|state, _| state.colours_of(&community_id))
+            .to_map()
     }
 
     /// Waits for this turn, then asks again for the online lists that need it.
@@ -556,15 +616,27 @@ impl Core {
                     let Some(services) = self.services() else {
                         return;
                     };
-                    services
+                    match services
                         .backend
                         .presence_controller_get_community_presence(community_id.clone())
                         .await
-                        .is_ok_and(|presence| {
+                    {
+                        Ok(presence) => {
+                            self.write(|state, _| state.online_refetch.failures = 0);
                             missing
                                 .iter()
                                 .any(|user| presence.online_user_ids.contains(user))
-                        })
+                        }
+                        // A refusal stays one; anything else leaves them waiting.
+                        Err(error) => {
+                            if !matches!(error.status, 403 | 404) {
+                                self.write(|state, _| {
+                                    state.requeue_online(epoch, &community_id, missing);
+                                });
+                            }
+                            false
+                        }
+                    }
                 }
             };
             if of_it {
@@ -584,6 +656,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::{CacheValue, MemberPages};
 
     /// The table the web's test reads too.
     #[test]
@@ -598,7 +671,7 @@ mod tests {
             let dto: wire::CommunityRoleStylesDto =
                 serde_json::from_value(serde_json::json!({ "roles": case["roles"] }))
                     .expect("roles are the wire's");
-            let styles = Styles::of(&dto);
+            let styles = StyleIndex::of(&dto);
             for (user, expected) in case["expect"].as_object().expect("expect") {
                 let (_, group, colour) = display(user, &[], Some(&styles));
                 assert_eq!(
@@ -612,11 +685,52 @@ mod tests {
                     "{name}: {user}"
                 );
                 assert_eq!(
-                    colours(&dto).get(user).map(String::as_str),
+                    styles.colours.get(user).map(String::as_str),
                     expected["colour"].as_str(),
                     "{name}: {user}"
                 );
             }
         }
+    }
+
+    struct Still;
+
+    impl crate::platform::Clock for Still {
+        fn now_ms(&self) -> u64 {
+            0
+        }
+    }
+
+    impl crate::platform::EventSink for Still {
+        fn on_event(&self, _: crate::platform::CoreEvent) {}
+    }
+
+    #[test]
+    fn reading_does_not_rebuild_the_index() {
+        let core = Core::new(std::sync::Arc::new(Still), std::sync::Arc::new(Still));
+        let dto: wire::CommunityRoleStylesDto = serde_json::from_value(serde_json::json!({
+            "roles": [{ "id": "r", "name": "r", "position": 1, "colour": "#111111",
+                        "hoist": true, "userIds": ["ann"] }]
+        }))
+        .expect("styles");
+        core.write(|state, _| {
+            state.cache.set(
+                keys::scoped(keys::MEMBERS, "c"),
+                CacheValue::Members(MemberPages {
+                    members: Vec::new(),
+                    truncated: false,
+                }),
+                0,
+            );
+            state
+                .cache
+                .set(styles_key("c"), CacheValue::RoleStyles(Some(dto)), 0);
+        });
+        INDEX_BUILDS.with(|builds| builds.set(0));
+        for _ in 0..3 {
+            assert!(core.members("c".into()).is_some());
+            assert_eq!(core.author_colours("c".into()).len(), 1);
+        }
+        assert_eq!(INDEX_BUILDS.with(std::cell::Cell::get), 1);
     }
 }

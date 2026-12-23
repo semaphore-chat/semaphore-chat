@@ -24,7 +24,7 @@ use crate::realtime::Realtime;
 use crate::retry::FailedQueries;
 use crate::send::PendingSend;
 use crate::store::{LoadTarget, Presence, Window, channel_ref, project};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::{Future, poll_fn};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -141,6 +141,11 @@ pub(crate) struct State {
     /// Seeds the retry jitter: this core's start time, so clients that failed together spread out.
     pub retry_seed: u64,
     pub online_refetch: crate::commands::role_styles::OnlineRefetch,
+    /// Role styles and online lists that have failed this session: a member list drawn without
+    /// them doesn't go back to waiting when they are asked again.
+    pub failed_extras: HashSet<QueryKey>,
+    /// Each community's role styles, indexed (`commands::role_styles`).
+    pub style_indexes: HashMap<String, Arc<crate::commands::role_styles::StyleIndex>>,
     /// Why the last session ended. Cleared by the next sign-in.
     pub sign_out_reason: Option<SignOutReason>,
     /// Why the server said it is ending the live session (`sessionTerminated`), until the session
@@ -250,6 +255,8 @@ impl State {
             failed_queries: FailedQueries::default(),
             retry_seed: 0,
             online_refetch: Default::default(),
+            failed_extras: Default::default(),
+            style_indexes: Default::default(),
             sign_out_reason: None,
             termination: None,
             sign_in_attempt: 0,

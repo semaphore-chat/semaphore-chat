@@ -2,6 +2,17 @@
   "about": "Which role gives a person their name colour and their member-list group (#1285). Roles are as GET /roles/community/:id/styles sends them: highest rank first (position, then id). Read by semaphore-core (commands/role_styles.rs) and frontend/src/__tests__/data/roleWinner.test.ts.",
   "cases": [
     {
+      "name": "the default Member role, held by everyone and ranked last, gives way to any other",
+      "roles": [
+        { "id": "mod", "name": "Mod", "position": 20, "colour": "#30a46c", "hoist": true, "userIds": ["ann"] },
+        { "id": "member", "name": "Member", "position": 1000, "colour": "#8e8c99", "hoist": true, "userIds": ["ann", "bo"] }
+      ],
+      "expect": {
+        "ann": { "colour": "#30a46c", "group": "mod" },
+        "bo": { "colour": "#8e8c99", "group": "member" }
+      }
+    },
+    {
       "name": "the highest role with each property wins, on its own",
       "roles": [
         { "id": "admin", "name": "Admin", "position": 10, "colour": null, "hoist": true, "userIds": ["ann", "bo"] },
