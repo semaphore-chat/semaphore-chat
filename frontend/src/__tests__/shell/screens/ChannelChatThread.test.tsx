@@ -606,7 +606,7 @@ describe('ChannelChat at compact and wide (PR 10e): the thread and the pins are 
     const heading = await screen.findByRole('heading', { level: 2, name: 'Thread' });
     expect(rightRegion()).toHaveAccessibleName('Thread');
     expect(rightRegion()).toContainElement(heading);
-    expect(lastPanel.current).toMatchObject({ label: 'Thread', fill: true });
+    expect(lastPanel.current).toMatchObject({ label: 'Thread', fill: true, wide: true });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     // The channel is not covered: it stays live (reads and announces) and reachable.
     expect(conversationCalls[conversationCalls.length - 1]).toMatchObject({ covered: false });

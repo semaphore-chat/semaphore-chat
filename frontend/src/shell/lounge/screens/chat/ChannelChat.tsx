@@ -522,7 +522,7 @@ function ChannelChatBody({ communityId, channelId, search }: { communityId: stri
   useEffect(() => {
     setPanel(
       panelKind === 'thread'
-        ? { label: 'Thread', fill: true, onClose: () => closeThreadRef.current(), closeAll: () => closeAllRef.current() }
+        ? { label: 'Thread', fill: true, wide: true, onClose: () => closeThreadRef.current(), closeAll: () => closeAllRef.current() }
         : panelKind === 'search'
           ? { label: 'Search messages', fill: true, onClose: () => closeSearchRef.current(), closeAll: () => closeAllRef.current() }
           : panelKind === 'pins'

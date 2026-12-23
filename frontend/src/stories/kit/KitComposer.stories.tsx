@@ -268,3 +268,43 @@ export const CounterLight = () => (
     <CounterBody />
   </OnPalette>
 );
+
+const LONG_DRAFT = 'can we do 9:15? I have a thing until 9 and then I need to find my headset';
+const NARROW: { label: string; width: number; props: Shown }[] = [
+  { label: '240 px, empty', width: 240, props: { label: 'Reply in thread' } },
+  { label: '240 px, a long placeholder: one line, cut', width: 240, props: { label: 'Message #announcements-and-weekend-planning' } },
+  { label: '240 px, long text', width: 240, props: { initial: LONG_DRAFT } },
+  {
+    label: '240 px, replying, with a file queued',
+    width: 240,
+    props: {
+      initial: 'on it',
+      banner: { kind: 'reply', title: 'Replying to aiko', detail: 'you still have my headset btw', cancelLabel: 'Cancel reply', onCancel: noop },
+      attachments: <AttachmentTile kind="file" name="notes-from-the-last-game-night.txt" detail="2 KB" onRemove={noop} />,
+    },
+  },
+  { label: '240 px, editing in place', width: 240, props: { initial: LONG_DRAFT, mode: 'save', inline: true, onCancel: noop, onAttach: undefined, emoji: undefined } },
+  { label: '320 px: still on its own row', width: 320, props: { initial: LONG_DRAFT } },
+  { label: '400 px (a thread beside the channel): one row', width: 400, props: { initial: LONG_DRAFT } },
+];
+
+/** Narrow boxes: under 252 px inside the field box the text has its own row above the buttons. */
+export const Narrow = () => (
+  <OnPalette palette={PALETTES[0]}>
+    {NARROW.map(({ label, width, props }) => (
+      <Row key={label} label={label}>
+        <ChatColumn width={width}>
+          <Live
+            emoji={
+              <>
+                <IconButton icon="ImagePlay" label="Send a GIF" onClick={noop} />
+                <IconButton icon="Smile" label="Add emoji" onClick={noop} />
+              </>
+            }
+            {...props}
+          />
+        </ChatColumn>
+      </Row>
+    ))}
+  </OnPalette>
+);

@@ -45,6 +45,11 @@ export interface ThreeIslandsProps {
    */
   rightFill?: boolean;
   /**
+   * The right content is a conversation to write in (a thread): at wide its island is `layout.threadColumn` wide
+   * instead of `layout.rightColumn`. The Sheet below wide is unchanged.
+   */
+  rightWide?: boolean;
+  /**
    * The persistent in-call strip. On a phone it sits between the shown pane and the dock bar and stays
    * whichever pane shows; at compact and wide it is at the bottom of the left column, under the left island.
    */
@@ -57,17 +62,19 @@ interface GridProps {
   $dock: boolean;
   $call: boolean;
   $right: boolean;
+  $rightWide: boolean;
   /** The on-screen keyboard is up. */
   $keyboard: boolean;
 }
 
-function columnRange({ $dock, $call, $right }: GridProps) {
+function columnRange({ $dock, $call, $right, $rightWide }: GridProps) {
+  const right = $rightWide ? tokens.layout.threadColumn : tokens.layout.rightColumn;
   return leftColumnGrid({
     dock: $dock,
     call: $call,
     column: 'left',
     rest: $right ? ['centre', 'right'] : ['centre'],
-    restColumns: ['minmax(0, 1fr)', ...($right ? [`${tokens.layout.rightColumn}px`] : [])],
+    restColumns: ['minmax(0, 1fr)', ...($right ? [`${right}px`] : [])],
   });
 }
 
@@ -136,6 +143,7 @@ export function ThreeIslands({
   onRightClose,
   onRightExited,
   rightFill = false,
+  rightWide = false,
   callBar,
   phonePane = 'centre',
 }: ThreeIslandsProps): JSX.Element {
@@ -161,7 +169,7 @@ export function ThreeIslands({
   );
 
   return (
-    <Grid $dock={hasDock} $call={hasCall} $right={showIsland} $keyboard={keyboard}>
+    <Grid $dock={hasDock} $call={hasCall} $right={showIsland} $rightWide={rightWide} $keyboard={keyboard}>
       {!phone && hasDock && <DockSlot data-slot="dock">{dock}</DockSlot>}
       <PhonePane
         ref={leftRef}

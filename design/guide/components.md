@@ -1771,6 +1771,11 @@ An unavailable attach button is focusable and `aria-disabled`, and
 edit and has a cancel button. A `notice` takes the place of the field when the
 reader cannot write. It keeps toasts clear of itself.
 
+In a narrow box (a side panel, a 320 px phone: under 252 px inside the field
+box, measured on the box itself, not the window) the text takes a row of its own
+above the buttons. The placeholder is one line, cut with an ellipsis. Web only so
+far.
+
 `mode="save"` is for editing a message: the button is "Save changes" with a
 check. `inline` draws it inside a message row (the row's `body`): no outer
 padding, and it does not keep toasts clear of itself, so an editor mid-list or

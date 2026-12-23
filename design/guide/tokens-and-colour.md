@@ -125,6 +125,7 @@ The [Layouts](layouts.md) chapter says what changes at each width.
 |messageGutter|62|Width of the avatar column in a message row: wide enough for "12:59 PM" at `text.small`|
 |leftColumn|288|Width of the left column|
 |rightColumn|264|Width of the right column|
+|threadColumn|400|Width of the right column while it holds a conversation (a thread)|
 |dock|60|Height of the dock, the rounded bar of pinned communities|
 |dialogSm|400|Widest a small dialog gets (a confirmation)|
 |dialogMd|560|Widest a medium dialog gets (one with a form)|
