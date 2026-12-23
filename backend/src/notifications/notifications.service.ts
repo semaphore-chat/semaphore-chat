@@ -70,12 +70,6 @@ const NOTIFICATION_INCLUDE = {
   },
 } as const;
 
-/** What notifying about a thread reply needs from it. */
-type ThreadReplyTarget = Pick<
-  Message,
-  'id' | 'channelId' | 'directMessageGroupId' | 'authorId'
->;
-
 /**
  * RFC 8030 urgency for a notification's push: what is addressed to the user
  * (a DM, a mention, a reply to their thread) is `high`, so a push service or
@@ -90,7 +84,10 @@ export type NotificationAccess = Awaited<
   ReturnType<NotificationsService['accessFilter']>
 >;
 
-/** What reading a channel marks read (thread replies notify separately). */
+/**
+ * What reading a channel marks read, outside its threads: a thread reply is not
+ * in the channel's timeline.
+ */
 const CHANNEL_READ_TYPES: NotificationType[] = [
   NotificationType.USER_MENTION,
   NotificationType.SPECIAL_MENTION,
@@ -198,7 +195,8 @@ export class NotificationsService {
       }
     }
 
-    // Create notifications for mentioned users
+    // Create notifications for mentioned users. A mention goes first, so it
+    // wins over the thread reply notification below.
     const mentionPromises = Array.from(mentionedUserIds).map((userId) =>
       this.createNotificationIfAllowed(
         userId,
@@ -212,6 +210,16 @@ export class NotificationsService {
     );
 
     await Promise.all(mentionPromises);
+
+    // A thread reply tells those mentioned and the thread's subscribers, never
+    // the whole DM or everyone on the "all" level.
+    if (message.parentMessageId) {
+      await this.createThreadReplyNotifications(
+        message,
+        message.parentMessageId,
+      );
+      return;
+    }
 
     // Handle DM notifications for all DM members (excluding already-notified via mentions)
     if (message.directMessageGroupId) {
@@ -247,15 +255,23 @@ export class NotificationsService {
       });
     if (!message.authorId) return members.map((m) => m.userId);
 
+    return this.withoutBlockersOf(
+      message.authorId,
+      members.map((m) => m.userId),
+    );
+  }
+
+  /** `userIds` without those who blocked `authorId`. */
+  private async withoutBlockersOf(
+    authorId: string,
+    userIds: string[],
+  ): Promise<string[]> {
     const blockers = await this.databaseService.userBlock.findMany({
-      where: {
-        blockedId: message.authorId,
-        blockerId: { in: members.map((m) => m.userId) },
-      },
+      where: { blockedId: authorId, blockerId: { in: userIds } },
       select: { blockerId: true },
     });
     const blocked = new Set(blockers.map((b) => b.blockerId));
-    return members.map((m) => m.userId).filter((id) => !blocked.has(id));
+    return userIds.filter((id) => !blocked.has(id));
   }
 
   /** Memoized ChannelAccessService.viewerUserIds for one message. */
@@ -456,14 +472,11 @@ export class NotificationsService {
     // Retry idempotency: exclude anyone who already has a notification for
     // this message from a prior (partial) attempt at this same BullMQ job,
     // whatever its type (a @here mention, then offline, would otherwise be
-    // notified twice). THREAD_REPLY is made by a separate flow for the same
-    // reply message and is legitimately in addition to this one, so it
-    // doesn't count. This runs against the CURRENT recipient list on every
+    // notified twice). This runs against the CURRENT recipient list on every
     // attempt, not just the in-run mention/DM dedupe above.
     const alreadyCreated = await this.databaseService.notification.findMany({
       where: {
         messageId: message.id,
-        type: { not: NotificationType.THREAD_REPLY },
         userId: { in: eligibleUserIds },
       },
       select: { userId: true },
@@ -550,9 +563,10 @@ export class NotificationsService {
   }
 
   /**
-   * Create a notification if user's settings allow it.
+   * Create a notification if user's settings allow it, and the user has none
+   * for this message yet: one message, at most one notification per person.
    *
-   * Retry idempotency: called for USER_MENTION/DIRECT_MESSAGE recipients
+   * Retry idempotency: called for mention, DM and thread reply recipients
    * from processMessageForNotifications, which is invoked from a BullMQ job
    * whose errors propagate for retry. A prior attempt at this job may have
    * already created a (userId, messageId) notification
@@ -582,18 +596,11 @@ export class NotificationsService {
       return null;
     }
 
-    // Any type counts, not only this one: a retry may reach this user by
-    // another route than the failed attempt did (a @here mention, then
-    // offline). THREAD_REPLY is made by a separate flow for the same reply
-    // and is in addition, so it doesn't count. Within one run a user gets at
-    // most one notification (mention, DM and channel-message recipients
-    // exclude each other), so this never drops one that run should send.
+    // Any type counts: a retry may reach this user by another route than the
+    // failed attempt did (a @here mention, then offline), and a mentioned
+    // thread subscriber already has the mention.
     const existing = await this.databaseService.notification.findFirst({
-      where: {
-        userId,
-        messageId: message.id,
-        type: { not: NotificationType.THREAD_REPLY },
-      },
+      where: { userId, messageId: message.id },
       select: { id: true },
     });
     if (existing) {
@@ -634,13 +641,8 @@ export class NotificationsService {
       return false;
     }
 
-    // Thread reply notifications bypass channel mute — thread subscription
-    // is an explicit opt-in. DM notification check above still applies.
-    if (type === NotificationType.THREAD_REPLY) {
-      return true;
-    }
-
-    // Check channel-specific settings
+    // Check channel-specific settings. A muted channel is quiet in its threads
+    // too, followed ones included (native core does the same).
     if (channelId) {
       const channelOverride = await this.getChannelOverride(userId, channelId);
       const level = channelOverride?.level ?? settings.defaultChannelLevel;
@@ -1152,6 +1154,7 @@ export class NotificationsService {
         read: false,
         ...(channelId ? { channelId } : { directMessageGroupId }),
         type: { in: mentionTypes },
+        parentMessageId: null,
       },
       data: { read: true },
     });
@@ -1187,7 +1190,8 @@ export class NotificationsService {
    * community read): one update, then the same per-channel events for the
    * channels that had something unread. Read pushes go to the channels with a
    * notification shown on the phone, which includes one whose earlier read push
-   * failed and has nothing unread now.
+   * failed and has nothing unread now. Asked for by name, so it covers the
+   * mentions in threads too.
    */
   async markChannelsNotificationsAsRead(
     userId: string,
@@ -1400,102 +1404,50 @@ export class NotificationsService {
   }
 
   /**
-   * Process thread reply notifications.
-   * Notifies all thread subscribers (excluding the reply author).
+   * Notifies a thread's subscribers of a reply, except its author. Errors
+   * propagate, so the queued job is retried.
    */
-  async processThreadReplyNotifications(
-    reply: ThreadReplyTarget,
+  private async createThreadReplyNotifications(
+    reply: Message,
     parentMessageId: string,
-    authorId: string,
   ): Promise<void> {
-    try {
-      // Get all thread subscribers except the reply author
-      const subscribers = await this.databaseService.threadSubscriber.findMany({
-        where: {
-          parentMessageId,
-          userId: { not: authorId },
-        },
-        select: { userId: true },
-      });
+    if (!reply.authorId) return;
 
-      if (subscribers.length === 0) {
-        return;
-      }
-
-      // Channel threads: only subscribers who can still see the channel
-      // (ChannelAccessService); a subscription can outlive access.
-      let recipients = subscribers;
-      if (reply.channelId) {
-        const allowed = new Set(
-          await this.channelAccessService.filterViewers(
-            reply.channelId,
-            subscribers.map((s) => s.userId),
-          ),
-        );
-        recipients = subscribers.filter((s) => allowed.has(s.userId));
-      } else if (reply.directMessageGroupId) {
-        // DM threads: only current members of the group
-        const allowed = new Set(
-          await this.dmRecipients(
-            reply,
-            subscribers.map((s) => s.userId),
-          ),
-        );
-        recipients = subscribers.filter((s) => allowed.has(s.userId));
-      }
-
-      // Create notifications for all subscribers
-      const notificationPromises = recipients.map((subscriber) =>
-        this.createNotificationIfAllowedForThread(
-          subscriber.userId,
-          reply,
-          parentMessageId,
-        ),
-      );
-
-      await Promise.all(notificationPromises);
-
-      this.logger.debug(
-        `Created thread reply notifications for ${subscribers.length} subscribers`,
-      );
-    } catch (error) {
-      this.logger.error(
-        `Error processing thread reply notifications for ${parentMessageId}`,
-        error,
-      );
-      // Don't throw - notification failures shouldn't break message sending
-    }
-  }
-
-  /**
-   * Create a thread reply notification if user's settings allow it
-   */
-  private async createNotificationIfAllowedForThread(
-    userId: string,
-    reply: ThreadReplyTarget,
-    parentMessageId: string,
-  ): Promise<Notification | null> {
-    // Check if user should be notified based on settings
-    const shouldNotify = await this.shouldNotify(
-      userId,
-      reply.channelId,
-      reply.directMessageGroupId,
-      NotificationType.THREAD_REPLY,
-    );
-
-    if (!shouldNotify || !reply.authorId) {
-      return null;
-    }
-
-    return this.createNotification({
-      userId,
-      type: NotificationType.THREAD_REPLY,
-      messageId: reply.id,
-      channelId: reply.channelId ?? undefined,
-      directMessageGroupId: reply.directMessageGroupId ?? undefined,
-      authorId: reply.authorId,
-      parentMessageId,
+    const subscribers = await this.databaseService.threadSubscriber.findMany({
+      where: {
+        parentMessageId,
+        userId: { not: reply.authorId },
+      },
+      select: { userId: true },
     });
+    let userIds = subscribers.map((s) => s.userId);
+    if (userIds.length === 0) return;
+
+    // Channel threads: only subscribers who can still see the channel
+    // (ChannelAccessService; a subscription can outlive access) and haven't
+    // blocked the reply's author.
+    if (reply.channelId) {
+      const allowed = new Set(
+        await this.channelAccessService.filterViewers(reply.channelId, userIds),
+      );
+      userIds = await this.withoutBlockersOf(
+        reply.authorId,
+        userIds.filter((id) => allowed.has(id)),
+      );
+    } else if (reply.directMessageGroupId) {
+      // DM threads: only current members of the group who haven't blocked
+      userIds = await this.dmRecipients(reply, userIds);
+    }
+
+    await Promise.all(
+      userIds.map((userId) =>
+        this.createNotificationIfAllowed(
+          userId,
+          NotificationType.THREAD_REPLY,
+          reply,
+        ),
+      ),
+    );
   }
 
   // ============================================================================

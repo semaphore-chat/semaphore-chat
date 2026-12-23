@@ -36,7 +36,7 @@ export const handleNewNotification: SocketEventHandler<typeof ServerEvents.NEW_N
     communityId: payload.communityId ?? null,
     directMessageGroupId: payload.directMessageGroupId ?? null,
     authorId: payload.authorId,
-    parentMessageId: null,
+    parentMessageId: payload.parentMessageId ?? null,
     read: payload.read,
     dismissed: false,
     createdAt: payload.createdAt,

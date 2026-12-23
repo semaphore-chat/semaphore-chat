@@ -1,9 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { OnEvent } from '@nestjs/event-emitter';
-import { ServerEvents } from '@semaphore-chat/shared';
-import { WebsocketService } from '@/websocket/websocket.service';
-import { RoomName } from '@/common/utils/room-name.util';
-import { toWireMessage } from '@/common/utils/message-wire.utils';
 import {
   CLIP_MESSAGE_CREATE,
   ClipMessageCreateEvent,
@@ -14,7 +10,7 @@ import { MessageSendService } from './message-send.service';
 import { CreateMessageDto } from './dto/create-message.dto';
 
 /**
- * Creates and broadcasts replay-clip messages on behalf of the LiveKit module.
+ * Creates and posts replay-clip messages on behalf of the LiveKit module.
  *
  * The LiveKit module emits CLIP_MESSAGE_CREATE via `EventEmitter2.emitAsync`
  * instead of importing MessagesService directly, which would re-introduce the
@@ -28,7 +24,6 @@ export class ClipMessageListener {
   constructor(
     private readonly messagesService: MessagesService,
     private readonly messageSendService: MessageSendService,
-    private readonly websocketService: WebsocketService,
   ) {}
 
   // suppressErrors: false — @OnEvent swallows handler exceptions by default,
@@ -95,18 +90,20 @@ export class ClipMessageListener {
     );
     const message = await this.messagesService.create(messagePayload);
 
-    // Emit WebSocket event to notify channel/DM members
+    // Read for its author, broadcast and notified like any other message
     if (event.destination === 'channel' && event.targetChannelId) {
-      this.websocketService.sendToRoom(
-        event.targetChannelId,
-        ServerEvents.NEW_MESSAGE,
-        { message: toWireMessage(message) },
+      await this.messageSendService.announce(
+        event.authorId,
+        message,
+        { channelId: event.targetChannelId },
+        { linkPreviews: false },
       );
     } else if (event.destination === 'dm' && event.targetDirectMessageGroupId) {
-      this.websocketService.sendToRoom(
-        RoomName.dmGroup(event.targetDirectMessageGroupId),
-        ServerEvents.NEW_DM,
-        { message: toWireMessage(message) },
+      await this.messageSendService.announce(
+        event.authorId,
+        message,
+        { directMessageGroupId: event.targetDirectMessageGroupId },
+        { linkPreviews: false },
       );
     }
 

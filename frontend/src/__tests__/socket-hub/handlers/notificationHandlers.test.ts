@@ -112,6 +112,15 @@ describe('notificationHandlers', () => {
   // =========================================================================
 
   describe('handleNewNotification', () => {
+    it("keeps a thread reply's parent, so the inbox opens the thread", () => {
+      queryClient.setQueryData(notificationsKey, makeNotificationList([]));
+
+      handleNewNotification(makeNotificationPayload({ parentMessageId: 'p-1' }), queryClient);
+
+      const data = queryClient.getQueryData<NotificationListResponseDto>(notificationsKey);
+      expect(data!.notifications[0].parentMessageId).toBe('p-1');
+    });
+
     it('prepends a new notification to the cache and increments total', () => {
       const existing = makeNotificationDto({ id: 'notif-0', read: true });
       queryClient.setQueryData(notificationsKey, makeNotificationList([existing], { total: 1, unreadCount: 0 }));

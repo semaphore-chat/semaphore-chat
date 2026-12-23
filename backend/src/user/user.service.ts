@@ -595,7 +595,7 @@ export class UserService {
       // The owners' rows locked: two owners demoting each other go one at a
       // time, so the second sees it would leave nobody.
       const owners = await tx.$queryRaw<{ id: string }[]>`
-        SELECT "id" FROM "User" WHERE "role" = 'OWNER' FOR UPDATE`;
+        SELECT "id" FROM "User" WHERE "role" = 'OWNER' ORDER BY "id" FOR UPDATE`;
       if (
         newRole !== InstanceRole.OWNER &&
         !owners.some((owner) => owner.id !== targetUserId)

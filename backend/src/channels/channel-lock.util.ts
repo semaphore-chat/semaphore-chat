@@ -73,6 +73,20 @@ export async function lockChannel(
 }
 
 /**
+ * Lock a user's User row (key share), before rows that account deletion takes
+ * after it.
+ * @returns Whether the user exists
+ */
+export async function lockUserShared(
+  tx: Prisma.TransactionClient,
+  userId: string,
+): Promise<boolean> {
+  const users = await tx.$queryRaw<{ id: string }[]>`
+    SELECT "id" FROM "User" WHERE "id" = ${userId} FOR KEY SHARE`;
+  return users.length > 0;
+}
+
+/**
  * Lock a user's User row (key share) and then their community Membership row
  * (shared), in the order documented above.
  * @returns Whether the user and the membership exist
@@ -82,9 +96,7 @@ export async function lockMembershipShared(
   userId: string,
   communityId: string,
 ): Promise<boolean> {
-  const users = await tx.$queryRaw<{ id: string }[]>`
-    SELECT "id" FROM "User" WHERE "id" = ${userId} FOR KEY SHARE`;
-  if (users.length === 0) return false;
+  if (!(await lockUserShared(tx, userId))) return false;
   const rows = await tx.$queryRaw<{ id: string }[]>`
     SELECT "id" FROM "Membership"
     WHERE "userId" = ${userId} AND "communityId" = ${communityId} FOR SHARE`;
