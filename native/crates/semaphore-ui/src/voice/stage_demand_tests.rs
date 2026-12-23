@@ -1171,20 +1171,20 @@ fn a_tiles_bars_say_what_they_are(cx: &mut TestAppContext) {
     model.quality.insert("pri".into(), QualityLevel::Poor);
     let open = open_with(cx, model);
     draw(cx, open.window);
-    for (id, words) in [("tile-pri-screen-quality", "Poor connection")] {
-        cx.update_window(open.window, |_, window, cx| window.hover(id, cx))
-            .expect("window");
-        cx.executor().advance_clock(Duration::from_secs(2));
-        draw(cx, open.window);
-        let tip = cx
-            .update_window(open.window, |_, window, _| {
-                window
-                    .try_find("tooltip")
-                    .map(|tip| tip.label().unwrap_or_default().to_owned())
-            })
-            .expect("window");
-        assert_eq!(tip.as_deref(), Some(words), "{id}");
-    }
+    cx.update_window(open.window, |_, window, cx| {
+        window.hover("tile-pri-screen-quality", cx)
+    })
+    .expect("window");
+    cx.executor().advance_clock(Duration::from_secs(2));
+    draw(cx, open.window);
+    let tip = cx
+        .update_window(open.window, |_, window, _| {
+            window
+                .try_find("tooltip")
+                .map(|tip| tip.label().unwrap_or_default().to_owned())
+        })
+        .expect("window");
+    assert_eq!(tip.as_deref(), Some("Poor connection"));
 }
 
 /// One person with their camera on or off, playing a sound with a long name, muted.

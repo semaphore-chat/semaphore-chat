@@ -127,6 +127,59 @@ impl RenderOnce for SplitHandle {
     }
 }
 
+#[cfg(feature = "stories")]
+pub(crate) fn stories() -> Vec<crate::stories::Story> {
+    use crate::stories::Story;
+    use crate::theme::{self, DEFAULT_BASE, ThemeInput};
+    use semaphore_design::{Intensity, Mode};
+
+    /// A handle at rest, and one the keyboard is on.
+    struct Stage;
+
+    impl Render for Stage {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let sem = cx.sem().clone();
+            let handle = |id: &'static str| {
+                SplitHandle::new(id, "Resize the call", "The call", 0.5, (0.2, 0.8))
+            };
+            div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .gap(px(48.))
+                .p(px(24.))
+                .bg(sem.role.surface)
+                .child(handle("split-rest"))
+                .child(handle("split-focused"))
+        }
+    }
+
+    fn open(window: &mut Window, cx: &mut App) -> AnyView {
+        window.defer(cx, |window, cx| {
+            window.focus_next(cx);
+            window.focus_next(cx);
+            // A key press, so the ring (keyboard focus only) shows.
+            if let Ok(key) = Keystroke::parse("f13") {
+                window.dispatch_keystroke(key, cx);
+            }
+        });
+        cx.new(|_| Stage).into()
+    }
+    fn dark(_: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+        open(window, cx)
+    }
+    fn light(_: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+        let input = ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal);
+        theme::apply(input, cx);
+        open(window, cx)
+    }
+    vec![
+        Story::new("kit-split-handle", dark),
+        Story::new("kit-split-handle-light", light),
+    ]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,57 +278,4 @@ mod tests {
         assert_eq!(split_key(0.5, 0.2, 0.8, "end"), Some(0.8));
         assert_eq!(split_key(0.5, 0.2, 0.8, "left"), None);
     }
-}
-
-#[cfg(feature = "stories")]
-pub(crate) fn stories() -> Vec<crate::stories::Story> {
-    use crate::stories::Story;
-    use crate::theme::{self, DEFAULT_BASE, ThemeInput};
-    use semaphore_design::{Intensity, Mode};
-
-    /// A handle at rest, and one the keyboard is on.
-    struct Stage;
-
-    impl Render for Stage {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let sem = cx.sem().clone();
-            let handle = |id: &'static str| {
-                SplitHandle::new(id, "Resize the call", "The call", 0.5, (0.2, 0.8))
-            };
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .justify_center()
-                .gap(px(48.))
-                .p(px(24.))
-                .bg(sem.role.surface)
-                .child(handle("split-rest"))
-                .child(handle("split-focused"))
-        }
-    }
-
-    fn open(window: &mut Window, cx: &mut App) -> AnyView {
-        window.defer(cx, |window, cx| {
-            window.focus_next(cx);
-            window.focus_next(cx);
-            // A key press, so the ring (keyboard focus only) shows.
-            if let Ok(key) = Keystroke::parse("f13") {
-                window.dispatch_keystroke(key, cx);
-            }
-        });
-        cx.new(|_| Stage).into()
-    }
-    fn dark(_: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-        open(window, cx)
-    }
-    fn light(_: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-        let input = ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal);
-        theme::apply(input, cx);
-        open(window, cx)
-    }
-    vec![
-        Story::new("kit-split-handle", dark),
-        Story::new("kit-split-handle-light", light),
-    ]
 }
