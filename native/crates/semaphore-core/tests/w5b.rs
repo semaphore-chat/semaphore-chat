@@ -807,7 +807,7 @@ async fn a_conflicting_access_save_says_so_and_the_draft_rebases_onto_theirs() {
     let draft =
         rig.core
             .set_access_override(draft, None, "CREATE_MESSAGE".into(), OverrideState::Deny);
-    assert!(rig.core.access_preview(draft.clone()).dirty);
+    assert!(rig.core.access_preview(draft.clone()).expect("known").dirty);
 
     rig.backend
         .w5b
@@ -1050,7 +1050,11 @@ async fn a_row_of_a_role_not_yet_known_holds_the_save_until_the_roles_are_read()
     rig.settle().await;
     let (context, _) = rig.core.access_editor(CHANNEL.into()).expect("loaded");
     assert!(context.role_unknown, "also after the refetch failed");
-    assert!(!rig.core.access_preview(draft.clone()).dirty, "Save is off");
+    assert!(
+        rig.core.access_preview(draft.clone()).is_none(),
+        "Save is off: nothing is known"
+    );
+    assert!(rig.core.access_matrix(draft.clone(), None).is_none());
     let error = rig
         .core
         .save_channel_access(draft.clone())
@@ -1073,7 +1077,7 @@ async fn a_row_of_a_role_not_yet_known_holds_the_save_until_the_roles_are_read()
     assert!(rig.backend.w5b.count("roles") > reads, "roles read again");
     let (context, _) = rig.core.access_editor(CHANNEL.into()).expect("loaded");
     assert!(!context.role_unknown);
-    assert!(rig.core.access_preview(draft).dirty);
+    assert!(rig.core.access_preview(draft).expect("known").dirty);
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import android.graphics.Bitmap
 import android.util.Log
 import androidx.core.content.FileProvider
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.kit.chat.AttachmentText
 import app.semaphorechat.android.kit.chat.ImageLoad
 import app.semaphorechat.android.kit.chat.MediaViewerText
@@ -53,9 +54,6 @@ import app.semaphorechat.android.kit.chat.ComposerText
 import app.semaphorechat.android.screens.ChatText
 import app.semaphorechat.android.screens.ComposerCaps
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -127,22 +125,9 @@ class DeviceChatTest {
         }
     }
 
-    /** The fake server's control API, over a plain socket (Android's cleartext policy is the platform stacks'). */
+    /** The fake server's control API ([fakeControl]). */
     private fun control(server: String, name: String, json: String) {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            assertTrue("the fake server refused $name: $response", response.startsWith("HTTP/1.1 200") || response.startsWith("HTTP/1.0 200"))
-        }
+        fakeControl(server, name, json)
     }
 
     /** Another member posts, a millisecond after the last (the fake server's clock stands still otherwise). */

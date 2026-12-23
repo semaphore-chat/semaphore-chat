@@ -637,6 +637,8 @@ fn with_soundboard(bar: CallBar) -> CallBar {
             sounds: Vec::new(),
             playing: None,
             error: None,
+            blocked: None,
+            cooldown_until_ms: None,
         }),
         open: false,
     })
@@ -1357,6 +1359,8 @@ fn more_has_no_tooltip_under_the_open_soundboard(cx: &mut TestAppContext) {
                 sounds: Vec::new(),
                 playing: None,
                 error: None,
+                blocked: None,
+                cooldown_until_ms: None,
             }),
             open: true,
         })

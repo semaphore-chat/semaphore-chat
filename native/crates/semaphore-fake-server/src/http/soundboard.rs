@@ -1,23 +1,32 @@
 //! A community's soundboard (W4): the list, from fixture sounds every community has. Their files
 //! are stored at start, so `GET /api/file/{fileId}` serves their bytes. Managing sounds is W5's.
+//! Playing and stopping (#1309) tell the channel, as the backend; everyone here plays events, so
+//! the carrier is always `event`. Its rate limits aren't kept: the fake's clock stands still.
 
-use super::json_response;
+use super::{invalid, json_response, typed};
 use crate::scenario::{Scenario, entity_uuid};
-use crate::{Inner, StoredFile};
+use crate::{Inner, StoredFile, lock};
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, State};
 use axum::http::{Method, StatusCode};
-use axum::response::Response;
-use axum::routing::get;
-use semaphore_wire::types::SoundboardSoundDto;
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, post};
+use semaphore_wire::types::{
+    PlaySoundboardSoundDto, SoundboardSoundDto, SoundboardSoundPlayedPayloadDto,
+    SoundboardSoundPlayedPayloadDtoCarrier, StopSoundboardSoundDto,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 pub(super) fn routes() -> Router<Arc<Inner>> {
-    Router::new().route(
-        "/api/soundboard/community/{communityId}",
-        get(list).post(super::community_admin::create_sound),
-    )
+    Router::new()
+        .route(
+            "/api/soundboard/community/{communityId}",
+            get(list).post(super::community_admin::create_sound),
+        )
+        .route("/api/soundboard/channel/{channelId}/play", post(play))
+        .route("/api/soundboard/channel/{channelId}/stop", post(stop))
 }
 
 pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str> {
@@ -25,6 +34,8 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
         ("GET", "/api/soundboard/community/{communityId}") => {
             "SoundboardController_listCommunitySounds"
         }
+        ("POST", "/api/soundboard/channel/{channelId}/play") => "SoundboardController_playSound",
+        ("POST", "/api/soundboard/channel/{channelId}/stop") => "SoundboardController_stopSound",
         _ => return None,
     })
 }
@@ -152,4 +163,112 @@ async fn list(State(inner): State<Arc<Inner>>, Path(community_id): Path<String>)
 pub(crate) fn listed(inner: &Inner, community_id: &str) -> Vec<SoundboardSoundDto> {
     let sounds = sounds_of(&inner.scenario, community_id).unwrap_or_default();
     crate::admin::sounds(inner, community_id, sounds)
+}
+
+/// My listing in the channel's call, if I'm in it.
+fn my_presence(inner: &Inner, channel_id: &str) -> Option<semaphore_wire::VoicePresenceUserDto> {
+    lock(&inner.data)
+        .voice
+        .get(channel_id)?
+        .iter()
+        .find(|user| user.id == inner.scenario.me.id)
+        .cloned()
+}
+
+/// `SoundboardPlayService.play`: the channel and its community's sound exist, and I'm in the call,
+/// not server muted and not deafened.
+async fn play(
+    State(inner): State<Arc<Inner>>,
+    Path(channel_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Ok(dto) = typed::<PlaySoundboardSoundDto>(&body) else {
+        return invalid("soundId must be a UUID");
+    };
+    let Some(community_id) = inner
+        .scenario
+        .channel(&channel_id)
+        .map(|channel| channel.community_id.clone())
+    else {
+        return inner.error(404, "NOT_FOUND", "Voice channel not found", false);
+    };
+    let sound_id = dto.sound_id.to_string();
+    let Some(sound) = listed(&inner, &community_id)
+        .into_iter()
+        .find(|sound| sound.id == sound_id)
+    else {
+        return inner.error(404, "NOT_FOUND", "Sound not found", false);
+    };
+    let Some(presence) = my_presence(&inner, &channel_id) else {
+        return inner.error(
+            409,
+            "SOUNDBOARD_NOT_IN_CALL",
+            "You are not in this call",
+            false,
+        );
+    };
+    if crate::calls::is_server_muted(&inner, &channel_id, &inner.scenario.me.id) {
+        return inner.error(
+            403,
+            "SOUNDBOARD_SERVER_MUTED",
+            "You are server-muted in this channel",
+            false,
+        );
+    }
+    if presence.is_deafened {
+        return inner.error(
+            409,
+            "SOUNDBOARD_DEAFENED",
+            "You can't play sounds while deafened",
+            false,
+        );
+    }
+    let played = SoundboardSoundPlayedPayloadDto {
+        carrier: SoundboardSoundPlayedPayloadDtoCarrier::Event,
+        play_id: entity_uuid(&format!("play:{}", next_play(&inner))),
+        channel_id: channel_id.clone(),
+        community_id,
+        user_id: inner.scenario.me.id.clone(),
+        sound_id: sound.id,
+        file_id: sound.file_id,
+        name: sound.name,
+        emoji: sound.emoji,
+    };
+    let payload = serde_json::to_value(played).expect("a play serializes");
+    inner.emit_to_users(
+        &crate::admin::audience_of(&inner, &channel_id),
+        "soundboardSoundPlayed",
+        payload.clone(),
+    );
+    json_response(StatusCode::CREATED, payload)
+}
+
+/// `SoundboardPlayService.stop`: tells the channel, with the caller's own id; nothing from outside
+/// the call.
+async fn stop(
+    State(inner): State<Arc<Inner>>,
+    Path(channel_id): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Ok(dto) = typed::<StopSoundboardSoundDto>(&body) else {
+        return invalid("playId must be a UUID");
+    };
+    if my_presence(&inner, &channel_id).is_some() {
+        inner.emit_to_users(
+            &crate::admin::audience_of(&inner, &channel_id),
+            "soundboardSoundStopped",
+            serde_json::json!({
+                "playId": dto.play_id,
+                "channelId": channel_id,
+                "userId": inner.scenario.me.id,
+            }),
+        );
+    }
+    StatusCode::NO_CONTENT.into_response()
+}
+
+fn next_play(inner: &Inner) -> u64 {
+    let mut calls = lock(&inner.calls);
+    calls.plays += 1;
+    calls.plays
 }

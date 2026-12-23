@@ -91,6 +91,28 @@ pub(crate) enum Effect {
     AppSignInDeadline(u64),
     /// W3: read this invite, before anyone signs in.
     FetchInvite(String),
+    /// Soundboard (#1309): fetch and start the play numbered so (`commands/soundboard_events.rs`).
+    PlaySound(u64),
+    /// Its badge's 2 s, and how long it is kept while it doesn't sound here.
+    SoundBadge(u64),
+    /// It ends, this many ms after it started.
+    SoundEnds(u64, u64),
+    /// The engine stops an event sound.
+    StopSound(String),
+    /// The engine stops its own `soundboard` track's sound.
+    StopSoundTrack,
+    /// Tell the server I stopped my sound.
+    PostSoundStop {
+        channel_id: String,
+        play_id: String,
+    },
+    /// The 429's wait is over.
+    SoundCooldownEnds(u64),
+    /// Read the call's community's sounds ahead of the first play, after this long.
+    PreloadSounds {
+        call: u64,
+        delay_ms: u64,
+    },
     /// W4: hold off sleep, or stop holding it. `n` numbers each change, so a quick on-off-on isn't
     /// taken for a repeat and dropped.
     KeepAwake {
@@ -913,6 +935,28 @@ impl Core {
             Effect::BrowserSignIn(attempt) => self.run_browser_sign_in(attempt).await,
             Effect::AppSignInDeadline(attempt) => self.run_app_sign_in_deadline(attempt).await,
             Effect::FetchInvite(code) => self.fetch_invite(code).await,
+            Effect::PlaySound(play) => {
+                // Someone else's: a failure is logged there, and shows as the badge alone.
+                let _ = self.start_event_sound(play).await;
+            }
+            Effect::SoundBadge(play) => self.run_sound_badge(play).await,
+            Effect::SoundEnds(play, ms) => self.run_sound_end(play, ms).await,
+            Effect::StopSound(play_id) => {
+                if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+                    media.stop_sound_event(play_id);
+                }
+            }
+            Effect::StopSoundTrack => {
+                if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
+                    media.stop_soundboard();
+                }
+            }
+            Effect::PostSoundStop {
+                channel_id,
+                play_id,
+            } => self.post_sound_stop(channel_id, play_id).await,
+            Effect::SoundCooldownEnds(until) => self.run_sound_cooldown(until).await,
+            Effect::PreloadSounds { call, delay_ms } => self.preload_sounds(call, delay_ms).await,
             Effect::KeepAwake { on, .. } => self.set_awake(on),
             Effect::StartReplay(call) => self.start_replay(call).await,
             Effect::StopReplay => self.stop_replay().await,

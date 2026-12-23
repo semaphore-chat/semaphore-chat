@@ -291,6 +291,10 @@ pub struct FakeBackend {
     pub tokens_minted: AtomicU64,
     /// What a channel voice token request fails with, while set.
     pub token_error: Mutex<Option<BackendError>>,
+    /// #1309: the server has the play endpoint, and says so with its tokens.
+    pub sound_events: std::sync::atomic::AtomicBool,
+    /// What each channel or DM token request said of `soundEvents`.
+    pub asked_sound_events: Mutex<Vec<Option<bool>>>,
     /// What each voice presence call was, in order: `join`, `refresh`, `leave`, `deafen`.
     pub voice_calls: Mutex<Vec<String>>,
     pub emojis: Mutex<Vec<Value>>,
@@ -946,9 +950,17 @@ impl VoiceBackend for FakeBackend {
             return Err(error);
         }
         let minted = self.tokens_minted.fetch_add(1, Ordering::SeqCst) + 1;
-        decoded(json!({
+        self.asked_sound_events
+            .lock()
+            .unwrap()
+            .push(body.sound_events);
+        let mut token = json!({
             "token": format!("token-{minted}"), "identity": body.identity, "roomId": body.room_id,
-        }))
+        });
+        if self.sound_events.load(Ordering::SeqCst) {
+            token["soundEvents"] = json!(true);
+        }
+        decoded(token)
     }
 
     async fn voice_presence_controller_get_channel_presence(
@@ -978,6 +990,10 @@ impl VoiceBackend for FakeBackend {
         &self,
         channel: String,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        let gate = self.w4.gates.lock().unwrap().remove("refresh_presence");
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         self.voice_call("refresh", channel)
     }
 
@@ -1339,6 +1355,14 @@ pub struct FakeMedia {
     pub core: Mutex<Option<Core>>,
     /// W4: the next soundboard play fails with this.
     pub soundboard_fails: Mutex<Option<String>>,
+    /// #1309: the engine plays sound events (false, as an engine that never learnt to).
+    pub plays_events: std::sync::atomic::AtomicBool,
+    /// The room lets us send a `soundboard` track.
+    pub can_send_track: std::sync::atomic::AtomicBool,
+    /// The next event sound waits for this, as one slow to decode.
+    pub hold_sound: Mutex<Option<oneshot::Receiver<()>>>,
+    /// The next event sound fails with this.
+    pub sound_event_fails: Mutex<Option<String>>,
     /// W4: what `diagnostics` answers.
     pub diagnostics: Mutex<Option<semaphore_core::model::MediaDiagnostics>>,
     /// W4: the next `connect`, and the next `diagnostics`, wait for these.
@@ -1465,6 +1489,53 @@ impl MediaEngine for FakeMedia {
     }
     fn stop_soundboard(&self) {
         self.calls.lock().unwrap().push("soundboard stop".into());
+    }
+    fn plays_sound_events(&self) -> bool {
+        self.plays_events.load(Ordering::SeqCst)
+    }
+    async fn play_sound_event(
+        &self,
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError> {
+        assert!(start_within_ms <= 2_000);
+        self.calls.lock().unwrap().push(format!(
+            "event {play_id} {identity} {file_id} {}",
+            bytes.len()
+        ));
+        let hold = self.hold_sound.lock().unwrap().take();
+        if let Some(hold) = hold {
+            let _ = hold.await;
+        }
+        match self.sound_event_fails.lock().unwrap().take() {
+            Some(message) => Err(CoreError::Failed { message }),
+            // Every fake sound is 5 s long.
+            None => Ok(Some(5_000)),
+        }
+    }
+    fn stop_sound_event(&self, play_id: String) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("event stop {play_id}"));
+    }
+    fn set_soundboard_volume(&self, percent: u32) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("board-volume {percent}"));
+    }
+    fn set_soundboard_muted(&self, identity: String, muted: bool) {
+        self.calls
+            .lock()
+            .unwrap()
+            .push(format!("board-muted {identity} {muted}"));
+    }
+    fn can_send_soundboard_track(&self) -> bool {
+        self.can_send_track.load(Ordering::SeqCst)
     }
     fn set_participant_volume(&self, identity: String, percent: u32) {
         self.calls
