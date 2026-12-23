@@ -42,7 +42,8 @@ function setup(env: Record<string, string> = {}) {
     del: jest.fn().mockResolvedValue(1),
     hkeys: jest.fn().mockResolvedValue([]),
     publish: jest.fn().mockResolvedValue(1),
-    expire: jest.fn(),
+    expire: jest.fn().mockResolvedValue(1),
+    exists: jest.fn().mockResolvedValue(1),
     eval: jest.fn().mockResolvedValue(1),
     // No events stream yet
     xinfo: jest.fn().mockRejectedValue(new Error('ERR no such key')),
@@ -339,6 +340,17 @@ describe('ReplayPassthroughService', () => {
 
     function snapshotSetup() {
       const t = setup();
+      const records = new Set<string>();
+      t.redis.set.mockImplementation((key: string) => {
+        records.add(key);
+        return Promise.resolve('OK');
+      });
+      t.redis.del.mockImplementation((key: string) =>
+        Promise.resolve(Number(records.delete(key))),
+      );
+      const has = (key: string) => Promise.resolve(Number(records.has(key)));
+      t.redis.exists.mockImplementation(has);
+      t.redis.expire.mockImplementation(has);
       t.storage.resolveSegmentPath.mockImplementation((p: string) =>
         path.join(root, p),
       );
@@ -578,7 +590,9 @@ describe('ReplayPassthroughService', () => {
 
       await service.discardSnapshot(held);
       await expect(fs.access(held.path)).resolves.toBeUndefined();
-      expect(redis.del).not.toHaveBeenCalled();
+      expect(redis.del).not.toHaveBeenCalledWith(
+        `replay:snapshot:${held.snapshotId}`,
+      );
     });
 
     it('writes no preview when none will be watched, and can discard it', async () => {
@@ -596,36 +610,57 @@ describe('ReplayPassthroughService', () => {
       await expect(fs.access(snapshot.dir)).rejects.toThrow();
     });
 
-    it('prunes only previews unused for a while, and snapshots unused for long without queued clips', async () => {
-      const { service, db } = snapshotSetup();
+    it('removes unpublished snapshots once idle, and published ones with their share over', async () => {
+      const { service, db, redis } = snapshotSetup();
       await fs.writeFile(path.join(dir, row(0).filename), '');
       db.replayChunk.findMany.mockResolvedValue([row(0)]);
 
-      const idle = await service.createSnapshot('user-1', session);
-      const old = await service.createSnapshot('user-1', session);
-      const queued = await service.createSnapshot('user-1', session);
-      const recent = await service.createSnapshot('user-1', session);
+      const shown = await service.createSnapshot('user-1', session);
+      const idle = await service.createSnapshot('user-1', session, {
+        preview: false,
+      });
+      const recent = await service.createSnapshot('user-1', session, {
+        preview: false,
+      });
+      await age(shown.dir, 10 * 60 * 1000);
       await age(idle.dir, 10 * 60 * 1000);
-      await age(old.dir, 3 * 3600 * 1000);
-      await age(queued.dir, 3 * 3600 * 1000);
-      // a clip cut from `queued` is waiting for the worker
-      await fs.writeFile(path.join(queued.dir, 'ref-job-1'), '');
-      const latest = await service.createSnapshot('user-1', session);
 
-      // unused for 10 minutes: its preview goes, its links stay
-      await expect(fs.access(idle.path)).rejects.toThrow();
+      db.egressSession.findMany.mockResolvedValue([{ id: 'session-1' }]);
+      await service.sweepWork();
+      await expect(fs.access(idle.dir)).rejects.toThrow();
+      await expect(fs.access(recent.dir)).resolves.toBeUndefined();
+      await expect(fs.access(shown.path)).resolves.toBeUndefined();
+
+      db.egressSession.findMany.mockResolvedValue([]); // the share ended
+      await service.sweepWork();
+      await expect(fs.access(shown.dir)).rejects.toThrow();
+      expect(redis.del).toHaveBeenCalledWith(
+        `replay:snapshot:${shown.snapshotId}`,
+      );
+    });
+
+    it('finishes a removal that failed, on a later sweep', async () => {
+      const { service, db } = snapshotSetup();
+      await fs.writeFile(path.join(dir, row(0).filename), '');
+      db.replayChunk.findMany.mockResolvedValue([row(0)]);
+      db.egressSession.findMany.mockResolvedValue([{ id: 'session-1' }]);
+      const first = await service.createSnapshot('user-1', session);
+      await age(first.dir, 1000);
+      await service.createSnapshot('user-1', session);
+      const rm = jest
+        .spyOn(fs, 'rm')
+        .mockRejectedValueOnce(new Error('EBUSY: resource busy'));
+
+      // The snapshot that pushes `first` out is still made
       await expect(
-        fs.access(path.join(idle.dir, row(0).filename)),
-      ).resolves.toBeUndefined();
-      // unused for 3 hours, no clip: all of it goes
-      await expect(fs.access(old.dir)).rejects.toThrow();
-      // unused for 3 hours, but a clip needs it: its links stay
-      await expect(
-        fs.access(path.join(queued.dir, row(0).filename)),
-      ).resolves.toBeUndefined();
-      // used recently: untouched
-      await expect(fs.access(recent.path)).resolves.toBeUndefined();
-      await expect(fs.access(latest.path)).resolves.toBeUndefined();
+        service.createSnapshot('user-1', session),
+      ).resolves.toBeDefined();
+      rm.mockRestore();
+      await expect(fs.access(first.dir)).resolves.toBeUndefined();
+
+      await age(first.dir, 10 * 60 * 1000);
+      await service.sweepWork();
+      await expect(fs.access(first.dir)).rejects.toThrow();
     });
 
     it('getSnapshot marks the snapshot used', async () => {
@@ -883,6 +918,8 @@ describe('ReplayPassthroughService', () => {
     it("getSnapshot hides other people's snapshots", async () => {
       const { service, redis } = setup();
       redis.get.mockResolvedValue(JSON.stringify(fixture));
+      // the fixture has no directory on disk
+      jest.spyOn(fs, 'utimes').mockResolvedValueOnce(undefined);
       await expect(service.getSnapshot('user-1', 'snap-1')).resolves.toEqual(
         fixture,
       );

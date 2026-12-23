@@ -83,6 +83,18 @@ describe('ReplayClipCopyProcessor', () => {
     expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
   });
 
+  it('keeps the snapshot for a failed job that will be retried', async () => {
+    passthrough.copyClip.mockRejectedValue(new Error('ffmpeg exited with 1'));
+    const attempt = (attemptsMade: number) =>
+      processor.process({ ...job, attemptsMade, opts: { attempts: 2 } });
+
+    await expect(attempt(0)).rejects.toThrow();
+    expect(passthrough.releaseClip).not.toHaveBeenCalled();
+
+    await expect(attempt(1)).rejects.toThrow();
+    expect(passthrough.releaseClip).toHaveBeenCalledWith('job-1', finalize);
+  });
+
   it('discards a clip whose request gave up', async () => {
     passthrough.copyClip.mockResolvedValue({ outputPath: '/nowhere.mp4' });
     passthrough.claimClipOutcome.mockResolvedValue(false);
