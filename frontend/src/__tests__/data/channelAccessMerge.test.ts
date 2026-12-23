@@ -113,3 +113,83 @@ describe('rebaseDraft', () => {
     expect(untouched.rows).toEqual(to.rows);
   });
 });
+
+// A moderator with an admin role above them: saves that deny something to @everyone get allows added for both
+const admin = role('admin', 10);
+const RANKED = [admin, mods, crew];
+const actor: PresetActor = { bestPosition: 40, held: new Set([...POSTING, PIN, VIEW]), roleIds: ['mods'] };
+const ranked = (rows: PresetOverwrite[]) => ({ stored: detectEditorPreset(rows, RANKED, actor), rows, roles: RANKED });
+const advanced = (rows: PresetOverwrite[]) => accessDraftFromRows(rows, RANKED, actor);
+function rebaseRanked(draft: AccessDraft, from: Base, to: Base) {
+  const next = rebaseDraft(draft, from, to, actor);
+  return {
+    next,
+    rows: draftSet(next, to.stored, to.rows, to.roles, actor).rows,
+    dirty: accessChanged(next, to.stored, to.rows, to.roles, actor),
+  };
+}
+const picked = (card: 'READ_ONLY' | 'ANNOUNCEMENT', from: Base): AccessDraft => {
+  const stored = accessDraftFrom(from.stored, from.rows);
+  return { view: stored.view, ...chooseCard(stored, card, []) };
+};
+
+describe('rebaseDraft for someone with a role above them', () => {
+  it('is clean when the owner saved the same deny, with no allows for the roles above', () => {
+    const to = ranked([everyone([SEND])]);
+    const result = rebaseRanked(advanced([everyone([SEND])]), ranked([]), to);
+    expect(result.dirty).toBe(false);
+    expect(result.rows).toEqual(to.rows);
+  });
+
+  it('is clean when the owner saved the preset this user picked, with no allows for the roles above', () => {
+    const from = ranked([]);
+    const to = ranked([everyone(POSTING)]);
+    const result = rebaseRanked(picked('READ_ONLY', from), from, to);
+    expect(result.dirty).toBe(false);
+    expect(result.rows).toEqual(to.rows);
+  });
+
+  it.each([
+    ['an advanced draft', () => advanced([everyone([SEND])])],
+    ['a preset pick', () => picked('ANNOUNCEMENT', ranked([]))],
+  ])('leaves a deny they put on a role at or above this user (%s)', (_name, draft) => {
+    const to = ranked([of('mods', [], [SEND])]);
+    const { rows } = rebaseRanked(draft(), ranked([]), to);
+    expect(rows.find((row) => row.roleId === 'mods')).toEqual(of('mods', [], [SEND]));
+    // The one that would otherwise lose it, judged against what is stored now
+    expect(rows.find((row) => row.roleId === 'admin')?.allow).toContain(SEND);
+  });
+
+  it.each([
+    ['an advanced draft', () => advanced([everyone([SEND])])],
+    ['a preset pick', () => picked('ANNOUNCEMENT', ranked([]))],
+  ])('drops the added allows again when the deny is taken back after a merge (%s)', (_name, draft) => {
+    const to = ranked([of('crew', [], [PIN])]);
+    const { next } = rebaseRanked(draft(), ranked([]), to);
+    expect(next.rows?.map((row) => row.roleId)).toEqual(['crew', null]);
+    const back = advanced(setRowState(setRowState(next.rows!, null, SEND, 'inherit'), null, ATTACH, 'inherit'));
+    expect(draftSet(back, to.stored, to.rows, to.roles, actor).rows).toEqual(to.rows);
+  });
+
+  it('still adds the allows the merged draft needs', () => {
+    const from = ranked([]);
+    const { rows } = rebaseRanked(advanced([everyone([SEND])]), from, ranked([of('crew', [], [PIN])]));
+    expect(rows).toEqual(expect.arrayContaining([of('admin', [SEND]), of('mods', [SEND])]));
+  });
+
+  it('keeps the allows for the roles above that were already stored', () => {
+    const stored = [everyone(POSTING), of('admin', POSTING), of('mods', POSTING)];
+    const from = ranked(stored);
+    const draft: AccessDraft = { ...accessDraftFrom(from.stored, stored), card: 'ANNOUNCEMENT' };
+    const { rows } = rebaseRanked(draft, from, ranked([...stored, of('crew', [], [PIN])]));
+    expect(rows).toEqual(expect.arrayContaining([of('admin', [SEND, ATTACH]), of('mods', [SEND, ATTACH]), of('crew', [], [PIN])]));
+  });
+
+  it('keeps both sides through two merges in a row', () => {
+    const first = ranked([of('crew', [], [PIN])]);
+    const second = ranked([of('crew', [], [PIN, REACT])]);
+    const once = rebaseRanked(advanced([everyone([SEND])]), ranked([]), first).next;
+    const twice = rebaseRanked(once, first, second);
+    expect(twice.next.rows).toEqual([of('crew', [], [PIN, REACT]), everyone([SEND])]);
+  });
+});

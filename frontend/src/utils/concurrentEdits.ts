@@ -19,6 +19,10 @@ export const OVERWRITES_CHANGED_MESSAGE =
 export const OVERWRITES_MERGED_MESSAGE =
   "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.";
 
+/** The same, when the merge left the user nothing to save. */
+export const OVERWRITES_NOTHING_LEFT_MESSAGE =
+  "Someone else changed this channel's permissions, and nothing of yours is left to save.";
+
 /** The body of a role edit: what the editor opened with (`opened`) against what it holds now. */
 export function roleUpdateBody<A extends string>(
   opened: { name: string; actions: readonly A[] },

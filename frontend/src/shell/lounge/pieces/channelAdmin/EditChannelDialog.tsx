@@ -40,7 +40,7 @@ import { splitView } from '@semaphore-chat/shared';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
-import { OVERWRITES_MERGED_MESSAGE } from '../../../../utils/concurrentEdits';
+import { OVERWRITES_MERGED_MESSAGE, OVERWRITES_NOTHING_LEFT_MESSAGE } from '../../../../utils/concurrentEdits';
 import { getErrorMessage } from '../../../../utils/format';
 import { getHttpStatus } from '../../../../utils/httpError';
 import { logger } from '../../../../utils/logger';
@@ -101,9 +101,10 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
 
   const nameError = channelNameError(name);
   const { roles, actor } = presetData;
-  // A stored row for a role the list lacks: the role is newer than the list, so load it before anything is saved
-  const unknownRoles = presetData.overwrites
-    .filter((row) => presetData.status === 'success' && row.targetType === 'ROLE' && !roles.some((role) => role.id === row.roleId))
+  const storedRows = presetBase?.rows ?? NO_ROWS;
+  // A stored row for a role the list lacks: the role is newer than the list, so load it before permissions are saved
+  const unknownRoles = storedRows
+    .filter((row) => row.targetType === 'ROLE' && !roles.some((role) => role.id === row.roleId))
     .map((row) => row.roleId)
     .join();
   const { refetch } = presetData;
@@ -122,11 +123,12 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     { name, isPrivate: privacyChanged && !viewSupported ? isPrivate : basePrivate },
     { name: base.name, isPrivate: basePrivate },
   );
-  const storedRows = presetBase?.rows ?? NO_ROWS;
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
   const permissionsDirty = presetDirty || (viewSupported && privacyChanged);
   const dirty = body !== null || permissionsDirty;
+  // Saving permissions now would leave the unknown role's row out; a rename alone is fine
+  const roleLoading = unknownRoles !== '' && permissionsDirty;
 
   // The server refuses a save that would hide the channel from the person saving: say so instead.
   const { user } = useCurrentUser();
@@ -175,7 +177,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       setTab('general');
       return;
     }
-    if (unknownRoles !== '') return;
+    if (roleLoading) return;
     const change =
       permissionsDirty && drafted !== null
         ? {
@@ -226,6 +228,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const useTheirs = () => {
     if (presetBase === null) return;
     setPreset(accessDraftFrom(presetBase.stored, storedRows));
+    setPrivacy(null);
     setPresetTouched(false);
     setConflict(false);
   };
@@ -295,7 +298,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             <Button variant="ghost" onClick={close} disabled={saving}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut || unknownRoles !== ''}>
+            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut || roleLoading}>
               Save changes
             </Button>
           </>
@@ -311,6 +314,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
               You wouldn&apos;t be able to see this channel any more. Keep a role of yours allowed to view it.
             </Alert>
           )}
+          {roleLoading && (
+            <div ref={showFailure}>
+              <Alert severity="danger" action={{ label: 'Try again', onClick: presetData.refetch }}>
+                A new role is still loading.
+              </Alert>
+            </div>
+          )}
           {failure !== null && (
             <div ref={showFailure}>
               <Alert severity="danger">{failure}</Alert>
@@ -320,7 +330,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             <div ref={showFailure}>
               <Alert severity="danger" action={{ label: 'Use theirs', onClick: useTheirs }}>
                 <Stack gap="xs">
-                  <Text as="p">{OVERWRITES_MERGED_MESSAGE}</Text>
+                  <Text as="p">{dirty ? OVERWRITES_MERGED_MESSAGE : OVERWRITES_NOTHING_LEFT_MESSAGE}</Text>
                   <Text variant="section" as="p">
                     Now saved:
                   </Text>
