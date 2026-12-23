@@ -78,9 +78,11 @@ private val LONG = OWNER.copy(
 private val COLOURED = OWNER.copy(
     roles = ROLES.map {
         when (it.id) {
-            "admin" -> it.copy(colour = STORY_PINK, hoist = true)
+            // Locked: one with a colour, one without.
+            "admin" -> it.copy(colour = STORY_PINK, hoist = true, editable = false, editBlocked = RoleBlock.Rank)
             "mods" -> it.copy(colour = STORY_GREEN, hoist = true)
             "crew" -> it.copy(colour = STORY_BLUE, hoist = false)
+            "guests" -> it.copy(hoist = false, editable = false, editBlocked = RoleBlock.Rank)
             else -> it.copy(hoist = false)
         }
     },
