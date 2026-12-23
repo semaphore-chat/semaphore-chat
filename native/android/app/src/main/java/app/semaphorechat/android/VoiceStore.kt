@@ -691,6 +691,10 @@ fun JoinFailureClass.toKind(): JoinFailureKind = when (this) {
     JoinFailureClass.UNKNOWN -> JoinFailureKind.Unknown
 }
 
+/** Core's word for a join that was given up: nothing failed, so nothing is said. */
+private fun leftWhileJoining(failure: Throwable): Boolean =
+    failure.message?.contains("the call was left while joining") == true
+
 /**
  * The alert for a join that threw [failure]. Core classifies a failed join and keeps it as
  * `last_failure`; one that changed since [before] (read just before the join) is this join's.
@@ -1369,7 +1373,7 @@ class VoiceStore(
             lastMicAllowed = previous.second
             callVideo = previous.third
             // A call that was hung up did not fail: nothing to say, nothing to retry.
-            if (failure != null && !mine.left) {
+            if (failure != null && !mine.left && !leftWhileJoining(failure)) {
                 retryTarget = RetryTarget.Join(dm, muted, micAllowed)
                 joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
             }
@@ -1617,15 +1621,22 @@ class VoiceStore(
 
     /** Leave the call: core leaves the room, and the call service stops with it. */
     fun leave() {
-        work.launch {
-            prejoinState.value = null
-            prejoinRoom = null
-            deferredStart = null
-            val left = attempt.value
-            runCatching { core.leave() }
-            refresh()
-            stopServiceUnlessJoinedAgain(left)
-        }
+        work.launch { leaveCall() }
+    }
+
+    /** [leave], returning once it is done: the call notification's Leave waits for it. */
+    suspend fun leaveAndWait() = work.async { leaveCall() }.await()
+
+    private suspend fun leaveCall() {
+        prejoinState.value = null
+        prejoinRoom = null
+        deferredStart = null
+        val left = attempt.value
+        // A join on its way is hung up, not failed.
+        listOfNotNull(left, waiting).forEach { it.left = true }
+        runCatching { core.leave() }
+        refresh()
+        stopServiceUnlessJoinedAgain(left)
     }
 
     /** Retry a call that ended on its own, as core said it was left (same mute, same deafen). */
@@ -1659,7 +1670,7 @@ class VoiceStore(
                 lastMicAllowed = previous.second
                 callVideo = previous.third
                 // A call that was hung up did not fail: nothing to say, nothing to retry.
-                if (failure != null && !mine.left) {
+                if (failure != null && !mine.left && !leftWhileJoining(failure)) {
                     retryTarget = RetryTarget.Ended(ended)
                     joinErrorState.value = joinFailureNotice(failure, before, lastFailure())
                 }

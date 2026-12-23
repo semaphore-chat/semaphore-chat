@@ -2678,14 +2678,38 @@ class VoiceStoreTest {
         val old = failure(uniffi.semaphore.JoinFailureClass.PERMISSION, 1)
         val core = FakeVoiceCore(view = disconnected()).apply {
             diag = diag.copy(lastFailure = old)
-            joinFails = "the call was left while joining"
+            joinFails = "message=the call was left while joining"
             // Superseded: core keeps the earlier failure.
             failureOnJoin = old
         }
         val voice = voice(core)
         joinSquad(voice)
-        assertNull(voice.joinError.value?.kind)
-        assertEquals("the call was left while joining", voice.joinError.value?.message)
+        assertNull("a join that was given up is not an error", voice.joinError.value)
+    }
+
+    @Test
+    fun leavingWhileConnectingShowsNoError() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        core.joinGate = gate
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        voice.leave()
+        runCurrent()
+        // Too early for core to have stopped it: the join still comes through, and is left again.
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(2, core.leaves)
+        assertNull(voice.joinError.value)
+        assertNull(voice.call.value)
+    }
+
+    @Test
+    fun theNotificationsLeaveGoesThroughTheStore() = runTest {
+        var left = 0
+        CoreCallControls(core = { null }, leaveStore = { left++; true }).leave()
+        assertEquals(1, left)
     }
 
     @Test

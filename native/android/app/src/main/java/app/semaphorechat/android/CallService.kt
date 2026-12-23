@@ -63,8 +63,11 @@ interface CallControls {
 class CoreCallControls(
     private val core: () -> SemaphoreCore?,
     private val resume: () -> Unit = {},
+    /** The session's store leaves, giving up a join on its way; false when there is none. */
+    private val leaveStore: suspend () -> Boolean = { false },
 ) : CallControls {
     override suspend fun leave() {
+        if (leaveStore()) return
         core()?.let { runCatching { it.leaveVoice() } }
     }
 
@@ -140,6 +143,7 @@ open class CallService : Service() {
         controls = controlsForTest ?: CoreCallControls(
             core = { SemaphoreHost.current()?.host?.core() },
             resume = { SemaphoreHost.current()?.voice?.resumeHeld() },
+            leaveStore = { SemaphoreHost.current()?.voice?.let { it.leaveAndWait(); true } ?: false },
         )
     }
 
