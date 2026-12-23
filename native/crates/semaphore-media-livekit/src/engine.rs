@@ -2415,13 +2415,15 @@ impl Inner {
         self.set_status(call, VoiceStatus::Connected, None);
 
         let (leave, leave_rx) = watch::channel(false);
+        // Held from before the supervisor starts: a call it ends at once finds the session here.
+        let mut session = lock(&self.session);
         let task = tokio::spawn(
             self.clone()
                 .supervise(room, events, url, token, call, leave_rx),
         );
         let device_task = tokio::spawn(self.clone().watch_devices());
         let ring_task = tokio::spawn(self.clone().watch_ring());
-        *lock(&self.session) = Some(Session {
+        *session = Some(Session {
             leave,
             task,
             device_task,
@@ -2522,14 +2524,11 @@ impl Inner {
                 snapshot.voice.status != VoiceStatus::Disconnected,
             )
         };
-        let session = lock(&self.session).take();
+        let session = self.take_session();
         if let Some(session) = session {
             log::debug!("voice room disconnect call={call} reason=left");
             let _ = session.leave.send(true);
-            session.device_task.abort();
-            session.ring_task.abort();
             let _ = session.task.await;
-            session.mic_pump.abort();
         }
         let room = self.current_room();
         self.set_room(None);
@@ -2548,6 +2547,16 @@ impl Inner {
             self.publish_snapshot();
         }
         closing
+    }
+
+    /// Takes the session, with the tasks that would outlive the call stopped. Its supervisor is
+    /// the caller's: to wait for (leaving), or it is the caller (the call ended by itself).
+    fn take_session(&self) -> Option<Session> {
+        let session = lock(&self.session).take()?;
+        session.device_task.abort();
+        session.ring_task.abort();
+        session.mic_pump.abort();
+        Some(session)
     }
 
     /// Stops everything of a call's that captures or plays, however it ended.
@@ -2784,6 +2793,9 @@ impl Inner {
         self.end_media();
         self.set_status(call, VoiceStatus::Disconnected, Some(reason));
         self.release_after(call);
+        // Last: a leave that got here first waits for this task, so nothing above can land on
+        // the call after this one.
+        drop(self.take_session());
     }
 
     /// Joins the room again with backoff, until it works, the user leaves, or it's hopeless.
@@ -6039,6 +6051,46 @@ mod tests {
             task: tokio::spawn(async {}),
             mic_pump: tokio::spawn(async {}),
         });
+    }
+
+    /// A kick, a deleted room or a rejoin given up ends the call with no one calling
+    /// `disconnect`: the session's own tasks stop with it.
+    #[tokio::test]
+    async fn a_call_that_ends_by_itself_stops_its_session_tasks() {
+        let (engine, _reports) = engine();
+        engine.inner.update_snapshot(|snapshot| {
+            snapshot.call = 1;
+            snapshot.voice.status = VoiceStatus::Connected;
+        });
+        let (leave, _) = watch::channel(false);
+        let device_task = tokio::spawn(engine.inner.clone().watch_devices());
+        let ring_task = tokio::spawn(engine.inner.clone().watch_ring());
+        let mic_pump = tokio::spawn(std::future::pending::<()>());
+        let tasks = [
+            ("device watcher", device_task.abort_handle()),
+            ("ring", ring_task.abort_handle()),
+            ("mic pump", mic_pump.abort_handle()),
+        ];
+        *lock(&engine.inner.session) = Some(Session {
+            leave,
+            task: tokio::spawn(async {}),
+            device_task,
+            ring_task,
+            mic_pump,
+        });
+
+        engine.inner.end_call(1, "removed from the call".into());
+
+        assert!(lock(&engine.inner.session).is_none());
+        for (what, task) in tasks {
+            let stopped = tokio::time::timeout(Duration::from_secs(5), async {
+                while !task.is_finished() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await;
+            assert!(stopped.is_ok(), "the {what} task is still running");
+        }
     }
 
     /// Nothing answers there, so call 2's own connect fails; how the reports on the way there are
