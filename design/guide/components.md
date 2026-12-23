@@ -548,7 +548,7 @@ picked).
 |`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
 |`value`|`#rrggbb`, any case; also `null` with `noneLabel`|none (required)|The colour.|
 |`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also `null`.|
-|`noneLabel`|text|none|Adds one more radio after the swatches, for no colour ("No colour"). `value` is then `null` when it is chosen.|
+|`noneLabel`|text|none|Adds one more radio after the swatches, a struck circle, for no colour ("No colour"). `value` is then `null` when it is chosen.|
 |`onInvalidChange`|a function|none|Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save.|
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|

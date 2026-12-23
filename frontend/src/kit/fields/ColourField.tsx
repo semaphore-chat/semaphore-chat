@@ -197,7 +197,8 @@ export function ColourField({
               }}
             />
             <SwatchMark aria-hidden="true" $colour={palette.fill} $on={current === ''} $ink={palette.text}>
-              <Icon name={current === '' ? 'Check' : 'Ban'} size="md" tone="inherit" />
+              {/* Struck whether chosen or not: the ring marks the choice, the mark says what it is. */}
+              <Icon name="Ban" size="md" tone="inherit" />
             </SwatchMark>
           </SwatchLabel>
         )}

@@ -982,7 +982,7 @@ function colourConflictStory() {
       ),
       http.put(`${ROLES_URL}/:roleId`, () => {
         moved = true;
-        return HttpResponse.json({ message: 'The role changed, reload and try again' }, { status: 409 });
+        return HttpResponse.json({ statusCode: 409, message: 'The role changed, reload and try again' }, { status: 409 });
       }),
       roleHoldersHandler(),
     ],
