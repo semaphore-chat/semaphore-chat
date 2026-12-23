@@ -84,6 +84,9 @@ interface RoomGateway {
         /** True for the audio of the publisher's screen share, false for their mic. */
         val screenShareAudio: Boolean
 
+        /** True for a `soundboard` track: the soundboard's volume applies to it too. */
+        val soundboard: Boolean get() = false
+
         /** Whether it plays here. Deafening turns every remote track off. */
         fun setEnabled(on: Boolean)
 
@@ -101,11 +104,21 @@ interface RoomGateway {
         val micVolumes: Map<String, Double> = emptyMap(),
         val shareVolumes: Map<String, Double> = emptyMap(),
         val defaultVolume: Double = 1.0,
-        /** Our own soundboard sound as we hear it: Settings > Output volume, 0 to 2. */
+        /** Our own soundboard sound as we hear it: output times soundboard volume, 0 to 2. */
         val soundboardVolume: Double = 1.0,
+        /** Other people's `soundboard` tracks: the soundboard volume, 0 to 1. */
+        val soundboardTracks: Double = 1.0,
+        /** "Mute soundboard", by identity. */
+        val soundboardMuted: Set<String> = emptySet(),
     ) {
-        fun volume(identity: String, screenShareAudio: Boolean): Double =
-            (if (screenShareAudio) shareVolumes else micVolumes)[identity] ?: defaultVolume
+        fun volume(identity: String, screenShareAudio: Boolean, soundboard: Boolean = false): Double {
+            val own = (if (screenShareAudio) shareVolumes else micVolumes)[identity] ?: defaultVolume
+            return when {
+                !soundboard -> own
+                identity in soundboardMuted -> 0.0
+                else -> own * soundboardTracks
+            }
+        }
     }
 
     /**
@@ -303,4 +316,7 @@ interface RoomGateway {
 
     /** Stops the soundboard sound, if one plays. True if one was playing. */
     fun stopSoundboard(): Boolean
+
+    /** The sounds the server's events play on this phone alone (#1309). */
+    val eventSounds: EventSounds
 }

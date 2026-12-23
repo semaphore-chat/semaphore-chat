@@ -55,6 +55,8 @@ class ParticipantActions(
     val saveStreamVolume: (String) -> Unit = {},
     /** "Mute for me": silence (0%) or back to 100%, kept at once. */
     val setMutedForMe: (String, Boolean) -> Unit = { _, _ -> },
+    /** "Mute soundboard": their sounds are silent on this device, kept at once. */
+    val setSoundboardMuted: (String, Boolean) -> Unit = { _, _ -> },
     val viewProfile: (String) -> Unit = {},
     val serverMute: (String, Boolean) -> Unit = { _, _ -> },
     /** "Remove from call" pressed: the confirm comes up. */
@@ -66,6 +68,7 @@ class ParticipantActions(
 )
 
 const val MUTE_FOR_ME = "Mute for me"
+const val MUTE_SOUNDBOARD = "Mute soundboard"
 const val USER_VOLUME = "User volume"
 const val STREAM_VOLUME = "Stream volume"
 const val VIEW_PROFILE = "View profile"
@@ -95,6 +98,9 @@ fun participantStateLine(person: VoiceParticipant): String {
 /** Someone else, with "Mute for me" and the volumes. Yours has only "View profile". */
 fun showsVolumes(person: VoiceParticipant): Boolean = !person.self
 
+/** "Mute soundboard": someone else in a channel room; a DM has no soundboard. */
+fun showsSoundboardMute(person: VoiceParticipant, model: VoiceCallModel): Boolean = !person.self && model.hasSoundboard
+
 /** The stream slider: only while their share carries audio. */
 fun showsStreamVolume(person: VoiceParticipant): Boolean = !person.self && person.shareAudio
 
@@ -114,7 +120,7 @@ fun sheetPerson(model: VoiceCallModel): VoiceParticipant? =
 
 /**
  * Someone's options in a call, as a bottom sheet (Discord's mobile call opens the same from a
- * participant): their picture and state, "Mute for me", "User volume" (0 to 200%), "Stream volume"
+ * participant): their picture and state, "Mute for me", "Mute soundboard" (in a channel), "User volume" (0 to 200%), "Stream volume"
  * while their share carries audio, Watch or Stop watching their camera and their screen, "View profile", and for a moderator "Server mute" and "Remove
  * from call" (which asks first). On yourself, only "View profile". Draw it last in the call
  * screen's box.
@@ -149,6 +155,13 @@ fun ParticipantSheet(model: VoiceCallModel, actions: ParticipantActions) {
                     onCheckedChange = { actions.setMutedForMe(who.id, it) },
                     label = MUTE_FOR_ME,
                 )
+                if (showsSoundboardMute(who, model)) {
+                    Switch(
+                        checked = who.soundboardMuted,
+                        onCheckedChange = { actions.setSoundboardMuted(who.id, it) },
+                        label = MUTE_SOUNDBOARD,
+                    )
+                }
                 VolumeSlider(
                     USER_VOLUME,
                     who.volumePercent,

@@ -41,7 +41,8 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             micPreset = string(MIC_QUALITY)?.let { name -> MicPreset.entries.firstOrNull { it.name.equals(name, ignoreCase = true) } }
                 ?: defaults.micPreset,
             dataSaver = bool(DATA_SAVER, defaults.dataSaver),
-            soundboardSounds = bool(SOUNDBOARD_SOUNDS, defaults.soundboardSounds),
+            // Before the slider there was only a switch: off is volume 0.
+            soundboardVolume = int(SOUNDBOARD_VOLUME, if (bool(SOUNDBOARD_SOUNDS, true)) 100 else 0),
             inputMode = string(INPUT_MODE)?.let { name ->
                 InputMode.entries.firstOrNull { it.name.equals(name, ignoreCase = true) }
             } ?: defaults.inputMode,
@@ -60,7 +61,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
             .putInt(OUTPUT_VOLUME, settings.outputVolume)
             .putString(MIC_QUALITY, settings.micPreset.name.lowercase())
             .putBoolean(DATA_SAVER, settings.dataSaver)
-            .putBoolean(SOUNDBOARD_SOUNDS, settings.soundboardSounds)
+            .putInt(SOUNDBOARD_VOLUME, settings.soundboardVolume)
             .putString(INPUT_MODE, settings.inputMode.name.lowercase())
             .apply()
     }
@@ -86,6 +87,7 @@ class PrefsVoiceSettingsStorage(private val prefs: SharedPreferences) : VoiceSet
         const val MIC_QUALITY = "mic_quality"
         const val DATA_SAVER = "data_saver"
         const val SOUNDBOARD_SOUNDS = "soundboard_sounds"
+        const val SOUNDBOARD_VOLUME = "soundboard_volume"
         const val INPUT_MODE = "input_mode"
     }
 }
@@ -127,7 +129,19 @@ class VoiceSettingsStore(
 
     fun setDataSaver(on: Boolean) = update { it.copy(dataSaver = on) }
 
-    fun setSoundboardSounds(on: Boolean) = update { it.copy(soundboardSounds = on) }
+    fun setSoundboardVolume(percent: Int) = update { it.copy(soundboardVolume = percent) }
+
+    @Volatile private var soundboard: ((Int) -> Unit)? = null
+
+    /**
+     * Hands the soundboard volume to core ([apply] sets it there, which passes it to the engine):
+     * now, and after every change. Separate from the constructor's `apply` because core starts
+     * after this store.
+     */
+    fun bindSoundboard(apply: (Int) -> Unit) {
+        soundboard = apply
+        apply(state.value.soundboardVolume)
+    }
 
     fun setInputMode(mode: InputMode) = update { it.copy(inputMode = mode) }
 
@@ -139,6 +153,7 @@ class VoiceSettingsStore(
             if (state.compareAndSet(before, after)) {
                 storage.save(after)
                 apply(after)
+                if (after.soundboardVolume != before.soundboardVolume) soundboard?.invoke(after.soundboardVolume)
                 return
             }
         }

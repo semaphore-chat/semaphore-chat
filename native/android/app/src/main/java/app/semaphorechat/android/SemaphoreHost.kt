@@ -440,6 +440,7 @@ object SemaphoreHost {
         )
         val core = unfocusedCore(started)
         mediaCore.core = core
+        voiceSettings.bindSoundboard { core.setSoundboardVolume(it.toUInt()) }
         // Core turns this on when a call starts connecting and off when it ends; idle otherwise.
         core.setKeepAwake(KeepAwake(app))
         val connectivity = app.getSystemService(ConnectivityManager::class.java)

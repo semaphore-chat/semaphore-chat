@@ -16,9 +16,9 @@ import kotlinx.coroutines.launch
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SoundboardBlocked
 import uniffi.semaphore.SoundboardView
 import uniffi.semaphore.ViewKey
-import uniffi.semaphore.VoiceStatus
 
 /** What the user may do with a community's soundboard (core's `CommunityCaps`). */
 data class SoundboardRights(
@@ -42,9 +42,6 @@ interface CallSoundboardBackend {
     /** The community's sounds (fetched when missing) and what plays. */
     fun sounds(communityId: String): SoundboardView
 
-    /** Why nothing can be played into the call now, or null. */
-    fun blocked(): String?
-
     suspend fun play(soundId: String)
 
     fun stop()
@@ -59,33 +56,18 @@ class CoreCallSoundboard(private val core: SemaphoreCoreInterface) : CallSoundbo
 
     override fun sounds(communityId: String): SoundboardView = core.soundboard(communityId)
 
-    override fun blocked(): String? {
-        val view = core.voice()
-        return soundboardBlock(
-            connected = view.status == VoiceStatus.CONNECTED || view.status == VoiceStatus.RECONNECTING,
-            deafened = view.deafened,
-            serverMuted = view.serverMuted,
-            muted = view.muted,
-            maySpeak = view.local.maySpeak,
-        )
-    }
-
     override suspend fun play(soundId: String) = core.playSound(soundId)
 
     override fun stop() = core.stopSound()
 }
 
-/**
- * Why a sound can't go into the call (#1182): the phone mixes it into the mic, which a mute, a
- * deafen or a room that won't hear us switches off. Null when it can.
- */
-fun soundboardBlock(connected: Boolean, deafened: Boolean, serverMuted: Boolean, muted: Boolean, maySpeak: Boolean): String? = when {
-    !connected -> CallSoundboardText.NOT_IN_CALL
-    deafened -> CallSoundboardText.DEAFENED
-    serverMuted -> CallSoundboardText.SERVER_MUTED
-    !maySpeak -> CallSoundboardText.CANT_SPEAK
-    muted -> CallSoundboardText.MUTED
-    else -> null
+/** Why core says the board is off (#1309), in words; null when it isn't. */
+fun soundboardBlockText(blocked: SoundboardBlocked?): String? = when (blocked) {
+    SoundboardBlocked.NOT_IN_CALL -> CallSoundboardText.NOT_IN_CALL
+    SoundboardBlocked.DEAFENED -> CallSoundboardText.DEAFENED
+    SoundboardBlocked.SERVER_MUTED -> CallSoundboardText.SERVER_MUTED
+    SoundboardBlocked.CANNOT_SPEAK -> CallSoundboardText.CANT_SPEAK
+    null -> null
 }
 
 /** Core's soundboard view as the sheet's list. */
@@ -113,7 +95,6 @@ class CallSoundboardStore(
 
     private var rights: SoundboardRights? = null
     private var sounds: SoundboardView? = null
-    private var blocked: String? = null
     private var starting: String? = null
     private var error: String? = null
 
@@ -150,11 +131,9 @@ class CallSoundboardStore(
         val rights = runCatching { backend.rights(communityId) }.getOrNull()
         // The list is fetched only for someone who may see it, and only while the sheet is open.
         val sounds = if (opened && rights?.read == true) runCatching { backend.sounds(communityId) }.getOrNull() else null
-        val blocked = runCatching { backend.blocked() }.getOrNull()
         synchronized(lock) {
             this.rights = rights
             if (sounds != null) this.sounds = sounds
-            this.blocked = blocked
             publish()
         }
     }
@@ -162,7 +141,9 @@ class CallSoundboardStore(
     /** Plays [soundId] to everyone in the call; nothing while another press waits or nothing can play. */
     fun play(soundId: String) {
         synchronized(lock) {
-            if (starting != null || blocked != null || rights?.read != true) return
+            // Blocked, or waiting out the server's "wait" (core's `cooldown_until_ms`).
+            val off = sounds?.blocked != null || sounds?.cooldownUntilMs != null
+            if (starting != null || off || rights?.read != true) return
             starting = soundId
             error = null
             publish()
@@ -201,7 +182,8 @@ class CallSoundboardStore(
                 playing = view?.playing,
                 starting = starting,
                 error = error,
-                blocked = blocked,
+                blocked = soundboardBlockText(view?.blocked),
+                cooling = view?.cooldownUntilMs != null,
                 canAdd = rights?.add == true,
             ),
         )

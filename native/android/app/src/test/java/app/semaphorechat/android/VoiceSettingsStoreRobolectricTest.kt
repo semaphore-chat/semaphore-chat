@@ -173,6 +173,30 @@ class VoiceSettingsStoreRobolectricTest {
     }
 
     @Test
+    fun theSoundboardVolumeIsKeptAndTheOldSwitchReadsAsOne() {
+        val storage = PrefsVoiceSettingsStorage(context)
+        prefs.edit().clear().putBoolean(PrefsVoiceSettingsStorage.SOUNDBOARD_SOUNDS, false).commit()
+        assertEquals(0, storage.load().soundboardVolume)
+        prefs.edit().clear().putBoolean(PrefsVoiceSettingsStorage.SOUNDBOARD_SOUNDS, true).commit()
+        assertEquals(100, storage.load().soundboardVolume)
+        storage.save(MediaSettings(soundboardVolume = 35))
+        assertEquals("the slider wins over the old switch", 35, PrefsVoiceSettingsStorage(context).load().soundboardVolume)
+    }
+
+    @Test
+    fun coreHearsTheSoundboardVolumeAtStartAndOnEveryChangeOfIt() {
+        val store = VoiceSettingsStore(MemoryStorage(MediaSettings(soundboardVolume = 20)), {})
+        val told = mutableListOf<Int>()
+        store.bindSoundboard { told += it }
+        store.setSoundboardVolume(60)
+        store.setSensitivity(5)
+        store.setSoundboardVolume(150)
+        store.setSoundboardVolume(-1)
+        assertEquals(listOf(20, 60, 100, 0), told)
+        assertEquals(0, voiceSettingsModel(store.settings.value, null).soundboardVolume)
+    }
+
+    @Test
     fun theMicStateComesFromTheEngine() {
         var mic: MicState? = null
         val store = VoiceSettingsStore(MemoryStorage(), {}, { mic })
