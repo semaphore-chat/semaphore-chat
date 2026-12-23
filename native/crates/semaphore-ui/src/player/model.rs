@@ -63,6 +63,9 @@ impl Phase {
 }
 
 /// How a failure is offered to the user.
+/// What the video player and the replay preview say of a server that ignores `Range`.
+pub const NO_PARTIAL_TEXT: &str = "This server doesn't support partial downloads.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     /// "Can't play this here": Download and Open externally. A codec or container this client
@@ -70,12 +73,16 @@ pub enum Failure {
     Unsupported,
     /// "Couldn't play this": Retry, and Download.
     Retryable,
+    /// "This server doesn't support partial downloads": Download and Open externally, which take
+    /// the whole file at once. Retrying would meet the same server.
+    NoPartialDownloads,
 }
 
 pub fn failure_of(error: &PlayerError) -> Failure {
     match error {
         PlayerError::Unsupported | PlayerError::Corrupt => Failure::Unsupported,
         PlayerError::Network | PlayerError::AudioDevice => Failure::Retryable,
+        PlayerError::NoPartialDownloads => Failure::NoPartialDownloads,
     }
 }
 

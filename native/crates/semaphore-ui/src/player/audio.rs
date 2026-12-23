@@ -178,14 +178,22 @@ impl AudioPlayer {
         let (message, id) = match failure {
             Failure::Unsupported => ("Can't play this here", "player-unsupported"),
             Failure::Retryable => ("Couldn't play this file", "player-error"),
+            Failure::NoPartialDownloads => (
+                "This server doesn't support partial downloads",
+                "player-no-range",
+            ),
         };
         let action = match failure {
-            Failure::Unsupported => Button::new("player-open-external", "Open externally")
-                .text()
-                .start_icon(LoungeIcon::ExternalLink)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.emit_for_file(cx, |file_id| PlayerViewEvent::OpenExternally { file_id })
-                })),
+            Failure::Unsupported | Failure::NoPartialDownloads => {
+                Button::new("player-open-external", "Open externally")
+                    .text()
+                    .start_icon(LoungeIcon::ExternalLink)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.emit_for_file(cx, |file_id| PlayerViewEvent::OpenExternally {
+                            file_id,
+                        })
+                    }))
+            }
             Failure::Retryable => Button::new("player-retry", "Retry")
                 .text()
                 .start_icon(LoungeIcon::RefreshCw)
@@ -205,12 +213,21 @@ impl AudioPlayer {
             .when(!narrow, |el| el.flex_wrap().items_center().gap(px(8.)))
             .child(
                 div()
+                    .id("player-failure-message")
+                    .test_support()
                     .flex()
                     .items_center()
                     .gap(px(6.))
+                    // A long message wraps in the text column, never under the download button.
+                    .max_w_full()
+                    .min_w_0()
                     .text_color(error)
-                    .child(Icon::new(LoungeIcon::CircleAlert).size(18.).color(error))
-                    .child(text(Variant::Body2, message)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(Icon::new(LoungeIcon::CircleAlert).size(18.).color(error)),
+                    )
+                    .child(div().min_w_0().child(text(Variant::Body2, message))),
             )
             .child(action)
     }

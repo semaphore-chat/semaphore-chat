@@ -265,6 +265,13 @@ async fn a_file_is_read_in_ranges_with_its_whole_size() {
     assert_eq!(tail.bytes, b"89");
     assert_eq!(tail.size, Some(10));
     assert!(rig.core.file_range("missing".into(), 0, 1).await.is_err());
+    // A server that ignores Range is told apart, its message fit to show.
+    let refused = rig.core.file_range("no-range".into(), 0, 1).await;
+    assert!(
+        matches!(&refused, Err(semaphore_core::platform::CoreError::Refused { code, message })
+            if code == "CLIENT_NO_RANGE" && message == "No ranges here"),
+        "{refused:?}"
+    );
 }
 
 #[tokio::test]

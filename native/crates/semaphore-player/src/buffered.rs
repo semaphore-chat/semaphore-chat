@@ -5,6 +5,7 @@
 
 use semaphore_core::player::{PlayerEvent, PlayerEvents};
 use std::ops::Range;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
@@ -26,6 +27,8 @@ struct State {
 struct Inner {
     events: PlayerEvents,
     state: Mutex<State>,
+    /// The source found that the server ignores `Range` ([`BufferedReport::refuse`]).
+    refused: AtomicBool,
 }
 
 /// Where a player's source reports its fetched ranges. Cheap to clone; every clone throttles
@@ -41,8 +44,18 @@ impl BufferedReport {
             inner: Arc::new(Inner {
                 events,
                 state: Mutex::new(State::default()),
+                refused: AtomicBool::new(false),
             }),
         }
+    }
+
+    /// The server won't send this file in parts: the player says so, not "network".
+    pub fn refuse(&self) {
+        self.inner.refused.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_refused(&self) -> bool {
+        self.inner.refused.load(Ordering::Relaxed)
     }
 
     /// The whole file is here (read from memory).

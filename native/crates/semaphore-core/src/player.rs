@@ -163,6 +163,8 @@ pub enum PlayerError {
     Corrupt,
     /// Fetching failed after retries.
     Network,
+    /// The server ignores `Range`, and the file is too large to take whole.
+    NoPartialDownloads,
     /// No audio output could be opened.
     AudioDevice,
 }

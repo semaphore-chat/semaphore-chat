@@ -1256,6 +1256,15 @@ impl FilesBackend for FakeBackend {
         start: u64,
         end: u64,
     ) -> BackendResult<semaphore_core::model::FileRange> {
+        if id == "no-range" {
+            return Err(semaphore_core::backend::BackendError {
+                status: 0,
+                code: semaphore_wire::enums::ErrorCode::Unknown("CLIENT_NO_RANGE".into()),
+                message: "No ranges here".into(),
+                retryable: false,
+                retry_after_ms: None,
+            });
+        }
         let bytes = self.files.lock().unwrap().get(&id).cloned();
         let Some(bytes) = bytes else {
             return Err(not_found());

@@ -338,7 +338,11 @@ struct Context {
     device: Option<String>,
 }
 
-fn player_error(error: Error) -> PlayerError {
+fn player_error(error: Error, source: &BufferedReport) -> PlayerError {
+    // A refused source reads as whatever the demuxer makes of a failed read.
+    if source.is_refused() {
+        return PlayerError::NoPartialDownloads;
+    }
     match error {
         Error::UnsupportedContainer | Error::UnsupportedCodec | Error::PixelFormat => {
             PlayerError::Unsupported
@@ -369,10 +373,10 @@ fn run(context: Context, commands: mpsc::Receiver<Command>) {
                     Some(buffered.clone()),
                 ),
             }
-            .map_err(player_error)
+            .map_err(|error| player_error(error, &buffered))
         });
     match opened {
-        Ok(media) => Engine::new(context, media).run(&commands),
+        Ok(media) => Engine::new(context, media, buffered).run(&commands),
         Err(error) => {
             let mut machine = Machine::new();
             for effect in machine.handle(Input::Failed(error)) {
@@ -420,6 +424,8 @@ struct SeekPending {
 }
 
 struct Engine {
+    /// The open source's report: says whether it was refused.
+    buffered: BufferedReport,
     context: Context,
     media: Media,
     machine: Machine,
@@ -459,7 +465,7 @@ fn pts(us: Option<i64>) -> Option<Duration> {
 }
 
 impl Engine {
-    fn new(context: Context, mut media: Media) -> Self {
+    fn new(context: Context, mut media: Media, buffered: BufferedReport) -> Self {
         let streams = media.streams();
         let mut video = None;
         let mut audio = None;
@@ -489,6 +495,7 @@ impl Engine {
             height: size.1,
         };
         let mut engine = Self {
+            buffered,
             context,
             media,
             machine: Machine::new(),
@@ -676,7 +683,7 @@ impl Engine {
 
     fn seek_to(&mut self, position: Duration, generation: u64) {
         if let Err(error) = self.media.seek(position) {
-            self.input(Input::Failed(player_error(error)));
+            self.input(Input::Failed(player_error(error, &self.buffered)));
             return;
         }
         while let Some(frame) = self.queue.pop_front() {
@@ -804,7 +811,7 @@ impl Engine {
                 Ok(Some(Frame::Video(frame))) => {
                     let mut image = self.spare.pop().unwrap_or_default();
                     if let Err(error) = frame.to_nv12(&mut image) {
-                        self.input(Input::Failed(player_error(error)));
+                        self.input(Input::Failed(player_error(error, &self.buffered)));
                         return;
                     }
                     self.take_video(image);
@@ -824,7 +831,7 @@ impl Engine {
                     self.land_if_nothing_comes();
                 }
                 Err(error) => {
-                    self.input(Input::Failed(player_error(error)));
+                    self.input(Input::Failed(player_error(error, &self.buffered)));
                     return;
                 }
             }

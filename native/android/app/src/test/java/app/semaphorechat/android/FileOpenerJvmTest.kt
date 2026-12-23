@@ -34,6 +34,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import uniffi.semaphore.CoreException
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
@@ -144,6 +145,56 @@ class FileOpenerJvmTest {
         assertEquals("refused on the first piece's size", 1, reads)
         assertTrue(context.started.isEmpty())
         assertCacheHasNoFiles()
+    }
+
+    /** A server that ignores `Range`: every ranged read is refused, the whole file is there. */
+    private class NoRanges(private val bytes: ByteArray) : FileRanges {
+        var reads = 0
+        var wholes = 0
+
+        override suspend fun read(fileId: String, start: Long, end: Long): FileRange {
+            reads++
+            throw CoreException.Refused(NO_RANGE_CODE, "No ranges")
+        }
+
+        override suspend fun whole(fileId: String): ByteArray {
+            wholes++
+            return bytes
+        }
+    }
+
+    @Test
+    fun aRefusedFileOfAKnownSmallSizeIsFetchedWholeOnceForOpenShareAndSave() = runBlocking {
+        val bytes = ByteArray((OPEN_CHUNK * 2).toInt() + 7) { (it % 251).toByte() }
+        val size = bytes.size.toLong()
+        val ranges = NoRanges(bytes)
+        val context = Recorder(app)
+        val opener = FileOpener(context, ranges, main = Dispatchers.Unconfined)
+
+        assertTrue(opener.open("f1", "notes.txt", "application/octet-stream", size))
+        val served = app.contentResolver.openInputStream(context.started.single().data!!)!!.use { it.readBytes() }
+        assertArrayEquals(bytes, served)
+        assertTrue(opener.share("f1", "notes.txt", "application/octet-stream", size))
+        val target = File(app.cacheDir, "saved.bin").apply { delete() }
+        assertTrue(MediaSaver(app.contentResolver, ranges).saveTo(Uri.fromFile(target), "f1", size))
+        assertArrayEquals(bytes, target.readBytes())
+        assertEquals("one refused read each", 3, ranges.reads)
+        assertEquals("one whole fetch each", 3, ranges.wholes)
+    }
+
+    @Test
+    fun aRefusedFileThatIsLargeOrOfUnknownSizeKeepsTheMessage() = runBlocking {
+        val ranges = NoRanges(ByteArray(4))
+        val opener = FileOpener(Recorder(app), ranges, main = Dispatchers.Unconfined)
+        for (size in listOf(null, MAX_WHOLE_FETCH + 1)) {
+            var why: String? = null
+            assertFalse(opener.open("f1", "a.bin", "application/octet-stream", size) { why = it })
+            assertEquals("size $size", "No ranges", why)
+        }
+        assertEquals(0, ranges.wholes)
+        assertCacheHasNoFiles()
+        assertNotNull(opener.stage("f1", "a.bin", MAX_WHOLE_FETCH))
+        assertEquals(1, ranges.wholes)
     }
 
     @Test

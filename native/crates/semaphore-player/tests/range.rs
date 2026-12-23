@@ -5,19 +5,19 @@
 use semaphore_core::backend::{FileUpload, FilesBackend, SessionBackend};
 use semaphore_core::platform::{CoreError, SecretStore};
 use semaphore_core::player::{
-    AttachmentSource, MediaPlayer, PlaybackSource, PlaybackState, PlayerEvent,
+    AttachmentSource, MediaPlayer, PlaybackSource, PlaybackState, PlayerError, PlayerEvent,
 };
 use semaphore_fake_server::{FakeServer, Record, ScenarioSource};
 use semaphore_media_livekit::audio::virtual_io::VirtualIo;
 use semaphore_net::{ClientInfo, HttpBackend};
 use semaphore_player::range::{
-    BLOCK, BlockCache, FetchError, FetchFuture, Fetched, HttpFile, RangeFetch, RangeSource,
-    http_opener,
+    BLOCK, BlockCache, FetchError, FetchFuture, Fetched, HttpFile, NO_PARTIAL, RangeFetch,
+    RangeSource, http_opener,
 };
-use semaphore_player::{Cancel, DesktopPlayers, Frame, Media};
+use semaphore_player::{Cancel, DesktopPlayers, Frame, Media, Opened, Opener};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -485,4 +485,108 @@ fn a_fixture_plays_to_its_end_over_http() {
         std::thread::yield_now();
     }
     drop(server);
+}
+
+/// A server that ignores `Range` for a file of 5 MiB: it says so and sends nothing more.
+fn ignores_range(rt: &tokio::runtime::Runtime) -> (HttpBackend, Arc<AtomicUsize>) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    semaphore_net::install_crypto_provider();
+    let listener = rt
+        .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
+        .unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
+    rt.spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            counted.fetch_add(1, Ordering::SeqCst);
+            tokio::spawn(async move {
+                let mut request = [0u8; 4096];
+                let _ = stream.read(&mut request).await;
+                let head =
+                    "HTTP/1.1 200 OK\r\ncontent-length: 5242880\r\nconnection: close\r\n\r\n";
+                let _ = stream.write_all(head.as_bytes()).await;
+            });
+        }
+    });
+    let backend = HttpBackend::new(Arc::new(MemSecrets::default()), ClientInfo::desktop());
+    backend.set_server_url(url);
+    (backend, requests)
+}
+
+fn first_failure(rt: &tokio::runtime::Runtime, opener: Opener, size: u64) -> PlayerError {
+    let _enter = rt.enter();
+    let players = DesktopPlayers::new(Arc::new(VirtualIo::new()), opener);
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let player = players.open_with_sink(
+        PlaybackSource::Attachment(AttachmentSource {
+            file_id: "f".into(),
+            filename: "big.webm".into(),
+            mime_type: "video/webm".into(),
+            size,
+            has_thumbnail: false,
+        }),
+        Arc::new(move |e| {
+            let _ = tx.lock().unwrap().send(e);
+        }),
+        None,
+    );
+    player.play();
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(15)).expect("a failure");
+        if let PlayerEvent::State(PlaybackState::Failed(error)) = event {
+            return error;
+        }
+    }
+}
+
+#[test]
+fn a_server_that_ignores_range_fails_the_player_with_its_own_error() {
+    let rt = runtime();
+    // With the size from the attachment (the read fails in the demuxer), and without it (the
+    // first block, fetched to learn the size, fails).
+    for size in [5 << 20, 0] {
+        let cache = Arc::new(BlockCache::default());
+        let (backend, requests) = ignores_range(&rt);
+        let opener = http_opener(backend, cache, rt.handle().clone());
+        assert_eq!(
+            first_failure(&rt, opener, size),
+            PlayerError::NoPartialDownloads,
+            "size {size}"
+        );
+        // Neither retried nor read ahead: the refusal is the first answer, and the last asked.
+        assert_eq!(requests.load(Ordering::SeqCst), 1, "size {size}");
+    }
+}
+
+#[test]
+fn a_refused_fetch_is_not_retried() {
+    let rt = runtime();
+    let file = MemoryFile::new(BLOCK);
+    file.fail(1, false);
+    file.failures.lock().unwrap()[0].message = NO_PARTIAL.into();
+    let cache = Arc::new(BlockCache::default());
+    let fetch = file.clone();
+    let handle = rt.handle().clone();
+    let opener: Opener = Arc::new(move |_, cancel, buffered| {
+        let range = RangeSource::open(
+            fetch.clone(),
+            "file",
+            Some(BLOCK as u64),
+            cache.clone(),
+            handle.clone(),
+            cancel.clone(),
+        )
+        .unwrap();
+        Ok(Opened::Bytes(Box::new(
+            range.with_buffered(buffered.clone()),
+        )))
+    });
+    assert_eq!(
+        first_failure(&rt, opener, BLOCK as u64),
+        PlayerError::NoPartialDownloads
+    );
+    assert_eq!(file.calls_for(0), 1);
 }

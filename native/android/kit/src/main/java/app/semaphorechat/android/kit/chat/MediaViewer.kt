@@ -146,6 +146,8 @@ data class VideoFace(
     val durationMs: Long = 0,
     val muted: Boolean = false,
     val failed: Boolean = false,
+    /** Said in place of [MediaViewerText.VIDEO_FAILED] when the reason is known. */
+    val refusal: String? = null,
     val width: Int = 0,
     val height: Int = 0,
 )
@@ -547,7 +549,7 @@ fun BoxScope.VideoView(
         }
     }
     when {
-        face.failed -> Text(MediaViewerText.VIDEO_FAILED, Modifier.align(Alignment.Center).padding(Tokens.Space.Xl), tone = TextTone.Secondary)
+        face.failed -> Text(face.refusal ?: MediaViewerText.VIDEO_FAILED, Modifier.align(Alignment.Center).padding(Tokens.Space.Xl), tone = TextTone.Secondary)
         !face.ready && face.playing -> Spinner(Modifier.align(Alignment.Center), size = SpinnerSize.Lg, label = MediaViewerText.loading(item.name))
     }
     if (chrome && !face.failed) {

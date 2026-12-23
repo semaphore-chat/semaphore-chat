@@ -32,9 +32,16 @@ class MediaSaver(
     private val ranges: FileRanges,
     private val maxBytes: Long = MAX_OPEN_BYTES,
 ) {
-    /** Saves to the gallery; says whether it did. */
+    /** Saves to the gallery; says whether it did, and [why] not when that can be worded. */
     @RequiresApi(Build.VERSION_CODES.Q)
-    suspend fun saveToGallery(fileId: String, name: String, mimeType: String, video: Boolean): Boolean =
+    suspend fun saveToGallery(
+        fileId: String,
+        name: String,
+        mimeType: String,
+        video: Boolean,
+        size: Long? = null,
+        why: (String) -> Unit = {},
+    ): Boolean =
         withContext(Dispatchers.IO) {
             val collection = if (video) {
                 MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
@@ -53,7 +60,7 @@ class MediaSaver(
                 null
             } ?: return@withContext false
             val done = try {
-                copyInto(uri, fileId)
+                copyInto(uri, fileId, size, why)
             } catch (cancelled: CancellationException) {
                 // Left the chat mid-save: the half-written entry goes, not a pending one for a week.
                 withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
@@ -68,9 +75,14 @@ class MediaSaver(
         }
 
     /** Saves into [target], a document the save picker made; says whether it did. */
-    suspend fun saveTo(target: Uri, fileId: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun saveTo(
+        target: Uri,
+        fileId: String,
+        size: Long? = null,
+        why: (String) -> Unit = {},
+    ): Boolean = withContext(Dispatchers.IO) {
         val done = try {
-            copyInto(target, fileId)
+            copyInto(target, fileId, size, why)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { deleteDocument(target) }
             throw cancelled
@@ -88,12 +100,13 @@ class MediaSaver(
         }
     }
 
-    private suspend fun copyInto(uri: Uri, fileId: String): Boolean = try {
+    private suspend fun copyInto(uri: Uri, fileId: String, size: Long?, why: (String) -> Unit): Boolean = try {
         val out = resolver.openOutputStream(uri, "w") ?: return false
-        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { streamFile(ranges, fileId, it, maxBytes) }
+        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { streamFile(ranges, fileId, it, maxBytes, size) }
     } catch (cancelled: CancellationException) {
         throw cancelled
-    } catch (_: Throwable) {
+    } catch (failure: Throwable) {
+        noRangeText(failure)?.let(why)
         false
     }
 }

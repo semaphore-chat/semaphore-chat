@@ -114,6 +114,9 @@ val MEDIA_VIEWER_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-media-viewer-video-loading") { Viewer(listOf(clip), video = playing(VideoFace(playing = true))) },
     Story("kit-media-viewer-video-failed") { Viewer(listOf(clip), video = playing(VideoFace(failed = true))) },
+    Story("kit-media-viewer-video-no-range") {
+        Viewer(listOf(clip), video = playing(VideoFace(failed = true, refusal = "This server doesn't support partial downloads")))
+    },
     // No player: the still and its controls, as the page beside the one showing draws.
     Story("kit-media-viewer-video-still") { Viewer(listOf(clip)) },
 )

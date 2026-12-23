@@ -526,6 +526,14 @@ pub fn stories() -> Vec<Story> {
             })
             .story(window, cx)
         }),
+        Story::new("replay-preview-no-range", |_, window, cx| {
+            Capture::preview(Preview {
+                script: Script::failing(PlayerError::NoPartialDownloads),
+                state: None,
+                looping: false,
+            })
+            .story(window, cx)
+        }),
         // The trim previews a snapshot, and the clip is queued.
         Story::new("replay-snapshot-preview", |_, window, cx| {
             Capture {

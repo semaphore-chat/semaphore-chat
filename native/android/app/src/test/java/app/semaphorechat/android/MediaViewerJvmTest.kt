@@ -46,6 +46,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -54,6 +55,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.FileRange
 
 /**
@@ -134,6 +136,23 @@ class MediaViewerJvmTest {
         val out = ByteArray(32)
         assertEquals(10, source.readAt(0, out, 0, 32))
         assertEquals(-1, source.readAt(64, out, 0, 32))
+    }
+
+    @Test
+    fun aServerThatIgnoresRangeIsNamedAndOtherFailuresAreNot() {
+        val text = "This server doesn't support partial downloads"
+        val refusing = FileRanges { _, _, _ -> throw CoreException.Refused(NO_RANGE_CODE, text) }
+        val source = RangeDataSource(refusing, "v")
+        assertEquals(-1, source.readAt(0, ByteArray(8), 0, 8))
+        assertEquals(text, source.refusal)
+        // Refused once: the player's next asks don't reach the server.
+        assertEquals(-1L, source.size)
+        assertEquals(-1, source.readAt(0, ByteArray(8), 0, 8))
+        assertEquals(1, source.fetches)
+        val offline = RangeDataSource(failing, "v")
+        assertEquals(-1L, offline.size)
+        assertNull(offline.refusal)
+        assertNull(noRangeText(CoreException.Refused("FORBIDDEN", "No.")))
     }
 
     @Test

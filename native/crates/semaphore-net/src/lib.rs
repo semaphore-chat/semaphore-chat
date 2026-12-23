@@ -249,5 +249,9 @@ mod client_code_tests {
             core_codes::CLIENT_INVALID_RESPONSE,
             semaphore_api::error::CLIENT_INVALID_RESPONSE
         );
+        assert_eq!(
+            core_codes::CLIENT_NO_RANGE,
+            semaphore_api::error::CLIENT_NO_RANGE
+        );
     }
 }

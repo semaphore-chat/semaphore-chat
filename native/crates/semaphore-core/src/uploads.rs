@@ -557,6 +557,9 @@ impl Core {
 
     /// Bytes `start..=end` of a file, with the session's auth, for a client writing it out as it
     /// arrives: the whole size comes back once the server says it.
+    ///
+    /// A server that ignores `Range` for more than a small file is `CoreError::Refused` with the
+    /// code `CLIENT_NO_RANGE`, its message fit to show.
     pub async fn file_range(
         &self,
         file_id: String,
@@ -568,7 +571,15 @@ impl Core {
             .backend
             .file_controller_get_file_range(file_id, start, end)
             .await
-            .map_err(|error| self.backend_failed(error))
+            .map_err(|error| {
+                if error.code.as_str() == crate::backend::client_codes::CLIENT_NO_RANGE {
+                    return CoreError::Refused {
+                        code: error.code.as_str().into_owned(),
+                        message: error.message,
+                    };
+                }
+                self.backend_failed(error)
+            })
     }
 }
 

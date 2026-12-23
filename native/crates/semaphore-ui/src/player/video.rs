@@ -375,6 +375,9 @@ impl VideoPlayer {
                 "Couldn't play this video",
                 "Check your connection and try again.",
             ),
+            model::Failure::NoPartialDownloads => {
+                ("Couldn't play this video", model::NO_PARTIAL_TEXT)
+            }
         };
         let download = Button::new("player-download", "Download")
             .text()
@@ -384,7 +387,7 @@ impl VideoPlayer {
                 view.emit_for_file(cx, |file_id| PlayerViewEvent::Download { file_id })
             }));
         let actions = match failure {
-            model::Failure::Unsupported => div()
+            model::Failure::Unsupported | model::Failure::NoPartialDownloads => div()
                 .flex()
                 .flex_wrap()
                 .justify_center()
@@ -422,6 +425,7 @@ impl VideoPlayer {
             .id(match failure {
                 model::Failure::Unsupported => "player-unsupported",
                 model::Failure::Retryable => "player-error",
+                model::Failure::NoPartialDownloads => "player-no-range",
             })
             .test_support()
             .absolute()
