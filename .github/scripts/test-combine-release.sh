@@ -64,7 +64,7 @@ refuses "a v tag of another version" python3 native/scripts/assemble-release.py 
   --tag v99.0.1 --repo "$REPO" --out "$work/x1" "$packages"/*
 refuses "a native-v tag (the retired native-only path)" python3 native/scripts/assemble-release.py \
   --version "$V" --tag "native-v$V" --repo "$REPO" --out "$work/x2" "$packages"/*
-echo "## Native clients (preview)" >"$native/notes.md"
+echo "## Desktop and Android apps" >"$native/notes.md"
 
 echo "== combine-release.py"
 combine() { python3 .github/scripts/combine-release.py --version "$V" "$@"; }
@@ -143,7 +143,7 @@ refuses "an output folder that isn't empty" combine --electron "$electron" --out
 
 echo "== release notes"
 native/scripts/release-notes.sh --section "$V" HEAD "$REPO" >"$work/native.md"
-grep -q '^## Native clients (preview)$' "$work/native.md" || fail "no native section heading"
+grep -q '^## Desktop and Android apps$' "$work/native.md" || fail "no native section heading"
 grep -q "semaphore-chat-native-$V-android-arm64.apk" "$work/native.md" || fail "the section doesn't list the APK"
 grep -q 'title filter `^Semaphore Chat`' "$work/native.md" || fail "the section's Obtainium filter"
 grep -q 'native-latest.json' "$work/native.md" || fail "the section doesn't name native-latest.json"
@@ -157,10 +157,10 @@ grep -q 'fixture change' "$work/notes.md" || fail "the change list is missing"
 grep -q "^| Windows 10/11 x64 | \`Semaphore-Chat-Setup-$V.exe\` |$" "$work/notes.md" || fail "no Electron download"
 grep -q "ghcr.io/semaphore-chat/semaphore-chat-backend" "$work/notes.md" || fail "no server images"
 grep -q "oci://ghcr.io/semaphore-chat/semaphore-chat/charts/semaphore-chat" "$work/notes.md" || fail "no Helm chart"
-grep -q '^## Native clients (preview)$' "$work/notes.md" || fail "no native section"
+grep -q '^## Desktop and Android apps$' "$work/notes.md" || fail "no native section"
 ok "combined body: changes, Electron, server, native"
 .github/scripts/release-notes.sh "$V" "$REPO" "$work/changes.md" >"$work/notes-electron.md"
-grep -q 'Native clients' "$work/notes-electron.md" && fail "an Electron-only body names native"
+grep -q '^## Desktop and Android apps$' "$work/notes-electron.md" && fail "an Electron-only body names native"
 ok "an Electron-only body has no native section"
 .github/scripts/release-notes.sh 0.11.0 "$REPO" "$work/changes.md" "$work/native.md" >"$work/notes-cl.md"
 grep -q 'fixture change' "$work/notes-cl.md" && fail "the CHANGELOG section should win over the change list"
