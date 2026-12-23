@@ -12,7 +12,6 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { ServerEvents } from '@semaphore-chat/shared';
 import {
   dmVoicePresenceControllerGetDmPresenceOptions,
   voicePresenceControllerGetChannelPresenceOptions,
@@ -21,11 +20,11 @@ import type { VoicePresenceUserDto } from '../api-client/types.gen';
 import { ChannelType, type Channel } from '../types/channel.type';
 import { VoiceSessionType } from '../contexts/VoiceContext';
 import { useVoiceConnection, type VoiceJoinOptions } from '../hooks/useVoiceConnection';
+import { useServerMutedVoiceUsers } from '../hooks/useServerMutedVoiceUsers';
 import { useSpeaking } from '../hooks/useSpeaking';
 import { playSound, Sounds } from '../hooks/useSound';
 import { ROOM_EVENT } from '../features/voice/livekitEvents';
 import { getUserInfo } from '../features/users/userApiHelpers';
-import { useServerEvent } from '../socket-hub/useServerEvent';
 import { logger } from '../utils/logger';
 import type { QueryStatus } from './channels';
 import { getPendingVoiceJoin, setPendingVoiceJoin } from './voiceJoin';
@@ -103,7 +102,7 @@ export function useCallPeople(place: CallPlaceRef): VoiceRoomPeople {
         voiceState.isConnected;
   const isVoice = place.kind === 'channel' && place.channel.type === ChannelType.VOICE;
 
-  // The server's presence, only when NOT in this call (LiveKit is the source
+  // The server's presence, only when NOT in this call (LiveKit says who is
   // there). One query is enabled; the other is a disabled placeholder so the
   // response type stays one shape per source.
   const channelPresence = useQuery({
@@ -166,7 +165,7 @@ export function useCallPeople(place: CallPlaceRef): VoiceRoomPeople {
           // Not shown anywhere; the DTO requires it
           joinedAt: new Date().toISOString(),
           isDeafened: p.isDeafened,
-          // LiveKit metadata doesn't carry server mute; the socket event below does
+          // LiveKit doesn't carry server mute; it comes from the presence cache below
           isServerMuted: false,
         })),
       );
@@ -196,18 +195,14 @@ export function useCallPeople(place: CallPlaceRef): VoiceRoomPeople {
     };
   }, [youAreHere, voiceState.room]);
 
-  // Server mute for the LiveKit list comes from the channel socket (LiveKit
-  // metadata lacks it; a DM has no server mute, so it listens for nothing).
-  useServerEvent(ServerEvents.VOICE_CHANNEL_USER_UPDATED, (payload) => {
-    if (place.kind !== 'channel' || !youAreHere || payload.channelId !== place.channel.id) return;
-    setLivekitParticipants((prev) =>
-      prev.map((p) => (p.id === payload.userId ? { ...p, isServerMuted: payload.user.isServerMuted ?? false } : p)),
-    );
-  });
-
+  // Server mute (a channel's room only) is the server's: the presence cache the socket hub keeps current
+  const serverMuted = useServerMutedVoiceUsers(place.kind === 'channel' && youAreHere ? place.channel.id : null);
   const users = useMemo(
-    () => (youAreHere ? livekitParticipants : (backendPresence?.users ?? [])),
-    [youAreHere, livekitParticipants, backendPresence],
+    () =>
+      youAreHere
+        ? livekitParticipants.map((p) => ({ ...p, isServerMuted: serverMuted.has(p.id) }))
+        : (backendPresence?.users ?? []),
+    [youAreHere, livekitParticipants, serverMuted, backendPresence],
   );
   const people = useMemo(() => users.map(toVoiceRoomPerson), [users]);
 

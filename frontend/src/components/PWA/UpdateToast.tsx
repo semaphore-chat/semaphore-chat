@@ -5,6 +5,8 @@ import {
   subscribeSwUpdate,
   shouldShowUpdate,
   applyUpdate,
+  isUpdateHeld,
+  UPDATE_HELD_TEXT,
 } from '../../utils/swUpdate';
 import {
   BOTTOM_CHROME_ORDER,
@@ -40,6 +42,7 @@ export const UpdateToast: React.FC = () => {
   const classic = useShownShellKind() === 'classic';
   const waiting = useSyncExternalStore(subscribeSwUpdate, shouldShowUpdate);
   const show = waiting && classic;
+  const held = useSyncExternalStore(subscribeSwUpdate, isUpdateHeld);
   const [isReloading, setIsReloading] = useState(false);
   const isMyTurn = useToastQueue('update', TOAST_PRIORITY.UPDATE, show);
   const open = show && isMyTurn;
@@ -56,9 +59,12 @@ export const UpdateToast: React.FC = () => {
 
   const handleReload = () => {
     setIsReloading(true);
-    // applyUpdate triggers a reload once the new SW activates; if it rejects
-    // we re-enable the button so the user can retry.
-    void applyUpdate().catch(() => setIsReloading(false));
+    // applyUpdate triggers a reload once the new SW activates; held back or
+    // rejected, the button is re-enabled so the user can retry.
+    void applyUpdate().then(
+      (result) => result === 'held' && setIsReloading(false),
+      () => setIsReloading(false),
+    );
   };
 
   return (
@@ -68,7 +74,7 @@ export const UpdateToast: React.FC = () => {
       anchorOrigin={placement.anchorOrigin}
       data-chrome-offset={offset.px}
       sx={{ ...snackbarBottomSx(offset, snackbarGap), maxWidth: placement.maxWidth }}
-      message="Update available"
+      message={held ? UPDATE_HELD_TEXT : 'Update available'}
       action={
         <Button
           color="primary"

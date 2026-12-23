@@ -40,7 +40,7 @@ import { ThemeProvider } from '../../../contexts/ThemeContext';
 import { VoiceSessionType, type VoiceState } from '../../../contexts/VoiceContext';
 import { ConnectionStatusBanner } from '../../../components/ConnectionStatusBanner';
 import { AppChrome } from '../../../components/PWA/AppChrome';
-import { setUpdateAvailable } from '../../../utils/swUpdate';
+import { setUpdateAvailable, setUpdateHeld } from '../../../utils/swUpdate';
 import { SandboxShell } from '../SandboxShell';
 import { StoryRoutes } from '../StoryRoutes';
 import { makeHandlers } from '../handlers';
@@ -136,11 +136,15 @@ export const StartOffline: React.FC = () => {
 };
 
 /** Signal "a new service worker is waiting" the same way `main.tsx`'s `onNeedRefresh` does. */
-export const SignalUpdateAvailable: React.FC = () => {
+export const SignalUpdateAvailable: React.FC<{ held?: boolean }> = ({ held = false }) => {
   useEffect(() => {
     setUpdateAvailable(true);
-    return () => setUpdateAvailable(false);
-  }, []);
+    setUpdateHeld(held);
+    return () => {
+      setUpdateAvailable(false);
+      setUpdateHeld(false);
+    };
+  }, [held]);
   return null;
 };
 
@@ -187,6 +191,8 @@ export interface EdgeScreenOptions {
   theme?: StoryTheme;
   offline?: boolean;
   updateAvailable?: boolean;
+  /** With `updateAvailable`: Reload was held back for a call in another tab. */
+  updateHeld?: boolean;
   installPrompt?: boolean;
 }
 
@@ -231,7 +237,7 @@ export function edgeScreen(scenario: Scenario, path: string, options: EdgeScreen
         // PWAInstallPrompt + UpdateToast + OfflineBanner, each behind its own
         // silent ErrorBoundary, exactly as App.tsx mounts them.
         h(AppChrome),
-        options.updateAvailable ? h(SignalUpdateAvailable) : null,
+        options.updateAvailable ? h(SignalUpdateAvailable, { held: options.updateHeld }) : null,
         options.installPrompt ? h(FireInstallPrompt) : null,
         options.overlay ?? null,
       ),

@@ -165,6 +165,9 @@ import {
   endVoiceSession,
   discardRoomForRejoin,
   getPendingJoin,
+  beginJoin,
+  endJoin,
+  cancelPendingJoin,
   LEAVE_REST_TIMEOUT_MS,
   MIC_ENABLE_TIMEOUT_MS,
   toggleMicrophone,
@@ -193,6 +196,7 @@ import { VideoLayoutMode } from '../../types/videoLayout';
 import type { Room } from 'livekit-client';
 import { livekitControllerGenerateToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState } from '../../api-client/sdk.gen';
 import { getCachedItem, setCachedItem } from '../../utils/storage';
+import { isUpdateDeferred, setUpdateDeferred } from '../../utils/swUpdate';
 import { JOIN_PRESENCE_TIMEOUT_MS, ICE_SUMMARY_DELAY_MS } from '../../features/voice/voiceActions';
 import { getJoinAttempts, resetJoinAttempts } from '../../features/voice/joinAttemptLog';
 import { resetJoinFailureReporting } from '../../features/voice/joinFailureReport';
@@ -917,6 +921,53 @@ describe('voiceActions', () => {
     });
   });
 
+  describe('saying why the camera or a share did not start', () => {
+    const error = (name: string, message = 'x') => Object.assign(new Error(message), { name });
+
+    it.each([
+      ['NotAllowedError', "Couldn't open your camera. Check the browser's permission and try again."],
+      ['NotFoundError', 'No camera found.'],
+      ['NotReadableError', "Couldn't open your camera."],
+    ])('camera %s', async (name, message) => {
+      mockLocalParticipant.setCameraEnabled.mockRejectedValueOnce(error(name));
+      const deps = createMockDeps();
+      await expect(toggleCameraUnified(deps)).rejects.toThrow();
+      expect(deps.showNotification).toHaveBeenCalledExactlyOnceWith(message, 'error');
+    });
+
+    it('a cancelled share picker stays silent', async () => {
+      vi.mocked(publishScreenShare).mockRejectedValueOnce(error('NotAllowedError', 'Permission denied'));
+      const deps = createMockDeps();
+      await expect(toggleScreenShareUnified(deps)).rejects.toThrow();
+      expect(deps.showNotification).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [
+        error('NotAllowedError', 'Permission denied by system'),
+        "Couldn't share your screen. Check the browser's and the system's permission.",
+      ],
+      [error('InvalidStateError', 'getDisplayMedia() requires transient activation'), "Couldn't share your screen."],
+    ])('a refused share says so (%s)', async (refused, message) => {
+      vi.mocked(publishScreenShare).mockRejectedValueOnce(refused);
+      const deps = createMockDeps();
+      await expect(toggleScreenShareUnified(deps)).rejects.toThrow();
+      expect(deps.showNotification).toHaveBeenCalledExactlyOnceWith(message, 'error');
+    });
+
+    it.each([
+      ['camera', toggleCameraUnified],
+      ['share', toggleScreenShareUnified],
+    ])('a %s press while reconnecting says so', async (_what, toggle) => {
+      const deps = createMockDeps({ room: { ...mockRoomInstance, state: 'reconnecting' } });
+      await expect(toggle(deps)).rejects.toThrow('Room is not connected');
+      expect(deps.showNotification).toHaveBeenCalledExactlyOnceWith(
+        "You're reconnecting. Try again once you're back in the call.",
+        'error',
+      );
+    });
+  });
+
   describe('device change handling (#346)', () => {
     const params = {
       channelId: 'ch-1',
@@ -1175,6 +1226,12 @@ describe('voiceActions', () => {
   });
 
   describe('toggleScreenShareUnified', () => {
+    it('awaits nothing before starting the capture', async () => {
+      const toggled = toggleScreenShareUnified(createMockDeps());
+      expect(publishScreenShare).toHaveBeenCalledTimes(1);
+      await toggled;
+    });
+
     it('publishes via publishScreenShare with default settings and audio config', async () => {
       vi.mocked(getScreenShareAudioConfig).mockReturnValue(true as unknown as ReturnType<typeof getScreenShareAudioConfig>);
       const deps = createMockDeps();
@@ -1304,6 +1361,55 @@ describe('voiceActions resilience (#309)', () => {
       await leaveVoiceChannel(createMockDeps());
 
       expect(cancel).toHaveBeenCalled();
+    });
+  });
+
+  describe('the in-a-call mark that holds web updates back', () => {
+    beforeEach(() => setUpdateDeferred(false));
+
+    it('is set while a join connects, and stays once connected', async () => {
+      let connected: () => void = () => {};
+      mockRoomInstance.connect.mockReturnValueOnce(new Promise<void>((resolve) => { connected = resolve; }));
+      const joining = joinVoiceChannel(params, connectingDeps());
+      expect(isUpdateDeferred()).toBe(true);
+      await vi.waitFor(() => expect(mockRoomInstance.connect).toHaveBeenCalled());
+      connected();
+      await joining;
+      expect(isUpdateDeferred()).toBe(true);
+      setUpdateDeferred(false);
+    });
+
+    it.each([
+      ['channel', () => joinVoiceChannel(params, connectingDeps()), livekitControllerGenerateToken],
+      ['DM', () => joinDmVoice(dmParams, connectingDeps()), livekitControllerGenerateDmToken],
+    ])('is cleared when a %s join fails', async (_kind, join, token) => {
+      vi.mocked(token).mockRejectedValueOnce(new Error('no token'));
+      const joining = join();
+      expect(isUpdateDeferred()).toBe(true);
+      await expect(joining).rejects.toThrow('no token');
+      expect(isUpdateDeferred()).toBe(false);
+    });
+
+    it('stays when an automatic rejoin attempt fails: the call is still reconnecting', async () => {
+      vi.mocked(livekitControllerGenerateToken).mockRejectedValueOnce(new Error('offline'));
+      await expect(joinVoiceChannel({ ...params, quiet: true }, connectingDeps())).rejects.toThrow('offline');
+      expect(isUpdateDeferred()).toBe(true);
+      setUpdateDeferred(false);
+    });
+
+    it('is cleared when the join is cancelled', () => {
+      beginJoin({ kind: 'user', channelId: 'ch-1' });
+      cancelPendingJoin();
+      expect(isUpdateDeferred()).toBe(false);
+    });
+
+    it('stays while the old call is left for the new one', async () => {
+      const join = beginJoin({ kind: 'user', channelId: 'ch-2' })!;
+      await leaveVoiceChannel(createMockDeps(), { keepPendingJoin: true });
+      expect(isUpdateDeferred()).toBe(true);
+      endJoin(join);
+      await leaveVoiceChannel(createMockDeps());
+      expect(isUpdateDeferred()).toBe(false);
     });
   });
 

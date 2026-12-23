@@ -20,6 +20,7 @@ import { ShellKindContext } from './shellKind';
 import { setDesignPreview } from './designPreview';
 import type { LoungeChoice } from './chooseShell';
 import { useShellChoice } from './useShellChoice';
+import { useTrackViewedConversation } from './useTrackViewedConversation';
 import { noteVoiceChannels } from './voiceChannelMemory';
 import { VoiceSessionType } from '../contexts/VoiceContext';
 import { currentLoungeRoot, renewLoungeRoot } from './loungeRootLazy';
@@ -132,6 +133,9 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     if (callChannelId) noteVoiceChannels([callChannelId]);
   }, [callChannelId]);
+
+  // Which conversation the route shows: for alerts, unread counts and marking notifications read.
+  useTrackViewedConversation();
 
   // Old shell or new: the route, the width and the "new design" setting (or this tab's preview). Null on a first
   // sign-in in this browser, until the account's setting is here.

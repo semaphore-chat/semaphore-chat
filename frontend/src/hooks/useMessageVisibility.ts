@@ -157,7 +157,10 @@ export const useMessageVisibility = ({
     if (!pendingId) return;
     pendingWhileUnfocusedRef.current = null;
     markAsRead(pendingId);
-  }, [isFocused, socket, enabled, markAsRead]);
+    // Not debounced: the focus also refetches the counts, and the server must
+    // have heard the read or its answer brings the unread badge back.
+    flushPendingRead();
+  }, [isFocused, socket, enabled, markAsRead, flushPendingRead]);
 
   return {
     markAsRead,

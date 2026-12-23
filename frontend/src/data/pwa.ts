@@ -4,7 +4,7 @@
  * shell draws them as kit banners (ShellBanners).
  */
 import { useCallback, useState, useSyncExternalStore } from 'react';
-import { applyUpdate, shouldShowUpdate, subscribeSwUpdate } from '../utils/swUpdate';
+import { applyUpdate, isUpdateHeld, shouldShowUpdate, subscribeSwUpdate } from '../utils/swUpdate';
 import { useInstallPrompt } from '../hooks/useInstallPrompt';
 
 function subscribeOnline(listener: () => void): () => void {
@@ -29,6 +29,8 @@ export interface WebUpdate {
   /** Applies the waiting service worker (the page reloads). A second press while it runs does nothing. */
   reload(): void;
   reloading: boolean;
+  /** The last press was held back: a call is running in another tab. */
+  held: boolean;
 }
 
 /**
@@ -37,14 +39,18 @@ export interface WebUpdate {
  */
 export function useWebUpdate(): WebUpdate | null {
   const show = useSyncExternalStore(subscribeSwUpdate, shouldShowUpdate, () => false);
+  const held = useSyncExternalStore(subscribeSwUpdate, isUpdateHeld, () => false);
   const [reloading, setReloading] = useState(false);
   const reload = useCallback(() => {
     if (reloading) return;
     setReloading(true);
-    // A rejection (no service worker wired) lets the user try again.
-    void applyUpdate().catch(() => setReloading(false));
+    // Held, or a rejection (no service worker wired): the user can try again.
+    void applyUpdate().then(
+      (result) => result === 'held' && setReloading(false),
+      () => setReloading(false),
+    );
   }, [reloading]);
-  return show ? { reload, reloading } : null;
+  return show ? { reload, reloading, held } : null;
 }
 
 export interface InstallOffer {

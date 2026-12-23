@@ -7,7 +7,8 @@
  * the same model the call bar renders (`useCallBarModel`), the camera and share toggles of the voice connection, and
  * what you may publish here. The camera shows only when `canVideo`; sharing only when `canShare` and the browser can
  * share a screen (`getDisplayMedia`) — not in the desktop app on X11/macOS/Windows, whose picker is classic. The
- * soundboard shows for any community channel call (`soundboardAvailable`), as classic's does.
+ * soundboard shows for any community channel call (`soundboardAvailable`), as classic's does. While the room
+ * reconnects, camera and Share are unavailable and say why; a press still goes to the voice layer, whose notice does.
  *
  * On a phone the row is five 48 px controls — mic, Deafen, camera, More, Leave — and More is a Sheet of the actions
  * that do not fit (Share, Capture replay, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
@@ -64,6 +65,8 @@ export interface RoomMoreAction {
   label: string;
   icon: IconName;
   onSelect(): void;
+  /** Runs on the press, not after the Sheet has closed: the browser's share picker needs the press. */
+  immediate?: boolean;
 }
 
 export interface RoomControlsViewProps {
@@ -91,6 +94,8 @@ export interface RoomControlsViewProps {
   /** The mic button (`RoomControls` focuses it when the call view replaces the pre-join). */
   micRef?: Ref<HTMLButtonElement>;
 }
+
+const UNAVAILABLE_WHILE_RECONNECTING = 'Unavailable while reconnecting';
 
 export function RoomControlsView({
   model,
@@ -125,9 +130,11 @@ export function RoomControlsView({
   }
   const { actions } = model;
   const reconnecting = model.phase === 'reconnecting';
+  const unavailableTip = reconnecting ? UNAVAILABLE_WHILE_RECONNECTING : undefined;
   const size = phone ? 'lg' : undefined;
   const chooseMore = (action: RoomMoreAction) => {
-    setAfter(() => action.onSelect);
+    if (action.immediate) action.onSelect();
+    else setAfter(() => action.onSelect);
     setMoreShown(false);
   };
   return (
@@ -155,7 +162,10 @@ export function RoomControlsView({
           label={camera.on ? 'Turn camera off' : 'Turn camera on'}
           selected={camera.on}
           size={size}
+          tip={unavailableTip}
+          aria-disabled={reconnecting}
           onClick={camera.toggle}
+          onUnavailablePress={camera.toggle}
         />
       )}
       {share && !phone && (
@@ -163,7 +173,10 @@ export function RoomControlsView({
           icon="ScreenShare"
           label={share.on ? 'Stop sharing' : 'Share your screen'}
           selected={share.on}
+          tip={unavailableTip}
+          aria-disabled={reconnecting}
           onClick={share.toggle}
+          onUnavailablePress={share.toggle}
         />
       )}
       {capture && !phone && (
@@ -217,15 +230,20 @@ export function RoomControlsView({
           title="More"
         >
           <Stack gap="xs">
-            {more.map((action) => (
-              <ListRow
-                key={action.id}
-                size="lg"
-                primary={action.label}
-                leading={<Icon name={action.icon} size="md" tone="secondary" />}
-                onClick={() => chooseMore(action)}
-              />
-            ))}
+            {more.map((action) => {
+              const off = reconnecting && action.id === 'share';
+              return (
+                <ListRow
+                  key={action.id}
+                  size="lg"
+                  primary={action.label}
+                  secondary={off ? UNAVAILABLE_WHILE_RECONNECTING : undefined}
+                  disabled={off}
+                  leading={<Icon name={action.icon} size="md" tone="secondary" />}
+                  onClick={() => chooseMore(action)}
+                />
+              );
+            })}
           </Stack>
         </Sheet>
       )}
@@ -312,6 +330,7 @@ export function RoomControls({
             label: share.on ? 'Stop sharing' : 'Share your screen',
             icon: 'ScreenShare' as const,
             onSelect: share.toggle,
+            immediate: true,
           },
         ]
       : []),
