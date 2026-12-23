@@ -401,6 +401,32 @@ impl PeerTransport {
             || codec.starts_with("H265/90000")
     }
 
+    /// Semaphore patch: the hint goes only into the sections that may send. In single PC mode the
+    /// offer also carries the sections we receive on, where new fmtp parameters make libwebrtc
+    /// rebuild every receive stream (its decoders are compared with their parameters). A packet
+    /// still queued for the old stream can then clear the new one's sink, which leaves the remote
+    /// video decoded but not drawn (`tests/share_while_watching.rs` in semaphore-media-livekit).
+    fn munge_senders_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
+        let mut sections: Vec<String> = Vec::new();
+        for line in sdp.split_inclusive('\n') {
+            match sections.last_mut() {
+                Some(section) if !line.starts_with("m=") => section.push_str(line),
+                _ => sections.push(line.to_owned()),
+            }
+        }
+        sections
+            .iter()
+            .map(|section| {
+                let sends = !section.lines().any(|line| matches!(line, "a=recvonly" | "a=inactive"));
+                if section.starts_with("m=video") && sends {
+                    Self::munge_x_google_start_bitrate(section, start_bitrate_kbps)
+                } else {
+                    section.clone()
+                }
+            })
+            .collect()
+    }
+
     fn munge_x_google_start_bitrate(sdp: &str, start_bitrate_kbps: u32) -> String {
         // Detect what line ending the original SDP uses
         let uses_crlf = sdp.contains("\r\n");
@@ -589,7 +615,7 @@ impl PeerTransport {
                     inner.connection_setup_time.map(|t| t.as_millis())
                 );
 
-                let munged = Self::munge_x_google_start_bitrate(&sdp, start_kbps);
+                let munged = Self::munge_senders_start_bitrate(&sdp, start_kbps);
                 if munged != sdp {
                     log::debug!("SDP munged successfully for video codec");
                     match SessionDescription::parse(&munged, offer.sdp_type()) {
