@@ -164,13 +164,13 @@ fn token_refused_for_good(error: &BackendError) -> bool {
 /// The code `semaphore_api` gives a body that isn't the API's `ErrorResponseDto`.
 const UNPARSED_CODE: &str = "UNKNOWN";
 
-fn voice_token_request(me: &UserView, channel_id: &str) -> wire::CreateTokenDto {
+fn voice_token_request(me: &UserView, channel_id: &str, sounds: bool) -> wire::CreateTokenDto {
     wire::CreateTokenDto {
         identity: me.id.clone(),
         name: Some(me.username.clone()),
         room_id: channel_id.to_owned(),
-        // Sounds still come as a track (#1309).
-        sound_events: None,
+        // Left out unless the engine plays them, so the server keeps the old way for this client.
+        sound_events: sounds.then_some(true),
         ttl: None,
     }
 }
@@ -443,7 +443,8 @@ impl Core {
             if !current() {
                 return stale(false, false);
             }
-            let request = voice_token_request(&me, room.id());
+            let request = voice_token_request(&me, room.id(), media.plays_sound_events());
+            let asked_for_sounds = request.sound_events == Some(true);
             let token = match &room {
                 VoiceRoom::Channel { .. } => {
                     services
@@ -459,6 +460,9 @@ impl Core {
                 }
             }
             .map_err(fail)?;
+            // Missing means a server from before the events: the old way.
+            let sounds = asked_for_sounds && token.sound_events == Some(true);
+            self.write(|state, _| state.set_sound_events(call, sounds));
             let url = token.url.or(info.url).ok_or_else(|| {
                 (
                     JoinFailureClass::ServerError,
@@ -639,6 +643,7 @@ impl Core {
                     // As the web does after a join (`voiceActions.ts`): the roster read at the
                     // start may predate us, and our own join event may not come.
                     state.invalidate(&State::room_presence_key(&room));
+                    state.preload_sounds_soon();
                     (Ok(()), false)
                 }
                 // The engine connected and dropped again before this finished. The server has heard
@@ -975,11 +980,17 @@ impl Core {
     /// may have expired by then.
     pub async fn voice_token(&self) -> Result<String, CoreError> {
         let services = self.services().ok_or_else(|| unavailable("voice"))?;
-        let (me, room) = self.read(|state| (state.me.clone(), state.voice.room.clone()));
+        let (me, room, call) = self.read(|state| {
+            (state.me.clone(), state.voice.room.clone(), state.call)
+        });
         let (Some(me), Some(room)) = (me, room) else {
             return Err(unavailable("a voice token outside a call"));
         };
-        let request = voice_token_request(&me, room.id());
+        let plays = services
+            .media
+            .as_ref()
+            .is_some_and(|media| media.plays_sound_events());
+        let request = voice_token_request(&me, room.id(), plays);
         let token = match room.clone() {
             VoiceRoom::Channel { .. } => {
                 services
@@ -1007,6 +1018,9 @@ impl Core {
                 failure
             }
         })?;
+        // A server that changed under the call (upgraded or rolled back) is believed from here.
+        let sounds = plays && token.sound_events == Some(true);
+        self.write(|state, _| state.set_sound_events(call, sounds));
         Ok(token.token)
     }
 
@@ -1153,6 +1167,9 @@ impl Core {
                 .as_ref()
                 .and_then(|media| media.local.soundboard.clone());
             let sound_now = media.local.soundboard.clone();
+            if let Some(ended) = sound_before.as_ref().filter(|id| sound_now.as_ref() != Some(id)) {
+                state.sound_track_ended(ended);
+            }
             state.media = Some(media);
             state.view_changed(ViewKey::Voice);
             // The soundboard's `playing` follows the engine's sound: tell its view.
@@ -1429,6 +1446,7 @@ impl Core {
                 voice.local.soundboard = media.local.soundboard.clone();
             }
             voice.server_muted = state.me_server_muted();
+            voice.sounds_playing = state.sounds_playing();
             voice
         })
     }

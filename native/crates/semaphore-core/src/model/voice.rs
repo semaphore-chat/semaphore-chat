@@ -167,6 +167,8 @@ pub struct ParticipantView {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct VoiceView {
+    /// The soundboard sounds playing in the call, one a person, shown for at least 2 s (#1309).
+    pub sounds_playing: Vec<super::PlayingSoundView>,
     pub status: VoiceStatus,
     /// The channel of a channel call; `None` in a DM call (W4), whose room is in `room`.
     pub channel_id: Option<String>,

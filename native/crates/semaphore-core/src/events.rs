@@ -699,6 +699,8 @@ impl State {
         self.w5b_event(&event, now);
         self.w6_event(&event, now);
         self.w7_event(&event, now);
+        // Sounds play and stop by these, whatever else they do (#1309).
+        self.w4_sound_event(&event, now);
         match event {
             ServerEvent::NewMessage(event) | ServerEvent::NewDirectMessage(event) => {
                 self.on_new_message(event.message);
@@ -990,8 +992,7 @@ impl State {
             | ServerEvent::UserUnbanned(_)
             | ServerEvent::WebhookCreated(_)
             | ServerEvent::WebhookDeleted(_) => {}
-            // This client doesn't play these yet (#1309). The server has the player send a track while a
-            // client like this one is in the call.
+            // `w4_sound_event` above.
             ServerEvent::SoundboardSoundPlayed(_) | ServerEvent::SoundboardSoundStopped(_) => {}
             // W4: a DM call the other person declined, or one that ended.
             ServerEvent::DmVoiceCallDeclined(event) => self.w4_declined(&event),

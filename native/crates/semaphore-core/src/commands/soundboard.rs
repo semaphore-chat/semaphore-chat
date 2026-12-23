@@ -1,9 +1,9 @@
 //! A community's soundboard: the list and playing a sound into the call. Unit W4-core.
 //!
-//! Only in a channel call: the sounds are the call's community's. The bytes come from the sound's
-//! file, read once a session, and go to `MediaEngine::play_soundboard`, which decodes them and
-//! sends them on its own `soundboard` track. The server can refuse that track for a user whose
-//! publish grant lists sources (#659), and doesn't gate or limit playing (#660).
+//! Only in a channel call: the sounds are the call's community's. Where the server and the engine
+//! know sound events (#1309), a press goes through `soundboard_events.rs`. Otherwise, as before:
+//! the file goes to `MediaEngine::play_soundboard`, which decodes it and sends it on its own
+//! `soundboard` track.
 
 use crate::cache::keys;
 use crate::client::Core;
@@ -11,13 +11,10 @@ use crate::model::{ErrorView, SoundboardSound, SoundboardView, ViewKey, VoiceRoo
 use crate::platform::CoreError;
 use crate::resync::unavailable;
 
-/// Soundboard files kept at once (each at most 1 MiB).
-const KEPT_SOUNDS: usize = 32;
-
 impl Core {
     /// The community's sounds (`ViewKey::Soundboard`), fetched when missing.
     pub fn soundboard(&self, community_id: String) -> SoundboardView {
-        self.write(|state, _| {
+        self.write(|state, now| {
             let key = keys::scoped(keys::SOUNDBOARD, &community_id);
             state.ensure_query(key.clone());
             let sounds: Vec<SoundboardSound> = state
@@ -43,6 +40,10 @@ impl Core {
                 .as_ref()
                 .and_then(|media| media.local.soundboard.clone())
                 .filter(|id| sounds.iter().any(|sound| sound.id == *id));
+            let mine = state
+                .my_sound()
+                .filter(|id| sounds.iter().any(|sound| sound.id == *id))
+                .map(str::to_owned);
             SoundboardView {
                 state: state.load_of(&key),
                 playing: state
@@ -51,7 +52,10 @@ impl Core {
                     .as_ref()
                     .filter(ours)
                     .map(|(_, sound)| sound.clone())
+                    .or(mine)
                     .or(engine_playing),
+                blocked: state.soundboard_blocked(&community_id),
+                cooldown_until_ms: state.soundboard_cooldown(now),
                 sounds,
                 error: state
                     .w4
@@ -65,17 +69,35 @@ impl Core {
     }
 
     /// Plays one of the call's community's sounds to everyone in the call. Refused outside a
-    /// channel call. `playing` shows it until it has started.
+    /// channel call. `playing` shows it until it has ended (or, the old way, started).
     pub async fn play_sound(&self, sound_id: String) -> Result<(), CoreError> {
         let services = self
             .services()
-            .ok_or_else(|| unavailable("the soundboard"))?
-            .clone();
+            .ok_or_else(|| unavailable("the soundboard"))?;
         let media = services
             .media
             .clone()
             .ok_or_else(|| unavailable("the soundboard"))?;
-        let (community_id, file_id, bytes, epoch) = self.write(|state, _| {
+        let events = self.read(|state| match &state.voice.room {
+            Some(VoiceRoom::Channel {
+                channel_id,
+                community_id: Some(community_id),
+            }) if state.sound_events()
+                && matches!(
+                    state.voice.status,
+                    VoiceStatus::Connected | VoiceStatus::Reconnecting
+                ) =>
+            {
+                Some((channel_id.clone(), community_id.clone()))
+            }
+            _ => None,
+        });
+        if let Some((channel_id, community_id)) = events {
+            return self
+                .play_sound_event(channel_id, community_id, sound_id, media)
+                .await;
+        }
+        let (community_id, file_id, epoch) = self.write(|state, _| {
             let Some(VoiceRoom::Channel {
                 community_id: Some(community_id),
                 ..
@@ -102,33 +124,11 @@ impl Core {
             state.view_changed(ViewKey::Soundboard {
                 community_id: community_id.clone(),
             });
-            let bytes = state.w4.sound_bytes.get(&file_id).cloned();
-            Ok((community_id, file_id, bytes, state.session_epoch))
+            Ok((community_id, file_id, state.session_epoch))
         })?;
         let result = async {
-            let bytes = match bytes {
-                Some(bytes) => bytes,
-                None => {
-                    let bytes = services
-                        .backend
-                        .file_controller_get_file(file_id.clone())
-                        .await
-                        .map_err(|error| self.backend_failed(error))?;
-                    // The session it was read for may have ended meanwhile: then it's dropped.
-                    self.write(|state, _| {
-                        if state.session_epoch != epoch {
-                            return Err(unavailable("the soundboard after the session ended"));
-                        }
-                        if state.w4.sound_bytes.len() >= KEPT_SOUNDS {
-                            state.w4.sound_bytes.clear();
-                        }
-                        state.w4.sound_bytes.insert(file_id.clone(), bytes.clone());
-                        Ok(())
-                    })?;
-                    bytes
-                }
-            };
-            media.play_soundboard(sound_id.clone(), bytes).await
+            let bytes = self.sound_file(&file_id).await?;
+            media.play_soundboard(sound_id.clone(), bytes.to_vec()).await
         }
         .await;
         self.write(|state, _| {
@@ -159,8 +159,9 @@ impl Core {
         result
     }
 
-    /// Stops the sound playing, if any.
+    /// Stops my sound, if one plays: here, and for everyone in a call that plays events.
     pub fn stop_sound(&self) {
+        self.stop_my_sound_event();
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
             media.stop_soundboard();
         }
