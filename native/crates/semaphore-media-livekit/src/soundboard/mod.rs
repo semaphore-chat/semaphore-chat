@@ -9,7 +9,9 @@
 //!
 //! **Playing.** One 10 ms frame at a time, paced by a timer, to the `soundboard` track's source
 //! and to the mixer (so we hear it too, it follows deafen, and the echo canceller knows it). The
-//! track is published on the first play of a call and stays for the call, as on the web.
+//! track is published on the first play of a call and stays for the call.
+//!
+//! An event's sound (#1309, `play_local`) goes to the mixer alone: everyone plays their own copy.
 
 mod ogg;
 mod opus;
@@ -212,6 +214,20 @@ impl SoundCache {
         self.bytes += size;
         self.entries.insert(id, (sound, self.clock));
     }
+}
+
+/// What is left queued when the last frame is pushed: waited for before the input goes.
+const TAIL: Duration = Duration::from_millis(60);
+
+/// Plays `sound` to the local mixer alone, in real time, then returns.
+pub(crate) async fn play_local(sound: Arc<[i16]>, mut input: MixerInput) {
+    let mut tick = tokio::time::interval(Duration::from_millis(10));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
+    for chunk in sound.chunks(FRAME_SAMPLES) {
+        tick.tick().await;
+        input.push(chunk);
+    }
+    tokio::time::sleep(TAIL).await;
 }
 
 /// Plays `sound` to the track's source and the local mixer, in real time, then returns.

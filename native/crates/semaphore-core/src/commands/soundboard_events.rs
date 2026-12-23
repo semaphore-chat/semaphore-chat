@@ -18,9 +18,9 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
-use semaphore_wire::types::SoundboardSoundPlayedPayloadDtoCarrier as Carrier;
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types as wire;
+use semaphore_wire::types::SoundboardSoundPlayedPayloadDtoCarrier as Carrier;
 
 use crate::cache::keys;
 use crate::client::{Core, Effect, State};
@@ -194,9 +194,9 @@ impl State {
         if media.map_or(self.voice.deafened, |media| media.deafened) {
             return Some(SoundboardBlocked::Deafened);
         }
-        if media.is_some_and(|media| {
-            media.status == VoiceStatus::Connected && !media.local.may_speak
-        }) {
+        if media
+            .is_some_and(|media| media.status == VoiceStatus::Connected && !media.local.may_speak)
+        {
             return Some(SoundboardBlocked::CannotSpeak);
         }
         None
@@ -334,7 +334,8 @@ impl State {
         match event {
             ServerEvent::SoundboardSoundPlayed(played) => self.on_sound_played(played, now),
             ServerEvent::SoundboardSoundStopped(stopped) => {
-                if self.sound_call().map(|(channel, _)| channel) == Some(stopped.channel_id.as_str())
+                if self.sound_call().map(|(channel, _)| channel)
+                    == Some(stopped.channel_id.as_str())
                     && self.w4.sounds.plays.iter().any(|play| {
                         play.play_id == stopped.play_id && play.user_id == stopped.user_id
                     })
@@ -347,13 +348,12 @@ impl State {
                     self.stop_users_sound(&left.user_id);
                 }
             }
-            ServerEvent::VoiceChannelUserUpdated(updated) => {
+            ServerEvent::VoiceChannelUserUpdated(updated)
                 if updated.user.is_server_muted
                     && self.sound_call().map(|(channel, _)| channel)
-                        == Some(updated.channel_id.as_str())
-                {
-                    self.stop_users_sound(&updated.user_id);
-                }
+                        == Some(updated.channel_id.as_str()) =>
+            {
+                self.stop_users_sound(&updated.user_id);
             }
             ServerEvent::UserTimedOut(timed_out) => {
                 if self.sound_call().and_then(|(_, community)| community)
@@ -373,16 +373,15 @@ impl State {
                     self.w4.sound_files.remove(&file_id);
                 }
             }
-            ServerEvent::SoundboardSoundCreated(sound) => {
+            ServerEvent::SoundboardSoundCreated(sound)
                 if self.sound_events()
                     && self.sound_call().and_then(|(_, community)| community)
-                        == Some(sound.community_id.as_str())
-                {
-                    self.push_effect(Effect::PreloadSounds {
-                        call: self.call,
-                        delay_ms: 0,
-                    });
-                }
+                        == Some(sound.community_id.as_str()) =>
+            {
+                self.push_effect(Effect::PreloadSounds {
+                    call: self.call,
+                    delay_ms: 0,
+                });
             }
             _ => {}
         }
@@ -605,10 +604,7 @@ impl Core {
             }
         };
         let seq = self.write(|state, now| {
-            if state.session_epoch != epoch
-                || state.call != call
-                || state.sound_call().is_none()
-            {
+            if state.session_epoch != epoch || state.call != call || state.sound_call().is_none() {
                 return None;
             }
             // Stopped before the answer came: the others are hearing it.
@@ -742,8 +738,7 @@ impl Core {
                     }
                     let playing = state.w4.sounds.plays.iter().filter(|p| p.in_engine).count();
                     if playing >= MAX_SOUNDS
-                        && let Some(oldest) =
-                            state.w4.sounds.plays.iter().position(|p| p.in_engine)
+                        && let Some(oldest) = state.w4.sounds.plays.iter().position(|p| p.in_engine)
                     {
                         state.remove_play(oldest, false);
                     }
@@ -898,8 +893,7 @@ impl Core {
             }
         };
         for sound in sounds {
-            if community().is_none()
-                || !self.read(|state| state.w4.sound_files.room_for_another())
+            if community().is_none() || !self.read(|state| state.w4.sound_files.room_for_another())
             {
                 return;
             }
@@ -907,5 +901,30 @@ impl Core {
                 log::debug!("a soundboard sound wasn't preloaded: {error}");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_kept_files_stay_under_their_limit_and_drop_the_least_recently_used() {
+        let mut files = SoundFiles::default();
+        let file = Arc::new(vec![0u8; MAX_FILE_BYTES]);
+        for n in 0..8 {
+            assert!(files.room_for_another());
+            files.insert(format!("f{n}"), file.clone());
+        }
+        assert!(!files.room_for_another());
+        assert!(files.get("f0").is_some(), "used again, so kept");
+        files.insert("f8".into(), file.clone());
+        assert!(files.get("f1").is_none());
+        assert!(files.get("f0").is_some() && files.get("f8").is_some());
+        assert_eq!(files.bytes, SOUND_FILES_BYTES);
+        files.insert("f8".into(), file);
+        files.remove("f0");
+        files.remove("nothing");
+        assert_eq!(files.bytes, SOUND_FILES_BYTES - MAX_FILE_BYTES);
     }
 }

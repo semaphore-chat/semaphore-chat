@@ -23,11 +23,16 @@ pub enum AudioSource {
     #[default]
     Microphone,
     ScreenShare,
+    /// A soundboard sound, an event's or a `soundboard` track: the person's mic volume times the
+    /// soundboard volume, and silent while their soundboard is muted.
+    Soundboard,
 }
 
 struct Input {
     consumer: rtrb::Consumer<i16>,
     gain: Arc<AtomicU32>,
+    /// For a soundboard input: the person's "Mute soundboard".
+    soundboard_muted: Option<Arc<AtomicBool>>,
     /// The gain the last sample was played at, so a change ramps instead of clicking.
     last_gain: f32,
 }
@@ -63,6 +68,10 @@ pub struct Mixer {
     /// setting made before the track arrived applies when it does.
     volumes: Mutex<HashMap<(String, AudioSource), Arc<AtomicU32>>>,
     deafened: AtomicBool,
+    /// 0 to 100, for every soundboard input.
+    soundboard_volume: AtomicU32,
+    /// By identity, outliving inputs, as the volumes.
+    soundboard_muted: Mutex<HashMap<String, Arc<AtomicBool>>>,
     render_state: Mutex<RenderState>,
 }
 
@@ -78,6 +87,8 @@ impl Default for Mixer {
             inputs: Mutex::default(),
             volumes: Mutex::default(),
             deafened: AtomicBool::new(false),
+            soundboard_volume: AtomicU32::new(DEFAULT_VOLUME_PERCENT),
+            soundboard_muted: Mutex::default(),
             render_state: Mutex::new(RenderState {
                 chunker: Chunker::new(),
                 scratch: Vec::new(),
@@ -106,8 +117,13 @@ impl Mixer {
 
     pub fn add_input(&self, track_sid: &str, identity: &str, source: AudioSource) -> MixerInput {
         let (producer, consumer) = rtrb::RingBuffer::new(RING_SAMPLES);
-        let gain = self.gain_cell(identity, source);
-        let last_gain = gain.load(Ordering::Relaxed) as f32 / 100.0;
+        let soundboard_muted =
+            (source == AudioSource::Soundboard).then(|| self.mute_cell(identity));
+        let gain = match source {
+            AudioSource::Soundboard => self.gain_cell(identity, AudioSource::Microphone),
+            source => self.gain_cell(identity, source),
+        };
+        let last_gain = input_gain(&gain, soundboard_muted.as_deref(), &self.soundboard_volume);
         self.inputs
             .lock()
             .unwrap_or_else(|p| p.into_inner())
@@ -116,6 +132,7 @@ impl Mixer {
                 Input {
                     consumer,
                     gain,
+                    soundboard_muted,
                     last_gain,
                 },
             );
@@ -149,6 +166,26 @@ impl Mixer {
     fn set_source_volume(&self, identity: &str, source: AudioSource, percent: u32) {
         self.gain_cell(identity, source)
             .store(percent.min(MAX_VOLUME_PERCENT), Ordering::Relaxed);
+    }
+
+    /// The soundboard's volume, 0 to 100.
+    pub fn set_soundboard_volume(&self, percent: u32) {
+        self.soundboard_volume
+            .store(percent.min(DEFAULT_VOLUME_PERCENT), Ordering::Relaxed);
+    }
+
+    /// "Mute soundboard" for `identity`: their voice stays.
+    pub fn set_soundboard_muted(&self, identity: &str, muted: bool) {
+        self.mute_cell(identity).store(muted, Ordering::Relaxed);
+    }
+
+    fn mute_cell(&self, identity: &str) -> Arc<AtomicBool> {
+        self.soundboard_muted
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entry(identity.to_owned())
+            .or_default()
+            .clone()
     }
 
     pub fn volume(&self, identity: &str) -> u32 {
@@ -189,7 +226,11 @@ impl Mixer {
                     }
                 }
                 let take = out.len().min(input.consumer.slots());
-                let target = input.gain.load(Ordering::Relaxed) as f32 / 100.0;
+                let target = input_gain(
+                    &input.gain,
+                    input.soundboard_muted.as_deref(),
+                    &self.soundboard_volume,
+                );
                 let step = (target - input.last_gain) / out.len().max(1) as f32;
                 let mut gain = input.last_gain;
                 let Ok(chunk) = input.consumer.read_chunk(take) else {
@@ -215,6 +256,20 @@ impl Mixer {
         if let Some(apm) = apm.as_ref() {
             chunker.push(out, |frame| apm.process_render(frame));
         }
+    }
+}
+
+/// One input's gain now. `soundboard_muted` is there for a soundboard input alone.
+fn input_gain(
+    voice: &AtomicU32,
+    soundboard_muted: Option<&AtomicBool>,
+    soundboard_volume: &AtomicU32,
+) -> f32 {
+    let voice = voice.load(Ordering::Relaxed) as f32 / 100.0;
+    match soundboard_muted {
+        None => voice,
+        Some(muted) if muted.load(Ordering::Relaxed) => 0.0,
+        Some(_) => voice * soundboard_volume.load(Ordering::Relaxed) as f32 / 100.0,
     }
 }
 
@@ -370,6 +425,68 @@ mod tests {
         mixer.set_volume("a", 0);
         assert_eq!(play(&mixer, "a", MIC, "TR_mic", 10_000), 0);
         assert_eq!(play(&mixer, "a", SHARE, "TR_share", 10_000), 10_000);
+    }
+
+    const BOARD: AudioSource = AudioSource::Soundboard;
+
+    #[test]
+    fn the_soundboard_volume_is_apart_from_the_voice_and_multiplies_it() {
+        let mixer = Mixer::default();
+        mixer.set_soundboard_volume(50);
+        assert_eq!(play(&mixer, "a", BOARD, "s", 10_000), 5_000);
+        assert_eq!(play(&mixer, "a", MIC, "TR_mic", 10_000), 10_000);
+        mixer.set_volume("a", 200);
+        assert_eq!(play(&mixer, "a", BOARD, "s", 10_000), 10_000);
+        assert_eq!(
+            play(&mixer, "b", BOARD, "s", 10_000),
+            5_000,
+            "one person only"
+        );
+        mixer.set_soundboard_volume(400);
+        assert_eq!(play(&mixer, "b", BOARD, "s", 10_000), 10_000, "clamped");
+    }
+
+    #[test]
+    fn voice_at_zero_silences_both() {
+        let mixer = Mixer::default();
+        mixer.set_volume("a", 0);
+        assert_eq!(play(&mixer, "a", BOARD, "s", 10_000), 0);
+        assert_eq!(play(&mixer, "a", MIC, "TR_mic", 10_000), 0);
+    }
+
+    #[test]
+    fn muting_the_soundboard_leaves_the_voice_and_applies_while_it_plays() {
+        let mixer = Mixer::default();
+        let mut board = mixer.add_input("s", "a", BOARD);
+        let mut out = [0i16; 480];
+        board.push(&[10_000; 480]);
+        mixer.render(&mut out);
+        assert_eq!(out[479], 10_000);
+        mixer.set_soundboard_muted("a", true);
+        board.push(&[10_000; 960]);
+        mixer.render(&mut out);
+        mixer.render(&mut out);
+        assert_eq!(out[479], 0, "after the ramp");
+        mixer.remove_input("s");
+        assert_eq!(play(&mixer, "a", MIC, "TR_mic", 10_000), 10_000);
+        assert_eq!(play(&mixer, "a", BOARD, "s2", 10_000), 0, "remembered");
+        mixer.set_soundboard_muted("a", false);
+        assert_eq!(play(&mixer, "a", BOARD, "s3", 10_000), 10_000);
+    }
+
+    #[test]
+    fn deafened_silences_the_soundboard_and_two_people_overlap() {
+        let mixer = Mixer::default();
+        let mut a = mixer.add_input("s1", "a", BOARD);
+        let mut b = mixer.add_input("s2", "b", BOARD);
+        a.push(&[1_000; 960]);
+        b.push(&[2_000; 960]);
+        let mut out = [0i16; 480];
+        mixer.render(&mut out);
+        assert_eq!(out[479], 3_000);
+        mixer.set_deafened(true);
+        mixer.render(&mut out);
+        assert_eq!(out[479], 0);
     }
 
     #[test]

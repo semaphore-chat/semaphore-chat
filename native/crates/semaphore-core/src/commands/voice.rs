@@ -980,9 +980,8 @@ impl Core {
     /// may have expired by then.
     pub async fn voice_token(&self) -> Result<String, CoreError> {
         let services = self.services().ok_or_else(|| unavailable("voice"))?;
-        let (me, room, call) = self.read(|state| {
-            (state.me.clone(), state.voice.room.clone(), state.call)
-        });
+        let (me, room, call) =
+            self.read(|state| (state.me.clone(), state.voice.room.clone(), state.call));
         let (Some(me), Some(room)) = (me, room) else {
             return Err(unavailable("a voice token outside a call"));
         };
@@ -1167,7 +1166,10 @@ impl Core {
                 .as_ref()
                 .and_then(|media| media.local.soundboard.clone());
             let sound_now = media.local.soundboard.clone();
-            if let Some(ended) = sound_before.as_ref().filter(|id| sound_now.as_ref() != Some(id)) {
+            if let Some(ended) = sound_before
+                .as_ref()
+                .filter(|id| sound_now.as_ref() != Some(id))
+            {
                 state.sound_track_ended(ended);
             }
             state.media = Some(media);

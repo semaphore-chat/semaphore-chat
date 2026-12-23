@@ -693,6 +693,8 @@ struct Inner {
     /// before it doesn't start.
     soundboard_generation: AtomicU64,
     next_sound: AtomicU64,
+    /// The soundboard sounds of events, by play id: heard here only, never published.
+    event_sounds: Mutex<HashMap<String, EventSound>>,
     /// The last `diagnostics()` byte totals, for its bitrates.
     last_totals: Mutex<Option<Totals>>,
     /// The server has muted our mic's publication (`on_local_mic_mute`).
@@ -759,6 +761,20 @@ struct PlayingSound {
     id: u64,
     sound_id: String,
     task: JoinHandle<()>,
+}
+
+/// How long after publishing the `soundboard` track its first clip starts.
+const SOUNDBOARD_SUBSCRIBE_WAIT: Duration = Duration::from_millis(500);
+
+/// One event sound: asked for (`task` is `None` while it is decoded) or playing.
+struct EventSound {
+    ticket: u64,
+    task: Option<JoinHandle<()>>,
+}
+
+/// The mixer's key for an event sound: no LiveKit sid looks like it.
+fn event_input(play_id: &str) -> String {
+    format!("\u{1}event:{play_id}")
 }
 
 /// The mixer's key and identity for our own soundboard: no LiveKit sid or identity looks like it.
@@ -948,6 +964,7 @@ impl LiveKitEngine {
                 soundboard_publish: tokio::sync::Mutex::new(()),
                 soundboard_generation: AtomicU64::new(0),
                 next_sound: AtomicU64::new(1),
+                event_sounds: Mutex::default(),
                 last_totals: Mutex::new(None),
                 server_muted: AtomicBool::new(false),
                 mic_reconcile: Mutex::new(Arc::new(tokio::sync::Mutex::new(()))),
@@ -1710,6 +1727,58 @@ impl MediaEngine for LiveKitEngine {
 
     fn stop_soundboard(&self) {
         self.inner.stop_soundboard();
+    }
+
+    fn plays_sound_events(&self) -> bool {
+        true
+    }
+
+    async fn play_sound_event(
+        &self,
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        start_within_ms: u64,
+    ) -> Result<Option<u32>, CoreError> {
+        let inner = self.inner.clone();
+        // Registered now, so a stop that comes right after this call cancels it.
+        let Some(ticket) = inner.expect_sound(&play_id) else {
+            return Ok(None);
+        };
+        let deadline = Instant::now() + Duration::from_millis(start_within_ms);
+        self.inner
+            .runtime
+            .handle()
+            .spawn(async move {
+                inner
+                    .play_sound_event(ticket, play_id, identity, file_id, bytes, deadline)
+                    .await
+            })
+            .await
+            .map_err(failed)?
+            .map_err(failed)
+    }
+
+    fn stop_sound_event(&self, play_id: String) {
+        self.inner.stop_sound_event(&play_id);
+    }
+
+    fn set_soundboard_volume(&self, percent: u32) {
+        self.inner.mixer.set_soundboard_volume(percent);
+    }
+
+    fn set_soundboard_muted(&self, identity: String, muted: bool) {
+        self.inner.mixer.set_soundboard_muted(&identity, muted);
+    }
+
+    fn can_send_soundboard_track(&self) -> bool {
+        self.inner.current_room().is_some_and(|room| {
+            may_publish_source(
+                room.local_participant().permission().as_ref(),
+                TrackSource::Unknown,
+            )
+        })
     }
 
     fn set_participant_volume(&self, identity: String, percent: u32) {
@@ -2592,7 +2661,7 @@ impl Inner {
                             track,
                             publication.sid().to_string(),
                             participant,
-                            audio_source_of(publication.source()),
+                            audio_source_of(&publication.name(), publication.source()),
                         );
                         // One we stopped wanting while it was on its way goes again.
                         self.apply_reception(false);
@@ -2800,6 +2869,7 @@ impl Inner {
     fn clear_media(&self) {
         // A sound playing goes with the room it played into, and one starting doesn't start.
         self.cancel_soundboard();
+        self.cancel_event_sounds();
         self.mixer.clear_inputs();
         for (_, task) in lock(&self.audio_tasks).drain() {
             task.abort();
@@ -3750,9 +3820,13 @@ fn remote_source(source: TrackSource) -> RemoteSource {
     }
 }
 
-/// The mixer's two gains: a person's mic, and the audio of their screen share. A soundboard track,
-/// or a track with no source, plays as the mic (nobody sets its volume).
-fn audio_source_of(source: TrackSource) -> AudioSource {
+/// The mixer's gains: a person's mic, the audio of their screen share, and their `soundboard`
+/// track (which the soundboard's volume and mute apply to). A track with no source plays as the
+/// mic (nobody sets its volume).
+fn audio_source_of(name: &str, source: TrackSource) -> AudioSource {
+    if name == soundboard::TRACK_NAME {
+        return AudioSource::Soundboard;
+    }
     match source {
         TrackSource::ScreenshareAudio => AudioSource::ScreenShare,
         _ => AudioSource::Microphone,
@@ -3984,9 +4058,15 @@ impl Inner {
                 })
                 .clone()
         };
+        let fresh = !soundboard_published(&room);
         self.ensure_soundboard_track(&room, source.clone())
             .await
             .map_err(|error| format!("the call refused the soundboard: {error}"))?;
+        // Listeners subscribe to a new track before the clip starts, or lose its beginning. The
+        // checks below see a stop or a leave that came during the wait.
+        if fresh {
+            tokio::time::sleep(SOUNDBOARD_SUBSCRIBE_WAIT).await;
+        }
         {
             // The checks, the start and the record all under this lock, which a stop and a leave
             // (`clear_media`) take too: either they see this sound and stop it, or it sees them.
@@ -4010,7 +4090,7 @@ impl Inner {
             let monitor = self.mixer.add_input(
                 SOUNDBOARD_MONITOR,
                 SOUNDBOARD_MONITOR,
-                AudioSource::Microphone,
+                AudioSource::Soundboard,
             );
             let weak = self.me.clone();
             let task = self.runtime.handle().spawn(async move {
@@ -4029,6 +4109,103 @@ impl Inner {
         if self.cancel_soundboard() {
             self.publish_snapshot();
         }
+    }
+
+    /// Notes that `play_id` is to play, and returns what tells this ask from a later one.
+    /// `None` when it is here already.
+    fn expect_sound(&self, play_id: &str) -> Option<u64> {
+        let mut sounds = lock(&self.event_sounds);
+        if sounds.contains_key(play_id) {
+            return None;
+        }
+        let ticket = self.next_sound.fetch_add(1, Ordering::Relaxed);
+        sounds.insert(play_id.to_owned(), EventSound { ticket, task: None });
+        Some(ticket)
+    }
+
+    fn stop_sound_event(&self, play_id: &str) {
+        let mut sounds = lock(&self.event_sounds);
+        if let Some(sound) = sounds.remove(play_id) {
+            if let Some(task) = sound.task {
+                task.abort();
+            }
+            self.mixer.remove_input(&event_input(play_id));
+        }
+    }
+
+    fn cancel_event_sounds(&self) {
+        let mut sounds = lock(&self.event_sounds);
+        for (play_id, sound) in sounds.drain() {
+            if let Some(task) = sound.task {
+                task.abort();
+            }
+            self.mixer.remove_input(&event_input(&play_id));
+        }
+    }
+
+    /// Decodes and starts one event's sound into the mixer alone, unless it was stopped, the call
+    /// ended or `deadline` passed meanwhile.
+    async fn play_sound_event(
+        self: Arc<Self>,
+        ticket: u64,
+        play_id: String,
+        identity: String,
+        file_id: String,
+        bytes: Vec<u8>,
+        deadline: Instant,
+    ) -> Result<Option<u32>, String> {
+        let cached = lock(&self.sounds).get(&file_id);
+        let decoded = match cached {
+            Some(sound) => Ok(sound),
+            None => {
+                let decoder = self.sound_decoder.clone();
+                tokio::task::spawn_blocking(move || soundboard::decode(&bytes, decoder.as_deref()))
+                    .await
+                    .map_err(|error| error.to_string())
+                    .and_then(|decoded| decoded)
+                    .inspect(|sound| lock(&self.sounds).insert(file_id, sound.clone()))
+            }
+        };
+        // The checks and the start under the lock a stop and a leave take too.
+        let mut sounds = lock(&self.event_sounds);
+        let std::collections::hash_map::Entry::Occupied(mut entry) = sounds.entry(play_id.clone())
+        else {
+            return Ok(None);
+        };
+        if entry.get().ticket != ticket {
+            return Ok(None);
+        }
+        let sound = match decoded {
+            Ok(sound) => sound,
+            Err(error) => {
+                entry.remove();
+                return Err(error);
+            }
+        };
+        if lock(&self.session).is_none() || Instant::now() > deadline {
+            entry.remove();
+            return Ok(None);
+        }
+        let ms = (sound.len() as u64 * 1000 / u64::from(SAMPLE_RATE)) as u32;
+        let key = event_input(&play_id);
+        let input = self
+            .mixer
+            .add_input(&key, &identity, AudioSource::Soundboard);
+        let weak = self.me.clone();
+        entry.get_mut().task = Some(self.runtime.handle().spawn(async move {
+            soundboard::play_local(sound, input).await;
+            if let Some(inner) = weak.upgrade() {
+                let mut sounds = lock(&inner.event_sounds);
+                if sounds
+                    .get(&play_id)
+                    .is_some_and(|sound| sound.ticket == ticket)
+                {
+                    sounds.remove(&play_id);
+                    inner.mixer.remove_input(&key);
+                }
+            }
+        }));
+        Ok(Some(ms))
     }
 
     fn sound_ended(&self, id: u64) {

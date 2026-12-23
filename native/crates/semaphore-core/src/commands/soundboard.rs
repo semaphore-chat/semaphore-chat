@@ -128,7 +128,9 @@ impl Core {
         })?;
         let result = async {
             let bytes = self.sound_file(&file_id).await?;
-            media.play_soundboard(sound_id.clone(), bytes.to_vec()).await
+            media
+                .play_soundboard(sound_id.clone(), bytes.to_vec())
+                .await
         }
         .await;
         self.write(|state, _| {
