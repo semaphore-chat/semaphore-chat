@@ -8,6 +8,7 @@ import {
   userControllerGetProfileQueryKey,
 } from '../../api-client/@tanstack/react-query.gen';
 import type { SocketEventHandler } from './types';
+import { patchOnlineOffline, patchOnlinePresence } from './roleStylesCache';
 
 /**
  * Extract the comma-joined `userIds` path param that
@@ -228,6 +229,7 @@ export const handleUserOnline: SocketEventHandler<typeof ServerEvents.USER_ONLIN
   patchBulkPresenceCache(queryClient, data.userId, true, idle);
   patchMultiPresenceCaches(queryClient, data.userId, true, idle);
   patchCommunityPresenceCaches(queryClient, data.userId, idle);
+  patchOnlinePresence(queryClient, data.userId, idle);
   invalidateCommunityPresence(queryClient);
 };
 
@@ -239,6 +241,7 @@ export const handleUserOffline: SocketEventHandler<typeof ServerEvents.USER_OFFL
   patchBulkPresenceCache(queryClient, data.userId, false, false);
   patchMultiPresenceCaches(queryClient, data.userId, false, false);
   patchCommunityPresenceCaches(queryClient, data.userId, false);
+  patchOnlineOffline(queryClient, data.userId);
   invalidateCommunityPresence(queryClient);
 };
 

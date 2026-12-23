@@ -341,6 +341,9 @@ Anything but `#rrggbb` gives nothing, and the caller uses `text`.
   A plain row under the pointer also dips, to 4.04; the rule does not cover
   that passing state, and the name keeps its colour there.
 
+On the web a screen gets the drawn colour from the kit's `useRoleColour(hex)`, which caches it per palette, and
+passes it on as `authorColour` (MessageRow, MessageQuote), `primaryColour` (ListRow) or `dotColour` (Pill).
+
 The presets an editor offers are the nine [people colours](#people-colours),
 next to free hex and "No colour". A saved role keeps its own hex.
 `design/gen/colour_ref.py` (`role_colour`) is the reference, and

@@ -921,10 +921,11 @@ readable.
 |`children`|text|none (required)|The word.|
 |`tone`|`neutral`, `accent`, `danger`, `positive`, `warning`|`neutral`|The colour role.|
 |`dot`|true, false|false|A dot before the text, in the colour of the tone.|
+|`dotColour`|a colour from `useRoleColour`|none|A dot in this colour instead: a role's pill. Web kit only so far.|
 |`icon`|a name from the icon set|none|An icon before the text.|
 |`size`|`sm`, `md`|`md`|The size of the pill.|
 
-Stories: `kit-pill--tones`, `kit-pill--tones-light`, `kit-pill--tones-tinted`.
+Stories: `kit-pill--tones`, `kit-pill--tones-light`, `kit-pill--tones-tinted`, `kit-pill--role-dots`, `kit-pill--role-dots-light`.
 
 ## Spinner
 
@@ -1240,6 +1241,8 @@ used.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`primary`|text|none (required)|The main line. It is cut to one line with an ellipsis.|
+|`primaryColour`|a colour from `useRoleColour`|none|A person's role colour on `primary`. Not drawn on a selected, muted or disabled row. Web kit only so far. Stories: `kit-list-row--role-colours`, `--role-colours-light`.|
+|`primarySuffix`|text|none|The rest of the main line in the row's own ink (" · 14:05" after a coloured name). Web kit only so far.|
 |`secondary`|text|none|A second, smaller line. It is cut to one line too.|
 |`leading`|an Avatar or an Icon|none|What sits before the text. See below.|
 |`trailing`|a Badge, a Pill or an IconButton|none|What sits at the end of the row. See below.|
@@ -1601,6 +1604,7 @@ To edit a message in place, the `body` is a Composer with `inline` and
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote it.|
+|`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. A mentioned or highlighted row draws the name, and its quote's, in `text`. Web kit only so far. Stories: `kit-message-row--role-colours`, `--role-colours-light`.|
 |`avatarSrc`, `avatarColour`|image, `#rrggbb`|none|The author's picture and colour.|
 |`time`|text|none (required)|The short time shown.|
 |`dateTime`|ISO 8601|none|The machine time of `<time>`.|
@@ -2061,6 +2065,7 @@ A deleted original reads "Original message was deleted" and opens nothing.
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`author`|text|none (required)|Who wrote the original.|
+|`authorColour`|a colour from `useRoleColour`|none|The author's role colour on the name. Not drawn inside a mentioned or highlighted row. Web kit only so far.|
 |`line`|text|none (required)|One line of it.|
 |`deleted`|true, false|false|The original is gone.|
 |`onOpen`|function|none|Shows the original.|

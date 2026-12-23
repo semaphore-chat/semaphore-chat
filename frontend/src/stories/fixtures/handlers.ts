@@ -342,6 +342,11 @@ export function makeHandlers(scenario: Scenario, options: MakeHandlersOptions = 
         continuationToken: undefined,
       })),
 
+    // Role styles and online members (#1285): no styled roles, and the loaded pages list the members.
+    http.get('/api/roles/community/:communityId/styles', () => HttpResponse.json({ roles: [] })),
+    http.get('/api/membership/community/:communityId/online', () =>
+      HttpResponse.json({ statusCode: 404, message: 'Not Found' }, { status: 404 })),
+
     http.get('/api/channel-membership/channel/:channelId', () => HttpResponse.json([])),
 
     // Real shape is `CommunityRolesResponseDto` ({communityId, roles}), not a

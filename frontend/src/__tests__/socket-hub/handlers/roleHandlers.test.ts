@@ -38,8 +38,8 @@ describe('roleHandlers', () => {
       const keys = queryKeysInvalidated();
       expect(keys).not.toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).not.toContain('membershipControllerGetMembers');
-      // Invalidates community roles + membership (roles included in membership response)
-      expect(invalidateSpy).toHaveBeenCalledTimes(4);
+      // Community roles + role styles + membership (roles included in the membership response)
+      expect(invalidateSpy).toHaveBeenCalledTimes(5);
     });
   });
 
@@ -57,9 +57,9 @@ describe('roleHandlers', () => {
 
       const keys = queryKeysInvalidated();
       expect(keys).not.toContain('membershipControllerGetMembers');
-      // Invalidates community roles + my roles + membership + the 5
+      // Invalidates community roles + role styles + my roles + membership + the 5
       // channel-permission queries (effective permissions depend on roles)
-      expect(invalidateSpy).toHaveBeenCalledTimes(10);
+      expect(invalidateSpy).toHaveBeenCalledTimes(11);
     });
   });
 
@@ -71,7 +71,7 @@ describe('roleHandlers', () => {
       expect(keys).toContain('rolesControllerGetCommunityRoles');
       expect(keys).toContain('rolesControllerGetMyRolesForCommunity');
       expect(keys).toContain('membershipControllerFindAllForCommunity');
-      expect(invalidateSpy).toHaveBeenCalledTimes(10);
+      expect(invalidateSpy).toHaveBeenCalledTimes(11);
     });
   });
 
