@@ -26,6 +26,11 @@ describe('VoicePresenceService', () => {
   let channelAccessService: Mocked<ChannelAccessService>;
   let livekitService: Mocked<LivekitService>;
   let mockDatabaseService: any;
+  /** Who LiveKit has in the room, in long-running sessions. */
+  const inRoom = (...userIds: string[]) =>
+    livekitService.roomSessions.mockResolvedValue(
+      new Map(userIds.map((id) => [id, { sid: `LK_${id}`, joinedAt: 0 }])),
+    );
 
   const mockPipeline = {
     set: jest.fn().mockReturnThis(),
@@ -36,7 +41,8 @@ describe('VoicePresenceService', () => {
   };
 
   // DM joins use MULTI: SET, SADD members, SADD user DMs, SCARD members.
-  // DM leaves use MULTI: DEL user, SREM members, SREM user DMs, SCARD members.
+  // DM leaves and expiries use a script (EVAL) that answers
+  // [removed, ended, call id, call start].
   const mockMulti = {
     set: jest.fn().mockReturnThis(),
     sadd: jest.fn().mockReturnThis(),
@@ -61,6 +67,9 @@ describe('VoicePresenceService', () => {
     mget: jest.fn(),
     sadd: jest.fn(),
     srem: jest.fn(),
+    eval: jest.fn(),
+    sismember: jest.fn(),
+    scan: jest.fn(),
     pipeline: jest.fn(() => mockPipeline),
     multi: jest.fn(() => mockMulti),
   };
@@ -95,7 +104,7 @@ describe('VoicePresenceService', () => {
     channelAccessService = unitRef.get(ChannelAccessService);
     livekitService = unitRef.get(LivekitService);
     // Default: whoever refreshes is connected to the LiveKit room
-    livekitService.isParticipantInRoom.mockResolvedValue(true);
+    inRoom('user-123', 'user-1');
   });
 
   afterEach(() => {
@@ -106,6 +115,9 @@ describe('VoicePresenceService', () => {
   // test must not leak into the next one.
   beforeEach(() => {
     mockRedis.expire.mockReset();
+    mockRedis.smembers.mockReset().mockResolvedValue([]);
+    mockRedis.eval.mockReset().mockResolvedValue([1, 0]);
+    mockRedis.sismember.mockReset().mockResolvedValue(1);
   });
 
   it('should be defined', () => {
@@ -370,29 +382,21 @@ describe('VoicePresenceService', () => {
       expect(mockRedis.mget).not.toHaveBeenCalled();
     });
 
-    it('should clean up expired user data', async () => {
-      const channelId = 'channel-456';
-      const userIds = ['user-1', 'user-2'];
-
-      mockRedis.smembers.mockResolvedValue(userIds);
+    it('leaves expired users out without waiting for LiveKit', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1', 'user-2']);
       mockRedis.mget.mockResolvedValue([
-        JSON.stringify({
-          id: 'user-1',
-          username: 'user1',
-          joinedAt: new Date(),
-          isDeafened: false,
-        }),
+        JSON.stringify({ id: 'user-1', username: 'user1', joinedAt: 0 }),
         null, // User 2 data expired
       ]);
+      livekitService.roomSessions.mockReturnValue(new Promise(() => {}));
 
-      const result = await service.getChannelPresence(channelId);
+      const channel = await service.getChannelPresence('room');
+      const dm = await service.getDmPresence('room');
 
-      expect(result).toHaveLength(1);
-      expect(result[0].id).toBe('user-1');
-      expect(mockRedis.srem).toHaveBeenCalledWith(
-        expect.stringContaining(`voice_presence:channel:${channelId}:members`),
-        'user-2',
-      );
+      expect(channel.map((user) => user.id)).toEqual(['user-1']);
+      expect(dm.map((user) => user.id)).toEqual(['user-1']);
+      expect(livekitService.roomSessions).not.toHaveBeenCalled();
+      expect(mockRedis.eval).not.toHaveBeenCalled();
     });
 
     it('should sort users by join time', async () => {
@@ -632,6 +636,7 @@ describe('VoicePresenceService', () => {
         expect.any(String),
         'EX',
         90,
+        'NX',
       );
     });
 
@@ -687,16 +692,13 @@ describe('VoicePresenceService', () => {
       mockDatabaseService.directMessageGroupMember.findFirst.mockResolvedValue({
         id: 'member-1',
       });
-      livekitService.isParticipantInRoom.mockResolvedValue(false);
+      inRoom();
 
       await expect(
         service.refreshDmPresence(dmGroupId, userId),
       ).rejects.toBeInstanceOf(ConflictException);
 
-      expect(livekitService.isParticipantInRoom).toHaveBeenCalledWith(
-        dmGroupId,
-        userId,
-      );
+      expect(livekitService.roomSessions).toHaveBeenCalledWith(dmGroupId);
       expect(mockDatabaseService.user.findUnique).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
@@ -709,7 +711,7 @@ describe('VoicePresenceService', () => {
       mockDatabaseService.directMessageGroupMember.findFirst.mockResolvedValue({
         id: 'member-1',
       });
-      livekitService.isParticipantInRoom.mockResolvedValue(null);
+      livekitService.roomSessions.mockResolvedValue(null);
       mockRedis.get.mockResolvedValue(null);
       mockDatabaseService.user.findUnique.mockResolvedValue({
         id: userId,
@@ -744,9 +746,159 @@ describe('VoicePresenceService', () => {
     });
   });
 
-  describe('cleanupExpiredPresence', () => {
-    it('should execute without errors', () => {
-      expect(() => service.cleanupExpiredPresence()).not.toThrow();
+  describe('presence that expired', () => {
+    beforeEach(() => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValue([null]);
+      mockRedis.eval.mockReset().mockResolvedValue(1);
+    });
+
+    /** The reconcile, with one channel to look at. */
+    const scan = () => {
+      mockRedis.scan.mockResolvedValue([
+        '0',
+        ['voice_presence:channel:ch:members'],
+      ]);
+      return service.reconcileExpiredPresence();
+    };
+
+    it('asks LiveKit once for all the expired members of a room', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1', 'user-2', 'user-3']);
+      mockRedis.mget.mockResolvedValue([null, null, null]);
+      inRoom('user-2');
+
+      await scan();
+
+      expect(livekitService.roomSessions.mock.calls).toEqual([['ch']]);
+      expect(left().map(([, , payload]) => payload)).toEqual([
+        expect.objectContaining({ userId: 'user-1' }),
+        expect.objectContaining({ userId: 'user-3' }),
+      ]);
+    });
+
+    it('does not start a scan while one is running', async () => {
+      let answer!: (value: null) => void;
+      livekitService.roomSessions.mockReturnValue(
+        new Promise((resolve) => (answer = resolve)),
+      );
+      mockRedis.scan.mockClear();
+
+      const first = scan();
+      await scan();
+      expect(mockRedis.scan).toHaveBeenCalledTimes(1);
+
+      answer(null);
+      await first;
+      await scan();
+      expect(mockRedis.scan).toHaveBeenCalledTimes(2);
+    });
+
+    const left = () =>
+      websocketService.sendToRoom.mock.calls.filter(
+        ([, event]) => event === ServerEvents.VOICE_CHANNEL_USER_LEFT,
+      );
+
+    it.each([
+      ['has them in the room', () => inRoom('user-1')],
+      [
+        'cannot be asked',
+        () => livekitService.roomSessions.mockResolvedValue(null),
+      ],
+    ])('keeps a member when LiveKit %s', async (_, answer) => {
+      answer();
+
+      await scan();
+
+      expect(mockRedis.eval).not.toHaveBeenCalled();
+      expect(left()).toHaveLength(0);
+    });
+
+    it('says nothing when another replica or a rejoin got there first', async () => {
+      inRoom();
+      mockRedis.eval.mockResolvedValue(0);
+
+      await scan();
+
+      expect(left()).toHaveLength(0);
+      expect(eventEmitter.emit).not.toHaveBeenCalled();
+    });
+
+    it('is removed and announced by a leave, without asking LiveKit', async () => {
+      mockRedis.get.mockResolvedValue(null);
+
+      await service.leaveVoiceChannel('ch', 'user-1');
+
+      expect(livekitService.roomSessions).not.toHaveBeenCalled();
+      expect(left()).toHaveLength(1);
+    });
+
+    it('is not restored by a heartbeat once LiveKit says they left', async () => {
+      mockRedis.expire.mockResolvedValue(0);
+      inRoom();
+
+      await service.refreshPresence('ch', 'user-1');
+
+      expect(mockRedis.pipeline).not.toHaveBeenCalled();
+      expect(left()).toHaveLength(1);
+    });
+
+    it('is restored by a heartbeat when LiveKit cannot be asked', async () => {
+      mockRedis.expire.mockResolvedValue(0);
+      mockRedis.get.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        username: 'u',
+      });
+      livekitService.roomSessions.mockResolvedValue(null);
+
+      await service.refreshPresence('ch', 'user-1');
+
+      expect(mockPipeline.sadd).toHaveBeenCalledWith(
+        'voice_presence:channel:ch:members',
+        'user-1',
+      );
+    });
+
+    it.each([
+      ['rings for a new session even if LiveKit has the caller', false],
+      ['keeps the entry a heartbeat is restoring', true],
+    ])('on a DM join: %s', async (_, restoring) => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValue([null]);
+      mockRedis.get.mockResolvedValue(null);
+      mockRedis.expire.mockResolvedValue(0);
+      mockDatabaseService.directMessageGroupMember.findFirst.mockResolvedValue({
+        id: 'm',
+      });
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
+        id: 'd',
+        isGroup: false,
+        members: [],
+      });
+      mockDatabaseService.userBlock.findFirst.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        username: 'u',
+      });
+
+      if (restoring) await service.refreshDmPresence('d', 'user-1');
+      else await service.handleWebhookParticipantJoined('d', 'user-1');
+
+      expect(mockRedis.eval).toHaveBeenCalledTimes(restoring ? 0 : 1);
+    });
+
+    it('is found by the reconcile in channels and DM calls', async () => {
+      mockRedis.scan
+        .mockResolvedValueOnce(['7', ['voice_presence:channel:ch:members']])
+        .mockResolvedValueOnce(['0', ['dm_voice_presence:dm:d:members']]);
+      mockRedis.smembers.mockResolvedValue([]);
+
+      await service.reconcileExpiredPresence();
+
+      expect(mockRedis.smembers.mock.calls).toEqual([
+        ['voice_presence:channel:ch:members'],
+        ['dm_voice_presence:dm:d:members'],
+      ]);
     });
   });
 
@@ -1028,10 +1180,18 @@ describe('VoicePresenceService', () => {
 
       await service.leaveDmVoice(dmGroupId, userId);
 
-      expect(mockRedis.multi).toHaveBeenCalled();
-      expect(mockMulti.srem).toHaveBeenCalledWith(
+      expect(mockRedis.eval).toHaveBeenCalledWith(
+        expect.any(String),
+        6,
+        `dm_voice_presence:user:${dmGroupId}:${userId}`,
         `dm_voice_presence:dm:${dmGroupId}:members`,
+        `dm_voice_presence:user_dms:${userId}`,
+        `dm_voice_presence:call_id:${dmGroupId}`,
+        `dm_voice_presence:call_start:${dmGroupId}`,
+        `dm_voice_presence:declines:${dmGroupId}`,
         userId,
+        dmGroupId,
+        JSON.stringify(userData),
       );
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         `dm:${dmGroupId}`,
@@ -1042,7 +1202,7 @@ describe('VoicePresenceService', () => {
           user: userData,
         },
       );
-      // Someone else is still in the call (default SCARD is 1)
+      // Someone else is still in the call (the script's default answer)
       expect(websocketService.sendToRoom).not.toHaveBeenCalledWith(
         `dm:${dmGroupId}`,
         ServerEvents.DM_VOICE_CALL_ENDED,
@@ -1058,7 +1218,7 @@ describe('VoicePresenceService', () => {
 
       await service.leaveDmVoice(dmGroupId, userId);
 
-      expect(mockRedis.multi).not.toHaveBeenCalled();
+      expect(mockRedis.eval).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -1073,13 +1233,7 @@ describe('VoicePresenceService', () => {
           isDeafened: false,
         }),
       );
-      // DEL, SREM members, SREM user DMs, SCARD -> nothing left
-      mockMulti.exec.mockResolvedValueOnce([
-        [null, 1],
-        [null, 1],
-        [null, 1],
-        [null, 0],
-      ]);
+      mockRedis.eval.mockResolvedValueOnce([1, 1, null, null]);
 
       await service.leaveDmVoice(dmGroupId, userId);
 
@@ -1088,18 +1242,12 @@ describe('VoicePresenceService', () => {
         ServerEvents.DM_VOICE_CALL_ENDED,
         { dmGroupId },
       );
-      // The call's declines and its id die with it
-      expect(mockRedis.del).toHaveBeenCalledWith(
-        `dm_voice_presence:declines:${dmGroupId}`,
-        `dm_voice_presence:call_id:${dmGroupId}`,
-        `dm_voice_presence:call_start:${dmGroupId}`,
-      );
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
       });
     });
 
-    it('says which call ended, read in the same transaction as the leave', async () => {
+    it('says which call ended, as the removal read it', async () => {
       const dmGroupId = 'dm-which';
       const userId = 'user-123';
       mockRedis.get.mockResolvedValueOnce(
@@ -1110,21 +1258,15 @@ describe('VoicePresenceService', () => {
           isDeafened: false,
         }),
       );
-      // DEL, SREM members, SREM user DMs, SCARD, MGET call id and start
-      mockMulti.exec.mockResolvedValueOnce([
-        [null, 1],
-        [null, 1],
-        [null, 1],
-        [null, 0],
-        [null, ['call-1', 'call-1:1700000000000']],
+      mockRedis.eval.mockResolvedValueOnce([
+        1,
+        1,
+        'call-1',
+        'call-1:1700000000000',
       ]);
 
       await service.leaveDmVoice(dmGroupId, userId);
 
-      expect(mockMulti.mget).toHaveBeenCalledWith([
-        `dm_voice_presence:call_id:${dmGroupId}`,
-        `dm_voice_presence:call_start:${dmGroupId}`,
-      ]);
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
         startedAt: 1_700_000_000_000,
@@ -1142,12 +1284,7 @@ describe('VoicePresenceService', () => {
           isDeafened: false,
         }),
       );
-      mockMulti.exec.mockResolvedValueOnce([
-        [null, 1],
-        [null, 1],
-        [null, 1],
-        [null, 0],
-      ]);
+      mockRedis.eval.mockResolvedValueOnce([1, 1, null, null]);
 
       await service.leaveDmVoice(dmGroupId, userId);
       // A second participant_left for someone already gone changes nothing
@@ -1617,6 +1754,7 @@ describe('VoicePresenceService', () => {
       mockRedis.multi.mockImplementation(() => {
         let ops: Array<() => [null, unknown]> = [];
         const chain = {
+          eval: jest.fn(),
           set: jest.fn(),
           sadd: jest.fn(),
           srem: jest.fn(),
@@ -1717,13 +1855,7 @@ describe('VoicePresenceService', () => {
 
       await service.handleWebhookParticipantLeft(dmGroupId, mockUser.id);
 
-      expect(mockMulti.del).toHaveBeenCalledWith(
-        `dm_voice_presence:user:${dmGroupId}:${mockUser.id}`,
-      );
-      expect(mockMulti.srem).toHaveBeenCalledWith(
-        `dm_voice_presence:dm:${dmGroupId}:members`,
-        mockUser.id,
-      );
+      expect(mockRedis.eval).toHaveBeenCalledTimes(1);
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         `dm:${dmGroupId}`,
         ServerEvents.DM_VOICE_USER_LEFT,
@@ -1821,7 +1953,8 @@ describe('VoicePresenceService', () => {
       });
     });
 
-    it('keeps the old behaviour when no sid is stored (REST-only presence)', async () => {
+    it('asks LiveKit when no sid is stored (REST-only presence)', async () => {
+      inRoom();
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue(null);
       mockRedis.get.mockResolvedValue(storedPresence());
 
@@ -1858,13 +1991,9 @@ describe('VoicePresenceService', () => {
       });
       mockRedis.get.mockResolvedValue(storedPresence('LK_new'));
 
-      mockMulti.del.mockClear();
-      mockMulti.srem.mockClear();
-
       await service.handleWebhookParticipantLeft(dmGroupId, userId, 'LK_old');
 
-      expect(mockMulti.del).not.toHaveBeenCalled();
-      expect(mockMulti.srem).not.toHaveBeenCalled();
+      expect(mockRedis.eval).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
 
@@ -1894,13 +2023,9 @@ describe('VoicePresenceService', () => {
       mockRedis.get.mockResolvedValue(updatedRecord);
       mockPipeline.del.mockClear();
 
-      mockMulti.del.mockClear();
-      mockMulti.srem.mockClear();
-
       await service.handleWebhookParticipantLeft(dmGroupId, userId, 'LK_old');
 
-      expect(mockMulti.del).not.toHaveBeenCalled();
-      expect(mockMulti.srem).not.toHaveBeenCalled();
+      expect(mockRedis.eval).not.toHaveBeenCalled();
       expect(websocketService.sendToRoom).not.toHaveBeenCalled();
     });
   });
@@ -1970,67 +2095,6 @@ describe('VoicePresenceService', () => {
       expect(mockRedis.mget).not.toHaveBeenCalled();
     });
 
-    it('should clean up expired DM user data', async () => {
-      const dmGroupId = 'dm-group-456';
-      const userIds = ['user-1', 'user-2'];
-
-      mockRedis.smembers.mockResolvedValue(userIds);
-      mockRedis.mget.mockResolvedValue([
-        JSON.stringify({
-          id: 'user-1',
-          username: 'user1',
-          joinedAt: new Date(),
-          isDeafened: false,
-        }),
-        null, // User 2 data expired
-      ]);
-
-      const result = await service.getDmPresence(dmGroupId);
-
-      expect(result).toHaveLength(1);
-      expect(result[0].id).toBe('user-1');
-      expect(mockMulti.srem).toHaveBeenCalledWith(
-        expect.stringContaining(`dm_voice_presence:dm:${dmGroupId}:members`),
-        'user-2',
-      );
-    });
-
-    it('ends the call once when every presence has expired', async () => {
-      const dmGroupId = 'dm-all-expired';
-
-      mockRedis.smembers.mockResolvedValue(['user-1']);
-      mockRedis.mget.mockResolvedValue([null]);
-      // The cleanup SREM removed the last member, nothing is left, and MGET
-      // reads the call's id and start
-      mockMulti.exec.mockResolvedValueOnce([
-        [null, 1],
-        [null, 0],
-        [null, ['call-1', 'call-1:1700000000000']],
-      ]);
-
-      const result = await service.getDmPresence(dmGroupId);
-
-      expect(result).toEqual([]);
-      const ended = websocketService.sendToRoom.mock.calls.filter(
-        ([, event]) => event === ServerEvents.DM_VOICE_CALL_ENDED,
-      );
-      expect(ended).toHaveLength(1);
-      expect(ended[0]).toEqual([
-        `dm:${dmGroupId}`,
-        expect.anything(),
-        { dmGroupId },
-      ]);
-      expect(mockRedis.del).toHaveBeenCalledWith(
-        `dm_voice_presence:declines:${dmGroupId}`,
-        `dm_voice_presence:call_id:${dmGroupId}`,
-        `dm_voice_presence:call_start:${dmGroupId}`,
-      );
-      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
-        dmGroupId,
-        startedAt: 1_700_000_000_000,
-      });
-    });
-
     it.each([
       // An old backend started this call: it wrote the id, not the start
       ['another call', ['call-2', 'call-1:1700000000000'], {}],
@@ -2044,15 +2108,16 @@ describe('VoicePresenceService', () => {
     ])('names the ended call with %s stored', async (_, stored, named) => {
       const dmGroupId = 'dm-stored';
 
+      mockRedis.scan.mockResolvedValueOnce([
+        '0',
+        [`dm_voice_presence:dm:${dmGroupId}:members`],
+      ]);
+      inRoom();
       mockRedis.smembers.mockResolvedValue(['user-1']);
       mockRedis.mget.mockResolvedValueOnce([null]);
-      mockMulti.exec.mockResolvedValueOnce([
-        [null, 1],
-        [null, 0],
-        [null, stored],
-      ]);
+      mockRedis.eval.mockResolvedValueOnce([1, 1, ...stored]);
 
-      await service.getDmPresence(dmGroupId);
+      await service.reconcileExpiredPresence();
 
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,

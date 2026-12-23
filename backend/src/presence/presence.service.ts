@@ -3,6 +3,8 @@ import { REDIS_CLIENT } from '@/redis/redis.constants';
 import Redis from 'ioredis';
 import { DatabaseService } from '@/database/database.service';
 import { RoomName } from '@/common/utils/room-name.util';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { ServerEvents } from '@semaphore-chat/shared';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import type { CommunityPresenceResponseDto } from './dto/presence-response.dto';
 import type { PresenceStatus } from '@/common/enums/swagger-enums';
@@ -80,6 +82,21 @@ redis.call('EXPIRE', statusKey, ttlSeconds)
 return {status, previous}
 `;
 
+/**
+ * Atomically take a user whose presence expired out of the online set. A
+ * heartbeat that got in first wins, and only one replica is told 1.
+ *
+ * KEYS: presence, seen, online set, connections, idle, status
+ * ARGV: oldest live heartbeat, userId
+ */
+const EXPIRE_USER_SCRIPT = `
+if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
+if redis.call('ZCOUNT', KEYS[2], ARGV[1], '+inf') > 0 then return 0 end
+if redis.call('SREM', KEYS[3], ARGV[2]) == 0 then return 0 end
+redis.call('DEL', KEYS[2], KEYS[4], KEYS[5], KEYS[6])
+return 1
+`;
+
 /** How long every live connection must stay idle before the user shows idle. */
 export const IDLE_DISPLAY_GRACE_MS = 5 * 60_000;
 
@@ -124,6 +141,7 @@ export class PresenceService {
   constructor(
     @Inject(REDIS_CLIENT) private readonly redis: Redis,
     private readonly databaseService: DatabaseService,
+    private readonly websocketService: WebsocketService,
   ) {}
 
   /** The idle-display grace: PRESENCE_IDLE_GRACE_MS when valid, else 5 minutes. */
@@ -639,10 +657,9 @@ export class PresenceService {
   }
 
   /**
-   * Remove users from the online set whose TTL has expired.
-   * Runs every minute.
-   * Note: With connection tracking, this is less critical as cleanup happens
-   * automatically when connections are removed.
+   * Remove users from the online set whose TTL has expired, and tell the
+   * people who can see them: a backend that died never ran the disconnect.
+   * Runs every minute, safely on every replica.
    */
   @Cron(CronExpression.EVERY_MINUTE)
   async cleanupExpired(): Promise<void> {
@@ -653,24 +670,50 @@ export class PresenceService {
       const presenceExists = await this.redis.get(
         USER_PRESENCE_KEY_PREFIX + userId,
       );
+      if (presenceExists) continue;
 
-      if (!presenceExists) {
-        // A live connection seen by a replica still writing seen keys means the
-        // user is not gone; skip them rather than deleting their keys.
-        const liveSeen = await this.redis.zcount(
-          USER_SEEN_KEY_PREFIX + userId,
-          Date.now() - STALE_AFTER_MS,
-          '+inf',
+      // A live connection seen by a replica still writing seen keys means the
+      // user is not gone: the script leaves their keys alone.
+      const removed = await this.redis.eval(
+        EXPIRE_USER_SCRIPT,
+        6,
+        USER_PRESENCE_KEY_PREFIX + userId,
+        USER_SEEN_KEY_PREFIX + userId,
+        ONLINE_USERS_SET,
+        USER_CONNECTIONS_KEY_PREFIX + userId,
+        USER_IDLE_KEY_PREFIX + userId,
+        USER_STATUS_KEY_PREFIX + userId,
+        String(Date.now() - STALE_AFTER_MS),
+        userId,
+      );
+      if (removed !== 1) continue;
+
+      try {
+        await this.announceExpired(userId);
+      } catch (error) {
+        this.logger.error(
+          `Failed to announce that user ${userId} went offline`,
+          error instanceof Error ? error.stack : String(error),
         );
-        if (liveSeen > 0) continue;
-
-        // Presence expired but user is still in set - clean up
-        await this.redis.srem(ONLINE_USERS_SET, userId);
-        await this.redis.del(USER_CONNECTIONS_KEY_PREFIX + userId);
-        await this.redis.del(USER_IDLE_KEY_PREFIX + userId);
-        await this.redis.del(USER_SEEN_KEY_PREFIX + userId);
-        await this.redis.del(USER_STATUS_KEY_PREFIX + userId);
       }
     }
+  }
+
+  private async announceExpired(userId: string): Promise<void> {
+    const user = await this.databaseService.user.findUnique({
+      where: { id: userId },
+      select: { username: true, displayName: true, avatarUrl: true },
+    });
+    if (!user) return;
+    const rooms = await this.presenceAudienceRooms(userId);
+    // They may have reconnected during the lookups
+    if (rooms.length === 0 || (await this.isOnline(userId))) return;
+    this.websocketService.sendToRooms(rooms, ServerEvents.USER_OFFLINE, {
+      userId,
+      username: user.username,
+      displayName: user.displayName,
+      avatarUrl: user.avatarUrl,
+      status: 'offline',
+    });
   }
 }

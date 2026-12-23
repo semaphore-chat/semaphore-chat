@@ -8,15 +8,18 @@ import {
 import { REDIS_CLIENT } from '@/redis/redis.constants';
 import { DatabaseService } from '@/database/database.service';
 import { RoomName } from '@/common/utils/room-name.util';
+import { WebsocketService } from '@/websocket/websocket.service';
+import { ServerEvents } from '@semaphore-chat/shared';
 
 describe('PresenceService', () => {
   let service: PresenceService;
+  let websocketService: { sendToRooms: jest.Mock };
   let mockRedis: Record<string, jest.Mock>;
   let mockDb: {
     membership: { findMany: jest.Mock };
     directMessageGroupMember: { findMany: jest.Mock };
     friendship: { findMany: jest.Mock };
-    user: { updateMany: jest.Mock };
+    user: { updateMany: jest.Mock; findUnique: jest.Mock };
   };
 
   beforeEach(async () => {
@@ -50,10 +53,13 @@ describe('PresenceService', () => {
       membership: { findMany: jest.fn().mockResolvedValue([]) },
       directMessageGroupMember: { findMany: jest.fn().mockResolvedValue([]) },
       friendship: { findMany: jest.fn().mockResolvedValue([]) },
-      user: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+      user: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUnique: jest.fn(),
+      },
     };
 
-    const { unit } = await TestBed.solitary(PresenceService)
+    const { unit, unitRef } = await TestBed.solitary(PresenceService)
       .mock(REDIS_CLIENT)
       .final(mockRedis)
       .mock(DatabaseService)
@@ -61,6 +67,7 @@ describe('PresenceService', () => {
       .compile();
 
     service = unit;
+    websocketService = unitRef.get(WebsocketService);
   });
 
   afterEach(() => {
@@ -449,41 +456,67 @@ describe('PresenceService', () => {
   });
 
   describe('cleanupExpired', () => {
-    it('should remove users with expired presence keys', async () => {
-      const onlineUsers = ['user-1', 'user-2', 'user-3'];
-
-      mockRedis.smembers.mockResolvedValue(onlineUsers);
-      mockRedis.get
-        .mockResolvedValueOnce('1') // user-1 still has presence
-        .mockResolvedValueOnce(null) // user-2 expired
-        .mockResolvedValueOnce('1'); // user-3 still has presence
-
-      mockRedis.srem.mockResolvedValue(1);
-      mockRedis.del.mockResolvedValue(1);
-
-      await service.cleanupExpired();
-
-      // Should only remove user-2
-      expect(mockRedis.srem).toHaveBeenCalledWith(
-        'presence:online-users',
-        'user-2',
-      );
-      expect(mockRedis.del).toHaveBeenCalledWith('presence:connections:user-2');
-      expect(mockRedis.del).toHaveBeenCalledWith('presence:seen:user-2');
-      expect(mockRedis.del).toHaveBeenCalledWith('presence:status:user-2');
-      expect(mockRedis.srem).toHaveBeenCalledTimes(1);
+    beforeEach(() => {
+      mockDb.user.findUnique.mockResolvedValue({
+        username: 'gone',
+        displayName: 'Gone',
+        avatarUrl: null,
+      });
+      mockDb.membership.findMany.mockResolvedValue([{ communityId: 'c1' }]);
     });
 
-    it('should not remove any users when all have valid presence', async () => {
-      const onlineUsers = ['user-1', 'user-2'];
-
-      mockRedis.smembers.mockResolvedValue(onlineUsers);
-      mockRedis.get.mockResolvedValueOnce('1').mockResolvedValueOnce('1');
+    it('expires only the users whose presence key is gone, and says so', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1', 'user-2']);
+      mockRedis.get.mockImplementation((key: string) =>
+        Promise.resolve(key === 'presence:user:user-1' ? '1' : null),
+      );
+      mockRedis.eval.mockResolvedValue(1);
 
       await service.cleanupExpired();
 
-      expect(mockRedis.srem).not.toHaveBeenCalled();
-      expect(mockRedis.del).not.toHaveBeenCalled();
+      expect(mockRedis.eval).toHaveBeenCalledTimes(1);
+      expect(websocketService.sendToRooms).toHaveBeenCalledWith(
+        [RoomName.community('c1')],
+        ServerEvents.USER_OFFLINE,
+        {
+          userId: 'user-2',
+          username: 'gone',
+          displayName: 'Gone',
+          avatarUrl: null,
+          status: 'offline',
+        },
+      );
+    });
+
+    it('says nothing when the script kept or another replica removed them', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.get.mockResolvedValue(null);
+      mockRedis.eval.mockResolvedValue(0);
+
+      await service.cleanupExpired();
+
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
+    });
+
+    it('says nothing when they are back by the time it would', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.get.mockResolvedValueOnce(null).mockResolvedValue('1');
+      mockRedis.eval.mockResolvedValue(1);
+
+      await service.cleanupExpired();
+
+      expect(websocketService.sendToRooms).not.toHaveBeenCalled();
+    });
+
+    it('carries on when one announcement fails', async () => {
+      mockRedis.smembers.mockResolvedValue(['user-1', 'user-2']);
+      mockRedis.get.mockResolvedValue(null);
+      mockRedis.eval.mockResolvedValue(1);
+      mockDb.user.findUnique.mockRejectedValueOnce(new Error('db'));
+
+      await service.cleanupExpired();
+
+      expect(websocketService.sendToRooms).toHaveBeenCalledTimes(1);
     });
 
     it('should handle empty online users list', async () => {
@@ -492,23 +525,7 @@ describe('PresenceService', () => {
       await service.cleanupExpired();
 
       expect(mockRedis.get).not.toHaveBeenCalled();
-      expect(mockRedis.srem).not.toHaveBeenCalled();
-    });
-
-    it('skips a user whose seen key still has a live connection', async () => {
-      mockRedis.smembers.mockResolvedValue(['user-1']);
-      mockRedis.get.mockResolvedValue(null);
-      mockRedis.zcount.mockResolvedValue(1);
-
-      await service.cleanupExpired();
-
-      expect(mockRedis.zcount).toHaveBeenCalledWith(
-        'presence:seen:user-1',
-        expect.any(Number),
-        '+inf',
-      );
-      expect(mockRedis.srem).not.toHaveBeenCalled();
-      expect(mockRedis.del).not.toHaveBeenCalled();
+      expect(mockRedis.eval).not.toHaveBeenCalled();
     });
   });
 

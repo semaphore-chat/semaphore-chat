@@ -199,6 +199,45 @@ describe('DM call ring pushes (e2e)', () => {
     expect(cancel.options).toMatchObject({ urgency: 'high', TTL: 86_400 });
   });
 
+  it('a call that replaces one that never ended rings, without cancelling itself', async () => {
+    await redis().del(`dm_call_push:cooldown:${carolAndAlice}`);
+    await voice.handleWebhookParticipantJoined(carolAndAlice, f.id.alice);
+    await waitFor(() => sentTo('carol', 'DM_CALL_RING').length === 1);
+    // Alice's client dies and nothing says so; she calls again later
+    const crash = async () => {
+      await redis().del(
+        `dm_voice_presence:user:${carolAndAlice}:${f.id.alice}`,
+        `dm_call_push:cooldown:${carolAndAlice}`,
+      );
+      sendNotification.mockClear();
+    };
+    await crash();
+
+    await voice.handleWebhookParticipantJoined(carolAndAlice, f.id.alice);
+    await waitFor(() => sentTo('carol', 'DM_CALL_RING').length === 1);
+    expect(sentTo('carol', 'DM_CALL_CANCEL')).toHaveLength(0);
+
+    // The new ring doesn't reach carol: the old one must still stop
+    await crash();
+    await f.db.userNotificationSettings.upsert({
+      where: { userId: f.id.carol },
+      create: { userId: f.id.carol, dmNotifications: false },
+      update: { dmNotifications: false },
+    });
+    await voice.handleWebhookParticipantJoined(carolAndAlice, f.id.alice);
+    await waitFor(() => sentTo('carol', 'DM_CALL_CANCEL').length === 1);
+    expect(sentTo('carol', 'DM_CALL_RING')).toHaveLength(0);
+    expect(
+      typeof sentTo('carol', 'DM_CALL_CANCEL')[0].payload.data.startedAt,
+    ).toBe('number');
+
+    await f.db.userNotificationSettings.update({
+      where: { userId: f.id.carol },
+      data: { dmNotifications: true },
+    });
+    await voice.handleWebhookParticipantLeft(carolAndAlice, f.id.alice);
+  });
+
   it('does not ring a member who blocked the caller', async () => {
     await f.db.userBlock.create({
       data: { blockerId: f.id.carol, blockedId: f.id.alice },

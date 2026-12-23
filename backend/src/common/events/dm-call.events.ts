@@ -21,6 +21,11 @@ export interface DmCallStartedEvent {
     username: string;
     displayName: string | null;
   };
+  /**
+   * The call this one replaces, when it never ended cleanly. No DM_CALL_ENDED
+   * goes out for it: whoever isn't rung again must be told it ended.
+   */
+  replaced?: { startedAt?: number };
 }
 
 /** A member other than the starter joined a running DM call. */
