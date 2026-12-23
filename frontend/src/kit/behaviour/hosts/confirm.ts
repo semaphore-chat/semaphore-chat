@@ -31,6 +31,11 @@ export interface ConfirmDestructiveOptions {
   errorMessage?: (error: unknown) => string;
   /** The text shown when `run` does not answer in time. Default: `TIMEOUT_MESSAGE`. */
   timeoutMessage?: string;
+  /**
+   * A typed confirmation: the confirm button works only once `phrase` is typed into a field labelled `label`.
+   * The hook holds what is typed and clears it each time the dialog opens.
+   */
+  phrase?: { phrase: string; label: string };
   /** Called after the dialog has closed and focus has gone back, when `run` succeeded. */
   onDone?: () => void;
   /** How long `run` may take before it counts as failed. Default 30 000. */
@@ -231,6 +236,7 @@ export function useConfirmDestructive(options: ConfirmDestructiveOptions): Confi
   });
   const { machine } = controller;
   const state = useSyncExternalStore(machine.subscribe, machine.getState);
+  const [typed, setTyped] = useState('');
 
   useLayoutEffect(() => {
     controller.setOptions(options);
@@ -253,6 +259,12 @@ export function useConfirmDestructive(options: ConfirmDestructiveOptions): Confi
     onConfirm: handlers.confirm,
     onCancel: handlers.cancel,
     onPresence: handlers.presence,
+    phrase: options.phrase && { ...options.phrase, typed, onTyped: setTyped },
   });
-  return { request: handlers.request, dialog, phase: state.phase };
+  // Stable, as `handlers.request`: a new confirmation starts with an empty field.
+  const [request] = useState(() => () => {
+    if (machine.getState().phase === 'idle') setTyped('');
+    handlers.request();
+  });
+  return { request, dialog, phase: state.phase };
 }

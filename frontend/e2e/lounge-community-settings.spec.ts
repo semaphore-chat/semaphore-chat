@@ -272,7 +272,7 @@ test.describe('The Lounge community settings', () => {
       const dialog = page.getByRole('dialog', { name: `Delete ${doomed.name}?` });
       const confirm = dialog.getByRole('button', { name: 'Delete community' });
       await expect(confirm).toBeDisabled();
-      await dialog.getByRole('textbox', { name: /Type the community's name/ }).fill(doomed.name);
+      await dialog.getByRole('textbox', { name: /Community name/ }).fill(doomed.name);
       await shot(page, testInfo, 'delete-community');
       await confirm.click();
       await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);

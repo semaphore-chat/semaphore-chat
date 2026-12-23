@@ -29,7 +29,7 @@ import { CustomEmojiSection } from './communitySettings/CustomEmojiSection';
 import { SoundboardSection } from './communitySettings/SoundboardSection';
 import { MentionGroupsSection } from './communitySettings/MentionGroupsSection';
 import { ModerationSection } from './communitySettings/ModerationSection';
-import { DeleteCommunityDialog } from './communitySettings/DeleteCommunityDialog';
+import { useDeleteCommunityConfirm } from './communitySettings/DeleteCommunityDialog';
 import { convertedSectionFor, visibleSections } from './communitySettings/sections';
 
 /** Where Back leaves to: where settings were opened from, if that is in this community; else the community. */
@@ -63,7 +63,23 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
   const access = useCommunitySettingsAccess(communityId);
   const activeCall = useActiveChannelCall();
   const phone = useWidthRange() === 'phone';
-  const [deleting, setDeleting] = useState(false);
+  const name = community?.name ?? null;
+  // Kept while the delete works, should the community's record go first.
+  const [lastName, setLastName] = useState(name);
+  if (name !== null && name !== lastName) setLastName(name);
+  const deletedName = name ?? lastName ?? '';
+  const remove = useDeleteCommunityConfirm({
+    communityId,
+    name: deletedName,
+    onDeleted: () => {
+      // The community's records go, but its LiveKit room does not: hang up first if this tab is in it.
+      if (activeCall?.communityId === communityId) activeCall.leave();
+      forgetSettingsReturn();
+      toasts.show({ id: 'community-deleted', tone: 'positive', message: `Deleted ${deletedName}` });
+      // As Leave community: once the closed dialog's history entry is gone.
+      navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
+    },
+  });
   // After the frame noted this path (its layout effect), so the path before it is where settings were opened from.
   useEffect(() => noteSettingsEntry(), []);
   useScreenEscape(() => {
@@ -79,7 +95,6 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
   const current = convertedSectionFor(params.section, access);
   // The list path names no section: a phone shows only the list, so nothing is chosen.
   const chosen = params.section !== undefined || !phone;
-  const name = community?.name ?? null;
 
   return (
     <Stack gap="xs">
@@ -95,27 +110,11 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
           />
         ))}
       {access.ready && access.deleteCommunity && name !== null && (
-        <>
-          <Button variant="quietDanger" startIcon={<Icon name="Trash2" size="sm" />} onClick={() => setDeleting(true)}>
-            Delete community
-          </Button>
-          <DeleteCommunityDialog
-            communityId={communityId}
-            name={name}
-            open={deleting}
-            onClose={() => setDeleting(false)}
-            onDeleted={() => {
-              // The community's records go, but its LiveKit room does not: hang up first if this tab is in it.
-              if (activeCall?.communityId === communityId) activeCall.leave();
-              setDeleting(false);
-              forgetSettingsReturn();
-              toasts.show({ id: 'community-deleted', tone: 'positive', message: `Deleted ${name}` });
-              // As Leave community: once the closed dialog's history entry is gone.
-              navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
-            }}
-          />
-        </>
+        <Button variant="quietDanger" startIcon={<Icon name="Trash2" size="sm" />} onClick={remove.request}>
+          Delete community
+        </Button>
       )}
+      {remove.dialog}
     </Stack>
   );
 }

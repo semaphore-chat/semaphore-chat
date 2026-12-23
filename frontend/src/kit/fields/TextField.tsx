@@ -25,6 +25,8 @@ export interface TextFieldProps {
   helper?: string;
   /** An error message. Marks the field invalid and replaces the helper. */
   error?: string;
+  /** The id of text elsewhere on the screen that describes the field, read with the helper or error. */
+  describedBy?: string;
   required?: boolean;
   disabled?: boolean;
   /** Hides the label visually; it still names the field. */
@@ -59,6 +61,7 @@ export function TextField({
   placeholder,
   helper,
   error,
+  describedBy: describedByElsewhere,
   required = false,
   disabled = false,
   labelHidden = false,
@@ -120,7 +123,7 @@ export function TextField({
             maxLength,
             spellCheck,
             'aria-invalid': invalid ? true : undefined,
-            'aria-describedby': describedBy,
+            'aria-describedby': [describedByElsewhere, describedBy].filter(Boolean).join(' ') || undefined,
             'aria-required': required ? true : undefined,
           }}
           $error={invalid}

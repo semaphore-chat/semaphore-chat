@@ -67,8 +67,8 @@ pub use assets::{UiAssets, icon_path};
 pub(crate) use behaviour::list_focus;
 pub use behaviour::{
     Announcer, BehaviourHost, BehaviourRoot, CloseReason, ConfirmDestructive, ConfirmDialog,
-    ConfirmOptions, LayerKind, LoadResult, LoadState, LoadStateView, Politeness, ToastRegion,
-    ToastRequest, Toasts, announce, confirm_destructive, escape_open_layer, layer_open,
+    ConfirmOptions, ConfirmPhrase, ConfirmView, LayerKind, LoadResult, LoadState, LoadStateView, Politeness, ToastRegion,
+    ToastRequest, Toasts, announce, confirm_destructive, confirms_phrase, escape_open_layer, layer_open,
     screen_escape, screen_focus_target, use_load_state,
 };
 pub use bus::{emit_core_event, on_core_event};

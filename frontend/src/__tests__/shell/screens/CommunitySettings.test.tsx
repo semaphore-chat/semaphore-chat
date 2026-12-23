@@ -19,7 +19,6 @@ import {
   communitySettingsSectionScreen,
 } from '../../../shell/lounge/screens/CommunitySettingsScreen';
 import { expiryText, fromNow, usesText } from '../../../shell/lounge/screens/communitySettings/InvitesSection';
-import { nameConfirmed } from '../../../shell/lounge/screens/communitySettings/DeleteCommunityDialog';
 import { communityControllerFindOneQueryKey } from '../../../api-client/@tanstack/react-query.gen';
 import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
@@ -474,9 +473,9 @@ describe('Community settings: Delete community', () => {
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
     const confirm = within(dialog).getByRole('button', { name: 'Delete community' });
     expect(confirm).toBeDisabled();
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch');
     expect(confirm).toBeDisabled();
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), ' Co-op');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), ' Co-op');
     expect(confirm).toBeEnabled();
     await user.click(confirm);
     await waitFor(() => expect(requests).toEqual([{ method: 'DELETE', path: 'community' }]));
@@ -498,7 +497,7 @@ describe('Community settings: Delete community', () => {
     const { user } = renderAt('/community/c-1/settings/overview');
     await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch Co-op');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch Co-op');
     await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
     await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
     expect(leave).toHaveBeenCalledTimes(1);
@@ -510,15 +509,32 @@ describe('Community settings: Delete community', () => {
     const { user } = renderAt('/community/c-1/settings/overview');
     await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
-    await user.type(within(dialog).getByRole('textbox', { name: /Type the community's name/ }), 'Couch Co-op');
+    await user.type(within(dialog).getByRole('textbox', { name: 'Community name' }), 'Couch Co-op');
     await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
     await waitFor(() => expect(where()).toHaveTextContent(/^\/$/));
     expect(leave).not.toHaveBeenCalled();
   });
 
-  it('matches the typed name after NFC, so a decomposed accent confirms', () => {
-    expect(nameConfirmed('Cafe\u0301', 'Café')).toBe(true);
-    expect(nameConfirmed('Café', 'Café')).toBe(true);
-    expect(nameConfirmed('', '')).toBe(false);
+  it('focuses the field, confirms with Enter once the name matches, and keeps the typed text when it fails', async () => {
+    server.use(
+      http.delete(`${API}/community/c-1`, () => new HttpResponse(null, { status: 500 })),
+    );
+    const { user } = renderAt('/community/c-1/settings/overview');
+    await user.click(await within(nav()).findByRole('button', { name: 'Delete community' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
+    const field = within(dialog).getByRole('textbox', { name: 'Community name' });
+    await waitFor(() => expect(field).toHaveFocus());
+    expect(field).toHaveAccessibleDescription('Type \u201cCouch Co-op\u201d to confirm.');
+    await user.type(field, 'couch co-op{Enter}');
+    expect(dialog).not.toHaveTextContent("Couldn't delete the community");
+    await user.clear(field);
+    await user.type(field, '  Couch Co-op {Enter}');
+    await within(dialog).findByText("Couldn't delete the community. Try again.");
+    expect(field).toHaveValue('  Couch Co-op ');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    // Opened again, the field starts empty.
+    await user.click(within(nav()).getByRole('button', { name: 'Delete community' }));
+    expect(await screen.findByRole('textbox', { name: 'Community name' })).toHaveValue('');
   });
 });
