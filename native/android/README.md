@@ -380,7 +380,7 @@ the local description and sends it, and a newer request cancels the older one's 
 job is past the wait. A cancel between "set" and "send" leaves the connection in
 `have-local-offer` with an offer the server never got, so every later negotiation waits for an
 answer that can't come. A join makes two requests (the data channels, then the join itself), so it
-happens when the second is more than 20 ms late, and again possibly after a full reconnect or with
+happens when the second lands after the wait but before the offer is sent, and again possibly after a full reconnect or with
 two publishes close together. Upstream: issue
 [livekit/client-sdk-android#1088](https://github.com/livekit/client-sdk-android/issues/1088), fix
 [livekit/client-sdk-android#1097](https://github.com/livekit/client-sdk-android/pull/1097) (merged
@@ -459,12 +459,13 @@ How the patch is built:
     file, or the module compiles a class of no patched file.
 - `app/src/test/.../io/livekit/android/room/LiveKitPatchTest.kt`, ported from #1091's
   `PeerConnectionTransportCloseRaceTest`, closes a transport while a held remote description is
-  being applied, on the SDK class the build ships. Without the patch every case fails (1, 2 and 2
-  candidates reach the disposed connection, and the rollback creates 1 offer on it). Its #1303 case
-  makes a second negotiation request while libwebrtc's answer to "set local description" is held,
-  and checks the first offer is still sent; without the patch no offer is sent. Two more cases are
-  controls that pass either way: two requests inside the 20 ms wait send one offer, and a transport
-  closed while an offer is being set sends nothing.
+  being applied, on the SDK class the build ships. Without the patch each of those cases fails (1,
+  2 and 2 candidates reach the disposed connection, and the rollback creates 1 offer on it). One
+  #1303 case makes a second negotiation request while libwebrtc's answer to "set local
+  description" is held, and checks the first offer is still sent and the second only after its
+  answer; without the patch no offer is sent. Three more cases are controls that pass either way:
+  two requests inside the 20 ms wait send one offer, and a transport closed while an offer is being
+  set sends nothing and sets nothing more, whether libwebrtc then accepts or refuses it.
 - `app/src/test/.../io/livekit/android/room/participant/LocalParticipantPatchTest.kt` builds a
   real `Room` over the SDK's own test harness (`io.livekit:livekit-android-test`, test-only) with
   a real single RTC thread, holds a fake track's `id()` open during a publish and during
