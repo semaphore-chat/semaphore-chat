@@ -150,6 +150,12 @@ describe('dropStalledRequestBodies', () => {
       };
     };
 
+    /** Waits for the request to reach the server, which can take a while on a busy machine. */
+    const timerStarted = async () => {
+      for (let i = 0; i < 400 && timers().started === 0; i++) await wait(10);
+      expect(timers().started).toBe(1);
+    };
+
     /** Waits, for well under the limit, for no timer to be pending. */
     const noneLeft = async () => {
       for (let i = 0; i < 50 && timers().pending > 0; i++) await wait(10);
@@ -164,7 +170,7 @@ describe('dropStalledRequestBodies', () => {
 
     it('is gone once the body has arrived, before a slow answer', async () => {
       send('/slow', 3, 'abc', 'text/plain');
-      await wait(IDLE_MS / 10);
+      await timerStarted();
       await noneLeft();
       expect(received).toBe('');
     });
@@ -185,7 +191,7 @@ describe('dropStalledRequestBodies', () => {
 
     it('is gone when the connection ends before the body and the answer', async () => {
       send('/read', 10, 'abc');
-      await wait(IDLE_MS / 10);
+      await timerStarted();
       client.destroy();
       await noneLeft();
     });
