@@ -376,6 +376,17 @@ export const ManyMessages = story({
   ],
 });
 
+/** An older page that fails: the loaded messages stay, with the failure and a retry over their top. */
+export const OlderPageFailed = story({
+  handlers: [
+    http.get(messagesPath, ({ request }) =>
+      new URL(request.url).searchParams.get('continuationToken') === 'page-2'
+        ? HttpResponse.json({ statusCode: 500, message: 'nope' }, { status: 500 })
+        : HttpResponse.json({ messages: [...NUMBERED].reverse().slice(0, 4), continuationToken: 'page-2' }),
+    ),
+  ],
+});
+
 /** Forty messages, the first of which were read: the unread divider is above the view, so the bar shows. */
 const unreadCounts = (lastReadMessageId: string, unreadCount: number) =>
   http.get('/api/read-receipts/unread-counts', () =>

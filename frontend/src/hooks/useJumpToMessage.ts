@@ -6,6 +6,7 @@ import {
   channelAnchoredMessagesQueryKey,
   dmAnchoredMessagesQueryKey,
 } from "../utils/messageQueryKeys";
+import { getHttpStatus } from "../utils/httpError";
 
 export const useJumpToMessage = (
   type: "channel" | "dm",
@@ -130,18 +131,23 @@ export const useJumpToMessage = (
     }
   }, [id, anchorMessageId, type, queryClient, normalIsDetached, resetNormalToPresent]);
 
-  // If anchored query errors (e.g. message not found), fall back to normal mode
+  // If the jump cannot be read at all (e.g. message not found), fall back to normal mode. A failed older or newer
+  // page is not that: what is loaded stays.
+  const jumpFailed = !!anchoredResult.error && anchoredResult.messages.length === 0;
   useEffect(() => {
-    if (mode === "anchored" && anchoredResult.error) {
-      setAnchorMessageId(undefined);
-    }
-  }, [mode, anchoredResult.error]);
+    if (mode !== "anchored" || !jumpFailed) return;
+    setAnchorMessageId(undefined);
+  }, [mode, jumpFailed]);
 
-  const activeResult = mode === "anchored" && !anchoredResult.error ? anchoredResult : normalResult;
-  const effectiveMode = mode === "anchored" && !anchoredResult.error ? "anchored" : "normal";
+  const activeResult = mode === "anchored" && !jumpFailed ? anchoredResult : normalResult;
+  const effectiveMode = mode === "anchored" && !jumpFailed ? "anchored" : "normal";
+  // A failed page leaves the loaded messages on screen (the list offers a retry). Losing access still ends it.
+  const status = getHttpStatus(activeResult.error);
+  const error = activeResult.messages.length === 0 || status === 403 || status === 404 ? activeResult.error : null;
 
   return {
     ...activeResult,
+    error,
     mode: effectiveMode as "normal" | "anchored",
     jumpToPresent,
     // The highlight ID for scroll-to and CSS flash (persists after URL clears)
@@ -156,5 +162,6 @@ export const useJumpToMessage = (
     onLoadNewer: anchoredResult.onLoadNewer,
     isLoadingNewer: anchoredResult.isLoadingNewer,
     hasNewer: anchoredResult.hasNewer,
+    newerFailed: effectiveMode === "anchored" && anchoredResult.newerFailed,
   };
 };

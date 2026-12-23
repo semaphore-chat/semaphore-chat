@@ -20,6 +20,7 @@ import {
   findMessageRow,
   useDriver,
   hangingPageLoads,
+  failingOlderPages,
   messageListSteady,
   scrollMessageListToLoad,
   wait,
@@ -99,4 +100,10 @@ const ScrollToBottomAfterJump: React.FC = () => {
 export const LoadingNewerPage = defineScreen(edgeChatScenario, `${channelPath(historyChannel)}?highlight=${FIRST_UNREAD_ID}`, {
   extraHandlers: [hangingPageLoads('newer'), ...chatHandlers(edgeChatScenario, { unread })],
   overlay: <ScrollToBottomAfterJump />,
+});
+
+/** The older page fails: the loaded messages stay, with the failure and a retry over their top. */
+export const OlderPageFailed = defineScreen(edgeChatScenario, channelPath(historyChannel), {
+  extraHandlers: [failingOlderPages(), ...chatHandlers(edgeChatScenario, { unread })],
+  overlay: <ScrollToTopAfterLoad />,
 });

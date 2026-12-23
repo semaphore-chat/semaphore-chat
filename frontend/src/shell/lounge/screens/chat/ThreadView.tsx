@@ -33,6 +33,7 @@ import type { EditingStore } from '../../../../data/chat/editingStore';
 import { useMessageListAnnouncer } from '../../../../hooks/useMessageListAnnouncer';
 import { getHttpStatus } from '../../../../utils/httpError';
 import type { Message } from '../../../../types/message.type';
+import { PageFailed } from './pageFailed';
 import { ChatRow, ChatRowContext, repliesText, type ChatRowShared } from './ChatRow';
 import { ChatComposer } from './ChatComposer';
 import { useComposerDrop } from './composerDrop';
@@ -273,6 +274,8 @@ export function ThreadView({
               hasNewer={thread.continuationToken !== undefined}
               onLoadNewer={thread.loadMore}
               isLoadingNewer={thread.isLoadingMore}
+              newerFailed={thread.loadFailed}
+              renderLoadFailed={(_, retry) => <PageFailed title="Couldn't load more replies" onRetry={retry} />}
               unreadCount={0}
               lastReadIndex={-1}
               onAtBottomChange={setAtBottom}

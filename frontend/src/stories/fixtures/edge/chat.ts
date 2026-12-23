@@ -713,6 +713,14 @@ export function hangingPageLoads(direction: 'older' | 'newer'): HttpHandler {
   });
 }
 
+/** Older pages of a channel fail (a request with a continuationToken): the list keeps what it has. */
+export function failingOlderPages(): HttpHandler {
+  return http.get('/api/messages/channel/:channelId', ({ request }) => {
+    if (!new URL(request.url).searchParams.get('continuationToken')) return undefined;
+    return HttpResponse.json({ statusCode: 500, message: 'nope' }, { status: 500 });
+  });
+}
+
 // ── Story drivers (DOM + cache) ────────────────────────────────────────
 
 /** Mirrors useResponsive's shouldUseTouchUI (coarse pointer, phone, or tablet < 1200px). */

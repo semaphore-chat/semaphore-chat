@@ -94,6 +94,11 @@ export interface MessageListCoreProps {
   onLoadNewer?: () => Promise<unknown>;
   isLoadingNewer?: boolean;
   hasNewer?: boolean;
+  /** The last older (or newer) page failed: it is not asked for again until the reader retries. */
+  olderFailed?: boolean;
+  newerFailed?: boolean;
+  /** The failure and its retry, shown at the edge the page was loading into. */
+  renderLoadFailed?: (edge: 'top' | 'bottom', retry: () => void) => React.ReactNode;
 
   // Unread divider
   unreadCount: number;
@@ -262,6 +267,9 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       onLoadNewer,
       isLoadingNewer,
       hasNewer,
+      olderFailed,
+      newerFailed,
+      renderLoadFailed,
       unreadCount,
       lastReadIndex,
       highlightMessageId,
@@ -991,6 +999,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           initialPositionedRef.current &&
           startIndex <= LOAD_MORE_INDEX_PROXIMITY &&
           !isLoadingMore &&
+          !olderFailed &&
           !loadOlderInFlightRef.current &&
           continuationToken &&
           onLoadMore
@@ -1008,6 +1017,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           (mode === 'anchored' || startAt === 'start') &&
           endIndex >= len - 1 - LOAD_NEWER_INDEX_PROXIMITY &&
           !isLoadingNewer &&
+          !newerFailed &&
           !loadNewerInFlightRef.current &&
           hasNewer &&
           onLoadNewer
@@ -1020,6 +1030,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       },
       [
         isLoadingMore,
+        olderFailed,
+        newerFailed,
         continuationToken,
         onLoadMore,
         onAtBottomChange,
@@ -1067,6 +1079,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             plain roving-tabindex Arrow keys implemented here. A plain list
             with an aria-label, one listitem per row, correctly conveys
             "a list of messages" without those false guarantees. */}
+        {/* A failed page takes its own room beside the list (not over it): a short list could not scroll out from under. */}
+        {olderFailed && !isLoadingMore && renderLoadFailed?.('top', () => void onLoadMore?.())}
         <VList
           ref={vlistRef}
           role="list"
@@ -1129,6 +1143,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
             );
           })}
         </VList>
+        {newerFailed && !isLoadingNewer && renderLoadFailed?.('bottom', () => void onLoadNewer?.())}
         {/* Page-load indicators: a thin bar pinned to the edge the page is
             loading into, absolutely positioned so it takes no layout space
             (an in-flow placeholder would resize the VList mid-scroll). The
