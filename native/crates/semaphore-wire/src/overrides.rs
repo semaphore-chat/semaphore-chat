@@ -181,6 +181,16 @@ mod tests {
             reply_to_id: Some(::uuid::Uuid::nil()),
             spans: vec![span],
         };
+        let role = UpdateRoleDto {
+            actions: vec![crate::enums::RbacAction::CreateMessage],
+            base_actions: vec![crate::enums::RbacAction::CreateMessage],
+            base_colour: Some(None),
+            base_hoist: Some(false),
+            colour: Some(Some("teal".to_owned())),
+            hoist: Some(true),
+            name: Some("name".to_owned()),
+            position: ::std::num::NonZeroU64::new(1),
+        };
         vec![
             (
                 "AppearanceSettingsResponseDto",
@@ -191,6 +201,7 @@ mod tests {
                 serde_json::to_value(onboarding).unwrap(),
             ),
             ("UpdateMessageDto", serde_json::to_value(update).unwrap()),
+            ("UpdateRoleDto", serde_json::to_value(role).unwrap()),
         ]
     }
 
