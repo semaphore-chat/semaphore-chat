@@ -15,6 +15,7 @@ import { createTestQueryClient } from '../test-utils';
 import { createTestHubWrapper } from '../test-utils/wrappers';
 import { createEventBus } from '../../socket-hub/emitter';
 import {
+  notificationsControllerGetNotificationsQueryKey,
   notificationsControllerGetSettingsQueryKey,
   readReceiptsControllerGetUnreadCountsQueryKey,
   userControllerGetProfileQueryKey,
@@ -24,6 +25,7 @@ import { useAutoMarkNotificationsRead } from '../../hooks/useAutoMarkNotificatio
 import { useTrackViewedConversation } from '../../shell/useTrackViewedConversation';
 import { setListAtPresent } from '../../utils/activeContextTracking';
 import { handleNewMessage } from '../../socket-hub/handlers/messageHandlers';
+import { handleNewNotification } from '../../socket-hub/handlers/notificationHandlers';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
 
 vi.mock('../../api-client/client.gen', async (importOriginal) => {
@@ -274,6 +276,15 @@ describe('marking notifications read on the conversation on screen', () => {
     await waitFor(() => expect(marked).toEqual(before));
     await goTo('#/community/c-1/channel/ch-1?thread=p-1');
     await waitFor(() => expect(marked).toEqual(['n-channel', 'n-p1']));
+  });
+
+  it('caches a live notification with its thread, so the reply in the thread being read is read', () => {
+    const queryClient = new QueryClient();
+    const key = notificationsControllerGetNotificationsQueryKey();
+    queryClient.setQueryData(key, { notifications: [], total: 0, unreadCount: 0 });
+    handleNewNotification(reply('p-1') as never, queryClient);
+    expect(queryClient.getQueryData<{ notifications: { parentMessageId: string }[] }>(key)!.notifications[0])
+      .toMatchObject({ parentMessageId: 'p-1' });
   });
 
   it('waits for the focus: a DM in a background tab is not read', async () => {
