@@ -99,8 +99,35 @@ pub fn label(emoji: &str) -> String {
         .unwrap_or_else(|| emoji.to_owned())
 }
 
+/// How many picks "Recently used" keeps.
+pub const RECENT_MAX: usize = 16;
+
+/// What marks a custom emoji's entry: `custom:<id>`, as a reaction carries it.
+const CUSTOM_PREFIX: &str = "custom:";
+
+/// The recent list after `token` (the character, or `custom:<id>`) was picked: newest first, no
+/// repeats, at most [`RECENT_MAX`], as the web's `useEmojiPicker` keeps it.
+pub fn note_recent(recent: &[String], token: &str) -> Vec<String> {
+    clean_recent(std::iter::once(token).chain(recent.iter().map(String::as_str)))
+}
+
+/// A stored list made safe: blanks and repeats dropped, at most [`RECENT_MAX`].
+pub fn clean_recent<'a>(tokens: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for token in tokens {
+        if out.len() == RECENT_MAX {
+            break;
+        }
+        if !token.is_empty() && !out.iter().any(|kept| kept == token) {
+            out.push(token.to_owned());
+        }
+    }
+    out
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SectionKey {
+    Recent,
     Custom,
     Category(String),
 }
@@ -116,6 +143,37 @@ pub struct Section {
     pub key: SectionKey,
     pub title: String,
     pub cells: Vec<Cell>,
+}
+
+/// [`sections`], with "Recently used" on top while the query is blank. A `custom:<id>` entry that
+/// isn't among `custom` (another community's, or deleted) is left out.
+pub fn sections_with_recent(custom: &[EmojiView], recent: &[String], query: &str) -> Vec<Section> {
+    let mut out = sections(custom, query);
+    if !query.trim().is_empty() {
+        return out;
+    }
+    let cells: Vec<Cell> = recent
+        .iter()
+        .filter_map(|token| match token.strip_prefix(CUSTOM_PREFIX) {
+            Some(id) => custom
+                .iter()
+                .find(|emoji| emoji.id == id)
+                .cloned()
+                .map(Cell::Custom),
+            None => Some(Cell::Unicode(token.clone())),
+        })
+        .collect();
+    if !cells.is_empty() {
+        out.insert(
+            0,
+            Section {
+                key: SectionKey::Recent,
+                title: "Recently used".to_owned(),
+                cells,
+            },
+        );
+    }
+    out
 }
 
 /// The picker's sections for `query`, as `EmojiPickerContent` filters: the community's emoji whose

@@ -1,7 +1,8 @@
 //! W1-ui-emoji: the emoji picker, from `EmojiPicker.tsx` and `emojiData.ts`. Search, the
 //! community's custom emoji first, then the unicode categories, with keyboard movement across the
 //! grid. The composer and reactions both use it; the owner anchors it in a popover and closes it on
-//! `Picked` or `Dismissed`.
+//! `Picked` or `Dismissed`. "Recently used" leads while the search is blank: the owner keeps the
+//! list (`set_recent`, `semaphore_core::emoji::note_recent`).
 //!
 //! The data and the search live in `semaphore_core::emoji`, so the mobile bindings read the same
 //! categories; this crate draws them.
@@ -35,7 +36,7 @@ use gpui_kit::component::input::{
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use grid::{COLUMNS, NavKey, Pos};
-use semaphore_core::emoji::{Cell, Section, SectionKey, label, sections};
+use semaphore_core::emoji::{Cell, Section, SectionKey, label, sections_with_recent};
 use semaphore_core::model::EmojiView;
 use semaphore_design::LoungeIcon;
 use std::rc::Rc;
@@ -72,6 +73,8 @@ pub enum EmojiPickerEvent {
 
 pub struct EmojiPicker {
     custom: Vec<EmojiView>,
+    /// The reader's recent picks, newest first.
+    recent: Vec<String>,
     #[allow(dead_code)]
     media: Rc<dyn MediaSource>,
     images: Media,
@@ -80,6 +83,8 @@ pub struct EmojiPicker {
     sections: Vec<Section>,
     /// The keyboard's cell, by section key so it survives the sections changing under it.
     active: (SectionKey, usize),
+    /// The keys have taken the highlight off where it started: it then follows its emoji.
+    moved: bool,
     scroll: ScrollHandle,
     focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
@@ -99,24 +104,34 @@ impl EmojiPicker {
         let images = Media::new(media.clone(), cx);
         let mut picker = Self {
             custom,
+            recent: Vec::new(),
             media,
             images,
             field,
             query: String::new(),
             sections: Vec::new(),
             active: (SectionKey::Custom, 0),
+            moved: false,
             scroll: ScrollHandle::new(),
             focus: cx.focus_handle(),
             _subscriptions: subscriptions,
         };
-        picker.refilter();
+        picker.sections = picker.filtered();
+        picker.active_first();
         picker
     }
 
     /// The custom emoji changed (`ViewChanged { Mentionables }`).
     pub fn set_custom(&mut self, custom: Vec<EmojiView>, cx: &mut Context<Self>) {
         self.custom = custom;
-        self.refilter();
+        self.reload();
+        cx.notify();
+    }
+
+    /// The reader's recent picks, given as the picker opens.
+    pub fn set_recent(&mut self, recent: Vec<String>, cx: &mut Context<Self>) {
+        self.recent = recent;
+        self.reload();
         cx.notify();
     }
 
@@ -144,22 +159,42 @@ impl EmojiPicker {
             return;
         }
         self.query = query.to_owned();
-        self.refilter();
+        self.sections = self.filtered();
+        // Keep the active cell while it still exists, as the web's effect does; else, and once
+        // the search is cleared, the first.
+        if !self.moved || query.trim().is_empty() || self.position().is_none() {
+            self.active_first();
+        }
         self.scroll.scroll_to_item(0);
         cx.notify();
     }
 
-    fn refilter(&mut self) {
-        self.sections = sections(&self.custom, &self.query);
-        // Keep the active cell while it still exists, as the web's effect does; else the first.
-        if self.position().is_none() {
-            self.active = (
-                self.sections
-                    .first()
-                    .map_or(SectionKey::Custom, |section| section.key.clone()),
-                0,
-            );
+    fn filtered(&self) -> Vec<Section> {
+        sections_with_recent(&self.custom, &self.recent, &self.query)
+    }
+
+    /// The emoji changed under the picker: a highlight the reader moved stays on its emoji, in its
+    /// section, so Enter doesn't pick another one; an untouched one is on the first cell.
+    fn reload(&mut self) {
+        let fresh = self.filtered();
+        let old = std::mem::replace(&mut self.sections, fresh);
+        match self
+            .moved
+            .then(|| follow(&old, &self.sections, &self.active))
+        {
+            Some(Some(active)) => self.active = active,
+            _ => self.active_first(),
         }
+    }
+
+    fn active_first(&mut self) {
+        self.moved = false;
+        self.active = (
+            self.sections
+                .first()
+                .map_or(SectionKey::Custom, |section| section.key.clone()),
+            0,
+        );
     }
 
     /// The active cell in the current sections, if there is one.
@@ -183,6 +218,7 @@ impl EmojiPicker {
         let next = grid::next(key, current, &counts, COLUMNS);
         if next != current {
             self.active = (self.sections[next.section].key.clone(), next.index);
+            self.moved = true;
             self.scroll.scroll_to_item(self.child_index(next));
             cx.notify();
         }
@@ -346,6 +382,7 @@ impl EmojiPicker {
     fn cell(
         &self,
         cell: &Cell,
+        recent: bool,
         active: bool,
         touch: bool,
         window: &mut Window,
@@ -400,6 +437,12 @@ impl EmojiPicker {
                     image,
                 )
             }
+        };
+        // A recent emoji is in its own section too: the two cells need their own ids.
+        let id: SharedString = if recent {
+            format!("recent-{id}").into()
+        } else {
+            id
         };
         let name = label.clone();
         let picked = cell.clone();
@@ -473,7 +516,8 @@ impl EmojiPicker {
                                 section: section_index,
                                 index,
                             });
-                        self.cell(cell, is_active, touch, window, cx)
+                        let recent = section.key == SectionKey::Recent;
+                        self.cell(cell, recent, is_active, touch, window, cx)
                     })
                     .collect();
                 // A short last row keeps the columns: empty cells fill it out.
@@ -494,6 +538,35 @@ impl EmojiPicker {
         }
         children
     }
+}
+
+/// Where the highlight on `active` in `old` goes in `new`: its emoji in the same section; if that
+/// emoji is gone, the same place or the section's new end; if the section is gone, the start of the
+/// next one left, else the very last cell.
+fn follow(
+    old: &[Section],
+    new: &[Section],
+    (key, index): &(SectionKey, usize),
+) -> Option<(SectionKey, usize)> {
+    let at = old.iter().position(|section| section.key == *key)?;
+    let cell = old[at].cells.get(*index)?;
+    let find = |key: &SectionKey| new.iter().find(|section| section.key == *key);
+    if let Some(section) = find(key) {
+        let found = section.cells.iter().position(|other| match (cell, other) {
+            (Cell::Custom(a), Cell::Custom(b)) => a.id == b.id,
+            _ => cell == other,
+        });
+        let last = section.cells.len().checked_sub(1)?;
+        return Some((key.clone(), found.unwrap_or((*index).min(last))));
+    }
+    old[at + 1..]
+        .iter()
+        .find_map(|later| find(&later.key))
+        .map(|section| (section.key.clone(), 0))
+        .or_else(|| {
+            let section = new.last()?;
+            Some((section.key.clone(), section.cells.len().checked_sub(1)?))
+        })
 }
 
 impl EventEmitter<EmojiPickerEvent> for EmojiPicker {}

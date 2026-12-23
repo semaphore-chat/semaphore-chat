@@ -11,6 +11,8 @@
 //! itself with a [`PaneEvent`]: show a side panel, go to another channel, the header's pin count.
 
 mod actions;
+#[cfg(test)]
+pub(crate) use actions::PickFor;
 mod media;
 #[cfg(test)]
 pub(crate) mod reopen_tests;
@@ -109,6 +111,8 @@ pub enum PaneEvent {
     /// The pins or search panel closed by the user's hand: focus goes back to what opened it,
     /// the channel header's More.
     FocusOpener,
+    /// An emoji was picked from the picker: this account's "Recently used" now, to be kept.
+    RecentEmoji(Vec<String>),
 }
 
 /// Which of the pane's lists something happened in.
@@ -221,6 +225,8 @@ pub struct ConversationPane {
     pub(crate) from_result: Option<String>,
     pub(crate) editing: Option<actions::Editing>,
     pub(crate) picker: Option<actions::OpenPicker>,
+    /// The account's recent picks, newest first; the root keeps them (`PaneEvent::RecentEmoji`).
+    pub(crate) recent_emoji: Vec<String>,
     /// WP: what "Seen by" last asked core for (`seen.rs`).
     pub(crate) seen: seen::SeenAsk,
     /// WM: the open GIF picker, and whether the server offers GIFs (the root says).
@@ -312,6 +318,7 @@ impl ConversationPane {
             from_result: None,
             editing: None,
             picker: None,
+            recent_emoji: Vec::new(),
             seen: seen::SeenAsk::default(),
             gif: None,
             zoom: None,
@@ -859,6 +866,12 @@ impl ConversationPane {
     /// W5: whether the composer is locked by a timeout, for the rig.
     pub fn timed_out(&self, cx: &App) -> bool {
         matches!(self.availability(cx), Availability::TimedOut { .. })
+    }
+
+    /// The account's "Recently used" emoji, as the settings have it.
+    pub fn with_recent_emoji(mut self, recent: Vec<String>) -> Self {
+        self.recent_emoji = recent;
+        self
     }
 
     /// W5: tells the timeout lock by core's clock, as the server's times are (a rig holds it).

@@ -1,6 +1,9 @@
 //! The exported data and the search over it.
 
-use super::{Cell, QUICK_REACTIONS, SectionKey, catalogue, label, parse, sections};
+use super::{
+    Cell, QUICK_REACTIONS, RECENT_MAX, SectionKey, catalogue, clean_recent, label, note_recent,
+    parse, sections, sections_with_recent,
+};
 use crate::model::EmojiView;
 
 fn emoji(id: &str, name: &str) -> EmojiView {
@@ -96,4 +99,50 @@ fn search_matches_the_character_itself() {
 #[test]
 fn no_match_leaves_no_sections() {
     assert!(sections(&custom(), "zzzz").is_empty());
+}
+
+fn tokens(list: &[&str]) -> Vec<String> {
+    list.iter().map(|token| (*token).to_owned()).collect()
+}
+
+#[test]
+fn a_pick_goes_to_the_front_without_repeating_and_the_list_stops_at_sixteen() {
+    let mut recent = Vec::new();
+    for n in 0..20 {
+        recent = note_recent(&recent, &format!("e{n}"));
+    }
+    assert_eq!(recent.len(), RECENT_MAX);
+    assert_eq!((recent[0].as_str(), recent[15].as_str()), ("e19", "e4"));
+    let again = note_recent(&recent, "e10");
+    assert_eq!(again.len(), RECENT_MAX);
+    assert_eq!(again[..2], tokens(&["e10", "e19"]));
+    assert_eq!(again.iter().filter(|t| *t == "e10").count(), 1);
+    assert_eq!(note_recent(&again, ""), again, "a blank is no pick");
+    assert_eq!(clean_recent(["a", "", "b", "a"]), tokens(&["a", "b"]));
+}
+
+#[test]
+fn recently_used_leads_a_blank_search_and_leaves_out_emoji_that_are_not_here() {
+    let recent = tokens(&["custom:e2", "custom:elsewhere", "\u{1F355}", "custom:e1"]);
+    let all = sections_with_recent(&custom(), &recent, "  ");
+    assert_eq!(all[0].key, SectionKey::Recent);
+    assert_eq!(all[0].title, "Recently used");
+    assert_eq!(
+        all[0].cells,
+        [
+            Cell::Custom(emoji("e2", "Cat_Jam")),
+            Cell::Unicode("\u{1F355}".into()),
+            Cell::Custom(emoji("e1", "party_blob")),
+        ]
+    );
+    assert_eq!(all[1..], sections(&custom(), "")[..], "the rest is as ever");
+    assert_eq!(
+        sections_with_recent(&custom(), &recent, "cat"),
+        sections(&custom(), "cat")
+    );
+    assert_eq!(
+        sections_with_recent(&[], &tokens(&["custom:e1"]), ""),
+        sections(&[], ""),
+        "nothing to show, no section"
+    );
 }

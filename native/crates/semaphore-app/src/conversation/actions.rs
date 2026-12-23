@@ -803,7 +803,11 @@ impl ConversationPane {
             .unwrap_or_default();
         let media: std::rc::Rc<dyn semaphore_ui::messages::MediaSource> = self.media.clone();
         let picker = cx.new(|cx| EmojiPicker::new(custom, media, window, cx));
-        picker.update(cx, |picker, cx| picker.focus_search(window, cx));
+        let recent = self.recent_emoji.clone();
+        picker.update(cx, |picker, cx| {
+            picker.set_recent(recent, cx);
+            picker.focus_search(window, cx)
+        });
         let subscription = cx.subscribe_in(&picker, window, Self::on_picker_event);
         self.picker = Some(OpenPicker {
             picker,
@@ -840,6 +844,10 @@ impl ConversationPane {
         let EmojiPickerEvent::Picked(pick) = event else {
             return;
         };
+        // Only the picker's picks count, as on the web: the quick reactions don't.
+        self.recent_emoji =
+            semaphore_core::emoji::note_recent(&self.recent_emoji, &pick.reaction_key());
+        cx.emit(PaneEvent::RecentEmoji(self.recent_emoji.clone()));
         match target {
             PickFor::React { message_id } => {
                 let core = self.core.clone();
