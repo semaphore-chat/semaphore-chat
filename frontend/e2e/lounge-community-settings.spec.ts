@@ -195,6 +195,48 @@ test.describe('The Lounge community settings', () => {
     }
   });
 
+  test('a role is given a colour and its own member group, kept across a reload, then cleared', async ({ browser, request }, testInfo) => {
+    const world = await loungeWorld(request);
+    const name = generateTestName('e2e-colour');
+    await giveCommunityRole(request, world.owner.token, world.c1.id, world.owner.id, ['CREATE_MESSAGE'], name);
+    const stored = async () => {
+      const res = await request.get(`${API_BASE}/roles/community/${world.c1.id}`, { headers: auth(world.owner.token) });
+      const { roles } = (await res.json()) as { roles: { name: string; colour: string | null; hoist: boolean }[] };
+      const role = roles.find((entry) => entry.name === name);
+      return { colour: role?.colour, hoist: role?.hoist };
+    };
+    const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings/roles`);
+    try {
+      const editor = page.getByRole('dialog', { name: `Edit ${name}` });
+      const grouping = editor.getByRole('switch', { name: 'Show members separately in the member list' });
+      const hex = editor.getByRole('textbox', { name: 'Name colour (hex)' });
+      const open = () => page.getByRole('button', { name: `Edit ${name}` }).click();
+      const save = async () => {
+        await editor.getByRole('button', { name: 'Save changes' }).click();
+        await expect(editor).toBeHidden(EVENTUAL);
+      };
+
+      await open();
+      await expect(editor.getByRole('radio', { name: 'No colour' })).toBeChecked();
+      await editor.getByRole('radio', { name: 'Blue' }).check();
+      await grouping.click();
+      await shot(page, testInfo, 'role-colour');
+      await save();
+      expect(await stored()).toEqual({ colour: '#6fb1f5', hoist: true });
+
+      await page.reload();
+      await open();
+      await expect(hex).toHaveValue('#6fb1f5', EVENTUAL);
+      await expect(grouping).toBeChecked();
+      await editor.getByRole('radio', { name: 'No colour' }).check();
+      await grouping.click();
+      await save();
+      expect(await stored()).toEqual({ colour: null, hoist: false });
+    } finally {
+      await context.close();
+    }
+  });
+
   test('every section renders in the new shell', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const { context, page } = await openOn(browser, TEST_USER, `/community/${world.c1.id}/settings`);
