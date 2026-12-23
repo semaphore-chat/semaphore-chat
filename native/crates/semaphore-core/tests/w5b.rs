@@ -1144,7 +1144,13 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
     .await;
     rig.backend.w4.answer(
         "viewers",
-        json!({ "communityId": COMMUNITY, "members": [] }),
+        json!({ "members": [{
+            "id": "membership-1", "userId": "sam", "communityId": COMMUNITY,
+            "joinedAt": "2026-09-22T18:00:00.000Z", "roles": [],
+            "user": { "id": "sam", "username": "sam", "role": "USER", "displayName": null,
+                      "avatarUrl": null, "bannerUrl": null, "lastSeen": null, "bio": null,
+                      "status": null },
+        }] }),
     );
     rig.core.channels(COMMUNITY.into());
     rig.core.member_source(CHANNEL.into());
@@ -1153,6 +1159,11 @@ async fn a_restricted_channels_members_are_its_viewers_and_a_role_change_reads_t
     rig.settle().await;
     assert_eq!(rig.backend.w4.count("viewers"), 1);
     assert_eq!(rig.backend.w4.count("private_members"), 0);
+    let offered =
+        rig.core
+            .channel_mention_candidates(COMMUNITY.into(), CHANNEL.into(), "@sa".into());
+    let people: Vec<_> = offered.iter().map(|c| c.insert_text.as_str()).collect();
+    assert_eq!(people, ["@sam"], "the channel's viewers, not the community");
     rig.core.ingest(event(
         "roleUpdated",
         json!({ "communityId": COMMUNITY, "roleId": "moderator", "roleName": "moderator" }),
