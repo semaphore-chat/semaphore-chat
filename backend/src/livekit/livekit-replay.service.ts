@@ -454,9 +454,9 @@ export class LivekitReplayService implements OnModuleDestroy {
   /**
    * Stop the replay buffer for a user.
    *
-   * Finds the user's active session and stops it.
+   * Finds the user's active session (in one channel, if given) and stops it.
    */
-  async stopReplayBuffer(userId: string) {
+  async stopReplayBuffer(userId: string, channelId?: string) {
     this.logger.log(`Stopping replay buffer for user ${userId}`);
 
     // Find active session for user
@@ -464,6 +464,7 @@ export class LivekitReplayService implements OnModuleDestroy {
       where: {
         userId,
         status: 'active',
+        ...(channelId ? { channelId } : {}),
       },
     });
 
@@ -479,7 +480,7 @@ export class LivekitReplayService implements OnModuleDestroy {
   }
 
   /**
-   * Stop any active replay buffer when a user leaves a voice channel.
+   * Stop the replay buffer of a voice channel when its user leaves it.
    *
    * Fired by VoicePresenceService via a domain event so the voice-presence
    * module does not need to import the LiveKit module (which would create a
@@ -487,9 +488,12 @@ export class LivekitReplayService implements OnModuleDestroy {
    * (404) is expected and other errors are logged, never re-thrown.
    */
   @OnEvent(VOICE_USER_LEFT)
-  async handleVoiceUserLeft({ userId }: VoiceUserLeftEvent): Promise<void> {
+  async handleVoiceUserLeft({
+    userId,
+    channelId,
+  }: VoiceUserLeftEvent): Promise<void> {
     try {
-      await this.stopReplayBuffer(userId);
+      await this.stopReplayBuffer(userId, channelId);
     } catch (error: unknown) {
       // Ignore if no session found (404), log other errors
       const isNotFoundError =

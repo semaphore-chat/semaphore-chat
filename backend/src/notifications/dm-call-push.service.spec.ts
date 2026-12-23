@@ -430,6 +430,43 @@ describe('DmCallPushService', () => {
       expect(push.sendToUser).not.toHaveBeenCalled();
     });
 
+    it('a call that replaces one cancels it only for those it does not ring', async () => {
+      db.directMessageGroup.findUnique.mockResolvedValue({
+        isGroup: true,
+        members: ['alice', 'bob', 'carol'].map((userId) => ({ userId })),
+      });
+      await service.onCallStarted(started());
+      redis.del('dm_call_push:cooldown:dm-1');
+      push.sendToUser.mockClear();
+      db.userBlock.findMany.mockResolvedValue([{ blockerId: 'carol' }]);
+
+      await service.onCallStarted(
+        started({
+          callId: 'call-2',
+          startedAt: 2_000_000,
+          replaced: { startedAt: 1_000_000 },
+        }),
+      );
+
+      expect(rungUsers()).toEqual(['bob']);
+      expect(cancels()).toHaveLength(1);
+      expect(cancels()[0][0]).toBe('carol');
+      expect(cancels()[0][1].data).toMatchObject({
+        reason: 'ended',
+        startedAt: 1_000_000,
+      });
+    });
+
+    it('a rate-limited call still cancels the one it replaces', async () => {
+      await service.onCallStarted(started());
+      push.sendToUser.mockClear();
+
+      await service.onCallStarted(started({ callId: 'call-2' }));
+
+      expect(rungUsers()).toEqual([]);
+      expect(cancels()).toHaveLength(1);
+    });
+
     it('forgets who was rung once the call ends', async () => {
       await service.onCallStarted(started());
       await service.onCallEnded({ dmGroupId });
