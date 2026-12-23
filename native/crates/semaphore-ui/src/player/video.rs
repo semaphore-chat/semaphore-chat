@@ -375,10 +375,9 @@ impl VideoPlayer {
                 "Couldn't play this video",
                 "Check your connection and try again.",
             ),
-            model::Failure::NoPartialDownloads => (
-                "Couldn't play this video",
-                "This server doesn't support partial downloads.",
-            ),
+            model::Failure::NoPartialDownloads => {
+                ("Couldn't play this video", model::NO_PARTIAL_TEXT)
+            }
         };
         let download = Button::new("player-download", "Download")
             .text()

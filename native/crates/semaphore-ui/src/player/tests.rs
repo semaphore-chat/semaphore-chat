@@ -9,6 +9,7 @@ use crate::dms::rig::{Rig, rig};
 use crate::voice::VideoFrames;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
+use gpui_kit::test::TestWindowExt as _;
 use semaphore_core::player::{AttachmentSource, PlaybackState, PlayerError, PlayerEvent};
 use std::time::Duration;
 
@@ -574,6 +575,19 @@ fn an_unsupported_video_offers_download_and_open_externally(cx: &mut TestAppCont
 }
 
 #[gpui_kit::test]
+fn a_video_refused_for_partial_downloads_offers_the_whole_file_and_no_retry(
+    cx: &mut TestAppContext,
+) {
+    let (rig, _) = video(cx, Script::failing(PlayerError::NoPartialDownloads));
+    rig.click(cx, "player-big-play");
+    assert!(rig.has(cx, "player-no-range"));
+    assert!(!rig.has(cx, "player-retry"));
+    rig.click(cx, "player-download");
+    rig.click(cx, "player-open-external");
+    assert_eq!(rig.events().len(), 2);
+}
+
+#[gpui_kit::test]
 fn a_failed_video_retries_and_offers_download(cx: &mut TestAppContext) {
     let (rig, fake) = video(cx, Script::failing(PlayerError::Network));
     rig.click(cx, "player-big-play");
@@ -688,6 +702,38 @@ fn a_failed_audio_row_offers_retry_and_an_unsupported_one_opens_externally(
                 file_id: "f-audio".into()
             },
         ]
+    );
+}
+
+#[gpui_kit::test]
+fn an_audio_row_refused_for_partial_downloads_offers_the_whole_file_and_no_retry(
+    cx: &mut TestAppContext,
+) {
+    let (rig, _) = audio(cx, Script::failing(PlayerError::NoPartialDownloads));
+    rig.click(cx, "player-play");
+    assert!(rig.has(cx, "player-no-range"));
+    assert!(!rig.has(cx, "player-retry"));
+    rig.click(cx, "player-open-external");
+    rig.click(cx, "player-download");
+    assert_eq!(rig.events().len(), 2);
+}
+
+#[gpui_kit::test]
+fn the_audio_rows_failure_stays_beside_the_download_button_on_a_phone(cx: &mut TestAppContext) {
+    let (opener, _) = FakeOpener::rc(Script::failing(PlayerError::NoPartialDownloads));
+    let rig: AudioRig = rig(cx, 390., move |_, cx| {
+        AudioPlayer::new(source("audio"), opener, cx)
+    });
+    rig.click(cx, "player-play");
+    let (message, download) = rig.with(cx, |_, window, _| {
+        (
+            window.find("player-failure-message").bounds(),
+            window.find("player-download").bounds(),
+        )
+    });
+    assert!(
+        message.right() <= download.left(),
+        "{message:?} runs into {download:?}"
     );
 }
 

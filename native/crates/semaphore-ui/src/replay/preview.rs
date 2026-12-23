@@ -8,7 +8,8 @@
 //! - **States:** loading (a spinner on the black box), failed (the web's "Could not load the video
 //!   preview. Please try again." and Retry), and a recording with no sound this player can decode
 //!   (no audio track, or unsupported audio: only AAC-LC is decoded, docs/player.md): video only,
-//!   said under the controls.
+//!   said under the controls. A server that ignores `Range` is said instead, with no Retry: a
+//!   fresh snapshot would be refused the same way.
 //! - **Refresh** is the timeline's: a snapshot is fixed, so it asks for a fresh one and reopens
 //!   here at the playhead. Retry asks for a fresh one too, and while it comes the spinner shows.
 //! - **The source** is a snapshot of the buffer, one MP4 read in ranges
@@ -17,7 +18,7 @@
 use crate::kit::IconButtonVariant;
 use crate::kit::{Alert, Button, ButtonSize, IconButton, Severity, Spinner, Variant, text};
 use crate::panel::common::is_phone;
-use crate::player::model::Phase;
+use crate::player::model::{NO_PARTIAL_TEXT, Phase};
 use crate::player::{Playback, Players};
 use crate::theme::SemTheme as _;
 use crate::voice::frames::Fit;
@@ -25,7 +26,7 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::player::{
-    PlaybackSource, SELECTION_END_SLACK, SelectionAction, selection_step,
+    PlaybackSource, PlayerError, SELECTION_END_SLACK, SelectionAction, selection_step,
 };
 use semaphore_design::LoungeIcon;
 use std::sync::atomic::Ordering;
@@ -146,6 +147,7 @@ impl TrimPreview {
         }
         match (&self.snapshot_error, &self.playback.phase) {
             (Some(message), _) => Some(message),
+            (None, Phase::Failed(PlayerError::NoPartialDownloads)) => Some(NO_PARTIAL_TEXT),
             (None, Phase::Failed(_)) => Some(PREVIEW_ERROR),
             _ => None,
         }
@@ -393,6 +395,9 @@ impl TrimPreview {
         .size_full();
         let failure = self.failure().map(str::to_owned);
         let failed = failure.is_some();
+        // Asking again could help, except with a server that can't send the file in ranges.
+        let retry = self.snapshot_error.is_some()
+            || self.playback.phase != Phase::Failed(PlayerError::NoPartialDownloads);
         let loading = self.fetching
             || matches!(
                 self.playback.phase,
@@ -450,13 +455,15 @@ impl TrimPreview {
                             Severity::Danger,
                             failure,
                         )))
-                        .child(
-                            Button::new("trim-preview-retry", "Retry")
-                                .primary()
-                                .size(ButtonSize::Sm)
-                                .start_icon(LoungeIcon::RefreshCw)
-                                .on_click(cx.listener(|view, _, _, cx| view.retry(cx))),
-                        ),
+                        .when(retry, |row| {
+                            row.child(
+                                Button::new("trim-preview-retry", "Retry")
+                                    .primary()
+                                    .size(ButtonSize::Sm)
+                                    .start_icon(LoungeIcon::RefreshCw)
+                                    .on_click(cx.listener(|view, _, _, cx| view.retry(cx))),
+                            )
+                        }),
                 )
             })
     }

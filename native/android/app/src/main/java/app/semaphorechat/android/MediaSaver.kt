@@ -39,6 +39,7 @@ class MediaSaver(
         name: String,
         mimeType: String,
         video: Boolean,
+        size: Long? = null,
         why: (String) -> Unit = {},
     ): Boolean =
         withContext(Dispatchers.IO) {
@@ -59,7 +60,7 @@ class MediaSaver(
                 null
             } ?: return@withContext false
             val done = try {
-                copyInto(uri, fileId, why)
+                copyInto(uri, fileId, size, why)
             } catch (cancelled: CancellationException) {
                 // Left the chat mid-save: the half-written entry goes, not a pending one for a week.
                 withContext(NonCancellable) { runCatching { resolver.delete(uri, null, null) } }
@@ -74,9 +75,14 @@ class MediaSaver(
         }
 
     /** Saves into [target], a document the save picker made; says whether it did. */
-    suspend fun saveTo(target: Uri, fileId: String, why: (String) -> Unit = {}): Boolean = withContext(Dispatchers.IO) {
+    suspend fun saveTo(
+        target: Uri,
+        fileId: String,
+        size: Long? = null,
+        why: (String) -> Unit = {},
+    ): Boolean = withContext(Dispatchers.IO) {
         val done = try {
-            copyInto(target, fileId, why)
+            copyInto(target, fileId, size, why)
         } catch (cancelled: CancellationException) {
             withContext(NonCancellable) { deleteDocument(target) }
             throw cancelled
@@ -94,9 +100,9 @@ class MediaSaver(
         }
     }
 
-    private suspend fun copyInto(uri: Uri, fileId: String, why: (String) -> Unit): Boolean = try {
+    private suspend fun copyInto(uri: Uri, fileId: String, size: Long?, why: (String) -> Unit): Boolean = try {
         val out = resolver.openOutputStream(uri, "w") ?: return false
-        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { streamFile(ranges, fileId, it, maxBytes) }
+        java.io.BufferedOutputStream(out, OPEN_CHUNK.toInt()).use { streamFile(ranges, fileId, it, maxBytes, size) }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failure: Throwable) {

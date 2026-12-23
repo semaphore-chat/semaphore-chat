@@ -614,7 +614,7 @@ private fun ConversationChat(
             scope.launch(UiDispatcher) {
                 saving = true
                 var why: String? = null
-                val saved = try { saver.saveTo(uri, item.fileId) { why = it } } finally { saving = false }
+                val saved = try { saver.saveTo(uri, item.fileId, item.sizeBytes) { why = it } } finally { saving = false }
                 savedOrNot(saved, item, why)
             }
         }
@@ -626,7 +626,7 @@ private fun ConversationChat(
                     saving = true
                     var why: String? = null
                     val saved = try {
-                        saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video) { why = it }
+                        saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video, item.sizeBytes) { why = it }
                     } finally {
                         saving = false
                     }
@@ -641,7 +641,7 @@ private fun ConversationChat(
     val shareMedia: (MediaItem) -> Unit = { item ->
         scope.launch(UiDispatcher) {
             var why: String? = null
-            if (!session.files.share(item.fileId, item.name, item.mimeType) { why = it }) {
+            if (!session.files.share(item.fileId, item.name, item.mimeType, item.sizeBytes) { why = it }) {
                 Toast.makeText(context, why ?: "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
             }
         }
@@ -726,7 +726,7 @@ private fun ConversationChat(
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
                     var why: String? = null
-                    if (!session.files.open(file.fileId, file.name, file.mimeType) { why = it }) {
+                    if (!session.files.open(file.fileId, file.name, file.mimeType, file.sizeBytes) { why = it }) {
                         Toast.makeText(context, why ?: "Couldn't open ${displayName(file.name)}", Toast.LENGTH_SHORT).show()
                     }
                 }

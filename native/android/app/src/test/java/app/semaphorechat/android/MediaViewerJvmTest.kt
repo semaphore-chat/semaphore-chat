@@ -145,6 +145,10 @@ class MediaViewerJvmTest {
         val source = RangeDataSource(refusing, "v")
         assertEquals(-1, source.readAt(0, ByteArray(8), 0, 8))
         assertEquals(text, source.refusal)
+        // Refused once: the player's next asks don't reach the server.
+        assertEquals(-1L, source.size)
+        assertEquals(-1, source.readAt(0, ByteArray(8), 0, 8))
+        assertEquals(1, source.fetches)
         val offline = RangeDataSource(failing, "v")
         assertEquals(-1L, offline.size)
         assertNull(offline.refusal)

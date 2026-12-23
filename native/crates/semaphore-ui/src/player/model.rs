@@ -63,6 +63,9 @@ impl Phase {
 }
 
 /// How a failure is offered to the user.
+/// What the video player and the replay preview say of a server that ignores `Range`.
+pub const NO_PARTIAL_TEXT: &str = "This server doesn't support partial downloads.";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Failure {
     /// "Can't play this here": Download and Open externally. A codec or container this client

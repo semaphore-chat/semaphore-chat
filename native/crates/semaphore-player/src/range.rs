@@ -355,6 +355,9 @@ pub struct RangeSource {
     file: Arc<str>,
     size: u64,
     position: u64,
+    /// A block has come: reads ahead from now on. Before, a server that refuses ranges would be
+    /// asked for five blocks at once.
+    arrived: bool,
     fetch: Arc<dyn RangeFetch>,
     cache: Arc<BlockCache>,
     owner: u64,
@@ -380,6 +383,7 @@ impl RangeSource {
             file: Arc::from(file_id),
             size: size.unwrap_or(u64::MAX),
             position: 0,
+            arrived: false,
             fetch,
             cache,
             owner: OWNERS.fetch_add(1, Ordering::Relaxed),
@@ -395,6 +399,7 @@ impl RangeSource {
         if size.is_none() {
             let learned = source.learn_size()?;
             source.size = learned;
+            source.arrived = true;
         }
         Ok(source)
     }
@@ -493,6 +498,12 @@ impl RangeSource {
         }));
     }
 
+    fn read_ahead(&mut self, index: u64) {
+        for ahead in index + 1..=index + READ_AHEAD {
+            self.request(ahead);
+        }
+    }
+
     fn block(&mut self, index: u64) -> io::Result<Arc<Vec<u8>>> {
         loop {
             if self.cancel.is_cancelled() {
@@ -576,10 +587,14 @@ impl Read for RangeSource {
         // Kept for the rest of this read: `request` won't fetch a block that has failed and `block`
         // returns the error, so one read never starts a second round of retries.
         self.shared.flight().failed.remove(&index);
-        for ahead in index + 1..=index + READ_AHEAD {
-            self.request(ahead);
+        if self.arrived {
+            self.read_ahead(index);
         }
         let block = self.block(index)?;
+        if !self.arrived {
+            self.arrived = true;
+            self.read_ahead(index);
+        }
         let offset = (self.position - index * BLOCK as u64) as usize;
         if offset >= block.len() {
             return Err(io::Error::new(

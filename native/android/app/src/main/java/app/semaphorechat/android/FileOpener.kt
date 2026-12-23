@@ -18,6 +18,8 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.FileRange
@@ -38,6 +40,12 @@ const val OPEN_CHUNK = 256 * 1024L
  * are far smaller; one sent from the web can be as big as the instance allows.
  */
 const val MAX_OPEN_BYTES = 256L * 1024 * 1024
+
+/**
+ * The most of a file fetched whole, for a server that ignores `Range` ([noRangeText]): core holds
+ * it in memory, so larger files (and ones of unknown size) keep the refusal.
+ */
+const val MAX_WHOLE_FETCH = 64L * 1024 * 1024
 
 /**
  * A file name that is safe to write under a directory of ours: no path separators or `..` (a
@@ -119,7 +127,8 @@ const val NO_RANGE_CODE = "CLIENT_NO_RANGE"
 
 /**
  * What to show when [failure] is that refusal ("This server doesn't support partial downloads"),
- * else null. Such a file can't be read in pieces here, so opening, saving and playing it fail.
+ * else null. Such a file can't be read in pieces: playing it fails, and opening, sharing and
+ * saving it fetch it whole when it is small enough ([streamFile]).
  */
 fun noRangeText(failure: Throwable): String? =
     (failure as? CoreException.Refused)?.takeIf { it.code == NO_RANGE_CODE }?.refusalMessage
@@ -127,12 +136,24 @@ fun noRangeText(failure: Throwable): String? =
 /** A file's bytes in `[start, end]` (end inclusive) and its whole size, when the server knows it. */
 fun interface FileRanges {
     suspend fun read(fileId: String, start: Long, end: Long): FileRange
+
+    /** The whole file in one request, held in memory; null when this source can't. */
+    suspend fun whole(fileId: String): ByteArray? = null
+}
+
+/** Core's two ways to a file, with the session's auth. */
+private fun coreRanges(core: SemaphoreCore) = object : FileRanges {
+    override suspend fun read(fileId: String, start: Long, end: Long) =
+        core.fileRange(fileId, start.toULong(), end.toULong())
+
+    override suspend fun whole(fileId: String) = core.file(fileId, false)
 }
 
 /**
  * Opens a sent file in another app: reads it through core's `file_range` in [OPEN_CHUNK] pieces
  * (the session's auth), writes them to `cache/open/<file id>/<safe name>` and hands that out
- * read-only through the provider, with an `ACTION_VIEW` for its type. Refuses a file over
+ * read-only through the provider, with an `ACTION_VIEW` for its type. From a server that ignores
+ * `Range` a file of at most [MAX_WHOLE_FETCH] comes in one request instead. Refuses a file over
  * [maxBytes], before its bytes are written when the server's first read says so. With no app for
  * the type, or a name whose extension disagrees with it, the share sheet offers the rest (Files to
  * save it, another app to send it to). Opened files are cleared at start and on sign-out ([clear]);
@@ -150,7 +171,7 @@ class FileOpener(
 ) {
     /** A file opened over core's `file_range` (the session's auth). */
     constructor(context: Context, core: SemaphoreCore, maxBytes: Long = MAX_OPEN_BYTES) :
-        this(context, FileRanges { id, start, end -> core.fileRange(id, start.toULong(), end.toULong()) }, maxBytes)
+        this(context, coreRanges(core), maxBytes)
 
     private val lock = Any()
 
@@ -159,10 +180,19 @@ class FileOpener(
 
     private val root get() = File(context.cacheDir, OPEN_DIR)
 
-    /** Says whether something opened it; [why] hears a failure worth wording ([noRangeText]). */
-    suspend fun open(fileId: String, name: String, mimeType: String, why: (String) -> Unit = {}): Boolean {
+    /**
+     * Says whether something opened it; [why] hears a failure worth wording ([noRangeText]).
+     * [size] is the message's word for the file's size ([streamFile]).
+     */
+    suspend fun open(
+        fileId: String,
+        name: String,
+        mimeType: String,
+        size: Long? = null,
+        why: (String) -> Unit = {},
+    ): Boolean {
         val uri = try {
-            stage(fileId, name) ?: return false
+            stage(fileId, name, size) ?: return false
         } catch (cancelled: CancellationException) {
             // The screen went away: not a reason to report a failure.
             throw cancelled
@@ -196,7 +226,7 @@ class FileOpener(
      * Reads the file into the cache and returns the URI another app may read, or null when the
      * session ended while it was read (nothing of another account's is then handed out).
      */
-    suspend fun stage(fileId: String, name: String): Uri? {
+    suspend fun stage(fileId: String, name: String, size: Long? = null): Uri? {
         val started = synchronized(lock) { generation }
         val file = withContext(Dispatchers.IO) {
             // The id names the directory, so two files of one name never meet; a server id is a
@@ -204,7 +234,7 @@ class FileOpener(
             File(File(root, safeFileName(fileId)).apply { mkdirs() }, safeFileName(name))
         }
         val done = try {
-            withContext(Dispatchers.IO) { write(fileId, file, started) }
+            withContext(Dispatchers.IO) { write(fileId, file, size, started) }
         } catch (cancelled: CancellationException) {
             file.parentFile?.deleteRecursively()
             throw cancelled
@@ -220,18 +250,24 @@ class FileOpener(
     }
 
     /** Streams the file's bytes into [file]; false when the session ended before the last one. */
-    private suspend fun write(fileId: String, file: File, started: Int): Boolean =
+    private suspend fun write(fileId: String, file: File, size: Long?, started: Int): Boolean =
         java.io.BufferedOutputStream(file.outputStream(), OPEN_CHUNK.toInt()).use { out ->
-            streamFile(ranges, fileId, out, maxBytes) { synchronized(lock) { generation != started } }
+            streamFile(ranges, fileId, out, maxBytes, size) { synchronized(lock) { generation != started } }
         }
 
     /**
      * Stages the file and offers it to another app through the share sheet (the viewer's Share).
      * Says whether the sheet opened.
      */
-    suspend fun share(fileId: String, name: String, mimeType: String, why: (String) -> Unit = {}): Boolean {
+    suspend fun share(
+        fileId: String,
+        name: String,
+        mimeType: String,
+        size: Long? = null,
+        why: (String) -> Unit = {},
+    ): Boolean {
         val uri = try {
-            stage(fileId, name) ?: return false
+            stage(fileId, name, size) ?: return false
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Throwable) {
@@ -265,23 +301,35 @@ class FileOpener(
  * memory stays one piece whatever the file's size. Refuses a file over [maxBytes] ([TooLargeFile]),
  * before more than the first piece is written when the server says its size. Returns false when
  * [stopped] says the session ended before the last piece (the caller throws the copy away).
+ *
+ * A server that refuses the first range ([noRangeText]) is asked once for the whole file
+ * ([FileRanges.whole]), if [size] (the message's) is known and at most [MAX_WHOLE_FETCH].
  */
 suspend fun streamFile(
     ranges: FileRanges,
     fileId: String,
     out: java.io.OutputStream,
     maxBytes: Long,
+    size: Long? = null,
     stopped: () -> Boolean = { false },
 ): Boolean {
     var start = 0L
     var total: Long? = null
     while (total == null || start < total) {
         if (stopped()) return false
-        val range = ranges.read(fileId, start, start + OPEN_CHUNK - 1)
-        val size = range.size?.toLong()
+        val range = try {
+            ranges.read(fileId, start, start + OPEN_CHUNK - 1)
+        } catch (refused: CoreException.Refused) {
+            // Only before any byte is written: the whole file would repeat what is already there.
+            val whole = size != null && size <= minOf(maxBytes, MAX_WHOLE_FETCH)
+            if (start > 0 || !whole || noRangeText(refused) == null) throw refused
+            val bytes = ranges.whole(fileId) ?: throw refused
+            return writePieces(bytes, out, maxBytes, stopped)
+        }
+        val said = range.size?.toLong()
         // The server's own count: refused before more than the first piece is written.
-        if (size != null && size > maxBytes) throw TooLargeFile(size)
-        if (size != null) total = size
+        if (said != null && said > maxBytes) throw TooLargeFile(said)
+        if (said != null) total = said
         val bytes = range.bytes
         if (bytes.isEmpty()) {
             // No more bytes and no size: the file ended at what was written.
@@ -290,6 +338,25 @@ suspend fun streamFile(
         out.write(bytes)
         start += bytes.size
         if (start > maxBytes) throw TooLargeFile(start)
+    }
+    return true
+}
+
+/** [bytes] into [out] a piece at a time, so a cancel or a session's end is seen between them. */
+private suspend fun writePieces(
+    bytes: ByteArray,
+    out: java.io.OutputStream,
+    maxBytes: Long,
+    stopped: () -> Boolean,
+): Boolean {
+    if (bytes.size > maxBytes) throw TooLargeFile(bytes.size.toLong())
+    var at = 0
+    while (at < bytes.size) {
+        if (stopped()) return false
+        currentCoroutineContext().ensureActive()
+        val count = minOf(OPEN_CHUNK.toInt(), bytes.size - at)
+        out.write(bytes, at, count)
+        at += count
     }
     return true
 }

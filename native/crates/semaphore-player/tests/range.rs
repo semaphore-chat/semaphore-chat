@@ -17,7 +17,7 @@ use semaphore_player::range::{
 use semaphore_player::{Cancel, DesktopPlayers, Frame, Media, Opened, Opener};
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Seek, SeekFrom};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
@@ -488,16 +488,19 @@ fn a_fixture_plays_to_its_end_over_http() {
 }
 
 /// A server that ignores `Range` for a file of 5 MiB: it says so and sends nothing more.
-fn ignores_range(rt: &tokio::runtime::Runtime) -> HttpBackend {
+fn ignores_range(rt: &tokio::runtime::Runtime) -> (HttpBackend, Arc<AtomicUsize>) {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     semaphore_net::install_crypto_provider();
     let listener = rt
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
         .unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let counted = requests.clone();
     rt.spawn(async move {
         loop {
             let (mut stream, _) = listener.accept().await.unwrap();
+            counted.fetch_add(1, Ordering::SeqCst);
             tokio::spawn(async move {
                 let mut request = [0u8; 4096];
                 let _ = stream.read(&mut request).await;
@@ -509,7 +512,7 @@ fn ignores_range(rt: &tokio::runtime::Runtime) -> HttpBackend {
     });
     let backend = HttpBackend::new(Arc::new(MemSecrets::default()), ClientInfo::desktop());
     backend.set_server_url(url);
-    backend
+    (backend, requests)
 }
 
 fn first_failure(rt: &tokio::runtime::Runtime, opener: Opener, size: u64) -> PlayerError {
@@ -546,12 +549,15 @@ fn a_server_that_ignores_range_fails_the_player_with_its_own_error() {
     // first block, fetched to learn the size, fails).
     for size in [5 << 20, 0] {
         let cache = Arc::new(BlockCache::default());
-        let opener = http_opener(ignores_range(&rt), cache, rt.handle().clone());
+        let (backend, requests) = ignores_range(&rt);
+        let opener = http_opener(backend, cache, rt.handle().clone());
         assert_eq!(
             first_failure(&rt, opener, size),
             PlayerError::NoPartialDownloads,
             "size {size}"
         );
+        // Neither retried nor read ahead: the refusal is the first answer, and the last asked.
+        assert_eq!(requests.load(Ordering::SeqCst), 1, "size {size}");
     }
 }
 

@@ -96,7 +96,8 @@ class RangeDataSource(
     /** The piece starting at [start], fetched if it isn't kept; null when the fetch fails or the source closed. */
     private fun piece(start: Long): ByteArray? {
         synchronized(lock) { pieces[start] }?.let { return it }
-        if (closed) return null
+        // A server that refused a range refuses the next one too: nothing more is asked.
+        if (closed || refusal != null) return null
         val job = Job()
         inflight = job
         // Closed between the check and the job: nothing to wait for.

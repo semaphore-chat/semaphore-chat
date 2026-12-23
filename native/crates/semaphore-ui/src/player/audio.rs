@@ -213,12 +213,21 @@ impl AudioPlayer {
             .when(!narrow, |el| el.flex_wrap().items_center().gap(px(8.)))
             .child(
                 div()
+                    .id("player-failure-message")
+                    .test_support()
                     .flex()
                     .items_center()
                     .gap(px(6.))
+                    // A long message wraps in the text column, never under the download button.
+                    .max_w_full()
+                    .min_w_0()
                     .text_color(error)
-                    .child(Icon::new(LoungeIcon::CircleAlert).size(18.).color(error))
-                    .child(text(Variant::Body2, message)),
+                    .child(
+                        div()
+                            .flex_none()
+                            .child(Icon::new(LoungeIcon::CircleAlert).size(18.).color(error)),
+                    )
+                    .child(div().min_w_0().child(text(Variant::Body2, message))),
             )
             .child(action)
     }

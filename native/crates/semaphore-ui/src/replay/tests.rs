@@ -1165,6 +1165,30 @@ mod preview {
     }
 
     #[gpui_kit::test]
+    fn a_preview_refused_for_partial_downloads_says_so_and_offers_no_retry(
+        cx: &mut TestAppContext,
+    ) {
+        let fake = FakeOpener::new(Script::failing(
+            semaphore_core::player::PlayerError::NoPartialDownloads,
+        ));
+        let rig = snapshot_timeline(cx, &fake);
+        rig.with(cx, |trim, _, cx| {
+            trim.update(cx, |trim, cx| answer(trim, snapshot("snap-1", 130), cx))
+        });
+        let shown = rig.with(cx, |_, window, _| {
+            window
+                .find("replay-preview-alert")
+                .label()
+                .map(str::to_owned)
+        });
+        assert_eq!(
+            shown.as_deref(),
+            Some("This server doesn't support partial downloads.")
+        );
+        assert!(!rig.has(cx, "trim-preview-retry"));
+    }
+
+    #[gpui_kit::test]
     fn an_unsupported_preview_shows_the_refusal_message(cx: &mut TestAppContext) {
         let message = semaphore_core::model::REPLAY_PREVIEW_UNSUPPORTED_MESSAGE;
         let fake = opened_at_start();
