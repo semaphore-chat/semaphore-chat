@@ -243,6 +243,47 @@ async fn volume_zero_and_a_muted_person_show_the_badge_and_fetch_nothing() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_mute_of_my_own_account_never_reaches_the_engine() {
+    let rig = joined(NEW, 100).await;
+    rig.core.set_soundboard_muted(ME.into(), true);
+    assert_eq!(
+        calls(&rig, "board-muted"),
+        [format!("board-muted {ME} false")]
+    );
+    assert!(rig.core.soundboard_muted().contains(ME), "still kept");
+    answer_play(&rig, "event");
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), [format!("event {PLAY} {ME} f1 3")]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_mute_of_my_account_from_before_the_sign_in_is_taken_back_when_i_play() {
+    let prepared = prepared(NEW);
+    // The device's kept mutes are handed over before anyone is signed in.
+    prepared.core.set_soundboard_muted(ME.into(), true);
+    let mut rig = prepared.signed_in().await;
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    rig.core.soundboard(COMMUNITY.into());
+    let core = rig.core.clone();
+    tokio::spawn(async move { core.drive().await });
+    wait(100).await;
+    answer_play(&rig, "event");
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    assert_eq!(
+        calls(&rig, "board-muted"),
+        [
+            format!("board-muted {ME} true"),
+            format!("board-muted {ME} false")
+        ]
+    );
+    assert_eq!(calls(&rig, "event"), [format!("event {PLAY} {ME} f1 3")]);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_sound_not_ready_in_two_seconds_is_dropped() {
     let rig = joined(NEW, 0).await;
     rig.core.set_soundboard_volume(100);
@@ -794,4 +835,25 @@ async fn a_new_token_changes_whether_the_calls_sounds_are_events() {
     rig.core.ingest(played("p2", "bob"));
     wait(10).await;
     assert_eq!(calls(&rig, "event"), ["event p2 bob f1 3"]);
+}
+
+/// Deleted while it plays, my sound is still playing for everyone: it stays stoppable.
+#[tokio::test(start_paused = true)]
+async fn my_deleted_sound_stays_stoppable() {
+    let rig = joined(NEW, 100).await;
+    answer_play(&rig, "event");
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    // The list the server gives from now on lacks it.
+    rig.backend
+        .w4
+        .answer("sounds", json!([sound_json(S2, "f2")]));
+    rig.core.ingest(event(
+        "soundboardSoundDeleted",
+        json!({ "communityId": COMMUNITY, "soundId": S1 }),
+    ));
+    wait(10).await;
+    let board = rig.core.soundboard(COMMUNITY.into());
+    assert!(board.sounds.iter().all(|sound| sound.id != S1), "deleted");
+    assert_eq!(board.playing.as_deref(), Some(S1));
 }

@@ -1,6 +1,6 @@
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { getApiBaseUrl } from "../config/env";
-import { getAccessToken } from "../utils/tokenService";
+import { fetchWithSession, type SessionRequestInit } from "../utils/authenticatedFetch";
 
 interface DebugEmitDto {
   event: string;
@@ -15,13 +15,11 @@ interface DebugEmitResponse {
   event: string;
 }
 
-async function debugFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const token = getAccessToken();
-  const res = await fetch(`${getApiBaseUrl()}/debug${path}`, {
+async function debugFetch<T>(path: string, options?: SessionRequestInit): Promise<T> {
+  const res = await fetchWithSession(`${getApiBaseUrl()}/debug${path}`, {
     ...options,
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...options?.headers,
     },
   });

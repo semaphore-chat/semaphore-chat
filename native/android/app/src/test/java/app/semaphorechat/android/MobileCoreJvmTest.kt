@@ -173,6 +173,19 @@ class MobileCoreJvmTest {
     }
 
     @Test
+    fun muteSoundboardCrossesTheBinding() {
+        val dir = Files.createTempDirectory("semaphore-jvm-sounds").toFile()
+        val host = launch(dir, MemorySecrets(), Recorder())
+        val core = host.core()
+        core.setSoundboardMuted("u-sam", true)
+        core.setSoundboardMuted("u-ann", true)
+        core.setSoundboardMuted("u-ann", false)
+        assertEquals(listOf("u-sam"), core.soundboardMuted())
+        assertTrue(core.voice().soundsPlaying.isEmpty())
+        host.shutdown()
+    }
+
+    @Test
     fun aStoreThatThrowsCostsPersistenceNotTheSession() {
         assumeTrue("android.sh passes the fake server", server != null)
         val url = server!!

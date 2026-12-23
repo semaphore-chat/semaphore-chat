@@ -397,6 +397,10 @@ val VOICE_STORIES: List<Story> = listOf(
         val people = sharing(CLEAN(3), 1).map { if (it.id == "u-1") it.copy(shareAudio = true, volumePercent = 150, streamVolumePercent = 60) else it }
         Call(sheetOn(people, "u-1"))
     },
+    Story("screen-voice-sheet-soundboard-muted") {
+        val people = CLEAN(4).map { if (it.id == "u-1") it.copy(soundboardMuted = true) else it }
+        Call(sheetOn(people, "u-1"))
+    },
     Story("screen-voice-sheet-muted-for-me") {
         val people = CLEAN(3).map { if (it.id == "u-2") it.copy(volumePercent = 0, speaking = true) else it }
         Call(sheetOn(people, "u-2"))
@@ -548,8 +552,12 @@ val VOICE_STORIES: List<Story> = listOf(
     Story("screen-voice-soundboard-play-failed") {
         Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), error = "The call refused the soundboard."))
     },
-    Story("screen-voice-soundboard-muted") {
-        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.MUTED))
+    Story("screen-voice-soundboard-deafened") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), blocked = CallSoundboardText.DEAFENED))
+    },
+    Story("screen-voice-soundboard-cooldown") { Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), cooling = true)) },
+    Story("screen-voice-soundboard-playing-deleted") {
+        Soundboard(CallSoundboardModel(Load.Ready(SOUNDS), playing = "gone"))
     },
     // A server mute ends the sound playing: what's left is the reason, nothing playing.
     Story("screen-voice-soundboard-server-muted") {

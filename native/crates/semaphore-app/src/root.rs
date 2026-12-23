@@ -467,6 +467,11 @@ impl AppRoot {
         // The one third-party media switch (pictures from other sites): off until the server has
         // answered for this account (`refresh_appearance`), as the web's `useLoadRemoteContent`.
         core.set_third_party_media(false);
+        // The soundboard's volume and muted people, as saved on this device.
+        core.set_soundboard_volume(u32::from(self.settings.get().voice.soundboard_volume));
+        for user_id in &self.settings.get().soundboard_muted {
+            core.set_soundboard_muted(user_id.clone(), true);
+        }
         // W4: the system stays awake during calls (`AppConfig::keep_awake`).
         if let Some(keep_awake) = self.config.keep_awake.clone() {
             core.set_keep_awake(keep_awake);

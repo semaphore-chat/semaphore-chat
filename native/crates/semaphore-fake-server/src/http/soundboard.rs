@@ -1,7 +1,8 @@
 //! A community's soundboard (W4): the list, from fixture sounds every community has. Their files
 //! are stored at start, so `GET /api/file/{fileId}` serves their bytes. Managing sounds is W5's.
 //! Playing and stopping (#1309) tell the channel, as the backend; everyone here plays events, so
-//! the carrier is always `event`. Its rate limits aren't kept: the fake's clock stands still.
+//! the carrier is `event` unless the `sound_carrier` control says `track`. Its rate limits aren't
+//! kept: the fake's clock stands still.
 
 use super::{invalid, json_response, typed};
 use crate::scenario::{Scenario, entity_uuid};
@@ -224,7 +225,11 @@ async fn play(
         );
     }
     let played = SoundboardSoundPlayedPayloadDto {
-        carrier: SoundboardSoundPlayedPayloadDtoCarrier::Event,
+        carrier: if lock(&inner.calls).track_sounds {
+            SoundboardSoundPlayedPayloadDtoCarrier::Track
+        } else {
+            SoundboardSoundPlayedPayloadDtoCarrier::Event
+        },
         play_id: entity_uuid(&format!("play:{}", next_play(&inner))),
         channel_id: channel_id.clone(),
         community_id,

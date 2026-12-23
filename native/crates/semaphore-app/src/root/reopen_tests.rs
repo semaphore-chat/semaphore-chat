@@ -4,7 +4,7 @@
 use super::inbox::tests::{AppRig, app_rig_sized};
 use super::server::tests::{TestClock, TestSecrets};
 use crate::conversation::reopen_tests::common::{CHANNEL, Rig, history, new_message};
-use crate::conversation::reopen_tests::{fake_server, marks, ready};
+use crate::conversation::reopen_tests::{fake_server, fake_server_on, marks, ready};
 use crate::runtime::Exec;
 use core::prelude::v1::test;
 use gpui_kit::test::TestWindowExt as _;
@@ -21,7 +21,16 @@ struct App {
 
 /// Signed in, with the app's own pane and shell, on the channel.
 fn app(cx: &mut TestAppContext, width: f32) -> App {
-    let rig = fake_server(10, 9, 0);
+    app_over(cx, width, fake_server(10, 9, 0), |_| {})
+}
+
+/// [`app`] over `rig`, started with `saved` already in the settings.
+fn app_over(
+    cx: &mut TestAppContext,
+    width: f32,
+    rig: Rig,
+    saved: impl FnOnce(&mut crate::settings::Settings),
+) -> App {
     rig.backend.set_messages(history("m", 10));
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -42,7 +51,10 @@ fn app(cx: &mut TestAppContext, width: f32) -> App {
     cx.update_window(app.window, |_, window, cx| {
         app.root.update(cx, |root, cx| {
             // A test never reaches outside: started as it is, the app would fetch OpenH264.
-            root.update_settings(|settings| settings.voice.openh264 = false);
+            root.update_settings(|settings| {
+                settings.voice.openh264 = false;
+                saved(settings);
+            });
             root.started(services, window, cx)
         });
     })
@@ -171,4 +183,115 @@ fn a_picked_emoji_is_recently_used_in_the_settings_and_in_the_next_pane(cx: &mut
         })
         .expect("window");
     assert_eq!(next, kept);
+}
+
+/// An app whose core has an engine that records what it's asked.
+fn sound_app(cx: &mut TestAppContext, saved: impl FnOnce(&mut crate::settings::Settings)) -> App {
+    app_over(cx, 900., fake_server_on(Rig::with_media(), 10, 9, 0), saved)
+}
+
+fn asked(app: &App, prefix: &str) -> Vec<String> {
+    let calls = app.core.media.calls.lock().unwrap();
+    calls
+        .iter()
+        .filter(|call| call.starts_with(prefix))
+        .cloned()
+        .collect()
+}
+
+/// #1309: what was saved on this device reaches core, and its engine, at start.
+#[gpui_kit::test]
+fn the_saved_soundboard_choices_reach_core_at_start(cx: &mut TestAppContext) {
+    let app = sound_app(cx, |settings| {
+        settings.voice.soundboard_volume = 40;
+        settings.soundboard_muted.insert("u-ann".into());
+    });
+    assert!(app.core.core.soundboard_muted().contains("u-ann"));
+    assert_eq!(asked(&app, "board-muted"), ["board-muted u-ann true"]);
+    assert_eq!(asked(&app, "board-volume"), ["board-volume 40"]);
+}
+
+#[gpui_kit::test]
+fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) {
+    use semaphore_ui::voice::ParticipantMenuEvent;
+    let mut app = sound_app(cx, |_| {});
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(
+        call,
+        semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            participants: vec![semaphore_core::model::ParticipantView {
+                identity: "u-ann".into(),
+                user: semaphore_core::model::UserView {
+                    id: "u-ann".into(),
+                    username: "ann".into(),
+                    display_name: None,
+                    avatar_file_id: None,
+                },
+                ..Default::default()
+            }],
+            ..Default::default()
+        },
+    );
+    app.pump(cx);
+    let menu = cx
+        .update_window(app.app.window, |_, window, cx| {
+            app.app.root.update(cx, |root, cx| {
+                root.open_participant_menu("u-ann".into(), Point::default(), window, cx);
+                root.calls.menu.as_ref().expect("the menu").0.clone()
+            })
+        })
+        .expect("window");
+    for muted in [true, false] {
+        cx.update(|cx| {
+            menu.update(cx, |_, cx| {
+                cx.emit(ParticipantMenuEvent::MuteSoundboard {
+                    user_id: "u-ann".into(),
+                    muted,
+                })
+            })
+        });
+        app.pump(cx);
+        let saved = app.app.root.read_with(cx, |root, _| {
+            root.settings.get().soundboard_muted.contains("u-ann")
+        });
+        assert_eq!(saved, muted);
+        assert_eq!(app.core.core.soundboard_muted().contains("u-ann"), muted);
+        assert_eq!(
+            asked(&app, "board-muted").last(),
+            Some(&format!("board-muted u-ann {muted}"))
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_soundboard_volume_in_settings_is_saved_and_reaches_core(cx: &mut TestAppContext) {
+    use semaphore_ui::settings::{SettingsTab, VoiceSettingsEvent};
+    let mut app = sound_app(cx, |_| {});
+    app.app.root.update(cx, |root, cx| {
+        root.open_settings(SettingsTab::VoiceVideo, cx)
+    });
+    app.pump(cx);
+    let voice = app.app.root.read_with(cx, |root, cx| {
+        let screen = root.account.settings.as_ref().expect("settings");
+        screen.read(cx).voice()
+    });
+    let mut state = voice.read_with(cx, |voice, _| voice.state().clone());
+    state.soundboard_volume = 25;
+    voice.update(cx, |_, cx| cx.emit(VoiceSettingsEvent::Changed(state)));
+    app.pump(cx);
+    let saved = app
+        .app
+        .root
+        .read_with(cx, |root, _| root.settings.get().voice.soundboard_volume);
+    assert_eq!(saved, 25);
+    assert_eq!(
+        asked(&app, "board-volume").last(),
+        Some(&"board-volume 25".to_owned())
+    );
 }

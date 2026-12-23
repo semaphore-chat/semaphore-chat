@@ -476,18 +476,21 @@ impl Core {
         }
     }
 
-    /// "Mute soundboard" for one person, on this device. Stored by the host, as the volume.
+    /// "Mute soundboard" for one person, on this device. Stored by the host, as the volume. It is
+    /// kept per device, so it can name my own account (muted from another one here): that one is
+    /// never muted in the engine, as there is no switch on myself to take it back.
     pub fn set_soundboard_muted(&self, user_id: String, muted: bool) {
-        self.write(|state, _| {
+        let mine = self.write(|state, _| {
             if muted {
                 state.local.soundboard_muted.insert(user_id.clone());
             } else {
                 state.local.soundboard_muted.remove(&user_id);
             }
             state.view_changed(ViewKey::Voice);
+            state.me_id() == user_id
         });
         if let Some(media) = self.services().and_then(|services| services.media.as_ref()) {
-            media.set_soundboard_muted(user_id, muted);
+            media.set_soundboard_muted(user_id, muted && !mine);
         }
     }
 
@@ -732,17 +735,22 @@ impl Core {
         let Some(media) = self.services().and_then(|services| services.media.clone()) else {
             return Ok(());
         };
-        let Some((play_id, user_id, file_id, arrived)) = self.read(|state| {
+        let Some((play_id, user_id, file_id, arrived, unmute)) = self.read(|state| {
             let play = &state.w4.sounds.plays[state.play_index(seq)?];
             Some((
                 play.play_id.clone(),
                 play.user_id.clone(),
                 play.file_id.clone(),
                 play.arrived_ms,
+                play.own && state.local.soundboard_muted.contains(&play.user_id),
             ))
         }) else {
             return Ok(());
         };
+        // A mute handed over before the sign-in said who I am reached the engine: taken back.
+        if unmute {
+            media.set_soundboard_muted(user_id.clone(), false);
+        }
         let started = async {
             let bytes = self.sound_file(&file_id).await?;
             let late = self.now_ms().saturating_sub(arrived);

@@ -44,6 +44,8 @@ pub struct VoiceSettings {
     /// Settings › Voice & video › Video encoder: a stable id from `video_encoder_options()`, or
     /// `None` for Automatic. This device's choice; a screen share tries it first.
     pub video_encoder: Option<String>,
+    /// How loud soundboard sounds play here, 0 (off) to 100.
+    pub soundboard_volume: u8,
 }
 
 /// How the microphone opens.
@@ -182,6 +184,7 @@ impl Default for VoiceSettings {
             screen_share: ShareSettings::default(),
             openh264: true,
             video_encoder: None,
+            soundboard_volume: 100,
         }
     }
 }
@@ -204,6 +207,8 @@ pub struct Settings {
     pub user_volumes: BTreeMap<String, u8>,
     /// The same for the audio of a user's screen share, which the web keeps apart from the mic.
     pub screen_share_volumes: BTreeMap<String, u8>,
+    /// Whose soundboard sounds are muted here ("Mute soundboard"), by user id.
+    pub soundboard_muted: std::collections::BTreeSet<String>,
     pub close_to_tray: bool,
     /// The app's zoom in percent, one of `semaphore_ui::zoom::ZOOM_STEPS`. On this device only:
     /// it depends on the monitor.
@@ -469,6 +474,7 @@ impl Default for Settings {
             voice: VoiceSettings::default(),
             user_volumes: BTreeMap::new(),
             screen_share_volumes: BTreeMap::new(),
+            soundboard_muted: std::collections::BTreeSet::new(),
             // On, like Electron. Closing only hides while a tray host shows our icon.
             close_to_tray: true,
             zoom_percent: semaphore_ui::zoom::DEFAULT_ZOOM,
@@ -653,6 +659,7 @@ impl SettingsStore {
             Ok(mut settings) => {
                 settings.version = CURRENT_VERSION;
                 settings.sounds.volume = settings.sounds.volume.min(100);
+                settings.voice.soundboard_volume = settings.voice.soundboard_volume.min(100);
                 for percent in settings.user_volumes.values_mut() {
                     *percent = (*percent).min(MAX_USER_VOLUME);
                 }
@@ -1243,6 +1250,37 @@ mod tests {
         assert!(matches!(store.save(), Err(SaveError::NewerOnDisk)));
         assert_eq!(std::fs::read_to_string(dir.file()).unwrap(), text);
         assert!(!dir.0.join("settings.json.corrupt").exists());
+    }
+
+    #[test]
+    fn soundboard_choices_default_clamp_and_survive_a_restart() {
+        let dir = TempDir::new();
+        std::fs::write(
+            dir.file(),
+            r#"{"version":4,"voice":{"echo_cancellation":false}}"#,
+        )
+        .unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        assert_eq!(store.get().voice.soundboard_volume, 100);
+        assert!(store.get().soundboard_muted.is_empty());
+        store
+            .update(|s| {
+                s.voice.soundboard_volume = 0;
+                s.soundboard_muted.insert("u1".into());
+            })
+            .unwrap();
+        let again = SettingsStore::load(&dir.0);
+        assert_eq!(again.get().voice.soundboard_volume, 0);
+        assert!(again.get().soundboard_muted.contains("u1"));
+        std::fs::write(
+            dir.file(),
+            r#"{"version":4,"voice":{"soundboard_volume":250}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            SettingsStore::load(&dir.0).get().voice.soundboard_volume,
+            100
+        );
     }
 
     #[test]

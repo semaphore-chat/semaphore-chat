@@ -878,6 +878,16 @@ async fn control(
             lock(&inner.push).subscriptions.clear();
             return json_response(StatusCode::OK, json!({ "cleared": true }));
         }
+        // Soundboard presses answer this carrier from now on (`event` at start): `track` is what
+        // the backend answers with an old client in the call, for a device test of the mic mix.
+        "sound_carrier" => {
+            let track = match request.get("carrier").and_then(Value::as_str) {
+                Some("track") => true,
+                Some("event") => false,
+                _ => return invalid("carrier must be event or track"),
+            };
+            lock(&inner.calls).track_sounds = track;
+        }
         "idle" => inner.idle().await,
         // Presence: move a user online, idle or offline, sending the matching event with its
         // `status` and changing what `GET /api/presence/users/bulk` answers.

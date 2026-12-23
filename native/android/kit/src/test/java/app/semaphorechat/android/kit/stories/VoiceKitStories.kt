@@ -18,6 +18,7 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.AvatarSize
 import app.semaphorechat.android.kit.Card
 import app.semaphorechat.android.kit.Text
+import app.semaphorechat.android.kit.voice.TileSound
 import app.semaphorechat.android.kit.voice.AudioOutputKind
 import app.semaphorechat.android.kit.voice.AudioOutputOption
 import app.semaphorechat.android.kit.voice.AudioOutputSheet
@@ -278,6 +279,35 @@ val VOICE_KIT_STORIES: List<Story> = listOf(
     },
     Story("kit-participant-grid-quality-12") {
         Grid(12, voiceRoom(12).mapIndexed { i, p -> p.copy(quality = if (i % 4 == 1) CallQuality.Poor else if (i % 4 == 3) CallQuality.Lost else p.quality) })
+    },
+    Story("kit-participant-grid-sound") {
+        Grid(
+            4,
+            voiceRoom(4).mapIndexed { i, p ->
+                when (i) {
+                    1 -> p.copy(sound = TileSound("\uD83D\uDCEF", "Airhorn"))
+                    2 -> p.copy(sound = TileSound(null, "A soundboard sound with a very long name"))
+                    else -> p
+                }
+            },
+        )
+    },
+    Story("kit-participant-grid-sound-12") {
+        Grid(12, voiceRoom(12).map { it.copy(sound = TileSound(null, "Rimshot"), quality = CallQuality.Poor) })
+    },
+    // The chip beside a poor connection, over a camera that has the mute marks in the other corner.
+    Story("kit-video-tile-sound-quality") {
+        val person = VideoParticipant.copy(
+            video = FakeVideoSurface,
+            cameraTrack = "cam",
+            cameraWatched = true,
+            muted = true,
+            deafened = true,
+            serverMuted = true,
+            quality = CallQuality.Poor,
+            sound = TileSound("\uD83D\uDCEF", "A soundboard sound with a very long name"),
+        )
+        Grid(4, voiceRoom(4).mapIndexed { i, p -> if (i < 2) person.copy(id = p.id, name = p.name, self = p.self) else p })
     },
     Story("kit-participant-grid-1") { Grid(1) },
     Story("kit-participant-grid-2") { Grid(2) },
