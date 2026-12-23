@@ -216,6 +216,7 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
                 AudioTile("paused take.ogg", "2.8 MB", AudioPlayback("a-4", AudioPhase.Paused, 12_000, 240_000), onPlayPause = {}, onSeek = {})
                 AudioTile("finished.ogg", "620 KB", AudioPlayback("a-5", AudioPhase.Ended, 185_000, 185_000), onPlayPause = {}, onSeek = {})
                 AudioTile("broken.ogg", "640 KB", AudioPlayback("a-6", AudioPhase.Failed, error = AudioText.FAILED), onPlayPause = {}, onSeek = {})
+                AudioTile("long-recording.ogg", "9 MB", AudioPlayback("a-8", AudioPhase.Failed, error = "This server doesn't support partial downloads"), onPlayPause = {}, onSeek = {})
                 AudioTile(
                     "a recording name long enough that it cannot fit on one phone line at all.ogg",
                     "940 KB",

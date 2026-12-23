@@ -47,6 +47,9 @@ interface AudioEngine {
     fun pause()
     fun seekTo(ms: Long)
     val positionMs: Long
+
+    /** Why it failed, when that can be worded. */
+    val refusal: String? get() = null
     fun release()
 }
 
@@ -95,6 +98,9 @@ class MediaPlayerAudio(private val source: MediaDataSource) : AudioEngine {
         // The platform's position is an Int of ms (about 24 days): every sound fits.
         runCatching { player.seekTo(ms.coerceAtLeast(0).toInt()) }
     }
+
+    override val refusal: String?
+        get() = (source as? RangeDataSource)?.refusal
 
     override val positionMs: Long
         get() = if (released) 0 else runCatching { player.currentPosition.toLong() }.getOrDefault(0)
@@ -253,8 +259,9 @@ class AudioPlayer(
     private fun fail(mine: Int) {
         if (mine != turn) return
         val fileId = state.value.fileId
+        val error = engine?.refusal ?: AudioText.FAILED
         release(clear = false)
-        state.value = AudioPlayback(fileId = fileId, phase = AudioPhase.Failed, error = AudioText.FAILED)
+        state.value = AudioPlayback(fileId = fileId, phase = AudioPhase.Failed, error = error)
     }
 
     private fun tick(mine: Int) {

@@ -598,8 +598,8 @@ private fun ConversationChat(
     val viewerState = rememberMediaViewerState()
     var saving by remember { mutableStateOf(false) }
     val saver = remember(session) { MediaSaver(context.contentResolver, session.files.ranges) }
-    val savedOrNot: (Boolean, MediaItem) -> Unit = { saved, item ->
-        val text = if (saved) "Saved" else "Couldn't save ${displayName(item.name)}"
+    val savedOrNot: (Boolean, MediaItem, String?) -> Unit = { saved, item, why ->
+        val text = if (saved) "Saved" else why ?: "Couldn't save ${displayName(item.name)}"
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
     val saveTarget = rememberLauncherForActivityResult(SaveDocument()) { uri ->
@@ -612,8 +612,9 @@ private fun ConversationChat(
         if (uri != null && item != null) {
             scope.launch(UiDispatcher) {
                 saving = true
-                val saved = try { saver.saveTo(uri, item.fileId) } finally { saving = false }
-                savedOrNot(saved, item)
+                var why: String? = null
+                val saved = try { saver.saveTo(uri, item.fileId) { why = it } } finally { saving = false }
+                savedOrNot(saved, item, why)
             }
         }
     }
@@ -622,8 +623,13 @@ private fun ConversationChat(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 scope.launch(UiDispatcher) {
                     saving = true
-                    val saved = try { saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video) } finally { saving = false }
-                    savedOrNot(saved, item)
+                    var why: String? = null
+                    val saved = try {
+                        saver.saveToGallery(item.fileId, item.name, item.mimeType, item.video) { why = it }
+                    } finally {
+                        saving = false
+                    }
+                    savedOrNot(saved, item, why)
                 }
             } else {
                 viewerState.pendingSave = item
@@ -633,8 +639,9 @@ private fun ConversationChat(
     }
     val shareMedia: (MediaItem) -> Unit = { item ->
         scope.launch(UiDispatcher) {
-            if (!session.files.share(item.fileId, item.name, item.mimeType)) {
-                Toast.makeText(context, "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
+            var why: String? = null
+            if (!session.files.share(item.fileId, item.name, item.mimeType) { why = it }) {
+                Toast.makeText(context, why ?: "Couldn't share ${displayName(item.name)}", Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -717,8 +724,9 @@ private fun ConversationChat(
             onCancelPreparing = composer::cancelPreparing,
             onOpenAttachment = { file ->
                 scope.launch(UiDispatcher) {
-                    if (!session.files.open(file.fileId, file.name, file.mimeType)) {
-                        Toast.makeText(context, "Couldn't open ${displayName(file.name)}", Toast.LENGTH_SHORT).show()
+                    var why: String? = null
+                    if (!session.files.open(file.fileId, file.name, file.mimeType) { why = it }) {
+                        Toast.makeText(context, why ?: "Couldn't open ${displayName(file.name)}", Toast.LENGTH_SHORT).show()
                     }
                 }
             },

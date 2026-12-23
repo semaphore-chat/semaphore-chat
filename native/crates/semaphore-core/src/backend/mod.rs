@@ -167,6 +167,8 @@ pub mod client_codes {
     pub const CLIENT_UNREACHABLE: &str = "CLIENT_UNREACHABLE";
     /// A success response that wasn't the JSON the contract describes.
     pub const CLIENT_INVALID_RESPONSE: &str = "CLIENT_INVALID_RESPONSE";
+    /// The server ignored `Range` for a file too large to take whole.
+    pub const CLIENT_NO_RANGE: &str = "CLIENT_NO_RANGE";
 }
 
 /// REST, as core sees it: every area's calls, behind one object-safe trait.

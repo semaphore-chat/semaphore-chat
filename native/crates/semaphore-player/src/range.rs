@@ -15,6 +15,7 @@
 
 use crate::buffered::{BufferedReport, merged_ranges};
 use crate::engine::{Cancel, Opened, Opener};
+use semaphore_core::backend::client_codes;
 use semaphore_core::player::{PlaybackSource, PlayerError};
 use semaphore_net::HttpBackend;
 use std::collections::{HashMap, HashSet};
@@ -33,6 +34,9 @@ pub const PER_PLAYER: usize = 16 << 20;
 pub const TOTAL: usize = 32 << 20;
 pub const READ_AHEAD: u64 = 4;
 pub const RETRIES: u32 = 3;
+/// The [`FetchError::message`] of a server that ignores `Range` for a file too large to take
+/// whole: the player fails with [`PlayerError::NoPartialDownloads`].
+pub const NO_PARTIAL: &str = "the server doesn't support partial downloads";
 const BACKOFF: Duration = Duration::from_millis(250);
 /// How often a waiting read looks at its cancel flag.
 const CANCEL_CHECK: Duration = Duration::from_millis(50);
@@ -100,6 +104,12 @@ impl RangeFetch for HttpFile {
                     bytes: range.bytes,
                     size: range.size,
                 }),
+                Err(error) if error.code.as_str() == client_codes::CLIENT_NO_RANGE => {
+                    Err(FetchError {
+                        retryable: false,
+                        message: NO_PARTIAL.into(),
+                    })
+                }
                 Err(error) => Err(FetchError {
                     retryable: error.retryable
                         || error.status == 0
@@ -352,6 +362,7 @@ pub struct RangeSource {
     cancel: Cancel,
     shared: Arc<Shared>,
     tasks: Vec<JoinHandle<()>>,
+    report: Option<BufferedReport>,
 }
 
 impl RangeSource {
@@ -379,6 +390,7 @@ impl RangeSource {
                 done: Condvar::new(),
             }),
             tasks: Vec::new(),
+            report: None,
         };
         if size.is_none() {
             let learned = source.learn_size()?;
@@ -389,7 +401,8 @@ impl RangeSource {
 
     /// Reports this file's fetched ranges to `report` (now, and after each block lands or is
     /// evicted) until the source is dropped.
-    pub fn with_buffered(self, report: BufferedReport) -> Self {
+    pub fn with_buffered(mut self, report: BufferedReport) -> Self {
+        self.report = Some(report.clone());
         self.cache.listen(
             self.owner,
             Listener {
@@ -455,6 +468,7 @@ impl RangeSource {
             self.cancel.clone(),
         );
         let (file, owner) = (self.file.clone(), self.owner);
+        let report = self.report.clone();
         self.tasks.retain(|task| !task.is_finished());
         self.tasks.push(self.runtime.spawn(async move {
             let result = fetch_with_retries(&*fetch, start, end, &cancel).await;
@@ -465,6 +479,11 @@ impl RangeSource {
                     shared.flight().pending.remove(&index);
                 }
                 Err(error) => {
+                    if error.message == NO_PARTIAL
+                        && let Some(report) = report
+                    {
+                        report.refuse();
+                    }
                     let mut flight = shared.flight();
                     flight.pending.remove(&index);
                     flight.failed.insert(index, error);
@@ -626,7 +645,11 @@ pub fn http_opener(backend: HttpBackend, cache: Arc<BlockCache>, runtime: Handle
             .map(|range| Opened::Bytes(Box::new(range.with_buffered(buffered.clone()))))
             .map_err(|error| {
                 log::warn!("player: cannot open {key}: {error}");
-                PlayerError::Network
+                if error.to_string() == NO_PARTIAL {
+                    PlayerError::NoPartialDownloads
+                } else {
+                    PlayerError::Network
+                }
             })
         },
     )

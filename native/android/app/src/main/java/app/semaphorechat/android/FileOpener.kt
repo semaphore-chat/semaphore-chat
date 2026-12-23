@@ -19,6 +19,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.FileRange
 import uniffi.semaphore.SemaphoreCore
 
@@ -113,6 +114,16 @@ fun typeMismatch(name: String, type: String): Boolean {
     return !named.equals(mime, ignoreCase = true)
 }
 
+/** The code of a `file_range` refused by a server that ignores `Range` for a file this large. */
+const val NO_RANGE_CODE = "CLIENT_NO_RANGE"
+
+/**
+ * What to show when [failure] is that refusal ("This server doesn't support partial downloads"),
+ * else null. Such a file can't be read in pieces here, so opening, saving and playing it fail.
+ */
+fun noRangeText(failure: Throwable): String? =
+    (failure as? CoreException.Refused)?.takeIf { it.code == NO_RANGE_CODE }?.refusalMessage
+
 /** A file's bytes in `[start, end]` (end inclusive) and its whole size, when the server knows it. */
 fun interface FileRanges {
     suspend fun read(fileId: String, start: Long, end: Long): FileRange
@@ -148,15 +159,16 @@ class FileOpener(
 
     private val root get() = File(context.cacheDir, OPEN_DIR)
 
-    /** Says whether something opened it. */
-    suspend fun open(fileId: String, name: String, mimeType: String): Boolean {
+    /** Says whether something opened it; [why] hears a failure worth wording ([noRangeText]). */
+    suspend fun open(fileId: String, name: String, mimeType: String, why: (String) -> Unit = {}): Boolean {
         val uri = try {
             stage(fileId, name) ?: return false
         } catch (cancelled: CancellationException) {
             // The screen went away: not a reason to report a failure.
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
             // A failed fetch, a full cache, a stream that broke: the tap says it couldn't open.
+            noRangeText(failure)?.let(why)
             return false
         }
         val type = mimeType.ifBlank { "application/octet-stream" }
@@ -217,12 +229,13 @@ class FileOpener(
      * Stages the file and offers it to another app through the share sheet (the viewer's Share).
      * Says whether the sheet opened.
      */
-    suspend fun share(fileId: String, name: String, mimeType: String): Boolean {
+    suspend fun share(fileId: String, name: String, mimeType: String, why: (String) -> Unit = {}): Boolean {
         val uri = try {
             stage(fileId, name) ?: return false
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            noRangeText(failure)?.let(why)
             return false
         }
         val type = mimeType.ifBlank { "application/octet-stream" }

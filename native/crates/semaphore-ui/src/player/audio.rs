@@ -178,14 +178,22 @@ impl AudioPlayer {
         let (message, id) = match failure {
             Failure::Unsupported => ("Can't play this here", "player-unsupported"),
             Failure::Retryable => ("Couldn't play this file", "player-error"),
+            Failure::NoPartialDownloads => (
+                "This server doesn't support partial downloads",
+                "player-no-range",
+            ),
         };
         let action = match failure {
-            Failure::Unsupported => Button::new("player-open-external", "Open externally")
-                .text()
-                .start_icon(LoungeIcon::ExternalLink)
-                .on_click(cx.listener(|view, _, _, cx| {
-                    view.emit_for_file(cx, |file_id| PlayerViewEvent::OpenExternally { file_id })
-                })),
+            Failure::Unsupported | Failure::NoPartialDownloads => {
+                Button::new("player-open-external", "Open externally")
+                    .text()
+                    .start_icon(LoungeIcon::ExternalLink)
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.emit_for_file(cx, |file_id| PlayerViewEvent::OpenExternally {
+                            file_id,
+                        })
+                    }))
+            }
             Failure::Retryable => Button::new("player-retry", "Retry")
                 .text()
                 .start_icon(LoungeIcon::RefreshCw)

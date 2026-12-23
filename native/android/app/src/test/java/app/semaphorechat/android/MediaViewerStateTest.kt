@@ -44,6 +44,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.FileRange
 
 /**
@@ -204,5 +205,10 @@ class MediaViewerStateTest {
         assertEquals("the failed one's pending row is deleted", 1, store.rows.size)
         assertEquals(1, store.deleted.size)
         assertNotNull(store.rows.values.single())
+        // A server that ignores Range: the reason is passed on for the toast.
+        val refusing = FileRanges { _, _, _ -> throw CoreException.Refused(NO_RANGE_CODE, "No ranges") }
+        var why: String? = null
+        assertFalse(MediaSaver(app.contentResolver, refusing).saveToGallery("p", "x.png", "image/png", video = false) { why = it })
+        assertEquals("No ranges", why)
     }
 }

@@ -319,6 +319,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("player-video-error", |_, window, cx| {
             VideoStory::new(Script::failing(PlayerError::Network)).story(window, cx)
         }),
+        Story::new("player-video-no-range", |_, window, cx| {
+            VideoStory::new(Script::failing(PlayerError::NoPartialDownloads)).story(window, cx)
+        }),
         Story::new("player-video-unsupported", |_, window, cx| {
             VideoStory {
                 source: video_source("story-avi", "old-camcorder-clip.avi"),
@@ -406,6 +409,9 @@ pub fn stories() -> Vec<Story> {
         }),
         Story::new("player-audio-error", |_, _, cx| {
             AudioStory::new(Script::failing(PlayerError::Network)).story(cx)
+        }),
+        Story::new("player-audio-no-range", |_, _, cx| {
+            AudioStory::new(Script::failing(PlayerError::NoPartialDownloads)).story(cx)
         }),
         Story::new("player-audio-unsupported", |_, _, cx| {
             AudioStory {

@@ -1,5 +1,6 @@
 //! One error type for every REST call.
 
+use crate::range::NO_RANGE_MESSAGE;
 use progenitor_client::Error;
 use semaphore_wire::{
     enums::ErrorCode,
@@ -45,6 +46,9 @@ pub const CLIENT_UNREACHABLE: &str = "CLIENT_UNREACHABLE";
 /// The code of a call whose success response wasn't the JSON the contract describes, e.g. an
 /// HTML page from something that isn't a Semaphore server. Status 0.
 pub const CLIENT_INVALID_RESPONSE: &str = "CLIENT_INVALID_RESPONSE";
+/// The code of a ranged read the server answered with a whole file too large to take
+/// ([`crate::range::MAX_WHOLE_FILE`]). Status 0.
+pub const CLIENT_NO_RANGE: &str = "CLIENT_NO_RANGE";
 
 /// Converts a generated client's error into one the rest of the app can handle.
 ///
@@ -140,6 +144,7 @@ pub const MAX_BODY_IN_MESSAGE: usize = 512;
 /// except a missing field's name, which comes from the type ([`missing_field`]).
 fn from_other(other: Error<()>) -> ApiError {
     let message = match &other {
+        Error::Custom(text) if text == NO_RANGE_MESSAGE => text.clone(),
         Error::InvalidResponsePayload(body, error) => {
             let mut message = format!(
                 "Invalid Response Payload ({} bytes): {:?} error at line {} column {}",
@@ -168,6 +173,7 @@ fn from_other(other: Error<()>) -> ApiError {
 fn client_code(error: &Error<()>) -> &'static str {
     match error {
         Error::InvalidResponsePayload(..) => CLIENT_INVALID_RESPONSE,
+        Error::Custom(text) if text == NO_RANGE_MESSAGE => CLIENT_NO_RANGE,
         Error::CommunicationError(error) if is_tls(error) => CLIENT_TLS,
         Error::CommunicationError(error) if error.is_connect() || error.is_timeout() => {
             CLIENT_UNREACHABLE

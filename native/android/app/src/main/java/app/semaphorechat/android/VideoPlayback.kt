@@ -51,6 +51,11 @@ class RangeDataSource(
     @Volatile
     private var closed = false
 
+    /** Why a fetch failed, when that can be worded ([noRangeText]); the player shows it. */
+    @Volatile
+    var refusal: String? = null
+        private set
+
     /** The fetch on its way, cancelled by [close]. */
     @Volatile
     private var inflight: Job? = null
@@ -100,7 +105,8 @@ class RangeDataSource(
             fetches++
             // The job is the read's parent: close() cancels it, and the suspended fetch with it.
             runBlocking { withContext(job) { ranges.read(fileId, start, start + chunk - 1) } }
-        } catch (_: Throwable) {
+        } catch (failure: Throwable) {
+            noRangeText(failure)?.let { refusal = it }
             return null
         } finally {
             job.complete()
@@ -136,6 +142,9 @@ interface VideoEngine {
     fun seekTo(ms: Long)
     fun setMuted(muted: Boolean)
     val positionMs: Long
+
+    /** Why it failed, when that can be worded. */
+    val refusal: String? get() = null
     fun release()
 }
 
@@ -201,6 +210,9 @@ class MediaPlayerEngine(private val source: MediaDataSource) : VideoEngine {
         val volume = if (muted) 0f else 1f
         if (!released) runCatching { player.setVolume(volume, volume) }
     }
+
+    override val refusal: String?
+        get() = (source as? RangeDataSource)?.refusal
 
     override val positionMs: Long
         get() = if (released) 0 else runCatching { player.currentPosition.toLong() }.getOrDefault(0)

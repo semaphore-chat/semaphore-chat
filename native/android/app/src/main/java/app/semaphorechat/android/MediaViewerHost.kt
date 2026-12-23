@@ -125,7 +125,7 @@ private fun BoxScope.LivePlayer(
                 }
 
                 override fun failed() {
-                    face = face.copy(failed = true, playing = false)
+                    face = face.copy(failed = true, refusal = engine.refusal, playing = false)
                 }
             },
         )

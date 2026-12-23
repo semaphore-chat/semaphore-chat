@@ -70,12 +70,16 @@ pub enum Failure {
     Unsupported,
     /// "Couldn't play this": Retry, and Download.
     Retryable,
+    /// "This server doesn't support partial downloads": Download and Open externally, which take
+    /// the whole file at once. Retrying would meet the same server.
+    NoPartialDownloads,
 }
 
 pub fn failure_of(error: &PlayerError) -> Failure {
     match error {
         PlayerError::Unsupported | PlayerError::Corrupt => Failure::Unsupported,
         PlayerError::Network | PlayerError::AudioDevice => Failure::Retryable,
+        PlayerError::NoPartialDownloads => Failure::NoPartialDownloads,
     }
 }
 
