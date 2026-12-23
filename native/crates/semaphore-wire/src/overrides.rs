@@ -181,6 +181,16 @@ mod tests {
             reply_to_id: Some(::uuid::Uuid::nil()),
             spans: vec![span],
         };
+        let role = UpdateRoleDto {
+            actions: vec![crate::enums::RbacAction::CreateMessage],
+            base_actions: vec![crate::enums::RbacAction::CreateMessage],
+            base_colour: Some(None),
+            base_hoist: Some(false),
+            colour: Some(Some("teal".to_owned())),
+            hoist: Some(true),
+            name: Some("name".to_owned()),
+            position: ::std::num::NonZeroU64::new(1),
+        };
         vec![
             (
                 "AppearanceSettingsResponseDto",
@@ -191,6 +201,7 @@ mod tests {
                 serde_json::to_value(onboarding).unwrap(),
             ),
             ("UpdateMessageDto", serde_json::to_value(update).unwrap()),
+            ("UpdateRoleDto", serde_json::to_value(role).unwrap()),
         ]
     }
 
@@ -234,4 +245,40 @@ mod tests {
             );
         }
     }
+}
+
+/// `UpdateRoleDto`, `PUT /api/roles/community/{communityId}/{roleId}` and the instance one.
+///
+/// `colour` and `baseColour` are nullable: `null` clears the colour, or says there was none, and a
+/// missing field leaves it alone. The generated shape has one `Option`, which can't send `null`.
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+pub struct UpdateRoleDto {
+    #[serde(default, skip_serializing_if = "::std::vec::Vec::is_empty")]
+    pub actions: ::std::vec::Vec<crate::enums::RbacAction>,
+    #[serde(
+        rename = "baseActions",
+        default,
+        skip_serializing_if = "::std::vec::Vec::is_empty"
+    )]
+    pub base_actions: ::std::vec::Vec<crate::enums::RbacAction>,
+    #[serde(
+        rename = "baseColour",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub base_colour: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(
+        rename = "baseHoist",
+        default,
+        skip_serializing_if = "::std::option::Option::is_none"
+    )]
+    pub base_hoist: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub colour: ::std::option::Option<::std::option::Option<::std::string::String>>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub hoist: ::std::option::Option<bool>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub name: ::std::option::Option<::std::string::String>,
+    #[serde(default, skip_serializing_if = "::std::option::Option::is_none")]
+    pub position: ::std::option::Option<::std::num::NonZeroU64>,
 }

@@ -18,6 +18,7 @@ internal fun failureText(failure: CoreException, fallback: String): String {
     val message = when (failure) {
         is CoreException.Refused -> failure.refusalMessage
         is CoreException.Failed -> failure.failureMessage
+        is CoreException.RoleChanged -> failure.changedMessage
         else -> null
     }
     return message?.takeIf { it.isNotBlank() } ?: fallback

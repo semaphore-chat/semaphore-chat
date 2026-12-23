@@ -9,3 +9,4 @@
 [bindings.kotlin.rename]
 "CoreError.Failed.message" = "failureMessage"
 "CoreError.Refused.message" = "refusalMessage"
+"CoreError.RoleChanged.message" = "changedMessage"

@@ -124,6 +124,12 @@ impl SemaphoreCore {
             .await
     }
 
+    /// The community menu's "Mark all as read".
+    pub async fn mark_community_read(&self, community_id: String) -> Result<(), CoreError> {
+        self.run(move |core| async move { core.mark_community_read(community_id).await })
+            .await
+    }
+
     pub async fn mark_conversation_read(
         &self,
         conversation: Conversation,

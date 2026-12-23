@@ -242,6 +242,7 @@ impl RolesPanel {
                     draft: RoleDraft {
                         name: clean_name(&draft.name).to_owned(),
                         actions: draft.actions.iter().cloned().collect(),
+                        ..RoleDraft::default()
                     },
                 },
                 cx,

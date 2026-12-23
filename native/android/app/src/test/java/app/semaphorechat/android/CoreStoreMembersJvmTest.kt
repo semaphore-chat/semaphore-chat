@@ -56,11 +56,11 @@ class CoreStoreMembersJvmTest {
     }
 
     private fun member(id: String, online: Boolean, idle: Boolean = false) =
-        MemberView(UserView(id, id, null, null), status = null, online = online, idle = idle, displayRole = null, roles = emptyList(), joinedAtMs = null)
+        MemberView(UserView(id, id, null, null), status = null, online = online, idle = idle, displayRole = null, colour = null, roles = emptyList(), joinedAtMs = null)
 
     @Test
     fun idleMembersStayOnlineWithTheAwayPresence() {
-        val model = CoreStore.membersOf(MemberList(listOf(member("u-idle", online = true, idle = true)), truncated = false), emptyList())
+        val model = CoreStore.membersOf(MemberList(listOf(member("u-idle", online = true, idle = true)), truncated = false, onlineTotal = null, onlineTruncated = false), emptyList())
         val item = (model.members as Load.Ready).value.single()
         assertTrue(item.online)
         assertTrue(item.idle)
@@ -76,7 +76,7 @@ class CoreStoreMembersJvmTest {
         val pipe = EventPipe()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("u-a", "a", null, null)))
-        val list = AtomicReference(MemberList(listOf(member("u-a", true), member("u-friend-of-a", true)), truncated = false))
+        val list = AtomicReference(MemberList(listOf(member("u-a", true), member("u-friend-of-a", true)), truncated = false, onlineTotal = null, onlineTruncated = false))
         val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
             override fun session(): SessionState = session.get()
             override fun loadState(view: ViewKey): LoadState = LoadState.Ready
@@ -95,7 +95,7 @@ class CoreStoreMembersJvmTest {
             until("the list reset") { store.watchMembers(community).value.members is Load.Loading }
 
             // B signs in: until a burst reads B's list, the entry is loading, never A's.
-            list.set(MemberList(listOf(member("u-b", true)), truncated = false))
+            list.set(MemberList(listOf(member("u-b", true)), truncated = false, onlineTotal = null, onlineTruncated = false))
             session.set(SessionState.SignedIn(UserView("u-b", "b", null, null)))
             assertNotEquals(listOf("u-a", "u-friend-of-a"), ids())
             pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Session))

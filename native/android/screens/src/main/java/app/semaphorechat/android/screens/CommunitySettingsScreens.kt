@@ -66,13 +66,41 @@ object CommunitySettingsTags {
     const val OVERVIEW_NAME = "community-overview-name"
     const val OVERVIEW_DESCRIPTION = "community-overview-description"
     const val DELETE_COMMUNITY = "community-delete"
+    const val MENU_MARK_READ = "community-menu-mark-read"
+    const val MENU_NOTIFICATIONS = "community-menu-notifications"
     fun section(section: CommunitySection) = "community-section-${section.name}"
     fun invite(code: String) = "invite-row-$code"
 }
 
-/** The community menu's rows above Leave community: Invite people, Create channel, then Community settings (Discord's order). */
+/**
+ * The community menu's rows above Leave community: Mark all as read, Notification settings, Invite
+ * people, Create channel, then Community settings. The first two need no rights.
+ */
 @Composable
 internal fun CommunityMenuRows(menu: CommunityMenuModel, actions: CommunityMenuActions, close: () -> Unit) {
+    actions.onMarkRead?.let { markRead ->
+        ListRow(
+            LoungeText.MARK_ALL_READ,
+            leading = { Icon(Icons.Check, size = IconSize.Md) },
+            onClick = {
+                close()
+                markRead()
+            },
+            modifier = Modifier.testTag(CommunitySettingsTags.MENU_MARK_READ),
+        )
+    }
+    actions.onNotifications?.let { notifications ->
+        ListRow(
+            LoungeText.NOTIFICATION_SETTINGS,
+            leading = { Icon(Icons.Bell, size = IconSize.Md) },
+            chevron = true,
+            onClick = {
+                close()
+                notifications()
+            },
+            modifier = Modifier.testTag(CommunitySettingsTags.MENU_NOTIFICATIONS),
+        )
+    }
     val invite = actions.onInvite
     if (menu.invite && invite != null) {
         ListRow(
