@@ -835,6 +835,34 @@ describe('VoicePresenceService', () => {
       );
     });
 
+    it.each([
+      ['rings for a new session even if LiveKit has the caller', false],
+      ['keeps the entry a heartbeat is restoring', true],
+    ])('on a DM join: %s', async (_, restoring) => {
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValue([null]);
+      mockRedis.get.mockResolvedValue(null);
+      mockRedis.expire.mockResolvedValue(0);
+      mockDatabaseService.directMessageGroupMember.findFirst.mockResolvedValue({
+        id: 'm',
+      });
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
+        id: 'd',
+        isGroup: false,
+        members: [],
+      });
+      mockDatabaseService.userBlock.findFirst.mockResolvedValue(null);
+      mockDatabaseService.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        username: 'u',
+      });
+
+      if (restoring) await service.refreshDmPresence('d', 'user-1');
+      else await service.handleWebhookParticipantJoined('d', 'user-1');
+
+      expect(mockMulti.eval).toHaveBeenCalledTimes(restoring ? 0 : 1);
+    });
+
     it('is found by the reconcile in channels and DM calls', async () => {
       mockRedis.scan
         .mockResolvedValueOnce(['7', ['voice_presence:channel:ch:members']])

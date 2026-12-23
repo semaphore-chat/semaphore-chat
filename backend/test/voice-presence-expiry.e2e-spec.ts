@@ -95,6 +95,49 @@ describe('Expired voice presence (e2e)', () => {
     });
   });
 
+  describe('the call after an unclean end', () => {
+    const started = () => sent(ServerEvents.DM_VOICE_CALL_STARTED);
+
+    it.each(['alice', 'bob'] as const)('rings when %s calls', async (who) => {
+      await join(dm, 'alice');
+      await expireDm('alice');
+      send.mockClear();
+
+      await join(dm, who);
+
+      expect(await dmMembers()).toEqual([f.id[who]]);
+      expect(started()).toHaveLength(1);
+      expect(sent(ServerEvents.DM_VOICE_CALL_ENDED)).toHaveLength(1);
+    });
+
+    it('rings for a new session even while LiveKit has the caller', async () => {
+      await join(dm, 'alice');
+      await expireDm('alice');
+      inRoom.mockResolvedValue(true);
+      send.mockClear();
+
+      await join(dm, 'alice');
+
+      expect(started()).toHaveLength(1);
+    });
+
+    it('does not ring again when heartbeats restore a running call', async () => {
+      await join(dm, 'alice');
+      await join(dm, 'bob');
+      await expireDm('alice');
+      await expireDm('bob');
+      inRoom.mockResolvedValue(true);
+      send.mockClear();
+
+      await voice.refreshDmPresence(dm, f.id.alice);
+      await voice.refreshDmPresence(dm, f.id.bob);
+
+      expect(started()).toHaveLength(0);
+      expect(sent(ServerEvents.DM_VOICE_CALL_ENDED)).toHaveLength(0);
+      expect(await voice.getDmPresence(dm)).toHaveLength(2);
+    });
+  });
+
   describe('reconcile', () => {
     it('announces each leave once with two replicas running it', async () => {
       await join(channel, 'alice');
@@ -126,9 +169,10 @@ describe('Expired voice presence (e2e)', () => {
         // The rejoin lands between the read and the removal
         inRoom.mockImplementation(async () => {
           await join(room(), 'alice');
+          // Only what the reconcile says after the rejoin is of interest
+          send.mockClear();
           return false;
         });
-        send.mockClear();
 
         await voice.reconcileExpiredPresence();
 

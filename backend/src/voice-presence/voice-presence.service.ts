@@ -83,6 +83,8 @@ return redis.call('SREM', KEYS[2], ARGV[1])
  */
 interface ExpiredOptions {
   gone?: string;
+  /** A heartbeat of theirs is restoring the entry: leave it listed. */
+  keep?: string;
 }
 
 /**
@@ -305,10 +307,11 @@ export class VoicePresenceService {
   private async departedUsers(
     roomId: string,
     expiredUserIds: string[],
-    { gone }: ExpiredOptions,
+    { gone, keep }: ExpiredOptions,
   ): Promise<VoicePresenceUser[]> {
     const departed: VoicePresenceUser[] = [];
     for (const userId of expiredUserIds) {
+      if (userId === keep) continue;
       if (
         userId !== gone &&
         (await this.livekitService.isParticipantInRoom(roomId, userId)) !==
@@ -551,7 +554,14 @@ export class VoicePresenceService {
       this.logger.log(
         `DM presence expired for user ${userId} in DM ${dmGroupId}, re-registering`,
       );
-      await this.handleWebhookDmParticipantJoined(dmGroupId, userId);
+      await this.handleWebhookDmParticipantJoined(
+        dmGroupId,
+        userId,
+        undefined,
+        undefined,
+        undefined,
+        true,
+      );
     } catch (error) {
       // A non-member, a block or no connection is an expected refusal
       if (
@@ -810,6 +820,7 @@ export class VoicePresenceService {
     participantName?: string,
     metadata?: string,
     sid?: string,
+    restoring = false,
   ): Promise<void> {
     // Check if user is already in the DM call
     const userDataKey = `${this.DM_VOICE_PRESENCE_USER_DATA_PREFIX}:${dmGroupId}:${userId}`;
@@ -875,6 +886,18 @@ export class VoicePresenceService {
       isServerMuted: false,
       ...(sid ? { sid } : {}),
     };
+
+    // Members whose presence expired must not count, or a call that ended
+    // uncleanly stops this one from ringing. A join is a new session, so the
+    // user's own leftover goes too; a heartbeat's restore continues it.
+    try {
+      await this.getDmPresence(
+        dmGroupId,
+        restoring ? { keep: userId } : { gone: userId },
+      );
+    } catch {
+      // Logged there; the join itself must still register
+    }
 
     // Keys for Redis SET architecture (DM-specific)
     const dmMembersKey = `${this.DM_VOICE_PRESENCE_MEMBERS_PREFIX}:${dmGroupId}:members`;
