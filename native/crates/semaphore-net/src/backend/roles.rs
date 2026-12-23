@@ -34,6 +34,14 @@ impl RolesBackend for HttpBackend {
         rpc!(self, c => c.roles_controller_create_community_role(community_id, body))
     }
 
+    async fn roles_controller_get_role_styles(
+        &self,
+        community_id: String,
+    ) -> BackendResult<wire::CommunityRoleStylesDto> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.roles_controller_get_role_styles(community_id))
+    }
+
     async fn roles_controller_update_role(
         &self,
         community_id: String,

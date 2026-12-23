@@ -446,6 +446,8 @@ run_in() {
     # Mirrors docker-compose.yml's frontend service (and ui-review.sh --exec).
     mounts=(-v "$ROOT/frontend:/app/frontend" -v "$ROOT/shared:/app/shared"
       -v /app/frontend/node_modules -v /app/shared/node_modules -v "$ROOT/backend:/spec:ro" -w /app/frontend)
+    # Tables the web's tests share with the native clients'.
+    mounts+=(-v "$ROOT/native/fixtures:/app/native/fixtures:ro")
   fi
 
   HAND_BACK=("$IMAGE" "$kind" shared) # the backend/ or frontend/ dir, and shared/

@@ -54,6 +54,10 @@ pub mod keys {
     pub const EMOJIS: &str = "customEmojiControllerListCommunityEmojis";
     pub const MEMBERS: &str = "membershipControllerFindAllForCommunity";
     pub const PRESENCE: &str = "presenceControllerGetBulkPresence";
+    /// A community's coloured and separately shown roles, with their holders.
+    pub const ROLE_STYLES: &str = "rolesControllerGetRoleStyles";
+    /// A community's online members.
+    pub const ONLINE_MEMBERS: &str = "membershipControllerFindOnline";
     pub const NOTIFICATION_COUNT: &str = "notificationsControllerGetUnreadCount";
     pub const CHANNEL_MESSAGES: &str = "messagesControllerFindAllForChannel";
     pub const DM_MESSAGES: &str = "messagesControllerFindAllForGroup";
@@ -115,6 +119,10 @@ pub enum CacheValue {
     Emojis(Vec<wire::CustomEmojiDto>),
     Members(MemberPages),
     Presence(Presence),
+    /// Keyed by community. `None`: the server has none (older), or this user may not read it.
+    RoleStyles(Option<wire::CommunityRoleStylesDto>),
+    /// Keyed by community, `None` as `RoleStyles`.
+    OnlineMembers(Option<wire::OnlineMembersDto>),
     NotificationCount(i64),
     /// A channel's pins, keyed by channel.
     Pins(Vec<wire::PinnedMessageDto>),
@@ -273,6 +281,18 @@ macro_rules! typed_read {
 
 impl QueryCache {
     typed_read!(pins, pins_mut, Pins, Vec<wire::PinnedMessageDto>);
+    typed_read!(
+        role_styles,
+        role_styles_mut,
+        RoleStyles,
+        Option<wire::CommunityRoleStylesDto>
+    );
+    typed_read!(
+        online_members,
+        online_members_mut,
+        OnlineMembers,
+        Option<wire::OnlineMembersDto>
+    );
     typed_read!(search, search_mut, Search, SearchPages);
     typed_read!(
         thread_meta,

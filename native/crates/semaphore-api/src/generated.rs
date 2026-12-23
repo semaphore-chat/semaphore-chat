@@ -1727,6 +1727,45 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Sends a `GET` request to `/api/roles/community/{communityId}/styles`
+
+    */
+    pub async fn roles_controller_get_role_styles<'a>(
+        &'a self,
+        community_id: &'a str,
+    ) -> Result<ResponseValue<types::CommunityRoleStylesDto>, Error<()>> {
+        let url = format!(
+            "{}/api/roles/community/{}/styles",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "roles_controller_get_role_styles",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Sends a `PATCH` request to `/api/roles/community/{communityId}/reorder`
 
     */
@@ -1814,7 +1853,7 @@ impl Client {
         &'a self,
         community_id: &'a str,
         role_id: &'a str,
-        body: &'a types::UpdateRoleDto,
+        body: &'a semaphore_wire::overrides::UpdateRoleDto,
     ) -> Result<ResponseValue<types::RoleDto>, Error<()>> {
         let url = format!(
             "{}/api/roles/community/{}/{}",
@@ -2076,7 +2115,7 @@ impl Client {
     pub async fn roles_controller_update_instance_role<'a>(
         &'a self,
         role_id: &'a str,
-        body: &'a types::UpdateRoleDto,
+        body: &'a semaphore_wire::overrides::UpdateRoleDto,
     ) -> Result<ResponseValue<types::RoleDto>, Error<()>> {
         let url = format!(
             "{}/api/roles/instance/{}",
@@ -5755,6 +5794,45 @@ impl Client {
             _ => Err(Error::UnexpectedResponse(response)),
         }
     }
+    /**Sends a `GET` request to `/api/membership/community/{communityId}/online`
+
+    */
+    pub async fn membership_controller_find_online<'a>(
+        &'a self,
+        community_id: &'a str,
+    ) -> Result<ResponseValue<types::OnlineMembersDto>, Error<()>> {
+        let url = format!(
+            "{}/api/membership/community/{}/online",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "membership_controller_find_online",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
     /**Sends a `GET` request to `/api/membership/channel/{channelId}/viewers`
 
     */
@@ -6008,6 +6086,157 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "invite_controller_accept_invite",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/presence/user/{userId}`
+
+    */
+    pub async fn presence_controller_get_user_presence<'a>(
+        &'a self,
+        user_id: &'a str,
+    ) -> Result<ResponseValue<types::UserPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/presence/user/{}",
+            self.baseurl,
+            encode_path(&user_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "presence_controller_get_user_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/presence/users/bulk`
+
+    */
+    pub async fn presence_controller_get_bulk_presence<'a>(
+        &'a self,
+    ) -> Result<ResponseValue<types::BulkPresenceResponseDto>, Error<()>> {
+        let url = format!("{}/api/presence/users/bulk", self.baseurl,);
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "presence_controller_get_bulk_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/presence/users/{userIds}`
+
+    */
+    pub async fn presence_controller_get_multiple_user_presence<'a>(
+        &'a self,
+        user_ids: &'a str,
+    ) -> Result<ResponseValue<types::BulkPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/presence/users/{}",
+            self.baseurl,
+            encode_path(&user_ids.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "presence_controller_get_multiple_user_presence",
+        };
+        self.pre(&mut request, &info).await?;
+        let result = self.exec(request, &info).await;
+        self.post(&result, &info).await?;
+        let response = result?;
+        match response.status().as_u16() {
+            200u16 => ResponseValue::from_response(response).await,
+            _ => Err(Error::UnexpectedResponse(response)),
+        }
+    }
+    /**Sends a `GET` request to `/api/presence/community/{communityId}`
+
+    */
+    pub async fn presence_controller_get_community_presence<'a>(
+        &'a self,
+        community_id: &'a str,
+    ) -> Result<ResponseValue<types::CommunityPresenceResponseDto>, Error<()>> {
+        let url = format!(
+            "{}/api/presence/community/{}",
+            self.baseurl,
+            encode_path(&community_id.to_string()),
+        );
+        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
+        header_map.append(
+            ::reqwest::header::HeaderName::from_static("api-version"),
+            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
+        );
+        #[allow(unused_mut)]
+        let mut request = self
+            .client
+            .get(url)
+            .header(
+                ::reqwest::header::ACCEPT,
+                ::reqwest::header::HeaderValue::from_static("application/json"),
+            )
+            .headers(header_map)
+            .build()?;
+        let info = OperationInfo {
+            operation_id: "presence_controller_get_community_presence",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;
@@ -7500,157 +7729,6 @@ impl Client {
             .build()?;
         let info = OperationInfo {
             operation_id: "push_actions_controller_mark_read",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/presence/user/{userId}`
-
-    */
-    pub async fn presence_controller_get_user_presence<'a>(
-        &'a self,
-        user_id: &'a str,
-    ) -> Result<ResponseValue<types::UserPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/presence/user/{}",
-            self.baseurl,
-            encode_path(&user_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "presence_controller_get_user_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/presence/users/bulk`
-
-    */
-    pub async fn presence_controller_get_bulk_presence<'a>(
-        &'a self,
-    ) -> Result<ResponseValue<types::BulkPresenceResponseDto>, Error<()>> {
-        let url = format!("{}/api/presence/users/bulk", self.baseurl,);
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "presence_controller_get_bulk_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/presence/users/{userIds}`
-
-    */
-    pub async fn presence_controller_get_multiple_user_presence<'a>(
-        &'a self,
-        user_ids: &'a str,
-    ) -> Result<ResponseValue<types::BulkPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/presence/users/{}",
-            self.baseurl,
-            encode_path(&user_ids.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "presence_controller_get_multiple_user_presence",
-        };
-        self.pre(&mut request, &info).await?;
-        let result = self.exec(request, &info).await;
-        self.post(&result, &info).await?;
-        let response = result?;
-        match response.status().as_u16() {
-            200u16 => ResponseValue::from_response(response).await,
-            _ => Err(Error::UnexpectedResponse(response)),
-        }
-    }
-    /**Sends a `GET` request to `/api/presence/community/{communityId}`
-
-    */
-    pub async fn presence_controller_get_community_presence<'a>(
-        &'a self,
-        community_id: &'a str,
-    ) -> Result<ResponseValue<types::CommunityPresenceResponseDto>, Error<()>> {
-        let url = format!(
-            "{}/api/presence/community/{}",
-            self.baseurl,
-            encode_path(&community_id.to_string()),
-        );
-        let mut header_map = ::reqwest::header::HeaderMap::with_capacity(1usize);
-        header_map.append(
-            ::reqwest::header::HeaderName::from_static("api-version"),
-            ::reqwest::header::HeaderValue::from_static(Self::api_version()),
-        );
-        #[allow(unused_mut)]
-        let mut request = self
-            .client
-            .get(url)
-            .header(
-                ::reqwest::header::ACCEPT,
-                ::reqwest::header::HeaderValue::from_static("application/json"),
-            )
-            .headers(header_map)
-            .build()?;
-        let info = OperationInfo {
-            operation_id: "presence_controller_get_community_presence",
         };
         self.pre(&mut request, &info).await?;
         let result = self.exec(request, &info).await;

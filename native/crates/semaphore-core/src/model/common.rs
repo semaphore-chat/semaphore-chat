@@ -40,6 +40,10 @@ pub enum ViewKey {
     Members {
         community_id: String,
     },
+    /// `Core::author_colours`.
+    RoleStyles {
+        community_id: String,
+    },
     Rail,
     Voice,
     Typing {

@@ -64,6 +64,8 @@ fn people() -> Vec<UserView> {
 
 fn role(name: &str, position: i32) -> Option<DisplayRole> {
     Some(DisplayRole {
+        id: name.to_owned(),
+        colour: None,
         name: name.into(),
         position,
     })
@@ -90,11 +92,14 @@ fn member_list(users: Vec<UserView>) -> MemberList {
                 online: index % 3 == 0,
                 idle: false,
                 display_role: roles[index % roles.len()].clone(),
+                colour: None,
                 roles: roles[index % roles.len()].clone().into_iter().collect(),
                 joined_at_ms: (index < 8).then(|| NOW_MS - (index as i64 + 1) * 37 * DAY),
             })
             .collect(),
         truncated: false,
+        online_total: None,
+        online_truncated: false,
     }
 }
 

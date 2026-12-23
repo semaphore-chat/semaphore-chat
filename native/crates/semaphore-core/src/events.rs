@@ -700,6 +700,7 @@ impl State {
         // W5: each lane's own handling, before the shared rules below (which only invalidate).
         self.w5a_event(&event, now);
         self.w5b_event(&event, now);
+        self.role_styles_event(&event);
         self.w6_event(&event, now);
         self.w7_event(&event, now);
         match event {
