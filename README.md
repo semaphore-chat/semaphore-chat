@@ -5,7 +5,7 @@
 
 # Semaphore Chat
 
-Semaphore Chat is a self-hosted, free, open-source communication platform that provides real-time messaging, voice and video calls, screen sharing with audio and replay capture, and community management out of the box. Run it in your browser or as an Electron desktop app on Windows and Linux, as well as on your phone as a PWA with push notification support.
+Semaphore Chat is a self-hosted, free, open-source communication platform that provides real-time messaging, voice and video calls, screen sharing with audio and replay capture, and community management out of the box. Run it in your browser, with the native apps for Windows, Linux and Android, or on any phone as a PWA with push notification support.
 
 > **Beta Software** — Semaphore Chat is under active development. Expect bugs and occasional breaking changes. If you find a bug please report it as an issue!
 
@@ -57,7 +57,7 @@ Semaphore Chat is a self-hosted, free, open-source communication platform that p
 - **Voice & Video** — LiveKit-powered calls with screen sharing, including system audio capture on the desktop app
 - **Uncapped Screen Share & Voice** — Screen share at the resolution and frame rate you pick, up to 4K at 60 fps (about 9 Mbps at 1080p60, 25 Mbps at 4K60), with lower layers for viewers on weaker connections; high-bitrate Opus voice (96 kbps by default, up to 128 kbps). No paid tier. See [Voice & Screen Share Quality](https://docs.semaphorechat.app/architecture/voice-video-quality/)
 - **Replay Capture** — Continuously buffers screen share sessions so you can retroactively clip the last 1-10 minutes. Trim to the exact clip, then share to a channel or save to your personal clip library
-- **Desktop App** — Electron client for Windows and Linux with a custom screen source picker, system tray integration, and auto-updates
+- **Desktop and Android Apps** — Native apps for Windows, Linux and Android with notifications and automatic updates, and system tray integration on the desktop
 - **Communities** — Servers with text and voice channels, private channels, direct messages, and group DMs with file attachments
 - **Administration** — Role-based access control with granular permissions, community bans and timeouts, moderation logs, and per-user storage quotas
 - **Mobile-Friendly** — Responsive UI with swipe navigation, mobile-optimized panels, PWA support for install-to-homescreen, and push notifications
@@ -84,7 +84,8 @@ graph LR
 | Voice/Video | [LiveKit](https://livekit.io/) |
 | State | [TanStack Query v5](https://tanstack.com/query/latest) |
 | Auth | JWT with [Passport.js](https://www.passportjs.org/) |
-| Desktop | [Electron](https://www.electronjs.org/) |
+| Desktop | [Rust](https://www.rust-lang.org/) with [GPUI](https://www.gpui.rs/) |
+| Android | [Jetpack Compose](https://developer.android.com/compose) on the same Rust core |
 
 ## Quickstart
 
@@ -527,7 +528,7 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) and the [developer docs](https://docs.s
   ```
   See the [Helm chart README](./helm/semaphore-chat/README.md) and [Kubernetes guide](https://docs.semaphorechat.app/installation/kubernetes/).
 
-- **Desktop app** — Electron builds for Windows and Linux are available from the [desktop app page](https://docs.semaphorechat.app/installation/desktop-app/).
+- **Desktop and Android apps** — Downloads for Windows, Linux and Android are on the [latest release](https://github.com/semaphore-chat/semaphore-chat/releases/latest).
 
 - **Docker images** — `ghcr.io/semaphore-chat/semaphore-chat-backend` and `ghcr.io/semaphore-chat/semaphore-chat-frontend`
 
