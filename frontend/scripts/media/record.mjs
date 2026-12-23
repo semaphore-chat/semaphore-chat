@@ -279,7 +279,7 @@ async function voiceScene({ actor, start }, { ms = 5200, stepMs = 1100, lead = 3
 
 /** DMs: open pri's conversation from the list, reply, she asks if he's getting on. */
 async function dmScene({ page, actor, start }) {
-  const pri = page.locator('[role="button"], a, li', { hasText: /never living that down/ }).first();
+  const pri = page.locator('[data-lounge-row="dm:dm-priya"]');
   const pbox = await pri.boundingBox();
   await actor.place(pbox.x + pbox.width + 260, pbox.y + 180);
   await start();

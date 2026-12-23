@@ -130,7 +130,7 @@ if [[ -n "${DUR[hero-chat]:-}" && -n "${DUR[hero-voice]:-}" ]]; then
     -c:v libx264 -crf 12 -preset veryfast -pix_fmt yuv420p "$TMP/hero.mp4"
 
   "${FF[@]}" -i "$TMP/hero.mp4" -vf "fps=12,scale=960:-2:flags=lanczos" \
-    -c:v libwebp_anim -lossless 0 -quality 80 -compression_level 6 -loop 0 -preset picture "$OUT/video/hero.webp"
+    -c:v libwebp_anim -lossless 0 -quality 90 -compression_level 6 -loop 0 -preset picture "$OUT/video/hero.webp"
   "${FF[@]}" -i "$TMP/hero.mp4" -vf "fps=12,scale=800:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" \
     -loop 0 "$OUT/video/hero.gif"
   echo "[media:encode] hero: $(awk -v l="$CHAIN_LEN" -v h="$LOOP_HOLD" 'BEGIN{printf "%.3f", l + h}')s — webp $(du -h "$OUT/video/hero.webp" | cut -f1), gif $(du -h "$OUT/video/hero.gif" | cut -f1)"

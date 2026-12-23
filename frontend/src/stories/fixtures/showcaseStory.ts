@@ -31,6 +31,7 @@ import { createElement as h, useEffect, useState, type ReactNode } from 'react';
 import CssBaseline from '@mui/material/CssBaseline';
 import GlobalStyles from '@mui/material/GlobalStyles';
 import { http, HttpResponse, type HttpHandler } from 'msw';
+import { useNavigate } from 'react-router-dom';
 import type { LocalParticipant, Participant, RemoteParticipant, Room } from 'livekit-client';
 import { ACCENT_PRIMARY, ClientEvents, ServerEvents } from '@semaphore-chat/shared';
 import type { AppearanceSettingsResponseDto } from '../../api-client/types.gen';
@@ -470,7 +471,7 @@ function loungeHandlers(scenario: Scenario): HttpHandler[] {
             position: r.position,
             colour: r.colour,
             hoist: r.hoist,
-            userIds: memberships.filter((m) => m.roles.some((held) => held.id === r.id)).map((m) => m.userId),
+            userIds: memberships.filter((m) => m.roles?.some((held) => held.id === r.id)).map((m) => m.userId),
           })),
       });
     }),
@@ -629,6 +630,22 @@ function ShowcaseControls({
   return null;
 }
 
+/**
+ * The app runs on a hash router and the new design's rows are `#/...` links; the sandbox's router keeps its
+ * location in memory. This passes a followed link on, so a recording can open a conversation from the list.
+ */
+function HashLinks(): null {
+  const navigate = useNavigate();
+  useEffect(() => {
+    const follow = () => {
+      if (window.location.hash.startsWith('#/')) navigate(window.location.hash.slice(1));
+    };
+    window.addEventListener('hashchange', follow);
+    return () => window.removeEventListener('hashchange', follow);
+  }, [navigate]);
+  return null;
+}
+
 // ─────────────────────────────────────────────────────────────────────────
 // defineShowcase
 // ─────────────────────────────────────────────────────────────────────────
@@ -667,6 +684,7 @@ export function defineShowcase(path: string, options: ShowcaseOptions = {}): Lad
       'div',
       { style: { display: 'contents' } },
       h(StoryRoutes),
+      h(HashLinks),
       h(ShowcaseControls, { scenario, socket, room, live }),
       options.overlay ?? null,
     );
