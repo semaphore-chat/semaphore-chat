@@ -163,8 +163,9 @@ pub struct ParticipantView {
     /// W4: the same for the audio of their screen share, independent of the mic's, as set with
     /// `Core::set_screen_share_volume`.
     pub screen_share_volume_percent: u32,
-    /// Whether voice presence says I outrank them, so server mute, remove from call and kick
-    /// would be accepted. `None` while unknown: only the engine has seen them, or presence hasn't
+    /// Whether voice presence says I may server mute them and remove them from the call
+    /// (MUTE_PARTICIPANT in this channel, and rank). Nothing else: kick, timeout and ban are
+    /// their own rights (`ModerationTargetView`). `None` while unknown: only the engine has seen them, or presence hasn't
     /// said (it isn't in the socket events). Read it with `may_moderate`.
     pub can_moderate: Option<bool>,
 }

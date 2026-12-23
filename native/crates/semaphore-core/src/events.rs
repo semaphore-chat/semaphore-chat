@@ -12,6 +12,7 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::commands::community_admin::admin_keys::VIEWERS;
 use crate::lifecycle::ConnectionState;
+use crate::model::VoiceRoom;
 use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey};
 use crate::platform::ReadMark;
 use crate::realtime::RealtimeEvent;
@@ -141,6 +142,7 @@ pub fn rule(name: &str) -> Option<EventRule> {
             CHANNEL_PERMISSIONS[3],
             "channelsControllerFindAllForCommunity",
             "channelsControllerFindOne:id",
+            "voicePresenceControllerGetChannelPresence:channelId",
         ]),
         "communityDeleted" | "memberAddedToCommunity" => {
             invalidates(&["communityControllerFindAllMine"])
@@ -282,6 +284,57 @@ impl State {
             let op = op.split(':').next().unwrap_or(op);
             self.invalidate(&keys::op(op));
         }
+    }
+
+    /// [`State::invalidate_for`] for the events that narrow which rooms' presence they read
+    /// again: everything in the rule but that.
+    fn invalidate_but_presence(&mut self, name: &str) {
+        let Some(rule) = rule(name) else {
+            return;
+        };
+        for op in rule.invalidate {
+            let op = op.split(':').next().unwrap_or(op);
+            if op != keys::VOICE_PRESENCE {
+                self.invalidate(&keys::op(op));
+            }
+        }
+    }
+
+    /// A role change can flip `canModerate` in its community's rooms. Each cached room of each
+    /// community at once would pass the server's request limit, so only the call I'm in is read
+    /// now; the community's other rooms go stale and are read when next shown.
+    fn reread_moderation(&mut self, community_id: &str) {
+        let current = match &self.voice.room {
+            Some(VoiceRoom::Channel { channel_id, .. }) => Some(channel_id.clone()),
+            _ => None,
+        };
+        let mut keys = self.cache.keys_with_op(keys::VOICE_PRESENCE);
+        // A first read on its way has no entry yet, and may be answered from before the change.
+        keys.extend(
+            self.fetching
+                .keys()
+                .filter(|key| key.op() == keys::VOICE_PRESENCE)
+                .cloned(),
+        );
+        let mut marked = Vec::new();
+        for key in keys {
+            let Some(channel_id) = key.segments.get(1).cloned() else {
+                continue;
+            };
+            // A room in no cached channel list counts: better one read too many.
+            if self
+                .community_of_channel(&channel_id)
+                .is_some_and(|community| community != community_id)
+            {
+                continue;
+            }
+            if current.as_ref() == Some(&channel_id) {
+                self.invalidate(&key);
+            } else {
+                marked.extend(self.mark_stale(&key));
+            }
+        }
+        self.note_invalidated(marked);
     }
 
     pub(crate) fn community_of_channel(&self, channel_id: &str) -> Option<String> {
@@ -971,21 +1024,44 @@ impl State {
             // taken from this user, which channels they see (the web's
             // `invalidateViewerQueries` and `invalidateOwnChannels`).
             ServerEvent::RoleAssigned(ref event) if event.user_id == self.me_id() => {
-                self.invalidate_for(name);
+                self.invalidate_but_presence(name);
+                self.reread_moderation(&event.community_id);
                 self.invalidate(&keys::op(keys::CHANNELS));
                 self.invalidate(&keys::op(VIEWERS));
             }
             ServerEvent::RoleUnassigned(ref event) if event.user_id == self.me_id() => {
-                self.invalidate_for(name);
+                self.invalidate_but_presence(name);
+                self.reread_moderation(&event.community_id);
                 self.invalidate(&keys::op(keys::CHANNELS));
                 self.invalidate(&keys::op(VIEWERS));
             }
-            ServerEvent::ChannelPermissionsUpdated(_)
-            | ServerEvent::RoleAssigned(_)
-            | ServerEvent::RoleCreated(_)
-            | ServerEvent::RoleDeleted(_)
-            | ServerEvent::RoleUnassigned(_)
-            | ServerEvent::RoleUpdated(_) => {
+            // Overrides carry MUTE_PARTICIPANT too: that room's presence, no other.
+            ServerEvent::ChannelPermissionsUpdated(ref event) => {
+                self.invalidate_but_presence(name);
+                self.invalidate(&keys::scoped(keys::VOICE_PRESENCE, &event.channel_id));
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::RoleAssigned(ref event) => {
+                self.invalidate_but_presence(name);
+                self.reread_moderation(&event.community_id);
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::RoleDeleted(ref event) => {
+                self.invalidate_but_presence(name);
+                self.reread_moderation(&event.community_id);
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::RoleUnassigned(ref event) => {
+                self.invalidate_but_presence(name);
+                self.reread_moderation(&event.community_id);
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::RoleUpdated(ref event) => {
+                self.invalidate_but_presence(name);
+                self.reread_moderation(&event.community_id);
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::RoleCreated(_) => {
                 self.invalidate_for(name);
                 self.invalidate(&keys::op(VIEWERS));
             }

@@ -18,6 +18,7 @@ use semaphore_core::platform::{CoreError, CoreEvent};
 use semaphore_wire::enums::{ErrorCode, VoiceClientPlatform, VoiceJoinErrorClass};
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 const DM: &str = "dm-1";
 const OTHER_DM: &str = "dm-2";
@@ -1259,6 +1260,78 @@ async fn a_role_change_reads_whom_i_may_moderate_again() {
             "after {name}"
         );
     }
+}
+
+/// A channel's overrides carry MUTE_PARTICIPANT too: a change reads that room again, no other.
+#[tokio::test]
+async fn a_channel_permission_change_reads_that_rooms_presence_again() {
+    let mut rig = in_channel_call(&[ME, "bob"]).await;
+    let reads = |rig: &Rig| rig.backend.presence_requests.load(Ordering::SeqCst);
+    let before = reads(&rig);
+    let changed = |channel: &str| {
+        event(
+            "channelPermissionsUpdated",
+            json!({ "channelId": channel, "communityId": COMMUNITY }),
+        )
+    };
+    rig.core.ingest(changed("another-channel"));
+    rig.settle().await;
+    assert_eq!(reads(&rig), before, "another channel's overrides");
+
+    let mut bob = presence("bob");
+    bob["canModerate"] = json!(false);
+    *rig.backend.voice_users.lock().unwrap() = vec![presence(ME), bob];
+    rig.core.ingest(changed(VOICE));
+    rig.settle().await;
+    assert_eq!(reads(&rig), before + 1);
+    assert_eq!(
+        rig.core.voice_can_moderate(VOICE.into(), "bob".into()),
+        Some(false)
+    );
+}
+
+/// One role event must not fetch every room ever opened at once (the server limits requests):
+/// only its community's rooms, the call I'm in now and the others when next read.
+#[tokio::test]
+async fn a_role_event_reads_only_its_communitys_rooms() {
+    const OTHER_ROOM: &str = "00000000-0000-4000-8000-000000000002";
+    let mut rig = in_channel_call(&[ME]).await;
+    rig.backend
+        .channels
+        .lock()
+        .unwrap()
+        .push(voice_channel(OTHER_ROOM));
+    rig.core.ingest(event(
+        "channelCreated",
+        json!({ "communityId": COMMUNITY, "channel": voice_channel(OTHER_ROOM) }),
+    ));
+    rig.settle().await;
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    assert_eq!(rig.core.channels(COMMUNITY.into()).len(), 2);
+    rig.settle().await;
+    let reads = |rig: &Rig| rig.backend.presence_requests.load(Ordering::SeqCst);
+    let updated = |community: &str| {
+        event(
+            "roleUpdated",
+            json!({ "communityId": community, "roleId": "r1", "roleName": "r" }),
+        )
+    };
+
+    let before = reads(&rig);
+    rig.core.ingest(updated("elsewhere"));
+    rig.settle().await;
+    assert_eq!(reads(&rig), before, "another community's role");
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    assert_eq!(reads(&rig), before, "nothing went stale either");
+
+    rig.core.ingest(updated(COMMUNITY));
+    rig.settle().await;
+    assert_eq!(reads(&rig), before + 1, "the call I'm in, at once");
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    assert_eq!(reads(&rig), before + 2, "the other room when next read");
 }
 
 #[tokio::test]

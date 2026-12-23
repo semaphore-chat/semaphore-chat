@@ -114,7 +114,7 @@ impl State {
 
     /// Marks matching queries stale without fetching them, and tells the views that read them.
     /// A fetch already on its way is marked dirty, so it is fetched again when it lands.
-    fn mark_stale(&mut self, prefix: &QueryKey) -> Vec<QueryKey> {
+    pub(crate) fn mark_stale(&mut self, prefix: &QueryKey) -> Vec<QueryKey> {
         self.mark_fetches_dirty(prefix);
         let marked = self.cache.invalidate_prefix(prefix);
         for key in &marked {

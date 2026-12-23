@@ -290,7 +290,7 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     });
     assert!(!open(&app, cx));
 
-    app.core.core.ingest_media(call, report(vec![zed]));
+    app.core.core.ingest_media(call, report(vec![zed.clone()]));
     app.pump(cx);
     ask(&mut app, cx);
     cx.update_window(app.app.window, |_, window, cx| {
@@ -301,6 +301,164 @@ fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
     app.pump(cx);
     assert_eq!(removed(&app), 1);
     assert!(!open(&app, cx));
+
+    // The server refuses: the question stays with the reason, even once the reread of presence
+    // says they're out of reach.
+    let changed = |app: &mut App, cx: &mut TestAppContext| {
+        app.pump(cx);
+        // This rig's root doesn't hear core: tell it, as `on_core` would.
+        app.app.root.update(cx, |root, cx| {
+            root.calls_on_core(
+                &semaphore_core::CoreEvent::ViewChanged {
+                    view: semaphore_core::model::ViewKey::Voice,
+                },
+                cx,
+            )
+        });
+    };
+    let press = |app: &mut App, cx: &mut TestAppContext| {
+        cx.update_window(app.app.window, |_, window, cx| {
+            window.render_frame(cx);
+            window.click("confirm-run", cx);
+        })
+        .expect("window");
+        app.pump(cx);
+    };
+    app.core.backend.w4.fail_next(
+        "remove",
+        semaphore_core::backend::BackendError {
+            status: 403,
+            code: semaphore_wire::enums::ErrorCode::Unknown("FORBIDDEN".into()),
+            message: "You can only remove someone you outrank".into(),
+            retryable: false,
+            retry_after_ms: None,
+        },
+    );
+    ask(&mut app, cx);
+    press(&mut app, cx);
+    app.core.core.ingest_media(call, report(Vec::new()));
+    changed(&mut app, cx);
+    assert!(open(&app, cx), "a refusal is kept until it is read");
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("confirm-error").is_some());
+        window.click("confirm-cancel", cx);
+    })
+    .expect("window");
+    app.pump(cx);
+    assert!(!open(&app, cx));
+
+    // An unanswered question goes once the right does.
+    app.core.core.ingest_media(call, report(vec![zed.clone()]));
+    app.pump(cx);
+    ask(&mut app, cx);
+    *app.core.backend.actions.role_actions.lock().unwrap() = Vec::new();
+    app.core
+        .core
+        .ingest(semaphore_core::realtime::RealtimeEvent::Event {
+            name: "roleUpdated".into(),
+            payload: serde_json::json!({ "communityId": "comm", "roleId": "r1", "roleName": "r" }),
+        });
+    changed(&mut app, cx);
+    changed(&mut app, cx);
+    assert!(!open(&app, cx), "the right is gone");
+
+    // The question is for the room it was asked in.
+    *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(call, report(vec![zed.clone()]));
+    app.core.core.voice_moderation_caps(CHANNEL.into());
+    app.pump(cx);
+    ask(&mut app, cx);
+    assert!(open(&app, cx));
+    app.runtime
+        .block_on(app.core.core.join_voice("vc-other".into()))
+        .expect("joined the other room");
+    let call = *app.core.media.last_call.lock().unwrap();
+    app.core.core.ingest_media(call, report(vec![zed]));
+    app.core.core.voice_moderation_caps("vc-other".into());
+    changed(&mut app, cx);
+    assert!(!open(&app, cx), "the call changed rooms");
+}
+
+/// #1274 from HTTP: the server's `canModerate` reaches the menu. A moderator of the same rank as
+/// one person in the room and above the other gets the rows on the second only.
+#[test]
+fn the_servers_can_moderate_reaches_the_menu() {
+    use crate::conversation::reopen_tests::common::FakeMedia;
+    use semaphore_core::backend::SessionBackend as _;
+    use semaphore_fake_server::{FakeServer, ScenarioSource, entity_uuid};
+    let net = crate::runtime::net_runtime();
+    let server = net
+        .block_on(FakeServer::start(ScenarioSource::Named("showcase")))
+        .expect("the scenario loads");
+    // `mods`, as dropbear is; pri is a plain member.
+    server.sign_in_as("grace", &entity_uuid("u-grace"));
+    let backend = HttpBackend::new(Arc::new(TestSecrets), ClientInfo::desktop());
+    backend.set_server_url(server.base_url());
+    let realtime = semaphore_net::SocketRealtime::new(
+        semaphore_net::socket::SocketConfig::new("unused"),
+        backend.clone(),
+    );
+    let core = semaphore_core::Core::with_services(
+        Arc::new(TestClock),
+        Arc::new(Quiet),
+        semaphore_core::Services {
+            backend: Arc::new(backend),
+            realtime: realtime.clone(),
+            media: Some(Arc::new(FakeMedia::default())),
+        },
+    );
+    realtime.attach(core.clone());
+    let driver = core.clone();
+    net.spawn(async move { driver.drive().await });
+    net.block_on(core.sign_in(server.base_url(), "grace".into(), "pw".into()))
+        .expect("signed in");
+    let channel = entity_uuid("vc-squad");
+    let community = entity_uuid("c-couch");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // The room's community comes from its channel list: read it before joining.
+    while core.channels(community.clone()).is_empty() {
+        assert!(std::time::Instant::now() < deadline, "no channels");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    net.block_on(core.join_voice(channel.clone()))
+        .expect("joined");
+
+    let (equal, below) = (entity_uuid("u-marcus"), entity_uuid("u-priya"));
+    let menu = |who: &str| super::calls::call_menu_model(&core, &core.voice(), who, 0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    // Presence, the rights and the roles arrive one by one.
+    loop {
+        // What opening a menu does.
+        core.reread_voice_presence(channel.clone());
+        let (marcus, priya) = (menu(&equal), menu(&below));
+        if let (Some(marcus), Some(priya)) = (&marcus, &priya)
+            && marcus.participant.can_moderate == Some(false)
+            && priya.participant.can_moderate == Some(true)
+            && priya.shows_server_mute()
+            && priya.shows_remove_from_call()
+            && priya.shows_kick()
+        {
+            assert!(!marcus.shows_server_mute());
+            assert!(!marcus.shows_remove_from_call());
+            assert!(!marcus.shows_kick());
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "marcus {marcus:?}\npriya {priya:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+struct Quiet;
+impl semaphore_core::platform::EventSink for Quiet {
+    fn on_event(&self, _: semaphore_core::CoreEvent) {}
 }
 
 #[gpui_kit::test]

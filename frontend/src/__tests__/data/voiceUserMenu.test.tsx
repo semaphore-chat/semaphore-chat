@@ -109,6 +109,24 @@ describe('useVoiceUserMenu', () => {
     await waitFor(() => expect(allowed.result.current.canServerMute).toBe(true));
   });
 
+  // A socket write makes the cached answer look fresh, and it names nobody's canModerate.
+  it('reads presence again as the menu opens, once, keeping what it has meanwhile', async () => {
+    m.canServerMute = true;
+    const fresh = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    fresh.setQueryData(['test-presence', { path: { channelId: 'vc-1' } }], { users: [{ id: 'u-1', canModerate: false }] });
+    let answer: (value: unknown) => void = () => undefined;
+    m.presenceQuery.mockImplementation(() => new Promise((resolve) => (answer = resolve)));
+    const { result } = renderHook(() => useVoiceUserMenu('u-1', 'c-1'), {
+      wrapper: ({ children }) => <QueryClientProvider client={fresh}>{children}</QueryClientProvider>,
+    });
+    expect(result.current.canServerMute).toBe(false);
+    await act(async () => {});
+    expect(m.presenceQuery).toHaveBeenCalledTimes(1);
+    await act(async () => answer({ users: [{ id: 'u-1', canModerate: true }] }));
+    await waitFor(() => expect(result.current.canServerMute).toBe(true));
+    expect(m.presenceQuery).toHaveBeenCalledTimes(1);
+  });
+
   it('treats a missing canModerate as the community check alone', async () => {
     m.canServerMute = true;
     m.presence = { users: [{ id: 'u-1' }] };

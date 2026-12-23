@@ -57,6 +57,9 @@ export function useVoiceUserMenu(identity: string, communityId: string | null): 
   const { data: presence } = useQuery({
     ...voicePresenceControllerGetChannelPresenceOptions({ path: { channelId: channelId ?? '' } }),
     enabled: !!channelId && communityId !== null,
+    // Read again as the menu opens: a socket write makes the cached answer look
+    // fresh, but it names nobody's `canModerate`.
+    refetchOnMount: 'always',
   });
   // Socket events add people without it; then the community check alone decides.
   const canModerate = presence?.users.find((user) => user.id === identity)?.canModerate;

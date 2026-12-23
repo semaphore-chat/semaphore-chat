@@ -311,7 +311,7 @@ describe('"Remove from call" on the stage menu (#1270)', () => {
     expect(screen.queryByRole('button', { name: 'Remove from call' })).toBeNull();
   });
 
-  it('is not offered without the right, or in a DM', async () => {
+  it('is not offered without the right', async () => {
     m.userMenu.canServerMute = false;
     await openMenu();
     expect(screen.queryByRole('button', { name: 'Remove from call' })).toBeNull();

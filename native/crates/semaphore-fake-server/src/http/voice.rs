@@ -8,7 +8,7 @@ use crate::{Inner, lock};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::{Path, State};
-use axum::http::{Method, StatusCode};
+use axum::http::{HeaderMap, Method, StatusCode};
 use axum::response::IntoResponse;
 use axum::response::Response;
 use axum::routing::{get, post};
@@ -165,11 +165,12 @@ async fn generate_token(State(inner): State<Arc<Inner>>, body: Bytes) -> Respons
 async fn voice_presence(
     State(inner): State<Arc<Inner>>,
     Path(channel_id): Path<String>,
+    headers: HeaderMap,
 ) -> Response {
-    json_response(
-        StatusCode::OK,
-        messages::voice_presence(&inner, &channel_id),
-    )
+    let actor = inner.user_of(super::bearer_token(&headers));
+    let mut presence = messages::voice_presence(&inner, &channel_id);
+    crate::calls::mark_moderatable(&inner, &actor, &channel_id, &mut presence);
+    json_response(StatusCode::OK, presence)
 }
 
 async fn voice_join(State(inner): State<Arc<Inner>>, Path(channel_id): Path<String>) -> Response {

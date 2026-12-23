@@ -23,7 +23,8 @@
         "channelPermissionsControllerGetOverwrites",
         "channelPermissionsControllerListChannelPermissions",
         "channelsControllerFindAllForCommunity",
-        "channelsControllerFindOne:id"
+        "channelsControllerFindOne:id",
+        "voicePresenceControllerGetChannelPresence:channelId"
       ],
       "remove": [],
       "reset": [],

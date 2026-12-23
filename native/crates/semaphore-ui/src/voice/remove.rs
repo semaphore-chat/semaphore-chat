@@ -31,6 +31,7 @@ pub struct RemoveFromCallDialog {
     asked: bool,
     closed: bool,
     working: bool,
+    refused: bool,
     /// Stories: press Remove once the question is up.
     answer: bool,
 }
@@ -45,6 +46,7 @@ impl RemoveFromCallDialog {
             asked: false,
             closed: false,
             working: false,
+            refused: false,
             answer: false,
         }
     }
@@ -60,6 +62,11 @@ impl RemoveFromCallDialog {
     /// though they may have left the call by then.
     pub fn working(&self) -> bool {
         self.working
+    }
+
+    /// The server said no, and the reason is up.
+    pub fn refused(&self) -> bool {
+        self.refused
     }
 }
 
@@ -78,6 +85,7 @@ impl Render for RemoveFromCallDialog {
             cx,
         );
         self.working = confirm.phase == Phase::Working;
+        self.refused = confirm.phase == Phase::Failed;
         if self.answer && confirm.phase == Phase::Confirming {
             self.answer = false;
             let press = confirm.confirm.clone();

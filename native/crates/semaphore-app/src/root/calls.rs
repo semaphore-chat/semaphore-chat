@@ -391,12 +391,14 @@ impl Calls {
 /// The open "Remove from call" confirm.
 pub(super) struct Removal {
     identity: String,
+    /// The room it was asked in.
+    channel_id: String,
     pub(super) view: Entity<RemoveFromCallDialog>,
     _closed: Subscription,
 }
 
 /// A tile's menu: its participant from the current call.
-fn call_menu_model(
+pub(super) fn call_menu_model(
     core: &Core,
     voice: &VoiceView,
     identity: &str,
@@ -503,6 +505,7 @@ fn voice_menu_moderation(
         can_timeout: target.can_timeout,
         can_remove_timeout: target.can_remove_timeout,
         can_ban: target.can_ban,
+        can_kick: target.can_kick,
         timed_out: target
             .timed_out_until_ms
             .is_some_and(|until| until > now_ms),
@@ -1138,6 +1141,9 @@ impl AppRoot {
         ) else {
             return;
         };
+        let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room else {
+            return;
+        };
         let (who, fallback) = (identity.clone(), remove_error(&name));
         let run: RemoveRun = Rc::new(move |_, cx| {
             let (core, who, fallback) = (core.clone(), who.clone(), fallback.clone());
@@ -1160,13 +1166,15 @@ impl AppRoot {
         });
         self.calls.removal = Some(Removal {
             identity,
+            channel_id,
             view,
             _closed: closed,
         });
         cx.notify();
     }
 
-    /// An unanswered confirm goes once they left the call, or you may no longer remove them.
+    /// The confirm goes once the call leaves the room it was asked in; unanswered, also once they
+    /// left the call or you may no longer remove them. A refusal stays to be read.
     fn check_removal(&mut self, cx: &mut Context<Self>) {
         let (Some(removal), Some(core)) = (&self.calls.removal, self.core()) else {
             return;
@@ -1175,17 +1183,17 @@ impl AppRoot {
             return;
         }
         let voice = core.voice();
-        let allowed = match &voice.room {
-            Some(VoiceRoom::Channel { channel_id, .. }) => {
-                core.voice_moderation_caps(channel_id.clone())
+        let same_room = matches!(&voice.room,
+            Some(VoiceRoom::Channel { channel_id, .. }) if *channel_id == removal.channel_id);
+        let allowed = same_room
+            && (removal.view.read(cx).refused()
+                || core
+                    .voice_moderation_caps(removal.channel_id.clone())
                     .can_server_mute
                     && voice
                         .participants
                         .iter()
-                        .any(|p| p.identity == removal.identity && p.may_moderate())
-            }
-            _ => false,
-        };
+                        .any(|p| p.identity == removal.identity && p.may_moderate()));
         if !allowed {
             self.calls.removal = None;
             cx.notify();
@@ -2347,6 +2355,7 @@ mod tests {
         let moderation = VoiceMenuModeration {
             can_timeout: true,
             can_ban: true,
+            can_kick: true,
             ..VoiceMenuModeration::default()
         };
         let model = menu_model(listed, caps, moderation, true);

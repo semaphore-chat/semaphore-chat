@@ -89,6 +89,8 @@ pub struct VoiceMenuModeration {
     pub can_timeout: bool,
     pub can_remove_timeout: bool,
     pub can_ban: bool,
+    /// KICK_USER and rank: kick is its own right, apart from the call's `canModerate`.
+    pub can_kick: bool,
     /// They're timed out now: "Remove Timeout" stands in for "Timeout ›".
     pub timed_out: bool,
 }
@@ -116,7 +118,7 @@ impl ParticipantMenuModel {
         !self.participant.is_self
     }
 
-    /// Someone else, whom presence doesn't say is out of your reach.
+    /// Someone else, whom presence doesn't say you can't mute or remove from the call.
     fn moderatable(&self) -> bool {
         self.others() && self.in_channel && self.participant.may_moderate()
     }
@@ -141,7 +143,7 @@ impl ParticipantMenuModel {
     }
 
     pub fn shows_kick(&self) -> bool {
-        self.moderatable() && self.caps.can_kick
+        self.others() && self.in_channel && self.moderation.can_kick
     }
 
     /// "Timeout ›" with its lengths: not while they're timed out.
@@ -334,6 +336,19 @@ impl ParticipantMenu {
         let handle = self.stop(id, cx);
         window.focus(&handle, cx);
         cx.notify();
+    }
+
+    /// The row the keys were on can go (a right lost while the menu is open), and a focus no
+    /// element holds hears no keys: it moves to View Profile, which is always there.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.focused_stop(window) else {
+            return;
+        };
+        let drawn = self.row_ids().iter().any(|id| at == *id)
+            || (self.model.shows_timeout() && Self::submenu_ids().contains(&at));
+        if !drawn {
+            self.focus_stop("participant-profile", window, cx);
+        }
     }
 
     /// Closes, with focus back where it was, before whatever a choice opens takes it.
@@ -1019,6 +1034,7 @@ impl Render for ParticipantMenu {
         if crate::zoom::changed(&mut self.zoom, window) {
             self.close(window, cx);
         }
+        self.keep_focus(window, cx);
         deferred(
             anchored()
                 .position(self.position)
@@ -1049,7 +1065,10 @@ mod tests {
                 can_kick: kick,
             },
             in_channel,
-            moderation: VoiceMenuModeration::default(),
+            moderation: VoiceMenuModeration {
+                can_kick: kick,
+                ..VoiceMenuModeration::default()
+            },
             soundboard_muted: false,
         }
     }
@@ -1083,7 +1102,8 @@ mod tests {
             person.participant.can_moderate = can_moderate;
             assert_eq!(person.shows_server_mute(), shown);
             assert_eq!(person.shows_remove_from_call(), shown);
-            assert_eq!(person.shows_kick(), shown);
+            // Kick is another right: presence says nothing about it.
+            assert!(person.shows_kick());
         }
         // What is only mine stays.
         assert!(person.shows_soundboard_mute());
@@ -1117,6 +1137,7 @@ mod tests {
         assert!(rig.has(cx, "participant-remove-from-call"));
         let mut outranked = model(false, true, true, true);
         outranked.participant.can_moderate = Some(false);
+        outranked.moderation.can_kick = false;
         rig.with(cx, move |view, _, cx| {
             view.update(cx, |menu, cx| menu.set_model(outranked, cx));
         });
@@ -1151,6 +1172,7 @@ mod tests {
             can_timeout: true,
             can_remove_timeout: true,
             can_ban: true,
+            can_kick: true,
             timed_out,
         };
         model
@@ -1350,6 +1372,25 @@ mod key_tests {
         for key in keys {
             rig.with(cx, |_, window, cx| window.press(key, cx));
         }
+    }
+
+    /// The row the keys are on can go while the menu is open (a role change): they keep working.
+    #[gpui_kit::test]
+    fn losing_the_focused_row_does_not_trap_the_keys(cx: &mut TestAppContext) {
+        let rig = menu(cx);
+        rig.with(cx, |_, _, _| ());
+        // Up from the first row wraps to Ban.
+        press(&rig, cx, &["up"]);
+        rig.with(cx, |view, _, cx| {
+            view.update(cx, |menu, cx| {
+                let mut model = menu.model.clone();
+                model.moderation.can_ban = false;
+                menu.set_model(model, cx);
+            })
+        });
+        rig.with(cx, |_, _, _| ());
+        press(&rig, cx, &["escape"]);
+        assert_eq!(rig.events(), [ParticipantMenuEvent::Close]);
     }
 
     #[gpui_kit::test]

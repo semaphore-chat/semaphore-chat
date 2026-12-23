@@ -412,6 +412,22 @@ pub(crate) fn may_server_mute(
     Ok(())
 }
 
+/// `canModerate` on each person of a voice presence answer
+/// (`ChannelAccessService.moderatableParticipantIds`): MUTE_PARTICIPANT, and rank.
+pub(crate) fn mark_moderatable(inner: &Inner, actor: &str, channel_id: &str, presence: &mut Value) {
+    let Some(channel) = inner.scenario.channel(channel_id) else {
+        return;
+    };
+    let community = channel.community_id.clone();
+    let may_mute = crate::rbac::allows(inner, actor, &community, "MUTE_PARTICIPANT");
+    for user in presence["users"].as_array_mut().into_iter().flatten() {
+        let id = user["id"].as_str().unwrap_or_default().to_owned();
+        let may =
+            may_mute && id != actor && crate::rbac::may_moderate(inner, actor, &community, &id);
+        user["canModerate"] = json!(may);
+    }
+}
+
 pub(crate) fn is_member(inner: &Inner, community_id: &str, user_id: &str) -> bool {
     let listed = inner
         .created_members(community_id)
