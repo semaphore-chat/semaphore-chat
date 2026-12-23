@@ -14,13 +14,25 @@ export const MERGED_ROLE_MESSAGE = "Saved. Changes made in the meantime were kep
 export const OVERWRITES_CHANGED_MESSAGE =
   "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
 
+/** A role's name colour and whether it is shown as its own group; both absent on an older server. */
+export interface RoleDisplay {
+  colour?: string | null;
+  hoist?: boolean;
+}
+
 /** The body of a role edit: what the editor opened with (`opened`) against what it holds now. */
 export function roleUpdateBody<A extends string>(
-  opened: { name: string; actions: readonly A[] },
-  draft: { name: string; actions: readonly A[] },
-): { name?: string; actions: A[]; baseActions: A[] } {
+  opened: { name: string; actions: readonly A[] } & RoleDisplay,
+  draft: { name: string; actions: readonly A[] } & RoleDisplay,
+): { name?: string; actions: A[]; baseActions: A[]; colour?: string | null; baseColour?: string | null; hoist?: boolean; baseHoist?: boolean } {
   const name = draft.name.trim();
+  const baseColour = opened.colour ?? null;
+  const baseHoist = opened.hoist ?? false;
   return {
+    // Colour and grouping go only when changed, each with what it started from. A draft without them (Member, an
+    // older server) sends neither.
+    ...(draft.colour !== undefined && draft.colour !== baseColour && { colour: draft.colour, baseColour }),
+    ...(draft.hoist !== undefined && draft.hoist !== baseHoist && { hoist: draft.hoist, baseHoist }),
     ...(name !== opened.name.trim() && { name }),
     actions: [...draft.actions],
     baseActions: [...opened.actions],

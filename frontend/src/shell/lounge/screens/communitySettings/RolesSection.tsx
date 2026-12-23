@@ -8,6 +8,7 @@ import { useRef, useState, type JSX } from 'react';
 import {
   Alert,
   Button,
+  ColourDot,
   Dialog,
   Icon,
   IconButton,
@@ -247,7 +248,7 @@ export function RolesSection({ communityId, rights }: { communityId: string; rig
                     ? `${role.actions.length} ${role.actions.length === 1 ? 'permission' : 'permissions'}`
                     : `${members} ${members === 1 ? 'member' : 'members'} · ${role.actions.length} ${role.actions.length === 1 ? 'permission' : 'permissions'}`
                 }
-                leading={<Icon name="Shield" size="md" tone="secondary" />}
+                leading={role.colour ? <ColourDot colour={role.colour} /> : <Icon name="Shield" size="md" tone="secondary" />}
                 trailing={trailing}
               />
             </div>

@@ -145,3 +145,47 @@ describe('ColourField', () => {
     expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toBeDisabled();
   });
 });
+
+describe('ColourField with a no-colour choice', () => {
+  function WithNone({ onChange, onInvalidChange }: { onChange(next: string | null): void; onInvalidChange?(invalid: boolean): void }) {
+    const [value, setValue] = useState<string | null>(null);
+    return (
+      <ColourField
+        label="Colour"
+        noneLabel="No colour"
+        swatches={SWATCHES}
+        value={value}
+        onInvalidChange={onInvalidChange}
+        onChange={(next) => {
+          onChange(next);
+          setValue(next);
+        }}
+      />
+    );
+  }
+
+  it('is one more radio, reached with the arrows; choosing it gives null and empties the field', async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<WithNone onChange={onChange} />);
+    const none = screen.getByRole('radio', { name: 'No colour' });
+    expect(none).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toHaveValue('');
+    await user.click(screen.getByRole('radio', { name: 'Rose' }));
+    await user.keyboard('{ArrowRight}');
+    expect(onChange).toHaveBeenLastCalledWith(null);
+    expect(none).toBeChecked();
+    expect(screen.getByRole('textbox', { name: 'Colour (hex)' })).toHaveValue('');
+  });
+
+  it('says when the field starts and stops being invalid', async () => {
+    const onInvalidChange = vi.fn();
+    const user = userEvent.setup();
+    renderWithKit(<WithNone onChange={() => {}} onInvalidChange={onInvalidChange} />);
+    const field = screen.getByRole('textbox', { name: 'Colour (hex)' });
+    await user.type(field, '#zz');
+    expect(onInvalidChange).toHaveBeenLastCalledWith(true);
+    await user.clear(field);
+    expect(onInvalidChange).toHaveBeenLastCalledWith(false);
+  });
+});

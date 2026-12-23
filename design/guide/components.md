@@ -546,8 +546,10 @@ picked).
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
 |`label`|text|none (required)|Names the group. Shown above it unless `labelHidden`; the hex field is "`label` (hex)".|
-|`value`|`#rrggbb`, any case|none (required)|The colour.|
-|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field.|
+|`value`|`#rrggbb`, any case; also `null` with `noneLabel`|none (required)|The colour.|
+|`onChange`|a function|none (required)|Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. With `noneLabel`, also `null`.|
+|`noneLabel`|text|none|Adds one more radio after the swatches, for no colour ("No colour"). `value` is then `null` when it is chosen.|
+|`onInvalidChange`|a function|none|Called when the hex field starts or stops holding text that is not a colour, so a form can hold its save.|
 |`swatches`|a list of `value` (`#rrggbb`) and `label`|none (required)|The ready-made colours. `label` names each swatch for screen readers and as its tooltip.|
 |`helper`|text|none|A line of help under the hex field.|
 |`disabled`|true, false|false|Nothing can change it.|
@@ -566,7 +568,40 @@ Web kit only so far; the native kit has not caught up (see
 
 Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--disabled`, `kit-colour-field--narrow`,
-`kit-colour-field--light`, `kit-colour-field--tinted`.
+`kit-colour-field--light`, `kit-colour-field--tinted`,
+`kit-colour-field--none`.
+
+## ColourDot
+
+The mark of a role's colour, in an icon's place in a list row.
+
+**Use it when** a row stands for a role that has a colour.
+
+**Do not use it when** the dot would be the only sign of something: the role's
+name goes beside it. For a person, use Avatar.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`colour`|`#rrggbb` or `null`|none (required)|The role's stored colour. The component draws it through the role-colour rule ([Role colours](tokens-and-colour.md#role-colours)); anything else is `text`.|
+
+It is hidden from screen readers. Web kit only so far. Stories:
+`kit-colour-field--dots`.
+
+## NameColourPreview
+
+A name in a role colour on the dark and on the light theme, side by side,
+whichever theme is on now.
+
+**Use it when** the user chooses a colour for names: the role editor.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`name`|text|none (required)|The name drawn. Long names are cut with an ellipsis.|
+|`colour`|`#rrggbb` or `null`|none (required)|The chosen colour; `null` draws `text`.|
+
+Both themes are derived from the colour and intensity of the `KitProvider` it
+is in. It is a group named "Name preview"; each half says which theme it shows. Web kit
+only so far. Stories: `kit-colour-field--preview`.
 
 ## SelectField
 
