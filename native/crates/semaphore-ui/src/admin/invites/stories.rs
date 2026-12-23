@@ -215,13 +215,13 @@ pub(super) fn stories() -> Vec<Story> {
             plain(owner(), ready(), w, cx)
         }),
         ("admin-invites-filtered", |_, w, cx| {
-            build(owner(), ready(), w, cx, |page, _, cx| {
-                page.filter("Expired", "All", cx);
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.filter("Expired", "All", window, cx);
             })
         }),
         ("admin-invites-filtered-none", |_, w, cx| {
-            build(owner(), ready(), w, cx, |page, _, cx| {
-                page.filter("Disabled", "Exhausted", cx);
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.filter("Disabled", "Exhausted", window, cx);
             })
         }),
         ("admin-invites-create-exact", |_, w, cx| {

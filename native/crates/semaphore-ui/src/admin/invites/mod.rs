@@ -33,6 +33,8 @@ use crate::panel::PanelClock;
 use crate::panel::common::{design_icon, error_block};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
+#[cfg(any(test, feature = "stories"))]
+use gpui_kit::component::IndexPath;
 use gpui_kit::component::input::InputState;
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
@@ -324,10 +326,19 @@ impl InstanceInvitesPage {
         &mut self,
         status: &'static str,
         usage: &'static str,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.status_shown = status;
         self.usage_shown = usage;
+        for (select, choices, picked) in [
+            (&self.status_select, STATUS_LABELS, status),
+            (&self.usage_select, USAGE_LABELS, usage),
+        ] {
+            let row = choices.iter().position(|label| *label == picked);
+            let row = row.map(|row| IndexPath::default().row(row));
+            select.update(cx, |select, cx| select.set_selected_index(row, window, cx));
+        }
         cx.notify();
     }
 
