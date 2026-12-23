@@ -61,6 +61,8 @@ object SettingsText {
     const val NOTIFICATIONS_DESCRIPTION = "Show notifications for new messages and mentions."
     const val DIRECT_MESSAGES = "Direct messages"
     const val DIRECT_MESSAGES_DESCRIPTION = "Get notified for every direct message."
+    const val FRIEND_REQUESTS = "Friend requests"
+    const val FRIEND_REQUESTS_DESCRIPTION = "When someone sends you a friend request."
     const val CHANNELS = "Channels"
     const val DEFAULT_FOR_CHANNELS = "Default for channels"
     const val SOUNDS = "Sounds"
@@ -247,6 +249,8 @@ data class NotificationValues(
     /** Both empty: no hours are set, so Do Not Disturb is on all day. */
     val dndStart: String = "",
     val dndEnd: String = "",
+    /** Null: the server has no such setting, so it has no switch. */
+    val friendRequests: Boolean? = null,
 ) {
     val noHours: Boolean get() = dndStart.isEmpty() && dndEnd.isEmpty()
 
@@ -259,6 +263,7 @@ data class NotificationValues(
         doNotDisturb != saved.doNotDisturb,
         dndStart != saved.dndStart,
         dndEnd != saved.dndEnd,
+        friendRequests != saved.friendRequests,
     ).count { it }
 
     /** The Do Not Disturb times to mark as wrong: only while the window applies. */
