@@ -680,15 +680,15 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     const handledViewportHeightRef = useRef<number | null>(null);
 
     // Stay pinned when the list's viewport changes height (see the module
-    // doc). The container's height is the VList's (the page-load bars are
-    // absolutely positioned). Created in a layout effect after virtua's own
+    // doc). It watches the scroller, not the container: a "Couldn't load" row
+    // beside the VList takes some of the container's height. Created in a layout effect after virtua's own
     // viewport observer (its child layout effects run first), so within a
     // delivery virtua already has the new viewport size when this scrolls,
     // and before the scroll event of any offset change virtua made in the
     // same delivery, so `pinnedRef` still says where the reader was.
     useLayoutEffect(() => {
-      const container = listContainerRef.current;
-      if (!container || typeof ResizeObserver === "undefined") return;
+      const scroller = getScroller();
+      if (!scroller || typeof ResizeObserver === "undefined") return;
       const observer = new ResizeObserver((entries) => {
         noteMeasured();
         const entry = entries[entries.length - 1];
@@ -720,12 +720,25 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         if (pinnedRef.current) scrollToBottomRef.current();
         checkPagesRef.current();
       });
-      observer.observe(container);
+      observer.observe(scroller);
       return () => {
         observer.disconnect();
         handledViewportHeightRef.current = null;
       };
-    }, [noteMeasured]);
+    }, [noteMeasured, getScroller]);
+
+    /** How far the reader is from the end, by the scroller's live layout (see handleScroll). */
+    const distanceFromBottom = useCallback(
+      (offset?: number) => {
+        const scroller = getScroller();
+        if (scroller && scroller.clientHeight > 0) {
+          return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight;
+        }
+        const handle = vlistRef.current;
+        return handle ? handle.scrollSize - (offset ?? handle.scrollOffset) - handle.viewportSize : 0;
+      },
+      [getScroller],
+    );
 
     // A new consumer callback (markAsRead is re-created when the socket
     // connects or read tracking is enabled) gets the current range too.
@@ -740,6 +753,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     // and the frame firing (the anchor-restore case is exactly when the user
     // is near the top), and cancelling then would drop the positioning entirely.
     const positioningRafsRef = useRef<[number, number]>([0, 0]);
+    /** The `highlightSeq` of the last jump the list went to (the jump effect below). */
+    const lastScrolledSeqRef = useRef(0);
     const cancelPositioningRafs = () => {
       cancelAnimationFrame(positioningRafsRef.current[0]);
       cancelAnimationFrame(positioningRafsRef.current[1]);
@@ -802,6 +817,8 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         cancelPositioningRafs();
         cancelPendingFocusRaf();
         focusRequestSeqRef.current += 1;
+        // The jump whose frames were just cancelled has not happened: StrictMode mounts the same list again.
+        lastScrolledSeqRef.current = 0;
       };
     }, []);
 
@@ -938,7 +955,6 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     // (re)starting the CSS flash. Double-rAF re-assert: a single rAF can race
     // virtua's measurement readiness, especially for a freshly-mounted
     // anchored window.
-    const lastScrolledSeqRef = useRef(0);
     useEffect(() => {
       if (
         !highlightMessageId ||
@@ -953,23 +969,37 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       if (idx < 0) return;
 
       cancelPositioningRafs();
+      // The jump decides where the reader is, not the end. Said here and not left to the scroll event: a list that
+      // already stands at the row gets none, and the next row to grow would pull it down.
+      pinnedRef.current = false;
+      initialPositionedRef.current = true;
+      if (mode === 'anchored') onAtBottomChange?.(false);
       const raf1 = requestAnimationFrame(() => {
         goToRow(idx, "center");
         const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
           if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
+          if (mode === 'normal') {
+            // A row at the end (the newest message): the list follows new ones from there.
+            pinnedRef.current = distanceFromBottom() < BOTTOM_PIN_THRESHOLD_PX;
+            onAtBottomChange?.(pinnedRef.current);
+          }
           settle();
         });
       });
       positioningRafsRef.current = [raf1, 0];
       lastScrolledSeqRef.current = highlightSeq;
-
-      if (mode === 'anchored') {
-        pinnedRef.current = false;
-        initialPositionedRef.current = true;
-        onAtBottomChange?.(false);
-      }
-    }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange, goToRow, readerScrollSeqRef, settle]);
+    }, [
+      highlightMessageId,
+      highlightSeq,
+      orderedMessages,
+      mode,
+      onAtBottomChange,
+      goToRow,
+      readerScrollSeqRef,
+      settle,
+      distanceFromBottom,
+    ]);
 
     // ── Pages (see the module doc) ──
     const wantsNewer = mode === 'anchored' || startAt === 'start';
@@ -1063,7 +1093,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         if (!handle) return;
         noteScroll();
 
-        const { scrollSize, viewportSize } = handle;
+        const { viewportSize } = handle;
         // Pinned or not comes from the scroller's live layout, not virtua's cached sizes (#930). virtua records a new
         // viewport size only when its ResizeObserver runs, and the scroll event of the browser clamping `scrollTop`
         // after the list got taller can arrive first: with the old, shorter viewport a reader at the very bottom
@@ -1071,9 +1101,6 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         // hidden list, or jsdom) virtua's sizes are all there is.
         const scroller = getScroller();
         const live = scroller !== null && scroller.clientHeight > 0;
-        const distanceFromBottom = live
-          ? scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight
-          : scrollSize - offset - viewportSize;
         // A height change laid out but not yet handled by the viewport observer (the scroll event and the observer
         // come in either order): the observer decides from where the reader was before it, so the scroll event may
         // pin a reader it finds at the bottom but not unpin one (after a shrink a pinned reader is briefly above
@@ -1081,7 +1108,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const handledHeight = handledViewportHeightRef.current;
         const resizePending =
           live && handledHeight !== null && Math.abs(scroller.clientHeight - handledHeight) > VIEWPORT_ROUNDING_PX;
-        const atBottom = distanceFromBottom < BOTTOM_PIN_THRESHOLD_PX || (resizePending && pinnedRef.current);
+        const atBottom = distanceFromBottom(offset) < BOTTOM_PIN_THRESHOLD_PX || (resizePending && pinnedRef.current);
         pinnedRef.current = atBottom;
         onAtBottomChange?.(atBottom);
 
@@ -1102,6 +1129,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         onVisibleRangeChange,
         len,
         getScroller,
+        distanceFromBottom,
         noteScroll,
         reportDivider,
         loadOlder,
