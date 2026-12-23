@@ -8,7 +8,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use semaphore_core::backend::{SearchBackend, SessionBackend, ThreadsBackend};
 use semaphore_core::lifecycle::ConnectionState;
 use semaphore_core::model::{
-    Conversation, ListOp, LoadState, MessageDraft, MessageRow, SearchScope, SendState, SessionState,
+    Conversation, FileBody, ListOp, LoadState, MessageDraft, MessageRow, OutgoingFile, SearchScope,
+    SendState, SessionState,
 };
 use semaphore_core::platform::{Clock, CoreError, CoreEvent, EventSink, SecretStore};
 use semaphore_core::{Core, Services};
@@ -256,6 +257,44 @@ async fn signs_in_loads_channels_and_sends_a_message_to_its_ack() {
     assert_eq!(rig.core.session(), SessionState::SignedOut);
     assert_eq!(rig.secrets.get(&rig.refresh_key()), None);
     assert!(rig.backend.access_token().is_none());
+}
+
+/// The upload's reply is decoded as the server sends it (no storage paths), and the file is then
+/// attached to the message.
+#[tokio::test]
+async fn sends_a_message_with_a_file_to_its_attachment() {
+    let rig = Rig::new().await;
+    rig.sign_in().await;
+    let conversation = Conversation::Channel { id: CHANNEL.into() };
+    rig.core
+        .open_conversation(conversation.clone())
+        .await
+        .unwrap();
+    let nonce = rig
+        .core
+        .send_message(
+            conversation.clone(),
+            MessageDraft {
+                text: "a file over the wire".into(),
+                files: vec![OutgoingFile {
+                    name: "notes.txt".into(),
+                    mime_type: "text/plain".into(),
+                    body: FileBody::Bytes(b"notes".to_vec()),
+                }],
+                ..MessageDraft::default()
+            },
+        )
+        .await
+        .unwrap();
+    until("the attachment", || {
+        rows(&rig.events, &conversation).iter().any(|row| {
+            row.client_nonce.as_deref() == Some(nonce.as_str())
+                && row.send_state == SendState::Sent
+                && row.pending_attachments == 0
+                && row.attachments.iter().any(|a| a.filename == "notes.txt")
+        })
+    })
+    .await;
 }
 
 #[tokio::test]

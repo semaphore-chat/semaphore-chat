@@ -508,16 +508,13 @@ async fn upload_file(
     let file_type = messages::file_type_for(&file.mime_type)
         .as_str()
         .into_owned();
-    let thumbnail_path = file
-        .has_thumbnail()
-        .then(|| format!("fake/{id}/thumbnail.jpg"));
     let record = json!({
         "id": id, "checksum": "fake", "deletedAt": null, "fileCommunityId": file_community_id,
         "fileMessageId": file_message_id, "fileType": file_type, "fileUserId": file_user_id,
         "filename": file.filename, "mimeType": file.mime_type, "resourceType": resource_type,
-        "size": size, "storagePath": format!("fake/{id}"), "storageType": "LOCAL",
+        "size": size, "storageType": "LOCAL",
         "hasThumbnail": file.has_thumbnail(), "height": file.height, "width": file.width,
-        "thumbnailPath": thumbnail_path, "uploadedAt": inner.now(), "uploadedById": uploader,
+        "uploadedAt": inner.now(), "uploadedById": uploader,
     });
     lock(&inner.data).files.insert(id, file);
     json_response(StatusCode::CREATED, record)

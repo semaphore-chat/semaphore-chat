@@ -3612,16 +3612,8 @@ pub mod types {
         #[serde(rename = "resourceType")]
         pub resource_type: semaphore_wire::enums::ResourceType,
         pub size: i64,
-        #[serde(rename = "storagePath")]
-        pub storage_path: ::std::string::String,
         #[serde(rename = "storageType")]
         pub storage_type: semaphore_wire::enums::StorageType,
-        #[serde(
-            rename = "thumbnailPath",
-            deserialize_with = "::std::option::Option::deserialize",
-            default
-        )]
-        pub thumbnail_path: ::std::option::Option<::std::string::String>,
         #[serde(rename = "uploadedAt")]
         pub uploaded_at: ::jiff::Timestamp,
         #[serde(

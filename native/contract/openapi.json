@@ -17257,13 +17257,6 @@
           "fileMessageId": {
             "type": "string",
             "nullable": true
-          },
-          "storagePath": {
-            "type": "string"
-          },
-          "thumbnailPath": {
-            "type": "string",
-            "nullable": true
           }
         },
         "required": [
@@ -17281,9 +17274,7 @@
           "deletedAt",
           "fileUserId",
           "fileCommunityId",
-          "fileMessageId",
-          "storagePath",
-          "thumbnailPath"
+          "fileMessageId"
         ]
       },
       "AppearanceSettingsResponseDto": {
