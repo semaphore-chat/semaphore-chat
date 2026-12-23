@@ -28,8 +28,10 @@ import {
   tabElementId,
   useListFocus,
   useQueryLoadState,
+  useToasts,
   useWidthRange,
   type LoadController,
+  type RowActionsRequest,
   type TabItem,
 } from '../../../kit';
 import {
@@ -47,7 +49,9 @@ import { FRIENDS_PATH, useFriendsSummary } from '../../../data/friends';
 import { requestsLabel } from './friends/friendsModel';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { LOUNGE_ROW_ATTRIBUTE, rememberActivatedRow } from '../../routeMemory';
-import { DmRow, MentionRow } from './inbox/InboxRows';
+import { DmRow, MentionRow, type MentionAction } from './inbox/InboxRows';
+import { MentionActions } from './inbox/MentionActions';
+import { useTouchFirst } from '../../../data/touchFirst';
 import { NewDmSheetConnected } from './inbox/NewDmSheet';
 import { FirstStep } from './inbox/firstStep';
 import { useFirstStep } from './inbox/useFirstStep';
@@ -103,6 +107,10 @@ export interface InboxLeftViewProps {
   friends?: FriendsEntryProps;
   /** A new user's first step, above the rows in place of the empty state (a phone, which shows only this list). */
   firstStep?: ReactNode;
+  /** A mention marked read or dismissed; absent: the rows have no actions. */
+  onMentionAction?(id: string, action: MentionAction): void;
+  /** Touch-first: the actions are behind a long press, not on hover. */
+  touch?: boolean;
 }
 
 export interface FriendsEntryProps {
@@ -138,7 +146,11 @@ export function FriendsEntry({ online, incoming, current }: FriendsEntryProps): 
   );
 }
 
-export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll, friends, firstStep }: InboxLeftViewProps): JSX.Element {
+export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate, busyKey = null, currentDmId = null, onNewMessage, markAll, friends, firstStep, onMentionAction, touch = false }: InboxLeftViewProps): JSX.Element {
+  const [actionsFor, setActionsFor] = useState<{ id: string; request: RowActionsRequest } | null>(null);
+  const openActions = useCallback((id: string, request: RowActionsRequest) => setActionsFor({ id, request }), []);
+  const closeActions = useCallback(() => setActionsFor(null), []);
+  const actionsRow = rows.find((row) => row.kind === 'mention' && row.mention.id === actionsFor?.id);
   const tabsId = useId();
   const range = useWidthRange();
   const panelId = `${tabsId}-panel`;
@@ -151,6 +163,27 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
     [rows],
   );
   const list = useListFocus({ rows: focusRows, selected: null, onSelect: onActivate });
+  // Dismissing the only row takes the list with it, and focus would fall to the body: give it to the tab. With
+  // rows left the list hands it to one of them.
+  const dismissedLast = useRef(false);
+  const rowCount = useRef(rows.length);
+  rowCount.current = rows.length;
+  // Stable while `onMentionAction` is, so the memoised rows are not all redrawn when one comes or goes.
+  const onRowAction = useMemo(
+    () =>
+      onMentionAction &&
+      ((id: string, action: MentionAction) => {
+        dismissedLast.current = action === 'dismiss' && rowCount.current === 1;
+        onMentionAction(id, action);
+      }),
+    [onMentionAction],
+  );
+  useEffect(() => {
+    if (rows.length > 0 || !dismissedLast.current) return;
+    dismissedLast.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) document.getElementById(tabElementId(tabsId, tab))?.focus();
+  }, [rows.length, tabsId, tab]);
   const marker = useRowMarkers();
   const empty = EMPTY[tab];
 
@@ -218,11 +251,23 @@ export function InboxLeftView({ tab, onTab, counts, rows, state, now, onActivate
                     marker={marker(row.key)}
                     now={now}
                     busy={row.key === busyKey}
+                    pointer={!touch}
+                    onAction={onRowAction}
+                    onOpenActions={onMentionAction === undefined ? undefined : openActions}
                   />
                 ),
               )}
             </div>
           </LoadState>
+          {actionsFor !== null && actionsRow?.kind === 'mention' && onRowAction !== undefined && (
+            <MentionActions
+              key={actionsFor.id}
+              mention={actionsRow.mention}
+              request={actionsFor.request}
+              onAction={onRowAction}
+              onClose={closeActions}
+            />
+          )}
         </Stack>
       </div>
     </Stack>
@@ -249,7 +294,15 @@ export function InboxLeft(): JSX.Element {
   const groupFromPath = dmGroupIdFromPath(pathname);
   const { user } = useCurrentUser();
   const { conversations, query: dmQuery } = useDmConversations();
-  const { mentions, query: mentionsQuery, hasUnread, markRead, markAllRead, isMarkingAllRead } = useInboxMentions();
+  const { mentions, query: mentionsQuery, hasUnread, markRead, dismiss, markAllRead, isMarkingAllRead } = useInboxMentions();
+  const toasts = useToasts();
+  const onMentionAction = useCallback(
+    (id: string, action: MentionAction) => {
+      const [run, failed] = action === 'read' ? [markRead, "Couldn't mark it as read"] : [dismiss, "Couldn't dismiss it"];
+      run(id).catch(() => toasts.show({ tone: 'danger', message: failed }));
+    },
+    [markRead, dismiss, toasts],
+  );
   const { inbox } = useUnreadSummary();
   const friendsSummary = useFriendsSummary();
   const now = useMinuteClock();
@@ -279,7 +332,8 @@ export function InboxLeft(): JSX.Element {
       const row = byKey.get(key);
       if (row === undefined) return;
       rememberActivatedRow(pathname, key);
-      if (row.kind === 'mention' && !row.mention.read) void markRead(row.mention.id);
+      // Opening it is not an action asked for: a refusal just leaves it unread.
+      if (row.kind === 'mention' && !row.mention.read) markRead(row.mention.id).catch(() => undefined);
       if (inboxRowHref(row) !== undefined) setPending({ path: pathname, key });
     },
     [byKey, pathname, markRead],
@@ -296,7 +350,9 @@ export function InboxLeft(): JSX.Element {
   }, [busyKey, byKey]);
 
   const newUser = useFirstStep();
-  const phone = useWidthRange() === 'phone';
+  const range = useWidthRange();
+  const phone = range === 'phone';
+  const touch = useTouchFirst(range);
 
   const [composing, setComposing] = useState(false);
   const closeComposer = useCallback(() => setComposing(false), []);
@@ -305,6 +361,8 @@ export function InboxLeft(): JSX.Element {
   return (
     <>
     <InboxLeftView
+      onMentionAction={onMentionAction}
+      touch={touch}
       onNewMessage={() => setComposing(true)}
       tab={tab}
       onTab={onTab}

@@ -788,6 +788,11 @@ async fn control(
             lock(&inner.faults).legacy_bulk_reads =
                 request.get("on").and_then(Value::as_bool).unwrap_or(true);
         }
+        // `{ "on": bool }`: channel permissions as a server before View entries (0.14).
+        "legacy_channel_permissions" => {
+            lock(&inner.faults).legacy_channel_permissions =
+                request.get("on").and_then(Value::as_bool).unwrap_or(true);
+        }
         // Full files as large originals: `{"side": 2000}`, or `{"side": 0}` for the usual sizes.
         "large_images" => {
             let side = request.get("side").and_then(Value::as_u64).unwrap_or(2000);

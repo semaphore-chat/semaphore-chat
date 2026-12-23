@@ -1480,6 +1480,16 @@ impl LiveKitEngine {
     /// The codec each received video track decodes ("h264", "vp8"), from WebRTC's inbound stats.
     /// For rigs checking which sender a viewer ended up with.
     pub async fn inbound_video_codecs(&self) -> HashMap<String, String> {
+        self.inbound_video()
+            .await
+            .into_iter()
+            .map(|(sid, (codec, _))| (sid, codec))
+            .collect()
+    }
+
+    /// The codec of each received video track and the frames its receive stream has decoded, from
+    /// WebRTC's inbound stats. The count starts again at zero if WebRTC recreates the stream.
+    pub async fn inbound_video(&self) -> HashMap<String, (String, u32)> {
         let inner = self.inner.clone();
         let task = self.inner.runtime.handle().spawn(async move {
             let Some(room) = inner.current_room() else {
@@ -1494,15 +1504,18 @@ impl LiveKitEngine {
                     let Ok(stats) = track.get_stats().await else {
                         continue;
                     };
-                    let codec_id = stats.iter().find_map(|stat| match stat {
+                    let inbound = stats.iter().find_map(|stat| match stat {
                         livekit::webrtc::stats::RtcStats::InboundRtp(inbound)
                             if inbound.stream.kind == "video" =>
                         {
-                            Some(inbound.stream.codec_id.clone())
+                            Some((
+                                inbound.stream.codec_id.clone(),
+                                inbound.inbound.frames_decoded,
+                            ))
                         }
                         _ => None,
                     });
-                    let Some(codec_id) = codec_id else {
+                    let Some((codec_id, frames_decoded)) = inbound else {
                         continue;
                     };
                     let codec = stats.iter().find_map(|stat| match stat {
@@ -1520,7 +1533,7 @@ impl LiveKitEngine {
                         _ => None,
                     });
                     if let Some(codec) = codec {
-                        codecs.insert(sid.to_string(), codec);
+                        codecs.insert(sid.to_string(), (codec, frames_decoded));
                     }
                 }
             }

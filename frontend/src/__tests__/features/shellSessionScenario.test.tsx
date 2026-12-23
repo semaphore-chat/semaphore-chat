@@ -1,7 +1,7 @@
 /**
  * The new design's session state across accounts on one tab (review I5, after #807).
  *
- * User A had the new design on (this browser's copy of the setting, the ThemeProvider's value), a
+ * User A had the new design off (this browser's copy of the setting, the ThemeProvider's value), a
  * desktop sign-in notice showing, a banner already read out and a socket that had connected. A's
  * session ends, by each path that can end one; then user B signs in on the same tab. B must get the
  * classic shell and none of A's banner state. Every path but the token-less page load reaches this
@@ -108,7 +108,7 @@ function RecordConnected() {
 
 /** A's state in this browser before the session ends. */
 function arrangeUserAState() {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: true }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
   act(() => showDesktopSignInNotice());
   expect(takeFirstAnnouncement(HEARD_KEY)).toBe(true);
   const recorder = render(
@@ -133,26 +133,26 @@ function renderTab() {
   );
 }
 
-/** B signs in on the same tab: classic shell, no notice, a fresh connection, no banner heard. */
+/** B signs in on the same tab: the default (new) design, no notice, a fresh connection, no banner heard. */
 async function expectUserBStartsClean() {
   await act(async () => {
     screen.getByTestId('login').click();
   });
   await screen.findByTestId('home');
-  expect(screen.getByTestId('shell')).toHaveTextContent('classic');
+  expect(screen.getByTestId('shell')).toHaveTextContent('new');
   expect(screen.getByTestId('notice')).toHaveTextContent('none');
   expect(screen.getByTestId('connection')).toHaveTextContent('connecting');
   expect(takeFirstAnnouncement(HEARD_KEY)).toBe(true);
-  expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: false });
+  expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: true });
 }
 
-/** A is signed in with the new design and its banner state on screen. */
+/** A is signed in with the new design turned off and banner state on screen. */
 async function signInUserA() {
   setAccessToken(jwtFor('user-a'));
   arrangeUserAState();
   const result = renderTab();
   await screen.findByTestId('home');
-  expect(screen.getByTestId('shell')).toHaveTextContent('new');
+  expect(screen.getByTestId('shell')).toHaveTextContent('classic');
   expect(screen.getByTestId('notice')).toHaveTextContent('shown');
   expect(screen.getByTestId('connection')).toHaveTextContent('reconnecting');
   return result;
@@ -161,7 +161,7 @@ async function signInUserA() {
 let profile: 'ok' | 'unauthorized' = 'ok';
 let refresh: 'refused' | 'failing' = 'refused';
 
-describe('user A had the new design on; the session ends; user B signs in on the same tab', () => {
+describe('user A had the new design off; the session ends; user B signs in on the same tab', () => {
   beforeEach(() => {
     clearTokens();
     localStorage.clear();

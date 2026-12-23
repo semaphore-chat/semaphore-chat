@@ -24,6 +24,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { moderationControllerTimeoutUserMutation } from "../../api-client/@tanstack/react-query.gen";
 import { invalidateTimeoutQueries } from "../../utils/queryInvalidation";
+import { TIMEOUT_DURATIONS, DEFAULT_TIMEOUT_SECONDS } from "../../utils/moderationDurations";
 
 interface TimeoutDialogProps {
   open: boolean;
@@ -33,15 +34,6 @@ interface TimeoutDialogProps {
   userName: string;
 }
 
-const DURATION_OPTIONS = [
-  { label: "60 seconds", value: 60 },
-  { label: "5 minutes", value: 5 * 60 },
-  { label: "10 minutes", value: 10 * 60 },
-  { label: "1 hour", value: 60 * 60 },
-  { label: "1 day", value: 24 * 60 * 60 },
-  { label: "1 week", value: 7 * 24 * 60 * 60 },
-];
-
 const TimeoutDialog: React.FC<TimeoutDialogProps> = ({
   open,
   onClose,
@@ -50,7 +42,7 @@ const TimeoutDialog: React.FC<TimeoutDialogProps> = ({
   userName,
 }) => {
   const [reason, setReason] = useState("");
-  const [durationSeconds, setDurationSeconds] = useState(10 * 60); // Default 10 minutes
+  const [durationSeconds, setDurationSeconds] = useState(DEFAULT_TIMEOUT_SECONDS);
   const [error, setError] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
@@ -83,7 +75,7 @@ const TimeoutDialog: React.FC<TimeoutDialogProps> = ({
 
   const handleClose = () => {
     setReason("");
-    setDurationSeconds(10 * 60);
+    setDurationSeconds(DEFAULT_TIMEOUT_SECONDS);
     setError(null);
     onClose();
   };
@@ -121,7 +113,7 @@ const TimeoutDialog: React.FC<TimeoutDialogProps> = ({
               value={durationSeconds}
               onChange={(e) => setDurationSeconds(Number(e.target.value))}
             >
-              {DURATION_OPTIONS.map((option) => (
+              {TIMEOUT_DURATIONS.map((option) => (
                 <FormControlLabel
                   key={option.value}
                   value={option.value}

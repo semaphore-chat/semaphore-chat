@@ -376,8 +376,23 @@ class ConversationStore(
     private var covered = false
     /** Left ([forget]): an open that reaches core after that is closed again, not covered. */
     private var left = false
-    /** Whether CoreStore must keep this list: a screen shows it, or Back returns to it. */
-    val kept: Boolean get() = displayed || covered
+    /**
+     * Forgotten ([forget]), and no reset since. List changes and landings core sent before the
+     * reader left can still be on their way here, for rows this list no longer has: a landing
+     * would show it "ready" and empty (#1522). The next visit always starts with a reset.
+     */
+    private var awaitingReset = false
+    /** Dropped by CoreStore with its session ([retire]). Under [lock]. */
+    private var retired = false
+    /** Opens and jumps on their way in core. Written under [lock]. */
+    @Volatile
+    private var opening = 0
+    /**
+     * Whether CoreStore must keep this list: a screen shows it, Back returns to it, or an open is
+     * on its way. That open, ending after the reader left, closes the conversation ([run]): from a
+     * dropped list, it would close the chat a newer list has opened again.
+     */
+    val kept: Boolean get() = displayed || covered || opening > 0
     private var typingCheck: Job? = null
     /** Failed sends whose Retry is running: drawn busy. */
     private val retrying = HashSet<String>()
@@ -408,7 +423,9 @@ class ConversationStore(
     val state: StateFlow<ChatModel> = stateFlow
 
     /** Core's list changes for this conversation. On CoreStore's collector. */
-    fun apply(ops: List<ListOp>) = synchronized(lock) {
+    fun apply(sent: List<ListOp>) = synchronized(lock) {
+        val ops = if (awaitingReset) sent.dropWhile { it !is ListOp.Reset } else sent
+        if (ops.any { it is ListOp.Reset }) awaitingReset = false
         ops.filterIsInstance<ListOp.Reset>().forEach { mapper.reset(it.rows) }
         val arrived = applyOps(rows, ops)
         // A message of mine on its way: the unread divider goes, as Discord's does when you post.
@@ -417,8 +434,9 @@ class ConversationStore(
         if (away && atLiveEdge) newCount += arrived
         atLiveEdge = core.atLiveEdge(conversation)
         mapped = mapper.map(rows, meId)
-        // Rows arriving while the first page loads mean it is there.
-        if (face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
+        // Rows arriving while the first page loads mean it is there. After the reader left they are
+        // the ended visit's: kept in step with core, but not shown as the next one's.
+        if (!left && face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
         publish()
     }
 
@@ -522,6 +540,7 @@ class ConversationStore(
      * with rows (the ones shown, or the newest page after a failed jump): then the chat stays.
      */
     private fun run(seq: Int, command: suspend () -> Unit) {
+        synchronized(lock) { opening++ }
         scope.launch {
             val failure = try {
                 command()
@@ -534,7 +553,15 @@ class ConversationStore(
             // messages would never count as unread or notify. Left meanwhile, it is left again: the
             // open may have reached core after the close.
             synchronized(lock) {
-                if (left) core.closeConversation(conversation) else if (!displayed) core.coverConversation(conversation)
+                try {
+                    // A retired list's open is another session's: the chat may be a newer list's.
+                    if (!retired) {
+                        if (left) core.closeConversation(conversation) else if (!displayed) core.coverConversation(conversation)
+                    }
+                } finally {
+                    // Last: until the close is done the list must stay [kept].
+                    opening--
+                }
             }
             if (failure == null) return@launch
             onCollector {
@@ -548,8 +575,12 @@ class ConversationStore(
         }
     }
 
-    /** Core landed (`CoreEvent.Landed`), after the rows it is about. On CoreStore's collector. */
+    /**
+     * Core landed (`CoreEvent.Landed`), after the rows it is about. On CoreStore's collector. A
+     * landing of a visit that ended is dropped: every open lands again.
+     */
     fun landed(id: Long, at: Landing) = synchronized(lock) {
+        if (left || awaitingReset) return@synchronized
         atLiveEdge = core.atLiveEdge(conversation)
         landing = id
         landingAt = when (at) {
@@ -570,7 +601,8 @@ class ConversationStore(
     fun focus(messageId: String) {
         val fetch = synchronized(lock) {
             wanted = messageId
-            val held = rows.any { it.id == messageId }
+            // Rows a late open left in a chat that was left aren't held: core has it closed.
+            val held = !left && rows.any { it.id == messageId }
             publish()
             !held
         }
@@ -706,12 +738,16 @@ class ConversationStore(
     /** The chat left the stack: choosing it again is a new visit. */
     fun leave() {
         setShown(false)
-        core.closeConversation(conversation)
         forget()
     }
 
-    /** Forgets the visit that ended: its rows, its place and its "N new". */
+    /**
+     * Ends the visit: core closes the conversation, and its rows, its place and its "N new" are
+     * forgotten. Under one lock, so a reset core sends after the close can't be cleared here.
+     */
     fun forget() = synchronized(lock) {
+        core.closeConversation(conversation)
+        awaitingReset = true
         rows.clear()
         mapped = emptyList()
         newCount = 0
@@ -730,6 +766,12 @@ class ConversationStore(
         listState.requestScrollToItem(0)
         publish()
     }
+
+    /**
+     * CoreStore dropped this list with its session: an open still on its way no longer closes or
+     * covers the conversation.
+     */
+    fun retire() = synchronized(lock) { retired = true }
 
     /** The screen's word on whether the newest row is in view, for the landing numbered [landing]. */
     fun atNewest(landing: Long, at: Boolean) = core.setAtNewest(conversation, landing.toULong(), at)

@@ -25,17 +25,17 @@ See [Configuration](configuration.md#first-run-setup).
 
 ## 2. Create a community
 
-1. Click the **+** button in the sidebar
+1. Open **All communities** (in the dock at the edge of the window) and choose **Create a community**
 2. Enter a community name and optional description
-3. Click **Create**
+3. Click **Create community**
 
-Your new community appears in the sidebar.
+Your new community appears in the dock.
 
 ## 3. Create channels
 
 Inside your community:
 
-1. Click the **+** next to the channel list
+1. Click **Create channel** in the channel list
 2. Choose a channel type:
     - **Text** — for messaging
     - **Voice** — for voice and video calls (requires [LiveKit configuration](configuration.md#livekit-voicevideo))

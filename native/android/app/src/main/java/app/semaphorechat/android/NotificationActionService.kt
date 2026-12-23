@@ -40,26 +40,48 @@ class NotificationActionService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Accept and Decline are redelivered if the process dies while one runs (their buttons are
+     * gone then). The redelivered start sends nothing: it puts the buttons back.
+     */
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val friend = intent?.let { NotificationActions.parseFriend(it.action, it.extras) }
+        val redelivered = flags and START_FLAG_REDELIVERY != 0
         // Foreground first, whatever the intent: a service started as a foreground one must be.
-        ServiceCompat.startForeground(
-            this,
-            NOTIFICATION_ID,
-            working(),
-            if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
-        )
-        AppLog.d(TAG, "notification posted channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
-        val action = intent?.let(NotificationActions::parse)
-        if (action == null) {
+        try {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                working(),
+                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SHORT_SERVICE else 0,
+            )
+            AppLog.d(TAG, "notification posted channel=${NotifyChannels.CONNECTION} id=$NOTIFICATION_ID")
+        } catch (refused: IllegalStateException) {
+            // A restart in the background may not go foreground; restoring the buttons needs no more.
+            if (!redelivered) throw refused
+            AppLog.w(TAG, "not in the foreground: ${refused.javaClass.simpleName}")
+        }
+        if (redelivered && friend != null) {
+            notifier.friendRequestFailed(friend, SHARE_NOT_CONNECTED)
+            runs.idle(startId)
+            return START_NOT_STICKY
+        }
+        val action = intent?.takeIf { friend == null }?.let(NotificationActions::parse)
+        if (action == null && friend == null) {
             AppLog.i(TAG, "ignored an action intent this build does not understand")
             runs.idle(startId)
             return START_NOT_STICKY
         }
-        val kind = if (action is NotificationAction.Reply) "reply" else "mark_read"
-        AppLog.d(TAG, "notification action invoked kind=$kind tag=${action.target.tag} message=${action.target.tap.link.messageId ?: "none"}")
+        val kind = when (action) {
+            is NotificationAction.Reply -> "reply"
+            is NotificationAction.MarkRead -> "mark_read"
+            null -> if (friend?.accept == true) "accept_friend" else "decline_friend"
+        }
+        val tag = action?.target?.tag ?: checkNotNull(friend).tag
+        AppLog.d(TAG, "notification action invoked kind=$kind tag=$tag message=${action?.target?.tap?.link?.messageId ?: "none"}")
         val run = runs.begin(startId)
         scope.launch {
-            val what = "${action.javaClass.simpleName} on a ${action.target.tag.substringBefore(':')}"
+            val what = "$kind on a ${tag.substringBefore(':')}"
             try {
                 val handler = NotificationActionHandler(
                     core = {
@@ -68,7 +90,8 @@ class NotificationActionService : Service() {
                     },
                     notifier = notifier,
                 )
-                AppLog.i(TAG, "$what: ${if (handler.handle(action)) "done" else "not done"}")
+                val done = if (action != null) handler.handle(action) else handler.friend(checkNotNull(friend))
+                AppLog.i(TAG, "$what: ${if (done) "done" else "not done"}")
             } catch (cancelled: CancellationException) {
                 AppLog.i(TAG, "$what: cancelled")
                 throw cancelled
@@ -78,7 +101,7 @@ class NotificationActionService : Service() {
                 run.release()
             }
         }
-        return START_NOT_STICKY
+        return if (friend != null) START_REDELIVER_INTENT else START_NOT_STICKY
     }
 
     /** The short service's time is up (about three minutes): it must stop now. */

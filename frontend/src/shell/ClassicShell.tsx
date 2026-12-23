@@ -3,7 +3,6 @@ import { MobileLayout } from '../components/Mobile/MobileLayout';
 import { TabletLayout } from '../components/Mobile/Tablet/TabletLayout';
 import { DesktopLayout } from '../components/Desktop/DesktopLayout';
 import { ErrorBoundary } from '../components/ErrorBoundary';
-import { NewDesignBanner } from '../components/PWA/NewDesignBanner';
 import { useElectronAPI } from '../contexts/ElectronContext';
 import { useResponsive } from '../hooks/useResponsive';
 import type { User } from '../types/auth.type';
@@ -30,9 +29,6 @@ export const ClassicShell: React.FC<ClassicShellProps> = ({ userData }) => {
     <>
       {isMobile ? <MobileLayout /> : isTablet ? <TabletLayout /> : <DesktopLayout userData={userData} />}
       {/* Non-essential: a crash here just drops the offer. */}
-      <ErrorBoundary fallback={() => null}>
-        <NewDesignBanner />
-      </ErrorBoundary>
       <ErrorBoundary fallback={() => null}>
         <Suspense fallback={null}>
           <NativeAppNudge />

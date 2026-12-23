@@ -8,7 +8,19 @@
  * Memoised: a presence or unread change re-renders the row it touched.
  */
 import { memo, type JSX, type ReactNode } from 'react';
-import { Avatar, AvatarStack, Badge, Icon, ListRow, Stack, Text, personColour, type RowFocus } from '../../../../kit';
+import {
+  Avatar,
+  AvatarStack,
+  Badge,
+  Icon,
+  IconButton,
+  ListRow,
+  Stack,
+  Text,
+  personColour,
+  type RowActionsRequest,
+  type RowFocus,
+} from '../../../../kit';
 import type { DmConversation, InboxMention } from '../../../../data/inbox';
 import { inboxTime } from '../../../../data/inbox';
 import type { UserPresence } from '../../../../data/presence';
@@ -94,11 +106,18 @@ export const DmRow = memo(
     sameRowFocus(a.focus, b.focus),
 );
 
+export type MentionAction = 'read' | 'dismiss';
+
 interface MentionRowProps extends RowBase {
   mention: InboxMention;
+  /** Not touch-first: the row's actions show on hover and focus, over the time. */
+  pointer?: boolean;
+  onAction?(id: string, action: MentionAction): void;
+  /** A long press, right-click or Shift+F10: the actions as a Sheet or a Menu. */
+  onOpenActions?(id: string, request: RowActionsRequest): void;
 }
 
-function MentionRowView({ mention, href, focus, marker, now, busy = false }: MentionRowProps): JSX.Element {
+function MentionRowView({ mention, href, focus, marker, now, busy = false, pointer = false, onAction, onOpenActions }: MentionRowProps): JSX.Element {
   const unread = !mention.read;
   return (
     <ListRow
@@ -115,6 +134,16 @@ function MentionRowView({ mention, href, focus, marker, now, busy = false }: Men
           {unread && mention.isMention && <Icon name="AtSign" size="sm" tone="accent" tip="Mentioned you" />}
         </Trailing>
       }
+      hoverTrailing={
+        pointer && onAction !== undefined ? (
+          <>
+            {unread && <IconButton size="sm" variant="ghost" icon="Check" label="Mark as read" onClick={() => onAction(mention.id, 'read')} />}
+            <IconButton size="sm" variant="ghost" icon="X" label="Dismiss" onClick={() => onAction(mention.id, 'dismiss')} />
+          </>
+        ) : undefined
+      }
+      hoverReplaces
+      onOpenActions={onOpenActions && ((request) => onOpenActions(mention.id, request))}
       href={href}
       focus={focus}
       busy={busy}
@@ -131,5 +160,8 @@ export const MentionRow = memo(
     a.now === b.now &&
     a.busy === b.busy &&
     a.selected === b.selected &&
+    a.pointer === b.pointer &&
+    a.onAction === b.onAction &&
+    a.onOpenActions === b.onOpenActions &&
     sameRowFocus(a.focus, b.focus),
 );

@@ -18,6 +18,7 @@ import app.semaphorechat.android.screens.frameOf
 import app.semaphorechat.android.screens.ConnectFailure
 import app.semaphorechat.android.screens.ConnectState
 import app.semaphorechat.android.screens.DmDetailsModel
+import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.InboxTab
 import app.semaphorechat.android.screens.LeavePhase
 import app.semaphorechat.android.screens.Load
@@ -205,6 +206,9 @@ class AppModel(
 
     /** A notification tapped before the session was signed in: opened once it is. */
     private var pendingLink: PendingTap? = null
+
+    /** A friend request's tap waiting the same way, guarded by [linkLock]. */
+    private var pendingFriends: FriendsTap? = null
 
     /** A tap's link, and the thread's parent when it was a thread reply. */
     private data class PendingTap(val link: MessageLink, val parentMessageId: String?)
@@ -722,6 +726,7 @@ class AppModel(
                 // belongs to, and the UI's effect may run before this collector.
                 server?.let(onSignedIn)
                 var call: CallTap? = null
+                var friendsTap: FriendsTap? = null
                 var invite: String? = null
                 var appLink: AppLink? = null
                 val tapped = synchronized(linkLock) {
@@ -734,9 +739,12 @@ class AppModel(
                     appLink = pendingAppLink
                     pendingAppLink = null
                     pendingReset = null
+                    friendsTap = pendingFriends
+                    pendingFriends = null
                     pendingLink.also { pendingLink = null }
                 }
                 tapped?.let { go(it.link, it.parentMessageId) }
+                friendsTap?.let(::goFriendRequests)
                 appLink?.let(::goApp)
                 call?.let(::goCall)
                 invite?.takeIf { it != registeredWith }?.let(store.communityAdd::openInvite)
@@ -754,6 +762,7 @@ class AppModel(
                 synchronized(linkLock) {
                     wasSignedIn = false
                     pendingLink = null
+                    pendingFriends = null
                     pendingCall = null
                     pendingAppLink = null
                     awaitingList = null
@@ -1460,7 +1469,28 @@ class AppModel(
 
     private fun dropPendingLink() = synchronized(linkLock) {
         pendingLink = null
+        pendingFriends = null
         pendingCall = null
+    }
+
+    /**
+     * A tapped friend request: Friends > Pending. Held through a restore like [openLink]'s taps,
+     * and dropped for any account but the one it was posted for.
+     */
+    fun openFriendRequests(tap: FriendsTap) {
+        val now = synchronized(linkLock) {
+            val signingIn = startState.value is StartState.Restoring || store.session.value is SessionState.SignedIn
+            if (!wasSignedIn && signingIn) pendingFriends = tap
+            wasSignedIn
+        }
+        if (now) goFriendRequests(tap)
+    }
+
+    private fun goFriendRequests(tap: FriendsTap) {
+        val signedIn = (core.session() as? SessionState.SignedIn)?.me?.id
+        if (tap.userId != null && tap.userId != signedIn) return
+        openFriends()
+        store.friends.setTab(FriendsTab.Pending)
     }
 
     private fun go(link: MessageLink, parentMessageId: String? = null) {

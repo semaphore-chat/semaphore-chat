@@ -14,6 +14,8 @@ export class RoleFactory {
       communityId: overrides.communityId ?? null,
       isDefault: overrides.isDefault ?? false,
       position: overrides.position ?? 50,
+      colour: overrides.colour ?? null,
+      hoist: overrides.hoist ?? false,
       createdAt: overrides.createdAt || new Date(),
       ...overrides,
     };

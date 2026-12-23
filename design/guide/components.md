@@ -15,11 +15,11 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-nine components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
-Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
+Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
 UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
@@ -231,6 +231,7 @@ do.
 |`popupOpen`|true, false|false|The menu or panel it opens is showing: no tooltip. Native only: the web reads `aria-expanded`.|
 |`loading`|true, false|false|The button is busy. See the rules above.|
 |`disabled`|true, false|false|The action is not available.|
+|`hoverReplaces`|true, false|false|`hoverTrailing` takes `trailing`'s place while it shows, in the same room (the inbox's Dismiss over a mention's time), instead of keeping room of its own beside it. The hidden controls take no press, and a tap that reveals them on a screen with a mouse and touch does not press them. Without hover (touch) both show. Stories: `kit-list-row--hover-replaces`, `kit-list-row--hover-replaces-light`. Web kit only so far.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins a keyboard list: today the Dock's. The button is then one stop of the list's single Tab stop. A disabled button ignores it. See [Dock](#dock).|
 |`aria-disabled`|true, false|false|Not available right now, but still a Tab stop with its name, as Button's: it reads as unavailable, looks dimmed, and a press does not run `onClick` or start a `hold`. Use it when the user must be able to find out why (the call bar's mic while a moderator has muted you), and say why with `onUnavailablePress` and a visible line. `disabled` and `loading` win over it. Web kit only so far.|
 |`onUnavailablePress`|a function|none|Called instead of `onClick` when an `aria-disabled` button is pressed (a click, Enter or Space): say why it cannot act, with `useAnnounce`. Web kit only so far.|
@@ -1669,7 +1670,27 @@ Tooltip on hover, in a message list's rows too: an empty box over it, with no
 press of its own, so selecting text and following a link beside it work as
 before. A standard emoji has no tooltip.
 
-### ListSeparator
+### ActionArea
+
+A compact custom row or block whose whole area is one button that offers
+actions on what it shows.
+
+**Use it when** a row's shape does not fit ListRow (a person listed under a
+voice room, with marks at its end) and pressing it only offers actions.
+
+**Do not use it when** the row opens something or has a second line: use
+ListRow with `onOpenActions`. Do not put controls inside it.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|required|The button's accessible name: what pressing it offers.|
+|`onOpenActions`|a function|required|Called for a click, a right-click, a touch long press, Enter, Space, the context-menu key and Shift+F10, with `via`, the point for a pointer or a finger, and `anchor`, as ListRow's. Open a Popover or Menu there, or a Sheet on a touch-first device.|
+
+It draws only the hover tint and the focus ring. Stories:
+`kit-action-area--default`, `kit-action-area--light`. Web kit only; the
+desktop kit's rows take a right-click on their own wrapper.
+
+## ListSeparator
 
 A break in a list of messages.
 
@@ -2115,6 +2136,28 @@ Stories: `kit-link-card--states`, `kit-link-card--states-light`,
 **Native.** `imageSrc` and `iconSrc` are `image` and `icon`, an image source:
 one given by address must pass the link's check (and is drawn at its parsed
 address); a picture the screen already decoded is drawn as it is.
+
+### SeenLine
+
+"Seen by" under the reader's own newest message of a direct message: an eye,
+who has read it ("Seen by Ava, Ben"), and how many more ("+3").
+
+**Use it when** the server says who has read the reader's newest message in a
+DM or group DM.
+
+**Do not use it when** the conversation is a channel, or for another person's
+message.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`names`|text|required|"Seen by Ava, Ben". Cut with an ellipsis when it does not fit.|
+|`more`|text|none|"+3". Never cut.|
+|`tip`|text|none|Everyone, in a tooltip on hover and keyboard focus (with `onShow`).|
+|`onShow`|a function|none|A press lists everyone. Without it the line is plain text (one reader: the line says it all).|
+
+Stories: `kit-seen-line--states`, `kit-seen-line--states-light`,
+`kit-seen-line--states-tinted`. The desktop client draws it in its message list
+and the Android kit has `SeenLine`.
 
 ### TypingLine
 

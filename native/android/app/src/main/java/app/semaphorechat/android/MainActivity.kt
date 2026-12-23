@@ -152,6 +152,7 @@ class MainActivity : ComponentActivity() {
         // was doing since: its extras are the tap of that launch, not a new one.
         if (intent == null || intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         TapExtras.tapOf(intent.extras)?.let(SemaphoreHost::openTapped)
+        TapExtras.friendsTapOf(intent.extras)?.let(SemaphoreHost::openFriendRequests)
         // A `semaphore://` link (the manifest's filter): its screen, or an invite's join sheet.
         if (intent.action == Intent.ACTION_VIEW) intent.dataString?.let(SemaphoreHost::openAppLink)
         // Another app's share, from ShareActivity (#1178): checked again, then copied in at once

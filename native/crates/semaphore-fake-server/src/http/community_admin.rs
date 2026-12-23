@@ -683,6 +683,23 @@ fn move_channel(inner: &Inner, headers: &HeaderMap, id: &str, body: &Bytes, up: 
 
 // ----- private channel members ----------------------------------------------------------------
 
+/// A member list row for `user`, added by `actor`.
+pub(super) fn list_row(
+    inner: &Inner,
+    channel_id: &str,
+    user: &str,
+    actor: &str,
+) -> ChannelMembershipResponseDto {
+    ChannelMembershipResponseDto {
+        added_by: Some(actor.to_owned()),
+        channel_id: channel_id.to_owned(),
+        id: entity(channel_id, user),
+        joined_at: inner.now(),
+        user: inner.user_entity(user),
+        user_id: user.to_owned(),
+    }
+}
+
 async fn add_private(State(inner): State<Arc<Inner>>, headers: HeaderMap, body: Bytes) -> Response {
     let actor = me(&inner, &headers);
     let create: semaphore_wire::types::CreateChannelMembershipDto = tri!(typed(&body));

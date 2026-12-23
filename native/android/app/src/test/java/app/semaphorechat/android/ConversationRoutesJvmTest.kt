@@ -43,8 +43,14 @@ class ConversationRoutesJvmTest {
     fun aConversationIsLeftOnceItIsOutOfTheStack() {
         val closed = CopyOnWriteArrayList<Conversation>()
         val pipe = EventPipe()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        // Unconfined, and opens that return at once: a jump still on its way when its conversation is
+        // left closes it once more when it ends (ConversationStore.run), at a moment of its own.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            // Signed out, CoreStore drops every conversation's list.
+            override fun session(): SessionState = SessionState.SignedIn(UserView("u-me", "me", null, null))
+            override suspend fun openConversationUnread(conversation: Conversation) = Unit
+            override suspend fun openConversationAt(conversation: Conversation, messageId: String) = Unit
             override fun closeConversation(conversation: Conversation) {
                 closed += conversation
             }

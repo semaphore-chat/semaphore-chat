@@ -6,8 +6,8 @@ use crate::cache::{QueryKey, keys};
 use crate::client::{Core, State, user_view};
 use crate::model::{
     ChannelKind, ChannelPermissions, ChannelPreset, ChannelRow, CommunityRow, DisplayRole,
-    DraftLength, EmojiView, InboxUnread, LoadState, MemberList, MemberView, MentionCandidate,
-    MentionKind, MessageDraft, RailCounts, RemovalCause, UserView,
+    DraftLength, EmojiView, InboxUnread, LoadState, MemberList, MemberSource, MemberView,
+    MentionCandidate, MentionKind, MessageDraft, RailCounts, RemovalCause, UserView,
 };
 use crate::platform::CoreError;
 use semaphore_wire::enums::ChannelType;
@@ -42,6 +42,89 @@ fn channel_permissions(capability: &wire::ChannelCapabilitiesDto) -> ChannelPerm
         manage_permissions: capability.manage_permissions,
         posting_role_names: capability.posting_role_names.clone(),
         timed_out_until_ms: capability.timed_out_until.map(|at| at.as_millisecond()),
+    }
+}
+
+impl State {
+    /// A community member as the lists show one.
+    pub(crate) fn member_view(
+        &self,
+        member: &wire::MembershipResponseDto,
+        presence: Option<&crate::cache::Presence>,
+        me_id: &str,
+    ) -> MemberView {
+        // The user's own entry is what events keep fresh.
+        let user = self
+            .cache
+            .user(&keys::scoped(keys::USER, &member.user_id))
+            .or(member.user.as_ref());
+        // The web's `computeDisplayRole`: every role but the default Member one, highest (lowest
+        // position) first: the profile's "Roles". The first is the list's display role.
+        let mut roles: Vec<DisplayRole> = member
+            .roles
+            .iter()
+            .filter(|role| !super::roles::is_fixed(role))
+            .map(|role| DisplayRole {
+                name: role.name.clone(),
+                position: role.position as i32,
+            })
+            .collect();
+        // Stable: equal positions keep the server's order, as `min_by_key` did.
+        roles.sort_by_key(|role| role.position);
+        let display_role = roles.first().cloned();
+        MemberView {
+            user: user.map(user_view).unwrap_or_else(|| UserView {
+                id: member.user_id.clone(),
+                ..UserView::default()
+            }),
+            status: user.and_then(|user| user.status.clone()),
+            // This client is connected even before the map says so.
+            online: member.user_id == me_id
+                || presence.is_some_and(|presence| presence.is_online(&member.user_id)),
+            idle: presence.is_some_and(|presence| presence.is_idle(&member.user_id)),
+            display_role,
+            roles,
+            joined_at_ms: Some(member.joined_at.as_millisecond()),
+        }
+    }
+
+    /// `memberSource`, and whether the channel's own list is who sees it (`restricted` said by
+    /// the server) or its member rows (an older one).
+    pub(crate) fn member_source(&mut self, channel_id: &str) -> (MemberSource, bool) {
+        let Some(community_id) = self.community_of_channel(channel_id) else {
+            return (MemberSource::Pending, false);
+        };
+        let channels_key = keys::scoped(keys::CHANNELS, &community_id);
+        self.ensure_query(channels_key.clone());
+        let Some(is_private) = self
+            .cache
+            .channels(&channels_key)
+            .and_then(|channels| channels.iter().find(|c| c.id == channel_id))
+            .map(|c| c.is_private)
+        else {
+            return (MemberSource::Pending, false);
+        };
+        let key = keys::scoped(keys::CAPABILITIES, &community_id);
+        self.ensure_query(key.clone());
+        let restricted = match self.cache.capabilities(&key) {
+            Some(caps) => caps
+                .channels
+                .iter()
+                .find(|c| c.channel_id == channel_id)
+                .and_then(|c| c.restricted),
+            // No view shows these reads, so their failure is counted, not kept as an error.
+            None if self.failed_queries.attempts(&key) == 0 => {
+                return (MemberSource::Pending, false);
+            }
+            None => None,
+        };
+        match restricted {
+            Some(true) => (MemberSource::Channel, true),
+            // A cached "not restricted" from before it was made private still asks the server.
+            Some(false) if is_private => (MemberSource::Channel, true),
+            None if is_private => (MemberSource::Channel, false),
+            _ => (MemberSource::Community, false),
+        }
     }
 }
 
@@ -145,43 +228,7 @@ impl Core {
             let members = pages
                 .members
                 .iter()
-                .map(|member| {
-                    // The user's own entry is what events keep fresh.
-                    let user = state
-                        .cache
-                        .user(&keys::scoped(keys::USER, &member.user_id))
-                        .or(member.user.as_ref());
-                    // The web's `computeDisplayRole`: every role but the default Member one. The
-                    // other default roles (Community Admin, Moderator) are default too, and group.
-                    // Every role but the default Member one, highest (lowest position) first: the
-                    // profile's "Roles". The first is the list's display role.
-                    let mut roles: Vec<DisplayRole> = member
-                        .roles
-                        .iter()
-                        .filter(|role| !super::roles::is_fixed(role))
-                        .map(|role| DisplayRole {
-                            name: role.name.clone(),
-                            position: role.position as i32,
-                        })
-                        .collect();
-                    // Stable: equal positions keep the server's order, as `min_by_key` did.
-                    roles.sort_by_key(|role| role.position);
-                    let display_role = roles.first().cloned();
-                    MemberView {
-                        user: user.map(user_view).unwrap_or_else(|| UserView {
-                            id: member.user_id.clone(),
-                            ..UserView::default()
-                        }),
-                        status: user.and_then(|user| user.status.clone()),
-                        // This client is connected even before the map says so.
-                        online: member.user_id == me_id
-                            || presence.is_some_and(|presence| presence.is_online(&member.user_id)),
-                        idle: presence.is_some_and(|presence| presence.is_idle(&member.user_id)),
-                        display_role,
-                        roles,
-                        joined_at_ms: Some(member.joined_at.as_millisecond()),
-                    }
-                })
+                .map(|member| state.member_view(member, presence, &me_id))
                 .collect();
             Some(MemberList {
                 members,
@@ -317,6 +364,74 @@ impl Core {
                 .emojis(&keys::scoped(keys::EMOJIS, &community_id))
                 .is_some()
         })
+    }
+
+    /// [`Core::mention_candidates`] in a channel: for a restricted one, only the people who see
+    /// it are offered (nobody until that is known).
+    pub fn channel_mention_candidates(
+        &self,
+        community_id: String,
+        channel_id: String,
+        query: String,
+    ) -> Vec<MentionCandidate> {
+        let mut candidates = self.mention_candidates(community_id, query.clone());
+        if query.starts_with('#') {
+            return candidates;
+        }
+        let needle = query.strip_prefix('@').unwrap_or(&query).to_lowercase();
+        match self.member_source(channel_id.clone()) {
+            MemberSource::Community => candidates,
+            MemberSource::Pending => {
+                candidates.retain(|c| c.kind != MentionKind::User);
+                candidates
+            }
+            MemberSource::Channel => {
+                // The server's search is over the community, a few at a time: filtering its
+                // answer could lose everyone, so match against the channel's own list.
+                let mut people: Vec<(u8, String, MentionCandidate)> = self
+                    .channel_members(channel_id)
+                    .members
+                    .into_iter()
+                    .filter_map(|member| {
+                        let user = member.user;
+                        let display = user.display_name.clone().unwrap_or(user.username.clone());
+                        let (handle, shown) =
+                            (user.username.to_lowercase(), display.to_lowercase());
+                        (handle.contains(&needle) || shown.contains(&needle)).then(|| {
+                            (
+                                mention_rank(&needle, &handle, &shown),
+                                handle,
+                                MentionCandidate {
+                                    kind: MentionKind::User,
+                                    id: user.id,
+                                    label: display,
+                                    insert_text: format!("@{}", user.username),
+                                    avatar_file_id: user.avatar_file_id,
+                                },
+                            )
+                        })
+                    })
+                    .collect();
+                people.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
+                people.truncate(super::MENTION_SEARCH_LIMIT as usize);
+                // They go where the community's people were: after `@here` and the groups when
+                // nothing is typed, else after a special typed in full.
+                let at = if needle.is_empty() {
+                    candidates.retain(|c| c.kind != MentionKind::User);
+                    candidates.len()
+                } else {
+                    candidates.retain(|c| c.kind != MentionKind::User);
+                    candidates
+                        .iter()
+                        .position(|c| {
+                            c.kind != MentionKind::Special || c.label.to_lowercase() != needle
+                        })
+                        .unwrap_or(candidates.len())
+                };
+                candidates.splice(at..at, people.into_iter().map(|(_, _, c)| c));
+                candidates
+            }
+        }
     }
 
     /// Completions for what's typed after `@` or `#`, with or without its trigger: `@here` and

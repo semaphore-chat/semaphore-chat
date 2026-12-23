@@ -1,5 +1,6 @@
 //! Fetching queries into the cache, and what a UI reads about their load state.
 
+use super::community_admin::admin_keys;
 use super::{MAX_MEMBERS, MEMBER_PAGE_SIZE, MENTION_SEARCH_LIMIT, core_error_view, key_for};
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, State};
@@ -203,7 +204,8 @@ impl Core {
                     .await
                     .map_err(|error| self.backend_failed(error))?,
             ),
-            keys::MEMBERS => CacheValue::Members(self.fetch_members(id).await?),
+            keys::MEMBERS => CacheValue::Members(self.fetch_members(id, false).await?),
+            admin_keys::VIEWERS => CacheValue::Members(self.fetch_members(id, true).await?),
             keys::PRESENCE => CacheValue::Presence(crate::cache::Presence::from_bulk(
                 backend
                     .presence_controller_get_bulk_presence()
@@ -325,9 +327,9 @@ impl Core {
         Ok(value)
     }
 
-    /// A community's members, a page at a time, up to [`MAX_MEMBERS`]. A failed page fails the read,
+    /// A community's members (with `viewers`, the people who see the channel `id`), a page at a time, up to [`MAX_MEMBERS`]. A failed page fails the read,
     /// so what's cached stays until one succeeds, rather than a list that silently shrank.
-    async fn fetch_members(&self, community_id: String) -> Result<MemberPages, CoreError> {
+    async fn fetch_members(&self, id: String, viewers: bool) -> Result<MemberPages, CoreError> {
         let backend = &self
             .services()
             .ok_or_else(|| unavailable("the backend"))?
@@ -336,14 +338,17 @@ impl Core {
         let mut token = None;
         loop {
             let left = MAX_MEMBERS - members.len();
-            let page = backend
-                .membership_controller_find_all_for_community(
-                    community_id.clone(),
-                    Some(MEMBER_PAGE_SIZE.min(left as i64)),
-                    token,
-                )
-                .await
-                .map_err(|error| self.backend_failed(error))?;
+            let limit = Some(MEMBER_PAGE_SIZE.min(left as i64));
+            let page = if viewers {
+                backend
+                    .membership_controller_find_viewers_for_channel(id.clone(), limit, token)
+                    .await
+            } else {
+                backend
+                    .membership_controller_find_all_for_community(id.clone(), limit, token)
+                    .await
+            }
+            .map_err(|error| self.backend_failed(error))?;
             // A page that adds nothing can't be followed: a server that keeps saying more follow
             // would otherwise be asked forever. What was read stands, marked as not all of it.
             let added = page.members.len();

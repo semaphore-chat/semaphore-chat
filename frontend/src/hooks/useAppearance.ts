@@ -7,6 +7,7 @@
  */
 
 import { ACCENT_NAMES, ACCENT_PRIMARY } from '@semaphore-chat/shared';
+import { clearDesignPreview } from '../shell/designPreview';
 import { useTheme } from '../contexts/ThemeContext';
 import type { IntensityName, ModeName } from '../theme/derive/derivePalette';
 
@@ -73,6 +74,10 @@ export function useAppearanceSettings(): AppearanceSettings {
     },
     setIntensity,
     newDesign,
-    setNewDesign,
+    setNewDesign: (next: boolean) => {
+      // The switch says what this tab shows: a preview or "Use the old design" must not outrank it.
+      clearDesignPreview();
+      setNewDesign(next);
+    },
   };
 }
