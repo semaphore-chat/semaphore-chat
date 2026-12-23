@@ -48,6 +48,8 @@ export const handleUserTimedOut: SocketEventHandler<typeof ServerEvents.USER_TIM
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindAllForCommunity' }] });
   // The composer reads this to show / clear its timeout notice.
   queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetTimeoutStatus' }] });
+  // Moderators watching the timeout list: it has a new entry.
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'moderationControllerGetTimeoutList' }] });
   // A timeout takes posting, reacting and voice publishing away (and its
   // removal gives them back): refetch the effective channel permissions.
   invalidateChannelPermissionQueries(queryClient);

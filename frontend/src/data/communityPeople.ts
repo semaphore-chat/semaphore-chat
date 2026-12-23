@@ -19,6 +19,7 @@ import {
   membershipControllerRemoveMutation,
   moderationControllerBanUserMutation,
   moderationControllerKickUserMutation,
+  moderationControllerRemoveTimeoutMutation,
   moderationControllerTimeoutUserMutation,
   rolesControllerAssignRoleToUserMutation,
   rolesControllerCreateCommunityRoleMutation,
@@ -454,16 +455,29 @@ export function useAddableUsers(
   return { people, status: text !== debounced ? 'pending' : query.status, retry };
 }
 
-/** The timeout length the classic dialog starts with: ten minutes. */
-export const TIMEOUT_SECONDS = 10 * 60;
+export interface KickOptions {
+  reason?: string;
+}
+
+export interface BanOptions {
+  reason?: string;
+  /** ISO time the ban ends; left out: permanent. */
+  expiresAt?: string;
+}
+
+export interface TimeoutOptions {
+  durationSeconds: number;
+  reason?: string;
+}
 
 /** Add, remove, kick, ban and time out members. Every change refreshes the member list. */
 export function useMemberAdmin(communityId: string): {
   add(userId: string): Promise<void>;
   remove(userId: string): Promise<void>;
-  kick(userId: string): Promise<void>;
-  ban(userId: string): Promise<void>;
-  timeout(userId: string): Promise<void>;
+  kick(userId: string, options?: KickOptions): Promise<void>;
+  ban(userId: string, options?: BanOptions): Promise<void>;
+  timeout(userId: string, options: TimeoutOptions): Promise<void>;
+  removeTimeout(userId: string, options?: KickOptions): Promise<void>;
   adding: boolean;
   removing: boolean;
   moderating: boolean;
@@ -493,11 +507,19 @@ export function useMemberAdmin(communityId: string): {
       invalidateModerationQueries(queryClient);
     },
   });
+  const removeTimeoutMutation = useMutation({
+    ...moderationControllerRemoveTimeoutMutation(),
+    onSuccess: () => {
+      invalidateTimeoutQueries(queryClient);
+      invalidateModerationQueries(queryClient);
+    },
+  });
   const { mutateAsync: createMembership } = addMutation;
   const { mutateAsync: removeMembership } = removeMutation;
   const { mutateAsync: kickUser } = kickMutation;
   const { mutateAsync: banUser } = banMutation;
   const { mutateAsync: timeoutUser } = timeoutMutation;
+  const { mutateAsync: liftTimeout } = removeTimeoutMutation;
 
   const add = useCallback(
     async (userId: string) => {
@@ -512,22 +534,28 @@ export function useMemberAdmin(communityId: string): {
     [communityId, removeMembership],
   );
   const kick = useCallback(
-    async (userId: string) => {
-      await kickUser({ path: { communityId, userId }, body: {} });
+    async (userId: string, options: KickOptions = {}) => {
+      await kickUser({ path: { communityId, userId }, body: options });
     },
     [communityId, kickUser],
   );
   const ban = useCallback(
-    async (userId: string) => {
-      await banUser({ path: { communityId, userId }, body: {} });
+    async (userId: string, options: BanOptions = {}) => {
+      await banUser({ path: { communityId, userId }, body: options });
     },
     [communityId, banUser],
   );
   const timeout = useCallback(
-    async (userId: string) => {
-      await timeoutUser({ path: { communityId, userId }, body: { durationSeconds: TIMEOUT_SECONDS } });
+    async (userId: string, options: TimeoutOptions) => {
+      await timeoutUser({ path: { communityId, userId }, body: options });
     },
     [communityId, timeoutUser],
+  );
+  const removeTimeout = useCallback(
+    async (userId: string, options: KickOptions = {}) => {
+      await liftTimeout({ path: { communityId, userId }, body: options });
+    },
+    [communityId, liftTimeout],
   );
 
   return {
@@ -536,8 +564,9 @@ export function useMemberAdmin(communityId: string): {
     kick,
     ban,
     timeout,
+    removeTimeout,
     adding: addMutation.isPending,
     removing: removeMutation.isPending,
-    moderating: kickMutation.isPending || banMutation.isPending || timeoutMutation.isPending,
+    moderating: kickMutation.isPending || banMutation.isPending || timeoutMutation.isPending || removeTimeoutMutation.isPending,
   };
 }

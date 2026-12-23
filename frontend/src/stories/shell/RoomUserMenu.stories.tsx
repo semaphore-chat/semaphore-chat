@@ -74,10 +74,32 @@ export const MuteFailed = () => <Menu options={{ canServerMute: true, serverMute
 export const Yourself = () => <Menu options={{ isLocal: true }} />;
 /** A deafened person keeps every option, with the mark beside the name. */
 export const Deafened = () => <Menu options={{ deafened: true }} />;
-/** The same menu, light. */
 /** "Mute soundboard" ticked for this person. */
 export const SoundboardMuted = () => <Menu options={{ soundboard: { muted: true, toggle: noop } }} />;
 export const AnotherPersonLight = () => <Menu mode="light" />;
+
+const moderation = (['kick', 'timeout', 'ban'] as const).map((id) => ({
+  id,
+  label: id === 'kick' ? 'Kick' : id === 'timeout' ? 'Time out' : 'Ban',
+  icon: id === 'kick' ? ('UserMinus' as const) : id === 'timeout' ? ('Timer' as const) : ('Ban' as const),
+  tone: id === 'ban' ? ('danger' as const) : undefined,
+  onSelect: noop,
+}));
+
+/** A moderator with every permission: Server mute, then Kick, Time out and Ban. */
+export const FullModeration = () => <Menu options={{ canServerMute: true, moderation }} />;
+
+/** Someone in a room you are not in, timed out already: no server mute, Remove timeout. */
+export const ElsewhereTimedOut = () => (
+  <Menu
+    options={{ moderation: [moderation[0], { id: 'remove-timeout', label: 'Remove timeout', icon: 'TimerOff', onSelect: noop }, moderation[2]] }}
+  />
+);
+
+/** What you may do is still being asked. */
+export const ModerationLoading = () => (
+  <Menu options={{ moderation: [{ id: 'moderation-status', label: 'Checking permissions…', disabled: true, onSelect: noop }] }} />
+);
 
 /** The focused share's volume button sits beside "Stop watching" and opens this small popover (as in the room). */
 export const ShareVolumePopover = () => {

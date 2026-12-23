@@ -35,6 +35,8 @@ interface SheetStoryProps {
   askSignOut?: boolean;
   /** Unread notifications on the phone foot's Notifications row. */
   notificationCount?: number;
+  /** Instance admin's row at the phone's foot. */
+  showAdmin?: boolean;
 }
 
 type SheetProps = Required<Omit<SheetStoryProps, 'mode' | 'startClosed'>> & { open: boolean; onClose(): void };
@@ -68,6 +70,7 @@ function SheetBody({
   onClose,
   askSignOut,
   notificationCount,
+  showAdmin,
 }: SheetProps): JSX.Element {
   const [filter, setFilter] = useState(initial);
   const [useLoad] = useState(() => fixedLoad(load));
@@ -91,6 +94,7 @@ function SheetBody({
         filter={filter}
         onFilterChange={setFilter}
         showSettings={range === 'phone'}
+        showAdmin={showAdmin}
         notificationCount={notificationCount}
         onSignOut={requestSignOut}
       />
@@ -108,6 +112,7 @@ function SheetStory({
   startClosed = false,
   askSignOut = false,
   notificationCount = 0,
+  showAdmin = false,
 }: SheetStoryProps): JSX.Element {
   const [open, setOpen] = useState(!startClosed);
   const dockCommunities = load === 'ready' ? communities : [];
@@ -137,7 +142,8 @@ function SheetStory({
         open={open}
         onClose={() => setOpen(false)}
         askSignOut={askSignOut}
-        notificationCount={notificationCount}
+        showAdmin={showAdmin}
+          notificationCount={notificationCount}
       />
     </LoungePiecesFrame>
   );
@@ -210,3 +216,6 @@ export const PhoneFootNotifications = () => <SheetStory communities={sampleCommu
 export const PhoneFootNotificationsMany = () => (
   <SheetStory communities={sampleCommunities(3, MOCKUP_STATES)} notificationCount={1234} canCreate={false} />
 );
+
+/** An instance admin's phone foot: Instance admin above Sign out (a phone has no user card to open it from). */
+export const PhoneFootAdmin = () => <SheetStory communities={sampleCommunities(3, MOCKUP_STATES)} showAdmin />;
