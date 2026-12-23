@@ -53,7 +53,6 @@ object ChannelSettingsTags {
     const val POSITION = "channel-position"
     const val EDIT_NAME = "channel-edit-name"
     const val EDIT_SLOWMODE = "channel-edit-slowmode"
-    const val EDIT_PRIVATE = "channel-edit-private"
     const val EDIT_DELETE = "channel-edit-delete"
     fun row(id: String) = "channel-row-$id"
     fun type(type: ChannelType) = "channel-type-${type.name}"
@@ -398,7 +397,7 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
         modifier = Modifier.testTag(ChannelSettingsTags.EDIT_NAME),
     )
     if (channel.type == ChannelType.Text) {
-        // Laid out as the Private switch's row: the name and what it does, the picker at the end.
+        // Laid out as a switch's row: the name and what it does, the picker at the end.
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
             Column(Modifier.weight(1f)) {
                 Text(ChannelText.SLOWMODE, tone = if (editable) TextTone.Default else TextTone.Dim)
@@ -414,19 +413,6 @@ private fun ChannelEditFields(form: ChannelEditForm, actions: ChannelEditActions
             )
         }
     }
-    Switch(
-        form.draft.isPrivate,
-        actions.onPrivate,
-        label = ChannelText.PRIVATE,
-        description = when {
-            form.canChangePrivate && privateMovedNote(channel, form.draft.isPrivate) != null -> privateMovedNote(channel, form.draft.isPrivate)!!
-            form.canChangePrivate || !form.canEdit -> ChannelText.PRIVATE_DESCRIPTION
-            channel.managePermissions == null -> ChannelText.PRIVATE_CHECKING
-            else -> ChannelText.PRIVATE_LOCKED
-        },
-        enabled = editable && form.canChangePrivate,
-        modifier = Modifier.testTag(ChannelSettingsTags.EDIT_PRIVATE),
-    )
     if (form.canMembers || form.canWebhooks || form.canPermissions) {
         Column(verticalArrangement = Arrangement.spacedBy(Tokens.Space.Xs)) {
             ChannelPageRows(

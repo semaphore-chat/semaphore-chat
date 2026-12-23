@@ -44,7 +44,9 @@ use semaphore_core::model::{
     VoiceEnded, VoiceJoinOptions, VoiceStatus, VoiceView, WebhookView,
 };
 use semaphore_core::model::{ChannelPreset, RemovalCause, RestoreOutcome, SignOutReason};
-use semaphore_core::model::{ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream};
+use semaphore_core::model::{
+    PlayingSoundView, ReplayState, ShareTracks, SoundCue, VoiceRoom, WatchedStream,
+};
 use semaphore_core::platform::{Clock, EventSink, ReadMark};
 use semaphore_core::{ConnectionState, Core, CoreError, CoreEvent, NetworkState, ResyncPlan};
 use std::path::PathBuf;
@@ -481,6 +483,8 @@ pub struct ParticipantView {
 
 #[uniffi::remote(Record)]
 pub struct VoiceView {
+    #[uniffi(default = [])]
+    pub sounds_playing: Vec<PlayingSoundView>,
     pub status: VoiceStatus,
     pub channel_id: Option<String>,
     pub room: Option<VoiceRoom>,
@@ -1620,8 +1624,8 @@ mod tests {
         }
         assert_eq!(asyncs, runs, "every async export awaits `self.run`");
         // Exact, so an export the check stops seeing fails here: change these with the exports.
-        assert_eq!(asyncs, 152, "async exports found");
-        assert_eq!(syncs, 135, "sync exports found");
+        assert_eq!(asyncs, 151, "async exports found");
+        assert_eq!(syncs, 136, "sync exports found");
     }
 
     #[test]

@@ -153,10 +153,13 @@ fun ListRow(
             LocalKitSurface provides if (selected) KitSurface.Accent else on,
             LocalContentColor provides ink,
         ) {
-            Box(
-                modifier = Modifier.widthIn(min = Tokens.Avatar.Sm).padding(start = Tokens.Space.Xs),
-                contentAlignment = Alignment.Center,
-            ) { leading?.invoke() }
+            // As the web's: a row without one has no slot, so its text isn't indented.
+            if (leading != null) {
+                Box(
+                    modifier = Modifier.widthIn(min = Tokens.Avatar.Sm).padding(start = Tokens.Space.Xs),
+                    contentAlignment = Alignment.Center,
+                ) { leading() }
+            }
             Column(modifier = Modifier.weight(1f).padding(vertical = Tokens.Space.Sm)) {
                 val weight: FontWeight = if (unread || strong) Tokens.Text.BodyStrong.weight else Tokens.Text.Body.weight
                 BasicText(
