@@ -642,6 +642,31 @@ describe('a failed send with attachments', () => {
     expect(getPendingUpload('real-1')?.files.map((f) => f.status)).toEqual(['uploading', 'uploading']);
   });
 
+  it('Retry counts its files as on their way until the server answers: leaving warns', async () => {
+    const leaveWarns = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }));
+    const failed = await failedAttachmentRow();
+    expect(leaveWarns()).toBe(false);
+    let answer: (id: string) => void = () => {};
+    mockSocket.emit.mockImplementation((_event, _payload, ackFn) => {
+      answer = ackFn as (id: string) => void;
+    });
+    const { result } = renderHook(() => useOptimisticMessageRetry(failed), {
+      wrapper: createTestWrapper({ queryClient, socket: mockSocket }),
+    });
+
+    let retried: Promise<void> | undefined;
+    act(() => {
+      retried = result.current.retry();
+    });
+    expect(leaveWarns()).toBe(true);
+    await act(async () => {
+      answer('real-1');
+      await retried;
+    });
+    // Uploading by now.
+    expect(leaveWarns()).toBe(true);
+  });
+
   it('Delete drops the row and its files', async () => {
     const failed = await failedAttachmentRow();
     const { result } = renderHook(() => useOptimisticMessageRetry(failed), {

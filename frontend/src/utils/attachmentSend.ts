@@ -29,8 +29,8 @@
  * doesn't stop them, and the row finds its entry again on return. A page
  * reload loses them: the message stays with the files that made it, and the
  * server keeps counting the missing ones as pending. So while files are
- * uploading the page asks before it is left and the web update waits, and
- * signing out releases the slots first (`releaseAllAttachmentSends`).
+ * uploading the page asks before it is left (in a browser) and the web update
+ * waits, and signing out releases the slots first (`releaseAllAttachmentSends`).
  */
 import { ErrorCode } from "@semaphore-chat/shared";
 import { isDeletedWhileSending, newSendIdentity } from "./sendAck";
@@ -70,6 +70,7 @@ import {
 import { UploadAbortedError, UploadHttpError, uploadFileWithProgress } from "./uploadFileWithProgress";
 import { setUpdateUploading } from "./swUpdate";
 import { getHttpStatus } from "./httpError";
+import { isElectron } from "./platform";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
 import { VoiceSessionType } from "../contexts/VoiceContext";
 import { logger } from "./logger";
@@ -93,8 +94,10 @@ const runtimes = new Map<string, AttachmentSendRuntime>();
 const abortControllers = new Map<string, AbortController>();
 const attachQueues = new Map<string, Promise<void>>();
 
-/** The sends the server has not answered yet: their files upload as soon as it does. */
-const sending = new Set<string>();
+/** The sends the server has not answered yet, each with the message id it will give (null: not sent). */
+const sending = new Map<string, Promise<string | null>>();
+/** Signing out: these take the message id when it comes, and upload nothing. */
+const releasing = new Set<string>();
 
 /** Whether leaving now would lose a file that is on its way up. */
 function isUploading(): boolean {
@@ -121,19 +124,34 @@ function guardUploads(): void {
   const uploading = isUploading();
   if (uploading === guarded) return;
   guarded = uploading;
-  if (uploading) window.addEventListener("beforeunload", warnBeforeLeaving);
+  // Not in Electron: there a prevented unload shows no question, it just silently keeps the app from quitting.
+  if (uploading && !isElectron()) window.addEventListener("beforeunload", warnBeforeLeaving);
   else window.removeEventListener("beforeunload", warnBeforeLeaving);
   setUpdateUploading(uploading);
 }
 
 subscribePendingUploads(guardUploads);
 
-/** Runs the message's send, counting its files as on their way until the server has answered. */
-async function whileSending<T>(clientId: string, send: () => Promise<T>): Promise<T> {
-  sending.add(clientId);
+/**
+ * Runs the message's send (or resend), counting its files as on their way until the server has answered.
+ * `messageIdOf` reads the message's id from the answer.
+ */
+export async function whileSending<T>(
+  clientId: string,
+  send: () => Promise<T>,
+  messageIdOf: (result: T) => string | null | undefined,
+): Promise<T> {
+  const sent = send();
+  sending.set(
+    clientId,
+    sent.then(
+      (result) => messageIdOf(result) ?? null,
+      () => null,
+    ),
+  );
   guardUploads();
   try {
-    return await send();
+    return await sent;
   } finally {
     sending.delete(clientId);
     guardUploads();
@@ -177,6 +195,7 @@ function forget(clientId: string): void {
   entry?.files.forEach((f) => abortControllers.get(fileKey(clientId, f.localId))?.abort());
   deletePendingUpload(clientId);
   runtimes.delete(clientId);
+  releasing.delete(clientId);
 }
 
 /** Drops the entry once every file is attached (their tiles have been replaced by the real attachments). */
@@ -326,7 +345,11 @@ export async function sendMessageWithAttachments({
   inFlightClientIds.add(clientId);
   let result: SendMessageResult;
   try {
-    result = await whileSending(clientId, () => send(wirePayload));
+    result = await whileSending(
+      clientId,
+      () => send(wirePayload),
+      (sent) => sent.messageId,
+    );
   } finally {
     inFlightClientIds.delete(clientId);
   }
@@ -378,7 +401,11 @@ export async function sendUnlistedWithAttachments({
   register(runtime, clientId, files, hasText);
   let messageId: string | null = null;
   try {
-    messageId = await whileSending(clientId, () => send(files.length));
+    messageId = await whileSending(
+      clientId,
+      () => send(files.length),
+      (id) => id,
+    );
   } finally {
     if (messageId === null) forget(clientId);
   }
@@ -397,6 +424,7 @@ export function startAttachmentUploads(clientId: string, messageId: string): voi
   if (!entry || entry.clientId !== clientId || !runtimes.has(clientId)) return;
   if (entry.messageId && entry.messageId !== messageId) return;
   if (!entry.messageId) updatePendingUpload(clientId, (e) => ({ ...e, messageId }));
+  if (releasing.has(clientId)) return;
   for (const file of entry.files) {
     if (file.status === "waiting") void upload(clientId, file.localId);
   }
@@ -518,15 +546,20 @@ async function release(clientId: string, messageId: string, runtime: AttachmentS
 
 /**
  * Signing out, while the session still works: stops the uploads, releases the server's slots for the files that
- * did not make it and deletes a message that leaves empty. Gives up after a few seconds; never rejects.
+ * did not make it and deletes a message that leaves empty; a send still unanswered is waited for. Gives up after a few seconds; never rejects.
  */
 export async function releaseAllAttachmentSends(): Promise<void> {
   const work = listPendingUploads().map(async (entry) => {
     const runtime = runtimes.get(entry.clientId);
     entry.files.forEach((f) => abortControllers.get(fileKey(entry.clientId, f.localId))?.abort());
-    // Not sent (yet): the server has nothing to take back.
-    if (!runtime || !entry.messageId) return forget(entry.clientId);
-    await release(entry.clientId, entry.messageId, runtime);
+    releasing.add(entry.clientId);
+    // A send still unanswered: the server may well have the message, so wait for its id. An echo can bring that
+    // where the answer does not.
+    const messageId =
+      entry.messageId ?? (await sending.get(entry.clientId)) ?? getPendingUpload(entry.clientId)?.messageId;
+    // Not sent: the server has nothing to take back.
+    if (!runtime || !messageId) return forget(entry.clientId);
+    await release(entry.clientId, messageId, runtime);
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   await Promise.race([
@@ -553,6 +586,7 @@ export function abortAllAttachmentSends(): void {
   attachQueues.clear();
   runtimes.clear();
   sending.clear();
+  releasing.clear();
   clearPendingUploads();
   // After the entries are gone, so the aborted uploads find nothing to mark failed.
   controllers.forEach((c) => c.abort());
@@ -561,6 +595,7 @@ export function abortAllAttachmentSends(): void {
 /** Test helper: forget every run. */
 export function resetAttachmentSendsForTests(): void {
   sending.clear();
+  releasing.clear();
   abortControllers.forEach((c) => c.abort());
   abortControllers.clear();
   attachQueues.clear();
