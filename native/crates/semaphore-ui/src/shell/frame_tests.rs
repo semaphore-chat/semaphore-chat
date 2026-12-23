@@ -18,9 +18,9 @@ use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::test::{TestEventExt as _, TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use semaphore_core::model::{
-    ChannelKind, ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, ErrorView,
-    LoadState, LocalMediaView, NotifyLevel, OwnPresence, SessionState, UserView, VoiceRoom,
-    VoiceStatus, VoiceView,
+    ChannelKind, ChannelNotifyLevelView, ChannelRow, CommunityCaps, CommunityRow, DisplayRole,
+    ErrorView, LoadState, LocalMediaView, MemberSource, NotifyLevel, OwnPresence, SessionState,
+    UserView, VoiceRoom, VoiceStatus, VoiceView,
 };
 use semaphore_core::{ConnectionState, CoreEvent};
 use std::cell::{Cell, RefCell};
@@ -616,6 +616,9 @@ fn secret() -> Route {
 /// A community (`ana`) with a public and a private channel (`bob` in the private one), whose
 /// channel list and private members each load as the test asks.
 struct MembersSource {
+    community_members: RefCell<Vec<MemberRow>>,
+    /// Set while core doesn't know whose list the open channel shows.
+    pending: Cell<bool>,
     channel_list: RefCell<Load<Vec<ChannelRow>>>,
     channel_members: RefCell<Load<Vec<MemberRow>>>,
     channel_list_reads: Cell<usize>,
@@ -625,6 +628,8 @@ struct MembersSource {
 impl MembersSource {
     fn new(channel_list: Load<Vec<ChannelRow>>, channel_members: Load<Vec<MemberRow>>) -> Self {
         Self {
+            community_members: RefCell::new(vec![member("ana", true)]),
+            pending: Cell::new(false),
             channel_list: RefCell::new(channel_list),
             channel_members: RefCell::new(channel_members),
             channel_list_reads: Cell::default(),
@@ -654,7 +659,16 @@ impl ShellSource for MembersSource {
         self.channel_list.borrow().clone()
     }
     fn members(&self, _: &str) -> Load<Vec<MemberRow>> {
-        Load::Ready(vec![member("ana", true)])
+        Load::Ready(self.community_members.borrow().clone())
+    }
+    fn member_source(&self, _: &str, channel_id: &str) -> MemberSource {
+        let private = matches!(&*self.channel_list.borrow(), Load::Ready(rows)
+            if rows.iter().any(|row| row.id == channel_id && row.is_private));
+        match (self.pending.get(), private) {
+            (true, _) => MemberSource::Pending,
+            (false, true) => MemberSource::Channel,
+            (false, false) => MemberSource::Community,
+        }
     }
     fn channel_members(&self, _: &str) -> Load<Vec<MemberRow>> {
         self.channel_members_reads
@@ -838,6 +852,80 @@ fn a_private_channels_failed_members_offer_try_again_that_reads_again(cx: &mut T
     draw(cx);
     assert!(has(cx, "member-bob"));
     assert!(!has(cx, "member-ana"));
+}
+
+/// A member holding a coloured role that is listed on its own.
+fn coloured(id: &str, role: &str, position: i32) -> MemberRow {
+    MemberRow {
+        display_role: Some(DisplayRole {
+            id: role.into(),
+            name: role.into(),
+            position,
+            colour: Some("#3366ff".into()),
+        }),
+        colour: Some("#3366ff".into()),
+        ..member(id, true)
+    }
+}
+
+fn row_label(cx: &mut VisualTestContext, id: &str) -> String {
+    let id = format!("member-row-{id}");
+    cx.update(|window, _| window.find(id).label().unwrap_or_default().to_owned())
+}
+
+#[gpui_kit::test]
+fn a_restricted_channel_groups_its_coloured_viewers_by_role(cx: &mut TestAppContext) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(channel_rows()),
+        Load::Ready(vec![
+            member("cy", true),
+            coloured("bob", "Mods", 2),
+            coloured("dee", "Admins", 1),
+        ]),
+    ));
+    *source.community_members.borrow_mut() = vec![coloured("ana", "Admins", 1)];
+    let (_, cx, _, _) = shell_on(cx, 1280., secret(), source);
+    assert!(!has(cx, "member-ana"), "not a viewer");
+    assert!(row_label(cx, "dee").contains("Admins, online"));
+    assert!(row_label(cx, "bob").contains("Mods, online"));
+    let top = |cx: &mut VisualTestContext, id: &str| bounds_of(cx, id).top();
+    let (dee, bob, cy) = (
+        top(cx, "member-dee"),
+        top(cx, "member-bob"),
+        top(cx, "member-cy"),
+    );
+    assert!(dee < bob && bob < cy, "by role position, then Online");
+}
+
+#[gpui_kit::test]
+fn switching_to_a_restricted_channel_never_draws_anyone_outside_its_viewers(
+    cx: &mut TestAppContext,
+) {
+    let source = Rc::new(MembersSource::new(
+        Load::Ready(channel_rows()),
+        Load::Loading,
+    ));
+    *source.community_members.borrow_mut() =
+        vec![coloured("ana", "Admins", 1), coloured("bob", "Mods", 2)];
+    let (_, cx, _, _) = shell_on(cx, 1280., general(), source.clone());
+    assert!(has(cx, "member-ana") && has(cx, "member-bob"));
+
+    // Whose list it is isn't known, then its viewers are being read, then the read failed.
+    source.pending.set(true);
+    click(cx, "channel-secret");
+    assert!(members_loading(cx), "pending");
+    source.pending.set(false);
+    draw(cx);
+    assert!(members_loading(cx), "loading");
+    source.set_channel_members(load_error("Forbidden"));
+    draw(cx);
+    assert!(shows_couldnt_load_members(cx, "Forbidden"));
+    assert!(!has(cx, "member-ana") && !has(cx, "member-bob"));
+
+    source.set_channel_members(Load::Ready(vec![coloured("bob", "Mods", 2)]));
+    draw(cx);
+    assert!(has(cx, "member-bob"));
+    assert!(!has(cx, "member-ana"), "not a viewer");
 }
 
 fn bounds_of(cx: &mut VisualTestContext, id: &str) -> Bounds<Pixels> {
