@@ -338,7 +338,7 @@ private fun AdvancedFields(
     Button(
         if (everyone) ChannelPermissionsText.CLEAR_EVERYONE else ChannelPermissionsText.CLEAR_ROLE,
         onClick = actions.onClear,
-        variant = ButtonVariant.Secondary,
+        variant = ButtonVariant.Soft,
         enabled = model.editable && matrix.clearable,
         modifier = Modifier.testTag(ChannelPermissionsTags.CLEAR),
     )
