@@ -74,6 +74,7 @@ import app.semaphorechat.android.kit.layout.LocalWidthRange
 import app.semaphorechat.android.kit.layout.PhonePane
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.kit.talkingLine
+import app.semaphorechat.android.kit.voice.WatchText
 
 /** The Lounge's texts, shared with the tests. */
 object LoungeText {
@@ -527,6 +528,7 @@ internal fun VoiceRoomCard(room: VoiceRoomItem, onJoin: (() -> Unit)? = null, on
                 leading = { SpeakingAvatar(person.name, colourId = person.id, size = AvatarSize.Md, speaking = person.speaking, picture = person.avatarFileId) },
                 trailing = { Pill(LIVE_MARK, tone = PillTone.Danger) },
                 onClick = onWatchLive?.let { watch -> { watch(person.id) } },
+                clickLabel = WatchText.watchScreen(person.name),
             )
         }
     }

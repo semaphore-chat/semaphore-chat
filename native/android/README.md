@@ -603,7 +603,7 @@ SDK's manifest asks for). A share under your own name, from another device, gets
 
 - **In a call**, share tiles come first in the grid, and a sharer's person tile there says **Live**: a tap
   of either watches the share and opens it large. Under the large share, the other shares lead the
-  strip, so a tap moves between them. A share's Fullscreen button shows it alone in landscape.
+  strip, so a tap moves between them; the one you leave is no longer watched. A share's Fullscreen button shows it alone in landscape.
 - **Noticing one.** The line under the call's name and on the call bar says "Live: Sam" (or how
   many are), in words TalkBack announces; nothing is covered.
 - **From elsewhere**, the call bar opens the call. The community home's card of the room you are

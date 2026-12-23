@@ -116,7 +116,8 @@ const val FULLSCREEN_CONTROLS_MS = 3_000L
  *
  * Streams are opt-in: someone's camera or share downloads nothing until Watch ([ParticipantActions.watch]).
  * A press of someone's screen share watches it if need be and shows it large ([FocusedShare]) until
- * it is pressed again, Back is pressed, Stop watching is pressed, or the share ends. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
+ * it is pressed again, Back is pressed, Stop watching is pressed, or the share ends; going from it to
+ * another share stops watching it. Its Fullscreen button shows it alone ([FullscreenShare]), leaving
  * again on Back, its exit button, or when the share or the call ends. [focusedShare] opens a story
  * on it. A press of someone's tile, or a long press of any tile, opens their options
  * ([ParticipantSheet], through [participants]).
@@ -164,7 +165,10 @@ fun VoiceCallScreen(
         }
     }
     // Watch stream and View large are one press, as Discord's tap on a stream.
+    // Going to another share from a large one stops watching the one left, as Discord does: it must
+    // not keep playing, sound included. Going back to the grid keeps watching.
     val openLarge = { id: String ->
+        sharer?.id?.takeIf { it != id }?.let { participants.watch(it, StreamKind.Screen, false) }
         if (model.participants.any { it.id == id && !it.screenWatched }) {
             participants.watch(id, StreamKind.Screen, true)
         }

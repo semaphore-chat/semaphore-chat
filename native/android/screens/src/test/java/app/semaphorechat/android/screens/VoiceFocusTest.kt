@@ -243,19 +243,51 @@ class VoiceFocusTest {
     @Test
     fun withSeveralSharesTheStripUnderTheLargeOneMovesBetweenThem() {
         val watches = mutableListOf<Triple<String, StreamKind, Boolean>>()
-        call({ VoiceCallModel("Lounge", CallStatus.Connected, listOf(me, bobSharing, amySharing)) }, watches)
-        rule.onNodeWithContentDescription("Bob's screen").performClick()
-        rule.waitForIdle()
+        var people by mutableStateOf(listOf(me, bobUnwatched, amySharing.copy(screenWatched = false)))
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    VoiceCallScreen(
+                        VoiceCallModel("Lounge", CallStatus.Connected, people),
+                        none, none, none, none, none,
+                        participants = ParticipantActions(watch = { id, kind, on ->
+                            watches += Triple(id, kind, on)
+                            people = people.map { if (it.id == id) it.copy(screenWatched = on) else it }
+                        }),
+                        onResume = none,
+                    )
+                }
+            }
+        }
+        fun press(name: String) {
+            rule.onNodeWithContentDescription("$name's screen").performClick()
+            rule.waitForIdle()
+        }
+
+        press("Bob")
         assertTrue(shownLarge("Bob"))
 
-        rule.onNodeWithContentDescription("Amy's screen").performClick()
-        rule.waitForIdle()
+        press("Amy")
         assertTrue("Amy's takes its place", shownLarge("Amy"))
-        assertEquals(listOf(Triple("amy", StreamKind.Screen, true)), watches)
 
-        rule.onNodeWithContentDescription("Bob's screen").performClick()
-        rule.waitForIdle()
+        press("Bob")
         assertTrue("and back", shownLarge("Bob"))
+
+        // Back to the grid: the share is still watched.
+        press("Bob")
+        assertFalse(shownLarge("Bob"))
+
+        assertEquals(
+            listOf(
+                Triple("bob", StreamKind.Screen, true),
+                // The one left stops: it would otherwise play on, sound included.
+                Triple("bob", StreamKind.Screen, false),
+                Triple("amy", StreamKind.Screen, true),
+                Triple("amy", StreamKind.Screen, false),
+                Triple("bob", StreamKind.Screen, true),
+            ),
+            watches,
+        )
     }
 
     @Test

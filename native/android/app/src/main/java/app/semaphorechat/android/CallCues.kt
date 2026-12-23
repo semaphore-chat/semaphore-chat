@@ -22,8 +22,8 @@ import uniffi.semaphore.SoundCue
 
 /*
  * The call's sound cues (#1183): core decides them (`CoreEvent::Sound`: joins and leaves, you
- * connected, your own mute toggles, your screen share), as on desktop and the web, and the phone
- * plays them with the same files.
+ * connected, your own mute toggles), as on desktop and the web, and the phone plays them with the
+ * same files.
  *
  * - **Where they go:** the call's own audio (voice-communication usage), so they follow the call's
  *   route (earpiece, speaker, headset) and its volume, mixed into it with no audio focus asked for.

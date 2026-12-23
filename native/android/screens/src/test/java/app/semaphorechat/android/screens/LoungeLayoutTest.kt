@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.screens
 
+import app.semaphorechat.android.kit.voice.WatchText
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -284,6 +286,11 @@ class LoungeLayoutTest {
             )
         }
         rule.onNodeWithText("Live", useUnmergedTree = true).assertExists()
+        assertEquals(
+            "TalkBack says what the press does",
+            WatchText.watchScreen("Sam"),
+            rule.onNodeWithText("Sam").fetchSemanticsNode().config[SemanticsActions.OnClick].label,
+        )
         rule.onNodeWithText("Sam").performClick()
         assertEquals(listOf("u-sam"), asked)
     }

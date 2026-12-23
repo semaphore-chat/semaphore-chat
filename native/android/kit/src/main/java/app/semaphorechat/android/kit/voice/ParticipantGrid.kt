@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
@@ -56,6 +57,8 @@ import app.semaphorechat.android.kit.ButtonVariant
 import app.semaphorechat.android.kit.IconButton
 import app.semaphorechat.android.kit.IconButtonVariant
 import app.semaphorechat.android.kit.Kit
+import app.semaphorechat.android.kit.KitSurface
+import app.semaphorechat.android.kit.LocalKitSurface
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
@@ -303,7 +306,11 @@ private fun LiveMark(onClick: (() -> Unit)?) {
                 .sizeIn(minWidth = Kit.density.hitArea, minHeight = Kit.density.hitArea)
         },
     ) {
-        Pill(LIVE_MARK, tone = PillTone.Danger, small = true)
+        // A person's tile is a fill, and so is a pill on the call view: drawn as on a fill, the chip
+        // is the surface colour of the marks beside it, over the tile and over a camera.
+        CompositionLocalProvider(LocalKitSurface provides KitSurface.Fill) {
+            Pill(LIVE_MARK, tone = PillTone.Danger, small = true)
+        }
     }
 }
 
