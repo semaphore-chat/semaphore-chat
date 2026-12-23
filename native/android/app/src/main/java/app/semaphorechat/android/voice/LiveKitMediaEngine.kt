@@ -1070,7 +1070,7 @@ class LiveKitMediaEngine(
                 Rejoin.backOff(networkUp, Rejoin.delayMs(attempt))
                 if (!networkUp.value) {
                     val lost = clock()
-                    if (!Rejoin.awaitNetwork(networkUp, offlineLeft)) return@launchEngine giveUp()
+                    if (!Rejoin.awaitNetwork(networkUp, offlineLeft)) return@launchEngine giveUp(joined)
                     offlineLeft -= clock() - lost
                 }
                 if (leaving || call != joined) return@launchEngine
@@ -1095,21 +1095,24 @@ class LiveKitMediaEngine(
                     publish()
                     return@launchEngine
                 }
-                if (attempt >= Rejoin.MAX_ATTEMPTS) return@launchEngine giveUp()
+                if (attempt >= Rejoin.MAX_ATTEMPTS) return@launchEngine giveUp(joined)
                 attempt++
             }
         }
     }
 
     /**
-     * The rejoin is over: core ends the call on this report, saying so and offering Retry. It
-     * doesn't ask us to leave, so everything the call holds is let go here.
+     * The rejoin of [joined] is over: core ends the call on this report, saying so and offering
+     * Retry. It doesn't ask us to leave, so everything the call holds is let go here. A call that
+     * was left meanwhile, or that another has replaced, is not ours to end.
      */
-    private fun giveUp() {
-        rejoin = null
+    private fun giveUp(joined: ULong) {
+        if (leaving || call != joined) return
         link = Link.Disconnected("could not reconnect")
         publish()
-        engineScope.launch { disconnect() }
+        // What [disconnect] does, but in this turn: in a later one it could end a call joined meanwhile.
+        askMic { askedLeave = true }
+        leave()
     }
 
     /** Connects the room; [restore] follows and sets the mic, whatever changed during the join. */

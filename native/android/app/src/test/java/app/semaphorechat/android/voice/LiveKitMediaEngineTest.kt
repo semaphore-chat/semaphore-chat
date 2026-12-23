@@ -446,6 +446,39 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun aLastRejoinThatFailsAfterAnotherCallWasJoinedLeavesThatCallAlone() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val engine = droppedCall(gateway, core, kotlinx.coroutines.flow.MutableStateFlow(true))
+        engine.connect("wss://livekit.example", "first", 4u)
+        gateway.failConnects = 19
+        gateway.drop()
+        runCurrent()
+        advanceTimeBy(allWaits - 1)
+        runCurrent()
+        // The twentieth ends late, with an ordinary failure instead of the cancellation.
+        val late = kotlinx.coroutines.CompletableDeferred<Unit>()
+        gateway.duringConnect = {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { late.await() }
+            throw IllegalStateException("the room refused")
+        }
+        advanceTimeBy(1)
+        runCurrent()
+        assertEquals(21, gateway.connects.size)
+        gateway.duringConnect = null
+        engine.disconnect()
+        engine.connect("wss://livekit.example", "second", 5u)
+        runCurrent()
+        val disconnects = gateway.disconnects
+
+        late.complete(Unit)
+        runCurrent()
+        assertEquals("the new call's room stays", disconnects, gateway.disconnects)
+        assertEquals(5uL, core.reports.last().first)
+        assertEquals(MediaStatus.Connected, core.reports.last().second.status)
+    }
+
+    @Test
     fun rejoinWaitsForTheNetworkAndTriesAtOnceWhenItIsBack() = runTest {
         val gateway = FakeRoomGateway()
         val core = FakeCore()
