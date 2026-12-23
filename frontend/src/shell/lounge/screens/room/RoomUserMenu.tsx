@@ -1,9 +1,10 @@
 /**
  * The voice user menu on the Lounge's stage and on the people listed under a voice room: the header (picture and name),
  * "Mute for me", "User volume", "Stream volume" when they share audio, "View
- * profile", and "Server mute"/"Server unmute" for a moderator. Yours has only
+ * profile", and "Server mute"/"Server unmute" and "Remove from call" (which asks first) for a moderator. Yours has only
  * "View profile", as classic's menu does. A moderator gets Kick, Time out (or Remove timeout) and Ban after the server
- * mute (`moderationEntries`, the native client's order); server mute is only for your own call.
+ * mute (`moderationEntries`, the native client's order); server mute and "Remove from call" are only for your own
+ * call. Kick removes them from the community; "Remove from call" only from the call.
  *
  * `RoomUserMenuView` is the arrangement (stories and tests feed it a model);
  * `RoomUserMenu` reads the person's volume (`useParticipantVolume`) and the
@@ -24,6 +25,7 @@ import {
   Slider,
   Stack,
   Text,
+  useConfirmDestructive,
 } from '../../../../kit';
 import { useParticipantVolume, type ParticipantVolume } from '../../../../data/participantVolume';
 import { useSoundboardMute } from '../../../../data/soundboard';
@@ -31,6 +33,7 @@ import { useVoiceUserMenu } from '../../../../data/voiceUserMenu';
 import { useMemberModeration } from '../../../../data/memberModeration';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
+import { serverErrorMessage } from '../../../../utils/serverErrorMessage';
 import { RoomOverlay } from './RoomOverlay';
 import { moderationEntries, type ModerationEntry } from '../../pieces/moderation/moderationEntries';
 import { useModerationRequest } from '../../pieces/moderation/moderationRequest';
@@ -45,6 +48,9 @@ export interface RoomUserMenuViewProps {
   canServerMute: boolean;
   /** The last server mute/unmute failed: says so under the server action. */
   serverMuteFailed?: boolean;
+  /** "Remove from call": a moderator, in your own call. */
+  canRemove?: boolean;
+  onRemove?(): void;
   /** "Mute soundboard" for this person; absent for yourself and in a DM. */
   soundboard?: { muted: boolean; toggle(): void };
   /** Your volume for their mic; absent for yourself. */
@@ -67,6 +73,8 @@ export function RoomUserMenuView({
   serverMuted,
   canServerMute,
   serverMuteFailed = false,
+  canRemove = false,
+  onRemove,
   soundboard,
   volume,
   stream,
@@ -136,6 +144,9 @@ export function RoomUserMenuView({
                 </div>
               )}
             </>
+          )}
+          {!isLocal && canRemove && (
+            <ListRow primary="Remove from call" leading={<Icon name="PhoneOff" />} onClick={onRemove} />
           )}
           {!isLocal &&
             moderation.map((entry) => (
@@ -214,7 +225,19 @@ function UserMenu({
   const user = useVoiceUserMenu(identity, communityId);
   const soundboard = useSoundboardMute(identity);
   const isLocal = user.isLocal || isYou;
+  const canRemove = inYourCall && user.canServerMute;
+  const remove = useConfirmDestructive({
+    title: `Remove ${name} from the call?`,
+    description: 'They can join again.',
+    confirmLabel: 'Remove',
+    run: () => user.removeFromCall(),
+    errorMessage: (error) => serverErrorMessage(error, `Couldn't remove ${name} from the call.`),
+    onDone: onClose,
+  });
+  // A confirm not yet answered goes when the right does (a role or rank change).
+  const showsConfirm = canRemove || remove.phase === 'working' || remove.phase === 'failed';
   return (
+    <>
     <RoomOverlay open={open} anchor={anchor} point={point} title={`Options for ${name}`} onClose={onClose}>
       <RoomUserMenuView
         name={name}
@@ -224,6 +247,8 @@ function UserMenu({
         serverMuted={inYourCall && user.serverMuted}
         canServerMute={inYourCall && user.canServerMute}
         serverMuteFailed={user.muteFailed}
+        canRemove={canRemove}
+        onRemove={remove.request}
         volume={isLocal ? undefined : volume}
         stream={!isLocal && stream.hasTrack ? stream : undefined}
         soundboard={isLocal || communityId === null ? undefined : soundboard}
@@ -246,6 +271,8 @@ function UserMenu({
         }}
       />
     </RoomOverlay>
+    {showsConfirm && remove.dialog}
+    </>
   );
 }
 

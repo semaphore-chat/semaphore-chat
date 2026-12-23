@@ -48,13 +48,14 @@ vi.mock('../../api-client/@tanstack/react-query.gen', () => ({
 
 vi.mock('../../api-client/sdk.gen', () => ({
   livekitControllerMuteParticipant: vi.fn(),
+  livekitControllerRemoveParticipant: vi.fn(),
 }));
 
 vi.mock('../../utils/logger', () => ({
   logger: { error: vi.fn() },
 }));
 
-import { livekitControllerMuteParticipant } from '../../api-client/sdk.gen';
+import { livekitControllerMuteParticipant, livekitControllerRemoveParticipant } from '../../api-client/sdk.gen';
 import { useCanPerformAction } from '../../features/roles/useUserPermissions';
 import { logger } from '../../utils/logger';
 import { useVoiceUserMenu } from '../../data/voiceUserMenu';
@@ -183,6 +184,28 @@ describe('useVoiceUserMenu', () => {
     const { result } = renderMenu();
     await result.current.toggleServerMute();
     expect(livekitControllerMuteParticipant).not.toHaveBeenCalled();
+  });
+
+  it('removes them from your call, and passes a refusal on', async () => {
+    vi.mocked(livekitControllerRemoveParticipant).mockResolvedValue(undefined as never);
+    const { result } = renderMenu();
+    await act(() => result.current.removeFromCall());
+    expect(livekitControllerRemoveParticipant).toHaveBeenCalledWith({
+      path: { channelId: 'vc-1' },
+      body: { participantIdentity: 'u-1' },
+      throwOnError: true,
+    });
+
+    const refusal = { statusCode: 403, message: 'You can only remove someone you outrank' };
+    vi.mocked(livekitControllerRemoveParticipant).mockRejectedValue(refusal);
+    await expect(result.current.removeFromCall()).rejects.toBe(refusal);
+    expect(logger.error).toHaveBeenCalled();
+  });
+
+  it('removes nobody in a DM call', async () => {
+    const { result } = renderMenu('u-1', null);
+    await expect(result.current.removeFromCall()).rejects.toThrow();
+    expect(livekitControllerRemoveParticipant).not.toHaveBeenCalled();
   });
 
   it('opens their profile', async () => {

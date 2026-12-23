@@ -26,6 +26,11 @@ function invalidateMembershipQueries(queryClient: QueryClient) {
   queryClient.invalidateQueries({ queryKey: [{ _id: 'membershipControllerFindOne' }] });
 }
 
+/** Voice presence carries each person's `canModerate`, which a role or rank change can flip. */
+function invalidateVoiceModeration(queryClient: QueryClient) {
+  queryClient.invalidateQueries({ queryKey: [{ _id: 'voicePresenceControllerGetChannelPresence' }] });
+}
+
 export const handleRoleCreated: SocketEventHandler<typeof ServerEvents.ROLE_CREATED> = (
   _payload,
   queryClient: QueryClient,
@@ -42,6 +47,7 @@ export const handleRoleUpdated: SocketEventHandler<typeof ServerEvents.ROLE_UPDA
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
   invalidateChannelPermissionQueries(queryClient);
+  invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
 };
 
@@ -53,6 +59,7 @@ export const handleRoleDeleted: SocketEventHandler<typeof ServerEvents.ROLE_DELE
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForCommunity' }] });
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
   invalidateChannelPermissionQueries(queryClient);
+  invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
 };
 
@@ -65,6 +72,7 @@ export const handleRoleAssigned: SocketEventHandler<typeof ServerEvents.ROLE_ASS
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
   invalidateOwnChannels(queryClient, payload.userId);
   invalidateChannelPermissionQueries(queryClient);
+  invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
 };
 
@@ -77,6 +85,7 @@ export const handleRoleUnassigned: SocketEventHandler<typeof ServerEvents.ROLE_U
   queryClient.invalidateQueries({ queryKey: [{ _id: 'rolesControllerGetMyRolesForChannel' }] });
   invalidateOwnChannels(queryClient, payload.userId);
   invalidateChannelPermissionQueries(queryClient);
+  invalidateVoiceModeration(queryClient);
   invalidateMembershipQueries(queryClient);
 };
 
