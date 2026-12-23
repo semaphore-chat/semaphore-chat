@@ -147,6 +147,9 @@ interface RingOutputs {
     fun stopRinger()
 }
 
+/** What [IncomingCallController] places: the ring, and where the app is. */
+data class RingNow(val ring: Ring?, val foreground: Boolean, val inCall: Boolean)
+
 /**
  * One ring at a time, in one place. Core decides whether a call rings (and stops it on decline,
  * answer, the caller giving up, a cancel push or sign-out); this decides where it shows:
@@ -179,8 +182,14 @@ class IncomingCallController(
     private var expiry: Pair<Long, Job>? = null
 
     /** The ring core holds now, whether the app is on screen, and whether another call is up. */
-    fun update(ring: Ring?, foreground: Boolean, inCall: Boolean) {
-        work.launch { apply(ring, foreground, inCall) }
+    fun update(ring: Ring?, foreground: Boolean, inCall: Boolean) = update { RingNow(ring, foreground, inCall) }
+
+    /**
+     * [read] runs here, in turn: state read on the caller's thread could be applied after a newer
+     * read of another thread's, leaving a ring that is over ringing.
+     */
+    fun update(read: () -> RingNow) {
+        work.launch { read().let { apply(it.ring, it.foreground, it.inCall) } }
     }
 
     private fun apply(ring: Ring?, foreground: Boolean, inCall: Boolean) {
@@ -408,12 +417,12 @@ class IncomingCalls(
         refresh()
     }
 
-    fun refresh() {
+    fun refresh() = controller.update {
         val view = runCatching { read() }.getOrNull()
         val ring = view?.let { Ring.of(it, RingTokens.get(it.dmGroupId)) }
         val room = callRoom()
         val inCall = room != null && room != DmCallRef(ring?.dmGroupId ?: "")
-        controller.update(ring?.takeUnless(answered), foreground, inCall)
         telecom?.push(ring)
+        RingNow(ring?.takeUnless(answered), foreground, inCall)
     }
 }
