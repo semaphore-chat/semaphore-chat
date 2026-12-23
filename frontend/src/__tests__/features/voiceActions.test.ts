@@ -1222,6 +1222,12 @@ describe('voiceActions', () => {
   });
 
   describe('toggleScreenShareUnified', () => {
+    it('awaits nothing before starting the capture', async () => {
+      const toggled = toggleScreenShareUnified(createMockDeps());
+      expect(publishScreenShare).toHaveBeenCalledTimes(1);
+      await toggled;
+    });
+
     it('publishes via publishScreenShare with default settings and audio config', async () => {
       vi.mocked(getScreenShareAudioConfig).mockReturnValue(true as unknown as ReturnType<typeof getScreenShareAudioConfig>);
       const deps = createMockDeps();

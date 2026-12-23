@@ -65,6 +65,8 @@ export interface RoomMoreAction {
   label: string;
   icon: IconName;
   onSelect(): void;
+  /** Runs on the press, not after the Sheet has closed: the browser's share picker needs the press. */
+  immediate?: boolean;
 }
 
 export interface RoomControlsViewProps {
@@ -131,7 +133,8 @@ export function RoomControlsView({
   const unavailableTip = reconnecting ? UNAVAILABLE_WHILE_RECONNECTING : undefined;
   const size = phone ? 'lg' : undefined;
   const chooseMore = (action: RoomMoreAction) => {
-    setAfter(() => action.onSelect);
+    if (action.immediate) action.onSelect();
+    else setAfter(() => action.onSelect);
     setMoreShown(false);
   };
   return (
@@ -327,6 +330,7 @@ export function RoomControls({
             label: share.on ? 'Stop sharing' : 'Share your screen',
             icon: 'ScreenShare' as const,
             onSelect: share.toggle,
+            immediate: true,
           },
         ]
       : []),

@@ -1472,36 +1472,6 @@ export async function toggleScreenShareUnified(deps: VoiceActionDeps) {
       logger.info('[Voice] Platform:', isElectron() ? 'electron' : 'web');
 
       try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
-        const audioInputs = devices.filter(d => d.kind === 'audioinput');
-        logger.info('[Voice] Audio output devices:', audioOutputs.map(d => ({
-          deviceId: d.deviceId.substring(0, 8) + '...',
-          label: d.label,
-          groupId: d.groupId.substring(0, 8) + '...',
-        })));
-        logger.info('[Voice] Audio input devices:', audioInputs.map(d => ({
-          deviceId: d.deviceId.substring(0, 8) + '...',
-          label: d.label,
-        })));
-      } catch (e) {
-        logger.warn('[Voice] Could not enumerate devices for diagnostics:', e);
-      }
-
-      try {
-        const ctx = new AudioContext();
-        logger.info('[Voice] AudioContext:', {
-          sampleRate: ctx.sampleRate,
-          state: ctx.state,
-          baseLatency: ctx.baseLatency,
-          outputLatency: ctx.outputLatency,
-        });
-        await ctx.close();
-      } catch (e) {
-        logger.warn('[Voice] Could not create AudioContext for diagnostics:', e);
-      }
-
-      try {
         await publishScreenShare(room, settings, audioConfig);
         playSound(Sounds.screenShareStarted);
         logger.info('[Voice] Screen share enabled with audio');

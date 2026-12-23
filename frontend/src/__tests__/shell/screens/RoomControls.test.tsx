@@ -39,7 +39,9 @@ function setup(extra: {
   const more =
     extra.more ??
     [
-      ...(share ? [{ id: 'share', label: 'Share your screen', icon: 'ScreenShare' as const, onSelect: share.toggle }] : []),
+      ...(share
+        ? [{ id: 'share', label: 'Share your screen', icon: 'ScreenShare' as const, onSelect: share.toggle, immediate: true }]
+        : []),
       ...(soundboard ? [{ id: 'soundboard', label: 'Soundboard', icon: 'Music' as const, onSelect: () => openSoundboard(null) }] : []),
       ...(voiceSettings
         ? [{ id: 'voice-settings', label: 'Voice settings', icon: 'Settings' as const, onSelect: () => openSettings(document.body) }]
@@ -155,6 +157,13 @@ describe('RoomControlsView on a phone', () => {
     expect(run).not.toHaveBeenCalled();
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'More' })).toBeNull());
     await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  });
+
+  it('the More row for sharing runs at once, within the press (the browser picker needs it)', () => {
+    const { share } = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'More' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Share your screen' }));
+    expect(share!.toggle).toHaveBeenCalledTimes(1);
   });
 
   it('drops a chosen row when the width leaves phone before the Sheet exits', async () => {
