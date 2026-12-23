@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Write the "Native clients (preview)" section of a vX.Y.Z release's notes to stdout.
+# Write the "Desktop and Android apps" section (the native clients) of a vX.Y.Z release's notes to stdout.
 #
 #   scripts/release-notes.sh --section <version> <ref> <repo>
 #
-# .github/scripts/release-notes.sh puts the section into the combined body next to Electron, the
-# server and the change list: downloads, Obtainium, and how the update feed works. No change list
+# .github/scripts/release-notes.sh puts the section into the combined body, above the
+# server and the Electron app: downloads, Obtainium, and how the update feed works. No change list
 # (the combined body has one). There is no native-only body: the native-only release path is
 # retired, and every native release is a vX.Y.Z release.
 set -euo pipefail
@@ -16,9 +16,9 @@ shift
 version="$1" ref="$2" repo="$3"
 git rev-parse --verify --quiet "$ref^{commit}" >/dev/null || die "no commit $ref"
 
-heading="## Native clients (preview)"
-intro="The native Semaphore Chat clients (Rust: GPUI on the desktop, Jetpack Compose on Android) are
-a **preview** next to the Electron app, which stays the supported desktop client. Expect rough edges."
+heading="## Desktop and Android apps"
+intro="The Semaphore Chat apps for Linux, Windows and Android. They replace the older Electron desktop app,
+listed at the end."
 
 cat <<EOF
 $heading
@@ -44,7 +44,7 @@ F-Droid listing. A debug build of the app must be uninstalled first (it is signe
 EOF
 
 cat <<EOF
-\`native-latest.json\` is the native clients' update manifest and \`native-latest.json.sig\` its
+\`native-latest.json\` is these apps' update manifest and \`native-latest.json.sig\` its
 Ed25519 signature; installed desktop and Android copies read the same two files from the
 [native update feed](https://github.com/$repo/releases/tag/native-preview-feed) and refuse
 an unsigned or wrongly signed feed. \`SHA256SUMS\` lists the SHA-256 of every file in this release.
