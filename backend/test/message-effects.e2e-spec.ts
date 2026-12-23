@@ -361,7 +361,7 @@ describe('Message effects by kind (e2e)', () => {
     }
   });
 
-  it('keeps a thread mention unread when the whole community is read', async () => {
+  it('reads a thread mention too when the whole community is marked read', async () => {
     const parent = await inChannel('author');
     const inThread = await reply('replier', parent, mention('member'));
     await notified(inThread);
@@ -374,7 +374,7 @@ describe('Message effects by kind (e2e)', () => {
     const row = await db.notification.findFirstOrThrow({
       where: { userId: id.member, messageId: inThread },
     });
-    expect(row.read).toBe(false);
+    expect(row.read).toBe(true);
   });
 
   it('does not tell a subscriber about replies from someone they blocked', async () => {

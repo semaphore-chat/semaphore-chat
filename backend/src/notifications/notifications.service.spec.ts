@@ -2443,7 +2443,6 @@ describe('NotificationsService', () => {
           type: {
             in: ['USER_MENTION', 'SPECIAL_MENTION', 'CHANNEL_MESSAGE'],
           },
-          parentMessageId: null,
         },
         data: { read: true },
         select: { channelId: true },

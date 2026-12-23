@@ -1190,7 +1190,8 @@ export class NotificationsService {
    * community read): one update, then the same per-channel events for the
    * channels that had something unread. Read pushes go to the channels with a
    * notification shown on the phone, which includes one whose earlier read push
-   * failed and has nothing unread now.
+   * failed and has nothing unread now. Asked for by name, so it covers the
+   * mentions in threads too.
    */
   async markChannelsNotificationsAsRead(
     userId: string,
@@ -1202,7 +1203,6 @@ export class NotificationsService {
         read: false,
         channelId: { in: channelIds },
         type: { in: CHANNEL_READ_TYPES },
-        parentMessageId: null,
       },
       data: { read: true },
       select: { channelId: true },
