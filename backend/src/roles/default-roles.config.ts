@@ -4,6 +4,8 @@ export interface DefaultRoleConfig {
   name: string;
   position: number;
   actions: RbacActions[];
+  /** Community roles: shown as their own group in the member list */
+  hoist?: boolean;
 }
 
 /**
@@ -188,6 +190,7 @@ export function getDefaultInstanceRoles(): DefaultRoleConfig[] {
 export const DEFAULT_ADMIN_ROLE: DefaultRoleConfig = {
   name: 'Community Admin',
   position: 10,
+  hoist: true,
   actions: [
     // All CRUD operations for communities
     RbacActions.UPDATE_COMMUNITY,
@@ -275,6 +278,7 @@ export const DEFAULT_ADMIN_ROLE: DefaultRoleConfig = {
 export const DEFAULT_MODERATOR_ROLE: DefaultRoleConfig = {
   name: 'Moderator',
   position: 20,
+  hoist: true,
   actions: [
     // Read permissions
     RbacActions.READ_COMMUNITY,

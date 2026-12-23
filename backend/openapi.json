@@ -12191,6 +12191,15 @@
           "position": {
             "type": "integer"
           },
+          "colour": {
+            "type": "string",
+            "nullable": true,
+            "description": "Name colour as chosen (lower-case #rrggbb), or null. Clients adjust it for contrast before drawing it."
+          },
+          "hoist": {
+            "type": "boolean",
+            "description": "Whether the role's online members are shown as their own group in the member list."
+          },
           "id": {
             "type": "string"
           },
@@ -12208,6 +12217,8 @@
         "required": [
           "actions",
           "position",
+          "colour",
+          "hoist",
           "id",
           "name",
           "createdAt",
@@ -12299,6 +12310,16 @@
             "minimum": 1,
             "maximum": 100000,
             "description": "Position for ordering (lower = higher priority)"
+          },
+          "colour": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Name colour; null or missing for none. Community roles only."
+          },
+          "hoist": {
+            "type": "boolean",
+            "description": "Show the role's online members as their own group. Community roles only."
           }
         },
         "required": [
@@ -12326,6 +12347,26 @@
             "minimum": 1,
             "maximum": 100000,
             "description": "Position for ordering (lower = higher priority)"
+          },
+          "colour": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "Name colour; null or missing for none. Community roles only."
+          },
+          "hoist": {
+            "type": "boolean",
+            "description": "Show the role's online members as their own group. Community roles only."
+          },
+          "baseColour": {
+            "type": "string",
+            "nullable": true,
+            "pattern": "^#[0-9a-fA-F]{6}$",
+            "description": "The colour the editor started from. When sent, an unchanged `colour` is not written, and a changed one is refused with 409 if someone else changed it meanwhile."
+          },
+          "baseHoist": {
+            "type": "boolean",
+            "description": "As `baseColour`, for `hoist`."
           },
           "baseActions": {
             "type": "array",

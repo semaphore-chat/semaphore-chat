@@ -15,6 +15,20 @@ export class RoleDto {
   isDefault: boolean;
   @ApiProperty({ type: 'integer' })
   position: number;
+
+  @ApiProperty({
+    type: String,
+    nullable: true,
+    description:
+      'Name colour as chosen (lower-case #rrggbb), or null. Clients adjust it for contrast before drawing it.',
+  })
+  colour: string | null;
+
+  @ApiProperty({
+    description:
+      "Whether the role's online members are shown as their own group in the member list.",
+  })
+  hoist: boolean;
 }
 
 export class UserRolesResponseDto {

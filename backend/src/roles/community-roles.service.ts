@@ -12,6 +12,7 @@ import {
 } from './permissions-cache.service';
 import {
   actionsToStore,
+  fieldToStore,
   retryRoleEdit,
   RoleChangedException,
 } from './merge-actions.util';
@@ -60,7 +61,7 @@ interface RoleStanding {
   held: Set<RbacActions>;
   heldRoleIds: Set<string>;
 }
-import { toRoleDto } from './role.mapper';
+import { assertNoDisplayFields, toRoleDto } from './role.mapper';
 
 @Injectable()
 export class CommunityRolesService {
@@ -526,6 +527,7 @@ export class CommunityRolesService {
           isDefault: true,
           position: defaultRole.position,
           actions: defaultRole.actions,
+          hoist: defaultRole.hoist ?? false,
         },
       });
 
@@ -725,7 +727,7 @@ export class CommunityRolesService {
   /**
    * Reset default community roles to their default permissions.
    * Creates missing default roles and resets permissions on existing ones.
-   * Preserves user assignments and custom roles.
+   * Preserves user assignments, custom roles, and colours and grouping.
    *
    * `check` sees each default role as stored, locked, right before it is
    * written; throwing from it rolls the whole reset back.
@@ -739,14 +741,17 @@ export class CommunityRolesService {
   ): Promise<CommunityRolesResponseDto> {
     const defaultRoles = getDefaultCommunityRoles();
 
-    await this.databaseService.$transaction(async (tx) => {
+    type Changed = { id: string; name: string; created: boolean };
+    const changed = await this.databaseService.$transaction(async (tx) => {
       await this.lockRoles(tx, communityId);
+      const written: Changed[] = [];
 
       for (const defaultRole of defaultRoles) {
         const existing = await tx.role.findFirst({
           where: { name: defaultRole.name, communityId },
         });
         check?.(defaultRole, existing);
+        const isMember = defaultRole.name === DEFAULT_MEMBER_ROLE.name;
 
         if (existing) {
           await tx.role.update({
@@ -755,23 +760,48 @@ export class CommunityRolesService {
               actions: defaultRole.actions,
               isDefault: true,
               position: defaultRole.position,
+              ...(isMember && { colour: null, hoist: false }),
             },
           });
+          const differs =
+            !existing.isDefault ||
+            existing.position !== defaultRole.position ||
+            existing.actions.length !== defaultRole.actions.length ||
+            defaultRole.actions.some((a) => !existing.actions.includes(a)) ||
+            (isMember && (!!existing.colour || existing.hoist));
+          if (differs) {
+            written.push({
+              id: existing.id,
+              name: existing.name,
+              created: false,
+            });
+          }
         } else {
-          await tx.role.create({
+          const role = await tx.role.create({
             data: {
               name: defaultRole.name,
               communityId,
               isDefault: true,
               position: defaultRole.position,
               actions: defaultRole.actions,
+              hoist: defaultRole.hoist ?? false,
             },
           });
+          written.push({ id: role.id, name: role.name, created: true });
         }
       }
+      return written;
     });
 
     await this.permissionsCacheService.bumpCommunityEpoch(communityId);
+
+    // Clients hold ranks and permissions: tell them what moved
+    for (const role of changed) {
+      this.eventEmitter.emit(
+        role.created ? RoomEvents.ROLE_CREATED : RoomEvents.ROLE_UPDATED,
+        { communityId, roleId: role.id, roleName: role.name },
+      );
+    }
 
     this.logger.log(`Reset default roles for community ${communityId}`);
     return this.getCommunityRoles(communityId);
@@ -995,6 +1025,8 @@ export class CommunityRolesService {
         isDefault: false,
         position,
         actions: createRoleDto.actions,
+        colour: createRoleDto.colour ?? null,
+        hoist: createRoleDto.hoist ?? false,
       },
     });
 
@@ -1098,7 +1130,25 @@ export class CommunityRolesService {
       );
     }
 
+    if (
+      existingRole.isDefault &&
+      existingRole.name === DEFAULT_MEMBER_ROLE.name
+    ) {
+      assertNoDisplayFields(updateRoleDto);
+    }
+
     const actions = actionsToStore(existingRole.actions, updateRoleDto);
+    const { baseColour, baseHoist } = updateRoleDto;
+    const colour = fieldToStore(
+      existingRole.colour,
+      baseColour,
+      updateRoleDto.colour,
+    );
+    const hoist = fieldToStore(
+      existingRole.hoist,
+      baseHoist,
+      updateRoleDto.hoist,
+    );
 
     // Validate actions if provided
     if (updateRoleDto.actions) {
@@ -1145,8 +1195,9 @@ export class CommunityRolesService {
     }
 
     // The checks above compared against the role as read. Only write if what
-    // they relied on is still stored: its position for the actor's rank, and
-    // its actions when the edit sets them.
+    // they relied on is still stored: its position for the actor's rank, its
+    // actions when the edit sets them, and its colour and grouping when the
+    // edit compared against them.
     let updatedRole: Awaited<ReturnType<typeof database.role.update>>;
     try {
       updatedRole = await database.role.update({
@@ -1154,10 +1205,16 @@ export class CommunityRolesService {
           id: roleId,
           ...(st && { position: existingRole.position }),
           ...(actions && { actions: { equals: existingRole.actions } }),
+          ...(colour !== undefined &&
+            baseColour !== undefined && { colour: existingRole.colour }),
+          ...(hoist !== undefined &&
+            baseHoist !== undefined && { hoist: existingRole.hoist }),
         },
         data: {
           name: updateRoleDto.name ? newName : undefined,
           actions,
+          colour,
+          hoist,
           ...(updateRoleDto.position !== undefined && {
             position: updateRoleDto.position,
           }),

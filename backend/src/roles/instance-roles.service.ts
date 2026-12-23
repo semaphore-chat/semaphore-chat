@@ -33,7 +33,7 @@ import {
   getDefaultInstanceRoles,
   DefaultRoleConfig,
 } from './default-roles.config';
-import { toRoleDto } from './role.mapper';
+import { assertNoDisplayFields, toRoleDto } from './role.mapper';
 
 @Injectable()
 export class InstanceRolesService implements OnModuleInit {
@@ -330,6 +330,8 @@ export class InstanceRolesService implements OnModuleInit {
     if (role.communityId !== null) {
       throw new NotFoundException('Instance role not found');
     }
+
+    assertNoDisplayFields(dto);
 
     // Don't allow renaming any default instance role
     if (role.isDefault && dto.name && dto.name !== role.name) {

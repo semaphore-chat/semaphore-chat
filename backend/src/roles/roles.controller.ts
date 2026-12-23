@@ -14,6 +14,7 @@ import {
 } from '@nestjs/common';
 import { ApiOkResponse, ApiOperation } from '@nestjs/swagger';
 import { ChannelAccessService } from './channel-access.service';
+import { assertNoDisplayFields } from './role.mapper';
 import { CommunityRolesService } from './community-roles.service';
 import { InstanceRolesService } from './instance-roles.service';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
@@ -346,6 +347,7 @@ export class RolesController {
     @Body() createRoleDto: CreateRoleDto,
     @Req() req: AuthenticatedRequest,
   ): Promise<RoleDto> {
+    assertNoDisplayFields(createRoleDto);
     return this.instanceRolesService.createInstanceRole(
       createRoleDto.name,
       createRoleDto.actions,
