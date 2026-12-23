@@ -8,6 +8,7 @@
 package app.semaphorechat.android
 
 import android.Manifest
+import android.app.ActivityOptions
 import android.app.BroadcastOptions
 import android.app.Notification
 import android.app.NotificationManager
@@ -32,6 +33,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
 import app.semaphorechat.android.screens.ConnectText
+import app.semaphorechat.android.screens.FriendsTab
+import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.LoungeTags
 import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.PushCheckId
@@ -42,6 +45,8 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URI
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
@@ -342,6 +347,102 @@ class DevicePushTest {
             assertEquals(NotifyChannels.MENTIONS, shown.channelId)
             assertEquals("Test Push Notification", shown.extras.getString(Notification.EXTRA_TITLE))
         }
+    }
+
+    /** Home: the app's screens stop, so a friend request alerts. */
+    private fun leave() {
+        instrumentation.uiAutomation.executeShellCommand("input keyevent KEYCODE_HOME").close()
+        until("the app in the background") { !SemaphoreHost.inForeground }
+    }
+
+    private fun friendRequests() = manager.activeNotifications.filter { it.tag?.startsWith("friend-request:") == true }
+
+    /** A friend request's push and the push that withdraws it, through the distributor (#1251). */
+    @Test
+    fun aFriendRequestPushShowsOnceAndItsWithdrawalRemovesIt() {
+        withPush { server, token ->
+            val friendship = UUID.randomUUID().toString()
+            val tag = "friend-request:$friendship"
+            fun push(kind: String) {
+                val body = controlFor(
+                    server,
+                    "push_friend_request",
+                    """{"friendshipId":"$friendship","senderId":"${UUID.randomUUID()}","senderName":"Ada",
+                        "kind":"$kind","endpoint":"${FakeDistributor.ENDPOINT}"}""",
+                )
+                deliverMessage(
+                    token,
+                    Base64.decode(JSONObject(body).getString("ciphertext"), Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP),
+                )
+            }
+            leave()
+            push("request")
+            until("the request's notification") { posted(tag) != null }
+            val shown = checkNotNull(posted(tag))
+            assertEquals(NotifyChannels.FRIEND_REQUESTS, shown.channelId)
+            assertEquals("Ada", shown.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals("New friend request", shown.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            push("request")
+            push("withdrawn")
+            until("the withdrawal") { posted(tag) == null }
+            assertTrue(friendRequests().isEmpty())
+        }
+    }
+
+    /**
+     * The same request over the background connection: Decline answers it through core, and a
+     * second one's tap opens Friends > Pending.
+     */
+    @Test
+    fun aFriendRequestOverTheSocketIsDeclinedFromItsNotificationAndItsTapOpensPending() {
+        withPush(respond = false) { server, _ ->
+            val sender = entityUuid("u-samira")
+            val session = checkNotNull(SemaphoreHost.current())
+            var pending = false
+            fun send() {
+                controlFor(server, "friend_request", """{"senderId":"$sender"}""")
+                pending = true
+            }
+            try {
+                leave()
+                send()
+                until("the request's notification") { friendRequests().size == 1 }
+                val shown = friendRequests().single().notification
+                assertEquals(NotifyChannels.FRIEND_REQUESTS, shown.channelId)
+                checkNotNull(shown.actions.firstOrNull { it.title.toString() == "Decline" }).actionIntent.send()
+                until("the declined request's notification gone") { friendRequests().isEmpty() }
+                pending = false
+
+                send()
+                until("the second request's notification") { friendRequests().size == 1 }
+                val second = friendRequests().single().notification
+                instrumentation.uiAutomation.adoptShellPermissionIdentity()
+                try {
+                    val options = ActivityOptions.makeBasic()
+                    if (Build.VERSION.SDK_INT >= 34) {
+                        options.setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                    }
+                    second.contentIntent.send(context, 0, null, null, null, null, options.toBundle())
+                } finally {
+                    instrumentation.uiAutomation.dropShellPermissionIdentity()
+                }
+                until("Friends") { session.model.navigator.top == Route.Friends }
+                assertEquals(FriendsTab.Pending, session.model.store.friends.model.value.tab)
+            } finally {
+                if (pending) runCatching { controlFor(server, "friend_request", """{"senderId":"$sender","kind":"cancel"}""") }
+            }
+        }
+    }
+
+    /** The fake server's UUID for a scenario id (its `entity_uuid`, a version 5 UUID). */
+    private fun entityUuid(readable: String): String {
+        val namespace = UUID.fromString("5e3a9b0e-0000-4000-8000-656e74697479")
+        val bytes = ByteBuffer.allocate(16).putLong(namespace.mostSignificantBits).putLong(namespace.leastSignificantBits)
+        val hash = MessageDigest.getInstance("SHA-1").apply { update(bytes.array()) }.digest(readable.toByteArray())
+        hash[6] = (hash[6].toInt() and 0x0f or 0x50).toByte()
+        hash[8] = (hash[8].toInt() and 0x3f or 0x80).toByte()
+        val out = ByteBuffer.wrap(hash)
+        return UUID(out.long, out.long).toString()
     }
 
     /** The "All communities" sheet, Settings, then Notifications. */

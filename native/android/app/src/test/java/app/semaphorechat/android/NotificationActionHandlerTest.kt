@@ -11,6 +11,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -44,7 +45,9 @@ class NotificationActionHandlerTest {
         /** What `send_state` says, one answer per poll; the last repeats. */
         val states: MutableList<SendState?> = mutableListOf(null),
         val sendFails: Boolean = false,
+        val answerFails: Exception? = null,
     ) : ActionCore {
+        val answered = mutableListOf<Pair<String, Boolean>>()
         val sent = mutableListOf<Pair<Conversation, String>>()
         val discarded = mutableListOf<String>()
         val read = mutableListOf<Pair<Conversation, String>>()
@@ -65,6 +68,10 @@ class NotificationActionHandlerTest {
         override suspend fun markRead(conversation: Conversation, messageId: String) {
             read += conversation to messageId
         }
+        override suspend fun answerFriendRequest(friendshipId: String, accept: Boolean) {
+            answerFails?.let { throw it }
+            answered += friendshipId to accept
+        }
     }
 
     private class Recorder : ActionNotifier {
@@ -80,6 +87,9 @@ class NotificationActionHandlerTest {
         }
         override fun withdraw(tag: String) {
             log += "withdrew $tag"
+        }
+        override fun friendRequestFailed(tag: String, text: String) {
+            log += "friend failed $tag $text"
         }
     }
 
@@ -222,5 +232,49 @@ class NotificationActionHandlerTest {
         val core = FakeCore()
         assertFalse(handler(core, Recorder()).markRead(target(Conversation.Channel(channel), parent)))
         assertTrue(core.read.isEmpty())
+    }
+
+    private val friendship = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d06"
+    private val friendTag = "friend-request:$friendship"
+
+    private fun answer(core: ActionCore?, accept: Boolean = true, owner: PushOwner? = me): Pair<Boolean, List<String>> {
+        val notifier = Recorder()
+        val done = runBlocking { handler(core, notifier).friend(FriendAction(friendship, accept, owner)) }
+        return done to notifier.log
+    }
+
+    @Test
+    fun acceptAndDeclineAnswerTheRequestAndRemoveItsNotification() {
+        listOf(true, false).forEach { accept ->
+            val core = FakeCore()
+            assertEquals(true to listOf("withdrew $friendTag"), answer(core, accept))
+            assertEquals(listOf(friendship to accept), core.answered)
+        }
+    }
+
+    @Test
+    fun aRequestNoLongerPendingIsRemoved() {
+        listOf("NOT_FOUND (404): Friend request not found", "CONFLICT (409): Friend request is not pending").forEach {
+            val core = FakeCore(answerFails = IllegalStateException(it))
+            assertEquals(true to listOf("withdrew $friendTag"), answer(core))
+        }
+    }
+
+    @Test
+    fun anotherFailureKeepsItWithTheSharedText() {
+        listOf("INTERNAL (500): boom", "offline").forEach {
+            val core = FakeCore(answerFails = IllegalStateException(it))
+            assertEquals(false to listOf("friend failed $friendTag $SERVER_ERROR_FALLBACK"), answer(core))
+        }
+        assertEquals(false to listOf("friend failed $friendTag $SERVER_ERROR_FALLBACK"), answer(FakeCore(signedIn = false)))
+    }
+
+    @Test
+    fun anotherAccountsRequestIsWithdrawnAndNotAnswered() {
+        listOf(null, me.copy(userId = "0f6f0c1e-2f4a-4b31-9d6e-3c1a2b4c5d99")).forEach { owner ->
+            val core = FakeCore()
+            assertEquals(false to listOf("withdrew $friendTag"), answer(core, owner = owner))
+            assertTrue(core.answered.isEmpty())
+        }
     }
 }

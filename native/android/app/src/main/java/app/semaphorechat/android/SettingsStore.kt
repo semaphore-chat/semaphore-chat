@@ -98,6 +98,7 @@ class CoreSettings(private val core: SemaphoreCoreInterface) : SettingsBackend {
 fun notificationValues(settings: NotificationSettings): NotificationValues = NotificationValues(
     enabled = settings.desktopEnabled,
     dmNotifications = settings.dmNotifications,
+    friendRequests = settings.friendRequests,
     channelLevel = channelLevel(settings.defaultLevel),
     playSound = settings.playSound,
     doNotDisturb = settings.dnd,
@@ -127,6 +128,7 @@ fun notificationPatch(values: NotificationValues, saved: NotificationValues, sav
         dndTimezone = timezone.takeIf { (sendHours || savedTimezone.isNullOrEmpty()) && values.dndStart.isNotEmpty() },
         defaultLevel = notifyLevel(values.channelLevel),
         dmNotifications = values.dmNotifications,
+        friendRequests = values.friendRequests,
     )
 }
 

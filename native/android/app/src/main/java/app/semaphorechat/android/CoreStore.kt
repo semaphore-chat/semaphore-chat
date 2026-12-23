@@ -123,6 +123,8 @@ class CoreStore(
     private val assets: AssetPlatform = AssetPlatform(),
     /** A channel's Permissions' calls on core; a fake in the tests. */
     private val channelPermissions: (SemaphoreCoreInterface) -> ChannelPermissionsBackend = ::CoreChannelPermissions,
+    /** The app is on screen: a friend request raises no notification there (the badge counts it). */
+    private val inForeground: () -> Boolean = { false },
     /** A session ended: what the app keeps for it besides the lists (pictures, opened files) goes too. */
     private val onSessionEnded: () -> Unit = {},
 ) {
@@ -828,6 +830,7 @@ class CoreStore(
                 is CoreEvent.Notify -> if (event.notification.kind != NotificationKind.INCOMING_CALL) {
                     notifier.show(event.notification)
                 }
+                is CoreEvent.FriendRequestNotify -> if (!inForeground()) notifier.friendRequest(event.request)
                 is CoreEvent.WithdrawNotifications -> when (val read = event.read) {
                     null -> notifier.withdraw(event.tag)
                     else -> notifier.withdrawReceipt(event.tag, read.messageId, read.atMs)

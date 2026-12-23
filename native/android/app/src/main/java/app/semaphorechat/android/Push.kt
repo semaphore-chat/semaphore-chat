@@ -732,6 +732,9 @@ private val STATUS_IN_MESSAGE = Regex("""\((\d{3})\):""")
 class SemaphorePushService : PushService() {
     private val notifier by lazy { AndroidNotifier(this) }
 
+    /** Whether the app is on screen; a test says otherwise. */
+    internal var appOnScreen: () -> Boolean = { SemaphoreHost.inForeground }
+
     override fun onNewEndpoint(endpoint: PushEndpoint, instance: String) {
         val keys = endpoint.pubKeySet
         if (keys == null) {
@@ -789,9 +792,15 @@ class SemaphorePushService : PushService() {
                 AppLog.d(TAG, "push received kind=read tag=${payload.tag ?: "all"}")
                 notifier.withdrawRead(payload.tag, payload.readUpToMs)
             }
-            // Friend request alerts are not shown on Android yet (#1251).
-            is PushPayload.FriendRequest, is PushPayload.FriendRequestWithdrawn ->
+            // Like a message, posted from the payload alone. Nothing with the app on screen.
+            is PushPayload.FriendRequest -> {
                 AppLog.d(TAG, "push received kind=friend-request")
+                if (!appOnScreen()) notifier.friendRequest(payload.request)
+            }
+            is PushPayload.FriendRequestWithdrawn -> {
+                AppLog.d(TAG, "push received kind=friend-request-withdrawn")
+                notifier.withdraw(payload.tag)
+            }
         }
     }
 

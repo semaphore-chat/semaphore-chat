@@ -9,6 +9,9 @@ package app.semaphorechat.android
 
 import java.net.HttpURLConnection
 import java.net.URI
+import java.nio.ByteBuffer
+import java.security.MessageDigest
+import java.util.UUID
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
@@ -27,6 +30,7 @@ import uniffi.semaphore.Conversation
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.NotificationSettingsPatch
 import uniffi.semaphore.NotifyLevel
+import uniffi.semaphore.FriendRequestAlert
 import uniffi.semaphore.OsNotification
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
@@ -63,10 +67,14 @@ class NotifyFlowJvmTest {
     private class FakeNotifier : Notifier {
         val shown = CopyOnWriteArrayList<OsNotification>()
         val withdrawn = CopyOnWriteArrayList<String>()
+        val requests = CopyOnWriteArrayList<FriendRequestAlert>()
         @Volatile var cleared = 0
 
         override fun show(notification: OsNotification) {
             shown += notification
+        }
+        override fun friendRequest(alert: FriendRequestAlert) {
+            requests += alert
         }
         override fun withdraw(tag: String) {
             withdrawn += tag
@@ -185,6 +193,80 @@ class NotifyFlowJvmTest {
             runBlocking { core.signOut() }
             until("the sign-out cleared them") { notifier.cleared > clearedBefore }
         } finally {
+            scope.cancel()
+            pipe.close()
+            host.shutdown()
+        }
+    }
+
+    /** The fake server's UUID for a scenario id (its `entity_uuid`, a version 5 UUID). */
+    private fun entityUuid(readable: String): String {
+        val namespace = UUID.fromString("5e3a9b0e-0000-4000-8000-656e74697479")
+        val bytes = ByteBuffer.allocate(16).putLong(namespace.mostSignificantBits).putLong(namespace.leastSignificantBits)
+        val hash = MessageDigest.getInstance("SHA-1").apply { update(bytes.array()) }.digest(readable.toByteArray())
+        hash[6] = (hash[6].toInt() and 0x0f or 0x50).toByte()
+        hash[8] = (hash[8].toInt() and 0x3f or 0x80).toByte()
+        val out = ByteBuffer.wrap(hash)
+        return UUID(out.long, out.long).toString()
+    }
+
+    @Test
+    fun aFriendRequestNotifiesInTheBackgroundOnlyAndItsCancelWithdrawsIt() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val pipe = EventPipe()
+        val host = runBlocking {
+            start(
+                MobileConfig(
+                    dataDir = Files.createTempDirectory("semaphore-friend-notify").toFile().path,
+                    userAgent = "Semaphore-Android/0.0.0 (JVM test)",
+                    deviceName = "JVM friend notify test",
+                    appVersion = "0.0.0",
+                ),
+                MemorySecrets(),
+                Clock,
+                pipe,
+                null,
+            )
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val notifier = FakeNotifier()
+        val onScreen = AtomicReference(true)
+        val sender = entityUuid("u-samira")
+        fun send() = control("friend_request", """{"senderId":"$sender"}""")
+        fun cancel() = control("friend_request", """{"senderId":"$sender","kind":"cancel"}""")
+        var pending = false
+        try {
+            val core = host.core()
+            CoreStore(core, scope, pipe.events, notifier = notifier, inForeground = onScreen::get)
+            // As SemaphoreHost does at its start: core assumes a focused window until told.
+            core.setFocused(false)
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("sign-in and the socket") {
+                core.session() is SessionState.SignedIn && core.connection() == ConnectionState.CONNECTED
+            }
+
+            // On screen: nothing. Its cancel's withdrawal shows it was handled.
+            send()
+            pending = true
+            cancel()
+            pending = false
+            until("the first request's end") { notifier.withdrawn.any { it.startsWith("friend-request:") } }
+            assertTrue("none on screen", notifier.requests.isEmpty())
+
+            onScreen.set(false)
+            send()
+            pending = true
+            runCatching { until("the alert") { notifier.requests.isNotEmpty() } }
+                .onFailure { println("DEBUG ${core.notificationSettings()} ${core.connection()} ${notifier.withdrawn}") }
+            until("the alert") { notifier.requests.isNotEmpty() }
+            val alert = notifier.requests.single()
+            assertEquals("friend-request:${alert.friendshipId}", alert.tag)
+            assertEquals("Sent you a friend request", alert.body)
+            cancel()
+            pending = false
+            until("its withdrawal") { alert.tag in notifier.withdrawn }
+        } finally {
+            if (pending) runCatching { cancel() }
             scope.cancel()
             pipe.close()
             host.shutdown()

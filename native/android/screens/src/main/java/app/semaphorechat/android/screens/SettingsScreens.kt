@@ -515,6 +515,15 @@ private fun NotificationsFields(values: NotificationValues, actions: Notificatio
             description = SettingsText.DIRECT_MESSAGES_DESCRIPTION,
             enabled = enabled,
         )
+        values.friendRequests?.let { on ->
+            Switch(
+                checked = on,
+                onCheckedChange = { edit(values.copy(friendRequests = it)) },
+                label = SettingsText.FRIEND_REQUESTS,
+                description = SettingsText.FRIEND_REQUESTS_DESCRIPTION,
+                enabled = enabled,
+            )
+        }
     }
     SettingsGroup(SettingsText.CHANNELS) {
         RadioGroup(

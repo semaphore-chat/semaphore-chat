@@ -115,6 +115,19 @@ class SettingsStoreTest {
         }
     }
 
+    @Test
+    fun theFriendRequestSwitchFollowsTheServerHavingTheSetting() {
+        val without = notificationValues(aSettings())
+        assertNull("a server without it has no switch", without.friendRequests)
+        assertNull(notificationPatch(without, without, null, "UTC").friendRequests)
+
+        val saved = notificationValues(aSettings().copy(friendRequests = true))
+        assertEquals(true, saved.friendRequests)
+        val off = saved.copy(friendRequests = false)
+        assertEquals(1, off.changesFrom(saved))
+        assertEquals(false, notificationPatch(off, saved, null, "UTC").friendRequests)
+    }
+
     private companion object {
         fun aSettings(
             enabled: Boolean = true,

@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.LocusIdCompat
 import androidx.core.graphics.drawable.IconCompat
 import uniffi.semaphore.Conversation
+import uniffi.semaphore.FriendRequestAlert
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.OsNotification
@@ -59,8 +60,14 @@ interface Notifier {
     /** Every message notification goes, silently; the conversation shortcuts stay. */
     fun withdrawAll()
 
-    /** The session ended: every message notification goes. */
+    /** The session ended: every message and friend request notification goes. */
     fun clearAll()
+
+    /**
+     * An incoming friend request (#1251), from the socket or a push: one alert per request,
+     * however often it is delivered, and none once [withdraw] has had its tag.
+     */
+    fun friendRequest(alert: FriendRequestAlert) = Unit
 
     object None : Notifier {
         override fun show(notification: OsNotification) = Unit
@@ -165,6 +172,9 @@ object NotifyChannels {
     const val CONNECTION = "connection"
     const val CALLS = "voice_calls"
 
+    /** Incoming friend requests: never a sound; it vibrates as the ringer mode says. */
+    const val FRIEND_REQUESTS = "friend_requests"
+
     /** A DM call ringing: the phone's ringtone and the ring vibration, until it is answered or stops. */
     const val INCOMING_CALLS = "incoming_calls"
 
@@ -183,12 +193,40 @@ object NotifyChannels {
 /** Core's tag for a conversation's notification (`notify.rs`): one per conversation, `dm:<id>`. */
 fun dmNotificationTag(dmId: String): String = "dm:$dmId"
 
+/** Core's tag for a friend request's notification (`commands/notify.rs::friend_request_tag`). */
+fun friendRequestTag(friendshipId: String): String = "$FRIEND_REQUEST_TAG_PREFIX$friendshipId"
+
+const val FRIEND_REQUEST_TAG_PREFIX = "friend-request:"
+
+/**
+ * The friend requests this phone has already dealt with, shown or ended, newest last. Kept
+ * across process starts: the socket and a push can both deliver one, a push can arrive after the
+ * request was withdrawn, and a dismissed alert must not come back.
+ */
+internal object FriendRequestLedger {
+    private const val PREFS = "friend-request-alerts"
+    private const val KEY = "handled"
+    const val KEPT = 50
+
+    fun all(context: Context): List<String> =
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY, null)?.split('\n').orEmpty()
+
+    fun add(context: Context, tag: String) {
+        val next = (all(context) - tag + tag).takeLast(KEPT)
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, next.joinToString("\n")).commit()
+    }
+}
+
+/** A tap on a friend request: Friends > Pending, for [userId]'s session only (null: not known). */
+data class FriendsTap(val userId: String?)
+
 /** What the lock screen may show: the app's name, the kind of a message, and the connection's state. */
 object NotifyText {
     const val APP = "Semaphore"
     const val NEW_MESSAGE = "New message"
     const val NEW_MENTION = "New mention"
     const val NEW_REPLY = "New reply"
+    const val NEW_FRIEND_REQUEST = "New friend request"
     const val CONNECTED = "Connected"
     const val STAYS_CONNECTED = "Semaphore stays connected to receive notifications"
     const val INSTALL_DISTRIBUTOR =
@@ -212,12 +250,18 @@ object TapExtras {
     /** When the message was sent (epoch ms), on each MessagingStyle message beside [MESSAGE]. */
     const val SENT_AT = "semaphore.message.sentAt"
 
+    /** A friend request's tap: the user id it was posted for, or "". */
+    const val FRIENDS = "semaphore.link.friends"
+
     private const val CHANNEL = "channel"
     private const val DM = "dm"
     private const val THREAD = "thread"
 
+    fun friendsTapOf(extras: Bundle?): FriendsTap? =
+        extras?.getString(FRIENDS)?.let { FriendsTap(it.ifEmpty { null }) }
+
     /** The shape of every id core makes (a server's rows are UUIDs). */
-    private val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
+    internal val UUID = Regex("^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
     fun of(link: MessageLink, parentMessageId: String?): Map<String, String> = buildMap {
         link.communityId?.let { put(COMMUNITY, it) }
@@ -471,6 +515,53 @@ class AndroidNotifier(
         }
     }
 
+    /**
+     * Its own tag, outside the messages' group, so a read push leaves it. Silent on its own
+     * channel; the lock screen says only that there is a request.
+     */
+    override fun friendRequest(alert: FriendRequestAlert): Unit = synchronized(LOCK) {
+        if (!manager.areNotificationsEnabled()) {
+            AppLog.i(TAG, "not posting a friend request: notifications are off")
+            ConnectionService.stop(context)
+            return@synchronized
+        }
+        if (alert.tag in FriendRequestLedger.all(context)) return@synchronized
+        val whose = owner()
+        val extras = mapOf(TapExtras.FRIENDS to whose?.userId.orEmpty())
+        val builder = NotificationCompat.Builder(context, NotifyChannels.FRIEND_REQUESTS)
+            .setSmallIcon(R.drawable.ic_stat_semaphore)
+            .setColor(context.getColor(R.color.brand_accent))
+            .setContentTitle(alert.title)
+            .setContentText(alert.body)
+            .setLargeIcon(avatars.icon(alert.sender)?.toIcon(context))
+            .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion(NotifyChannels.FRIEND_REQUESTS, NotifyText.APP, NotifyText.NEW_FRIEND_REQUEST))
+            .setOnlyAlertOnce(true)
+            .setAutoCancel(true)
+            .setContentIntent(tap(alert.tag, extras))
+        // Actions only for a known account: their intents say whose they are.
+        if (whose != null) {
+            builder.addAction(NotificationActions.friendAction(context, alert.friendshipId, accept = true, whose))
+            builder.addAction(NotificationActions.friendAction(context, alert.friendshipId, accept = false, whose))
+        }
+        try {
+            manager.notify(alert.tag, 0, builder.build())
+            gone.remove(alert.tag)
+            FriendRequestLedger.add(context, alert.tag)
+            AppLog.i(TAG, "posted a friend request")
+            AppLog.d(TAG, "notification posted channel=${NotifyChannels.FRIEND_REQUESTS} tag=${alert.tag}")
+        } catch (refused: SecurityException) {
+            AppLog.w(TAG, "not posting a friend request: ${refused.javaClass.simpleName}")
+        }
+    }
+
+    /** Accept or Decline didn't go: the request's notification stays and says so, silently. */
+    override fun friendRequestFailed(tag: String, text: String): Unit = synchronized(LOCK) {
+        val active = showing(tag) ?: return@synchronized
+        repost(tag, NotificationCompat.Builder(context, active.notification).setContentText(text))
+    }
+
     /** The reply joins the conversation's notification, silently, and its spinner stops. */
     override fun replied(target: ActionTarget, text: String): Unit = synchronized(LOCK) {
         val active = showing(target.tag) ?: return@synchronized
@@ -649,6 +740,8 @@ class AndroidNotifier(
     }
 
     override fun withdraw(tag: String): Unit = synchronized(LOCK) {
+        // Ended: also when nothing shows, so a late push posts nothing.
+        if (tag.startsWith(FRIEND_REQUEST_TAG_PREFIX)) FriendRequestLedger.add(context, tag)
         val active = showing(tag)
         val known = active != null || tag in posted
         // Also when it isn't listed: Android lists a notification a moment after it was posted.
@@ -665,9 +758,12 @@ class AndroidNotifier(
         // The missed calls are the session's too, though they are outside the messages' group.
         val active = listed(manager).filter {
             it.notification.group == GROUP || it.tag == SUMMARY_TAG ||
-                it.tag?.startsWith(IncomingCallNotification.MISSED_TAG_PREFIX) == true
+                it.tag?.startsWith(IncomingCallNotification.MISSED_TAG_PREFIX) == true ||
+                it.tag?.startsWith(FRIEND_REQUEST_TAG_PREFIX) == true
         }
         posted.keys.toList().forEach(::cancel)
+        // One posted a moment ago may not be listed yet.
+        FriendRequestLedger.all(context).forEach(::cancel)
         active.forEach {
             AppLog.d(TAG, "notification cancelled channel=${it.notification.channelId ?: "unknown"} id=${it.id} tag=${it.tag ?: "none"}")
             manager.cancel(it.tag, it.id)
@@ -750,7 +846,7 @@ class AndroidNotifier(
         }
 
         /**
-         * The seven channels (API 26+ always has them): the message ones by [MessageChannels], the
+         * The eight channels (API 26+ always has them): the message ones by [MessageChannels], the
          * rest here. Idempotent: the system keeps the user's changes,
          * and a renamed channel (names live in strings.xml) keeps its ID, so those changes survive.
          */
@@ -774,6 +870,16 @@ class AndroidNotifier(
                         setSound(null, null)
                         enableVibration(false)
                         setShowBadge(false)
+                    },
+                    // No sound ever; vibration is the system's to drop by the ringer mode.
+                    NotificationChannel(
+                        NotifyChannels.FRIEND_REQUESTS,
+                        context.getString(R.string.channel_friend_requests),
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply {
+                        description = context.getString(R.string.channel_friend_requests_description)
+                        setSound(null, null)
+                        enableVibration(true)
                     },
                 ).onEach { it.lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE } + listOf(
                     // Who is calling shows on the lock screen, as Discord's ring does.

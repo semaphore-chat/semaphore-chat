@@ -75,6 +75,7 @@ class NotificationActionsJvmTest {
     }
 
     private class Notified : ActionNotifier {
+        override fun friendRequestFailed(tag: String, text: String) = Unit
         val log = CopyOnWriteArrayList<String>()
         override fun replied(target: ActionTarget, text: String) {
             log += "replied $text"

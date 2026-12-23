@@ -15,6 +15,7 @@ import android.os.Build
 import android.os.Bundle
 import androidx.core.app.NotificationCompat
 import androidx.core.app.RemoteInput
+import app.semaphorechat.android.screens.SERVER_ERROR_FALLBACK
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -52,6 +53,11 @@ sealed interface NotificationAction {
     data class MarkRead(override val target: ActionTarget) : NotificationAction
 }
 
+/** A friend request notification's Accept or Decline. */
+data class FriendAction(val friendshipId: String, val accept: Boolean, val owner: PushOwner?) {
+    val tag: String get() = friendRequestTag(friendshipId)
+}
+
 /**
  * The Reply and Mark as read actions' intents, and reading them back. The service is not
  * exported, so only this app's PendingIntents reach it; even so every id is checked as a tap's
@@ -60,6 +66,9 @@ sealed interface NotificationAction {
 object NotificationActions {
     const val ACTION_REPLY = "app.semaphorechat.android.action.REPLY"
     const val ACTION_MARK_READ = "app.semaphorechat.android.action.MARK_READ"
+    const val ACTION_ACCEPT_FRIEND = "app.semaphorechat.android.action.ACCEPT_FRIEND"
+    const val ACTION_DECLINE_FRIEND = "app.semaphorechat.android.action.DECLINE_FRIEND"
+    const val EXTRA_FRIENDSHIP = "semaphore.action.friendship"
     const val KEY_REPLY = "semaphore.reply"
     const val EXTRA_TAG = "semaphore.action.tag"
     const val EXTRA_SERVER = "semaphore.action.server"
@@ -112,6 +121,44 @@ object NotificationActions {
             .build()
     }
 
+    /** The intent for Accept or Decline on the request [friendshipId]. */
+    fun friendIntent(context: Context, friendshipId: String, accept: Boolean, owner: PushOwner): Intent {
+        val action = if (accept) ACTION_ACCEPT_FRIEND else ACTION_DECLINE_FRIEND
+        return Intent(context, NotificationActionService::class.java)
+            .setAction(action)
+            .setData(Uri.Builder().scheme("semaphore-action").authority(action.substringAfterLast('.')).path(friendshipId).build())
+            .putExtra(EXTRA_FRIENDSHIP, friendshipId)
+            .putExtra(EXTRA_SERVER, owner.server)
+            .putExtra(EXTRA_USER, owner.userId)
+    }
+
+    fun friendAction(context: Context, friendshipId: String, accept: Boolean, owner: PushOwner): NotificationCompat.Action {
+        val intent = friendIntent(context, friendshipId, accept, owner)
+        val pending = PendingIntent.getForegroundService(
+            context,
+            requestCode(checkNotNull(intent.action), friendRequestTag(friendshipId)),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val label = context.getString(if (accept) R.string.notify_friend_accept else R.string.notify_friend_decline)
+        return NotificationCompat.Action.Builder(R.drawable.ic_stat_semaphore, label, pending)
+            .setShowsUserInterface(false)
+            .build()
+    }
+
+    /** The friend request action an intent carries, or null when it isn't one or its id isn't sound. */
+    fun parseFriend(action: String?, extras: Bundle?): FriendAction? {
+        val accept = when (action) {
+            ACTION_ACCEPT_FRIEND -> true
+            ACTION_DECLINE_FRIEND -> false
+            else -> return null
+        }
+        val id = extras?.getString(EXTRA_FRIENDSHIP)?.takeIf(TapExtras.UUID::matches) ?: return null
+        val server = extras.getString(EXTRA_SERVER)
+        val user = extras.getString(EXTRA_USER)
+        return FriendAction(id, accept, if (server != null && user != null) PushOwner(server, user) else null)
+    }
+
     /** The action an intent carries, or null when it isn't one of ours or its ids aren't sound. */
     fun parse(action: String?, extras: Bundle?, replyText: CharSequence?): NotificationAction? {
         val tag = extras?.getString(EXTRA_TAG) ?: return null
@@ -156,6 +203,8 @@ interface ActionCore {
     suspend fun discardFailedSend(nonce: String)
 
     suspend fun markRead(conversation: Conversation, messageId: String)
+
+    suspend fun answerFriendRequest(friendshipId: String, accept: Boolean)
 }
 
 /** What becomes of the notification after an action. */
@@ -172,8 +221,11 @@ interface ActionNotifier {
      */
     fun readUpTo(tag: String, messageId: String)
 
-    /** Another account's notification: it goes, and nothing is done for it. */
+    /** Another account's notification, or an answered request's: it goes. */
     fun withdraw(tag: String)
+
+    /** Accept or Decline didn't go: the request's notification stays and says [text]. */
+    fun friendRequestFailed(tag: String, text: String)
 }
 
 enum class ReplyFailure { NOT_SIGNED_IN, NOT_SENT }
@@ -195,15 +247,43 @@ class NotificationActionHandler(
     }
 
     /**
+     * Accepts or declines the request. Answered, or no longer there to answer (404, 409): the
+     * notification goes. Any other failure keeps it, with the shared failure text.
+     */
+    suspend fun friend(action: FriendAction): Boolean {
+        val core = try {
+            coreFor(action.tag, action.owner)
+        } catch (_: NotYours) {
+            return false
+        }
+        if (core == null) {
+            notifier.friendRequestFailed(action.tag, SERVER_ERROR_FALLBACK)
+            return false
+        }
+        try {
+            core.answerFriendRequest(action.friendshipId, action.accept)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (failed: Exception) {
+            if (httpStatus(failed) !in GONE) {
+                notifier.friendRequestFailed(action.tag, SERVER_ERROR_FALLBACK)
+                return false
+            }
+        }
+        notifier.withdraw(action.tag)
+        return true
+    }
+
+    /**
      * The signed-in core, if the notification is this session's: posted for the user signed in
      * now. One posted for another account (a session that never ended here, then a sign-in as
      * someone else), or with no owner, is withdrawn: acting on it would post or read as the wrong
      * person. Null also without a session.
      */
-    private suspend fun coreFor(target: ActionTarget): ActionCore? {
+    private suspend fun coreFor(tag: String, owner: PushOwner?): ActionCore? {
         val core = core()?.takeIf { it.signedIn() } ?: return null
-        if (target.owner == null || target.owner.userId != core.userId()) {
-            notifier.withdraw(target.tag)
+        if (owner == null || owner.userId != core.userId()) {
+            notifier.withdraw(tag)
             throw NotYours()
         }
         return core
@@ -224,7 +304,7 @@ class NotificationActionHandler(
 
     private suspend fun sendReply(target: ActionTarget, text: String): Boolean {
         val core = try {
-            coreFor(target)
+            coreFor(target.tag, target.owner)
         } catch (_: NotYours) {
             return false
         }
@@ -275,7 +355,7 @@ class NotificationActionHandler(
     suspend fun markRead(target: ActionTarget): Boolean {
         val (conversation, message) = target.readMark ?: return false
         val core = try {
-            coreFor(target)
+            coreFor(target.tag, target.owner)
         } catch (_: NotYours) {
             return false
         } ?: return false
@@ -298,6 +378,9 @@ class NotificationActionHandler(
         /** A send that hasn't settled by now is reported as not sent. */
         const val SEND_TIMEOUT_MS = 60_000L
         const val POLL_MS = 250L
+
+        /** The statuses of a request that is no longer there to answer. */
+        private val GONE = setOf(404, 409)
 
         /** Core's code for a send the session's end cleared (`send::session_ended`). */
         const val SESSION_ENDED = "SESSION_ENDED"
@@ -329,6 +412,9 @@ class SemaphoreActionCore(private val core: uniffi.semaphore.SemaphoreCore) : Ac
     override suspend fun discardFailedSend(nonce: String) = core.discardFailedSend(nonce)
 
     override suspend fun markRead(conversation: Conversation, messageId: String) = core.markRead(conversation, messageId)
+
+    override suspend fun answerFriendRequest(friendshipId: String, accept: Boolean) =
+        if (accept) core.acceptFriendRequest(friendshipId) else core.declineFriendRequest(friendshipId)
 
     /** Polls [check] until it says true or false, or [ms] pass (false). Null: not yet. */
     private suspend fun waitFor(ms: Long, check: () -> Boolean?): Boolean =
