@@ -302,6 +302,101 @@ class ConversationVisitTest {
         assertEquals(true, chat.state.value.atLiveEdge)
     }
 
+    /** A chat kept by CoreStore, as in the app; what [send] sends is applied before it returns. */
+    private inner class Listed(val core: Core = Core()) {
+        private val events = kotlinx.coroutines.channels.Channel<CoreEvent>(kotlinx.coroutines.channels.Channel.UNLIMITED)
+        val lists = CoreStore(core.core, scope, events)
+        val chat = lists.conversation(channel)
+        val state get() = chat.state.value
+
+        private fun send(event: CoreEvent) {
+            events.trySend(event).getOrThrow()
+        }
+
+        fun ops(vararg ops: ListOp) = send(CoreEvent.MessagesChanged(channel, ops.toList()))
+        fun reset(vararg seqs: Long) = ops(ListOp.Reset(seqs.map(::testRow)))
+        fun landed(id: Int, at: Landing = Landing.Newest) = send(CoreEvent.Landed(channel, id.toULong(), at))
+    }
+
+    /**
+     * "Jump to latest", then Back at once: the rows of the jump are applied, the reader leaves, and
+     * the jump's landing is still in the pipe (#1522). It must not make the emptied list "ready",
+     * which says "No messages yet" when the conversation is chosen again.
+     */
+    @Test
+    fun aLandingStillOnItsWayWhenTheReaderLeavesSaysNothing() {
+        for (reopenedFirst in listOf(false, true)) {
+            val it = Listed()
+            it.chat.open()
+            it.reset(1, 2)
+            it.landed(1, Landing.Unread(1))
+            it.reset(1, 2, 3)
+            it.chat.leave()
+            if (reopenedFirst) it.chat.open()
+            it.landed(2)
+            if (!reopenedFirst) it.chat.open()
+            assertEquals("reopened first: $reopenedFirst", ChatFace.Loading, it.state.face)
+            assertEquals(0L, it.state.landing)
+
+            // The new visit's own rows and landing show as ever.
+            it.reset(4, 5)
+            it.landed(3)
+            assertEquals(ChatFace.Ready, it.state.face)
+            assertEquals(3L, it.state.landing)
+            assertEquals(listOf("id4", "id5"), it.state.messages.map { row -> row.id })
+        }
+    }
+
+    /** A change to rows the store has forgotten has no list to go in. */
+    @Test
+    fun aRowStillOnItsWayWhenTheReaderLeavesIsNotTheNextVisitsList() {
+        val it = Listed()
+        it.chat.open()
+        it.reset(1, 2)
+        it.landed(1)
+        it.chat.leave()
+        it.chat.open()
+        it.ops(ListOp.Insert(2u, listOf(testRow(3))))
+        assertEquals(ChatFace.Loading, it.state.face)
+        assertTrue(it.state.messages.isEmpty())
+        // With the reset in the same event, what follows it counts.
+        it.ops(ListOp.Remove(0u, 1u), ListOp.Reset(listOf(testRow(4))), ListOp.Insert(1u, listOf(testRow(5))))
+        assertEquals(listOf("id4", "id5"), it.state.messages.map { row -> row.id })
+    }
+
+    /** Both the rows and the landing arrive after the reader left: the next open still loads. */
+    @Test
+    fun aWholeOpenThatArrivesAfterTheReaderLeftIsNotShownAsLanded() {
+        val it = Listed()
+        it.chat.open()
+        it.lists.leave(channel)
+        it.reset(1, 2)
+        it.landed(1)
+        assertEquals(ChatFace.Loading, it.state.face)
+        assertEquals(0L, it.state.landing)
+        it.chat.open()
+        assertEquals(ChatFace.Loading, it.state.face)
+        // Core may still have it on screen from that open: it lands with no reset, on those rows.
+        it.landed(2, Landing.Kept)
+        assertEquals(ChatFace.Ready, it.state.face)
+        assertEquals(2, it.state.messages.size)
+    }
+
+    /** An empty conversation chosen again still says it is empty. */
+    @Test
+    fun anEmptyConversationChosenAgainIsReadyWithNoRows() {
+        val it = Listed()
+        it.chat.open()
+        it.reset()
+        it.landed(1)
+        it.chat.leave()
+        it.chat.open()
+        it.reset()
+        it.landed(2)
+        assertEquals(ChatFace.Ready, it.state.face)
+        assertTrue(it.state.messages.isEmpty())
+    }
+
     /** A list still in the stack keeps its rows and place; one dropped is closed in core too. */
     @Test
     fun aCoveredListIsNotEvictedAndAnEvictedOneIsClosedInCore() {

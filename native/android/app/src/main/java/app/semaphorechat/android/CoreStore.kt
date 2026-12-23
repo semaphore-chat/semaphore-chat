@@ -763,8 +763,8 @@ class CoreStore(
      * a new visit, and its list, if kept, is forgotten. Says nothing about what is on screen now.
      */
     fun leave(conversation: Conversation) {
-        core.closeConversation(conversation)
-        synchronized(conversations) { conversations.entries.firstOrNull { it.key == conversation }?.value }?.forget()
+        val list = synchronized(conversations) { conversations.entries.firstOrNull { it.key == conversation }?.value }
+        if (list != null) list.forget() else core.closeConversation(conversation)
     }
 
     /** The inbox (or a conversation) is shown: read its lists from now on, starting now. */

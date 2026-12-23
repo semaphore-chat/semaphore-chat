@@ -376,6 +376,12 @@ class ConversationStore(
     private var covered = false
     /** Left ([forget]): an open that reaches core after that is closed again, not covered. */
     private var left = false
+    /**
+     * Forgotten ([forget]), and no reset since. List changes and landings core sent before the
+     * reader left can still be on their way here, for rows this list no longer has: a landing
+     * would show it "ready" and empty (#1522). The next visit always starts with a reset.
+     */
+    private var awaitingReset = false
     /** Whether CoreStore must keep this list: a screen shows it, or Back returns to it. */
     val kept: Boolean get() = displayed || covered
     private var typingCheck: Job? = null
@@ -408,7 +414,9 @@ class ConversationStore(
     val state: StateFlow<ChatModel> = stateFlow
 
     /** Core's list changes for this conversation. On CoreStore's collector. */
-    fun apply(ops: List<ListOp>) = synchronized(lock) {
+    fun apply(sent: List<ListOp>) = synchronized(lock) {
+        val ops = if (awaitingReset) sent.dropWhile { it !is ListOp.Reset } else sent
+        if (ops.any { it is ListOp.Reset }) awaitingReset = false
         ops.filterIsInstance<ListOp.Reset>().forEach { mapper.reset(it.rows) }
         val arrived = applyOps(rows, ops)
         // A message of mine on its way: the unread divider goes, as Discord's does when you post.
@@ -417,8 +425,9 @@ class ConversationStore(
         if (away && atLiveEdge) newCount += arrived
         atLiveEdge = core.atLiveEdge(conversation)
         mapped = mapper.map(rows, meId)
-        // Rows arriving while the first page loads mean it is there.
-        if (face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
+        // Rows arriving while the first page loads mean it is there. After the reader left they are
+        // the ended visit's: kept in step with core, but not shown as the next one's.
+        if (!left && face != ChatFace.Ready && rows.isNotEmpty()) face = ChatFace.Ready
         publish()
     }
 
@@ -548,8 +557,12 @@ class ConversationStore(
         }
     }
 
-    /** Core landed (`CoreEvent.Landed`), after the rows it is about. On CoreStore's collector. */
+    /**
+     * Core landed (`CoreEvent.Landed`), after the rows it is about. On CoreStore's collector. A
+     * landing of a visit that ended is dropped: every open lands again.
+     */
     fun landed(id: Long, at: Landing) = synchronized(lock) {
+        if (left || awaitingReset) return@synchronized
         atLiveEdge = core.atLiveEdge(conversation)
         landing = id
         landingAt = when (at) {
@@ -706,12 +719,16 @@ class ConversationStore(
     /** The chat left the stack: choosing it again is a new visit. */
     fun leave() {
         setShown(false)
-        core.closeConversation(conversation)
         forget()
     }
 
-    /** Forgets the visit that ended: its rows, its place and its "N new". */
+    /**
+     * Ends the visit: core closes the conversation, and its rows, its place and its "N new" are
+     * forgotten. Under one lock, so a reset core sends after the close can't be cleared here.
+     */
     fun forget() = synchronized(lock) {
+        core.closeConversation(conversation)
+        awaitingReset = true
         rows.clear()
         mapped = emptyList()
         newCount = 0
