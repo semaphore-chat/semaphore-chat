@@ -14,6 +14,7 @@ use crate::kit::{
 use crate::theme::Sem;
 use crate::theme::SemTheme;
 use gpui_kit::accesskit::Live;
+use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{ReplayState, VoiceStatus};
@@ -429,6 +430,23 @@ pub(super) fn voice_bar(
         .child(info)
         .child(controls);
 
+    // On a phone the name column is too narrow for why the camera or the share failed.
+    let failure_row = narrow.then(|| bar_failure(model)).flatten().map(|failure| {
+        div()
+            .id("voice-failure")
+            .test_support()
+            .role(Role::Status)
+            .aria_label(failure.clone())
+            .aria_live(Live::Polite)
+            .min_w_0()
+            .pb(px(SPACE_XS))
+            .child(
+                type_text(t::TEXT_META, failure)
+                    .text_color(sem.role.text_secondary)
+                    .truncate(),
+            )
+    });
+
     // On a phone the name column is too narrow for this, and Cancel needs a real target.
     let touch_row = if narrow {
         reconnecting.map(|attempt| {
@@ -486,6 +504,7 @@ pub(super) fn voice_bar(
             Card::new("voice-bar")
                 .padding(Padding::Md)
                 .children(touch_row)
+                .children(failure_row)
                 .child(row),
         )
 }
@@ -496,13 +515,9 @@ enum LineTone {
     Secondary,
 }
 
-/// The line under the name on a phone. No room for the whole subtitle there, but a camera or share
-/// that failed must say so, and a server mute why the mic is greyed: there's no hover to show a
-/// tooltip.
+/// The line under the name on a phone. No room for the subtitle there, but a server mute must say
+/// why the mic is greyed: there's no hover to show a tooltip.
 fn narrow_line(model: &VoiceStageModel) -> Option<(String, LineTone)> {
-    if let Some(failure) = bar_failure(model) {
-        return Some((failure, LineTone::Secondary));
-    }
     if model.voice.server_muted {
         return Some(("Muted by a moderator".into(), LineTone::Danger));
     }
@@ -612,6 +627,14 @@ mod mic_tests {
     }
 
     fn bar_rig(cx: &mut TestAppContext, model: VoiceStageModel) -> (Rig<Host, ()>, Arc<Recorder>) {
+        bar_rig_at(cx, model, false)
+    }
+
+    fn bar_rig_at(
+        cx: &mut TestAppContext,
+        model: VoiceStageModel,
+        narrow: bool,
+    ) -> (Rig<Host, ()>, Arc<Recorder>) {
         let recorder = Arc::new(Recorder::default());
         let controller: Arc<dyn VoiceController> = recorder.clone();
         let soundboard = SoundboardBar::default();
@@ -619,7 +642,7 @@ mod mic_tests {
             let (model, controller, soundboard) =
                 (model.clone(), controller.clone(), soundboard.clone());
             Host(Box::new(move |_, cx| {
-                voice_bar(&model, &soundboard, false, controller.clone(), cx).into_any_element()
+                voice_bar(&model, &soundboard, narrow, controller.clone(), cx).into_any_element()
             }))
         });
         (rig, recorder)
@@ -731,28 +754,33 @@ mod mic_tests {
         })
     }
 
-    #[test]
-    fn the_narrow_bar_says_why_the_camera_or_the_share_failed() {
+    #[gpui_kit::test]
+    fn the_narrow_bar_says_why_the_camera_or_the_share_failed(cx: &mut TestAppContext) {
+        fn shown(cx: &mut TestAppContext, model: &VoiceStageModel, narrow: bool) -> Option<String> {
+            let (rig, _) = bar_rig_at(cx, model.clone(), narrow);
+            said(&rig, cx)
+                .into_iter()
+                .find(|words| words.contains("failed"))
+        }
         let failed = |message: &str| semaphore_core::model::LocalShare::Failed {
             message: message.into(),
         };
-        let line = |model: &VoiceStageModel| narrow_line(model).map(|(line, _)| line);
         let mut model = stage(VoiceStatus::Connected, true);
-        assert_eq!(narrow_line(&model), None);
+        assert_eq!(shown(cx, &model, true), None);
         model.voice.local.screen = failed("the picker was closed");
-        assert_eq!(
-            line(&model).as_deref(),
-            Some("Screen share failed: the picker was closed")
-        );
+        let share = "Screen share failed: the picker was closed";
+        assert_eq!(shown(cx, &model, true).as_deref(), Some(share));
         model.voice.local.camera = failed("no camera");
-        assert_eq!(line(&model).as_deref(), Some("Camera failed: no camera"));
-        assert_eq!(line(&model).unwrap(), bar_subtitle(&model));
-        // While neither may be sent, the mute is the line, in its own tone, as before.
+        let camera = "Camera failed: no camera";
+        assert_eq!(shown(cx, &model, true).as_deref(), Some(camera));
+        // The wide bar has the same words under the name.
+        assert_eq!(bar_subtitle(&model), camera);
+        assert_eq!(shown(cx, &model, false), None);
+        // While neither may be sent, a mute is why; it stays under the name.
         model.voice.server_muted = true;
-        assert_eq!(
-            narrow_line(&model),
-            Some(("Muted by a moderator".into(), LineTone::Danger))
-        );
+        assert_eq!(shown(cx, &model, true), None);
+        let muted = Some(("Muted by a moderator".into(), LineTone::Danger));
+        assert_eq!(narrow_line(&model), muted);
     }
 
     #[gpui_kit::test]
