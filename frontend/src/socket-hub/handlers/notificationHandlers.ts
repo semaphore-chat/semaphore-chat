@@ -153,13 +153,18 @@ export const handleNotificationRead: SocketEventHandler<typeof ServerEvents.NOTI
 ) => {
   const notificationsQueryKey = notificationsControllerGetNotificationsQueryKey();
   let readNotification: NotificationDto | undefined;
+  // Already read here (this client marked it before the server's event): nothing left to count down.
+  let alreadyRead = false;
 
   queryClient.setQueriesData<NotificationListResponseDto>(
     { queryKey: notificationsQueryKey },
     (old) => {
       if (!old) return old;
       const notification = old.notifications.find((n) => n.id === payload.notificationId);
-      if (!notification || notification.read) return old;
+      if (!notification || notification.read) {
+        alreadyRead ||= notification?.read === true;
+        return old;
+      }
       readNotification = notification;
       return {
         ...old,
@@ -171,8 +176,17 @@ export const handleNotificationRead: SocketEventHandler<typeof ServerEvents.NOTI
     },
   );
 
-  // Decrement unread count cache
+  if (alreadyRead && !readNotification) return;
+
   const unreadCountQueryKey = notificationsControllerGetUnreadCountQueryKey();
+  // In no cached list (dismissed here before this event, or past the first page): whether it has been counted
+  // down cannot be told, so ask the server.
+  if (!readNotification) {
+    void queryClient.invalidateQueries({ queryKey: unreadCountQueryKey });
+    return;
+  }
+
+  // Decrement unread count cache
   queryClient.setQueryData(
     unreadCountQueryKey,
     (old: UnreadCountResponseDto | undefined) => {
@@ -229,7 +243,7 @@ export const handleNotificationsRead: SocketEventHandler<
 /**
  * One notification was dismissed: the list loses the row, and an unread
  * dismissal lowers the badge count too, since the unread count leaves
- * dismissed rows out. Refetch both, like the bulk event, so a client that
+ * dismissed rows out, and the channel's mention count with it. Refetch all three, so a client that
  * filters dismissed rows server-side stays correct.
  */
 export const handleNotificationDismissed: SocketEventHandler<
@@ -240,5 +254,8 @@ export const handleNotificationDismissed: SocketEventHandler<
   });
   queryClient.invalidateQueries({
     queryKey: notificationsControllerGetUnreadCountQueryKey(),
+  });
+  queryClient.invalidateQueries({
+    queryKey: readReceiptsControllerGetUnreadCountsQueryKey(),
   });
 };

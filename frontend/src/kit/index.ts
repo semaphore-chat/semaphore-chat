@@ -186,6 +186,8 @@ export { AttachmentTile } from './chat/AttachmentTile';
 export { LinkCard } from './chat/LinkCard';
 export type { LinkCardProps } from './chat/LinkCard';
 export type { AttachmentTileProps } from './chat/AttachmentTile';
+export { SeenLine } from './chat/SeenLine';
+export type { SeenLineProps } from './chat/SeenLine';
 export { TypingLine } from './chat/TypingLine';
 export { SuggestionList } from './chat/SuggestionList';
 export type { Suggestion, SuggestionListProps } from './chat/SuggestionList';

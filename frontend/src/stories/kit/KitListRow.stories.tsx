@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, type RowActionsRequest } from '../../kit';
+import { Avatar, Badge, Icon, IconButton, Island, ListRow, Menu, Pill, Text, type RowActionsRequest } from '../../kit';
 import { KitStage, Row } from '../fixtures/kitStory';
 
 const noop = () => undefined;
@@ -231,5 +231,52 @@ function OwnActionsBody() {
 export const OwnActions = () => (
   <KitStage mode="dark">
     <OwnActionsBody />
+  </KitStage>
+);
+
+/** `hoverReplaces`: the controls take the time's place (focus shows them here); without hover both show. */
+function HoverReplacesBody() {
+  const focus = (element: HTMLElement | null) => element?.querySelector<HTMLButtonElement>('button')?.focus();
+  const row = (name: string) => (
+    <ListRow
+      size="lg"
+      primary={name}
+      secondary="@you did you see the clip"
+      href="#mention"
+      trailing={
+        <Text variant="meta" tone="secondary">
+          Yesterday
+        </Text>
+      }
+      hoverTrailing={
+        <>
+          <IconButton size="sm" variant="ghost" icon="Check" label="Mark as read" />
+          <IconButton size="sm" variant="ghost" icon="X" label="Dismiss" />
+        </>
+      }
+      hoverReplaces
+    />
+  );
+  return (
+    <Island label="Inbox">
+      <div ref={focus}>{row('aiko in #general')}</div>
+      {row('Bartholomew Featherstonehaugh in #a-very-long-channel-name')}
+    </Island>
+  );
+}
+
+export const HoverReplaces = () => (
+  <KitStage mode="dark">
+    <div style={{ width: 320 }}>
+      <HoverReplacesBody />
+    </div>
+  </KitStage>
+);
+
+export const HoverReplacesLight = () => (
+  <KitStage mode="light">
+    <div style={{ width: 320 }}>
+      <HoverReplacesBody />
+    </div>
   </KitStage>
 );

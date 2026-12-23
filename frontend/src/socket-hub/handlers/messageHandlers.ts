@@ -385,12 +385,21 @@ export const handleReadReceiptUpdated: SocketEventHandler<typeof ServerEvents.RE
       path: { directMessageGroupId: payload.directMessageGroupId },
     });
 
+    // Not loaded: one reader is not the list, and writing it would pass for the whole, fresh one. The first open
+    // fetches. A first fetch already on its way may answer without this read, so it is started again.
+    if (queryClient.getQueryData(peerReadsKey) === undefined) {
+      void queryClient
+        .cancelQueries({ queryKey: peerReadsKey })
+        .then(() => queryClient.invalidateQueries({ queryKey: peerReadsKey }));
+      return;
+    }
+
     queryClient.setQueryData(peerReadsKey, (old: DmPeerReadDto[] | undefined) => {
       const entry: DmPeerReadDto = {
         userId: payload.userId!,
         lastReadAt: payload.lastReadAt,
       };
-      if (!old) return [entry];
+      if (!old) return old;
       const index = old.findIndex((p) => p.userId === payload.userId);
       if (index >= 0) {
         const next = [...old];
