@@ -191,7 +191,7 @@ describe('EditChannelDialog, two admins editing at once', () => {
 
     await user.click(await screen.findByRole('button', { name: 'Save changes' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
+      "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.",
     );
     expect(stored.reload).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('tab', { name: 'Permissions' })).toHaveAttribute('aria-selected', 'true');

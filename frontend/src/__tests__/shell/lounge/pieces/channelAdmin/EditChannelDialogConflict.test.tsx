@@ -120,7 +120,7 @@ describe('EditChannelDialog permissions, two admins', () => {
     db.stored = { ...readOnly(), revision: 'r2' };
     await user.click(save());
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Saving again replaces their changes with yours.');
+    expect(alert).toHaveTextContent('Your changes are now on top of theirs: check them, then save again.');
     expect(alert).toHaveTextContent("Now saved:Read-only@everyone: can't send messages");
     // They took Yankee off, which this user did not touch
     expect(screen.getByRole('checkbox', { name: 'Yankee' })).not.toBeChecked();

@@ -40,7 +40,7 @@ import { splitView } from '@semaphore-chat/shared';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
-import { OVERWRITES_CHANGED_MESSAGE } from '../../../../utils/concurrentEdits';
+import { OVERWRITES_MERGED_MESSAGE } from '../../../../utils/concurrentEdits';
 import { getErrorMessage } from '../../../../utils/format';
 import { getHttpStatus } from '../../../../utils/httpError';
 import { logger } from '../../../../utils/logger';
@@ -320,7 +320,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             <div ref={showFailure}>
               <Alert severity="danger" action={{ label: 'Use theirs', onClick: useTheirs }}>
                 <Stack gap="xs">
-                  <Text as="p">{OVERWRITES_CHANGED_MESSAGE}</Text>
+                  <Text as="p">{OVERWRITES_MERGED_MESSAGE}</Text>
                   <Text variant="section" as="p">
                     Now saved:
                   </Text>
