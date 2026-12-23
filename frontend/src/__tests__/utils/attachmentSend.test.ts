@@ -47,7 +47,7 @@ import {
 } from '../../utils/attachmentSend';
 import { getPendingUpload, listPendingUploads, resetPendingUploadsForTests } from '../../utils/pendingUploadStore';
 import { clearSessionCaches } from '../../utils/clearSessionCaches';
-import { uploadFileWithProgress } from '../../utils/uploadFileWithProgress';
+import { uploadFileWithProgress, UploadHttpError } from '../../utils/uploadFileWithProgress';
 import { shouldShowUpdate, setUpdateAvailable, _resetSwUpdateForTests } from '../../utils/swUpdate';
 import { threadsControllerGetRepliesQueryKey } from '../../api-client/@tanstack/react-query.gen';
 import { VoiceSessionType } from '../../contexts/VoiceContext';
@@ -474,6 +474,23 @@ describe('leaving while files upload', () => {
     expect(notifyError).toHaveBeenCalledWith("Couldn't delete the empty message: server busy");
   });
 
+  it('a refused upload target means the message is gone: no failed tile, no toast', async () => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files(), send: ack('msg-1') });
+    uploads[0].reject(
+      new UploadHttpError('You cannot upload a file for this resource', 403, 'UPLOAD_TARGET_NOT_ALLOWED'),
+    );
+    await flush();
+    expect(listPendingUploads()).toEqual([]);
+    expect(notifyError).not.toHaveBeenCalled();
+  });
+
+  it.each([403, 404])('a plain %i while uploading is a failure like any other, with Retry', async (status) => {
+    await sendMessageWithAttachments({ runtime: runtime(), payload: payload(), files: files(), send: ack('msg-1') });
+    uploads[0].reject(new UploadHttpError('Refused', status));
+    await flush();
+    expect(listPendingUploads()[0].files[0]).toMatchObject({ status: 'failed', error: 'Refused' });
+    expect(notifyError).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('a thread reply with a file', () => {

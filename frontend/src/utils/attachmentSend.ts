@@ -32,6 +32,7 @@
  * uploading the page asks before it is left and the web update waits, and
  * signing out releases the slots first (`releaseAllAttachmentSends`).
  */
+import { ErrorCode } from "@semaphore-chat/shared";
 import { isDeletedWhileSending, newSendIdentity } from "./sendAck";
 import type { QueryClient } from "@tanstack/react-query";
 import {
@@ -66,7 +67,7 @@ import {
   updatePendingUpload,
   type PendingFile,
 } from "./pendingUploadStore";
-import { UploadAbortedError, uploadFileWithProgress } from "./uploadFileWithProgress";
+import { UploadAbortedError, UploadHttpError, uploadFileWithProgress } from "./uploadFileWithProgress";
 import { setUpdateUploading } from "./swUpdate";
 import { getHttpStatus } from "./httpError";
 import { applyToMessage, replacedBy } from "../socket-hub/messageSync";
@@ -245,7 +246,10 @@ async function upload(clientId: string, localId: string): Promise<void> {
     fileId = uploaded.id;
   } catch (error) {
     // Cancelled: removeAttachment() already dropped the file.
-    if (!(error instanceof UploadAbortedError)) fail(clientId, localId, error);
+    if (error instanceof UploadAbortedError) return;
+    // The server takes no file for this message: it was deleted meanwhile, and a retry could never work.
+    if (error instanceof UploadHttpError && error.errorCode === ErrorCode.UPLOAD_TARGET_NOT_ALLOWED) forget(clientId);
+    else fail(clientId, localId, error);
     return;
   } finally {
     if (abortControllers.get(key) === controller) abortControllers.delete(key);

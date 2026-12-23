@@ -466,7 +466,7 @@ function uploadDetail(file: PendingFile, sendFailed: boolean): string {
 }
 
 /** The files the reader's own message is still uploading: progress, and Retry or Remove when one failed. */
-function Uploads({ message }: { message: Message }): JSX.Element | null {
+export function Uploads({ message }: { message: Message }): JSX.Element | null {
   const entry = usePendingUpload(message);
   const isServerMessage = !message.sendStatus && !isOptimisticMessageId(message.id);
   // The message became real without its uploads hearing about it (a late echo): start them now (as the old chat).
@@ -490,7 +490,12 @@ function Uploads({ message }: { message: Message }): JSX.Element | null {
           progress={file.status === 'failed' ? undefined : file.status === 'attaching' ? 100 : Math.round(file.progress * 100)}
           error={file.status === 'failed' ? (file.error ? `Upload failed: ${file.error}` : 'Upload failed') : undefined}
           onRetry={file.status === 'failed' ? () => void retryAttachment(entry.clientId, file.localId) : undefined}
-          onRemove={() => void removeAttachment(entry.clientId, file.localId)}
+          // Only where `removeAttachment` acts.
+          onRemove={
+            file.status === 'failed' || file.status === 'uploading'
+              ? () => void removeAttachment(entry.clientId, file.localId)
+              : undefined
+          }
         />
       ))}
     </>
