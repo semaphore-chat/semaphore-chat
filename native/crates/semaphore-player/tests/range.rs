@@ -532,9 +532,9 @@ fn first_failure(rt: &tokio::runtime::Runtime, opener: Opener, size: u64) -> Pla
     );
     player.play();
     loop {
-        match rx.recv_timeout(Duration::from_secs(15)).expect("a failure") {
-            PlayerEvent::State(PlaybackState::Failed(error)) => return error,
-            _ => {}
+        let event = rx.recv_timeout(Duration::from_secs(15)).expect("a failure");
+        if let PlayerEvent::State(PlaybackState::Failed(error)) = event {
+            return error;
         }
     }
 }
