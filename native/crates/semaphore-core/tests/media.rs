@@ -749,6 +749,20 @@ async fn a_share_that_ends_on_its_own_turns_off() {
 }
 
 #[tokio::test]
+async fn a_camera_the_engine_takes_away_turns_off_and_says_why() {
+    let rig = in_call(&["me"]).await;
+    rig.core.set_camera(true).await.unwrap();
+    rig.core.ingest_media(CALL, sending(true, false));
+    let mut lost = sending(false, false);
+    lost.local.camera = failed("the camera was not published again");
+    rig.core.ingest_media(CALL, lost);
+    assert_eq!(
+        local(&rig).camera,
+        failed("the camera was not published again")
+    );
+}
+
+#[tokio::test]
 async fn a_report_from_before_a_start_finished_does_not_undo_it() {
     let rig = in_call(&["me"]).await;
     rig.core.ingest_media(CALL, sending(false, false));

@@ -110,6 +110,30 @@ async fn holds(what: &str, hold: Duration, mut check: impl FnMut() -> bool) {
     }
 }
 
+/// Polls `read` until it stays `expected`, and steady, for three of the tap's windows, and returns
+/// the last reading.
+async fn level(what: &str, read: impl Fn() -> f64, expected: &dyn Fn(f64) -> bool) -> f64 {
+    let started = Instant::now();
+    let mut run: Option<(Instant, f64)> = None;
+    let mut last = 0.0;
+    while started.elapsed() < WAIT {
+        last = read();
+        run = match run {
+            _ if !expected(last) => None,
+            Some((since, first)) if (last - first).abs() <= first * 0.05 + 1.0 => {
+                if since.elapsed() >= Duration::from_millis(600) {
+                    println!("{what}: {last:.0}");
+                    return last;
+                }
+                Some((since, first))
+            }
+            _ => Some((Instant::now(), last)),
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("{what}: not held after {WAIT:?}, last read {last:.0}");
+}
+
 macro_rules! server {
     () => {
         match std::env::var("LK_URL") {
@@ -254,36 +278,29 @@ async fn per_user_volume_scales_one_person_and_survives_a_republish() {
         c.tap.rms_at(523.0) > HEARD_RMS && c.tap.rms_at(743.0) > HEARD_RMS
     })
     .await;
-    let settle = Duration::from_secs(1);
-
-    let measure = async |hz: f64| {
-        // Lets the 200 ms window fill with audio at the new gain. It's a measurement window, not a
-        // wait for anything to happen.
-        tokio::time::sleep(settle).await;
-        c.tap.rms_at(hz)
+    // A level is a run of 200 ms windows that agree: one gap in the received audio, on a busy
+    // machine, lowers only the window it is in.
+    let measure = async |hz: f64, what: &str, expected: &dyn Fn(f64) -> bool| {
+        // Lets the window fill with audio at the new gain: an unchanged level is only unchanged
+        // once that has had time to show.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        level(what, || c.tap.rms_at(hz), expected).await
     };
-    let full = measure(523.0).await;
-    let b_full = measure(743.0).await;
+    let full = measure(523.0, "a at 100%", &|rms| rms > HEARD_RMS).await;
+    let b_full = measure(743.0, "b at 100%", &|rms| rms > HEARD_RMS).await;
 
     c.engine.set_participant_volume("a", 50);
-    let half = measure(523.0).await;
-    println!("a at 100% {full:.0}, 50% {half:.0}");
-    assert!((half / full - 0.5).abs() < 0.12, "{half} vs {full}");
-    let b_now = measure(743.0).await;
-    assert!(
-        (b_now / b_full - 1.0).abs() < 0.12,
-        "b moved: {b_now} vs {b_full}"
-    );
+    measure(523.0, "a at 50%", &|half| (half / full - 0.5).abs() < 0.12).await;
+    measure(743.0, "b unmoved", &|b| (b / b_full - 1.0).abs() < 0.12).await;
 
     c.engine.set_participant_volume("a", 200);
-    let double = measure(523.0).await;
-    println!("a at 200% {double:.0}");
-    assert!((double / full - 2.0).abs() < 0.3, "{double} vs {full}");
+    measure(523.0, "a at 200%", &|double| {
+        (double / full - 2.0).abs() < 0.3
+    })
+    .await;
 
     c.engine.set_participant_volume("a", 0);
-    let zero = measure(523.0).await;
-    println!("a at 0% {zero:.0}");
-    assert!(zero < SILENT_RMS);
+    measure(523.0, "a at 0%", &|zero| zero < SILENT_RMS).await;
 
     // The same person's new track, here a leave and a join, keeps the choice.
     a.engine.disconnect().await;

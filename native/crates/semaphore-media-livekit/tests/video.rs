@@ -569,6 +569,63 @@ async fn what_the_room_forbids_is_refused_and_reported() {
     assert!(!local.may_camera && local.may_share, "{local:?}");
 }
 
+/// The camera is off for good: its device released, the reason reported, nothing published.
+async fn camera_is_off_saying(url: &str, room: &str, me: &Peer, why: &str) {
+    let off = LocalShare::Failed {
+        message: why.into(),
+    };
+    eventually("our camera shows as off", WAIT, || {
+        me.snapshot().voice.local.camera == off
+    })
+    .await;
+    assert!(me.sources.last_camera().unwrap().stopped());
+    eventually("the server has no camera of ours", WAIT, || {
+        me.me().camera.is_none() && server_api::track_sids(url, room, "sender", "CAMERA").is_empty()
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_whose_right_is_withdrawn_is_turned_off_and_says_so() {
+    let url = server!();
+    let room = room_name("revoked");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE"]);
+    camera_is_off_saying(&url, &room, &me, "you can't use video in this channel").await;
+    // The right back: the camera stays off until it is asked for.
+    server_api::update_publish_grant(&url, &room, "sender", true, &["MICROPHONE", "CAMERA"]);
+    eventually("we may again", WAIT, || {
+        me.snapshot().voice.local.may_camera
+    })
+    .await;
+    assert_ne!(me.snapshot().voice.local.camera, LocalShare::On);
+    me.engine.set_camera(true).await.expect("a retry starts");
+    assert_eq!(me.snapshot().voice.local.camera, LocalShare::On);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_a_rejoin_cannot_publish_is_turned_off_and_says_so() {
+    let url = server!();
+    let room = room_name("norepublish");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    me.engine.fail_next_camera_republish_for_test();
+    me.engine.drop_room_for_test();
+    eventually("we rejoined", WAIT, || me.snapshot().rejoins == 1).await;
+    camera_is_off_saying(&url, &room, &me, "the camera was not published again").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_camera_the_sdk_cannot_publish_again_is_turned_off_and_says_so() {
+    let url = server!();
+    let room = room_name("sdkrepublish");
+    let me = Peer::join(&url, &room, "sender").await;
+    me.engine.set_camera(true).await.unwrap();
+    me.engine.reconnect_without_camera_for_test().await;
+    camera_is_off_saying(&url, &room, &me, "the camera was not published again").await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn leaving_stops_both() {
     let url = server!();
