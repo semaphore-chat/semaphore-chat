@@ -110,6 +110,7 @@ describe('a new worker taking control of a tab that loaded without one', () => {
     await applyUpdate();
     await applyUpdate();
     takeControl();
+    expect(reload).toHaveBeenCalledTimes(1);
     takeControl();
     // Where the plugin calls it too
     options().onNeedReload();
