@@ -39,6 +39,19 @@ class FakePeerConnection : PeerConnection(NativePeerConnectionFactory { 0L }) {
         observers.forEach { it.onSetSuccess() }
     }
 
+    /** While set, [setLocalDescription] keeps its observer until [completeHeldLocalDescriptions]. */
+    @Volatile
+    var holdLocalDescriptions = false
+    private val heldLocal = mutableListOf<SdpObserver>()
+
+    val heldLocalDescriptions: Int
+        get() = synchronized(heldLocal) { heldLocal.size }
+
+    fun completeHeldLocalDescriptions() {
+        val observers = synchronized(heldLocal) { heldLocal.toList().also { heldLocal.clear() } }
+        observers.forEach { it.onSetSuccess() }
+    }
+
     private var local: SessionDescription? = null
     private var remote: SessionDescription? = null
     private var state = SignalingState.STABLE
@@ -52,7 +65,7 @@ class FakePeerConnection : PeerConnection(NativePeerConnectionFactory { 0L }) {
     override fun setLocalDescription(observer: SdpObserver, sdp: SessionDescription) {
         local = sdp
         state = next(state, sdp.type, remote = false)
-        observer.onSetSuccess()
+        if (holdLocalDescriptions) synchronized(heldLocal) { heldLocal += observer } else observer.onSetSuccess()
     }
 
     override fun setRemoteDescription(observer: SdpObserver, sdp: SessionDescription) {

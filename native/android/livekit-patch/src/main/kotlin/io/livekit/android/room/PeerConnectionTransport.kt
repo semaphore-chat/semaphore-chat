@@ -16,7 +16,9 @@
 
 // Modified by the Semaphore Chat authors: livekit/client-sdk-android#1091 applied to the v2.31.0
 // file (native/android/livekit-patch/livekit-pr-1091.patch), three isClosed() re-checks after the
-// SDP waits. See native/android/README.md, "LiveKit patch".
+// SDP waits; then the PeerConnectionTransport part of livekit/client-sdk-android#1097
+// (livekit-pr-1097.patch), an offer that a newer negotiation request can no longer cancel before it
+// is sent. See native/android/README.md, "LiveKit patch".
 
 package io.livekit.android.room
 
@@ -48,11 +50,13 @@ import io.livekit.android.webrtc.peerconnection.executeBlockingOnRTCThread
 import io.livekit.android.webrtc.peerconnection.launchBlockingOnRTCThread
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import livekit.org.webrtc.IceCandidate
 import livekit.org.webrtc.MediaConstraints
 import livekit.org.webrtc.PeerConnection
@@ -237,11 +241,18 @@ constructor(
         return initialOffer != null
     }
 
+    /**
+     * Creates and sends an offer after a short wait. A request made during the wait replaces
+     * the earlier one.
+     *
+     * A request also cancels the job of the one before it, so the offer itself runs outside
+     * that cancellation: an offer that is set as the local description but not sent leaves the
+     * signaling state at have-local-offer with no answer to come, and every later offer waits
+     * on that answer.
+     */
     val negotiate = debounce<MediaConstraints?, Unit>(20, coroutineScope) {
-        if (it != null) {
-            createAndSendOffer(it)
-        } else {
-            createAndSendOffer()
+        withContext(NonCancellable) {
+            createAndSendOffer(it ?: MediaConstraints())
         }
     }
 
@@ -312,6 +323,9 @@ constructor(
                 }
                 if (currentOfferId > offerId) {
                     LKLog.i { "createAndSendOffer: simultaneous offer attempt? current: $currentOfferId, offer attempt: $offerId" }
+                    return
+                }
+                if (isClosed()) {
                     return
                 }
                 listener.onOffer(sdp, offerId)

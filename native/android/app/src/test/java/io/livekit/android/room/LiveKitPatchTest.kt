@@ -90,6 +90,12 @@ class LiveKitPatchTest {
         }
     }
 
+    private suspend fun awaitHeldLocalDescription() {
+        withTimeout(5_000) {
+            while (pc.heldLocalDescriptions == 0) delay(5)
+        }
+    }
+
     private fun iceRestart() = MediaConstraints().apply {
         mandatory.add(MediaConstraints.KeyValuePair(MediaConstraintKeys.ICE_RESTART, MediaConstraintKeys.TRUE))
     }
@@ -163,6 +169,52 @@ class LiveKitPatchTest {
         delay(300)
 
         assertEquals("offers created on the disposed PeerConnection", 0, pc.offersAfterDispose)
+    }
+
+    /**
+     * A second negotiation request while libwebrtc is still setting the first one's offer, as a
+     * join makes (the data channels ask, then the join itself): the offer must still go out, and
+     * the second one after its answer. Unpatched, the request cancels the first one's job between
+     * the two, and nothing this connection publishes ever reaches the server (#1303).
+     */
+    @Test
+    fun aRequestWhileAnOfferIsBeingSetStillSendsThatOffer() = runBlocking {
+        pc.holdLocalDescriptions = true
+        transport.negotiate(null)
+        awaitHeldLocalDescription()
+        assertEquals(PeerConnection.SignalingState.HAVE_LOCAL_OFFER, pc.signalingState())
+
+        transport.negotiate(null)
+        pc.holdLocalDescriptions = false
+        pc.completeHeldLocalDescriptions()
+
+        awaitOffers(1)
+        transport.setRemoteDescription(answer(), 1)
+        awaitOffers(2)
+    }
+
+    /** The control: the same two requests, the second one inside the first one's 20 ms wait. */
+    @Test
+    fun twoRequestsWithinTheWaitSendOneOffer() = runBlocking {
+        transport.negotiate(null)
+        transport.negotiate(null)
+
+        awaitOffers(1)
+        delay(100)
+        assertEquals("offers sent", 1, synchronized(listener.offers) { listener.offers.size })
+    }
+
+    @Test
+    fun anOfferBeingSetWhenTheTransportClosesIsNotSent() = runBlocking {
+        pc.holdLocalDescriptions = true
+        transport.negotiate(null)
+        awaitHeldLocalDescription()
+
+        transport.close()
+        pc.completeHeldLocalDescriptions()
+        delay(300)
+
+        assertEquals("offers sent from a closed transport", 0, synchronized(listener.offers) { listener.offers.size })
     }
 
     private companion object {
