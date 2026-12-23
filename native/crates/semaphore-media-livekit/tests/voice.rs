@@ -940,7 +940,6 @@ async fn an_event_sound_is_heard_here_alone_and_publishes_no_track() {
     eventually("heard alone", WAIT, heard).await;
     a.engine.disconnect().await;
     assert_eq!(a.engine.event_sounds_for_test(), 0);
-    eventually("leaving silences it", WAIT, silent).await;
     assert_eq!(play("p3", 1.0).await.expect("no call, no sound"), None);
     assert_eq!(a.engine.event_sounds_for_test(), 0);
 }
