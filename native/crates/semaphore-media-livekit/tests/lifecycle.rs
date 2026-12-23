@@ -708,3 +708,50 @@ async fn a_move_from_a_listen_only_room_joins_with_the_mic_asked_for() {
         .expect("joins B");
     assert_in_call(&url, &b, &me, &in_b).await;
 }
+
+/// A play's publish still unanswered on the dropped room (up to 10 s) doesn't hold up the rejoin,
+/// which publishes the soundboard's track itself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_soundboard_publish_pending_in_a_dropped_room_does_not_hold_up_the_rejoin() {
+    let url = server!();
+    let room = room_name("soundboard-rejoin");
+    let _them = listener(&url, &room).await;
+    let me = Peer::new(MY_HZ);
+    me.join(&url, &room, "me").await.unwrap();
+    let hold = me.engine.hold_for_test(TestPoint::SoundboardPublish);
+    let engine = me.engine.clone();
+    let play = tokio::spawn(async move { engine.play_soundboard("s".into(), silent_wav()).await });
+    within("the soundboard's publish", hold.entered)
+        .await
+        .unwrap();
+    me.engine.drop_room_for_test();
+    eventually("we rejoined", || {
+        me.engine.snapshot().rejoins == 1 && me.status() == VoiceStatus::Connected
+    })
+    .await;
+    let _ = hold.release.send(());
+    assert!(within("the play", play).await.unwrap().is_err());
+    // One track, in the room we are in.
+    eventually("the soundboard is published once", || {
+        published(&url, &room)
+            .is_some_and(|tracks| tracks.iter().filter(|track| *track == "UNKNOWN").count() == 1)
+    })
+    .await;
+}
+
+/// 100 ms of silence: 48 kHz, mono, 16-bit.
+fn silent_wav() -> Vec<u8> {
+    let data = 9600u32;
+    let mut wav = Vec::from(*b"RIFF");
+    wav.extend((36 + data).to_le_bytes());
+    wav.extend(b"WAVEfmt ");
+    wav.extend(16u32.to_le_bytes());
+    wav.extend([1, 0, 1, 0]);
+    wav.extend(48_000u32.to_le_bytes());
+    wav.extend(96_000u32.to_le_bytes());
+    wav.extend([2, 0, 16, 0]);
+    wav.extend(b"data");
+    wav.extend(data.to_le_bytes());
+    wav.resize(44 + data as usize, 0);
+    wav
+}

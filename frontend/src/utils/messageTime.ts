@@ -49,6 +49,18 @@ export function formatMessageTime(value: DateInput, now: Date = new Date(), loca
   return date.toLocaleDateString(locale, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
+/** A moment as a list writes it: "4:12 PM" today, then "Yesterday", "Sep 20", "Dec 31, 2025". */
+export function formatListTime(value: DateInput, now: Date = new Date(), locale?: string): string {
+  const date = toDate(value);
+  if (isSameDay(date, now)) return formatClockTime(date, locale);
+  if (isYesterday(date, now)) return 'Yesterday';
+  return date.toLocaleDateString(locale, {
+    month: 'short',
+    day: 'numeric',
+    ...(date.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }),
+  });
+}
+
 /** Label for a day separator: "Today", "Yesterday", "Friday, September 18" (+ year when not this year). */
 export function formatDaySeparator(value: DateInput, now: Date = new Date(), locale?: string): string {
   const date = toDate(value);

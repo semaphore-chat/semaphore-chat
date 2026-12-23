@@ -132,6 +132,8 @@ function makeConversation(overrides: Record<string, unknown> = {}) {
       onVisibleRangeChange: () => undefined,
     },
     jump: { shown: false, newCount: 0, onJump: () => undefined },
+    unreadBar: null,
+    clearDivider: null,
     typingUserIds: [],
     announcement: '',
     ...overrides,
@@ -483,6 +485,34 @@ describe('DmConversation', () => {
     setCall({ mode: 'inCall' });
     show('dm-a');
     expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'split');
+  });
+
+  const unreadConversation = () => {
+    const onMarkRead = vi.fn(() => Promise.resolve(true));
+    const clearDivider = vi.fn();
+    state.conversations['dm-a'] = makeConversation({
+      orderedMessages: [dmMessage('m-1', 'are you coming friday?')],
+      unreadBar: { label: '2 new messages', onJump: () => undefined, onMarkRead },
+      clearDivider,
+    });
+    return { onMarkRead, clearDivider };
+  };
+
+  it('Escape marks the unread bar read in a DM', async () => {
+    const { onMarkRead } = unreadConversation();
+    const { user } = setup();
+    await user.keyboard('{Escape}');
+    expect(onMarkRead).toHaveBeenCalledTimes(1);
+  });
+
+  it('Escape leaves the unread bar alone while the call fills the pane', async () => {
+    const { onMarkRead, clearDivider } = unreadConversation();
+    setCall({ mode: 'inCall' });
+    const { user } = setup();
+    expect(screen.getByTestId('dm-inline-call')).toHaveAttribute('data-size', 'full');
+    await user.keyboard('{Escape}');
+    expect(onMarkRead).not.toHaveBeenCalled();
+    expect(clearDivider).not.toHaveBeenCalled();
   });
 
   it('a failed start says so in a danger toast', async () => {

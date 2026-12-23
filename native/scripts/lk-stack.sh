@@ -85,21 +85,24 @@ save() {
 # A participant that publishes audio, for a call's subscribe side: the CLI publishes a file as its
 # microphone and keeps the room, and the 30-minute tone outlasts the whole device-test run.
 join-demo() {
-  local room="${1:?room}" who="${2:-demo}"
-  docker rm -f "$NAME-demo" >/dev/null 2>&1 || true
-  docker run -d --name "$NAME-demo" --network semaphore-test \
-    -v "$ROOT/native/fixtures/media:/fixtures:ro" "$CLI_IMAGE" \
-    --url "ws://$NAME:7880" --api-key "$KEY" --api-secret "$SECRET" \
-    room join --identity "$who" --publish-demo --publish /fixtures/call-tone.ogg "$room" >/dev/null
+  local room="${1:?room}" who="${2:-demo}" attempt
   # Joined means it is in the room before the caller's test looks for it; a CLI that exits (a
-  # missing file, a refused join) is reported now, not as a test timeout later.
-  for _ in $(seq 1 40); do
-    docker logs "$NAME-demo" 2>&1 | grep -q 'connected to room' && return 0
-    docker ps --filter "name=$NAME-demo" --format '{{.Names}}' | grep -q . || break
-    sleep 0.25
+  # missing file, a refused join) is reported now, not as a test timeout later. It is started again
+  # twice: on a busy CI runner one join can time out, and the CLI does not try again.
+  for attempt in 1 2 3; do
+    docker rm -f "$NAME-demo" >/dev/null 2>&1 || true
+    docker run -d --name "$NAME-demo" --network semaphore-test \
+      -v "$ROOT/native/fixtures/media:/fixtures:ro" "$CLI_IMAGE" \
+      --url "ws://$NAME:7880" --api-key "$KEY" --api-secret "$SECRET" \
+      room join --identity "$who" --publish-demo --publish /fixtures/call-tone.ogg "$room" >/dev/null
+    for _ in $(seq 1 40); do
+      docker logs "$NAME-demo" 2>&1 | grep -q 'connected to room' && return 0
+      docker ps --filter "name=$NAME-demo" --format '{{.Names}}' | grep -q . || break
+      sleep 0.25
+    done
+    docker logs "$NAME-demo" >&2 || true
+    echo "lk-stack: the demo participant did not join $room (attempt $attempt of 3)" >&2
   done
-  docker logs "$NAME-demo" >&2 || true
-  echo "lk-stack: the demo participant did not join $room" >&2
   return 1
 }
 

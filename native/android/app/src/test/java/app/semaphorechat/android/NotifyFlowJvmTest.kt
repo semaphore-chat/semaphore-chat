@@ -7,6 +7,8 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.Load
+import app.semaphorechat.android.screens.CommunityChannels
 import java.net.HttpURLConnection
 import java.net.URI
 import java.nio.ByteBuffer
@@ -182,12 +184,17 @@ class NotifyFlowJvmTest {
             // Muted: #memes raises nothing; #general's marker after it does.
             runBlocking { core.setChannelNotifyLevel(memes, NotifyLevel.MUTED) }
             until("#memes muted") { core.channelNotifyLevel(memes).effective == NotifyLevel.MUTED }
+            // The channel list dims it, and it alone.
+            val listed = store.watch(community)
+            fun dimmed() = (listed.value as? Load.Ready<CommunityChannels>)?.value?.text?.filter { it.muted }?.map { it.id }
+            until("#memes dimmed in the list") { dimmed() == listOf(memes) }
             val before = notifier.shown.size
             mention(memes, me, "muted here")
             mention(general, me, "the second marker")
             until("the second marker") { notifier.shown.size > before && tags().last() == "channel:$general" }
             assertEquals("nothing from the muted channel", listOf("channel:$general"), tags().drop(before))
             runBlocking { core.setChannelNotifyLevel(memes, null) }
+            until("#memes undimmed") { dimmed() == emptyList<String>() }
 
             // Signing out clears what was shown (the cold start's own clear is the first, if any).
             val clearedBefore = notifier.cleared

@@ -32,10 +32,10 @@ import uniffi.semaphore.VoiceStatus
  * Joins the LiveKit stack's room [RUNS] times on one session, unmuted, and checks every join's
  * microphone reaches LiveKit (#1303).
  *
- * In CI a call sometimes never negotiated its sending (publisher) connection: its first offer went
- * out before the server's first offer to the receiving connection was handled, no answer was ever
- * applied, the connection stayed in `have-local-offer` and every later publish (the camera in
- * `DeviceVoiceTest.cameraPublishesWhenTurnedOn`) waited behind it. This loop joins the way the app
+ * In CI a call sometimes never negotiated its sending (publisher) connection: it set its first offer
+ * and never sent it, so it stayed in `have-local-offer` and every later publish waited behind it
+ * (livekit/client-sdk-android#1088, patched: native/android/README.md, "LiveKit patch").
+ * This loop joins the way the app
  * does (core's `joinVoiceWith`, one gateway and LiveKit room for the session), and for each join
  * logs under [TAG] whether our MICROPHONE track reached the server, how long it took, which
  * connection changed state first, and what the sending connection was left doing.

@@ -124,6 +124,12 @@ private fun Lounge(
     menuActions = CommunityMenuActions(onInvite = none, onSettings = none, onCreateChannel = none, onMarkRead = none, onNotifications = none),
 )
 
+private fun mutedHome(vararg ids: String) = CommunityHomeModel(
+    LUMEN,
+    Load.Ready(LUMEN_CHANNELS.copy(text = LUMEN_CHANNELS.text.map { it.copy(muted = it.id in ids) })),
+    online = 12,
+)
+
 /** The server's refusal when the owner leaves (`MembershipService.remove`). */
 private const val OWNER_CANT_LEAVE = "The owner can't leave the community. Transfer ownership first, or delete the community."
 
@@ -278,6 +284,17 @@ val SCREEN_STORIES: List<Story> = listOf(
                 ),
             ),
         )
+    },
+    // #1237: muted channels are dimmed with no unread mark; a mention keeps its badge.
+    Story("screen-lounge-muted") {
+        Lounge(home = mutedHome("ch-general", "ch-dev", "ch-design"))
+    },
+    Story("screen-lounge-muted-selected") {
+        WideLounge(home = mutedHome("ch-general", "ch-dev", "ch-design"), selectedChannelId = "ch-general")
+    },
+    // Every channel muted, as under a default level of Nothing.
+    Story("screen-lounge-muted-all") {
+        Lounge(home = mutedHome(*LUMEN_CHANNELS.text.map { it.id }.toTypedArray()))
     },
     Story("screen-lounge-many-communities") {
         val many = (1..12).map { CommunitySummary("c$it", "Community $it", mentions = if (it == 4) 7 else 0, unread = it % 2 == 0) }

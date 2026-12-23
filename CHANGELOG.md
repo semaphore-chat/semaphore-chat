@@ -155,6 +155,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 
 #### Android app
 
+- **Joining a call no longer sometimes leaves you unheard.** Your microphone, camera and screen share could reach nobody for the whole call while the app showed the mic on; only leaving and joining again helped. (#1555)
 - **Chats you leave while they load no longer come back empty** ("No messages yet"), or stop counting as open while you read them. (#1523)
 - **Mic, camera and screen share come back as you left them** after a dropped connection. (#1467)
 - **Notifications and calls:** Reply and Mark as read work after a failed start, push stays on after a storage error, and incoming calls ring and clear correctly. (#1469)
@@ -166,6 +167,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 #### Development
 
 - Tests and docs: flaky and out-of-date tests fixed, and the 0.14.1 changelog. (#1472, #1511, #1517, #1508, #1528)
+- The release page and README put the native apps first. (#1553)
 
 ## [0.14.1] - 2026-12-22
 

@@ -41,6 +41,7 @@ import uniffi.semaphore.BrowserSignInView
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
+import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.CommunityRow
 import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
@@ -297,7 +298,16 @@ class CoreStore(
         // the entry is stored: that burst found no entry and skipped it, so the first value would
         // stay stale until a later event. Re-read on the collector, after that burst.
         if (created) onCollector { channelStates[communityId]?.let { it.value = readChannels(communityId) } }
+        loadChannelLevels(communityId)
         return state
+    }
+
+    /**
+     * Core reads the levels that dim muted channels, once per community per session; nothing until
+     * the channel list is in, so its arrival asks again.
+     */
+    private fun loadChannelLevels(communityId: String) {
+        scope.launch { core.loadChannelLevels(communityId) }
     }
 
     /**
@@ -958,6 +968,7 @@ class CoreStore(
         val everything = requested || only.any { it == null }
         val ids = if (everything) channelStates.keys.toSet() else only.filterNotNull().toSet()
         ids.forEach { id -> channelStates[id]?.let { it.value = readChannels(id) } }
+        only.filterNotNull().toSet().forEach { id -> if (channelStates.containsKey(id)) loadChannelLevels(id) }
         // The names' colours: only when the role styles changed, as `author_colours` copies them all.
         val stylesTouched = views.mapNotNull { (it as? ViewKey.RoleStyles)?.communityId }.toSet()
         authorColourStates.forEach { (id, state) ->
@@ -1013,11 +1024,15 @@ class CoreStore(
         val state = core.loadState(ViewKey.Channels(communityId))
         val rows = core.channels(communityId)
         return when (state) {
-            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows))
-            LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows))
-            LoadState.Ready -> Load.Ready(channelsOf(rows))
+            is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(channelsOf(rows, ::isMuted))
+            LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(channelsOf(rows, ::isMuted))
+            LoadState.Ready -> Load.Ready(channelsOf(rows, ::isMuted))
         }
     }
+
+    /** Core's rule for a muted channel (its own level, else the default, is Nothing), if the level is known. */
+    private fun isMuted(channelId: String): Boolean =
+        core.channelNotifyLevelKnown(channelId)?.effective == NotifyLevel.MUTED
 
     /**
      * The members once both they and the online map have loaded: until the map has, everyone but
@@ -1158,7 +1173,7 @@ class CoreStore(
         )
 
         /** Text channels, then voice rooms, each in core's order (by position). */
-        fun channelsOf(rows: List<ChannelRow>): CommunityChannels = CommunityChannels(
+        fun channelsOf(rows: List<ChannelRow>, muted: (String) -> Boolean = { false }): CommunityChannels = CommunityChannels(
             text = rows.filter { it.kind == ChannelKind.TEXT }.map { row ->
                 TextChannelItem(
                     id = row.id,
@@ -1170,6 +1185,7 @@ class CoreStore(
                     },
                     unread = row.unreadCount > 0u,
                     mentions = row.mentionCount.toInt(),
+                    muted = muted(row.id),
                 )
             },
             voice = rows.filter { it.kind == ChannelKind.VOICE }.map { row ->

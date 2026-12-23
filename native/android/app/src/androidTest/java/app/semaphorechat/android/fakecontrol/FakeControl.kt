@@ -19,12 +19,17 @@ private val REPEATABLE = setOf(
 
 private const val CONNECT_TIMEOUT_MS = 5_000
 
+/** A connection that never opened carried nothing, so any control may try it again. */
+private const val CONNECT_ATTEMPTS = 3
+
 // A control answers in milliseconds; the slack is for a loaded CI runner.
 private const val READ_TIMEOUT_MS = 15_000
 
 /**
- * Sends one control and returns the answer's body. A refusal is an [AssertionError]; a connection
- * that fails or stalls is an [IOException] after the timeout, once more only for [REPEATABLE] ones.
+ * Sends one control and returns the answer's body. A refusal is an [AssertionError]. A connection
+ * that doesn't open is tried [CONNECT_ATTEMPTS] times (the emulator's network can drop one on a
+ * loaded CI runner); one that stalls after that is an [IOException] after the timeout, once more
+ * only for [REPEATABLE] ones.
  */
 fun fakeControl(
     server: String,
@@ -32,6 +37,7 @@ fun fakeControl(
     json: String,
     connectTimeoutMs: Int = CONNECT_TIMEOUT_MS,
     readTimeoutMs: Int = READ_TIMEOUT_MS,
+    open: (InetSocketAddress, Int) -> Socket = ::openSocket,
 ): String {
     val url = URI(server)
     val body = json.toByteArray(Charsets.UTF_8)
@@ -42,8 +48,7 @@ fun fakeControl(
     var attempt = 1
     while (true) {
         val response = try {
-            Socket().use { socket ->
-                socket.connect(InetSocketAddress(url.host, url.port), connectTimeoutMs)
+            openWithRetry { open(InetSocketAddress(url.host, url.port), connectTimeoutMs) }.use { socket ->
                 socket.soTimeout = readTimeoutMs
                 socket.getOutputStream().apply {
                     write(head.toByteArray(Charsets.UTF_8))
@@ -66,4 +71,26 @@ fun fakeControl(
         }
         return response.substringAfter("\r\n\r\n")
     }
+}
+
+private fun openSocket(address: InetSocketAddress, timeoutMs: Int): Socket {
+    val socket = Socket()
+    try {
+        socket.connect(address, timeoutMs)
+    } catch (e: IOException) {
+        socket.close()
+        throw e
+    }
+    return socket
+}
+
+private fun openWithRetry(open: () -> Socket): Socket {
+    repeat(CONNECT_ATTEMPTS - 1) {
+        try {
+            return open()
+        } catch (_: IOException) {
+            // Tried again; the last attempt's error is the one thrown.
+        }
+    }
+    return open()
 }

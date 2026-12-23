@@ -82,6 +82,8 @@ fun ListRow(
     primaryColour: Color? = null,
     /** After the primary text, in the row's usual colour; the primary text cuts first. */
     primarySuffix: String? = null,
+    /** State words TalkBack says and nobody sees ("muted"). */
+    spokenState: String? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -133,6 +135,7 @@ fun ListRow(
                     if (busy) KitText.BUSY else null,
                     if (unread && !selected) "unread" else null,
                     trailingLabel,
+                    spokenState,
                 )
                 if (spoken.isNotEmpty()) stateDescription = spoken.joinToString(", ")
             }
