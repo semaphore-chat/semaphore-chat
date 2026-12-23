@@ -1180,3 +1180,78 @@ fn a_tiles_bars_and_watch_eye_say_what_they_are(cx: &mut TestAppContext) {
         assert_eq!(tip.as_deref(), Some(words), "{id}");
     }
 }
+
+/// One person with their camera on or off, playing a sound with a long name, muted.
+fn sounding(with_camera: bool) -> VoiceStageModel {
+    let mut model = sharing();
+    model.watched.clear();
+    let person = &mut model.voice.participants[0];
+    person.screen_share = None;
+    person.user.id = "u-pri".into();
+    person.muted = true;
+    person.camera = with_camera.then(|| VideoTrackView {
+        track_sid: "TR_cam".into(),
+        width: 640,
+        height: 480,
+    });
+    model.voice.sounds_playing = vec![semaphore_core::model::PlayingSoundView {
+        play_id: "p1".into(),
+        user_id: "u-pri".into(),
+        name: "A sound with a really long name that goes on and on".into(),
+        emoji: None,
+    }];
+    model
+}
+
+/// The badge comes after what the stage puts at the tile's top left, never under it, and stays
+/// clear of the status marks and on the picture.
+fn assert_badge_clear(cx: &mut TestAppContext, open: &Open, tile: &str, row: &[String]) {
+    cx.update_window(open.window, |_, window, _| {
+        let badge = window.find("media-sound").bounds();
+        let media = window.find(format!("tile-{tile}-media")).bounds();
+        for id in row {
+            let item = window.find(id.clone()).bounds();
+            assert!(!item.intersects(&badge), "{id} {item:?} covers {badge:?}");
+            assert!(item.right() <= badge.left(), "{id} is not before the badge");
+        }
+        let marks = window.find("media-status").bounds();
+        assert!(!marks.intersects(&badge), "{marks:?} covers {badge:?}");
+        assert!(badge.left() >= media.left() && badge.right() <= media.right());
+    })
+    .expect("window");
+}
+
+#[gpui_kit::test]
+fn a_sound_badge_is_not_covered_by_a_lone_cameras_buttons(cx: &mut TestAppContext) {
+    for width in [1000., 390.] {
+        let mut model = sounding(true);
+        model.watched.insert(Watch::new("pri", StreamKind::Camera));
+        let open = open_sized(cx, model, width, 700.);
+        let stage = stage_of(&open, cx);
+        cx.update(|cx| {
+            stage.update(cx, |stage, cx| {
+                stage.set_hovered(Some("pri-camera".into()), cx)
+            })
+        });
+        draw(cx, open.window);
+        let row = ["unwatch", "fill"].map(|id| format!("tile-pri-camera-{id}"));
+        assert_badge_clear(cx, &open, "pri-camera", &row);
+    }
+}
+
+#[gpui_kit::test]
+fn a_sound_badge_is_not_covered_by_the_watch_eye_or_the_bars(cx: &mut TestAppContext) {
+    let mut model = sounding(true);
+    model.quality.insert("pri".into(), QualityLevel::Poor);
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    let row = ["watch-mark", "quality"].map(|id| format!("tile-pri-camera-{id}"));
+    assert_badge_clear(cx, &open, "pri-camera", &row);
+
+    let mut model = sounding(false);
+    model.quality.insert("pri".into(), QualityLevel::Poor);
+    let open = open_with(cx, model);
+    draw(cx, open.window);
+    let row = ["tile-pri-avatar-quality".to_owned()];
+    assert_badge_clear(cx, &open, "pri-avatar", &row);
+}

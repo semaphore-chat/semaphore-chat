@@ -36,7 +36,7 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NAME="${LK_STACK_NAME:-native-spike-livekit}"
 PORT_START=51000
 # The same tags as docker-compose.yml's server and the CLI verified for this spike.
-SERVER_IMAGE=livekit/livekit-server:v1.13.7
+SERVER_IMAGE=livekit/livekit-server:v1.14.1
 CLI_IMAGE=livekit/livekit-cli@sha256:04eff828f8edd810b996c18456a6260ba0698a60f8ea309d0f015c2b09696413
 KEY=devkey
 SECRET=secret-that-is-at-least-32-characters-long

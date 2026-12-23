@@ -54,7 +54,8 @@ The sharer's frame rate also sets the track's content hint:
 
 The LiveKit SFU forwards video; it doesn't transcode. A viewer on a weak
 connection can only get a lower quality if the sharer also sends one, so every
-screen share is published with simulcast. Only the top layer is uncapped:
+screen share of 960 px or more on the long side is published with simulcast.
+Only the top layer is uncapped:
 
 | Layer | Size | Frame rate |
 |-------|------|------------|
@@ -62,8 +63,17 @@ screen share is published with simulcast. Only the top layer is uncapped:
 | middle (`h`) | 1/2 | up to 30 |
 | low (`q`) | 1/4 | up to 15 |
 
-For example, 4K60 is sent as 2160p60, 1080p30 and 540p15. Captures under
-960 px on the long side get two layers: full size and half size.
+For example, 4K60 is sent as 2160p60, 1080p30 and 540p15.
+
+On the web and in the Electron app, a capture under 960 px on the long side (a
+small window, or the 480p choice) is sent as one stream, without simulcast. A
+viewer on a slow connection has no smaller layer to fall back to. The reason:
+with exactly two layers, which livekit-client would publish at these sizes,
+LiveKit never asks the sharer for the VP8 backup, so a viewer without H.264
+would see nothing ([livekit/livekit#5340](https://github.com/livekit/livekit/pull/5340)).
+The size is read when the share starts. A window resized later keeps the same
+setting; one that shrinks below 960 px loses the backup again if the call has to
+reconnect from scratch, until the user shares it anew.
 
 On the viewing side:
 

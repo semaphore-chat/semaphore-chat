@@ -795,3 +795,24 @@ async fn a_new_token_changes_whether_the_calls_sounds_are_events() {
     wait(10).await;
     assert_eq!(calls(&rig, "event"), ["event p2 bob f1 3"]);
 }
+
+/// Deleted while it plays, my sound is still playing for everyone: it stays stoppable.
+#[tokio::test(start_paused = true)]
+async fn my_deleted_sound_stays_stoppable() {
+    let rig = joined(NEW, 100).await;
+    answer_play(&rig, "event");
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    // The list the server gives from now on lacks it.
+    rig.backend
+        .w4
+        .answer("sounds", json!([sound_json(S2, "f2")]));
+    rig.core.ingest(event(
+        "soundboardSoundDeleted",
+        json!({ "communityId": COMMUNITY, "soundId": S1 }),
+    ));
+    wait(10).await;
+    let board = rig.core.soundboard(COMMUNITY.into());
+    assert!(board.sounds.iter().all(|sound| sound.id != S1), "deleted");
+    assert_eq!(board.playing.as_deref(), Some(S1));
+}

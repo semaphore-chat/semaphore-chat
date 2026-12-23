@@ -81,7 +81,7 @@ video:
   codec_regression_threshold: 1
 keys:
   $KEY: $SECRET
-" livekit/livekit-server:v1.13.7 >/dev/null
+" livekit/livekit-server:v1.14.1 >/dev/null
 docker run -d --name $P-redis --network host redis:7-alpine redis-server --port $REDIS_PORT --save '' >/dev/null
 wait_for livekit 60 curl -sf http://127.0.0.1:$LK_PORT
 wait_for redis 30 rcli PING

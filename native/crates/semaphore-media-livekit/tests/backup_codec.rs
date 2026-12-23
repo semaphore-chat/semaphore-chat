@@ -26,10 +26,12 @@ mod token;
 use livekit::options::{
     BackupCodecPolicy, TrackPublishOptions, VideoCodec, VideoEncoding, VideoPreset,
 };
-use livekit::prelude::TrackSid;
+use livekit::prelude::{RemoteTrackPublication, TrackSid};
 use livekit::rtc_engine::SimulateScenario;
 use livekit::rtc_engine::receive_codec_filter;
-use livekit::track::{LocalTrack, LocalVideoTrack, RemoteTrack, RemoteVideoTrack, TrackSource};
+use livekit::track::{
+    LocalTrack, LocalVideoTrack, RemoteTrack, RemoteVideoTrack, TrackSource, VideoQuality,
+};
 use livekit::webrtc::prelude::{RtcVideoSource, VideoResolution};
 use livekit::webrtc::stats::RtcStats;
 use livekit::webrtc::video_frame::{I420Buffer, VideoFrame, VideoRotation};
@@ -214,6 +216,31 @@ async fn vp8_pauses_when_its_last_viewer_leaves() {
     share.stop().await;
 }
 
+/// The layers under the 720p one in a two-layer share.
+const TWO_LAYERS: &[(u32, u64)] = &[(2, 700_000)];
+/// And in a three-layer share: quarter and half size.
+const THREE_LAYERS: &[(u32, u64)] = &[(4, 200_000), (2, 700_000)];
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_viewer_without_h264_chooses_among_three_layers() {
+    let url = needs!();
+    let room = room_name("three-layers");
+    let share = Share::with_layers(&url, &room, BackupCodecPolicy::Simulcast, THREE_LAYERS).await;
+    let viewer = Viewer::join(&url, &room, WITHOUT_H264).await;
+    viewer.decodes("vp8").await;
+    viewer.receives_width(WIDTH).await;
+    for (quality, width) in [
+        (VideoQuality::Low, WIDTH / 4),
+        (VideoQuality::Medium, WIDTH / 2),
+        (VideoQuality::High, WIDTH),
+    ] {
+        viewer.publication().set_video_quality(quality);
+        viewer.receives_width(width).await;
+    }
+    viewer.room.close().await.expect("viewer leaves");
+    share.stop().await;
+}
+
 /// A 720p screen share, H.264 with a VP8 backup, fed generated frames at 15 fps.
 struct Share {
     room: Room,
@@ -223,7 +250,18 @@ struct Share {
 }
 
 impl Share {
+    /// A two-layer share.
     async fn start(url: &str, room: &str, policy: BackupCodecPolicy) -> Self {
+        Self::with_layers(url, room, policy, TWO_LAYERS).await
+    }
+
+    /// A share with `lower` layers under the 720p one, as (scale down, max bitrate).
+    async fn with_layers(
+        url: &str,
+        room: &str,
+        policy: BackupCodecPolicy,
+        lower: &[(u32, u64)],
+    ) -> Self {
         let token = token::dev_token(room, "sharer", "Sharer");
         let mut options = RoomOptions::default();
         options.auto_subscribe = false;
@@ -250,7 +288,12 @@ impl Share {
                 max_bitrate: 2_500_000,
                 max_framerate: 15.0,
             }),
-            simulcast_layers: Some(vec![VideoPreset::new(WIDTH / 2, HEIGHT / 2, 700_000, 15.0)]),
+            simulcast_layers: Some(
+                lower
+                    .iter()
+                    .map(|&(by, bitrate)| VideoPreset::new(WIDTH / by, HEIGHT / by, bitrate, 15.0))
+                    .collect(),
+            ),
             ..Default::default()
         };
         room.local_participant()
@@ -350,6 +393,27 @@ impl Viewer {
             events,
             track,
         }
+    }
+
+    /// The share's publication, as this viewer sees it.
+    fn publication(&self) -> RemoteTrackPublication {
+        self.room
+            .remote_participants()
+            .values()
+            .find_map(|participant| participant.track_publications().remove(&self.track.sid()))
+            .expect("the share's publication")
+    }
+
+    /// Waits until the frames decoded are `width` wide.
+    async fn receives_width(&self, width: u32) {
+        eventually(&format!("frames {width} wide"), || async {
+            let stats = self.track.get_stats().await.expect("inbound stats");
+            stats.iter().any(|stat| {
+                matches!(stat, RtcStats::InboundRtp(inbound)
+                    if inbound.stream.kind == "video" && inbound.inbound.frame_width == width)
+            })
+        })
+        .await;
     }
 
     /// Waits for the share to be published again (a new sid) and watches that.

@@ -4,12 +4,12 @@
 //! The bar draws both from `VoiceStageModel::soundboard` and `soundboard_open`; the clicks go to
 //! `VoiceController::{toggle_soundboard, play_sound, retry_soundboard}`.
 
-use crate::kit::{Alert, Button, Severity, Spinner, Variant, text};
+use crate::kit::{Alert, Button, ButtonSize, Severity, Spinner, Surface, Variant, text};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
-use semaphore_core::model::{LoadState, SoundboardSound, SoundboardView};
+use semaphore_core::model::{LoadState, SoundboardBlocked, SoundboardSound, SoundboardView};
 use std::rc::Rc;
 
 pub const POPOVER_WIDTH: f32 = 320.;
@@ -23,15 +23,28 @@ type Action = Rc<dyn Fn(&mut Window, &mut App)>;
 pub struct SoundboardActions {
     /// `Core::play_sound(sound_id)`.
     pub on_play: Handler<String>,
+    /// Stop: `Core::stop_sound`.
+    pub on_stop: Action,
     /// The list failed: `Core::retry_failed`.
     pub on_retry: Action,
     /// A press outside or Escape.
     pub on_close: Action,
 }
 
+/// Why the board is off, as the web words it. `None` for no reason worth a line.
+pub fn blocked_reason(blocked: SoundboardBlocked) -> &'static str {
+    match blocked {
+        SoundboardBlocked::NotInCall => "Join the call to play sounds.",
+        SoundboardBlocked::Deafened => "Undeafen to play sounds.",
+        SoundboardBlocked::ServerMuted => "A moderator muted you, so you can't play sounds.",
+        SoundboardBlocked::CannotSpeak => "You can't speak here, so you can't play sounds.",
+    }
+}
+
 fn sound_tile(
     sound: &SoundboardSound,
-    starting: bool,
+    playing: bool,
+    disabled: bool,
     on_play: Handler<String>,
     cx: &App,
 ) -> impl IntoElement + use<> {
@@ -40,42 +53,47 @@ fn sound_tile(
     let hover_border = sem.role.accent;
     let hover_bg = sem.role.text.opacity(semaphore_design::lounge::STATE_HOVER);
     let id = sound.id.clone();
-    let label = if starting {
+    let label = if playing {
         format!("{} (playing)", sound.name)
     } else {
         format!("Play {}", sound.name)
     };
+    let label = if disabled {
+        format!("{label}, unavailable")
+    } else {
+        label
+    };
+    let ring = sem.role.focus;
     div()
         .id(SharedString::from(format!("sound-{}", sound.id)))
         .test_support()
         .role(Role::Button)
         .aria_label(label)
+        // Enter and Space press a focused tile, as a click does.
+        .tab_index(0)
+        .focus_visible(move |style| style.border_2().border_color(ring))
         .min_w_0()
         .h(px(64.))
         .px(px(4.))
         .rounded(px(4.))
         .border_1()
-        .border_color(if starting { sem.role.accent } else { border })
-        .when(starting, |tile| tile.bg(hover_bg))
+        .border_color(if playing { sem.role.accent } else { border })
+        .when(playing, |tile| tile.bg(hover_bg))
         .flex()
         .flex_col()
         .items_center()
         .justify_center()
         .gap(px(2.))
-        .cursor_pointer()
-        .hover(move |style| style.border_color(hover_border).bg(hover_bg))
-        .on_click(move |_, window, cx| on_play(id.clone(), window, cx))
-        .child(if starting {
-            div()
-                .h(px(30.))
-                .flex()
-                .items_center()
-                .child(
-                    Spinner::new(SharedString::from(format!("sound-busy-{}", sound.id)))
-                        .size(crate::kit::IconSize::Lg),
-                )
-                .into_any_element()
-        } else {
+        .map(|tile| {
+            if disabled {
+                tile.opacity(semaphore_design::lounge::STATE_DISABLED)
+            } else {
+                tile.cursor_pointer()
+                    .hover(move |style| style.border_color(hover_border).bg(hover_bg))
+                    .on_click(move |_, window, cx| on_play(id.clone(), window, cx))
+            }
+        })
+        .child(
             div()
                 .h(px(30.))
                 .text_size(px(24.))
@@ -86,22 +104,14 @@ fn sound_tile(
                         .clone()
                         .filter(|emoji| !emoji.is_empty())
                         .unwrap_or_else(|| DEFAULT_EMOJI.to_owned()),
-                )
-                .into_any_element()
-        })
+                ),
+        )
         .child(
-            text(
-                Variant::Caption,
-                if starting {
-                    "Playing".to_owned()
-                } else {
-                    sound.name.clone()
-                },
-            )
-            .w_full()
-            .text_center()
-            .text_color(sem.role.accent_text)
-            .truncate(),
+            text(Variant::Caption, sound.name.clone())
+                .w_full()
+                .text_center()
+                .text_color(sem.role.accent_text)
+                .truncate(),
         )
 }
 
@@ -147,14 +157,16 @@ pub fn soundboard_popover(
         .text_color(sem.role.text_secondary)
         .into_any_element(),
         LoadState::Ready => {
+            let disabled = view.blocked.is_some() || view.cooldown_until_ms.is_some();
             let mut grid = div().flex().flex_col().gap(px(8.));
             for row in view.sounds.chunks(COLUMNS) {
                 let mut line = div().flex().gap(px(8.));
                 for sound in row {
-                    let starting = view.playing.as_deref() == Some(sound.id.as_str());
+                    let playing = view.playing.as_deref() == Some(sound.id.as_str());
                     line = line.child(div().flex_1().min_w_0().child(sound_tile(
                         sound,
-                        starting,
+                        playing,
+                        disabled,
                         actions.on_play.clone(),
                         cx,
                     )));
@@ -205,7 +217,27 @@ pub fn soundboard_popover(
                     )
                 }),
         )
+        .children(view.blocked.map(|blocked| {
+            text(Variant::Caption, blocked_reason(blocked))
+                .id("soundboard-blocked")
+                .test_support()
+                .aria_label(blocked_reason(blocked))
+                .text_color(sem.role.text_secondary)
+        }))
         .child(body)
+        .children(view.playing.as_deref().map(|playing| {
+            let stop = actions.on_stop.clone();
+            // Deleted while it plays, it has no name left, as on the web.
+            let name = view.sounds.iter().find(|sound| sound.id == playing);
+            let name = name.map_or("sound", |sound| sound.name.as_str());
+            Button::new("soundboard-stop", format!("Stop {name}"))
+                .soft()
+                // The popover is painted in the surface colour.
+                .on_surface(Surface::Surface)
+                .size(ButtonSize::Sm)
+                .full_width()
+                .on_click(move |_, window, cx| stop(window, cx))
+        }))
 }
 
 /// The soundboard as the bar shows it. `view` is `Some` in a channel call (the button shows) and

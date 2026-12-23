@@ -33,17 +33,15 @@ impl Core {
                 })
                 .unwrap_or_default();
             let ours = |(community, _): &&(String, _)| *community == community_id;
-            // Starting (from `play_sound`), else what the engine says is playing, when it's one of
-            // this community's sounds.
+            // Starting (from `play_sound`), else my sound event (still mine to stop if the sound
+            // is deleted meanwhile), else what the engine says is playing, when it's one of this
+            // community's sounds.
             let engine_playing = state
                 .media
                 .as_ref()
                 .and_then(|media| media.local.soundboard.clone())
                 .filter(|id| sounds.iter().any(|sound| sound.id == *id));
-            let mine = state
-                .my_sound()
-                .filter(|id| sounds.iter().any(|sound| sound.id == *id))
-                .map(str::to_owned);
+            let mine = state.my_sound().map(str::to_owned);
             SoundboardView {
                 state: state.load_of(&key),
                 playing: state
