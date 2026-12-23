@@ -2758,8 +2758,7 @@ async fn level_after_a_change(answer: Value, events: Vec<Value>) -> NotifyLevel 
     let (result, ()) = tokio::join!(rig.core.update_notification_settings(patch), async {
         tokio::task::yield_now().await;
         for row in events {
-            rig.core
-                .ingest(event("notificationSettingsUpdated", row));
+            rig.core.ingest(event("notificationSettingsUpdated", row));
         }
         release.send(()).unwrap();
     });
