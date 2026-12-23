@@ -1022,6 +1022,13 @@ impl VoiceStage {
             .rounded(px(RADIUS_SM))
             .bg(sem.role.surface)
         });
+        // Unseen buttons sit outside the picture's row, taking no room in it, so nothing beside
+        // them moves; they are still Tab stops.
+        let (buttons, unseen) = match buttons {
+            Some((row, true)) => (Some(row), None),
+            Some((row, false)) => (None, Some(row)),
+            None => (None, None),
+        };
         // In the narrow strip the marks and buttons wrap inside the tile instead of running
         // past it.
         let controls = [
@@ -1084,7 +1091,17 @@ impl VoiceStage {
                 .absolute()
                 .size_full(),
             );
-        card.children(volume.map(|volume| {
+        card.children(unseen.map(|row| {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_0()
+                .overflow_hidden()
+                .opacity(0.)
+                .child(row)
+        }))
+        .children(volume.map(|volume| {
             div()
                 .absolute()
                 .bottom(px(SPACE_SM))
@@ -1242,7 +1259,12 @@ impl VoiceStage {
     /// way out). Always mounted, so Tab reaches them; seen while the pointer is over the tile, while
     /// it is alone, or while it or one of them has the focus (the web's `isHovered ||
     /// isSpotlighted`). A screen share's speaker is its own control, at the other corner.
-    fn tile_buttons(&self, tile: &Tile, place: Place, cx: &mut Context<Self>) -> Option<Div> {
+    fn tile_buttons(
+        &self,
+        tile: &Tile,
+        place: Place,
+        cx: &mut Context<Self>,
+    ) -> Option<(Div, bool)> {
         if !tile.is_shown() {
             return None;
         }
@@ -1328,8 +1350,7 @@ impl VoiceStage {
                 })
                 .ok();
         }));
-        // Unseen, they take no room either, so nothing beside them moves.
-        Some(if seen { row } else { row.opacity(0.).w(px(0.)) })
+        Some((row, seen))
     }
 
     fn grid(
@@ -1850,6 +1871,7 @@ impl VoiceStage {
                         div()
                             .flex()
                             .items_center()
+                            .max_w_full()
                             .gap(px(SPACE_XS))
                             .text_color(sem.role.text_secondary)
                             .child(
@@ -1858,7 +1880,9 @@ impl VoiceStage {
                                     .color(sem.role.text_secondary),
                             )
                             .child(
-                                type_text(TEXT_META, self.model.channel_name.clone()).truncate(),
+                                type_text(TEXT_META, self.model.channel_name.clone())
+                                    .min_w_0()
+                                    .truncate(),
                             ),
                     )
                     // A community's voice channel has a link to invite someone with.

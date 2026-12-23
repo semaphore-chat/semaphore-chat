@@ -1114,29 +1114,25 @@ fn watch_tiles_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyVi
 /// The keyboard on the stage, `tabs` presses in: its ring, and a focused tile's buttons.
 fn tabbed(model: VoiceStageModel, tabs: usize, window: &mut Window, cx: &mut App) -> AnyView {
     let stage = stage_entity_as_is(model, window, cx);
-    fn press(left: usize, window: &mut Window, cx: &mut App) {
-        if left == 0 {
-            return;
-        }
-        window.defer(cx, move |window, cx| {
-            window.focus_next(cx);
-            // A key press, so the ring (keyboard focus only) shows.
-            if let Ok(key) = Keystroke::parse("f13") {
-                window.dispatch_keystroke(key, cx);
-            }
-            press(left - 1, window, cx);
-        });
-    }
     // After the first draw, which makes the tiles' stops.
-    window.on_next_frame(move |window, cx| press(tabs, window, cx));
+    window.defer(cx, move |window, cx| {
+        for _ in 0..tabs {
+            window.focus_next(cx);
+        }
+        // A key press, so the ring (keyboard focus only) shows.
+        if let Ok(key) = Keystroke::parse("f13") {
+            window.dispatch_keystroke(key, cx);
+        }
+    });
     stage.into()
 }
 
-/// The toolbar's stops come first: the switch and the three layouts, then the first tile.
-const TABS_TO_FIRST_TILE: usize = 5;
+/// The toolbar's stops come first (the switch and the three layouts), then your own camera's tile
+/// with its Hide and Fill, then the second person's tile.
+const TABS_TO_SECOND_TILE: usize = 8;
 
 fn watch_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
-    tabbed(watch_model(), TABS_TO_FIRST_TILE + 1, window, cx)
+    tabbed(watch_model(), TABS_TO_SECOND_TILE, window, cx)
 }
 
 fn watch_focused_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
@@ -1148,7 +1144,7 @@ fn watch_focused_light(env: &StoryEnv, window: &mut Window, cx: &mut App) -> Any
 fn button_focused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let mut call = watch_model();
     watch_everyone(&mut call);
-    tabbed(call, TABS_TO_FIRST_TILE + 2, window, cx)
+    tabbed(call, TABS_TO_SECOND_TILE + 1, window, cx)
 }
 
 /// Alone in a community's voice channel: Copy link.

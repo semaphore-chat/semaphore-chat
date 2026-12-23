@@ -42,7 +42,6 @@ use semaphore_ui::shell::lounge::call::{
     VoiceNoticeModel, WatchAct, ended_notice, join_failed_notice, shows_surface,
     shows_surface_beside_card, surface_tiles,
 };
-use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
     ParticipantMenuEvent, ParticipantMenuModel, RemoveDialogClosed, RemoveFromCallDialog,
@@ -1717,7 +1716,6 @@ impl AppRoot {
                 root.calls.dm_ratio.clone(),
             )
         };
-        let sem = cx.sem().clone();
         let bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let measured = bounds.clone();
         let start = drag.clone();

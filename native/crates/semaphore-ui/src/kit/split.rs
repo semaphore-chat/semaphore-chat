@@ -234,27 +234,12 @@ pub(crate) fn stories() -> Vec<crate::stories::Story> {
     use semaphore_design::{Intensity, Mode};
 
     /// A handle at rest, and one the keyboard is on.
-    struct Stage {
-        focused: bool,
-    }
+    struct Stage;
 
     impl Render for Stage {
-        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let sem = cx.sem().clone();
-            let id: ElementId = "split-focused".into();
-            if self.focused {
-                let focus = focus_handle(&id, window, cx);
-                if !focus.is_focused(window) {
-                    window.defer(cx, move |window, cx| {
-                        focus.focus(window, cx);
-                        // A key press, so the ring (keyboard focus only) shows.
-                        if let Ok(key) = Keystroke::parse("f13") {
-                            window.dispatch_keystroke(key, cx);
-                        }
-                    });
-                }
-            }
-            let handle = |id: ElementId| {
+            let handle = |id: &'static str| {
                 SplitHandle::new(id, "Resize the call", "The call", 0.5, (0.2, 0.8))
             };
             div()
@@ -265,18 +250,29 @@ pub(crate) fn stories() -> Vec<crate::stories::Story> {
                 .gap(px(48.))
                 .p(px(24.))
                 .bg(sem.role.surface)
-                .child(handle("split-rest".into()))
-                .child(handle(id.clone()))
+                .child(handle("split-rest"))
+                .child(handle("split-focused"))
         }
     }
 
-    fn dark(_: &crate::stories::StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
-        cx.new(|_| Stage { focused: true }).into()
+    fn open(window: &mut Window, cx: &mut App) -> AnyView {
+        window.defer(cx, |window, cx| {
+            window.focus_next(cx);
+            window.focus_next(cx);
+            // A key press, so the ring (keyboard focus only) shows.
+            if let Ok(key) = Keystroke::parse("f13") {
+                window.dispatch_keystroke(key, cx);
+            }
+        });
+        cx.new(|_| Stage).into()
     }
-    fn light(_: &crate::stories::StoryEnv, _: &mut Window, cx: &mut App) -> AnyView {
+    fn dark(_: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+        open(window, cx)
+    }
+    fn light(_: &crate::stories::StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         let input = ThemeInput::new(DEFAULT_BASE, Mode::Light, Intensity::Minimal);
         theme::apply(input, cx);
-        cx.new(|_| Stage { focused: true }).into()
+        open(window, cx)
     }
     vec![
         Story::new("kit-split-handle", dark),
