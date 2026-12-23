@@ -1219,6 +1219,13 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // As above: a missing headless capture is soft, and nothing runs on.
     expect.soft(sharing, "the stage's Share started A's screen share (headless capture)").toBe(true);
     if (!sharing) return;
+    // The watch hook subscribes only to publications B already has: A publishing it is not yet B seeing it.
+    await expect
+      .poll(async () => (await getSubscriptionState(b, a.identity))?.screenShare.published ?? false, {
+        timeout: 15_000,
+        message: 'B sees A\'s share',
+      })
+      .toBe(true);
     await watchScreenShareOf(b, a.identity);
     await waitForVideoFlow(b, a, 'screenshare');
     expect(await subscribedTo(b, a), 'B watches A\'s share').toBe(true);
