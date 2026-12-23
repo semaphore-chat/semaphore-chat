@@ -4,9 +4,10 @@
  * Automatically marks notifications as read when user navigates to a channel or DM.
  * Subscribes to the notifications query so it re-runs when data arrives or updates,
  * including notifications that arrive while the user is already viewing the channel.
+ * Only while the conversation is on screen and the window has focus: a background tab reads nothing.
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { VoiceSessionType } from '../contexts/VoiceContext';
 import {
@@ -17,6 +18,8 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 
 import { logger } from '../utils/logger';
+import { isOnScreen, subscribeViewedConversation, viewedRevision } from '../utils/activeContextTracking';
+import { useWindowFocus } from './useWindowFocus';
 
 interface UseAutoMarkNotificationsReadOptions {
   /**
@@ -57,6 +60,10 @@ export function useAutoMarkNotificationsRead(options: UseAutoMarkNotificationsRe
     enabled: enabled && !!contextId,
   });
 
+  const isFocused = useWindowFocus();
+  // Re-run when what is on screen changes (a thread opens or closes, beside the conversation or over it)
+  const viewed = useSyncExternalStore(subscribeViewedConversation, viewedRevision);
+
   const markAsReadRef = useRef(markAsRead);
   markAsReadRef.current = markAsRead;
   const processedIdsRef = useRef(new Set<string>());
@@ -67,13 +74,16 @@ export function useAutoMarkNotificationsRead(options: UseAutoMarkNotificationsRe
   }, [contextId]);
 
   useEffect(() => {
-    if (!enabled || !contextId || !notificationsData) return;
+    if (!enabled || !contextId || !notificationsData || !isFocused) return;
 
     const unread = notificationsData.notifications.filter((n) => {
       if (n.read || n.dismissed || processedIdsRef.current.has(n.id)) return false;
-      return contextType === VoiceSessionType.Channel
-        ? n.channelId === contextId
-        : n.directMessageGroupId === contextId;
+      const inContext =
+        contextType === VoiceSessionType.Channel
+          ? n.channelId === contextId
+          : n.directMessageGroupId === contextId;
+      // A thread reply is seen only in its open thread
+      return inContext && isOnScreen(n);
     });
 
     if (unread.length === 0) return;
@@ -109,7 +119,7 @@ export function useAutoMarkNotificationsRead(options: UseAutoMarkNotificationsRe
     return () => {
       isCancelled = true;
     };
-  }, [contextType, contextId, enabled, notificationsData]);
+  }, [contextType, contextId, enabled, notificationsData, isFocused, viewed]);
 }
 
 export default useAutoMarkNotificationsRead;

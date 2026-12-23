@@ -20,8 +20,6 @@ vi.mock('../../api-client/client.gen', async (importOriginal) => {
   };
 });
 
-const focus = { value: false };
-vi.mock('../../hooks/useWindowFocus', () => ({ useWindowFocus: () => focus.value }));
 const sound = vi.hoisted(() => vi.fn());
 vi.mock('../../hooks/useSound', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../hooks/useSound')>()),
@@ -137,7 +135,6 @@ function slowSettings() {
 }
 
 beforeEach(() => {
-  focus.value = false;
   paged = [];
   subscribed = false;
   sound.mockReset().mockResolvedValue(true);

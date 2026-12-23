@@ -99,6 +99,7 @@ vi.mock('../../components/Friends', () => ({
 function renderDmPage(initialEntry: string, queryClient = createTestQueryClient()) {
   return renderWithProviders(
     <Routes>
+      <Route path="/direct-messages" element={<DirectMessagesPage />} />
       <Route path="/direct-messages/:dmGroupId" element={<DirectMessagesPage />} />
     </Routes>,
     { routerProps: { initialEntries: [initialEntry] }, queryClient },

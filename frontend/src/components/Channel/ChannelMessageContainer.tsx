@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useMemo, useRef } from "react";
+import React, { useLayoutEffect, useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useRegisterConversation, type ConversationTarget } from "../../contexts/ShortcutsContext";
 import { Box, Typography, Paper, IconButton, Tooltip, Badge, Drawer } from "@mui/material";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -23,6 +23,7 @@ import { channelsControllerFindOneOptions } from "../../api-client/@tanstack/rea
 import { useCurrentUser } from "../../hooks/useCurrentUser";
 import ChannelNotificationMenu from "./ChannelNotificationMenu";
 import { useAutoMarkNotificationsRead } from "../../hooks/useAutoMarkNotificationsRead";
+import { setShownThread } from "../../utils/activeContextTracking";
 import { useThreadPanel } from "../../contexts/ThreadPanelContext";
 import { useVoice, VoiceSessionType } from "../../contexts/VoiceContext";
 import { VOICE_BAR_HEIGHT, CHAT_COLUMN_MIN_WIDTH } from "../../constants/layout";
@@ -177,6 +178,13 @@ const ChannelMessageContainer: React.FC<ChannelMessageContainerProps> = ({
   }, [openThreadId, threadParam, dropThreadParam]);
 
   const threadOpen = !!openThreadId && !!threadParentMessage;
+  // Tells the alerts which thread is open: the URL does not name one opened by a click. The drawer covers the
+  // channel only on phones.
+  const shownThreadId = threadOpen ? threadParentMessage.id : null;
+  useLayoutEffect(() => {
+    setShownThread({ channelId, threadId: shownThreadId, threadCovers: shownThreadId !== null && isMobile });
+    return () => setShownThread(null);
+  }, [channelId, shownThreadId, isMobile]);
   // Back closes a modal layer on touch layouts; the docked panel isn't a layer.
   useOverlayHistory(threadOpen, handleCloseThread, { enabled: shouldUseTouchUI && !docked });
   const closePinnedPanel = useCallback(() => setPinnedPanelOpen(false), []);

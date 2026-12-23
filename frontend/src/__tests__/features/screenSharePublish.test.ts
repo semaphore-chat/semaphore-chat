@@ -146,6 +146,14 @@ describe('publishScreenShare', () => {
     expect(result).toEqual({ sid: 'video-pub' });
   });
 
+  it('asks for the screen at once: Safari and Firefox need the press still active', () => {
+    lp.createScreenTracks.mockReturnValue(new Promise(() => {}));
+
+    void publishScreenShare(room, settings, true);
+
+    expect(lp.createScreenTracks).toHaveBeenCalledTimes(1);
+  });
+
   describe('codec', () => {
     afterEach(() => {
       vi.unstubAllGlobals();

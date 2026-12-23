@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render } from '@testing-library/react';
 import { RoomProvider } from '../../contexts/RoomContext';
+import { isUpdateDeferred, setUpdateDeferred } from '../../utils/swUpdate';
 
 const state = { currentChannelId: null as string | null, currentDmGroupId: null as string | null, isConnected: false, isConnecting: false };
 
@@ -42,5 +43,14 @@ describe('RoomProvider unload', () => {
     render(<RoomProvider><div /></RoomProvider>);
     window.dispatchEvent(new Event('beforeunload'));
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+});
+
+describe('RoomProvider unmount', () => {
+  it('stops holding web updates back: a session that ended in a call is in no call', () => {
+    const view = render(<RoomProvider><div /></RoomProvider>);
+    setUpdateDeferred(true);
+    view.unmount();
+    expect(isUpdateDeferred()).toBe(false);
   });
 });

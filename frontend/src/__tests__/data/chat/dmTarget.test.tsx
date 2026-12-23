@@ -22,6 +22,7 @@ import { dmMessagesQueryKey } from '../../../utils/messageQueryKeys';
 import { clearComposerDrafts, useComposerDraft } from '../../../hooks/useComposerDraft';
 import { SpanType, type Message } from '../../../types/message.type';
 import { useConversation } from '../../../data/chat/useConversation';
+import { NOTHING_VIEWED, setViewedConversation } from '../../../utils/activeContextTracking';
 import { useChannelComposer } from '../../../data/chat/useChannelComposer';
 import { useMessageActions } from '../../../data/chat/useMessageActions';
 import type { ChatTarget } from '../../../data/chat/chatTarget';
@@ -204,6 +205,9 @@ describe('useConversation on a DM target', () => {
   });
 
   it("marks the group's unread notifications read while the conversation is shown", async () => {
+    // The route's conversation, in a focused window (the app shell reports it).
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    setViewedConversation({ ...NOTHING_VIEWED, directMessageGroupId: DM });
     servePages([dmMessage('m-1', 1)]);
     const marked: string[] = [];
     const notification: NotificationDto = {
@@ -231,6 +235,8 @@ describe('useConversation on a DM target', () => {
     await waitFor(() => expect(result.current.orderedMessages).toHaveLength(1));
     // The notification names this group, so the DM context marks it read (a channel context would not).
     await waitFor(() => expect(marked).toEqual(['notif-1']));
+    act(() => setViewedConversation(NOTHING_VIEWED));
+    vi.mocked(document.hasFocus).mockRestore();
   });
 
   it('clears ?highlight= back to the DM screen path once the jump has settled', async () => {

@@ -106,18 +106,21 @@ export function buildScreenSharePublishOptions(
  * audio when captured). Throws what getDisplayMedia throws (cancelled picker,
  * NotReadableError for audio, …); on a publish failure the captured tracks
  * are stopped first.
+ *
+ * Nothing is awaited before the capture: Safari and Firefox refuse the picker
+ * once the press that asked for it is no longer active.
  */
 export async function publishScreenShare(
   room: Room,
   settings: ScreenShareQualitySettings,
   audio: AudioCaptureOptions | boolean,
 ): Promise<LocalTrackPublication | undefined> {
-  const { VideoPreset, Track } = await import('livekit-client');
   const fps = normalizeScreenShareFps(settings.fps);
   const captureOptions = getScreenShareCaptureOptions(settings, audio);
   const tracks: LocalTrack[] = await room.localParticipant.createScreenTracks(captureOptions);
 
   try {
+    const { VideoPreset, Track } = await import('livekit-client');
     let videoPublication: LocalTrackPublication | undefined;
     for (const track of tracks) {
       if (track.kind === Track.Kind.Video) {

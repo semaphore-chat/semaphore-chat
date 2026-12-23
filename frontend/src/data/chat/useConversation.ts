@@ -14,6 +14,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import type { MessageListCoreHandle } from '../../features/chat/MessageListCore';
 import { useAnchoredModeTransition } from '../../hooks/useAnchoredModeTransition';
 import { useAutoMarkNotificationsRead } from '../../hooks/useAutoMarkNotificationsRead';
+import { useReportListAtPresent } from '../../hooks/useReportListAtPresent';
 import { useCurrentUser } from '../../hooks/useCurrentUser';
 import { useMessageListAnnouncer } from '../../hooks/useMessageListAnnouncer';
 import { useTypingUsers } from '../../hooks/useTypingUsers';
@@ -165,6 +166,7 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
     contextKey,
     live: mode === 'normal' && !isDetachedFromPresent,
   });
+  useReportListAtPresent(contextKey, !isLoading && !error && mode === 'normal' && !isDetachedFromPresent && atBottom, !!error);
   const typingUserIds = useTypingUsers({ ...ids, currentUserId: me });
 
   // The old chat's three buttons, in its order: back to the present from a jump, back to the live edge from a

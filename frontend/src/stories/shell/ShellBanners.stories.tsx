@@ -105,6 +105,9 @@ export const WebUpdate = () => <Row mode="dark" model={{ webUpdate }} />;
 /** The web update, light. */
 export const WebUpdateLight = () => <Row mode="light" model={{ webUpdate }} />;
 
+/** Reload was pressed while another tab is in a call: the update waits. */
+export const WebUpdateHeld = () => <Row mode="dark" model={{ webUpdate: { onReload: noop, held: true } }} />;
+
 /** The offer to install the app: a quiet note with Install and Dismiss. */
 export const Install = () => <Row mode="dark" model={{ install }} />;
 

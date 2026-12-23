@@ -31,15 +31,7 @@ if (!isElectron()) {
     import("virtual:pwa-register"),
     import("./utils/swUpdate"),
   ])
-    .then(([{ registerSW }, { setUpdateSW, setUpdateAvailable }]) => {
-      const updateSW = registerSW({
-        immediate: true,
-        onNeedRefresh() {
-          setUpdateAvailable(true);
-        },
-      });
-      setUpdateSW(updateSW);
-    })
+    .then(([{ registerSW }, { startServiceWorker }]) => startServiceWorker(registerSW))
     .catch((error) => {
       console.error("Failed to register service worker:", error);
     });

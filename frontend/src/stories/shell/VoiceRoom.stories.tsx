@@ -9,7 +9,7 @@ import { MIC_TURNED_OFF_MESSAGE } from '../../features/voice/callMic';
 import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
-import { AppFrame, Island } from '../../kit';
+import { AppFrame, Island, useToasts } from '../../kit';
 import type { CallVideo } from '../../data/callVideo';
 import type { ConnectionStats } from '../../data/connectionQuality';
 import { describeConnectionQuality, type QualityInfo } from '../../features/voice/connectionQuality';
@@ -135,6 +135,9 @@ export const PreJoinLongName = () => (
 // --- in the call --------------------------------------------------------------------------------------------
 
 interface CallProps {
+  reconnecting?: boolean;
+  /** The app's notice, as a failed camera or share raises it. */
+  notice?: string;
   micNotice?: string | null;
   mode?: ModeName;
   name?: string;
@@ -264,6 +267,8 @@ function Call({
   moreOpen = false,
   joining = false,
   micNotice = null,
+  reconnecting = false,
+  notice,
   connection = <Connection info={describeConnectionQuality('good')} stats={DIRECT} />,
 }: CallProps): JSX.Element {
   const [focus, setFocus] = useState<string | null>(focusId);
@@ -307,7 +312,12 @@ function Call({
           peopleOpen={peopleOpen}
           controls={
             <RoomControlsView
-              model={fakeCallBarModel({ mic: micNotice ? MIC.muted : MIC.live, micNotice, sharingScreen: share })}
+              model={fakeCallBarModel({
+                mic: micNotice ? MIC.muted : MIC.live,
+                micNotice,
+                sharingScreen: share,
+                ...(reconnecting && { phase: 'reconnecting' as const, reconnectAttempt: 2 }),
+              })}
               camera={{ on: cameraOn, toggle: noop }}
               share={{ on: share, toggle: noop }}
               soundboard={soundboard ? { open: false, onOpen: noop } : undefined}
@@ -319,6 +329,7 @@ function Call({
             />
           }
         />
+        {notice && <Notice message={notice} />}
         {boardOpen && (
           <RoomOverlay open anchor={boardAnchor} title="Soundboard" onClose={noop}>
             <RoomSoundboardView status="ready" sounds={BOARD_SOUNDS} play={noop} retry={noop} />
@@ -332,6 +343,15 @@ function Call({
       </>
     </Island1>
   );
+}
+
+/** Raises the toast the shell shows for the app's notice (ShellEffects). */
+function Notice({ message }: { message: string }): null {
+  const toasts = useToasts();
+  useEffect(() => {
+    toasts.show({ id: message, message, tone: 'danger' });
+  }, [message, toasts]);
+  return null;
 }
 
 const cameraOf = (name: string, colour: string) =>
@@ -394,6 +414,22 @@ export const CallJoining = () => <Call people={SHARE_PEOPLE} joining />;
 
 /** A reconnect left the mic off: the notice takes its own line above the controls. */
 export const CallMicTurnedOff = () => <Call micNotice={MIC_TURNED_OFF_MESSAGE} />;
+
+/** Reconnecting: camera and Share are unavailable (the tooltip says why). */
+export const CallControlsReconnecting = () => <Call reconnecting />;
+
+/** The same in the phone's More sheet: the Share row says why it is off. */
+export const CallControlsReconnectingMore = () => (
+  <Call reconnecting more={[{ id: 'share', label: 'Share your screen', icon: 'ScreenShare', onSelect: noop }]} moreOpen />
+);
+
+/** The camera was refused: the app's notice says why. */
+export const CallCameraBlocked = () => <Call notice="Couldn't open your camera. Check the browser's permission and try again." />;
+
+/** A share the system refused (closing the browser's picker shows nothing). */
+export const CallShareRefused = () => (
+  <Call notice="Couldn't share your screen. Check the browser's and the system's permission." />
+);
 
 /** The header's connection control: every quality the call can report. */
 export const CallConnectionExcellent = () => (

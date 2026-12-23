@@ -114,6 +114,8 @@ export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room' | 'abor
     }
   }
   pendingJoin = { ...target, cancelled: false, room: null, abort: new AbortController() };
+  // In a call from the start of the join: another tab's update must not reload this one mid-join.
+  setUpdateDeferred(true);
   return pendingJoin;
 }
 
@@ -129,6 +131,7 @@ export function cancelPendingJoin(): PendingJoin | null {
   if (!join) return null;
   pendingJoin = null;
   join.cancelled = true;
+  setUpdateDeferred(false);
   join.abort.abort();
   if (join.room) {
     logger.info('[Voice] Cancelling the pending join');
@@ -921,6 +924,7 @@ export async function joinVoiceChannel(
     }
     logger.error("[Voice] Failed to join voice channel:", error);
     const message = error instanceof Error ? error.message : "Failed to join voice channel";
+    if (!quiet) setUpdateDeferred(false);
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
     attemptFailed(
       attempt,
@@ -1008,7 +1012,7 @@ async function leaveVoice(deps: VoiceActionDeps, options: LeaveOptions = {}) {
   setRoom(null);
   dispatch({ type: VoiceActionType.SetDisconnected });
   clearConnectionState();
-  setUpdateDeferred(false);
+  if (!options.keepPendingJoin) setUpdateDeferred(false);
   if (state.isConnected) {
     playSound(Sounds.disconnected);
   }
@@ -1160,6 +1164,7 @@ export async function joinDmVoice(
     }
     logger.error("Failed to join DM voice call:", error);
     const message = error instanceof Error ? error.message : "Failed to join DM voice call";
+    if (!quiet) setUpdateDeferred(false);
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
     attemptFailed(attempt, error, { type: 'dm', dmGroupId, dmGroupName, ...(startMuted && { startMuted }) }, dispatch);
     setRoom(null);
@@ -1369,6 +1374,26 @@ export async function stopSoundboard(deps: VoiceActionDeps) {
   }
 }
 
+const RECONNECTING_MESSAGE = "You're reconnecting. Try again once you're back in the call.";
+
+function errorName(error: unknown): string | undefined {
+  return error && typeof error === 'object' && 'name' in error ? String(error.name) : undefined;
+}
+
+function cameraFailureMessage(error: unknown): string {
+  if (isPermissionDenied(error)) return "Couldn't open your camera. Check the browser's permission and try again.";
+  return errorName(error) === 'NotFoundError' ? 'No camera found.' : "Couldn't open your camera.";
+}
+
+/** Why a share failed, or null when the user just closed the browser's picker. */
+function screenShareFailureMessage(error: unknown): string | null {
+  if (errorName(error) !== 'NotAllowedError') return "Couldn't share your screen.";
+  // A cancelled picker and a refusal are both NotAllowedError; Chrome names the operating system's refusal
+  return error instanceof Error && error.message.includes('by system')
+    ? "Couldn't share your screen. Check the browser's and the system's permission."
+    : null;
+}
+
 export async function toggleCameraUnified(deps: VoiceActionDeps) {
   const { getVoiceState, getRoom } = deps;
   const { currentChannelId, currentDmGroupId, selectedVideoInputId } = getVoiceState();
@@ -1381,6 +1406,7 @@ export async function toggleCameraUnified(deps: VoiceActionDeps) {
 
   if (room.state !== 'connected') {
     logger.error('[Voice] toggleCamera: Room not connected, state:', room.state);
+    deps.showNotification?.(RECONNECTING_MESSAGE, 'error');
     throw new Error('Room is not connected');
   }
 
@@ -1411,6 +1437,7 @@ export async function toggleCameraUnified(deps: VoiceActionDeps) {
     logger.info('[Voice] Camera toggled successfully');
   } catch (error) {
     logger.error("[Voice] Failed to toggle camera:", error);
+    deps.showNotification?.(cameraFailureMessage(error), 'error');
     throw error;
   }
 }
@@ -1427,6 +1454,7 @@ export async function toggleScreenShareUnified(deps: VoiceActionDeps) {
 
   if (room.state !== 'connected') {
     logger.error('[Voice] toggleScreenShare: Room not connected, state:', room.state);
+    deps.showNotification?.(RECONNECTING_MESSAGE, 'error');
     throw new Error('Room is not connected');
   }
 
@@ -1447,36 +1475,6 @@ export async function toggleScreenShareUnified(deps: VoiceActionDeps) {
 
       logger.info('[Voice] Screen share audio config passed to LiveKit:', JSON.stringify(audioConfig));
       logger.info('[Voice] Platform:', isElectron() ? 'electron' : 'web');
-
-      try {
-        const devices = await navigator.mediaDevices.enumerateDevices();
-        const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
-        const audioInputs = devices.filter(d => d.kind === 'audioinput');
-        logger.info('[Voice] Audio output devices:', audioOutputs.map(d => ({
-          deviceId: d.deviceId.substring(0, 8) + '...',
-          label: d.label,
-          groupId: d.groupId.substring(0, 8) + '...',
-        })));
-        logger.info('[Voice] Audio input devices:', audioInputs.map(d => ({
-          deviceId: d.deviceId.substring(0, 8) + '...',
-          label: d.label,
-        })));
-      } catch (e) {
-        logger.warn('[Voice] Could not enumerate devices for diagnostics:', e);
-      }
-
-      try {
-        const ctx = new AudioContext();
-        logger.info('[Voice] AudioContext:', {
-          sampleRate: ctx.sampleRate,
-          state: ctx.state,
-          baseLatency: ctx.baseLatency,
-          outputLatency: ctx.outputLatency,
-        });
-        await ctx.close();
-      } catch (e) {
-        logger.warn('[Voice] Could not create AudioContext for diagnostics:', e);
-      }
 
       try {
         await publishScreenShare(room, settings, audioConfig);
@@ -1531,6 +1529,8 @@ export async function toggleScreenShareUnified(deps: VoiceActionDeps) {
     logger.info('[Voice] Screen share toggled successfully');
   } catch (error) {
     logger.error("[Voice] Failed to toggle screen share:", error);
+    const message = screenShareFailureMessage(error);
+    if (message) deps.showNotification?.(message, 'error');
     throw error;
   }
 }
@@ -1614,7 +1614,7 @@ export async function toggleDeafenUnified(deps: VoiceActionDeps) {
 const MICROPHONE_PERMISSION_DENIED_MESSAGE =
   "Couldn't open your microphone. Check the browser's permission and try again.";
 
-function isMicrophonePermissionDenied(error: unknown): boolean {
+function isPermissionDenied(error: unknown): boolean {
   if (!error || typeof error !== 'object' || !('name' in error)) return false;
   return error.name === 'NotAllowedError' || error.name === 'PermissionDeniedError';
 }
@@ -1688,7 +1688,7 @@ export async function switchAudioInputDevice(
     } catch (error) {
       logger.error("Failed to switch audio input device:", error);
       if (superseded()) return;
-      if (isMicrophonePermissionDenied(error)) {
+      if (isPermissionDenied(error)) {
         showNotification?.(MICROPHONE_PERMISSION_DENIED_MESSAGE, 'error');
         return;
       }
@@ -1719,7 +1719,7 @@ export async function switchAudioInputDevice(
     } catch (error) {
       logger.warn('[Voice] Fallback audio input device failed:', candidate, error);
       if (superseded()) return;
-      if (isMicrophonePermissionDenied(error)) {
+      if (isPermissionDenied(error)) {
         showNotification?.(MICROPHONE_PERMISSION_DENIED_MESSAGE, 'error');
         return;
       }
