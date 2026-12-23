@@ -56,7 +56,8 @@ export interface ScreenSharePublishSpec {
   screenShareEncoding: ScreenShareEncodingSpec;
   /** Lower simulcast layers, low to high. */
   screenShareSimulcastLayers: ScreenSharePresetSpec[];
-  simulcast: true;
+  /** False below SIMULCAST_MIN_LONG_SIDE: one stream, no lower layers. */
+  simulcast: boolean;
   videoCodec: ScreenShareVideoCodec;
   /** VP8 for viewers that can't decode H.264; absent when the share is VP8. */
   backupCodec?: { codec: 'vp8' };
@@ -94,6 +95,15 @@ export function canEncodeH264(): boolean {
 export const SCREEN_SHARE_FPS_OPTIONS = [15, 30, 60] as const;
 
 const DEFAULT_FPS = 30;
+/**
+ * Captures with a shorter long side are published without simulcast. From
+ * here up livekit-client publishes three layers; below it two (or, under
+ * 480 px, one): `computeVideoEncodings()` in
+ * livekit-client 2.22.3 src/room/participant/publishUtils.ts:226-232. With
+ * exactly two layers LiveKit never asks the sharer for the VP8 backup, so a
+ * viewer without H.264 sees nothing (livekit/livekit#5340, #1537).
+ */
+const SIMULCAST_MIN_LONG_SIDE = 960;
 /** Floor for any layer: below this the picture falls apart at any resolution. */
 const MIN_LAYER_BITRATE = 150_000;
 /** Ceiling for the top layer (an 8K60 "native" capture would compute more). */
@@ -140,8 +150,12 @@ function even(n: number): number {
  *   h: half size, min(fps, 30)
  *   q: quarter size, min(fps, 15)
  * e.g. 4K60 -> 2160p60 / 1080p30 / 540p15, 1080p60 -> 1080p60 / 540p30 / 270p15.
- * Below 960 px on the long side livekit-client uses two layers; we then give
- * it only the half-size one so the second layer is useful, not 1/4 size.
+ * Below 960 px on the long side there is no simulcast and no lower layer, see
+ * SIMULCAST_MIN_LONG_SIDE. The choice is made once, from the size at publish
+ * time: a window resized later keeps it. One that grows past 960 px stays a
+ * single stream; one that shrinks below it keeps its three layers until a
+ * full reconnect republishes it, with `simulcast: true` and two layers, so
+ * the backup is missing again until the user shares anew.
  *
  * Upload cost is the sum of the layers (4K60 ~ 25.5 + 5.4 + 1.1 Mbps), but
  * with dynacast on the publisher only encodes layers someone is watching.
@@ -171,7 +185,7 @@ export function computeScreenSharePublishOptions(
 
   const mid = layer(2, Math.min(topFps, 30));
   const low = layer(4, Math.min(topFps, 15));
-  const longSide = Math.max(w, h);
+  const simulcast = Math.max(w, h) >= SIMULCAST_MIN_LONG_SIDE;
 
   return {
     screenShareEncoding: {
@@ -180,8 +194,8 @@ export function computeScreenSharePublishOptions(
       // Screen share wins over camera video when the uplink is congested.
       priority: 'high',
     },
-    screenShareSimulcastLayers: longSide >= 960 ? [low, mid] : [mid],
-    simulcast: true,
+    screenShareSimulcastLayers: simulcast ? [low, mid] : [],
+    simulcast,
     videoCodec: codec,
     ...(codec === 'h264' && {
       backupCodec: { codec: 'vp8' as const },

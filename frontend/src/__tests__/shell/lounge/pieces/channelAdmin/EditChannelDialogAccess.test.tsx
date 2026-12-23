@@ -170,6 +170,18 @@ describe('EditChannelDialog advanced permissions', () => {
     ]);
   });
 
+  it.each([
+    ['one role', 'r-admin', 10, 'Kept for Admin, which ranks at or above yours.'],
+    ['several roles', 'r-mod', 20, 'Kept for Admin, Moderator, which rank at or above yours.'],
+  ])('says which roles keep what @everyone loses: %s', async (_name, roleId, position, note) => {
+    const roles = [role('r-admin', 'Admin', 10), role('r-mod', 'Moderator', 20), role('r-crew', 'Crew', 50)];
+    const { user } = open({ roles, as: { roleId, position, actions: ['READ_CHANNEL', 'CREATE_MESSAGE'] } });
+    await permissions(user);
+    await user.click(screen.getByRole('button', { name: /Advanced permissions/ }));
+    await pick(user, 'Send messages', 'Deny');
+    expect(screen.getByText(note)).toBeInTheDocument();
+  });
+
   it('says who will see the channel when a role is denied View', async () => {
     const { user } = open();
     await permissions(user);
