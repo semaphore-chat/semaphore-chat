@@ -104,6 +104,10 @@ export class VoicePresenceService {
    * overwrites it.
    */
   private readonly DM_VOICE_CALL_ID_TTL = 120;
+  // When the running call started, for the cancel pushes. Overwritten by the
+  // next call and deleted when this one ends; a day outlives any lost end
+  private readonly DM_VOICE_CALL_START_PREFIX = 'dm_voice_presence:call_start';
+  private readonly DM_VOICE_CALL_START_TTL = 24 * 60 * 60;
   private readonly VOICE_PRESENCE_TTL = 90; // 90 seconds (3 missed heartbeats at 30s interval)
   // A moderator's server mute, per channel and user: it outlives the call
   private readonly VOICE_SERVER_MUTE_PREFIX = 'voice_server_mute';
@@ -805,6 +809,12 @@ export class VoicePresenceService {
           'EX',
           this.DM_VOICE_CALL_ID_TTL,
         )
+        .set(
+          this.dmCallStartKey(dmGroupId),
+          startedAt,
+          'EX',
+          this.DM_VOICE_CALL_START_TTL,
+        )
         .exec();
 
       // First user joining - emit "call started" event
@@ -850,6 +860,9 @@ export class VoicePresenceService {
         this.eventEmitter.emit(DM_CALL_ANSWERED, {
           dmGroupId,
           userId,
+          ...this.callStart(
+            await this.redis.get(this.dmCallStartKey(dmGroupId)),
+          ),
         } satisfies DmCallAnsweredEvent);
       }
       this.logger.log(
@@ -1044,6 +1057,8 @@ export class VoicePresenceService {
         .srem(dmMembersKey, userId)
         .srem(userDmsKey, dmGroupId)
         .scard(dmMembersKey)
+        // In the same transaction, so a call started after it can't answer
+        .get(this.dmCallStartKey(dmGroupId))
         .exec();
 
       // Notify other users in the DM call
@@ -1061,6 +1076,7 @@ export class VoicePresenceService {
         dmGroupId,
         results?.[1]?.[1],
         results?.[3]?.[1],
+        results?.[4]?.[1],
       );
 
       this.logger.log(`User ${userId} left DM voice call ${dmGroupId}`);
@@ -1117,6 +1133,7 @@ export class VoicePresenceService {
     this.eventEmitter.emit(DM_CALL_DECLINED, {
       dmGroupId,
       userId,
+      ...this.callStart(await this.redis.get(this.dmCallStartKey(dmGroupId))),
     } satisfies DmCallDeclinedEvent);
 
     this.logger.log(
@@ -1136,6 +1153,15 @@ export class VoicePresenceService {
     return `${this.DM_VOICE_CALL_ID_PREFIX}:${dmGroupId}`;
   }
 
+  private dmCallStartKey(dmGroupId: string): string {
+    return `${this.DM_VOICE_CALL_START_PREFIX}:${dmGroupId}`;
+  }
+
+  /** A stored call start as an event field; nothing when there is none. */
+  private callStart(stored: unknown): { startedAt?: number } {
+    return typeof stored === 'string' ? { startedAt: Number(stored) } : {};
+  }
+
   /** Where this call's declines are remembered (a Redis set of user ids). */
   private dmDeclinesKey(dmGroupId: string): string {
     return `${this.DM_VOICE_PRESENCE_DECLINES_PREFIX}:${dmGroupId}`;
@@ -1153,12 +1179,14 @@ export class VoicePresenceService {
     dmGroupId: string,
     removed: unknown,
     remaining: unknown,
+    startedAt: unknown,
   ): Promise<void> {
     if (removed !== 1 || remaining !== 0) return;
 
     await this.redis.del(
       this.dmDeclinesKey(dmGroupId),
       this.dmCallIdKey(dmGroupId),
+      this.dmCallStartKey(dmGroupId),
     );
     this.websocketService.sendToRoom(
       RoomName.dmGroup(dmGroupId),
@@ -1167,6 +1195,7 @@ export class VoicePresenceService {
     );
     this.eventEmitter.emit(DM_CALL_ENDED, {
       dmGroupId,
+      ...this.callStart(startedAt),
     } satisfies DmCallEndedEvent);
     this.logger.log(`DM voice call ${dmGroupId} ended`);
   }
@@ -1237,6 +1266,7 @@ export class VoicePresenceService {
           cleanup.srem(dmMembersKey, expiredUserId);
         }
         cleanup.scard(dmMembersKey);
+        cleanup.get(this.dmCallStartKey(dmGroupId));
         const results = await cleanup.exec();
 
         const removed = results
@@ -1248,6 +1278,7 @@ export class VoicePresenceService {
           dmGroupId,
           removed,
           results?.[expiredUserIds.length]?.[1],
+          results?.[expiredUserIds.length + 1]?.[1],
         );
       }
 

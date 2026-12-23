@@ -340,6 +340,33 @@ describe('DmCallPushService', () => {
   });
 
   describe('stopping the ring', () => {
+    it('says which call each cancel is about, as the ring did', async () => {
+      db.directMessageGroup.findUnique.mockResolvedValue({
+        isGroup: true,
+        members: [
+          { userId: 'alice' },
+          { userId: 'bob' },
+          { userId: 'carol' },
+          { userId: 'dave' },
+        ],
+      });
+      await service.onCallStarted(started());
+      const startedAt = 1_000_000;
+
+      await service.onCallAnswered({ dmGroupId, userId: 'bob', startedAt });
+      await service.onCallDeclined({ dmGroupId, userId: 'carol', startedAt });
+      await service.onCallEnded({ dmGroupId, startedAt });
+
+      expect(
+        cancels().map(([userId, payload]) => [userId, payload.data]),
+      ).toEqual(
+        ['bob', 'carol', 'dave'].map((userId) => [
+          userId,
+          expect.objectContaining({ startedAt }),
+        ]),
+      );
+    });
+
     it('sends "Missed call" to everyone still rung when the call ends', async () => {
       db.directMessageGroup.findUnique.mockResolvedValue({
         isGroup: true,

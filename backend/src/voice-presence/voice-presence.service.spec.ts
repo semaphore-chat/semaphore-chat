@@ -43,6 +43,7 @@ describe('VoicePresenceService', () => {
     srem: jest.fn().mockReturnThis(),
     del: jest.fn().mockReturnThis(),
     scard: jest.fn().mockReturnThis(),
+    get: jest.fn().mockReturnThis(),
     exec: jest.fn().mockResolvedValue([
       [null, 'OK'],
       [null, 1],
@@ -1091,9 +1092,31 @@ describe('VoicePresenceService', () => {
       expect(mockRedis.del).toHaveBeenCalledWith(
         `dm_voice_presence:declines:${dmGroupId}`,
         `dm_voice_presence:call_id:${dmGroupId}`,
+        `dm_voice_presence:call_start:${dmGroupId}`,
       );
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
+      });
+    });
+
+    it('says which call ended, read in the same transaction as the leave', async () => {
+      // DEL, SREM members, SREM user DMs, SCARD, GET call start
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 1],
+        [null, 1],
+        [null, 1],
+        [null, 0],
+        [null, '1700000000000'],
+      ]);
+
+      await service.leaveDmVoice(dmGroupId, userId);
+
+      expect(mockMulti.get).toHaveBeenCalledWith(
+        `dm_voice_presence:call_start:${dmGroupId}`,
+      );
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
+        dmGroupId,
+        startedAt: 1_700_000_000_000,
       });
     });
 
@@ -1471,6 +1494,12 @@ describe('VoicePresenceService', () => {
       const startedAt = eventEmitter.emit.mock.calls.find(
         ([event]) => event === DM_CALL_STARTED,
       )?.[1].startedAt;
+      expect(mockMulti.set).toHaveBeenCalledWith(
+        `dm_voice_presence:call_start:${dmGroupId}`,
+        startedAt,
+        'EX',
+        86_400,
+      );
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         `dm:${dmGroupId}`,
         ServerEvents.DM_VOICE_CALL_STARTED,
@@ -1484,6 +1513,36 @@ describe('VoicePresenceService', () => {
         DM_CALL_ANSWERED,
         expect.anything(),
       );
+    });
+
+    it('tells the push side which call a second member joined', async () => {
+      const dmGroupId = 'dm-push';
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
+        id: dmGroupId,
+      });
+      mockRedis.get.mockImplementation((key: string) =>
+        Promise.resolve(
+          key === `dm_voice_presence:call_start:${dmGroupId}`
+            ? '1700000000000'
+            : null,
+        ),
+      );
+      mockDatabaseService.user.findUnique.mockResolvedValue(mockUser);
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 'OK'],
+        [null, 1],
+        [null, 1],
+        [null, 2],
+      ]);
+
+      await service.handleWebhookParticipantJoined(dmGroupId, mockUser.id);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ANSWERED, {
+        dmGroupId,
+        userId: mockUser.id,
+        startedAt: 1_700_000_000_000,
+      });
+      mockRedis.get.mockReset();
     });
 
     it('tells the push side when a second member joins the DM call', async () => {
@@ -1948,6 +2007,7 @@ describe('VoicePresenceService', () => {
       expect(mockRedis.del).toHaveBeenCalledWith(
         `dm_voice_presence:declines:${dmGroupId}`,
         `dm_voice_presence:call_id:${dmGroupId}`,
+        `dm_voice_presence:call_start:${dmGroupId}`,
       );
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,

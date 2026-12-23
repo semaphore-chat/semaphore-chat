@@ -138,7 +138,7 @@ pub const DM_CALL_PUSH_VERSION: u64 = 1;
 ///           "isGroup", "startedAt", "expiresAt", "declineToken"?}}
 /// {"title", "body", "tag",
 ///  "data": {"type": "DM_CALL_CANCEL", "v": 1, "directMessageGroupId",
-///           "reason": "ended" | "declined" | "answered", "callerName"}}
+///           "reason": "ended" | "declined" | "answered", "callerName", "startedAt"?}}
 /// ```
 ///
 /// The test push (`POST /api/push/test`) is `{"title", "body", "tag": "test-<ms>",
@@ -306,6 +306,7 @@ fn call_cancel(data: &Value) -> Option<PushedCallCancel> {
         caller_name: pushed_str(data, "callerName")
             .unwrap_or_default()
             .to_owned(),
+        started_at_ms: data.get("startedAt").and_then(Value::as_u64),
     })
 }
 
@@ -1215,11 +1216,22 @@ mod tests {
                         dm_group_id: CALL_DM.into(),
                         reason,
                         caller_name: "Alice".into(),
+                        started_at_ms: None,
                     }
                 }),
                 "{wire}"
             );
         }
+    }
+
+    #[test]
+    fn a_cancel_says_which_call_it_is_about() {
+        let mut data = cancel_data("ended");
+        data["startedAt"] = Value::from(1_000_000_u64);
+        let Some(PushPayload::CallCancel { cancel }) = parse_push(&call_payload("x", data)) else {
+            panic!("not a cancel");
+        };
+        assert_eq!(cancel.started_at_ms, Some(1_000_000));
     }
 
     #[test]

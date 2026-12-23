@@ -188,6 +188,15 @@ object IncomingCallNotification {
     /** What a ring's notification draws, and which call it is. */
     private fun shows(ring: Ring) = "${ring.startedAtMs} ${ring.isGroup} ${ring.name}"
 
+    /** The start of the call a push or a posted ring holds for this DM, or `null` with none. */
+    fun shownStartMs(context: Context, dmGroupId: String): Long? {
+        val posted = context.getSystemService(NotificationManager::class.java)?.activeNotifications
+            ?.firstOrNull { it.tag == tag(dmGroupId) && it.id == 0 }
+            ?.notification?.extras?.getString(EXTRA_SHOWS)?.substringBefore(' ')?.toLongOrNull()
+        val held = LastPushedRing.held?.takeIf { it.dmGroupId == dmGroupId }?.startedAtMs
+        return listOfNotNull(posted, held).maxOrNull()
+    }
+
     /**
      * Posts the ring. A call-style notification the system refuses (it wants a foreground service
      * or a usable full-screen intent) falls back to the same notification without the style, so

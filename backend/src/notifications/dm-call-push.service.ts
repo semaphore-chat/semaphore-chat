@@ -78,12 +78,12 @@ export class DmCallPushService {
 
   @OnEvent(DM_CALL_ANSWERED)
   async onCallAnswered(event: DmCallAnsweredEvent): Promise<void> {
-    await this.cancelFor(event.dmGroupId, event.userId, 'answered');
+    await this.cancelFor(event, 'answered');
   }
 
   @OnEvent(DM_CALL_DECLINED)
   async onCallDeclined(event: DmCallDeclinedEvent): Promise<void> {
-    await this.cancelFor(event.dmGroupId, event.userId, 'declined');
+    await this.cancelFor(event, 'declined');
   }
 
   @OnEvent(DM_CALL_ENDED)
@@ -106,6 +106,7 @@ export class DmCallPushService {
             event.dmGroupId,
             'ended',
             typeof callerName === 'string' ? callerName : 'Someone',
+            event.startedAt,
           ),
         ),
       );
@@ -270,8 +271,7 @@ export class DmCallPushService {
 
   /** Stop the ring on one user's devices, if they were rung and still are. */
   private async cancelFor(
-    dmGroupId: string,
-    userId: string,
+    { dmGroupId, userId, startedAt }: DmCallAnsweredEvent,
     reason: DmCallCancelReason,
   ): Promise<void> {
     try {
@@ -288,6 +288,7 @@ export class DmCallPushService {
         dmGroupId,
         reason,
         typeof callerName === 'string' ? callerName : 'Someone',
+        startedAt,
       );
     } catch (error) {
       this.logger.error(
@@ -302,6 +303,7 @@ export class DmCallPushService {
     dmGroupId: string,
     reason: DmCallCancelReason,
     callerName: string,
+    startedAt: number | undefined,
   ): Promise<void> {
     const payload: DmCallCancelPushPayload = {
       title:
@@ -314,6 +316,7 @@ export class DmCallPushService {
         directMessageGroupId: dmGroupId,
         reason,
         callerName,
+        ...(startedAt === undefined ? {} : { startedAt }),
       },
     };
     try {

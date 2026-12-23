@@ -849,13 +849,19 @@ class SemaphorePushService : PushService() {
 
     /**
      * A DM call's cancel: the ring stops wherever it shows. A call that ended without this user
-     * leaves "Missed call from X", unless this device is in that call.
+     * leaves "Missed call from X", unless this device is in that call. A late cancel of an earlier
+     * call than the one ringing (core's, or the one a push posted here) leaves that ring alone.
      */
     private fun cancel(cancel: PushedCallCancel) {
         val core = SemaphoreHost.current()?.host?.core()
-        core?.pushCallCancelled(cancel.dmGroupId)
-        IncomingCallNotification.withdraw(this, cancel.dmGroupId)
-        RingTokens.put(cancel.dmGroupId, null)
+        val start = cancel.startedAtMs?.toLong()
+        // Read before core hears of it, while the ring it stops is still up.
+        val shown = IncomingCallNotification.shownStartMs(this, cancel.dmGroupId)
+        val applies = core?.pushCallCancelled(cancel.dmGroupId, cancel.startedAtMs) ?: true
+        if (applies && (start == null || shown == null || shown <= start)) {
+            IncomingCallNotification.withdraw(this, cancel.dmGroupId)
+            RingTokens.put(cancel.dmGroupId, null)
+        }
         val inThatCall = (core?.voice()?.room as? VoiceRoom.Dm)?.dmGroupId == cancel.dmGroupId
         if (cancel.reason == CallCancelReason.ENDED && !inThatCall) {
             IncomingCallNotification.showMissed(this, cancel.dmGroupId, cancel.callerName)
