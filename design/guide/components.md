@@ -1253,7 +1253,7 @@ read on the accent.
 
 `unread` makes the main line bolder and brings it to the full text colour. `muted`
 dims both lines: a muted channel's row is `muted` and never `unread`, keeps its mention Badge, and says
-"muted" in `trailingLabel`. Disabled dims the row and a disabled link or button cannot be
+"muted" in `trailingLabel` (Android, which draws `trailingLabel`, takes it in `spokenState`, which is only spoken). Disabled dims the row and a disabled link or button cannot be
 used.
 
 |Prop|Values|Default|Meaning|

@@ -9,10 +9,12 @@ package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.CommunityChannels
 import app.semaphorechat.android.screens.Load
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -21,11 +23,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import uniffi.semaphore.ChannelKind
+import uniffi.semaphore.ChannelNotifyLevelView
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.NotifyLevel
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
 import uniffi.semaphore.SessionState
@@ -117,6 +121,55 @@ class CoreStoreWatchJvmTest {
             }
             val ready = channels.value as Load.Ready<CommunityChannels>
             assertEquals(listOf("general"), ready.value.text.map { it.name })
+        } finally {
+            pipe.close()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun aMutedChannelIsMarkedAndFollowsItsLevel() {
+        val community = "c-muted"
+        val pipe = EventPipe()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val rows = listOf(channel("general", community), channel("memes", community))
+        val muted = AtomicReference(setOf("memes"))
+        val loads = CopyOnWriteArrayList<String>()
+
+        val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
+            override fun session(): SessionState = SessionState.SignedIn(me = UserView("u-me", "me", "Me", null))
+            override fun loadState(view: ViewKey): LoadState = LoadState.Ready
+            override fun channels(communityId: String): List<ChannelRow> = rows
+            override suspend fun loadChannelLevels(communityId: String) {
+                loads += communityId
+            }
+
+            // "other" has no level known yet: it stays as it was.
+            override fun channelNotifyLevelKnown(channelId: String): ChannelNotifyLevelView? {
+                val level = if (channelId in muted.get()) NotifyLevel.MUTED else NotifyLevel.ALL
+                return ChannelNotifyLevelView(LoadState.Ready, level, level)
+            }
+        }
+
+        val store = CoreStore(core, scope, pipe.events)
+        try {
+            val channels = store.watch(community)
+            fun mutedNames() = (channels.value as? Load.Ready<CommunityChannels>)?.value?.text?.filter { it.muted }?.map { it.name }
+            until("memes muted") { mutedNames() == listOf("memes") }
+            until("the levels asked for") { community in loads }
+
+            muted.set(setOf("general"))
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.ChannelNotifyLevel("general")))
+            until("the new level") { mutedNames() == listOf("general") }
+
+            muted.set(emptySet())
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.NotificationSettings))
+            until("unmuted") { mutedNames() == emptyList<String>() }
+
+            // The list's arrival asks core for the levels again.
+            val before = loads.size
+            pipe.onEvent(CoreEvent.ViewChanged(ViewKey.Channels(community)))
+            until("asked again") { loads.size > before }
         } finally {
             pipe.close()
             scope.cancel()
