@@ -1255,6 +1255,13 @@ impl LiveKitEngine {
         self.inner.lose_room.notify_one();
     }
 
+    /// Tests: says the room is reconnecting, as the SDK's own event does.
+    #[doc(hidden)]
+    pub fn report_reconnecting_for_test(&self) {
+        let call = self.snapshot().call;
+        self.inner.set_status(call, VoiceStatus::Reconnecting, None);
+    }
+
     /// Tests: mic publishes begun so far, and under way now.
     #[doc(hidden)]
     pub fn mic_publishes_for_test(&self) -> (u64, u64) {
@@ -1779,12 +1786,14 @@ impl MediaEngine for LiveKitEngine {
     }
 
     fn can_send_soundboard_track(&self) -> bool {
-        self.inner.current_room().is_some_and(|room| {
-            may_publish_source(
-                room.local_participant().permission().as_ref(),
-                TrackSource::Unknown,
-            )
-        })
+        // A reconnecting room keeps its `Room`, and may not get the track out.
+        self.snapshot().voice.status == VoiceStatus::Connected
+            && self.inner.current_room().is_some_and(|room| {
+                may_publish_source(
+                    room.local_participant().permission().as_ref(),
+                    TrackSource::Unknown,
+                )
+            })
     }
 
     fn set_participant_volume(&self, identity: String, percent: u32) {
@@ -5580,6 +5589,25 @@ mod tests {
         inner.set_status(2, VoiceStatus::Disconnected, None);
         assert!(!inner.idle_since(1), "call 1's trim is stale");
         assert!(inner.idle_since(2));
+    }
+
+    /// Old clients' `soundboard` tracks follow the soundboard's volume and mute.
+    #[test]
+    fn a_soundboard_track_is_mixed_as_one_whatever_its_source() {
+        for source in [TrackSource::Unknown, TrackSource::Microphone] {
+            assert_eq!(
+                audio_source_of(soundboard::TRACK_NAME, source),
+                AudioSource::Soundboard
+            );
+        }
+        assert_eq!(
+            audio_source_of("", TrackSource::ScreenshareAudio),
+            AudioSource::ScreenShare
+        );
+        assert_eq!(
+            audio_source_of("", TrackSource::Microphone),
+            AudioSource::Microphone
+        );
     }
 
     /// Only a decision someone made ends the call; a failure rejoins. The web's list exactly.

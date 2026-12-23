@@ -645,3 +645,153 @@ async fn a_deleted_sounds_file_is_dropped() {
     wait(10).await;
     assert_eq!(rig.backend.w4.count("file"), 3);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_timer_from_the_last_session_leaves_the_next_ones_sound_alone() {
+    let mut rig = joined(NEW, 100).await;
+    rig.core.ingest(played("p1", "bob"));
+    wait(3_000).await;
+    rig.core.sign_out().await.unwrap();
+    rig.core
+        .sign_in("http://server".into(), "me".into(), "pw".into())
+        .await
+        .unwrap();
+    rig.core.ingest(connected());
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    wait(100).await;
+    rig.core.ingest(played("p2", "bob"));
+    // Past the end of the first session's sound, within its own.
+    wait(2_500).await;
+    assert_eq!(badges(&rig), ["bob p2"]);
+    rig.core.ingest(event(
+        "soundboardSoundStopped",
+        json!({ "playId": "p2", "channelId": VOICE, "userId": "bob" }),
+    ));
+    wait(10).await;
+    assert!(calls(&rig, "event stop").contains(&"event stop p2".to_owned()));
+}
+
+fn not_in_call() -> BackendError {
+    BackendError {
+        status: 409,
+        code: ErrorCode::SoundboardNotInCall,
+        message: "You are not in this call".into(),
+        retryable: false,
+        retry_after_ms: None,
+    }
+}
+
+/// The POSTs and presence refreshes, in order.
+fn presses(rig: &Rig) -> Vec<String> {
+    rig.backend
+        .w4
+        .calls()
+        .iter()
+        .filter_map(|call| {
+            if call.starts_with("play_sound") {
+                Some("post".to_owned())
+            } else {
+                call.starts_with("presence refresh")
+                    .then(|| "refresh".to_owned())
+            }
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_lapsed_presence_is_refreshed_and_the_press_sent_once_more() {
+    let rig = joined(NEW, 100).await;
+    answer_play(&rig, "event");
+    rig.backend.w4.fail_next("play_sound", not_in_call());
+    rig.core.play_sound(S1.into()).await.unwrap();
+    wait(10).await;
+    assert_eq!(presses(&rig), ["post", "refresh", "post"]);
+    assert_eq!(calls(&rig, "event"), [format!("event {PLAY} {ME} f1 3")]);
+    assert_eq!(rig.core.soundboard(COMMUNITY.into()).error, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_not_in_call_is_shown_and_not_tried_again() {
+    let rig = joined(NEW, 100).await;
+    rig.backend
+        .w4
+        .always_errors
+        .lock()
+        .unwrap()
+        .insert("play_sound", not_in_call());
+    assert!(rig.core.play_sound(S1.into()).await.is_err());
+    wait(10).await;
+    assert_eq!(presses(&rig), ["post", "refresh", "post"]);
+    assert!(rig.core.soundboard(COMMUNITY.into()).error.is_some());
+    assert!(calls(&rig, "event").is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_not_in_call_is_not_retried_after_the_call_or_the_press_is_gone() {
+    // Held at the POST or at the refresh, then left, signed out or stopped.
+    for (held, ending, want) in [
+        ("play_sound", "leave", &["post"][..]),
+        ("refresh_presence", "leave", &["post", "refresh"][..]),
+        ("refresh_presence", "sign out", &["post", "refresh"][..]),
+        ("refresh_presence", "stop", &["post", "refresh"][..]),
+    ] {
+        let rig = joined(NEW, 100).await;
+        answer_play(&rig, "event");
+        rig.backend.w4.fail_next("play_sound", not_in_call());
+        let release = rig.backend.w4.hold(held);
+        let core = rig.core.clone();
+        let press = tokio::spawn(async move { core.play_sound(S1.into()).await });
+        wait(10).await;
+        match ending {
+            "leave" => rig.core.leave_voice().await.unwrap(),
+            "sign out" => rig.core.sign_out().await.unwrap(),
+            _ => rig.core.stop_sound(),
+        }
+        release.send(()).unwrap();
+        press.await.unwrap().unwrap();
+        wait(10).await;
+        assert_eq!(presses(&rig), want, "{held} {ending}");
+        assert!(calls(&rig, "event").is_empty(), "{held} {ending}");
+        assert_eq!(rig.core.soundboard(COMMUNITY.into()).error, None);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_older_overlapping_joins_answer_is_ignored() {
+    let rig = joined(NEW, 100).await;
+    rig.core.leave_voice().await.unwrap();
+    let (release, gate) = tokio::sync::oneshot::channel();
+    *rig.backend.token_gate.lock().unwrap() = Some(gate);
+    let core = rig.core.clone();
+    let older = tokio::spawn(async move { core.join_voice(VOICE.into()).await });
+    wait(10).await;
+    rig.core.join_voice(VOICE.into()).await.unwrap();
+    wait(10).await;
+    // The older one's answer now says the server has no events.
+    rig.backend.sound_events.store(false, Ordering::SeqCst);
+    release.send(()).unwrap();
+    let _ = older.await.unwrap();
+    wait(10).await;
+    rig.core.ingest(played("p1", "bob"));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p1 bob f1 3"]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_new_token_changes_whether_the_calls_sounds_are_events() {
+    let rig = joined(NEW, 100).await;
+    // Rolled back under the call.
+    rig.backend.sound_events.store(false, Ordering::SeqCst);
+    rig.core.voice_token().await.unwrap();
+    rig.core.ingest(played("p1", "bob"));
+    wait(10).await;
+    assert!(badges(&rig).is_empty());
+    // And upgraded again.
+    rig.backend.sound_events.store(true, Ordering::SeqCst);
+    rig.core.voice_token().await.unwrap();
+    rig.core.ingest(played("p2", "bob"));
+    wait(10).await;
+    assert_eq!(calls(&rig, "event"), ["event p2 bob f1 3"]);
+}

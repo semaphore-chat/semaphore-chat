@@ -18,6 +18,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
 
+use semaphore_wire::enums::ErrorCode;
 use semaphore_wire::events::ServerEvent;
 use semaphore_wire::types as wire;
 use semaphore_wire::types::SoundboardSoundPlayedPayloadDtoCarrier as Carrier;
@@ -130,7 +131,6 @@ pub(crate) struct Sounds {
     /// Oldest first, one a person.
     plays: Vec<Play>,
     seen: VecDeque<String>,
-    next_seq: u64,
     /// Bumped by `stop_sound`: a press whose answer hasn't come is stopped when it does.
     stops: u64,
     cooldown_until_ms: u64,
@@ -299,8 +299,8 @@ impl State {
         {
             self.remove_play(at, own && track);
         }
-        self.w4.sounds.next_seq += 1;
-        let seq = self.w4.sounds.next_seq;
+        // Never reused, not even by the next session: a timer of this one may still be running.
+        let seq = self.next_change();
         self.w4.sounds.plays_call = self.call;
         self.w4.sounds.plays.push(Play {
             seq,
@@ -579,10 +579,41 @@ impl Core {
         }) else {
             return Ok(());
         };
-        let played = services
-            .backend
-            .soundboard_controller_play_sound(channel_id.clone(), body)
-            .await;
+        let press = || {
+            services
+                .backend
+                .soundboard_controller_play_sound(channel_id.clone(), body.clone())
+        };
+        let mut played = press().await;
+        // Presence can lapse while still in the call: refresh it and press once more, as the web.
+        if matches!(&played, Err(error) if error.code == ErrorCode::SoundboardNotInCall) {
+            let wanted = || {
+                self.read(|state| {
+                    state.session_epoch == epoch
+                        && state.call == call
+                        && state.sound_call().is_some()
+                        && state.w4.sounds.stops == stops
+                })
+            };
+            if !wanted() {
+                return Ok(());
+            }
+            let refreshed = services
+                .backend
+                .voice_presence_controller_refresh_presence(channel_id.clone())
+                .await;
+            if !wanted() {
+                return Ok(());
+            }
+            played = match refreshed {
+                Ok(_) => press().await,
+                Err(error) => Err(error),
+            };
+            // A refusal about a call I've left says nothing.
+            if played.is_err() && !wanted() {
+                return Ok(());
+            }
+        }
         let played = match played {
             Ok(played) => played,
             Err(error) if error.status == 429 => {

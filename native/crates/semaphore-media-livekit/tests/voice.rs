@@ -945,6 +945,49 @@ async fn an_event_sound_is_heard_here_alone_and_publishes_no_track() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_reconnecting_room_takes_no_soundboard_track() {
+    let url = server!();
+    let room = room_name("sendtrack");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    eventually("a may send one", WAIT, || {
+        a.engine.can_send_soundboard_track()
+    })
+    .await;
+    a.engine.report_reconnecting_for_test();
+    assert!(!a.engine.can_send_soundboard_track());
+}
+
+/// #1309: a lost room takes the sound playing into it; the rejoined one plays again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_rejoin_drops_the_event_sound_playing_and_plays_the_next() {
+    let url = server!();
+    let room = room_name("soundrejoin");
+    let a = Peer::join(&url, &room, "a", 523.0).await;
+    a.engine
+        .set_token_source(Arc::new(ListeningTokens(room.clone())));
+    let play = |id: &str| {
+        a.engine.play_sound_event(
+            id.into(),
+            "b".into(),
+            "rejoin".into(),
+            tone_wav(SOUND_HZ, 20.0),
+            2_000,
+        )
+    };
+    assert!(play("p1").await.unwrap().is_some());
+    eventually("a hears it", WAIT, || a.tap.rms_at(SOUND_HZ) > HEARD_RMS).await;
+    a.engine.drop_room_for_test();
+    eventually("rejoined", WAIT, || a.snapshot().rejoins == 1).await;
+    assert_eq!(a.engine.event_sounds_for_test(), 0);
+    eventually("it is gone", WAIT, || a.tap.rms_at(SOUND_HZ) < SILENT_RMS).await;
+    assert!(play("p2").await.unwrap().is_some());
+    eventually("the next is heard", WAIT, || {
+        a.tap.rms_at(SOUND_HZ) > HEARD_RMS
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn stopping_a_sound_that_is_still_starting_cancels_it() {
     let url = server!();
     let room = room_name("pendingstop");

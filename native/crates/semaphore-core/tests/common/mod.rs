@@ -966,6 +966,10 @@ impl VoiceBackend for FakeBackend {
         &self,
         channel: String,
     ) -> BackendResult<wire::RefreshPresenceResponseDto> {
+        let gate = self.w4.gates.lock().unwrap().remove("refresh_presence");
+        if let Some(gate) = gate {
+            let _ = gate.await;
+        }
         self.voice_call("refresh", channel)
     }
 
