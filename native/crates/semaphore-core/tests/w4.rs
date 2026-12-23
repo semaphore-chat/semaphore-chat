@@ -1186,6 +1186,81 @@ async fn a_server_mute_on_me_shows_and_holds_the_mic() {
     rig.core.set_muted(true).await.unwrap();
 }
 
+/// #1274: voice presence says, person by person, whether I may moderate them. An answer without
+/// it, or someone only the engine knows, is unknown, which counts as allowed.
+#[tokio::test]
+async fn presence_says_whom_i_may_moderate() {
+    let rig = in_channel_call(&[ME]).await;
+    let mut boss = presence("boss");
+    boss["canModerate"] = json!(false);
+    let mut bob = presence("bob");
+    bob["canModerate"] = json!(true);
+    *rig.backend.voice_users.lock().unwrap() = vec![presence(ME), boss, bob, presence("old")];
+    let mut rig = rig;
+    rig.core.reread_voice_presence(VOICE.into());
+    rig.settle().await;
+
+    let flag = |rig: &Rig, id: &str| {
+        let voice = rig.core.voice();
+        let person = voice.participants.iter().find(|p| p.identity == id);
+        let person = person.expect("in the call");
+        (person.can_moderate, person.may_moderate())
+    };
+    assert_eq!(flag(&rig, "boss"), (Some(false), false));
+    assert_eq!(flag(&rig, "bob"), (Some(true), true));
+    assert_eq!(flag(&rig, "old"), (None, true));
+    // The same answer for a room menu, which has no participant to read it from.
+    assert_eq!(
+        rig.core.voice_can_moderate(VOICE.into(), "boss".into()),
+        Some(false)
+    );
+    assert_eq!(
+        rig.core.voice_can_moderate(VOICE.into(), "nobody".into()),
+        None
+    );
+
+    // An update over the socket carries no flag: the one from the read stays.
+    let mut muted = presence("boss");
+    muted["isServerMuted"] = json!(true);
+    rig.core.ingest(event(
+        "voiceChannelUserUpdated",
+        json!({ "channelId": VOICE, "userId": "boss", "user": muted }),
+    ));
+    rig.settle().await;
+    assert_eq!(flag(&rig, "boss"), (Some(false), false));
+}
+
+/// #1274: a role or rank change during the call reads presence again, so the flag follows it.
+#[tokio::test]
+async fn a_role_change_reads_whom_i_may_moderate_again() {
+    let mut bob = presence("bob");
+    bob["canModerate"] = json!(true);
+    let mut rig = in_channel_call(&[ME]).await;
+    *rig.backend.voice_users.lock().unwrap() = vec![presence(ME), bob.clone()];
+    rig.core.reread_voice_presence(VOICE.into());
+    rig.settle().await;
+    for (name, allowed) in [
+        ("roleAssigned", false),
+        ("roleUnassigned", true),
+        ("roleUpdated", false),
+        ("roleDeleted", true),
+    ] {
+        bob["canModerate"] = json!(allowed);
+        *rig.backend.voice_users.lock().unwrap() = vec![presence(ME), bob.clone()];
+        let payload = match name {
+            "roleUpdated" | "roleDeleted" => json!({ "communityId": COMMUNITY, "roleId": "r1" }),
+            _ => json!({ "communityId": COMMUNITY, "userId": "bob", "roleId": "r1" }),
+        };
+        rig.core.ingest(event(name, payload));
+        rig.settle().await;
+        assert_eq!(
+            rig.core.voice_can_moderate(VOICE.into(), "bob".into()),
+            Some(allowed),
+            "after {name}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_moderator_mutes_someone_in_the_call() {
     let rig = in_channel_call(&[ME, "bob"]).await;

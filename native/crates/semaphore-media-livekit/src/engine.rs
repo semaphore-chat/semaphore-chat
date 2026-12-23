@@ -3633,6 +3633,8 @@ impl Inner {
                 server_muted,
                 volume_percent: 100,
                 screen_share_volume_percent: 100,
+                // Only voice presence says.
+                can_moderate: None,
             }];
             snapshot.local_quality = quality_view(local.connection_quality());
             snapshot.quality.clear();
@@ -3903,6 +3905,8 @@ fn remote_view(
         server_muted: false,
         volume_percent: 100,
         screen_share_volume_percent: 100,
+        // Only voice presence says.
+        can_moderate: None,
     }
 }
 

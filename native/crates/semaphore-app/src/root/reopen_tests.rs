@@ -213,6 +213,96 @@ fn the_menus_mute_soundboard_is_saved_and_reaches_core(cx: &mut TestAppContext) 
     }
 }
 
+/// #1270: the menu's "Remove from call" asks first, then takes them out; the confirm goes when
+/// they leave the call unanswered (#1274: and when they turn out to be out of reach).
+#[gpui_kit::test]
+fn the_menus_remove_from_call_asks_first(cx: &mut TestAppContext) {
+    use semaphore_ui::voice::ParticipantMenuEvent;
+    let mut app = sound_app(cx, |_| {});
+    *app.core.backend.actions.role_actions.lock().unwrap() = vec!["MUTE_PARTICIPANT"];
+    app.core.core.channels("comm".into());
+    app.pump(cx);
+    app.runtime
+        .block_on(app.core.core.join_voice(CHANNEL.into()))
+        .expect("joined");
+    let call = *app.core.media.last_call.lock().unwrap();
+    let zed = semaphore_core::model::ParticipantView {
+        identity: "u-zed".into(),
+        user: semaphore_core::model::UserView {
+            id: "u-zed".into(),
+            username: "zed".into(),
+            display_name: None,
+            avatar_file_id: None,
+        },
+        ..Default::default()
+    };
+    let report =
+        |people: Vec<semaphore_core::model::ParticipantView>| semaphore_core::model::VoiceView {
+            status: semaphore_core::model::VoiceStatus::Connected,
+            participants: people,
+            ..Default::default()
+        };
+    app.core.core.ingest_media(call, report(vec![zed.clone()]));
+    app.core.core.voice_moderation_caps(CHANNEL.into());
+    app.pump(cx);
+
+    let ask = |app: &mut App, cx: &mut TestAppContext| {
+        cx.update_window(app.app.window, |_, window, cx| {
+            app.app.root.update(cx, |root, cx| {
+                root.open_participant_menu("u-zed".into(), Point::default(), window, cx);
+                let menu = root.calls.menu.as_ref().expect("the menu").0.clone();
+                menu.update(cx, |_, cx| {
+                    cx.emit(ParticipantMenuEvent::RemoveFromCall {
+                        identity: "u-zed".into(),
+                        name: "zed".into(),
+                    })
+                });
+            })
+        })
+        .expect("window");
+        app.pump(cx);
+    };
+    let open = |app: &App, cx: &mut TestAppContext| {
+        app.app
+            .root
+            .read_with(cx, |root, _| root.calls.removal.is_some())
+    };
+    let removed = |app: &App| {
+        let calls = app.core.backend.w4.calls();
+        calls.iter().filter(|c| c.starts_with("remove ")).count()
+    };
+
+    ask(&mut app, cx);
+    assert!(open(&app, cx));
+    assert_eq!(removed(&app), 0, "nothing before the confirm");
+    // They leave on their own: the question goes with them.
+
+    app.core.core.ingest_media(call, report(Vec::new()));
+    app.pump(cx);
+    // This rig's root doesn't hear core: tell it, as `on_core` would.
+    app.app.root.update(cx, |root, cx| {
+        root.calls_on_core(
+            &semaphore_core::CoreEvent::ViewChanged {
+                view: semaphore_core::model::ViewKey::Voice,
+            },
+            cx,
+        )
+    });
+    assert!(!open(&app, cx));
+
+    app.core.core.ingest_media(call, report(vec![zed]));
+    app.pump(cx);
+    ask(&mut app, cx);
+    cx.update_window(app.app.window, |_, window, cx| {
+        window.render_frame(cx);
+        window.click("confirm-run", cx);
+    })
+    .expect("window");
+    app.pump(cx);
+    assert_eq!(removed(&app), 1);
+    assert!(!open(&app, cx));
+}
+
 #[gpui_kit::test]
 fn the_soundboard_volume_in_settings_is_saved_and_reaches_core(cx: &mut TestAppContext) {
     use semaphore_ui::settings::{SettingsTab, VoiceSettingsEvent};

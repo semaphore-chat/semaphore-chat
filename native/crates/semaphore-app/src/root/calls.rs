@@ -31,6 +31,7 @@ use semaphore_core::model::{
     TimeoutRequest, UserView, ViewKey, VoiceJoinOptions, VoiceModerationCaps, VoiceRoom,
     VoiceStatus, VoiceView,
 };
+use semaphore_core::platform::CoreError;
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::kit::{CallSlot, CallStack, ToastRequest};
 use semaphore_ui::moderation::format::duration_label;
@@ -43,9 +44,9 @@ use semaphore_ui::shell::lounge::call::{
 use semaphore_ui::theme::SemTheme as _;
 use semaphore_ui::voice::{
     DebugActions, DemandKeeper, IncomingActions, IncomingProps, ParticipantMenu,
-    ParticipantMenuEvent, ParticipantMenuModel, SoundboardBar, TileDemand, VoiceController,
-    VoiceMenuModeration, Watch, WatchSet, demands, drop_unpublished, incoming_call_banner,
-    published, voice_debug_panel,
+    ParticipantMenuEvent, ParticipantMenuModel, RemoveDialogClosed, RemoveFromCallDialog,
+    RemoveRun, SoundboardBar, TileDemand, VoiceController, VoiceMenuModeration, Watch, WatchSet,
+    demands, drop_unpublished, incoming_call_banner, published, remove_error, voice_debug_panel,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -139,6 +140,8 @@ pub(super) struct Calls {
     /// The room a channel-list menu is for; `None` for a call tile's.
     menu_room: Option<MenuRoom>,
     soundboard_open: bool,
+    /// The "Remove from call" confirm, on whom.
+    pub(super) removal: Option<Removal>,
     /// The streams watched, here and in the call view (the web's `watchingCameras` and
     /// `watchingScreenShares`). Cleared when the call ends.
     watched: WatchSet,
@@ -385,6 +388,13 @@ impl Calls {
     }
 }
 
+/// The open "Remove from call" confirm.
+pub(super) struct Removal {
+    identity: String,
+    pub(super) view: Entity<RemoveFromCallDialog>,
+    _closed: Subscription,
+}
+
 /// A tile's menu: its participant from the current call.
 fn call_menu_model(
     core: &Core,
@@ -523,7 +533,10 @@ impl AppRoot {
             } => self.refresh_stage(cx),
             CoreEvent::ViewChanged {
                 view: ViewKey::Voice,
-            } => self.call_slot_on_voice(cx),
+            } => {
+                self.call_slot_on_voice(cx);
+                self.check_removal(cx);
+            }
             // A room's listed people changed: an open menu follows them or closes.
             CoreEvent::ViewChanged {
                 view: ViewKey::Channels { .. },
@@ -532,7 +545,10 @@ impl AppRoot {
             // Mute the channel's roles, which load with the first menu for a room.
             CoreEvent::ViewChanged {
                 view: ViewKey::ModerationTarget { .. } | ViewKey::ChannelModeration { .. },
-            } => self.refresh_participant_menu(cx),
+            } => {
+                self.refresh_participant_menu(cx);
+                self.check_removal(cx);
+            }
             _ => {}
         }
     }
@@ -563,6 +579,9 @@ impl AppRoot {
         }
         if let Some((menu, _)) = &self.calls.menu {
             overlays.push(menu.clone().into_any_element());
+        }
+        if let Some(removal) = &self.calls.removal {
+            overlays.push(removal.view.clone().into_any_element());
         }
         if self.calls.debug.is_some() {
             overlays.push(self.debug_panel(narrow, cx));
@@ -721,12 +740,7 @@ impl AppRoot {
     /// Runs `work` on the core runtime and hands back its error as text.
     fn fire_and_report(
         &self,
-        work: std::pin::Pin<
-            Box<
-                dyn std::future::Future<Output = Result<(), semaphore_core::platform::CoreError>>
-                    + Send,
-            >,
-        >,
+        work: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), CoreError>> + Send>>,
     ) -> impl std::future::Future<Output = Result<(), String>> + use<> {
         let (sender, receiver) = async_channel::bounded(1);
         if let Some(services) = &self.services {
@@ -803,7 +817,7 @@ impl AppRoot {
                     // The call is up: only its camera failed, which is the stage's to say.
                     log::warn!("starting the DM call's camera: {error}");
                 }
-                Ok::<_, semaphore_core::platform::CoreError>(())
+                Ok::<_, CoreError>(())
             },
             move |this, result, _, cx| {
                 let Err(error) = result else {
@@ -845,6 +859,12 @@ impl AppRoot {
         cx: &mut Context<Self>,
     ) {
         self.calls.menu_room = None;
+        // Who joined since presence was last read has no `canModerate` yet.
+        if let Some(core) = self.core()
+            && let Some(VoiceRoom::Channel { channel_id, .. }) = core.voice().room
+        {
+            core.reread_voice_presence(channel_id);
+        }
         let Some(model) = self.participant_menu_model(&identity) else {
             self.calls.menu = None;
             return;
@@ -866,6 +886,9 @@ impl AppRoot {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(core) = self.core() {
+            core.reread_voice_presence(channel_id.clone());
+        }
         self.calls.menu_room = Some(MenuRoom {
             community_id,
             channel_id,
@@ -904,7 +927,7 @@ impl AppRoot {
             SessionState::SignedIn { me } => Some(me.id),
             _ => None,
         };
-        let participant = room_menu_participant(
+        let mut participant = room_menu_participant(
             &room,
             identity,
             &voice,
@@ -912,6 +935,10 @@ impl AppRoot {
             me_id.as_deref(),
             &self.settings.get().user_volumes,
         )?;
+        if !in_call {
+            participant.can_moderate =
+                core.voice_can_moderate(room.channel_id.clone(), participant.user.id.clone());
+        }
         // Timeout and Ban as the member list's moderation menu allows them, in the room's
         // community.
         let moderation = if participant.is_self {
@@ -1014,13 +1041,12 @@ impl AppRoot {
                 self.calls.menu = None;
                 self.calls.menu_room = None;
                 let (identity, mute) = (identity.clone(), *mute);
-                if let Some(services) = &self.services {
-                    services.exec.fire(async move {
-                        if let Err(error) = core.server_mute(identity, mute).await {
-                            log::warn!("server mute: {error}");
-                        }
-                    });
-                }
+                self.voice_menu_server_mute(identity, mute, window, cx);
+            }
+            ParticipantMenuEvent::RemoveFromCall { identity, name } => {
+                self.calls.menu = None;
+                self.calls.menu_room = None;
+                self.ask_remove_from_call(identity.clone(), name.clone(), cx);
             }
             ParticipantMenuEvent::Kick { user } => {
                 // W5: the moderation kick dialog asks first; the menu closes with it.
@@ -1060,6 +1086,109 @@ impl AppRoot {
                 self.calls.menu_room = None;
                 cx.notify();
             }
+        }
+    }
+
+    /// The menu's Server Mute or Unmute. The menu has closed, so a refusal is a toast.
+    fn voice_menu_server_mute(
+        &mut self,
+        identity: String,
+        mute: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let name = core
+            .voice()
+            .participants
+            .iter()
+            .find(|p| p.identity == identity)
+            .map_or_else(
+                || "them".to_owned(),
+                |p| semaphore_ui::dms::names::user_name(&p.user),
+            );
+        let work = async move { core.server_mute(identity, mute).await };
+        exec.run(window, cx, work, move |this, result, _, cx| {
+            let Err(error) = result else {
+                return;
+            };
+            log::warn!("server mute: {error}");
+            let verb = if mute { "mute" } else { "unmute" };
+            let message = match error {
+                CoreError::Refused { message, .. } => message,
+                _ => format!("Couldn't {verb} {name}"),
+            };
+            let request = ToastRequest::new(message)
+                .id(VOICE_MODERATION_TOAST)
+                .danger();
+            this.toasts().show(request, cx);
+        });
+    }
+
+    /// The menu's "Remove from call": the confirm comes up.
+    fn ask_remove_from_call(&mut self, identity: String, name: String, cx: &mut Context<Self>) {
+        let (Some(core), Some(exec)) = (
+            self.core(),
+            self.services.as_ref().map(|services| services.exec.clone()),
+        ) else {
+            return;
+        };
+        let (who, fallback) = (identity.clone(), remove_error(&name));
+        let run: RemoveRun = Rc::new(move |_, cx| {
+            let (core, who, fallback) = (core.clone(), who.clone(), fallback.clone());
+            exec.task(cx, async move {
+                core.remove_from_call(who)
+                    .await
+                    .map_err(|error| match error {
+                        CoreError::Refused { message, .. } => message,
+                        error => {
+                            log::warn!("remove from call: {error}");
+                            fallback
+                        }
+                    })
+            })
+        });
+        let view = cx.new(|_| RemoveFromCallDialog::new(name, run));
+        let closed = cx.subscribe(&view, |this, _, _: &RemoveDialogClosed, cx| {
+            this.calls.removal = None;
+            cx.notify();
+        });
+        self.calls.removal = Some(Removal {
+            identity,
+            view,
+            _closed: closed,
+        });
+        cx.notify();
+    }
+
+    /// An unanswered confirm goes once they left the call, or you may no longer remove them.
+    fn check_removal(&mut self, cx: &mut Context<Self>) {
+        let (Some(removal), Some(core)) = (&self.calls.removal, self.core()) else {
+            return;
+        };
+        if removal.view.read(cx).working() {
+            return;
+        }
+        let voice = core.voice();
+        let allowed = match &voice.room {
+            Some(VoiceRoom::Channel { channel_id, .. }) => {
+                core.voice_moderation_caps(channel_id.clone())
+                    .can_server_mute
+                    && voice
+                        .participants
+                        .iter()
+                        .any(|p| p.identity == removal.identity && p.may_moderate())
+            }
+            _ => false,
+        };
+        if !allowed {
+            self.calls.removal = None;
+            cx.notify();
         }
     }
 

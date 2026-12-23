@@ -114,6 +114,7 @@ const ROLE_ASSIGNMENT_RULE: EventRule = invalidates(&[
     "rolesControllerGetCommunityRoles",
     "rolesControllerGetMyRolesForChannel",
     "rolesControllerGetMyRolesForCommunity",
+    "voicePresenceControllerGetChannelPresence",
 ]);
 const ROLE_CHANGE_RULE: EventRule = invalidates(&[
     CHANNEL_PERMISSIONS[0],
@@ -124,6 +125,7 @@ const ROLE_CHANGE_RULE: EventRule = invalidates(&[
     "rolesControllerGetCommunityRoles",
     "rolesControllerGetMyRolesForChannel",
     "rolesControllerGetMyRolesForCommunity",
+    "voicePresenceControllerGetChannelPresence",
 ]);
 
 /// The rule for an event by wire name. An event not listed has no cache handler on the web.

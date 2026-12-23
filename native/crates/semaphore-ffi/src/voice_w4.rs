@@ -400,6 +400,10 @@ impl SemaphoreCore {
         self.sync(move |core| core.voice_moderation_caps(channel_id))
     }
 
+    pub fn reread_voice_presence(&self, channel_id: String) {
+        self.sync(move |core| core.reread_voice_presence(channel_id));
+    }
+
     pub fn set_participant_volume(&self, identity: String, percent: u32) {
         self.sync(move |core| {
             core.set_participant_volume(identity, percent);

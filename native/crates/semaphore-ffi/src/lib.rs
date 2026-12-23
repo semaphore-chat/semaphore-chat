@@ -479,6 +479,7 @@ pub struct ParticipantView {
     pub server_muted: bool,
     pub volume_percent: u32,
     pub screen_share_volume_percent: u32,
+    pub can_moderate: Option<bool>,
 }
 
 #[uniffi::remote(Record)]

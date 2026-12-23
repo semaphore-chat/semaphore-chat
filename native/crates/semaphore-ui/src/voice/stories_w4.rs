@@ -7,6 +7,8 @@ use super::incoming::{
     incoming_call_banner,
 };
 use super::menu::{ParticipantMenu, ParticipantMenuModel, VoiceMenuModeration};
+use super::model::display_name;
+use super::remove::{RemoveFromCallDialog, RemoveRun};
 use super::soundboard::SoundboardBar;
 use super::stories::{camera, model, person, stage_entity, stage_entity_as_is};
 use super::{QualityLevel, VoiceStageModel};
@@ -504,6 +506,38 @@ fn menu_ban_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 /// The ban dialog the menu's "Ban…" opens: W5's, with its length and reason.
+/// "Remove from call" asks first (#1270); `answered` presses Remove, and the server refuses.
+fn remove_story(answered: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    let stage = stage_entity(model(people()), window, cx).into();
+    let name = display_name(&person(2)).to_owned();
+    let run: RemoveRun =
+        Rc::new(|_, _| Task::ready(Err("You can only remove someone you outrank".to_owned())));
+    let dialog = cx.new(|_| {
+        let dialog = RemoveFromCallDialog::new(name, run);
+        if answered { dialog.answered() } else { dialog }
+    });
+    cx.new(|_| MenuFrame {
+        stage,
+        menu: dialog.into(),
+    })
+    .into()
+}
+
+fn remove_confirm(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    remove_story(false, window, cx)
+}
+
+fn remove_refused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    remove_story(true, window, cx)
+}
+
+/// A moderator's menu on someone presence says they can't moderate (#1274).
+fn menu_outranked(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut target = person(2);
+    target.can_moderate = Some(false);
+    menu_story(target, 100, MODERATOR, true, None, window, cx)
+}
+
 fn ban_confirm(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let call = model(people());
     let stage = stage_entity(call, window, cx).into();
@@ -1039,6 +1073,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-menu-timed-out", menu_timed_out),
         Story::new("voice-menu-ban-only", menu_ban_only),
         Story::new("voice-menu-ban-confirm", ban_confirm),
+        Story::new("voice-menu-outranked", menu_outranked),
+        Story::new("voice-menu-remove-confirm", remove_confirm),
+        Story::new("voice-menu-remove-refused", remove_refused),
         Story::new("voice-kick-confirm", kick_confirm),
         Story::new("voice-kick-reason", kick_reason),
         Story::new("voice-kick-busy", kick_busy),

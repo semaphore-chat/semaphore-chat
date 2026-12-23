@@ -17,6 +17,7 @@ mod picker;
 pub mod prejoin;
 /// The push-to-talk key's rule (`usePushToTalk.ts`), free of GPUI so it is a table test.
 pub mod ptt;
+mod remove;
 mod soundboard;
 mod stage;
 #[cfg(test)]
@@ -63,6 +64,9 @@ pub use picker::{
     ShareMode, ShareResolutionChoice, THUMBNAIL_PX, UploadEstimate, share_dialog, thumbnail_image,
 };
 pub use ptt::{PttAction, PttContext, PttInput, decide as ptt_decide};
+pub use remove::{
+    REMOVE_TEXT, RemoveDialogClosed, RemoveFromCallDialog, RemoveRun, remove_error, remove_title,
+};
 pub use soundboard::{SoundboardActions, SoundboardBar, soundboard_popover};
 pub use stage::{VoiceBadge, VoiceBadgeKind, VoiceStage, voice_badges};
 
