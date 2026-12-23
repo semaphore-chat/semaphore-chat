@@ -195,7 +195,7 @@ if git -C "$NATIVE_DIR" rev-parse --verify --quiet HEAD >/dev/null 2>&1; then
   grep -q "^| Android (arm64) | \`semaphore-chat-native-$VERSION-android-arm64.apk\`" "$work/notes.md" \
     || fail "the notes don't list the APK"
   grep -q "Obtainium" "$work/notes.md" || fail "the notes don't say how to track the APK with Obtainium"
-  grep -q '^## Native clients (preview)$' "$work/notes.md" || fail "the notes have no native section"
+  grep -q '^## Desktop and Android apps$' "$work/notes.md" || fail "the notes have no native section"
   ok "release notes section for HEAD"
   refuses "notes without --section (the native-only body is retired)" "$SCRIPTS/release-notes.sh" "$VERSION" HEAD "$REPO"
   refuses "notes for a commit that doesn't exist" "$SCRIPTS/release-notes.sh" --section "$VERSION" \
