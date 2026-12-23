@@ -840,6 +840,31 @@ fn enter_in_the_delete_field_confirms_once_it_matches(cx: &mut TestAppContext) {
     assert_eq!(rig.events(), [OverviewEvent::Delete]);
 }
 
+#[gpui_kit::test]
+fn delete_waits_for_a_save_and_its_button_says_so(cx: &mut TestAppContext) {
+    let rig = overview(cx, caps());
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |tab, cx| {
+            tab.open_delete("Northwind", window, cx);
+            let mut saving = settings();
+            saving.op = op_of(vec![entry(
+                AdminActionKind::UpdateCommunity,
+                Some("c1"),
+                true,
+                None,
+            )]);
+            tab.set_view(saving, window, cx);
+        })
+    });
+    rig.click(cx, "community-delete-confirm");
+    assert!(rig.events().is_empty(), "a save is on its way");
+    rig.with(cx, |view, window, cx| {
+        view.update(cx, |tab, cx| tab.set_view(settings(), window, cx))
+    });
+    rig.click(cx, "community-delete-confirm");
+    assert_eq!(rig.events(), [OverviewEvent::Delete]);
+}
+
 fn channel(id: &str, kind: ChannelKind, position: i32, private: bool) -> ChannelRow {
     ChannelRow {
         id: id.into(),

@@ -111,9 +111,9 @@ export const TypedFailed = () => (
   <TypedConfirm phase="failed" typed="Lumen Studio" error="Couldn't delete the community. Try again." />
 );
 
-/** A long community name, in the title, the sentence and the line to type. Judge at 390 px. */
+/** A long community name with two spaces in a row, which the line to type keeps. Judge at 390 px. */
 export const TypedLong = () => (
-  <TypedConfirm name="The Very Long Named Community Of People Who Like Naming Things At Great Length" />
+  <TypedConfirm name="The Very Long Named Community Of People Who Like  Naming Things At Great Length" />
 );
 
 function Log({ lines, phase }: { lines: string[]; phase: string }): JSX.Element {

@@ -48,8 +48,14 @@ pub fn confirm_notify_id(id: &ElementId) -> String {
 /// don't count. An empty phrase is never confirmed. The same rule in every client
 /// (`design/guide/components.md`, ConfirmDialog).
 pub fn confirms_phrase(typed: &str, phrase: &str) -> bool {
-    let wanted = phrase.trim();
-    !wanted.is_empty() && typed.trim() == wanted
+    let wanted = trim_phrase(phrase);
+    !wanted.is_empty() && trim_phrase(typed) == wanted
+}
+
+/// One set of edge spaces in every client: Unicode White_Space and U+FEFF (`str::trim` would
+/// keep the latter).
+fn trim_phrase(text: &str) -> &str {
+    text.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}')
 }
 
 /// A typed confirmation, for a loss too large for one press (delete a community): the confirm
@@ -80,6 +86,8 @@ pub struct ConfirmView {
     pub confirm_label: SharedString,
     /// The action is on its way: the button is busy, Cancel and the field are locked.
     pub busy: bool,
+    /// Something else is in the way (a save on its way): the confirm button waits.
+    pub unavailable: bool,
     /// The failure, shown until the next try.
     pub error: Option<Alert>,
     pub phrase: Option<ConfirmPhrase>,
@@ -100,6 +108,7 @@ impl ConfirmView {
             description: description.into(),
             confirm_label: confirm_label.into(),
             busy: false,
+            unavailable: false,
             error: None,
             phrase: None,
             ids: ["confirm-cancel", "confirm-run", "confirm-phrase"].map(SharedString::from),
@@ -122,8 +131,11 @@ impl ConfirmView {
         let busy = self.busy;
         let mut dialog = Dialog::new(self.id, self.title).description(self.description);
         if let Some(phrase) = self.phrase {
-            let line: SharedString =
-                format!("Type \u{201c}{}\u{201d} to confirm.", phrase.phrase.trim()).into();
+            let line: SharedString = format!(
+                "Type \u{201c}{}\u{201d} to confirm.",
+                trim_phrase(&phrase.phrase)
+            )
+            .into();
             dialog = dialog.aria_note(line.clone()).focus_body().body(
                 div()
                     .flex()
@@ -146,7 +158,7 @@ impl ConfirmView {
             .action(
                 Button::new(confirm_id, self.confirm_label)
                     .danger()
-                    .disabled(!confirmed && !busy)
+                    .disabled((!confirmed || self.unavailable) && !busy)
                     .loading(busy)
                     .on_click(move |_, window, cx| on_confirm(window, cx)),
             )

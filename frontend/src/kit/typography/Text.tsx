@@ -16,6 +16,8 @@ export interface TextProps {
   tone?: TextTone;
   as?: TextElement;
   truncate?: boolean;
+  /** Shows runs of spaces as they are (a name to be typed back). Lines still wrap. */
+  preserveSpaces?: boolean;
   children: ReactNode;
 }
 
@@ -30,13 +32,14 @@ interface RootProps {
   $variant: TextVariant;
   $tone: TextTone;
   $truncate: boolean;
+  $preserveSpaces: boolean;
   $on: Surface;
 }
 
 const Root = styled('span', {
   // `as` must be excluded here: emotion then swaps the element instead of forwarding it.
   shouldForwardProp: (prop) => prop !== 'as' && transientProps(prop),
-})<RootProps>(({ theme, $variant, $tone, $truncate, $on }) => {
+})<RootProps>(({ theme, $variant, $tone, $truncate, $preserveSpaces, $on }) => {
   const { palette } = kitTheme(theme);
   const style = tokens.text[$variant];
   const colours: Record<TextTone, string> = {
@@ -54,6 +57,7 @@ const Root = styled('span', {
     fontWeight: style.weight,
     // On the accent pill every tone but danger reads as the on-accent ink.
     color: $on === 'accent' && $tone !== 'danger' ? palette.onAccent : colours[$tone],
+    ...($preserveSpaces && { whiteSpace: 'pre-wrap' }),
     ...($truncate && {
       display: 'block',
       minWidth: 0,
@@ -70,6 +74,7 @@ export function Text({
   tone = 'default',
   as,
   truncate = false,
+  preserveSpaces = false,
   children,
 }: TextProps): JSX.Element {
   const on = useSurface();
@@ -79,6 +84,7 @@ export function Text({
       $variant={variant}
       $tone={tone}
       $truncate={truncate}
+      $preserveSpaces={preserveSpaces}
       $on={on}
     >
       {children}

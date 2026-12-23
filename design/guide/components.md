@@ -108,6 +108,7 @@ with the `text` variant.
 |`tone`|`default`, `secondary`, `dim`, `accent`, `danger`|`default`|The colour role of the words.|
 |`as`|`span`, `p`, `div`, `label`, `h1` to `h6`|none|The page element, for structure. It does not change the look.|
 |`truncate`|true, false|false|Cuts long text to one line with an ellipsis.|
+|`preserveSpaces`|true, false|false|Web. Shows runs of spaces as they are (a name to be typed back); lines still wrap. GPUI and Compose text does already.|
 
 Stories: `kit-text--variants`, `kit-text--tones`, `kit-text--truncated`,
 `kit-text--variants-light`, `kit-text--tones-tinted`.
@@ -2508,7 +2509,7 @@ the dialog asks for more than a yes (use Dialog).
 |`onPresence`|a function, given `true` or `false`|none (required)|`false`: the dialog went away without an answer (the layer it was opened from closed, or it left the page). `true`: it is on the page again.|
 |`phrase`|`{ phrase, typed, onTyped, label }` or none|none|A typed confirmation, for a loss too large for one tap (delete a community): a line "Type “Lumen Studio” to confirm." and a field labelled `label` sit above the buttons, and the danger button works only once `typed` is `phrase`. The caller holds `typed` and clears it when the dialog closes; `useConfirmDestructive` takes `{ phrase, label }` and holds the text itself.|
 
-- Cancel comes first and takes focus (with `phrase`, the field does); the danger button is second.
+- Cancel comes first and takes focus (with `phrase`, web and GPUI focus the field instead); the danger button is second.
 - While working, the danger button is busy (it keeps focus and its name) and
   Cancel is `aria-disabled`: unavailable, but still focusable, so focus that
   sits on it does not fall to the page. Escape and a press on the dimmed page
@@ -2520,13 +2521,17 @@ the dialog asks for more than a yes (use Dialog).
   screen must render the toast region (`AppFrame` always does; a story or test
   outside it renders `<ToastRegion />`).
 - With `phrase`, the typed text matches when it is the same text, case and
-  accents included; spaces around either do not count, and an empty phrase never
-  matches (`confirmsPhrase` on the web and Android, `confirms_phrase` in the
-  GPUI kit). Focus starts in the field, not on Cancel, and the field's
-  description (GPUI: the dialog's) is the line that says what to type. The field
-  is disabled while working, and Enter (Done on a phone's keyboard) confirms once
-  it matches. A failure keeps the text. Use it only where the loss is the whole
-  of something many people share; a channel or a message is one tap.
+  accents included; spaces around either do not count (Unicode White_Space and
+  U+FEFF), and an empty phrase never matches (`confirmsPhrase` on the web and
+  Android, `confirms_phrase` in the GPUI kit). Spaces inside the name show as
+  they are. On the web and in GPUI, focus starts in the field, not on Cancel,
+  and the field's description (GPUI: the dialog's) is the line that says what to
+  type; the Android kit neither focuses the field nor links the line to it. The
+  field is disabled while working, and Enter (Done on a phone's keyboard)
+  confirms once it matches; the Enter that accepts an IME candidate does not. A
+  failure keeps the text; on the web, if the name has changed by then, focus
+  goes back to the field. Use it only where the loss is the whole of something
+  many people share; a channel or a message is one tap.
 - Words: [Writing](writing.md#confirm-a-destructive-action-by-naming-what-is-lost).
 
 Stories: `kit-confirm-dialog--confirming`, `kit-confirm-dialog--confirming-light`,
@@ -2544,6 +2549,8 @@ GPUI: `kit-dialog-confirm-typed`, `kit-dialog-confirm-typed-light`,
 `kit-dialog-confirm-typed-busy`, `kit-dialog-confirm-typed-failed`,
 `kit-dialog-confirm-typed-long`. In Rust the dialog is `ConfirmView` (with
 `ConfirmPhrase`), and `ConfirmOptions::phrase` for `confirm_destructive`.
+`ConfirmView::unavailable` holds the danger button while something else is in
+the way (a save on its way).
 Android: `kit-dialog-confirm-typed`, `kit-dialog-confirm-typed-wrong`,
 `kit-dialog-confirm-typed-matched`, `kit-dialog-confirm-typed-busy`,
 `kit-dialog-confirm-typed-failed`, `kit-dialog-confirm-typed-long`.

@@ -135,6 +135,34 @@ fn force_delete_needs_the_typed_name(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn enter_in_the_delete_field_confirms_once_it_matches(cx: &mut TestAppContext) {
+    let rig = page_rig(cx, owner(), ready());
+    rig.with(cx, |_, window, _| window.activate_window());
+    let community = rows()[0].clone();
+    with_detail(
+        &rig,
+        cx,
+        detail(Some(community.clone()), 4_812, AdminOp::default()),
+    );
+    rig.click(cx, "admin-community-delete");
+    rig.with(cx, |_, _, _| {});
+    let mut typing = gpui_kit::VisualTestContext::from_window(rig.window, cx);
+    // No click first: focus starts in the field.
+    typing.simulate_input("Northwind Maker");
+    typing.simulate_keystrokes("enter");
+    assert!(rig.events().is_empty(), "not the whole name");
+    typing.simulate_input("s");
+    // Twice before core says the delete is running.
+    typing.simulate_keystrokes("enter enter");
+    assert_eq!(
+        rig.events(),
+        [super::CommunitiesEvent::ForceDelete {
+            community_id: community.id.clone()
+        }]
+    );
+}
+
+#[gpui_kit::test]
 fn force_delete_disabled_without_the_permission(cx: &mut TestAppContext) {
     let rig = page_rig(cx, reader(), ready());
     with_detail(

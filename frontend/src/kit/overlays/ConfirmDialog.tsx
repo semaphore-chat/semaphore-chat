@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, type JSX, type KeyboardEvent } from 'react';
 import type { CancelReason, Phase } from '../behaviour/confirmDestructive';
-import { confirmsPhrase } from '../behaviour/confirmPhrase';
+import { confirmsPhrase, trimPhrase } from '../behaviour/confirmPhrase';
 import { Button } from '../controls/Button';
 import { Alert } from '../display/Alert';
 import { TextField } from '../fields/TextField';
@@ -71,10 +71,16 @@ export function ConfirmDialog({
     onConfirm();
   };
   const onFieldKey = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.nativeEvent.isComposing) return;
+    // The Enter that accepts an IME candidate is not a confirm (Safari: keyCode 229, after composition ended).
+    if (event.key !== 'Enter' || event.nativeEvent.isComposing || event.keyCode === 229) return;
     event.preventDefault();
     confirmTyped();
   };
+  // A failure that finds the name changed leaves the button disabled: focus goes where the next step is.
+  const retype = phase === 'failed' && !confirmed;
+  useEffect(() => {
+    if (retype) field.current?.focus();
+  }, [retype]);
   const alert = phase === 'failed' && error !== null ? <Alert severity="danger">{error}</Alert> : undefined;
   const presence = useRef(onPresence);
   useLayoutEffect(() => {
@@ -117,7 +123,7 @@ export function ConfirmDialog({
         <Stack gap="md">
           {alert}
           <div id={lineId}>
-            <Text as="p">{`Type \u201c${phrase.phrase.trim()}\u201d to confirm.`}</Text>
+            <Text as="p" preserveSpaces>{`Type \u201c${trimPhrase(phrase.phrase)}\u201d to confirm.`}</Text>
           </div>
           <TextField
             ref={field}

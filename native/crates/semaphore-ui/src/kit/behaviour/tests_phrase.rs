@@ -24,6 +24,14 @@ fn a_phrase_is_the_same_text_with_spaces_around_ignored() {
         ("Cafe\u{301}", "Caf\u{e9}", false),
         ("", "", false),
         ("   ", "  ", false),
+        // One set of edge spaces in every client: Unicode White_Space and U+FEFF.
+        ("\u{feff}Lumen", "Lumen", true),
+        ("Lumen", "\u{feff}Lumen", true),
+        ("\u{85}Lumen\u{85}", "Lumen", true),
+        ("\u{a0}Lumen\u{3000}", "Lumen", true),
+        ("\u{1c}Lumen", "Lumen", false),
+        ("Lumen\u{200b}", "Lumen", false),
+        ("\u{feff}", "\u{feff}", false),
     ] {
         assert_eq!(
             confirms_phrase(typed, phrase),

@@ -607,6 +607,11 @@ impl OverviewTab {
             "Delete community",
         );
         view.busy = running(&self.view.op, &delete);
+        // `confirm_delete` waits for a save: the button says so.
+        view.unavailable = running(
+            &self.view.op,
+            &self.action(AdminActionKind::UpdateCommunity),
+        );
         view.error = server_error(failure(&self.view.op, &delete));
         view.phrase = Some(self.delete_phrase());
         view.ids = [

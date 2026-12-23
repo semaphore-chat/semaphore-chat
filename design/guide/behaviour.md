@@ -495,7 +495,9 @@ dialog closes.
 
 **On the web.** `useConfirmDestructive({ title, description, confirmLabel, run,
 errorMessage?, timeoutMessage?, onDone?, timeoutMs?, phrase? })` returns `{ request,
-dialog, phase }`; `request` keeps its identity across renders.
+dismiss, dialog, phase }`; `request` and `dismiss` keep their identity across
+renders, and `dismiss` closes the dialog as Cancel does (for a screen that learns
+the answer some other way).
 Wire `request` to the dangerous button or Menu item and render `dialog` once in
 the screen's tree. It is the kit Dialog (see ConfirmDialog in
 [Components](components.md#confirmdialog)).

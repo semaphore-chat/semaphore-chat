@@ -16,6 +16,7 @@ import { useCommunity } from '../../../data/communities';
 import { useCommunitySettingsAccess } from '../../../data/communitySettings';
 import { useActiveChannelCall } from '../../../data/callBar';
 import { communitySettingsPath } from '../../loungeRoutes';
+import { shownPathname } from '../../routeMemory';
 import { forgetSettingsReturn, noteSettingsEntry, settingsReturnPath } from '../../settingsReturn';
 import { useSettingsChrome, type LoungeParams, type LoungeScreenProps, type SettingsScreen } from '../screen';
 import { SectionHeading, SectionSkeleton } from './settings/parts';
@@ -76,6 +77,10 @@ function CommunitySettingsNav({ params }: LoungeScreenProps): JSX.Element {
       if (activeCall?.communityId === communityId) activeCall.leave();
       forgetSettingsReturn();
       toasts.show({ id: 'community-deleted', tone: 'positive', message: `Deleted ${deletedName}` });
+      // A late answer can find the user somewhere else already: they stay there.
+      const home = `/community/${communityId}`;
+      const shown = shownPathname();
+      if (shown !== null && shown !== home && !shown.startsWith(`${home}/`)) return;
       // As Leave community: once the closed dialog's history entry is gone.
       navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
     },

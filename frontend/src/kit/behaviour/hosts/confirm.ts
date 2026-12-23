@@ -45,6 +45,8 @@ export interface ConfirmDestructiveOptions {
 export interface ConfirmDestructive {
   /** Opens the dialog (nothing happens while it is open). Wire it to the dangerous button or menu item. Stable. */
   request: () => void;
+  /** Closes the dialog as Cancel does (nothing happens while the action works). Stable. */
+  dismiss: () => void;
   /** Render this once, anywhere in the screen's tree. */
   dialog: JSX.Element;
   phase: Phase;
@@ -266,5 +268,6 @@ export function useConfirmDestructive(options: ConfirmDestructiveOptions): Confi
     if (machine.getState().phase === 'idle') setTyped('');
     handlers.request();
   });
-  return { request, dialog, phase: state.phase };
+  const [dismiss] = useState(() => () => handlers.cancel('button'));
+  return { request, dismiss, dialog, phase: state.phase };
 }
