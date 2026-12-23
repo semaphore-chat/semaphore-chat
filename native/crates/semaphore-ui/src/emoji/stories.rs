@@ -142,12 +142,51 @@ impl Render for PickerFrame {
     }
 }
 
+/// Sixteen picks, custom ones among them, and two that aren't this community's.
+fn full_recent() -> Vec<String> {
+    [
+        "custom:e-party",
+        "\u{1F525}",
+        "\u{1F44D}",
+        "custom:e-cat",
+        "\u{2764}\u{FE0F}",
+        "\u{1F602}",
+        "custom:elsewhere",
+        "custom:e-broken",
+        "\u{1F680}",
+        "\u{1F389}",
+        "custom:e-ship",
+        "\u{1F440}",
+        "\u{1F64F}",
+        "custom:e-heart",
+        "\u{1F355}",
+        "custom:deleted",
+    ]
+    .map(str::to_owned)
+    .into()
+}
+
+fn recent_picker(recent: Vec<String>, window: &mut Window, cx: &mut App) -> AnyView {
+    framed(a_few(), "", recent, window, cx)
+}
+
 fn picker(custom: Vec<EmojiView>, query: &str, window: &mut Window, cx: &mut App) -> AnyView {
+    framed(custom, query, Vec::new(), window, cx)
+}
+
+fn framed(
+    custom: Vec<EmojiView>,
+    query: &str,
+    recent: Vec<String>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
     let source = Rc::new(Badges {
         cache: Default::default(),
     });
     let picker = cx.new(|cx| {
         let mut picker = EmojiPicker::new(custom, source, window, cx);
+        picker.set_recent(recent, cx);
         if !query.is_empty() {
             picker.field.update(cx, |field, cx| {
                 field.set_value(query.to_owned(), window, cx)
@@ -163,6 +202,14 @@ pub fn stories() -> Vec<Story> {
     vec![
         Story::new("emoji-default", |_, window, cx| {
             picker(a_few(), "", window, cx)
+        }),
+        // `emoji-default` above has no recent picks; a narrow window is every story's phone shot.
+        Story::new("emoji-recent-few", |_, window, cx| {
+            let recent = ["\u{1F525}", "custom:e-cat", "\u{1F44D}"];
+            recent_picker(recent.map(str::to_owned).into(), window, cx)
+        }),
+        Story::new("emoji-recent-full", |_, window, cx| {
+            recent_picker(full_recent(), window, cx)
         }),
         Story::new("emoji-no-custom", |_, window, cx| {
             picker(Vec::new(), "", window, cx)

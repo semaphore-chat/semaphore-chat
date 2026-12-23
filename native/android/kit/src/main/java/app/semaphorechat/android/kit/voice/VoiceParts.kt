@@ -18,6 +18,8 @@ data class VoiceParticipant(
     val muted: Boolean = false,
     val deafened: Boolean = false,
     val serverMuted: Boolean = false,
+    /** False once voice presence says a moderator here isn't above them; unknown counts as true. */
+    val mayModerate: Boolean = true,
     /** The sid of their camera publication, if they have one: a tile on screen demands it. */
     val cameraTrack: String? = null,
     /** Their camera's frames, once subscribed: null until then, and for a camera that is off. */

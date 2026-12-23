@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
     serverMuted: false,
     muteFailed: false,
     toggleServerMute: vi.fn(async () => true),
+    removeFromCall: vi.fn(async () => undefined),
     openProfile: vi.fn(),
   },
   volume: { percent: 100, muted: false, setPercent: vi.fn(), toggleMuted: vi.fn(), hasTrack: true },
@@ -242,5 +243,77 @@ describe('the in-call menu and the route', () => {
     expect(await screen.findByRole('dialog', { name: 'Options for pri' })).toBeInTheDocument();
     act(() => navigateTo('/community/c-2/channel/x'));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Options for pri' })).toBeNull());
+  });
+});
+
+describe('"Remove from call" on the stage menu (#1270)', () => {
+  const openMenu = async (communityId: string | null = 'c-1') => {
+    const view = renderWithKit(<RoomCall name="Squad Up" stage={stageOf()} controls={<div />} communityId={communityId} />);
+    fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 30, clientY: 40 });
+    await screen.findByRole('dialog', { name: 'Options for pri' });
+    return view;
+  };
+  const ask = async (user: ReturnType<typeof renderWithKit>['user']) => {
+    await user.click(screen.getByRole('button', { name: 'Remove from call' }));
+    return screen.findByRole('dialog', { name: 'Remove pri from the call?' });
+  };
+
+  beforeEach(() => {
+    m.userMenu.canServerMute = true;
+    m.userMenu.removeFromCall.mockImplementation(async () => undefined);
+  });
+
+  it('asks first, removes, and closes the menu', async () => {
+    const { user } = await openMenu();
+    const dialog = await ask(user);
+    expect(dialog).toHaveTextContent('They can join again.');
+    expect(m.userMenu.removeFromCall).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(m.userMenu.removeFromCall).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Options for pri' })).toBeNull());
+  });
+
+  it('does nothing on Cancel', async () => {
+    const { user } = await openMenu();
+    const dialog = await ask(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove pri from the call?' })).toBeNull());
+    expect(m.userMenu.removeFromCall).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog', { name: 'Options for pri' })).toBeInTheDocument();
+  });
+
+  it("stays open with the server's refusal", async () => {
+    m.userMenu.removeFromCall.mockImplementation(async () => {
+      throw { statusCode: 403, message: 'You can only remove someone you outrank' };
+    });
+    const { user } = await openMenu();
+    const dialog = await ask(user);
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('You can only remove someone you outrank');
+  });
+
+  it('closes the confirm when they leave before it is answered', async () => {
+    const { user, rerender } = await openMenu();
+    await ask(user);
+    rerender(
+      renderRoom(stageOf({ people: { ...PEOPLE, people: PEOPLE.people.filter((p) => p.id !== 'u-pri'), count: 2 } })),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove pri from the call?' })).toBeNull());
+    expect(m.userMenu.removeFromCall).not.toHaveBeenCalled();
+  });
+
+  it('closes the confirm when you may no longer moderate them', async () => {
+    const { user, rerender } = await openMenu();
+    await ask(user);
+    m.userMenu.canServerMute = false;
+    rerender(renderRoom(stageOf()));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove pri from the call?' })).toBeNull());
+    expect(screen.queryByRole('button', { name: 'Remove from call' })).toBeNull();
+  });
+
+  it('is not offered without the right', async () => {
+    m.userMenu.canServerMute = false;
+    await openMenu();
+    expect(screen.queryByRole('button', { name: 'Remove from call' })).toBeNull();
   });
 });

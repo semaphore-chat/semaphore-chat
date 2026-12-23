@@ -82,7 +82,8 @@ export const handleVoiceUserUpdated: SocketEventHandler<typeof ServerEvents.VOIC
       const index = draft.users.findIndex((u) => u.id === user.id);
       if (index !== -1) {
         const newUsers = [...draft.users];
-        newUsers[index] = user;
+        // The event carries no `canModerate`: keep the one the presence read gave.
+        newUsers[index] = { ...draft.users[index], ...user };
         return { ...draft, users: newUsers };
       }
       return draft;

@@ -39,7 +39,7 @@ use semaphore_wire::types as wire;
 const DIAGNOSTIC_EVENTS: usize = 50;
 
 /// One presence entry, whichever shape its room kind sends: a channel's REST answer carries
-/// `canModerate` (unused here, W5's remove-from-call menu), a DM's has no such field.
+/// `canModerate`, a DM's has no such field.
 pub(crate) struct PresenceUser<'a> {
     pub id: &'a str,
     pub username: &'a str,
@@ -47,6 +47,7 @@ pub(crate) struct PresenceUser<'a> {
     pub avatar_url: Option<&'a str>,
     pub is_server_muted: bool,
     pub is_deafened: bool,
+    pub can_moderate: Option<bool>,
 }
 
 /// A room's presence list, borrowed from the cache, in its own shape.
@@ -76,6 +77,7 @@ impl<'a> Iterator for PresenceUsers<'a> {
                     avatar_url: user.avatar_url.as_deref(),
                     is_server_muted: user.is_server_muted,
                     is_deafened: user.is_deafened,
+                    can_moderate: user.can_moderate,
                 }
             }
             PresenceUsers::Dm(users) => {
@@ -87,6 +89,7 @@ impl<'a> Iterator for PresenceUsers<'a> {
                     avatar_url: user.avatar_url.as_deref(),
                     is_server_muted: user.is_server_muted,
                     is_deafened: user.is_deafened,
+                    can_moderate: None,
                 }
             }
         })

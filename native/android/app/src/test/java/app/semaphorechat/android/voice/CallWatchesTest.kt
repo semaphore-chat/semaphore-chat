@@ -42,6 +42,7 @@ class CallWatchesTest {
                 screenShareAudio = false,
                 quality = ConnectionQuality.UNKNOWN,
                 serverMuted = false,
+                canModerate = null,
                 volumePercent = 100u,
                 screenShareVolumePercent = 100u,
             ),

@@ -281,3 +281,150 @@ fn resting_the_pointer_on_a_standard_emoji_names_it(cx: &mut TestAppContext) {
     });
     assert_eq!(named, Some(semaphore_core::emoji::label("\u{1F525}")));
 }
+
+#[gpui_kit::test]
+fn the_keyboard_starts_in_recently_used_and_crosses_into_custom(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    let recent: Vec<String> = ["\u{1F525}", "custom:e3", "custom:gone", "\u{1F355}"]
+        .map(str::to_owned)
+        .into();
+    rig.with(cx, |picker, _, cx| {
+        picker.update(cx, |picker, cx| picker.set_recent(recent, cx))
+    });
+    assert_eq!(rig.active(cx), Some(("Recently used".into(), 0)));
+    rig.press(cx, "right");
+    rig.press(cx, "right");
+    assert_eq!(rig.active(cx), Some(("Recently used".into(), 2)));
+    rig.press(cx, "right");
+    assert_eq!(rig.active(cx), Some(("Custom".into(), 0)));
+    rig.press(cx, "left");
+    rig.press(cx, "enter");
+    rig.press(cx, "up");
+    rig.press(cx, "down");
+    assert_eq!(rig.active(cx), Some(("Custom".into(), 2)));
+    assert_eq!(
+        rig.events.borrow().as_slice(),
+        [EmojiPickerEvent::Picked(EmojiPick::Unicode(
+            "\u{1F355}".into()
+        ))]
+    );
+    // The recent cell has its own id, beside the same emoji in its category.
+    rig.with(cx, |_, window, cx| {
+        window.click("recent-emoji-custom-e3", cx)
+    });
+    assert_eq!(
+        rig.events.borrow().last(),
+        Some(&EmojiPickerEvent::Picked(EmojiPick::Custom {
+            id: "e3".into(),
+            name: "shipit".into()
+        }))
+    );
+    // Searching hides the section.
+    rig.with(cx, |picker, _, cx| {
+        picker.update(cx, |picker, cx| picker.set_query("cat", cx))
+    });
+    assert_eq!(
+        rig.active(cx).map(|(title, _)| title),
+        Some("Custom".into())
+    );
+    assert!(rig.with(cx, |_, window, _| {
+        window.try_find("recent-emoji-custom-e3").is_none()
+    }));
+}
+
+// ---- The sections changing under the picker. ----
+
+fn set_custom(rig: &Rig, cx: &mut TestAppContext, custom: Vec<EmojiView>) {
+    rig.with(cx, |picker, _, cx| {
+        picker.update(cx, |picker, cx| picker.set_custom(custom, cx))
+    });
+}
+
+fn set_recent(rig: &Rig, cx: &mut TestAppContext, recent: &[&str]) {
+    let recent = recent.iter().map(|&token| token.to_owned()).collect();
+    rig.with(cx, |picker, _, cx| {
+        picker.update(cx, |picker, cx| picker.set_recent(recent, cx))
+    });
+}
+
+fn cell(title: &str, index: usize) -> Option<(String, usize)> {
+    Some((title.to_owned(), index))
+}
+
+fn unicode(emoji: &str) -> Option<EmojiPickerEvent> {
+    Some(EmojiPickerEvent::Picked(EmojiPick::Unicode(emoji.into())))
+}
+
+fn without(id: &str) -> Vec<EmojiView> {
+    custom()
+        .into_iter()
+        .filter(|emoji| emoji.id != id)
+        .collect()
+}
+
+#[gpui_kit::test]
+fn a_moved_highlight_stays_on_its_emoji_when_the_custom_list_loads(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    set_custom(&rig, cx, Vec::new());
+    set_recent(&rig, cx, &["custom:e1", "\u{1F525}", "\u{1F355}"]);
+    rig.press(cx, "right");
+    set_custom(&rig, cx, custom());
+    assert_eq!(rig.active(cx), cell("Recently used", 2));
+    rig.press(cx, "enter");
+    assert_eq!(rig.events.borrow().last().cloned(), unicode("\u{1F355}"));
+}
+
+#[gpui_kit::test]
+fn an_unmoved_highlight_is_on_the_first_cell_when_recently_used_appears(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    set_custom(&rig, cx, Vec::new());
+    set_recent(&rig, cx, &["custom:e1"]);
+    assert_eq!(rig.active(cx), cell("Frequently Used", 0));
+    set_custom(&rig, cx, custom());
+    assert_eq!(rig.active(cx), cell("Recently used", 0));
+}
+
+#[gpui_kit::test]
+fn a_moved_highlight_stays_on_its_emoji_when_a_new_recent_goes_first(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    set_recent(&rig, cx, &["\u{1F525}", "\u{1F355}"]);
+    rig.press(cx, "right");
+    set_recent(&rig, cx, &["\u{1F389}", "\u{1F525}", "\u{1F355}"]);
+    assert_eq!(rig.active(cx), cell("Recently used", 2));
+}
+
+#[gpui_kit::test]
+fn a_deleted_emoji_leaves_the_highlight_on_the_nearest_cell(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    for _ in 0..4 {
+        rig.press(cx, "right");
+    }
+    assert_eq!(rig.active(cx), cell("Custom", 4));
+    set_custom(&rig, cx, without("e5"));
+    assert_eq!(rig.active(cx), cell("Custom", 3));
+}
+
+#[gpui_kit::test]
+fn a_vanished_section_leaves_the_highlight_on_what_followed_it(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    set_recent(&rig, cx, &["\u{1F525}"]);
+    rig.press(cx, "right");
+    assert_eq!(rig.active(cx), cell("Custom", 0));
+    set_custom(&rig, cx, Vec::new());
+    assert_eq!(rig.active(cx), cell("Frequently Used", 0));
+}
+
+#[gpui_kit::test]
+fn clearing_the_search_returns_the_highlight_to_the_first_cell(cx: &mut TestAppContext) {
+    let rig = rig(cx);
+    set_recent(&rig, cx, &["\u{1F525}"]);
+    rig.press(cx, "right");
+    for query in ["cat", ""] {
+        rig.with(cx, |picker, _, cx| {
+            picker.update(cx, |picker, cx| picker.set_query(query, cx))
+        });
+    }
+    assert_eq!(rig.active(cx), cell("Recently used", 0));
+    rig.press(cx, "enter");
+    assert_eq!(rig.events.borrow().last().cloned(), unicode("\u{1F525}"));
+}

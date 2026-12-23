@@ -217,6 +217,18 @@ class ParticipantSheetTest {
     }
 
     @Test
+    fun someonePresenceSaysNoToHasNoModeratorActionsAndTheyGoWhileItIsOpen() {
+        model = model.copy(moderation = CallModeration(canServerMute = true, canRemove = true), sheet = ParticipantSheetState("bob"))
+        show()
+        rule.onNodeWithText(REMOVE_FROM_CALL).assertExists()
+        model = model.copy(participants = listOf(me, bob.copy(mayModerate = false)))
+        rule.waitForIdle()
+        rule.onNodeWithText(serverMuteLabel(false)).assertDoesNotExist()
+        rule.onNodeWithText(REMOVE_FROM_CALL).assertDoesNotExist()
+        rule.onNodeWithText(MUTE_FOR_ME).assertExists()
+    }
+
+    @Test
     fun muteForMeAndTheVolumeReachTheStore() {
         model = model.copy(sheet = ParticipantSheetState("bob"))
         show()

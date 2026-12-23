@@ -266,6 +266,12 @@ class VoiceStoreTest {
             )
         }
 
+        val presenceRereads = mutableListOf<String>()
+
+        override fun rereadPresence(channelId: String) {
+            presenceRereads += channelId
+        }
+
         override fun moderation(channelId: String): CallModeration {
             capsReads += channelId
             return caps
@@ -728,6 +734,34 @@ class VoiceStoreTest {
         events.emit(CoreEvent.ViewChanged(ViewKey.ChannelModeration("another")))
         runCurrent()
         assertEquals("another channel's rights are not ours", reads, core.capsReads.size)
+    }
+
+    @Test
+    fun presenceSaysWhoMayBeModeratedAndUnknownCountsAsYes() = runTest {
+        fun call(sam: Boolean?) = connected(
+            participants = listOf(participant("u-me", "Me", self = true), participant("u-sam", "Sam", canModerate = sam)),
+        )
+        val core = FakeVoiceCore(view = call(null))
+        core.caps = CallModeration(canServerMute = true, canRemove = true)
+        val voice = voice(core)
+        runCurrent()
+        fun sam() = voice.call.value!!.participants.single { it.id == "u-sam" }
+        assertTrue(sam().mayModerate)
+        voice.openParticipant("u-sam")
+        voice.askRemove("u-sam")
+        runCurrent()
+        assertEquals("opening asks presence again", listOf("vc-squad"), core.presenceRereads)
+        // The answer arrives, or changes, with the confirm up: it goes, the sheet stays.
+        core.view = call(false)
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertFalse(sam().mayModerate)
+        assertEquals(ParticipantSheetState("u-sam"), voice.call.value!!.sheet)
+        core.view = call(true)
+        events.emit(CoreEvent.ViewChanged(ViewKey.Voice))
+        runCurrent()
+        assertTrue(sam().mayModerate)
+        assertNull(voice.call.value!!.sheet!!.removal)
     }
 
     @Test
@@ -2808,6 +2842,7 @@ private fun participant(
     speaking: Boolean = false,
     muted: Boolean = false,
     serverMuted: Boolean = false,
+    canModerate: Boolean? = null,
     camera: VideoTrackView? = null,
     screenShare: VideoTrackView? = null,
 ) = ParticipantView(
@@ -2822,6 +2857,7 @@ private fun participant(
     screenShareAudio = false,
     quality = uniffi.semaphore.ConnectionQuality.UNKNOWN,
     serverMuted = serverMuted,
+    canModerate = canModerate,
     volumePercent = 100u,
     screenShareVolumePercent = 100u,
 )

@@ -49,8 +49,13 @@ impl AppRoot {
         if !changed {
             return;
         }
+        self.save_settings_soon(cx);
+    }
+
+    /// Writes the settings changed in memory a moment from now, for small changes that come often.
+    pub(super) fn save_settings_soon(&mut self, cx: &mut Context<Self>) {
         // The timer restarts with each change; dropping the old task cancels it.
-        self.last_channel_save = Some(cx.spawn(async move |this, cx| {
+        self.settings_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
             this.update(cx, |root, _| root.save_settings_now()).ok();
         }));
@@ -58,12 +63,12 @@ impl AppRoot {
 
     /// Writes the settings kept in memory; a failure is logged.
     pub(super) fn save_settings_now(&mut self) {
-        save_now(&mut self.last_channel_save, &self.settings);
+        save_now(&mut self.settings_save, &self.settings);
     }
 
     /// The process is ending: a debounced save still waiting would never run, so it runs now.
     pub(super) fn flush_pending_settings(&mut self) {
-        flush_pending(&mut self.last_channel_save, &self.settings);
+        flush_pending(&mut self.settings_save, &self.settings);
     }
 }
 

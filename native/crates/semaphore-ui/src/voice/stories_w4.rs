@@ -7,6 +7,8 @@ use super::incoming::{
     incoming_call_banner,
 };
 use super::menu::{ParticipantMenu, ParticipantMenuModel, VoiceMenuModeration};
+use super::model::display_name;
+use super::remove::{RemoveFromCallDialog, RemoveRun};
 use super::soundboard::SoundboardBar;
 use super::stories::{camera, model, person, stage_entity, stage_entity_as_is};
 use super::{QualityLevel, VoiceStageModel};
@@ -245,6 +247,7 @@ fn menu_story(
         can_timeout: caps.can_kick,
         can_remove_timeout: caps.can_kick,
         can_ban: caps.can_kick,
+        can_kick: caps.can_kick,
         timed_out: false,
     };
     menu_story_with(
@@ -385,18 +388,15 @@ fn menu_kick_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
         can_server_mute: false,
         can_kick: true,
     };
+    // As presence answers someone without MUTE_PARTICIPANT.
+    let mut target = person(2);
+    target.can_moderate = Some(false);
+    let moderation = VoiceMenuModeration {
+        can_kick: true,
+        ..VoiceMenuModeration::default()
+    };
     menu_story_with(
-        person(2),
-        100,
-        caps,
-        VoiceMenuModeration::default(),
-        true,
-        None,
-        false,
-        false,
-        false,
-        window,
-        cx,
+        target, 100, caps, moderation, true, None, false, false, false, window, cx,
     )
 }
 
@@ -441,6 +441,7 @@ const ALL_MODERATION: VoiceMenuModeration = VoiceMenuModeration {
     can_timeout: true,
     can_remove_timeout: true,
     can_ban: true,
+    can_kick: true,
     timed_out: false,
 };
 
@@ -504,6 +505,51 @@ fn menu_ban_only(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
 }
 
 /// The ban dialog the menu's "Ban…" opens: W5's, with its length and reason.
+/// "Remove from call" asks first (#1270); `answered` presses Remove, and the server refuses.
+fn remove_story(answered: bool, window: &mut Window, cx: &mut App) -> AnyView {
+    let stage = stage_entity(model(people()), window, cx).into();
+    let name = display_name(&person(2)).to_owned();
+    let run: RemoveRun =
+        Rc::new(|_, _| Task::ready(Err("You can only remove someone you outrank".to_owned())));
+    let dialog = cx.new(|_| {
+        let dialog = RemoveFromCallDialog::new(name, run);
+        if answered { dialog.answered() } else { dialog }
+    });
+    cx.new(|_| MenuFrame {
+        stage,
+        menu: dialog.into(),
+    })
+    .into()
+}
+
+fn remove_confirm(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    remove_story(false, window, cx)
+}
+
+fn remove_refused(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    remove_story(true, window, cx)
+}
+
+/// A moderator's menu on someone who outranks them: presence says no mute or removal (#1274), and
+/// the rank allows no kick, timeout or ban either.
+fn menu_outranked(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
+    let mut target = person(2);
+    target.can_moderate = Some(false);
+    menu_story_with(
+        target,
+        100,
+        MODERATOR,
+        VoiceMenuModeration::default(),
+        true,
+        None,
+        false,
+        false,
+        false,
+        window,
+        cx,
+    )
+}
+
 fn ban_confirm(_: &StoryEnv, window: &mut Window, cx: &mut App) -> AnyView {
     let call = model(people());
     let stage = stage_entity(call, window, cx).into();
@@ -1073,6 +1119,9 @@ pub fn stories() -> Vec<Story> {
         Story::new("voice-menu-timed-out", menu_timed_out),
         Story::new("voice-menu-ban-only", menu_ban_only),
         Story::new("voice-menu-ban-confirm", ban_confirm),
+        Story::new("voice-menu-outranked", menu_outranked),
+        Story::new("voice-menu-remove-confirm", remove_confirm),
+        Story::new("voice-menu-remove-refused", remove_refused),
         Story::new("voice-kick-confirm", kick_confirm),
         Story::new("voice-kick-reason", kick_reason),
         Story::new("voice-kick-busy", kick_busy),

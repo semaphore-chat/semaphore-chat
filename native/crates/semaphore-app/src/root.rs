@@ -59,6 +59,7 @@ pub mod moderation;
 pub mod onboarding;
 pub mod openh264;
 pub mod prejoin;
+mod recent_emoji;
 pub mod rejoin;
 pub mod replay;
 pub mod roles;
@@ -140,7 +141,7 @@ pub struct AppRoot {
     auth: Option<Entity<AuthScreen>>,
     shell: Option<Entity<Shell>>,
     /// The settings write waiting after a last-channel change (`last_channel.rs`).
-    last_channel_save: Option<Task<()>>,
+    settings_save: Option<Task<()>>,
     call_memory: rejoin::CallMemory,
     /// Refreshes a connected call's saved time every minute (`rejoin.rs`).
     call_refresh: Option<Task<()>>,
@@ -358,7 +359,7 @@ impl AppRoot {
             server: None,
             auth: None,
             shell: None,
-            last_channel_save: None,
+            settings_save: None,
             call_memory: Default::default(),
             call_refresh: None,
             pane: None,
@@ -1344,6 +1345,7 @@ impl AppRoot {
                 cx,
             )
             .with_clock(clock)
+            .with_recent_emoji(self.recent_emoji())
         });
         self.pane_subscription = Some(cx.subscribe_in(&pane, window, Self::on_pane_event));
         pane
@@ -1464,6 +1466,10 @@ impl AppRoot {
             self.open_profile(user_id.clone(), ProfileFrom::Here, window, cx);
             return;
         }
+        if let PaneEvent::RecentEmoji(recent) = event {
+            self.remember_recent_emoji(recent.clone(), cx);
+            return;
+        }
         let Some(shell) = self.shell.clone() else {
             return;
         };
@@ -1498,7 +1504,7 @@ impl AppRoot {
                 shell.pinned_count = count;
                 cx.notify();
             }),
-            PaneEvent::OpenProfile { .. } => {}
+            PaneEvent::OpenProfile { .. } | PaneEvent::RecentEmoji(_) => {}
             PaneEvent::EnableThirdPartyMedia => self.media_set_third_party(true, cx),
             PaneEvent::FocusOpener => {
                 if matches!(shell.read(cx).nav().current(), Route::Channel { .. }) {

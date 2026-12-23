@@ -1,7 +1,8 @@
 /**
  * The voice user menu's server-side half: whether this is you, whether you may
  * server-mute them, whether they are server-muted now, the two actions (open
- * their profile; server mute/unmute), and whether the last mute failed.
+ * their profile; server mute/unmute; remove from your call, on the same right),
+ * and whether the last mute failed.
  *
  * The RBAC check and the REST call are classic's (`VoiceUserContextMenu`):
  * MUTE_PARTICIPANT on the community, and
@@ -15,7 +16,7 @@
 import { useCallback, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { voicePresenceControllerGetChannelPresenceOptions } from '../api-client/@tanstack/react-query.gen';
-import { livekitControllerMuteParticipant } from '../api-client/sdk.gen';
+import { livekitControllerMuteParticipant, livekitControllerRemoveParticipant } from '../api-client/sdk.gen';
 import { useVoice } from '../contexts/VoiceContext';
 import { useUserProfile } from '../contexts/UserProfileContext';
 import { RBAC_ACTIONS } from '../constants/rbacActions';
@@ -33,6 +34,12 @@ export interface VoiceUserMenu {
   muteFailed: boolean;
   /** Resolves true when the server accepted the change. */
   toggleServerMute(): Promise<boolean>;
+  /**
+   * Takes them out of your call alone: they stay a member and may join again.
+   * Rejects with the server's answer when it refuses. The server checks the
+   * right and the rank that server mute needs (`canServerMute`).
+   */
+  removeFromCall(): Promise<void>;
   openProfile(): void;
 }
 
@@ -50,6 +57,9 @@ export function useVoiceUserMenu(identity: string, communityId: string | null): 
   const { data: presence } = useQuery({
     ...voicePresenceControllerGetChannelPresenceOptions({ path: { channelId: channelId ?? '' } }),
     enabled: !!channelId && communityId !== null,
+    // Read again as the menu opens: a socket write makes the cached answer look
+    // fresh, but it names nobody's `canModerate`.
+    refetchOnMount: 'always',
   });
   // Socket events add people without it; then the community check alone decides.
   const canModerate = presence?.users.find((user) => user.id === identity)?.canModerate;
@@ -79,6 +89,20 @@ export function useVoiceUserMenu(identity: string, communityId: string | null): 
     }
   }, [channelId, communityId, identity, serverMuted]);
 
+  const removeFromCall = useCallback(async (): Promise<void> => {
+    if (!channelId || communityId === null) throw new Error('Not in a channel call');
+    try {
+      await livekitControllerRemoveParticipant({
+        path: { channelId },
+        body: { participantIdentity: identity },
+        throwOnError: true,
+      });
+    } catch (error) {
+      logger.error('Failed to remove participant from the call:', error);
+      throw error;
+    }
+  }, [channelId, communityId, identity]);
+
   const open = useCallback(() => openProfile(identity), [identity, openProfile]);
 
   return {
@@ -87,6 +111,7 @@ export function useVoiceUserMenu(identity: string, communityId: string | null): 
     serverMuted,
     muteFailed,
     toggleServerMute,
+    removeFromCall,
     openProfile: open,
   };
 }

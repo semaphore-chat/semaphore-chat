@@ -90,6 +90,19 @@ describe('communityHandlers', () => {
     );
   });
 
+  // Overrides carry MUTE_PARTICIPANT, so `canModerate` can flip with them.
+  it('reads voice presence again for the changed channel alone', () => {
+    const queryClient = new QueryClient();
+    const spy = vi.spyOn(queryClient, 'invalidateQueries');
+
+    handleChannelPermissionsUpdated({ communityId: 'c1', channelId: 'ch1' }, queryClient);
+
+    const presence = spy.mock.calls
+      .map((call) => (call[0] as { queryKey: [{ _id: string; path?: unknown }] }).queryKey[0])
+      .filter((key) => key._id === 'voicePresenceControllerGetChannelPresence');
+    expect(presence).toEqual([{ _id: 'voicePresenceControllerGetChannelPresence', path: { channelId: 'ch1' } }]);
+  });
+
   it('CHANNELS_REORDERED refetches the user\'s own list instead of replacing it with the payload', () => {
     // The payload carries only channels the whole community sees, so writing
     // it into the cache would drop the user's private channels.

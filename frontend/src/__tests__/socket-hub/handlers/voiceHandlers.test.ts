@@ -167,6 +167,17 @@ describe('voiceHandlers — channel', () => {
       expect(data!.users[0].isMuted).toBe(true);
     });
 
+    it("keeps the canModerate the presence read gave: the event carries none", () => {
+      const user = { ...makeVoiceUser({ id: 'user-1' }), canModerate: false };
+      const queryKey = voicePresenceControllerGetChannelPresenceQueryKey({ path: { channelId } });
+      queryClient.setQueryData(queryKey, makeChannelPresence([user]));
+
+      handleVoiceUserUpdated({ channelId, user: makeVoiceUser({ id: 'user-1' }) } as never, queryClient);
+
+      const data = queryClient.getQueryData<{ users: Array<{ canModerate?: boolean }> }>(queryKey);
+      expect(data!.users[0].canModerate).toBe(false);
+    });
+
     it('does not add the user if they are not already in the cache', () => {
       const existing = makeVoiceUser({ id: 'user-1' });
       const queryKey = voicePresenceControllerGetChannelPresenceQueryKey({ path: { channelId } });

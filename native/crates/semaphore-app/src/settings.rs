@@ -276,6 +276,10 @@ pub struct Settings {
     /// (`root/rejoin.rs`). Empty outside a call.
     #[serde(deserialize_with = "lenient_saved_calls")]
     pub saved_calls: BTreeMap<String, SavedCall>,
+    /// The emoji picker's "Recently used", newest first, by `"<server URL> <user id>"`: the
+    /// character, or `custom:<id>` (`semaphore_core::emoji::note_recent`).
+    #[serde(deserialize_with = "lenient_recent_emoji")]
+    pub recent_emoji: BTreeMap<String, Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -336,6 +340,27 @@ where
 {
     let value = Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+/// An account's list that doesn't read is left out, and costs neither the others nor the rest of
+/// the settings.
+fn lenient_recent_emoji<'de, D>(deserializer: D) -> Result<BTreeMap<String, Vec<String>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Value::deserialize(deserializer)?;
+    let Value::Object(accounts) = value else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(accounts
+        .into_iter()
+        .filter_map(|(scope, list)| {
+            let tokens = semaphore_core::emoji::clean_recent(
+                list.as_array()?.iter().filter_map(Value::as_str),
+            );
+            Some((scope, tokens))
+        })
+        .collect())
 }
 
 /// A server's name as the person typed it, with the server it was typed for.
@@ -471,6 +496,7 @@ impl Default for Settings {
             call_view: None,
             server_name: None,
             saved_calls: BTreeMap::new(),
+            recent_emoji: BTreeMap::new(),
         }
     }
 }
@@ -1164,6 +1190,49 @@ mod tests {
             );
         }
         assert_eq!(read(r#"{"version":4}"#).call_view, None, "never chosen");
+    }
+
+    #[test]
+    fn recent_emoji_survive_a_restart_per_account_and_a_damaged_list_costs_nothing_else() {
+        let dir = TempDir::new();
+        std::fs::write(dir.file(), r#"{"version":4,"close_to_tray":false}"#).unwrap();
+        let mut store = SettingsStore::load(&dir.0);
+        assert!(store.get().recent_emoji.is_empty(), "an old file has none");
+        store
+            .update(|s| {
+                s.recent_emoji
+                    .insert("https://a.example u1".into(), vec!["custom:e1".into()]);
+                s.recent_emoji
+                    .insert("https://a.example u2".into(), vec!["x".into()]);
+            })
+            .unwrap();
+        let again = SettingsStore::load(&dir.0);
+        assert_eq!(
+            again.get().recent_emoji["https://a.example u1"],
+            ["custom:e1"]
+        );
+        assert_eq!(again.get().recent_emoji["https://a.example u2"], ["x"]);
+
+        let damaged = |value: &str| {
+            std::fs::write(
+                dir.file(),
+                format!(r#"{{"version":4,"close_to_tray":false,"recent_emoji":{value}}}"#),
+            )
+            .unwrap();
+            let store = SettingsStore::load(&dir.0);
+            assert!(!store.get().close_to_tray, "{value}: the rest kept");
+            assert!(!dir.0.join("settings.json.corrupt").exists(), "{value}");
+            store.get().recent_emoji.clone()
+        };
+        for bad in ["null", "7", r#""x""#, "[]"] {
+            assert!(damaged(bad).is_empty(), "{bad}");
+        }
+        let mixed = damaged(r#"{"a":"no","b":["x",5,"","x","y"]}"#);
+        assert_eq!(mixed.len(), 1);
+        assert_eq!(mixed["b"], ["x", "y"]);
+        let long: Vec<String> = (0..40).map(|n| format!("e{n}")).collect();
+        let kept = damaged(&serde_json::json!({ "a": long }).to_string());
+        assert_eq!(kept["a"], long[..16]);
     }
 
     #[test]

@@ -1575,7 +1575,7 @@ pub(super) mod tests {
             server: None,
             auth: None,
             shell: None,
-            last_channel_save: None,
+            settings_save: None,
             call_memory: Default::default(),
             call_refresh: None,
             pane: None,

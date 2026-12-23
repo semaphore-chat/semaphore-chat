@@ -4,9 +4,10 @@
 //! "View Profile" for anyone. For someone else: "Mute for Me" and a volume up to 200%, plus, while
 //! their screen share carries audio, a second slider for that audio alone (the web's
 //! `ScreenShareVolumeControl`; only in your own call). A moderator in a channel room also gets
-//! "Server Mute" (or "Server Unmute", only in your own call) and "Kick", as
-//! `VoiceModerationCaps` allows. Kick hands the member to the owner, who asks first with W5's
-//! moderation kick dialog (`moderation::ModerationDialog`, as `KickConfirmDialog.tsx`).
+//! "Server Mute" (or "Server Unmute") and "Remove from call" (both only in your own call) and
+//! "Kick", as `VoiceModerationCaps` allows and unless voice presence says they aren't below you
+//! (`ParticipantView::may_moderate`). Remove from call takes them out of the call alone; Kick
+//! removes them from the community. Both ask first, in the owner's dialogs.
 //!
 //! The owner places it at the pointer (`set_position`), drops it on `Close`, and calls core for
 //! everything else. A refused server mute is the owner's to show (a toast): the menu has closed by
@@ -55,6 +56,11 @@ pub enum ParticipantMenuEvent {
         identity: String,
         mute: bool,
     },
+    /// "Remove from call": the owner asks first (the menu closes with it).
+    RemoveFromCall {
+        identity: String,
+        name: String,
+    },
     /// "Kick": the owner opens the moderation kick dialog for them (the menu closes with it).
     Kick {
         user: UserView,
@@ -83,6 +89,8 @@ pub struct VoiceMenuModeration {
     pub can_timeout: bool,
     pub can_remove_timeout: bool,
     pub can_ban: bool,
+    /// KICK_USER and rank: kick is its own right, apart from the call's `canModerate`.
+    pub can_kick: bool,
     /// They're timed out now: "Remove Timeout" stands in for "Timeout ›".
     pub timed_out: bool,
 }
@@ -110,8 +118,18 @@ impl ParticipantMenuModel {
         !self.participant.is_self
     }
 
+    /// Someone else, whom presence doesn't say you can't mute or remove from the call.
+    fn moderatable(&self) -> bool {
+        self.others() && self.in_channel && self.participant.may_moderate()
+    }
+
     pub fn shows_server_mute(&self) -> bool {
-        self.others() && self.in_channel && self.caps.can_server_mute
+        self.moderatable() && self.caps.can_server_mute
+    }
+
+    /// The same right as server mute.
+    pub fn shows_remove_from_call(&self) -> bool {
+        self.shows_server_mute()
     }
 
     /// "Mute soundboard": for someone else in a channel room; a DM has no soundboard.
@@ -125,7 +143,7 @@ impl ParticipantMenuModel {
     }
 
     pub fn shows_kick(&self) -> bool {
-        self.others() && self.in_channel && self.caps.can_kick
+        self.others() && self.in_channel && self.moderation.can_kick
     }
 
     /// "Timeout ›" with its lengths: not while they're timed out.
@@ -275,6 +293,10 @@ impl ParticipantMenu {
                 "participant-share-volume-block",
             ),
             (model.shows_server_mute(), "participant-server-mute"),
+            (
+                model.shows_remove_from_call(),
+                "participant-remove-from-call",
+            ),
             (model.shows_kick(), "participant-kick"),
             (model.shows_timeout(), "participant-timeout"),
             (model.shows_remove_timeout(), "participant-remove-timeout"),
@@ -314,6 +336,19 @@ impl ParticipantMenu {
         let handle = self.stop(id, cx);
         window.focus(&handle, cx);
         cx.notify();
+    }
+
+    /// The row the keys were on can go (a right lost while the menu is open), and a focus no
+    /// element holds hears no keys: it moves to View Profile, which is always there.
+    fn keep_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(at) = self.focused_stop(window) else {
+            return;
+        };
+        let drawn = self.row_ids().iter().any(|id| at == *id)
+            || (self.model.shows_timeout() && Self::submenu_ids().contains(&at));
+        if !drawn {
+            self.focus_stop("participant-profile", window, cx);
+        }
     }
 
     /// Closes, with focus back where it was, before whatever a choice opens takes it.
@@ -803,6 +838,23 @@ impl ParticipantMenu {
                 },
             ));
         }
+        if model.shows_remove_from_call() {
+            // With Server Mute, under its divider.
+            list = list.child(self.item(
+                "participant-remove-from-call",
+                LoungeIcon::PhoneOff,
+                (sem.role.danger, sem.role.danger),
+                "Remove from call",
+                cx,
+                |menu, window, cx| {
+                    cx.emit(ParticipantMenuEvent::RemoveFromCall {
+                        identity: menu.model.participant.identity.clone(),
+                        name: display_name(&menu.model.participant).to_owned(),
+                    });
+                    menu.close(window, cx);
+                },
+            ));
+        }
         if model.shows_kick() {
             list = list.child(Self::divider(cx)).child(self.item(
                 "participant-kick",
@@ -982,6 +1034,7 @@ impl Render for ParticipantMenu {
         if crate::zoom::changed(&mut self.zoom, window) {
             self.close(window, cx);
         }
+        self.keep_focus(window, cx);
         deferred(
             anchored()
                 .position(self.position)
@@ -1012,7 +1065,10 @@ mod tests {
                 can_kick: kick,
             },
             in_channel,
-            moderation: VoiceMenuModeration::default(),
+            moderation: VoiceMenuModeration {
+                can_kick: kick,
+                ..VoiceMenuModeration::default()
+            },
             soundboard_muted: false,
         }
     }
@@ -1037,6 +1093,57 @@ mod tests {
         // Nobody moderates themselves.
         assert!(!model(true, true, true, true).shows_server_mute());
         assert!(!model(true, true, true, true).shows_kick());
+    }
+
+    #[test]
+    fn presence_hides_moderation_on_someone_out_of_reach() {
+        let mut person = model(false, true, true, true);
+        for (can_moderate, shown) in [(None, true), (Some(true), true), (Some(false), false)] {
+            person.participant.can_moderate = can_moderate;
+            assert_eq!(person.shows_server_mute(), shown);
+            assert_eq!(person.shows_remove_from_call(), shown);
+            // Kick is another right: presence says nothing about it.
+            assert!(person.shows_kick());
+        }
+        // What is only mine stays.
+        assert!(person.shows_soundboard_mute());
+    }
+
+    #[test]
+    fn remove_from_call_takes_server_mutes_right_and_never_yourself_or_a_dm() {
+        assert!(model(false, true, true, false).shows_remove_from_call());
+        assert!(!model(false, true, false, true).shows_remove_from_call());
+        assert!(!model(true, true, true, true).shows_remove_from_call());
+        assert!(!model(false, false, true, true).shows_remove_from_call());
+    }
+
+    #[gpui_kit::test]
+    fn remove_from_call_hands_over_then_closes(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, model(false, true, true, true));
+        rig.click(cx, "participant-remove-from-call");
+        assert!(matches!(
+            rig.events().as_slice(),
+            [
+                ParticipantMenuEvent::RemoveFromCall { identity, .. },
+                ParticipantMenuEvent::Close
+            ] if identity == "u2"
+        ));
+    }
+
+    /// The answer changes while the menu is open: the rows go.
+    #[gpui_kit::test]
+    fn an_open_menu_follows_the_answer(cx: &mut gpui_kit::TestAppContext) {
+        let rig = menu_rig(cx, model(false, true, true, true));
+        assert!(rig.has(cx, "participant-remove-from-call"));
+        let mut outranked = model(false, true, true, true);
+        outranked.participant.can_moderate = Some(false);
+        outranked.moderation.can_kick = false;
+        rig.with(cx, move |view, _, cx| {
+            view.update(cx, |menu, cx| menu.set_model(outranked, cx));
+        });
+        assert!(!rig.has(cx, "participant-remove-from-call"));
+        assert!(!rig.has(cx, "participant-server-mute"));
+        assert!(!rig.has(cx, "participant-kick"));
     }
 
     #[test]
@@ -1065,6 +1172,7 @@ mod tests {
             can_timeout: true,
             can_remove_timeout: true,
             can_ban: true,
+            can_kick: true,
             timed_out,
         };
         model
@@ -1264,6 +1372,25 @@ mod key_tests {
         for key in keys {
             rig.with(cx, |_, window, cx| window.press(key, cx));
         }
+    }
+
+    /// The row the keys are on can go while the menu is open (a role change): they keep working.
+    #[gpui_kit::test]
+    fn losing_the_focused_row_does_not_trap_the_keys(cx: &mut TestAppContext) {
+        let rig = menu(cx);
+        rig.with(cx, |_, _, _| ());
+        // Up from the first row wraps to Ban.
+        press(&rig, cx, &["up"]);
+        rig.with(cx, |view, _, cx| {
+            view.update(cx, |menu, cx| {
+                let mut model = menu.model.clone();
+                model.moderation.can_ban = false;
+                menu.set_model(model, cx);
+            })
+        });
+        rig.with(cx, |_, _, _| ());
+        press(&rig, cx, &["escape"]);
+        assert_eq!(rig.events(), [ParticipantMenuEvent::Close]);
     }
 
     #[gpui_kit::test]
