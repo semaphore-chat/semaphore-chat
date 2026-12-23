@@ -101,6 +101,8 @@ fun Pill(
     tone: PillTone = PillTone.Neutral,
     dot: Boolean = false,
     small: Boolean = false,
+    /** A dot in this colour before the label (a role's, from [roleColour]). */
+    dotColour: Color? = null,
 ) {
     val palette = Kit.palette
     val on = Kit.surface
@@ -126,7 +128,7 @@ fun Pill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
     ) {
-        if (dot) Box(Modifier.size(Tokens.Space.Sm).clip(CircleShape).background(colour))
+        if (dot || dotColour != null) Box(Modifier.size(Tokens.Space.Sm).clip(CircleShape).background(dotColour ?: colour))
         BasicText(
             label,
             style = kitTextStyle(TextVariant.Tag).copy(color = colour),

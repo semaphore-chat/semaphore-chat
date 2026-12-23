@@ -2,6 +2,9 @@
 
 package app.semaphorechat.android.screens.stories
 
+import app.semaphorechat.android.kit.stories.WithRoleColours
+import app.semaphorechat.android.kit.stories.STORY_PINK
+import app.semaphorechat.android.kit.stories.STORY_GREEN
 import app.semaphorechat.android.screens.FriendConfirm
 import app.semaphorechat.android.screens.FriendConfirmDialog
 import app.semaphorechat.android.screens.ProfileFriendActions
@@ -101,6 +104,11 @@ private fun Profile(
 /** A person's profile sheet (`screen-profile-*`): each state the sheet has. */
 val PROFILE_STORIES: List<Story> = listOf(
     Story("screen-profile-member") { Profile(ProfileState.Ready(PRIYA), PRIYA_MEMBER, images = true) },
+    Story("screen-profile-role-colours") {
+        WithRoleColours {
+            Profile(ProfileState.Ready(PRIYA), PRIYA_MEMBER.copy(roleColours = listOf(STORY_PINK, STORY_GREEN, null)), images = true)
+        }
+    },
     Story("screen-profile-no-banner") { Profile(ProfileState.Ready(PRIYA.copy(bannerFileId = null, avatarFileId = null)), PRIYA_MEMBER) },
     Story("screen-profile-plain") { Profile(ProfileState.Ready(PLAIN), MemberItem("u-sam", "sam", online = false, joinedAtMs = JOINED)) },
     Story("screen-profile-dm") { Profile(ProfileState.Ready(PRIYA.copy(status = null)), dmOnline = true, images = true) },

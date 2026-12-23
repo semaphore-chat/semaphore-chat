@@ -486,3 +486,23 @@ fn the_bundled_fonts_are_cut_from_the_current_design_fonts() {
         );
     }
 }
+
+#[test]
+fn a_role_colour_follows_the_theme_it_is_drawn_on() {
+    let dark = Sem::new(ThemeInput::default());
+    let light = Sem::new(ThemeInput::new(
+        DEFAULT_BASE,
+        Mode::Light,
+        Intensity::Minimal,
+    ));
+    let navy = dark.role_colour(Some("#000080"));
+    assert!(navy.is_some());
+    assert_ne!(navy, light.role_colour(Some("#000080")));
+    assert_eq!(
+        navy,
+        dark.role_colour(Some("#000080")),
+        "the cache follows the palette"
+    );
+    assert_eq!(dark.role_colour(Some("red")), None);
+    assert_eq!(dark.role_colour(None), None);
+}

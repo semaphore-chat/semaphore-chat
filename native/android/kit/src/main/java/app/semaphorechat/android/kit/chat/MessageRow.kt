@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -32,6 +33,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -39,6 +41,7 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import app.semaphorechat.android.design.Icons
 import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Avatar
@@ -52,6 +55,7 @@ import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.mix
 import app.semaphorechat.android.kit.personColour
 import app.semaphorechat.android.kit.tintBase
+import app.semaphorechat.android.kit.kitTextStyle
 
 /** Where a row is on its way to the server (the web kit's `MessageState`). */
 sealed interface RowState {
@@ -120,6 +124,8 @@ fun MessageRow(
     onAuthor: (() -> Unit)? = null,
     /** "Seen by" ([SeenLine]) under the reader's own newest message, below the thread link. */
     seen: (@Composable () -> Unit)? = null,
+    /** The author's role name colour ([roleColour]); a mentioned row draws the name in `text`. */
+    authorColour: Color? = null,
 ) {
     val palette = Kit.palette
     val under = palette.tintBase(Kit.surface)
@@ -208,7 +214,12 @@ fun MessageRow(
                         Modifier
                     }
                     Box(Modifier.weight(1f, fill = false).semantics { heading() }.then(nameTap)) {
-                        Text(author, variant = TextVariant.Name, truncate = true)
+                        BasicText(
+                            author,
+                            style = kitTextStyle(TextVariant.Name).copy(color = authorColour?.takeUnless { mentioned } ?: palette.text),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     Text(time, variant = TextVariant.Small, tone = TextTone.Dim)
                     marks.forEach { Text(it, variant = TextVariant.Small, tone = TextTone.Dim) }
@@ -218,7 +229,7 @@ fun MessageRow(
                     marks.forEach { Text(it, variant = TextVariant.Small, tone = TextTone.Dim) }
                 }
             }
-            quote?.let { MessageQuote(it, dim) }
+            quote?.let { MessageQuote(if (mentioned) it.copy(authorColour = null) else it, dim) }
             if (removed) {
                 Text(ChatKitText.REMOVED, tone = TextTone.Dim)
             } else {
@@ -258,7 +269,13 @@ fun MessageRow(
 }
 
 /** The message a reply answers (the web kit's `MessageQuote`). */
-data class MessageQuoteItem(val author: String, val text: String, val deleted: Boolean = false)
+data class MessageQuoteItem(
+    val author: String,
+    val text: String,
+    val deleted: Boolean = false,
+    /** The quoted author's role name colour ([roleColour]). */
+    val authorColour: Color? = null,
+)
 
 @Composable
 fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
@@ -277,7 +294,13 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
             Text(ChatKitText.QUOTE_DELETED, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true)
         } else {
             // The name gets up to 40% of the line, the words the rest.
-            Text(quote.author, variant = TextVariant.Small, tone = TextTone.Secondary, truncate = true, modifier = Modifier.weight(0.4f, fill = false))
+            BasicText(
+                quote.author,
+                modifier = Modifier.weight(0.4f, fill = false),
+                style = kitTextStyle(TextVariant.Small).copy(color = quote.authorColour ?: palette.textSecondary),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
             Text(quote.text, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true, modifier = Modifier.weight(1f))
         }
     }

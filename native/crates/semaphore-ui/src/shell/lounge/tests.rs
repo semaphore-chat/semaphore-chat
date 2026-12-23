@@ -6,13 +6,15 @@ use super::lines::*;
 use super::*;
 use crate::dms::rig::{Rig, rig};
 use crate::kit::{Button, text_state};
-use crate::shell::MemberRow;
+use crate::shell::{MemberRow, OnlineCount};
 use core::prelude::v1::test;
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
 use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
 use gpui_kit::*;
-use semaphore_core::model::{ChannelKind, ChannelPreset, ChannelRow, CommunityRow, UserView};
+use semaphore_core::model::{
+    ChannelKind, ChannelPreset, ChannelRow, CommunityRow, DisplayRole, UserView,
+};
 use semaphore_design::LoungeIcon;
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -216,7 +218,13 @@ fn row(id: &str, name: &str, online: bool, role: Option<(&str, i32)>) -> MemberR
         status: None,
         online,
         idle: false,
-        display_role: role.map(|(name, position)| (name.into(), position)),
+        display_role: role.map(|(name, position)| DisplayRole {
+            id: name.into(),
+            name: name.into(),
+            position,
+            colour: None,
+        }),
+        colour: None,
     }
 }
 
@@ -284,9 +292,9 @@ fn members_group_by_role_then_online_then_offline_each_by_name() {
     assert_eq!(dropbear.role.as_deref(), Some("Mods"));
     assert!(!dropbear.online);
     assert_eq!(groups.online(), 4);
-    assert_eq!(around_count(&groups, false), Some(4));
+    assert_eq!(around_count(&groups, false, count(None, false)), Some(4));
     assert_eq!(
-        around_count(&groups, true),
+        around_count(&groups, true, count(None, false)),
         None,
         "a part of the list knows no total"
     );
@@ -379,6 +387,7 @@ fn a_members_line_is_their_status_then_their_room() {
         name: "aiko".into(),
         file: None,
         role: None,
+        colour: None,
         online: true,
         idle: false,
         status: None,
@@ -955,6 +964,7 @@ fn summary(id: &str, online: bool, role: Option<&str>) -> MemberSummary {
         name: id.into(),
         file: None,
         role: role.map(Into::into),
+        colour: None,
         online,
         idle: false,
         status: None,
@@ -967,7 +977,10 @@ fn a_member_row_opens_the_profile_and_a_right_click_the_menu(cx: &mut TestAppCon
     let (rig, log) = host(cx, 1280., |log, _, _, _| {
         let (profile, menu) = (log.clone(), log.clone());
         let groups = group_summaries([
-            (summary("samira", true, Some("admin")), Some(1)),
+            (
+                summary("samira", true, Some("admin")),
+                Some((1, "admin".into())),
+            ),
             (summary("aiko", true, None), None),
             (summary("zara", false, None), None),
         ]);
@@ -1007,7 +1020,10 @@ fn an_idle_member_gets_the_away_dot_and_stays_in_the_online_groups() {
         Presence::Offline
     );
     let groups = group_summaries([
-        (idle("samira", true, Some("admin")), Some(1)),
+        (
+            idle("samira", true, Some("admin")),
+            Some((1, "admin".into())),
+        ),
         (idle("aiko", true, None), None),
         (summary("ben", true, None), None),
         (summary("zara", false, None), None),
@@ -1037,7 +1053,7 @@ fn an_idle_members_row_says_idle(cx: &mut TestAppContext) {
                     idle: true,
                     ..summary("samira", true, Some("admin"))
                 },
-                Some(1),
+                Some((1, "admin".into())),
             ),
             (
                 MemberSummary {
@@ -1555,4 +1571,108 @@ fn a_persons_marks_have_names(cx: &mut TestAppContext) {
         label_of(&rig, cx, "room-muted-for-you-u-you").as_deref(),
         Some("Muted for you")
     );
+}
+
+#[test]
+fn roles_that_share_a_name_and_position_stay_two_groups_by_id() {
+    let mut rows = vec![
+        row("a", "amy", true, Some(("Crew", 5))),
+        row("b", "ben", true, Some(("Crew", 5))),
+    ];
+    for (row, id) in rows.iter_mut().zip(["r-2", "r-1"]) {
+        if let Some(role) = row.display_role.as_mut() {
+            role.id = id.into();
+        }
+    }
+    let groups = group_members(&rows, &[]);
+    assert_eq!(
+        shape(&groups),
+        [
+            ("Crew".to_owned(), strings(&["ben"])),
+            ("Crew".to_owned(), strings(&["amy"])),
+        ]
+    );
+}
+
+#[test]
+fn a_truncated_list_heads_online_with_everyone_without_a_role_group() {
+    let mut groups = group_summaries([
+        (
+            summary("samira", true, Some("admin")),
+            Some((1, "r".into())),
+        ),
+        (summary("aiko", true, None), None),
+        (summary("zara", false, None), None),
+    ]);
+    groups.count_left_out(1234);
+    let totals: Vec<_> = groups.groups.iter().map(|g| g.total).collect();
+    assert_eq!(totals, [None, Some(1233), None]);
+    assert_eq!(
+        around_count(&groups, true, count(Some(1234), true)),
+        Some(1234)
+    );
+}
+
+fn count(total: Option<u32>, truncated: bool) -> OnlineCount {
+    OnlineCount { total, truncated }
+}
+
+#[test]
+fn a_list_that_is_not_the_whole_says_so_once() {
+    let members = (0..1240).map(|i| (summary(&format!("u{i}"), i < 240, None), None));
+    let groups = group_summaries(members);
+    assert_eq!(
+        listed_notice(true, false, &groups).as_deref(),
+        Some("Showing 1,240 members")
+    );
+    assert_eq!(
+        listed_notice(true, true, &groups).as_deref(),
+        Some("Showing 240 online members")
+    );
+    assert_eq!(listed_notice(false, false, &groups), None);
+}
+
+#[test]
+fn online_counts_the_rows_unless_the_server_cut_the_list() {
+    let members = (0..5).map(|i| (summary(&format!("u{i}"), true, None), None));
+    let groups = group_summaries(members);
+    assert_eq!(around_count(&groups, false, count(Some(4), false)), Some(5));
+    // Cut: the server's count, never less than the rows.
+    assert_eq!(around_count(&groups, false, count(Some(9), true)), Some(9));
+    assert_eq!(around_count(&groups, false, count(Some(4), true)), Some(5));
+    // Members paged, online complete: the rows hold everyone online.
+    assert_eq!(around_count(&groups, true, count(Some(5), false)), Some(5));
+}
+
+#[gpui_kit::test]
+fn a_long_group_draws_a_hundred_rows_and_show_more_adds_the_next(cx: &mut TestAppContext) {
+    let scroll = ScrollHandle::new();
+    let drawn = scroll.clone();
+    let (rig, _) = host(cx, 1280., move |_, _, _, _| {
+        let members = (0..150).map(|i| (summary(&format!("u{i:03}"), true, None), None));
+        div()
+            .id("scroll")
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&drawn)
+            .child(
+                MembersIsland::new(group_summaries(members), Face::Ready).on_profile(|_, _, _| {}),
+            )
+            .into_any_element()
+    });
+    assert!(rig.has(cx, "member-u099"));
+    assert!(!rig.has(cx, "member-u100"));
+    assert_eq!(
+        label_of(&rig, cx, "members-more-online").as_deref(),
+        Some("Show more Online members")
+    );
+    rig.with(cx, move |_, _, _| scroll.scroll_to_bottom());
+    rig.click(cx, "members-more-online");
+    assert!(
+        rig.with(cx, |_, window, _| window.find("member-row-u100").focused()
+            == Some(true)),
+        "focus moves to the first new row"
+    );
+    assert!(rig.has(cx, "member-u149"));
+    assert!(!rig.has(cx, "members-more-online"));
 }

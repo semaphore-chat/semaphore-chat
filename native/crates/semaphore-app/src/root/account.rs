@@ -34,7 +34,7 @@ use semaphore_ui::kit::{Alert, Button, Severity, ToastRequest};
 use semaphore_ui::nav::Route;
 use semaphore_ui::profile::{
     FriendAction, ProfileActions, ProfileEditEvent, ProfileEditForm, ProfileEvent, ProfileMember,
-    ProfileModal, ProfilePage,
+    ProfileModal, ProfilePage, ProfileRole,
 };
 use semaphore_ui::settings::{
     AppearanceEvent, AppearanceSettings, CameraTestEvent, DesktopAppEvent, DesktopAppSettings,
@@ -439,15 +439,25 @@ impl AppRoot {
             return;
         };
         let user_id = modal.read(cx).user_id().to_owned();
-        let member = core.members(community_id).and_then(|list| {
-            list.members
-                .into_iter()
-                .find(|member| member.user.id == user_id)
-                .map(|member| ProfileMember {
-                    roles: member.roles.into_iter().map(|role| role.name).collect(),
-                    joined_at_ms: member.joined_at_ms,
-                })
-        });
+        // None while core reads the styles or online list again: the card keeps what it shows.
+        let Some(list) = core.members(community_id) else {
+            return;
+        };
+        let member = list
+            .members
+            .into_iter()
+            .find(|member| member.user.id == user_id)
+            .map(|member| ProfileMember {
+                roles: member
+                    .roles
+                    .into_iter()
+                    .map(|role| ProfileRole {
+                        name: role.name,
+                        colour: role.colour,
+                    })
+                    .collect(),
+                joined_at_ms: member.joined_at_ms,
+            });
         modal.update(cx, |modal, cx| modal.set_member(member, cx));
     }
 

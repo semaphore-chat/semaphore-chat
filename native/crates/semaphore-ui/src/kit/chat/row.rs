@@ -68,6 +68,7 @@ pub struct MessageRow {
     avatar: Option<ImageSource>,
     avatar_colour: Option<Rgba>,
     continued: bool,
+    author_colour: Option<Hsla>,
     mentioned: bool,
     highlighted: bool,
     state: MessageState,
@@ -107,6 +108,7 @@ impl MessageRow {
             avatar: None,
             avatar_colour: None,
             continued: false,
+            author_colour: None,
             mentioned: false,
             highlighted: false,
             state: MessageState::Sent,
@@ -152,6 +154,18 @@ impl MessageRow {
     /// The author's own colour, for the avatar.
     pub fn avatar_colour(mut self, colour: Rgba) -> Self {
         self.avatar_colour = Some(colour);
+        self
+    }
+
+    /// The ink the name is drawn in, when it isn't the text ink.
+    pub(crate) fn name_colour(&self) -> Option<Hsla> {
+        name_ink(self.author_colour, self.mentioned, self.highlighted)
+    }
+
+    /// The author's role colour on the name (`Sem::role_colour`). A mentioned or highlighted
+    /// row keeps the text ink: the colour doesn't reach 4.5:1 on its tint.
+    pub fn author_colour(mut self, colour: Option<Hsla>) -> Self {
+        self.author_colour = colour;
         self
     }
 
@@ -293,6 +307,11 @@ impl MessageRow {
         self.on = Some(on);
         self
     }
+}
+
+/// The ink a role colour gives a row's name: none on a tinted row.
+fn name_ink(colour: Option<Hsla>, mentioned: bool, highlighted: bool) -> Option<Hsla> {
+    colour.filter(|_| !(mentioned || highlighted))
 }
 
 /// The row's accessible name: who wrote it and when, on a continued row too.
@@ -461,6 +480,9 @@ impl RenderOnce for MessageRow {
                 avatar().into_any_element()
             });
 
+        let name_ink = self.name_colour();
+        let name_line = one_line(TEXT_NAME, self.author.clone())
+            .when_some(name_ink, |line, ink| line.text_color(ink));
         let name: AnyElement = match self.on_open_author.clone() {
             Some(open) => {
                 let name_id = child_id(&self.id, "name");
@@ -478,15 +500,13 @@ impl RenderOnce for MessageRow {
                     .rounded(px(semaphore_design::lounge::RADIUS_SM))
                     .hover(|style| style.underline())
                     .on_click(move |_, window, cx| open(window, cx))
-                    .child(one_line(TEXT_NAME, self.author.clone()))
+                    .child(name_line)
                     .when(name_ring, |name| {
                         name.child(focus_ring(&p, semaphore_design::lounge::RADIUS_SM, 0.))
                     })
                     .into_any_element()
             }
-            None => one_line(TEXT_NAME, self.author.clone())
-                .flex_shrink(1.)
-                .into_any_element(),
+            None => name_line.flex_shrink(1.).into_any_element(),
         };
 
         let header = (!self.continued).then(|| {

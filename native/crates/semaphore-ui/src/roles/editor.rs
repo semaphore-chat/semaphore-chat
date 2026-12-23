@@ -8,11 +8,13 @@ use super::list::{RolesEvent, RolesPanel};
 use super::rules::{
     NameError, OTHER_GROUP, RoleDraftState, Tri, check_role_name, clean_name, edit_block, failure,
     group_label, label_of, matrix_groups, patch_is_empty, permissions_count, role_action, running,
+    saved_display, shows_display,
 };
 use crate::community_settings::common::settings_page;
 use crate::kit::{
-    Alert, Button, CheckState, Checkbox, IconButton, Pill, Severity, Switch, TextField, Variant,
-    spacing, text, text_state, with_tip,
+    Alert, Button, CheckState, Checkbox, ColourField, ColourFieldEvent, IconButton,
+    NameColourPreview, Pill, Severity, Switch, TextField, Variant, people_swatches, spacing, text,
+    text_state, with_tip,
 };
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
@@ -22,6 +24,8 @@ use gpui_kit::*;
 use semaphore_core::model::{AdminAction, AdminActionKind, PermissionGroup, RoleDraft, RoleRow};
 use semaphore_design::LoungeIcon;
 use std::collections::{BTreeSet, HashSet};
+
+const CHANGED_ELSEWHERE: &str = "Someone else changed this role's colour or grouping. Saving again replaces their change with yours.";
 
 pub(crate) struct EditorState {
     pub role_id: Option<String>,
@@ -35,6 +39,17 @@ pub(crate) struct EditorState {
     /// The name was typed in, or Save pressed: its error may show.
     pub touched: bool,
     pub collapsed: HashSet<String>,
+    pub colour: Entity<ColourField>,
+    /// The colour and grouping saved now, from a refused save: taken at the next draw.
+    pub refused: Option<(Option<String>, Option<bool>)>,
+    /// Someone else changed the colour or grouping: said, with what is saved now.
+    pub stale: bool,
+    /// "Use theirs" answered the refusal: its error is not shown again before the next save.
+    answered: bool,
+    /// The list's role as it was at a refused save: older than what the draft holds, so not
+    /// followed until it reads otherwise.
+    behind: Option<RoleDraftState>,
+    _colour_subscriptions: [Subscription; 2],
     _search_subscription: Subscription,
     _subscription: Subscription,
 }
@@ -65,12 +80,37 @@ impl EditorState {
                 cx.notify();
             }
         });
+        let draft = role.map_or_else(RoleDraftState::create, RoleDraftState::edit);
+        let colour = cx.new(|cx| {
+            ColourField::new("role-colour", "Name colour", people_swatches(), window, cx)
+                .none_label("No colour")
+                .helper("Adjusted where needed so it stays readable on each theme.")
+        });
+        colour.update(cx, |field, cx| {
+            field.set_value(draft.colour.as_deref(), window, cx)
+        });
+        let _colour_subscriptions = [
+            cx.observe(&colour, |_, _, cx| cx.notify()),
+            cx.subscribe(&colour, |panel, _, event: &ColourFieldEvent, cx| {
+                let ColourFieldEvent::Changed(value) = event;
+                if let Some(editor) = panel.editor.as_mut() {
+                    editor.draft.colour.clone_from(value);
+                }
+                cx.notify();
+            }),
+        ];
         Self {
             role_id: role.map(|role| role.id.clone()),
             is_default: role.is_some_and(|role| role.is_default),
             read_only,
             search,
-            draft: role.map_or_else(RoleDraftState::create, RoleDraftState::edit),
+            draft,
+            colour,
+            refused: None,
+            stale: false,
+            answered: false,
+            behind: None,
+            _colour_subscriptions,
             field,
             touched: false,
             collapsed: HashSet::new(),
@@ -181,9 +221,111 @@ impl RolesPanel {
         cx.notify();
     }
 
+    fn shows_display(&self) -> bool {
+        let Some(editor) = self.editor.as_ref() else {
+            return false;
+        };
+        match &editor.role_id {
+            None => shows_display(None, &self.view.roles),
+            Some(id) => self
+                .view
+                .roles
+                .iter()
+                .find(|role| role.id == *id)
+                .is_some_and(|role| shows_display(Some(role), &self.view.roles)),
+        }
+    }
+
+    /// The colour field holds something that is not a colour.
+    fn colour_invalid(&self, cx: &App) -> bool {
+        self.shows_display()
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.colour.read(cx).is_invalid(cx))
+    }
+
+    /// The draft as the form reads now: the hex field counts as typed, taken or not.
+    fn form_draft(&self, cx: &App) -> Option<RoleDraftState> {
+        let editor = self.editor.as_ref()?;
+        let mut draft = editor.draft.clone();
+        if self.shows_display() {
+            draft.colour = editor.colour.read(cx).typed_value(cx);
+        }
+        Some(draft)
+    }
+
+    /// `CoreError::RoleChanged`: the save was refused because the colour or grouping moved, and
+    /// these are saved now.
+    pub fn role_changed(
+        &mut self,
+        role_id: &str,
+        colour: Option<String>,
+        hoist: Option<bool>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(editor) = self.editor.as_mut()
+            && editor.role_id.as_deref() == Some(role_id)
+        {
+            editor.refused = Some((colour, hoist));
+            cx.notify();
+        }
+    }
+
+    /// Takes a refused save's values into the open draft.
+    fn take_refused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(editor) = self.editor.as_mut() else {
+            return;
+        };
+        let Some((colour, hoist)) = editor.refused.take() else {
+            return;
+        };
+        if editor.draft.rebase_display(colour.as_deref(), hoist) {
+            editor.stale = true;
+            editor.behind = self
+                .view
+                .roles
+                .iter()
+                .find(|role| Some(&role.id) == editor.role_id.as_ref())
+                .map(RoleDraftState::edit);
+            self.show_draft_colour(window, cx);
+        }
+    }
+
+    fn show_draft_colour(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_ref() {
+            let value = editor.draft.colour.clone();
+            editor.colour.clone().update(cx, |field, cx| {
+                field.set_value(value.as_deref(), window, cx)
+            });
+        }
+    }
+
+    fn use_theirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.draft.use_saved_display();
+            editor.stale = false;
+            editor.answered = true;
+            let value = editor.draft.colour.clone();
+            editor
+                .colour
+                .clone()
+                .update(cx, |field, cx| field.reset(value.as_deref(), window, cx));
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_hoist(&mut self, cx: &mut Context<Self>) {
+        if let Some(editor) = self.editor.as_mut() {
+            editor.draft.hoist = !editor.draft.hoist;
+        }
+        cx.notify();
+    }
+
     /// An editor nothing was changed in follows its role: what it opened on may have been an
     /// old read.
     pub(crate) fn follow_role(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.take_refused(window, cx);
         let Some(editor) = self.editor.as_mut() else {
             return;
         };
@@ -196,9 +338,17 @@ impl RolesPanel {
             return;
         };
         let fresh = RoleDraftState::edit(role);
-        if editor.draft.is_dirty()
+        // A refused save's values are newer than the list may be.
+        if editor.behind.as_ref() != Some(&fresh) {
+            editor.behind = None;
+        }
+        if editor.stale
+            || editor.behind.is_some()
+            || editor.draft.is_dirty()
             || (fresh.original_name == editor.draft.original_name
-                && fresh.original_actions == editor.draft.original_actions)
+                && fresh.original_actions == editor.draft.original_actions
+                && fresh.original_colour == editor.draft.original_colour
+                && fresh.original_hoist == editor.draft.original_hoist)
         {
             return;
         }
@@ -210,18 +360,22 @@ impl RolesPanel {
             .field
             .clone()
             .update(cx, |field, cx| field.set_value(name, window, cx));
+        self.show_draft_colour(window, cx);
     }
 
     /// Save pressed.
     pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
         let others = self.other_names();
-        let Some(editor) = self.editor.as_mut() else {
+        let colour_invalid = self.colour_invalid(cx);
+        let form = self.form_draft(cx);
+        let (Some(editor), Some(form)) = (self.editor.as_mut(), form) else {
             return;
         };
-        if editor.read_only.is_some() {
+        if editor.read_only.is_some() || colour_invalid {
             return;
         }
         editor.touched = true;
+        editor.draft = form;
         if editor
             .draft
             .problem(others.iter().map(String::as_str))
@@ -231,6 +385,8 @@ impl RolesPanel {
             cx.notify();
             return;
         }
+        editor.stale = false;
+        editor.answered = false;
         let draft = editor.draft.clone();
         let role_id = editor.role_id.clone();
         let is_default = editor.is_default;
@@ -242,7 +398,8 @@ impl RolesPanel {
                     draft: RoleDraft {
                         name: clean_name(&draft.name).to_owned(),
                         actions: draft.actions.iter().cloned().collect(),
-                        ..RoleDraft::default()
+                        colour: draft.colour.clone(),
+                        hoist: draft.hoist,
                     },
                 },
                 cx,
@@ -455,7 +612,11 @@ impl RolesPanel {
         let query = editor.search.read(cx).value().trim().to_lowercase();
         let shown = search_groups(groups, &query);
         let problem = draft.problem(others.iter().map(String::as_str));
-        let can_save = read_only.is_none() && problem.is_none() && draft.is_dirty() && !busy;
+        let can_save = read_only.is_none()
+            && problem.is_none()
+            && self.form_draft(cx).is_some_and(|form| form.is_dirty())
+            && !busy
+            && !self.colour_invalid(cx);
         let save_label = if draft.is_new() {
             "Create Role"
         } else {
@@ -515,10 +676,61 @@ impl RolesPanel {
         )
         .placeholder("Messages, SPEAK, roles\u{2026}")
         .start_icon(LoungeIcon::Search);
+        let display = self.shows_display().then(|| {
+            let locked = busy || read_only.is_some();
+            let colour = editor.colour.clone();
+            colour.update(cx, |field, cx| field.set_disabled(locked, cx));
+            let name = draft.name.trim();
+            let name = if name.is_empty() { "New role" } else { name };
+            let entity = cx.weak_entity();
+            div()
+                .flex()
+                .flex_col()
+                .gap(spacing(1.))
+                .min_w_0()
+                .child(text(Variant::H6, "Appearance").text_color(sem.role.text))
+                .child(colour)
+                .child(NameColourPreview::new(
+                    name.to_owned(),
+                    draft.colour.clone(),
+                ))
+                .child(
+                    Switch::new(
+                        "role-hoist",
+                        "Show members separately in the member list",
+                        draft.hoist,
+                    )
+                    .disabled(locked)
+                    .on_change(move |_, _, cx| {
+                        if !locked {
+                            entity.update(cx, |panel, cx| panel.toggle_hoist(cx)).ok();
+                        }
+                    }),
+                )
+        });
+        let stale = editor.stale.then(|| {
+            let entity = cx.weak_entity();
+            Alert::new(
+                "roles-editor-stale",
+                Severity::Danger,
+                format!(
+                    "{CHANGED_ELSEWHERE} {}",
+                    saved_display(draft.original_colour.as_deref(), draft.original_hoist)
+                ),
+            )
+            .action("Use theirs", move |window, cx| {
+                entity
+                    .update(cx, |panel, cx| panel.use_theirs(window, cx))
+                    .ok();
+            })
+        });
+        // The refusal is what the stale notice says: not the server's words as well.
+        let error = error.filter(|_| !editor.stale && !editor.answered);
         let body = div()
             .flex()
             .flex_col()
             .gap(spacing(2.))
+            .children(stale)
             .children(error.map(|error| Alert::new("roles-editor-alert-1", Severity::Danger, error.message)))
             .children(read_only.clone().map(|reason| {
                 Alert::new("roles-editor-alert-2", 
@@ -533,6 +745,7 @@ impl RolesPanel {
                 ))
             })
             .child(name)
+            .children(display)
             .child(text(Variant::H6, "Permissions").text_color(sem.role.text))
             .child(search)
             .child(
