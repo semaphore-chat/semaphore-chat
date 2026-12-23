@@ -203,6 +203,12 @@ class ChannelPermissionsStoreTest {
         assertTrue(store.page.saving)
         store.save()
         store.setPrivate(true)
+        // Core holds the new set before the answer: that isn't another admin's.
+        core.storedPrivate = true
+        core.revision = 5
+        store.reread()
+        assertFalse(store.page.changedElsewhere)
+        core.storedPrivate = false
         core.gate!!.complete(Unit)
         advanceUntilIdle()
         assertEquals(1, core.saves.size)

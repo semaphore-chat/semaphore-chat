@@ -1,20 +1,20 @@
 //! W5-B's roles, channel overrides, the community permission set and moderation.
 
 use crate::SemaphoreCore;
+use semaphore_core::CoreError;
 use semaphore_core::commands::overwrites::{
     ACCESS_CONFLICT_NOTHING_LEFT, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
     SAVED_PERMISSIONS_NOT_CHANNEL,
 };
-use semaphore_core::CoreError;
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessMatrix, AccessPreview, AdminOp, BanDuration, BanListView,
     BanRequest, BanRow, ChannelOverwritesView, ChannelPreset, CommunityCaps,
     CommunityPermissionsView, ControlLock, DetectedPreset, LoadState, LockReason, MatrixGroup,
     MatrixRow, MemberRolesView, ModerationActionKind, ModerationLogRow, ModerationLogView,
     ModerationTargetView, NotAllowed, OverrideState, OverwriteRoleOption, OverwriteRow,
-    OverwriteTarget, PermissionGroup, PresetAccess, RemovalCause, RoleBlock,
-    RoleDraft, RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest,
-    TimeoutRow, UserView, ViewRole,
+    OverwriteTarget, PermissionGroup, PresetAccess, RemovalCause, RoleBlock, RoleDraft,
+    RoleMembersView, RolePatch, RoleRow, RolesView, TimeoutListView, TimeoutRequest, TimeoutRow,
+    UserView, ViewRole,
 };
 
 #[derive(uniffi::Record)]

@@ -197,7 +197,8 @@ class ChannelPermissionsStore(
         return if ((shown.conflict != null || shown.halfSaved) && !read.rereading && moved && !shown.saving) {
             shown.copy(draft = backend.rebase(draft), changedElsewhere = false)
         } else {
-            shown.copy(changedElsewhere = moved && (draft.base.rows != stored.base.rows || draft.base.isPrivate != stored.base.isPrivate))
+            // Not while our own save is on its way: core has the new set before it answers.
+            shown.copy(changedElsewhere = !shown.saving && moved && (draft.base.rows != stored.base.rows || draft.base.isPrivate != stored.base.isPrivate))
         }
     }
 
