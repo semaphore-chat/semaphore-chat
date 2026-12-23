@@ -57,7 +57,7 @@ async function inboxWorld(request: APIRequestContext): Promise<InboxWorld> {
 
 async function memberNotifications(request: APIRequestContext, token: string) {
   const res = await request.get(`${API_BASE}/notifications?limit=50`, { headers: { Authorization: `Bearer ${token}` } });
-  return ((await res.json()) as { notifications: Array<{ id: string; type: string; read: boolean; channelId: string | null }> }).notifications;
+  return ((await res.json()) as { notifications: Array<{ id: string; type: string; read: boolean; dismissed: boolean; channelId: string | null }> }).notifications;
 }
 
 async function mentionCount(request: APIRequestContext, token: string, channelId: string) {
@@ -240,7 +240,7 @@ test.describe('The Lounge inbox', () => {
       await expect(mention(page)).toHaveCount(0);
       await expect(mention(other)).toHaveCount(0, EVENTUAL);
       await expect
-        .poll(async () => (await memberNotifications(request, world.member.token)).filter((n) => n.channelId === world.c1.lobbyId).length, EVENTUAL)
+        .poll(async () => (await memberNotifications(request, world.member.token)).filter((n) => n.channelId === world.c1.lobbyId && !n.dismissed).length, EVENTUAL)
         .toBe(0);
     } finally {
       await context.close();

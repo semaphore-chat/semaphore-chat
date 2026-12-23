@@ -4,7 +4,8 @@
  * people; the connected island is in the `lounge-frame--inbox-*` stories. A phone shows the list.
  */
 import { useEffect, useState, type JSX, type ReactNode } from 'react';
-import { AppFrame, ChatPane, Stack, Text, ThreeIslands } from '../../kit';
+import { AppFrame, ChatPane, Stack, Text, ThreeIslands, useWidthRange } from '../../kit';
+import { useTouchFirst } from '../../data/touchFirst';
 import { AvatarCacheProvider } from '../../contexts/AvatarCacheContext';
 import type { InboxTab } from '../../data/inbox';
 import { InboxLeftView, type InboxLeftViewProps } from '../../shell/lounge/pieces/InboxLeft';
@@ -26,6 +27,8 @@ interface InboxOptions {
 function Inbox({ mode = 'dark', tab: initialTab = 'all', view, rows = (tab) => rowsFor(tab) }: InboxOptions): JSX.Element {
   // The tabs switch in a story too (the app's tab is in the URL).
   const [tab, setTab] = useState<InboxTab>(initialTab);
+  // As the connected island: a phone or tablet width is touch-first (no hover buttons).
+  const touch = useTouchFirst(useWidthRange());
   return (
     <KitFrameStage mode={mode}>
       <AvatarCacheProvider>
@@ -42,6 +45,7 @@ function Inbox({ mode = 'dark', tab: initialTab = 'all', view, rows = (tab) => r
                 now={NOW}
                 onNewMessage={noop}
                 markAll={tab === 'mentions' ? { onClick: noop, disabled: false, loading: false } : undefined}
+                touch={touch}
                 {...view}
               />
             }
