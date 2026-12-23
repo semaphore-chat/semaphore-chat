@@ -15,11 +15,11 @@ hyphens. The export `States` in `KitButton.stories.tsx` is `kit-button--states`.
 The stories show each component in dark, light and tinted colour, and in its
 states. Copy from them, not from a picture.
 
-Fifty-nine components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
+Sixty components exist so far: Text, Button, Icon, IconButton, PillButton (native kit only so far), KeyCap,
 Tabs, Switch, Checkbox, RadioGroup, Slider, TextField, SelectField, Avatar,
 AvatarStack, MediaTile, VideoPreview, Badge, Pill, Spinner, LinearProgress, SignalBars,
 LevelMeter, Skeleton, Alert, LoadState,
-Toast, ListRow, PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
+Toast, ListRow, ActionArea (web kit only so far), PickerGrid, Table, Menu, Popover, Tooltip, Dialog, ConfirmDialog, MediaViewer, Island,
 Card, Sheet, Dock, DockDivider, DockItem, Stack, CallStack, CallFooter, PanelPane, and the chat pieces
 MessageRow, MessageText, ListSeparator, ReactionChip, Composer, JumpToLatest,
 UnreadBar (Android kit only so far), SeenLine, ChatPane, MessageQuote, AttachmentTile, LinkCard, TypingLine and SuggestionList.
@@ -1669,7 +1669,27 @@ Tooltip on hover, in a message list's rows too: an empty box over it, with no
 press of its own, so selecting text and following a link beside it work as
 before. A standard emoji has no tooltip.
 
-### ListSeparator
+### ActionArea
+
+A compact custom row or block whose whole area is one button that offers
+actions on what it shows.
+
+**Use it when** a row's shape does not fit ListRow (a person listed under a
+voice room, with marks at its end) and pressing it only offers actions.
+
+**Do not use it when** the row opens something or has a second line: use
+ListRow with `onOpenActions`. Do not put controls inside it.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|required|The button's accessible name: what pressing it offers.|
+|`onOpenActions`|a function|required|Called for a click, a right-click, a touch long press, Enter, Space, the context-menu key and Shift+F10, with `via`, the point for a pointer or a finger, and `anchor`, as ListRow's. Open a Popover or Menu there, or a Sheet on a touch-first device.|
+
+It draws only the hover tint and the focus ring. Stories:
+`kit-action-area--default`, `kit-action-area--light`. Web kit only; the
+desktop kit's rows take a right-click on their own wrapper.
+
+## ListSeparator
 
 A break in a list of messages.
 

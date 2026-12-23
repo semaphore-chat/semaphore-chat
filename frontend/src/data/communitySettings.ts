@@ -96,7 +96,7 @@ export function communitySettingsAccess(community: HeldActions, instance: HeldAc
         A.UPDATE_ALIAS_GROUP_MEMBER,
         A.DELETE_ALIAS_GROUP,
       ]),
-      members: holdsAny(community, [A.UPDATE_MEMBER, A.DELETE_MEMBER, A.KICK_USER, A.BAN_USER, A.CREATE_MEMBER]),
+      members: holdsAny(community, [A.UPDATE_MEMBER, A.DELETE_MEMBER, A.KICK_USER, A.BAN_USER, A.TIMEOUT_USER, A.CREATE_MEMBER]),
       // The server lists a community's invites to whoever may invite to it (#685): the community's CREATE_INVITE
       // (the instance OWNER passes 'all'), not the instance-wide CREATE_INSTANCE_INVITE.
       invites: holds(community, A.CREATE_INVITE),

@@ -248,6 +248,39 @@ describe('Menu', () => {
     await waitFor(() => expect(trigger()).toHaveFocus());
   });
 
+  it('an item that opens a Dialog and leaves the menu with it: focus still returns to the trigger', async () => {
+    function Screen() {
+      const [menu, setMenu] = useState(false);
+      const [dialog, setDialog] = useState(false);
+      const [anchor, setAnchor] = useState<HTMLElement | null>(null);
+      return (
+        <>
+          <Button ref={setAnchor} onClick={() => setMenu(true)}>
+            Options
+          </Button>
+          <Menu
+            open={menu}
+            anchor={anchor}
+            onClose={() => setMenu(false)}
+            label="Options"
+            // Entries that are asked for only while the menu is open: gone in the commit that closes it.
+            items={menu ? [{ id: 'del', label: 'Delete', onSelect: () => setDialog(true) }] : []}
+          />
+          <Dialog open={dialog} onClose={() => setDialog(false)} title="Delete it?" actions={<Button onClick={() => setDialog(false)}>Cancel</Button>} />
+        </>
+      );
+    }
+    const { user } = renderWithKit(<Screen />);
+    for (let round = 0; round < 2; round++) {
+      await user.click(trigger());
+      await user.click(await screen.findByRole('menuitem', { name: 'Delete' }));
+      await screen.findByRole('dialog', { name: 'Delete it?' });
+      await user.keyboard('{Escape}');
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await waitFor(() => expect(trigger()).toHaveFocus());
+    }
+  });
+
   it('a divider that comes first or follows a disabled first item never takes focus', async () => {
     const { user } = renderWithKit(
       <Harness

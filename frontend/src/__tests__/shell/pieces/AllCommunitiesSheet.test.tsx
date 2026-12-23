@@ -139,6 +139,17 @@ describe('AllCommunitiesSheet (the view)', () => {
     expect(screen.queryByRole('link', { name: /^Notifications/ })).toBeNull();
   });
 
+  it('a phone’s foot has Instance admin for those who can open it, before Sign out', async () => {
+    const { unmount } = renderSheet({ showSettings: true, showAdmin: true });
+    const admin = await screen.findByRole('link', { name: 'Instance admin' });
+    expect(admin).toHaveAttribute('href', '#/admin');
+    expect(admin.compareDocumentPosition(screen.getByRole('button', { name: 'Sign out…' })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    unmount();
+    renderSheet({ showSettings: true });
+    await screen.findByRole('link', { name: /Your profile/ });
+    expect(screen.queryByRole('link', { name: 'Instance admin' })).toBeNull();
+  });
+
   it("links each community to its route, or where the frame's links context says (a test fixture)", async () => {
     const { unmount } = renderSheet();
     expect(await screen.findByRole('link', { name: /^Trailheads/ })).toHaveAttribute('href', '#/community/c-2');

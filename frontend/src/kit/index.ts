@@ -69,6 +69,8 @@ export type { ToastProps, ToastTone } from './display/Toast';
 export { ListRow } from './lists/ListRow';
 export type { ListRowProps } from './lists/ListRow';
 export type { RowActionsRequest } from './lists/useRowActions';
+export { ActionArea } from './lists/ActionArea';
+export type { ActionAreaProps } from './lists/ActionArea';
 export { ListSeparator } from './lists/ListSeparator';
 export type { ListSeparatorProps, ListSeparatorVariant } from './lists/ListSeparator';
 export { PickerGrid } from './lists/PickerGrid';
