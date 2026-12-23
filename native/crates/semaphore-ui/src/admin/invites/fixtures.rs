@@ -244,6 +244,7 @@ pub(super) fn erred(kind: AdminActionKind, target: Option<&str>, message: &str) 
             action: entry.action,
             seq: 1,
             error: entry.error,
+            merged: false,
         }],
         ..AdminOp::default()
     }

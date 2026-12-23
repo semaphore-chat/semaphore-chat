@@ -13,6 +13,7 @@
 use crate::cache::{CacheValue, QueryKey, keys as cache_keys};
 use crate::client::{Core, State};
 use crate::commands::community_admin::OpKey;
+use crate::commands::roles::{base_actions, kept_others};
 use crate::model::{
     AdminActionKind, INSTANCE_ADMIN_ACTIONS, InstanceRoleDraft, InstanceRoleRow,
     InstanceRoleUsersView, InstanceRolesView, UserView, ViewKey,
@@ -216,7 +217,7 @@ impl State {
             }
         }
         if let Some(role) = current {
-            if role.is_default && role.name != name {
+            if role.is_default && role.name != name && draft.base_name.as_deref() != Some(name) {
                 return Err(invalid("Cannot rename a default role"));
             }
             let actions = action_names(role);
@@ -404,13 +405,15 @@ impl Core {
         .map(|role| role.id)
     }
 
-    /// Changes a role's name and actions. Op `UpdateInstanceRole` on `ViewKey::InstanceRoles`,
-    /// targeting the role.
+    /// Changes a role's name and actions, sending each only when it differs from what the editor
+    /// opened with (`draft.base_name`, `draft.base_actions`). Returns whether the server kept
+    /// changes made by someone else meanwhile. Op `UpdateInstanceRole` on
+    /// `ViewKey::InstanceRoles`, targeting the role.
     pub async fn update_instance_role(
         &self,
         role_id: String,
         draft: InstanceRoleDraft,
-    ) -> Result<(), CoreError> {
+    ) -> Result<bool, CoreError> {
         let view = OpKey::new(
             ViewKey::InstanceRoles,
             AdminActionKind::UpdateInstanceRole,
@@ -433,17 +436,40 @@ impl Core {
                 return self.w5a_refuse(&view, invalid("Role name must not exceed 50 characters"));
             }
         };
+        let renamed = match &draft.base_name {
+            Some(base) => base.trim() != draft.name.trim(),
+            None => current
+                .as_ref()
+                .is_none_or(|role| role.name != draft.name.trim()),
+        };
+        let changed_actions = draft.base_actions.as_ref().is_none_or(|base| {
+            base.iter().collect::<std::collections::BTreeSet<_>>() != draft.actions.iter().collect()
+        });
+        let actions = if changed_actions { actions } else { Vec::new() };
         let body = wire::UpdateRoleDto {
-            base_actions: Default::default(),
+            base_actions: base_actions(&actions, draft.base_actions.as_deref()),
             actions,
-            name: Some(name),
+            name: renamed.then_some(name),
             position: None,
         };
         let (services, epoch, change) = self.w5a_begin(&view, "changing an instance role")?;
         let result = services
             .backend
-            .roles_controller_update_instance_role(role_id.clone(), body)
+            .roles_controller_update_instance_role(role_id.clone(), body.clone())
             .await;
+        let merged = result.as_ref().is_ok_and(|role| kept_others(&body, role));
+        if merged {
+            self.write(|state, _| {
+                if state.session_epoch == epoch {
+                    state.w5a_op_merged(&view);
+                }
+            });
+        }
+        // Refused because the role changed: read it again, so the next look is current.
+        let conflicted = result.as_ref().is_err_and(|error| error.status == 409);
+        if conflicted {
+            self.write(|state, _| state.invalidate(&roles_key));
+        }
         self.w5a_settle(
             epoch,
             &view,
@@ -460,7 +486,7 @@ impl Core {
             },
             |_| {},
         )
-        .map(|_| ())
+        .map(|_| merged)
     }
 
     /// Deletes a role: gone at once, back if the server refuses. Op `DeleteInstanceRole` on

@@ -12,7 +12,7 @@
 use super::community_admin::OpKey;
 use super::moderation::{W5bValue, key2, keys};
 use super::permissions::{Standing, action_names};
-use crate::cache::keys as shared;
+use crate::cache::{CacheValue, keys as shared};
 use crate::client::Core;
 use crate::model::{
     AdminActionKind, BuiltPreset, ChannelOverwritesView, ChannelPreset, DetectedPreset,
@@ -156,6 +156,35 @@ fn uuid(id: &str, what: &str) -> Result<uuid::Uuid, CoreError> {
     uuid::Uuid::parse_str(id).map_err(|_| CoreError::Failed {
         message: format!("{what} isn't a valid id"),
     })
+}
+
+/// What a save of channel permissions says when the stored set moved under it.
+const OVERWRITES_CONFLICT: &str = "Someone else changed this channel's permissions. Saving again replaces their changes with yours.";
+
+/// The same actions, whatever their order.
+fn same_actions(a: &[String], b: &[String]) -> bool {
+    a.iter().collect::<std::collections::BTreeSet<_>>()
+        == b.iter().collect::<std::collections::BTreeSet<_>>()
+}
+
+/// An edit's `baseActions`: what the editor opened with, only when `actions` go too.
+pub(crate) fn base_actions(
+    actions: &[wire_enums::RbacAction],
+    base: Option<&[String]>,
+) -> Vec<wire_enums::RbacAction> {
+    match base {
+        Some(base) if !actions.is_empty() => base.iter().map(|name| wire_action(name)).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the role came back with other actions than the merged edit sent: someone else changed
+/// it while it was edited, and their changes were kept.
+pub(crate) fn kept_others(sent: &wire::UpdateRoleDto, saved: &wire::RoleDto) -> bool {
+    let names = |actions: &[wire_enums::RbacAction]| {
+        action_names(actions).collect::<std::collections::BTreeSet<_>>()
+    };
+    !sent.base_actions.is_empty() && names(&sent.actions) != names(&saved.actions)
 }
 
 /// The Member role: default, named so, always last (`DEFAULT_MEMBER_ROLE`).
@@ -436,13 +465,14 @@ impl Core {
 
     /// Changes what `patch` names: an unchanged field isn't sent, and a default role's name never
     /// is (the server refuses renaming one). `actions` replaces the whole list, actions this build
-    /// doesn't know included.
+    /// doesn't know included; with `base_actions` the server applies only the difference.
+    /// Returns whether it kept changes made by someone else meanwhile.
     pub async fn update_role(
         &self,
         community_id: String,
         role_id: String,
         patch: RolePatch,
-    ) -> Result<(), CoreError> {
+    ) -> Result<bool, CoreError> {
         let op = Self::roles_op(
             &community_id,
             AdminActionKind::UpdateRole,
@@ -471,9 +501,14 @@ impl Core {
             };
             let actions = match &patch.actions {
                 Some(actions) => {
-                    let unchanged = current.as_ref().is_some_and(|role| {
-                        action_names(&role.actions).collect::<Vec<_>>() == *actions
-                    });
+                    // Against what the editor opened with, never the cached role when there
+                    // is one: that may have moved since.
+                    let unchanged = match &patch.base_actions {
+                        Some(base) => same_actions(base, actions),
+                        None => current.as_ref().is_some_and(|role| {
+                            action_names(&role.actions).collect::<Vec<_>>() == *actions
+                        }),
+                    };
                     if unchanged {
                         Vec::new()
                     } else {
@@ -482,9 +517,10 @@ impl Core {
                 }
                 None => Vec::new(),
             };
+            let base_actions = base_actions(&actions, patch.base_actions.as_deref());
             Ok(wire::UpdateRoleDto {
-                base_actions: Default::default(),
                 actions,
+                base_actions,
                 name,
                 position: None,
             })
@@ -494,20 +530,34 @@ impl Core {
             Err(error) => (Err(error), None),
         };
         let id = community_id.clone();
+        let changed = op.clone();
+        let mut merged = false;
+        let session = self.read(|state| state.session_epoch);
         self.w5b_change(
             &[op],
             "updating a role",
             checked,
-            async move |services| {
-                services
+            async |services| {
+                let body = body.expect("checked");
+                let saved = services
                     .backend
-                    .roles_controller_update_role(id, role_id, body.expect("checked"))
-                    .await
+                    .roles_controller_update_role(id, role_id, body.clone())
+                    .await?;
+                merged = kept_others(&body, &saved);
+                if merged {
+                    // Not for an ended session: the mark would be taken by the next one's save.
+                    self.write(|state, _| {
+                        if state.session_epoch == session {
+                            state.w5a_op_merged(&changed);
+                        }
+                    });
+                }
+                Ok(saved)
             },
             &Self::roles_refresh(&community_id),
         )
         .await
-        .map(|_| ())
+        .map(|_| merged)
     }
 
     pub async fn delete_role(
@@ -779,6 +829,11 @@ impl Core {
                 None => (Standing::default(), Vec::new()),
             };
             state.ensure_query(key.clone());
+            let rereading = state.fetching.contains_key(&key);
+            let revision = match state.w5b_value(&key) {
+                Some(W5bValue::Overwrites(found)) => found.revision.clone(),
+                _ => None,
+            };
             let stored: Vec<wire::ChannelOverwriteDto> = match state.w5b_value(&key) {
                 Some(W5bValue::Overwrites(found)) => found.overwrites.clone(),
                 _ => Vec::new(),
@@ -882,6 +937,8 @@ impl Core {
                 channel_id,
                 preset,
                 overwrites,
+                revision,
+                rereading,
             }
         })
     }
@@ -953,7 +1010,7 @@ impl Core {
             });
         }
         let body = wire::ReplaceChannelOverwritesDto {
-            expected_revision: None,
+            expected_revision: draft.expected_revision,
             // This editor doesn't show View (#1306): the server keeps what is stored.
             includes_view: None,
             overwrites: rows,
@@ -965,15 +1022,34 @@ impl Core {
         if let Some(community_id) = community {
             refresh.push(shared::scoped(shared::CAPABILITIES, &community_id));
         }
+        let key = shared::scoped(keys::OVERWRITES, &channel_id);
+        let session = self.read(|state| state.session_epoch);
         self.w5b_change(
             &[op],
             "changing channel permissions",
             checked,
-            async move |services| {
-                services
+            async |services| {
+                let saved = services
                     .backend
                     .channel_permissions_controller_replace_overwrites(id, body)
                     .await
+                    .map_err(|mut error| {
+                        if error.status == 409 {
+                            error.message = OVERWRITES_CONFLICT.into();
+                        }
+                        error
+                    })?;
+                // The answer is the new stored set and its revision: an edit made before the
+                // set is read again must not start from the old one.
+                self.write(|state, now| {
+                    if state.session_epoch != session {
+                        return;
+                    }
+                    let value = CacheValue::W5b(W5bValue::Overwrites(saved.clone()));
+                    state.cache.set(key.clone(), value, now);
+                    state.note_direct_update(&key);
+                });
+                Ok(saved)
             },
             &refresh,
         )

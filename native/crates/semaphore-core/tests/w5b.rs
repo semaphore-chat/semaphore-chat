@@ -638,6 +638,7 @@ async fn an_action_this_build_does_not_know_survives_a_save() {
                         .chain(["BAN_USER".to_owned()])
                         .collect(),
                 ),
+                base_actions: None,
             },
         )
         .await
@@ -761,6 +762,7 @@ async fn overrides_are_replaced_whole_and_named_from_the_roles() {
                     deny: vec!["SPEAK".into()],
                     role_missing: false,
                 }],
+                expected_revision: None,
             },
         )
         .await

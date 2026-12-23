@@ -52,6 +52,15 @@ class ChannelPermissionsStoreTest {
         var fails: String? = null
         var gate: CompletableDeferred<Unit>? = null
         val saves = mutableListOf<PresetChoice>()
+        var revision: String? = null
+        /** Core is reading the overrides again. */
+        var rereading = false
+        /** The revision the server gives the next taken save. */
+        var saved: String? = null
+        /** The `expectedRevision` of every save tried. */
+        val expected = mutableListOf<String?>()
+        /** The server refuses the next save: the set has changed. */
+        var conflict = false
         /** Called inside a read, between core's answer and the store applying it. */
         var duringRead: (() -> Unit)? = null
 
@@ -61,10 +70,12 @@ class ChannelPermissionsStoreTest {
 
         override fun read(communityId: String, channelId: String): PermissionsRead {
             val read = when {
-                failing != null -> PermissionsRead(Load.Failed(failing!!), failing.takeIf { overridesFailed })
+                failing != null -> PermissionsRead(Load.Failed(failing!!), failing.takeIf { overridesFailed }, rereading, revision)
                 loading -> PermissionsRead(Load.Loading)
                 else -> PermissionsRead(
-                    Load.Ready(ChannelPermissionsInfo(shown, editable = editable, roles = roles, missing = missing, defaultPosters = listOf("mods"))),
+                    Load.Ready(ChannelPermissionsInfo(shown, editable = editable, roles = roles, missing = missing, defaultPosters = listOf("mods"), revision = revision)),
+                    rereading = rereading,
+                    revision = revision,
                 )
             }
             duringRead?.invoke()
@@ -73,10 +84,13 @@ class ChannelPermissionsStoreTest {
 
         override fun preview(channelId: String, choice: PresetChoice) = if (choice.card.hasPosters) listOf("admin") else emptyList()
 
-        override suspend fun save(channelId: String, choice: PresetChoice) {
+        override suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?) {
             gate?.await()
+            expected += expectedRevision
+            if (conflict) throw CoreException.Refused("CONFLICT", "Someone else changed this channel's permissions.")
             fails?.let { throw CoreException.Failed(it) }
             saves += choice
+            saved?.let { revision = it }
             // Core's detect puts the kept roles among the posters, and reads a read-only kind with attach off.
             server = if (choice.card.hasPosters) choice.copy(postRoleIds = choice.postRoleIds + "admin", membersCanAttach = false).normalized() else choice
         }
@@ -186,6 +200,68 @@ class ChannelPermissionsStoreTest {
     }
 
     @Test
+    fun aSaveExpectsTheRevisionTheChoiceStartedFrom() = runTest {
+        val core = FakeBackend().apply { revision = "one" }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        // Someone else's save lands under the unsaved choice.
+        core.revision = "two"
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        core.conflict = true
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("one"), core.expected)
+        // Refused: the choice stays, and only the refusal says so.
+        assertEquals(PresetCard.ReadOnly, store.page.draft?.card)
+        assertEquals(ChannelPermissionsText.NOT_SAVED, store.page.saveError)
+        assertEquals("Someone else changed this channel's permissions.", store.page.conflict)
+        assertFalse(store.page.changedElsewhere)
+        core.conflict = false
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("one", "two"), core.expected)
+    }
+
+    @Test
+    fun useTheirsDropsTheRefusedChoiceForTheStoredSet() = runTest {
+        val core = FakeBackend().apply { revision = "one" }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.revision = "two"
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        core.conflict = true
+        store.save()
+        advanceUntilIdle()
+        assertTrue(store.page.conflict != null)
+        store.reset()
+        assertNull(store.page.conflict)
+        assertNull(store.page.draft)
+        assertEquals(PresetCard.Announcement, store.page.choice?.card)
+    }
+
+    @Test
+    fun aChoicePickedBackFollowsTheReload() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        store.pick(PresetCard.Normal)
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        store.reread()
+        assertNull(store.page.draft)
+        assertFalse(store.page.changedElsewhere)
+    }
+
+    @Test
+    fun aServerWithoutRevisionsIsSentNone() = runTest {
+        val core = FakeBackend()
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>(null), core.expected)
+    }
+
+    @Test
     fun aStoredSetCatchingUpWithTheChoiceEndsTheDraft() = runTest {
         val core = FakeBackend()
         val store = store(core)
@@ -246,6 +322,116 @@ class ChannelPermissionsStoreTest {
         store.reread()
         assertFalse(store.page.saving)
         assertEquals(ChannelPermissionsText.SAVED, store.page.notice)
+    }
+
+    /** Read-only chosen on revision "one", saved, and refused: someone else made it "two". */
+    private fun TestScope.refused(core: FakeBackend): ChannelPermissionsStore {
+        core.revision = "one"
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.revision = "two"
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        core.conflict = true
+        store.save()
+        return store
+    }
+
+    @Test
+    fun nothingIsTheirsUntilCoreHasReadTheSetAgain() = runTest {
+        val core = FakeBackend().apply { rereading = true }
+        val store = refused(core)
+        advanceUntilIdle()
+        assertTrue(store.page.readingAgain)
+        core.conflict = false
+        store.save()
+        advanceUntilIdle()
+        assertEquals("Save is off while it is read", 1, core.expected.size)
+        core.rereading = false
+        store.reread()
+        assertFalse(store.page.readingAgain)
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("one", "two"), core.expected)
+    }
+
+    @Test
+    fun aRefusalWhoseReadFailsSaysSoAndKeepsTheChoice() = runTest {
+        val core = FakeBackend().apply { rereading = true }
+        val store = refused(core)
+        advanceUntilIdle()
+        core.rereading = false
+        core.failing = "The server didn't answer."
+        store.reread()
+        // The set from before the change isn't shown as the current one.
+        assertEquals(Load.Failed("The server didn't answer."), store.page.info)
+        assertEquals(PresetCard.ReadOnly, store.page.draft?.card)
+        core.failing = null
+        store.reread()
+        assertEquals(PresetCard.ReadOnly, store.page.draft?.card)
+        assertTrue(store.page.conflict != null)
+        assertFalse(store.page.readingAgain)
+    }
+
+    @Test
+    fun aChangeShownUnderTheChoiceIsSavedOver() = runTest {
+        val core = FakeBackend().apply { revision = "one" }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.revision = "two"
+        core.shown = PresetChoice(PresetCard.Announcement, listOf("member"))
+        store.reread()
+        assertTrue(store.page.changedElsewhere)
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("two"), core.expected)
+    }
+
+    @Test
+    fun savingAgainAfterAnotherSetLandedExpectsThatOne() = runTest {
+        val core = FakeBackend().apply { revision = "one" }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        store.save()
+        advanceUntilIdle()
+        core.revision = "three"
+        core.shown = PresetChoice(PresetCard.Normal, membersCanAttach = false)
+        store.reread()
+        assertEquals(ChannelPermissionsText.CHANGED_WHILE_SAVING, store.page.saveError)
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("one", "three"), core.expected)
+    }
+
+    @Test
+    fun savingAgainAfterATakenSaveCouldntBeCheckedExpectsWhatItStored() = runTest {
+        val core = FakeBackend().apply {
+            revision = "one"
+            saved = "two"
+        }
+        val store = store(core)
+        store.pick(PresetCard.ReadOnly)
+        core.failing = "The server didn't answer."
+        store.save()
+        advanceUntilIdle()
+        assertEquals(ChannelPermissionsText.recheckFailed("The server didn't answer."), store.page.saveError)
+        store.save()
+        advanceUntilIdle()
+        assertEquals(listOf<String?>("one", "two"), core.expected)
+    }
+
+    @Test
+    fun choosingTheStoredSetEndsTheRefusalForGood() = runTest {
+        val core = FakeBackend()
+        val store = refused(core)
+        advanceUntilIdle()
+        assertTrue(store.page.conflict != null)
+        store.pick(PresetCard.Announcement)
+        store.poster("mods")
+        store.poster("member")
+        assertEquals(PresetCard.Announcement, store.page.draft?.card)
+        assertNull(store.page.conflict)
+        store.pick(PresetCard.ReadOnly)
+        assertNull("an old alert doesn't come back", store.page.conflict)
     }
 
     @Test

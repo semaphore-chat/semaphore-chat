@@ -45,6 +45,8 @@ pub struct AdminActionOutcome {
     /// When it ended, in core's order of changes: always greater than any earlier one's.
     pub seq: u64,
     pub error: Option<ErrorView>,
+    /// A role save that succeeded and kept changes someone else made while it was edited.
+    pub merged: bool,
 }
 
 impl AdminOp {

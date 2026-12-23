@@ -694,6 +694,7 @@ fn with_ends(mut op: AdminOp, ends: &[(AdminActionKind, Option<&str>, u64, bool)
                     retryable: false,
                     retry_after_ms: None,
                 }),
+                merged: false,
             },
         )
         .collect();

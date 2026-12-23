@@ -57,7 +57,7 @@ class CoreStoreChannelPagesJvmTest {
             Load.Ready(ChannelPermissionsInfo(PresetChoice(PresetCard.Normal), editable = true, roles = listOf(PresetRole("mods", "Mods", belowMe = true)))),
         )
         override fun preview(channelId: String, choice: PresetChoice) = emptyList<String>()
-        override suspend fun save(channelId: String, choice: PresetChoice) = Unit
+        override suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?) = Unit
     }
 
     private fun until(what: String, condition: () -> Boolean) {
