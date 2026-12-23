@@ -60,7 +60,8 @@ import org.unifiedpush.android.connector.UnifiedPush
  * 3. in the background a ring push is the call notification (call style, full-screen ring, the
  *    ringing channel), and its Answer joins the call;
  * 4. with no core running (the process the push would start), the ring is posted from the
- *    payload alone and its Decline reaches the server with the push's decline token;
+ *    payload alone and its Decline reaches the server with the push's decline token; an Answer
+ *    tapped there after the caller hung up opens the DM, says so and joins nothing;
  * 5. a cancel push for a call that ended leaves "Missed call";
  * 6. with the full-screen intent permission denied (Android 14's rule), the ring still posts; the
  *    log says whether it kept the call style (`SemaphoreDmCall`).
@@ -308,6 +309,27 @@ class DeviceDmCallTest {
             }
             runBlocking { SemaphoreHost.shutdownForTest() }
             assertTrue(SemaphoreHost.current() == null)
+
+            // A late Answer: the caller hangs up with no cancel reaching this phone.
+            control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
+            until("the ring to answer late") { posted(IncomingCallNotification.tag(dm)) != null }
+            val late = action(checkNotNull(posted(IncomingCallNotification.tag(dm))), Notification.EXTRA_ANSWER_INTENT, "Answer")
+            control(server, "dm_call_leave", """{"dmGroupId":"$dm","userId":"$priya"}""")
+            tap(late)
+            DeviceUi.waitUntilAtLeastOneExists(compose, hasText(CALL_OVER), timeoutMs)
+            assertTrue("no call", session().voice.call.value == null && session().voice.currentRoom() == null)
+            assertEquals("the DM is open", Route.Dm(dm), session().model.navigator.top)
+            instrumentation.runOnMainSync {
+                val registry = ActivityLifecycleMonitorRegistry.getInstance()
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED)
+                    .flatMap { registry.getActivitiesInStage(it) }
+                    .forEach { it.finish() }
+            }
+            until("every activity gone again") {
+                listOf(Stage.RESUMED, Stage.PAUSED, Stage.STARTED, Stage.STOPPED, Stage.CREATED).sumOf(::activitiesIn) == 0
+            }
+            runBlocking { SemaphoreHost.shutdownForTest() }
             control(server, "dm_call_join", """{"dmGroupId":"$dm","userId":"$priya"}""")
             val cold = pushCall(server, token, """{"dmGroupId":"$dm","callerId":"$priya","callerName":"Priya","startedAt":${laterCall()}}""")
             until("the cold call notification") { posted(IncomingCallNotification.tag(dm)) != null }

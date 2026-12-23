@@ -57,6 +57,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -113,6 +114,9 @@ interface VoiceCore {
 
     /** Joins a DM's call (core leaves any other call first, and stops that DM's ring). */
     suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions)
+
+    /** Whether someone other than this user is in the DM's call now, asked of the server. */
+    suspend fun dmCallHasOthers(dmGroupId: String): Boolean
 
     suspend fun leave()
 
@@ -187,6 +191,8 @@ class AndroidVoiceCore(private val core: SemaphoreCore) : VoiceCore {
 
     override suspend fun joinDm(dmGroupId: String, options: VoiceJoinOptions) =
         core.joinDmCallWith(dmGroupId, options)
+
+    override suspend fun dmCallHasOthers(dmGroupId: String) = core.dmCallHasOthers(dmGroupId)
 
     override suspend fun leave() = core.leaveVoice()
 
@@ -725,6 +731,11 @@ fun callDetailsModel(view: VoiceDiagnosticsView, call: VoiceCallModel?): CallDet
 /** How often the open call details sheet asks the engine for fresh numbers (desktop's rate). */
 const val DETAILS_REFRESH_MS = 1_000L
 
+/** How long an answer waits to hear that its call is still on. */
+const val ANSWER_CHECK_MS = 8_000L
+
+const val ANSWER_UNCHECKED = "Couldn't check that the call is still on."
+
 /**
  * The app's voice state over core: this call, the pre-join sheet, the call that ended, and the
  * controls that drive core. Core's `ViewChanged(Voice)` re-reads its view; every command re-reads
@@ -788,12 +799,26 @@ class VoiceStore(
     @Volatile
     var onJoined: (CallRoomRef) -> Unit = {}
 
+    /** A call that was answered is over: nothing was joined, and the app says so. */
+    @Volatile
+    var onCallOver: () -> Unit = {}
+
     private var prejoinRoom: VoiceRoomRef? = null
 
-    /** A DM call the header (or a ring's Answer) asked to join: its room and name, and whether with video. */
-    private data class DmJoin(val room: DmCallRef, val name: String, val video: Boolean)
+    /**
+     * A DM call the header (or a ring's Answer) asked to join: its room and name, and whether with
+     * video. [answer]: to a ring, so it joins only a call that is still on ([answerIsLive]).
+     */
+    private data class DmJoin(val room: DmCallRef, val name: String, val video: Boolean, val answer: Boolean = false)
 
+    @Volatile
     private var dmJoin: DmJoin? = null
+
+    /** Whether that DM's call is joined, being joined, or waiting for the permission dialog. */
+    fun holdsDm(dmGroupId: String): Boolean {
+        val room = DmCallRef(dmGroupId)
+        return this.room.value == room || attempt.value?.room == room || dmJoin?.room == room
+    }
 
     /** What the failed-join alert's Retry tries again: a join (with its DM, if any), or a retry. */
     private sealed interface RetryTarget {
@@ -1065,6 +1090,7 @@ class VoiceStore(
         video: Boolean,
         permissions: VoicePermissionState,
         held: Boolean = false,
+        answer: Boolean = false,
     ): VoiceJoinDecision {
         val decision = voiceJoinDecision(JoinMode.Full, permissions, muted = held)
         work.launch {
@@ -1074,7 +1100,7 @@ class VoiceStore(
             }
             prejoinState.value = null
             prejoinRoom = null
-            dmJoin = DmJoin(DmCallRef(dmGroupId), name, video)
+            dmJoin = DmJoin(DmCallRef(dmGroupId), name, video, answer)
             when (decision) {
                 is VoiceJoinDecision.Join -> join(decision.muted, decision.micAllowed)
                 VoiceJoinDecision.ListenOnly -> join(muted = true, micAllowed = false)
@@ -1110,7 +1136,7 @@ class VoiceStore(
         pendingJoinMuted = null
         prejoinState.value = null
         prejoinRoom = null
-        dmJoin = DmJoin(room, name, video)
+        dmJoin = DmJoin(room, name, video, answer = true)
         join(muted = !micAllowed || held, micAllowed = micAllowed, answered = mine)
     }.await()
 
@@ -1299,6 +1325,11 @@ class VoiceStore(
         if (joining) return AnsweredJoin.Failed
         val mine = answered ?: JoinAttempt(room)
         attempt.value = mine
+        if (dm?.answer == true && !answerIsLive(dm, mine, muted, micAllowed)) {
+            attempt.value = null
+            dmJoin = null
+            return AnsweredJoin.Failed
+        }
         val name = dm?.name ?: prejoinState.value?.roomName.orEmpty()
         val video = dm?.video == true
         // Before anything shows a join: without the service there is none.
@@ -1365,6 +1396,25 @@ class VoiceStore(
         if (dm?.video == true && cameraAllowed()) setCamera(true)
         onJoined(room)
         return AnsweredJoin.Joined
+    }
+
+    /**
+     * An answer joins a call that is still on, and nothing else (joining an empty DM call rings the
+     * other side back). The server is asked, since a ring held here can be older than the call's
+     * end. When it can't say, nothing is joined and the failed-join alert offers Retry.
+     */
+    private suspend fun answerIsLive(dm: DmJoin, mine: JoinAttempt, muted: Boolean, micAllowed: Boolean): Boolean {
+        val asked = withTimeoutOrNull(ANSWER_CHECK_MS) { runCatching { core.dmCallHasOthers(dm.room.dmGroupId) } }
+        if (mine.left) return false
+        when (asked?.getOrNull()) {
+            true -> return true
+            false -> onCallOver()
+            null -> {
+                retryTarget = RetryTarget.Join(dm, muted, micAllowed)
+                joinErrorState.value = JoinFailureNotice(kind = null, fallback = ANSWER_UNCHECKED)
+            }
+        }
+        return false
     }
 
     private suspend fun joinRoom(room: CallRoomRef, options: VoiceJoinOptions) {

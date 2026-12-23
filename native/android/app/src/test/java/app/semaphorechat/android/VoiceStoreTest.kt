@@ -38,6 +38,7 @@ import app.semaphorechat.android.telecom.FakeTelecomPlatform
 import app.semaphorechat.android.telecom.MuteState
 import app.semaphorechat.android.telecom.TelecomCallController
 import app.semaphorechat.android.telecom.TelecomInputs
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -97,6 +98,15 @@ class VoiceStoreTest {
         var endsDuringJoin: VoiceView? = null
         val joins = mutableListOf<Pair<String, VoiceJoinOptions>>()
         var leaves = 0
+
+        /** What the server says of a DM call: others in it, nobody (false), or no answer (null). */
+        var others: Boolean? = true
+        var presenceReads = 0
+
+        override suspend fun dmCallHasOthers(dmGroupId: String): Boolean {
+            presenceReads++
+            return others ?: throw IllegalStateException("no network")
+        }
         val mutes = mutableListOf<Boolean>()
         val deafens = mutableListOf<Boolean>()
         val cameras = mutableListOf<Boolean>()
@@ -472,6 +482,72 @@ class VoiceStoreTest {
     private val allGranted = VoicePermissionState(micGranted = true, bluetoothGranted = true, permanentlyDenied = false)
     private val firstTime = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = false)
     private val neverAsk = VoicePermissionState(micGranted = false, bluetoothGranted = false, permanentlyDenied = true)
+
+    // ----- an answer joins only a call that is still on ----------------------------------------
+
+    @Test
+    fun anAnswerToACallThatEndedJoinsNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { others = false }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        var over = 0
+        voice.onCallOver = { over++ }
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(0, core.dmJoins.size)
+        assertEquals("the microphone service never starts", 0, platform.starts.size)
+        assertEquals(1, over)
+        assertNull(voice.joinError.value)
+        assertFalse(voice.holdsDm("dm-priya"))
+    }
+
+    @Test
+    fun anAnswerThatCannotBeCheckedJoinsNothingAndRetryChecksAgain() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { others = null }
+        val platform = FakePlatform()
+        val voice = voice(core, platform)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(0, core.dmJoins.size)
+        assertEquals(0, platform.starts.size)
+        assertEquals(ANSWER_UNCHECKED, voice.joinError.value?.message)
+        assertTrue(voice.joinError.value!!.retry)
+
+        voice.retryJoin()
+        runCurrent()
+        assertEquals("still not heard: still nothing", 0, core.dmJoins.size)
+        core.others = true
+        voice.retryJoin()
+        runCurrent()
+        assertEquals(3, core.presenceReads)
+        assertEquals(1, core.dmJoins.size)
+    }
+
+    @Test
+    fun anAnswerToACallStillOnJoinsItAndAPressAsksNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected())
+        val voice = voice(core)
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted, answer = true)
+        runCurrent()
+        assertEquals(1, core.dmJoins.size)
+        voice.leave()
+        runCurrent()
+        core.others = false
+        voice.pressDmJoin("dm-priya", "Priya", video = false, permissions = allGranted)
+        runCurrent()
+        assertEquals("calling someone needs nobody there", 2, core.dmJoins.size)
+        assertEquals(1, core.presenceReads)
+    }
+
+    @Test
+    fun aSystemAnswerToACallThatEndedJoinsNothing() = runTest {
+        val core = FakeVoiceCore(view = disconnected()).apply { others = false }
+        val voice = voice(core)
+        val result = backgroundScope.async { voice.joinAnsweredDm("dm-priya", "Priya", video = false, micAllowed = true) }
+        runCurrent()
+        assertEquals(AnsweredJoin.Failed, result.await())
+        assertEquals(0, core.dmJoins.size)
+    }
 
     // ----- push to talk and the camera flip ---------------------------------------------------
 

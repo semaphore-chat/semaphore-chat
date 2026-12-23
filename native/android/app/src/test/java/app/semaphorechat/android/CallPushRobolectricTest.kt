@@ -13,6 +13,7 @@ import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
@@ -170,12 +171,14 @@ class CallPushRobolectricTest {
         assertEquals("tok-1", RingTokens.get(dm))
         assertNotNull(LastPushedRing.held)
         assertNotNull("the earlier call was missed", posted(IncomingCallNotification.missedTag(dm)))
+        assertFalse("the ringing call has not ended", CancelledRings.has(dm, System.currentTimeMillis()))
         // The notification alone still knows its call once the held ring is taken.
         LastPushedRing.take()
         service().onMessage(PushMessage(cancel("answered", start - 5_000), true), INSTANCE_DEFAULT)
         assertNotNull(posted(IncomingCallNotification.tag(dm)))
         service().onMessage(PushMessage(cancel("answered", start), true), INSTANCE_DEFAULT)
         assertNull("its own cancel stops it", posted(IncomingCallNotification.tag(dm)))
+        assertTrue("a late Answer joins nothing", CancelledRings.has(dm, System.currentTimeMillis()))
     }
 
     @Test

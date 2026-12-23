@@ -7,6 +7,7 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.Route
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
@@ -111,6 +112,42 @@ class CallTapCoreJvmTest {
             until("the answer request") { model.answerRequest.value != null }
             assertNull("the ringtone stopped", core.incomingCall())
             assertEquals(AnswerRequest(dm, "Priya"), model.answerRequest.value)
+        }
+    }
+
+    /** Signed in, taps Answer for [ring] after [before], and expects no join: the notice instead. */
+    private fun lateAnswer(ring: Ring, before: (SemaphoreCore) -> Unit = {}) {
+        assumeTrue("android.sh passes the fake server", server != null)
+        session { core, model ->
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("signed in") { model.server != null }
+            before(core)
+            model.callTapped(CallTap(ring, answer = true))
+            until("the notice") { model.linkNotice.value == CALL_OVER }
+            assertNull("nothing to join", model.answerRequest.value)
+            assertNull("and nothing rings", core.incomingCall())
+            assertEquals("the DM opens", Route.Dm(dm), model.navigator.top)
+        }
+    }
+
+    @Test
+    fun anAnswerToARingPastItsExpiryJoinsNothing() = lateAnswer(ring(-1_000))
+
+    @Test
+    fun anAnswerToARingCoreStoppedJoinsNothing() {
+        val ring = ring(30_000)
+        lateAnswer(ring) { core ->
+            core.pushIncomingCall(ring.toPushed())
+            core.pushCallCancelled(dm, null)
+        }
+    }
+
+    @Test
+    fun anAnswerAfterACancelThatCameWithNoCoreJoinsNothing() {
+        try {
+            lateAnswer(ring(30_000)) { CancelledRings.add(dm) }
+        } finally {
+            CancelledRings.clear()
         }
     }
 

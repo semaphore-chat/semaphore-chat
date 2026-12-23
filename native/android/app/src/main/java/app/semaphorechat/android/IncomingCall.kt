@@ -104,6 +104,27 @@ data class Ring(
  */
 fun ringRemainingMs(expiresAtMs: Long, nowMs: Long): Long = (expiresAtMs - nowMs).coerceIn(0L, RING_MS)
 
+/**
+ * The DM calls a cancel push said are over, or taken elsewhere: an Answer tapped after one (before
+ * this process had a core to hear it) joins nothing. Kept as long as a ring can last; a new ring
+ * for the DM clears it.
+ */
+object CancelledRings {
+    private val at = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    fun add(dmGroupId: String, nowMs: Long = System.currentTimeMillis()) {
+        at[dmGroupId] = nowMs
+    }
+
+    fun remove(dmGroupId: String) {
+        at.remove(dmGroupId)
+    }
+
+    fun has(dmGroupId: String, nowMs: Long): Boolean = at[dmGroupId]?.let { nowMs - it < RING_MS } == true
+
+    fun clear() = at.clear()
+}
+
 /** Where a ring shows: in the app while it is on screen, else as the call notification. */
 enum class RingPlace { None, InApp, Notification }
 

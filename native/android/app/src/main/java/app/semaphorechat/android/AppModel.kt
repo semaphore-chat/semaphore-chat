@@ -104,6 +104,9 @@ internal class NewNetworks(private var alreadyThere: Any?) {
     }
 }
 
+/** What an Answer to a call that has ended says. */
+const val CALL_OVER = "The call has ended."
+
 /** A burst of "network available" callbacks gives one retry, this long after the last. */
 const val NETWORK_RETRY_DEBOUNCE_MS = 750L
 
@@ -244,7 +247,7 @@ class AppModel(
 
     private val linkNoticeState = MutableStateFlow<String?>(null)
 
-    /** Why a link opened nothing ([LINK_NO_ACCESS]): shown once, then [linkNoticeShown]. */
+    /** Why a link opened nothing ([LINK_NO_ACCESS]) or an Answer joined nothing ([CALL_OVER]): shown once, then [linkNoticeShown]. */
     val linkNotice: StateFlow<String?> = linkNoticeState
 
     fun linkNoticeShown() {
@@ -324,6 +327,7 @@ class AppModel(
             // A joined (or retried) call opens its screen; a call that ends on its own closes it,
             // and the bar's notice says why on the screen underneath.
             voice.onJoined = ::openVoiceRoom
+            voice.onCallOver = { linkNoticeState.value = CALL_OVER }
             scope.launch {
                 voice.call.collect { call ->
                     if (call == null) navigator.popIf { it is Route.Voice || it is Route.DmCall }
@@ -863,16 +867,43 @@ class AppModel(
     }
 
     private fun goCall(tap: CallTap) {
-        // A ring this core never heard (the app started for it) rings here too; one it has is kept.
-        if (!tap.answer) runCatching { core.pushIncomingCall(tap.ring.toPushed()) }
-        openDm(tap.ring.dmGroupId)
-        if (tap.answer) {
-            // First, so Telecom's call is answered before its ring is gone (else it ends as missed).
-            answerRing(tap.ring.dmGroupId, tap.ring.name, false)
-            // Core holds the ring until the join runs: stop its ringtone now, without declining.
-            runCatching { core.stopRingFor(tap.ring.dmGroupId) }
-            runCatching { AppLog.d(TAG, "call answered dm=${tap.ring.dmGroupId}") }
+        val ring = tap.ring
+        // A late Answer: the ring ran out, or a cancel push said it was over.
+        val now = System.currentTimeMillis()
+        val over = tap.answer &&
+            (ringRemainingMs(ring.expiresAtMs, now) <= 0 || CancelledRings.has(ring.dmGroupId, now))
+        // A ring this core never heard (the app started for it) rings here too; one it has is kept,
+        // and one it stopped (cancelled, declined elsewhere) stays stopped.
+        if (!over) runCatching { core.pushIncomingCall(ring.toPushed()) }
+        openDm(ring.dmGroupId)
+        if (!tap.answer) return
+        if (over) callOver(ring.dmGroupId) else answerRingingCall(ring.dmGroupId, ring.name, false)
+    }
+
+    /**
+     * Answer for a ring, from a notification, the full-screen ring or the app's own prompt. Only a
+     * ring core holds is answered; the join then asks the server that the call is still on.
+     */
+    fun answerRingingCall(dmGroupId: String, name: String, video: Boolean) {
+        // A second Answer for the call being joined.
+        if (voice?.holdsDm(dmGroupId) == true || answerState.value?.dmGroupId == dmGroupId) return
+        if (runCatching { core.incomingCall() }.getOrNull()?.dmGroupId != dmGroupId) {
+            callOver(dmGroupId)
+            return
         }
+        // First, so Telecom's call is answered before its ring is gone (else it ends as missed).
+        answerRing(dmGroupId, name, video)
+        // Core holds the ring until the join runs: stop its ringtone now, without declining.
+        runCatching { core.stopRingFor(dmGroupId) }
+        runCatching { AppLog.d(TAG, "call answered dm=$dmGroupId") }
+    }
+
+    /** An answered ring that is over: nothing is joined. A missed-call notice stays. */
+    private fun callOver(dmGroupId: String) {
+        // Or a ring held from the push would ring once signed in.
+        if (LastPushedRing.held?.dmGroupId == dmGroupId) LastPushedRing.take()
+        runCatching { AppLog.i("SemaphoreRing", "answer for a call that is over") }
+        linkNoticeState.value = CALL_OVER
     }
 
     /** Telecom's controller, when it holds the incoming calls (a session's lifetime); null: no Telecom. */
