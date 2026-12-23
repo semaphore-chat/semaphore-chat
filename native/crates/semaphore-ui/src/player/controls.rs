@@ -395,7 +395,9 @@ pub(crate) fn volume_slider(state: &Entity<SliderState>) -> impl IntoElement {
     div()
         .id("player-volume")
         .test_support()
-        .flex_none()
+        // Gives way in a narrow attachment tile, where the speed and Download need the room.
+        .flex_shrink(1.)
+        .min_w(px(32.))
         .w(px(64.))
         .mx(px(6.))
         .child(Slider::new(state, "Volume").label_hidden())
