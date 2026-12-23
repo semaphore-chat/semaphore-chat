@@ -17,32 +17,9 @@ class ChannelPermissionsModelsTest {
         PresetRole("member", "Member", belowMe = true),
     )
 
-    private val info = ChannelPermissionsInfo(
-        stored = PresetChoice(PresetCard.Normal),
-        editable = true,
-        roles = roles,
-        defaultPosters = listOf("mods"),
-    )
+    private val info = ChannelPermissionsInfo(editable = true, roles = roles, defaultPosters = listOf("mods"))
 
-    @Test
-    fun keptRolesInTheStoredPostersDontMakeAChoiceDifferent() {
-        val stored = PresetChoice(PresetCard.ReadOnly, listOf("admin", "mods"))
-        val picked = PresetChoice(PresetCard.ReadOnly, listOf("mods"))
-        assertTrue(sameChoice(stored, picked, info.pickable))
-        assertFalse(presetDirty(picked, stored, info.pickable))
-        assertTrue(presetDirty(picked.copy(postRoleIds = listOf("member", "mods")), stored, info.pickable))
-        assertTrue(presetDirty(PresetChoice(PresetCard.Announcement, listOf("mods")), stored, info.pickable))
-        assertTrue(presetDirty(PresetChoice(PresetCard.Normal, membersCanAttach = false), PresetChoice(PresetCard.Normal), info.pickable))
-    }
-
-    @Test
-    fun theAttachSwitchCountsOnlyOnNormal() {
-        // Core reads a read-only kind back with attach off, whatever the choice carried.
-        val sent = PresetChoice(PresetCard.ReadOnly, listOf("mods"), membersCanAttach = true)
-        val stored = PresetChoice(PresetCard.ReadOnly, listOf("admin", "mods"), membersCanAttach = false)
-        assertTrue(sameChoice(stored, sent, info.pickable))
-        assertFalse(sameChoice(PresetChoice(PresetCard.Normal, membersCanAttach = false), PresetChoice(PresetCard.Normal), info.pickable))
-    }
+    private val access = AccessModel(PresetChoice(PresetCard.Normal), PresetCard.Normal)
 
     @Test
     fun normalPickedFromAReadOnlyKindLetsMembersAttach() {
@@ -52,13 +29,6 @@ class ChannelPermissionsModelsTest {
         assertTrue(choosePreset(readOnly.copy(card = PresetCard.Announcement), PresetCard.Normal, emptyList()).membersCanAttach)
         // Normal to Normal keeps the switch as it was.
         assertFalse(choosePreset(PresetChoice(PresetCard.Normal, membersCanAttach = false), PresetCard.Normal, emptyList()).membersCanAttach)
-    }
-
-    @Test
-    fun onlyAPresetThatBuildsCanBeSaved() {
-        val stored = PresetChoice(PresetCard.Normal)
-        assertFalse(presetDirty(PresetChoice(PresetCard.Custom), stored, info.pickable))
-        assertFalse(presetDirty(PresetChoice(PresetCard.ModsOnly), stored, info.pickable))
     }
 
     @Test
@@ -99,23 +69,6 @@ class ChannelPermissionsModelsTest {
     }
 
     @Test
-    fun keptRolesFollowCoresPreviewElseTheStoredAllows() {
-        val stored = info.copy(
-            stored = PresetChoice(PresetCard.ReadOnly, listOf("admin", "mods")),
-            overrides = listOf(
-                OverrideRow(OverrideTarget.Everyone, deny = listOf("CREATE_MESSAGE")),
-                OverrideRow(OverrideTarget.Role("admin", "Admin"), allow = listOf("CREATE_MESSAGE")),
-                OverrideRow(OverrideTarget.Role("mods", "Mods"), allow = listOf("CREATE_MESSAGE")),
-            ),
-        )
-        // Before the preview: the stored set's allows, only roles at or above the user.
-        assertEquals(listOf("admin"), keptRoles(stored, stored.stored, null))
-        // A changed choice waits for the preview.
-        assertEquals(emptyList<String>(), keptRoles(stored, PresetChoice(PresetCard.Announcement, listOf("mods")), null))
-        assertEquals(listOf("owner", "admin"), keptRoles(stored, PresetChoice(PresetCard.Announcement), listOf("owner", "admin", "mods")))
-    }
-
-    @Test
     fun theSummaryNamesEachRowInPlainWords() {
         val lines = summarizeOverrides(
             listOf(
@@ -131,14 +84,43 @@ class ChannelPermissionsModelsTest {
     }
 
     @Test
-    fun theModelIsDirtyOnlyWithADraftThatDiffers() {
-        val model = ChannelPermissionsModel(ChannelAdminItem("c", "general"), Load.Ready(info))
-        assertFalse(model.dirty)
-        assertEquals(PresetCard.Normal, model.choice?.card)
-        assertFalse(model.copy(draft = PresetChoice(PresetCard.Normal)).dirty)
-        assertTrue(model.copy(draft = PresetChoice(PresetCard.ReadOnly, listOf("mods"))).dirty)
-        assertFalse(model.copy(saving = true).editable)
-        assertFalse(model.copy(info = Load.Ready(info.copy(editable = false))).editable)
+    fun saveNeedsADirtyDraftTheRightAndNothingInTheWay() {
+        val dirty = ChannelPermissionsModel(ChannelAdminItem("c", "general"), Load.Ready(info), access.copy(dirty = true))
+        assertTrue(dirty.canSave)
+        assertFalse(dirty.copy(access = access).dirty)
+        assertFalse(dirty.copy(saving = true).canSave)
+        assertFalse(dirty.copy(readingAgain = true).canSave)
+        assertFalse(dirty.copy(info = Load.Ready(info.copy(editable = false))).canSave)
+        assertFalse(dirty.copy(access = access.copy(dirty = true, hidesMe = true)).canSave)
+        assertFalse(dirty.copy(roleLoading = "A new role is still loading.").canSave)
+    }
+
+    @Test
+    fun whoCanSeeIsSaidInPlainWords() {
+        assertEquals("Everyone in the community can see this channel.", audienceText(emptyList(), emptyList(), private = false))
+        assertEquals(
+            "Everyone in the community can see this channel, except people with Guests. People who also have Mods still see it.",
+            audienceText(listOf("Mods"), listOf("Guests"), private = false),
+        )
+        assertEquals(
+            "Only people added in Private channels and people with A, B and C can see this channel.",
+            audienceText(listOf("A", "B", "C"), emptyList(), private = true),
+        )
+        assertNull(audienceWarning(access))
+        assertNull(audienceNow(access))
+        val warning = audienceWarning(access.copy(privacyChanged = true, isPrivate = true, keptOnList = 1, newlyAllowed = listOf("Mods")))!!
+        assertTrue(warning, warning.contains("1 person already on its list keeps seeing it."))
+        assertTrue(warning, warning.endsWith("People with Mods can read everything already posted."))
+    }
+
+    @Test
+    fun theStoredSetIsSaidWithItsPrivacyAndPreset() {
+        assertEquals(listOf(ChannelPermissionsText.NOW_NORMAL), storedSetLines(info, access))
+        val stored = info.copy(overrides = listOf(OverrideRow(OverrideTarget.Everyone, deny = listOf("READ_CHANNEL"))))
+        assertEquals(
+            listOf("Private", "Read-only", "@everyone: can't view channel"),
+            storedSetLines(stored, access.copy(storedPrivate = true, storedCard = PresetCard.ReadOnly)),
+        )
     }
 
     @Test
