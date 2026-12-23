@@ -566,9 +566,7 @@ impl CommunitiesPage {
         Some(
             view.dialog(
                 move |_, cx| {
-                    confirm
-                        .update(cx, |page, cx| page.confirm_delete(cx))
-                        .ok();
+                    confirm.update(cx, |page, cx| page.confirm_delete(cx)).ok();
                 },
                 move |_, cx| {
                     cancel

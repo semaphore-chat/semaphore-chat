@@ -354,7 +354,10 @@ impl OverviewTab {
     fn confirm_delete(&mut self, cx: &mut Context<Self>) {
         let delete = self.action(AdminActionKind::DeleteCommunity);
         // Enter can come twice before core says the delete is running.
-        let sent = self.pending.as_ref().is_some_and(|sent| sent.action == delete);
+        let sent = self
+            .pending
+            .as_ref()
+            .is_some_and(|sent| sent.action == delete);
         if !self.caps.delete_community
             || !self.deleting
             || self.busy()
@@ -617,9 +620,7 @@ impl OverviewTab {
         let confirm = cx.weak_entity();
         view.dialog(
             move |_, cx| {
-                confirm
-                    .update(cx, |this, cx| this.confirm_delete(cx))
-                    .ok();
+                confirm.update(cx, |this, cx| this.confirm_delete(cx)).ok();
             },
             move |_, cx| {
                 cancel

@@ -5,7 +5,7 @@ use crate::dms::rig::{Rig, rig};
 use crate::kit::Button;
 use core::prelude::v1::test;
 use gpui_kit::prelude::*;
-use gpui_kit::test::{TestQueryExt as _, TestWindowExt as _};
+use gpui_kit::test::{TestEventExt as _, TestWindowExt as _};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,7 +25,11 @@ fn a_phrase_is_the_same_text_with_spaces_around_ignored() {
         ("", "", false),
         ("   ", "  ", false),
     ] {
-        assert_eq!(confirms_phrase(typed, phrase), ok, "{typed:?} vs {phrase:?}");
+        assert_eq!(
+            confirms_phrase(typed, phrase),
+            ok,
+            "{typed:?} vs {phrase:?}"
+        );
     }
 }
 
@@ -48,9 +52,7 @@ impl Render for Bench {
                 move |window, cx| {
                     runs.set(runs.get() + 1);
                     window.spawn(cx, async move |cx| {
-                        cx.background_executor()
-                            .timer(Duration::from_secs(1))
-                            .await;
+                        cx.background_executor().timer(Duration::from_secs(1)).await;
                         Err("No.".to_owned())
                     })
                 },
@@ -65,7 +67,8 @@ impl Render for Bench {
                 .size_full()
                 .relative()
                 .child(
-                    Button::new("delete", "Delete").on_click(move |_, window, cx| request(window, cx)),
+                    Button::new("delete", "Delete")
+                        .on_click(move |_, window, cx| request(window, cx)),
                 )
                 .children(remove.dialog),
         )
@@ -94,6 +97,13 @@ fn value(rig: &Rig<Bench, ()>, cx: &mut TestAppContext) -> String {
     })
 }
 
+/// One press and release: a press alone reads as a held key to the overlay stack.
+fn escape(rig: &Rig<Bench, ()>, cx: &mut TestAppContext) {
+    rig.with(cx, |_, window, cx| window.key_down("escape", false, cx));
+    rig.with(cx, |_, window, cx| window.key_up("escape", cx));
+    rig.with(cx, |_, _, _| {});
+}
+
 #[gpui_kit::test]
 fn the_field_has_first_focus_and_enter_confirms_only_a_match(cx: &mut TestAppContext) {
     let runs = Rc::new(Cell::new(0));
@@ -113,7 +123,8 @@ fn the_field_has_first_focus_and_enter_confirms_only_a_match(cx: &mut TestAppCon
     assert_eq!(runs.get(), 1);
     // Locked while working: more typing and Enter change nothing.
     typed(&rig, cx, "x");
-    keys(&rig, cx, "enter escape");
+    keys(&rig, cx, "enter");
+    escape(&rig, cx);
     assert_eq!(runs.get(), 1);
     assert_eq!(value(&rig, cx), "Lumen Studio");
     // The failure keeps the dialog and the text.
@@ -121,7 +132,7 @@ fn the_field_has_first_focus_and_enter_confirms_only_a_match(cx: &mut TestAppCon
     cx.run_until_parked();
     assert!(rig.has(cx, "confirm-error"));
     assert_eq!(value(&rig, cx), "Lumen Studio");
-    keys(&rig, cx, "escape");
+    escape(&rig, cx);
     assert!(!rig.has(cx, "confirm-run"));
     // Opened again, the field starts empty.
     rig.click(cx, "delete");

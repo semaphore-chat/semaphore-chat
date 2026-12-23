@@ -4,10 +4,9 @@
 
 use super::{
     Alert, Align, Avatar, Badge, BadgeTone, Button, ConfirmPhrase, ConfirmView, Dialog, DialogSize,
-    Icon, IconButton, ListRow, Menu, Severity,
-    MenuEntry, MenuItem, MenuTone, Pill, PillSize, Placement, Popover, PopoverPadding,
-    PopoverPanel, RowSize, SelectField, Surface, Table, TableColumn, TableRow, TextField, Tip,
-    select_state, text_state,
+    Icon, IconButton, ListRow, Menu, MenuEntry, MenuItem, MenuTone, Pill, PillSize, Placement,
+    Popover, PopoverPadding, PopoverPanel, RowSize, SelectField, Severity, Surface, Table,
+    TableColumn, TableRow, TextField, Tip, select_state, text_state,
 };
 use crate::kit::overlays::type_text;
 use crate::stories::Story;
@@ -1129,65 +1128,35 @@ pub fn stories() -> Vec<Story> {
             confirm_dialog(DialogSize::Sm, false, window, cx)
         }),
         window_story!("kit-dialog-confirm-typed", Mode::Dark, |window, cx| {
-            confirm_typed(
-                "Lumen Studio",
-                "",
-                false,
-                false,
-                window,
-                cx,
-            )
+            confirm_typed("Lumen Studio", "", false, false, window, cx)
         }),
-        window_story!("kit-dialog-confirm-typed-light", Mode::Light, |window, cx| {
-            confirm_typed(
-                "Lumen Studio",
-                "",
-                false,
-                false,
-                window,
-                cx,
-            )
-        }),
-        window_story!("kit-dialog-confirm-typed-matched", Mode::Dark, |window, cx| {
-            confirm_typed(
-                "Lumen Studio",
-                "Lumen Studio",
-                false,
-                false,
-                window,
-                cx,
-            )
-        }),
-        window_story!("kit-dialog-confirm-typed-matched-light", Mode::Light, |window, cx| {
-            confirm_typed(
-                "Lumen Studio",
-                "Lumen Studio",
-                false,
-                false,
-                window,
-                cx,
-            )
-        }),
+        window_story!(
+            "kit-dialog-confirm-typed-light",
+            Mode::Light,
+            |window, cx| { confirm_typed("Lumen Studio", "", false, false, window, cx,) }
+        ),
+        window_story!(
+            "kit-dialog-confirm-typed-matched",
+            Mode::Dark,
+            |window, cx| {
+                confirm_typed("Lumen Studio", "Lumen Studio", false, false, window, cx)
+            }
+        ),
+        window_story!(
+            "kit-dialog-confirm-typed-matched-light",
+            Mode::Light,
+            |window, cx| {
+                confirm_typed("Lumen Studio", "Lumen Studio", false, false, window, cx)
+            }
+        ),
         window_story!("kit-dialog-confirm-typed-busy", Mode::Dark, |window, cx| {
-            confirm_typed(
-                "Lumen Studio",
-                "Lumen Studio",
-                true,
-                false,
-                window,
-                cx,
-            )
+            confirm_typed("Lumen Studio", "Lumen Studio", true, false, window, cx)
         }),
-        window_story!("kit-dialog-confirm-typed-failed", Mode::Dark, |window, cx| {
-            confirm_typed(
-                "Lumen Studio",
-                "Lumen Studio",
-                false,
-                true,
-                window,
-                cx,
-            )
-        }),
+        window_story!(
+            "kit-dialog-confirm-typed-failed",
+            Mode::Dark,
+            |window, cx| { confirm_typed("Lumen Studio", "Lumen Studio", false, true, window, cx) }
+        ),
         window_story!("kit-dialog-confirm-typed-long", Mode::Dark, |window, cx| {
             confirm_typed(
                 "The Very Long Named Community Of People Who Like Naming Things At Great Length",

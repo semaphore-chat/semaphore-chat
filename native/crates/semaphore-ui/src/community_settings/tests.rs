@@ -484,7 +484,11 @@ fn deleting_needs_the_exact_name() {
         ("Cafe\u{301}", "Caf\u{e9}", false),
         ("\u{1f680} Launch", "\u{1f680} Launch", true),
     ] {
-        assert_eq!(crate::kit::confirms_phrase(typed, name), ok, "{typed:?} vs {name:?}");
+        assert_eq!(
+            crate::kit::confirms_phrase(typed, name),
+            ok,
+            "{typed:?} vs {name:?}"
+        );
     }
 }
 

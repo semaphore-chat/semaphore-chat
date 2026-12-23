@@ -494,7 +494,7 @@ delete the channel". They press Delete again; this time it works, and the
 dialog closes.
 
 **On the web.** `useConfirmDestructive({ title, description, confirmLabel, run,
-errorMessage?, timeoutMessage?, onDone?, timeoutMs? })` returns `{ request,
+errorMessage?, timeoutMessage?, onDone?, timeoutMs?, phrase? })` returns `{ request,
 dialog, phase }`; `request` keeps its identity across renders.
 Wire `request` to the dangerous button or Menu item and render `dialog` once in
 the screen's tree. It is the kit Dialog (see ConfirmDialog in

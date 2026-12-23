@@ -20,6 +20,7 @@ use super::machine::{Machine, drive};
 use super::toasts::{ToastRequest, Toasts};
 use crate::kit::{
     Alert, Button, Dialog, DialogCloseReason, Severity, TextField, submit_on_enter, text_state,
+    type_text,
 };
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::*;
@@ -123,18 +124,15 @@ impl ConfirmView {
         if let Some(phrase) = self.phrase {
             let line: SharedString =
                 format!("Type \u{201c}{}\u{201d} to confirm.", phrase.phrase.trim()).into();
-            dialog = dialog
-                .aria_note(line.clone())
-                .focus_body()
-                .body(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(px(SPACE_MD))
-                        .children(self.error)
-                        .child(type_text(TEXT_BODY, line))
-                        .child(TextField::new(field_id, &phrase.input, phrase.label).disabled(busy)),
-                );
+            dialog = dialog.aria_note(line.clone()).focus_body().body(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(SPACE_MD))
+                    .children(self.error)
+                    .child(type_text(TEXT_BODY, line))
+                    .child(TextField::new(field_id, &phrase.input, phrase.label).disabled(busy)),
+            );
         } else if let Some(error) = self.error {
             dialog = dialog.body(error);
         }
@@ -281,17 +279,13 @@ fn make_input(state: &Entity<Confirm>, window: &mut Window, cx: &mut App) {
     }
     let input = text_state(window, cx, false);
     state.update(cx, |confirm, cx| {
-        confirm._subscriptions = submit_on_enter(
-            std::slice::from_ref(&input),
-            window,
-            cx,
-            |_, window, cx| {
+        confirm._subscriptions =
+            submit_on_enter(std::slice::from_ref(&input), window, cx, |_, window, cx| {
                 let this = cx.entity();
                 window.defer(cx, move |window, cx| {
                     send(&this, Event::Confirm, window, cx)
                 });
-            },
-        );
+            });
         confirm
             ._subscriptions
             .push(cx.observe(&input, |_, _, cx| cx.notify()));
