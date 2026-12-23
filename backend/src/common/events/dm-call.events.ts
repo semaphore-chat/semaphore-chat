@@ -27,15 +27,21 @@ export interface DmCallStartedEvent {
 export interface DmCallAnsweredEvent {
   dmGroupId: string;
   userId: string;
+  /** The call's `startedAt`, when still known. */
+  startedAt?: number;
 }
 
 /** A member declined the ringing DM call (first decline only). */
 export interface DmCallDeclinedEvent {
   dmGroupId: string;
   userId: string;
+  /** The call's `startedAt`, when still known. */
+  startedAt?: number;
 }
 
 /** The last participant left the DM call. */
 export interface DmCallEndedEvent {
   dmGroupId: string;
+  /** The call's `startedAt`, when still known. */
+  startedAt?: number;
 }

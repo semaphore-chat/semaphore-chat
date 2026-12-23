@@ -13,6 +13,7 @@ import { askPageToOpen } from './utils/notificationOpen';
 import {
   buildCallRingOptions,
   buildMissedCallNotification,
+  isStaleCancel,
   buildNotificationOptions,
   classifyPush,
   getDeclineRequest,
@@ -172,6 +173,8 @@ self.addEventListener('push', (event: PushEvent) => {
       self.registration
         .getNotifications({ tag: cancel.tag })
         .then((open) => {
+          // A late cancel of an earlier call changes nothing
+          if (isStaleCancel(cancel, open.map((n) => n.data))) return;
           open.forEach((notification) => notification.close());
           const missed = buildMissedCallNotification(cancel);
           if (!missed) return;

@@ -43,6 +43,7 @@ describe('VoicePresenceService', () => {
     srem: jest.fn().mockReturnThis(),
     del: jest.fn().mockReturnThis(),
     scard: jest.fn().mockReturnThis(),
+    mget: jest.fn().mockReturnThis(),
     exec: jest.fn().mockResolvedValue([
       [null, 'OK'],
       [null, 1],
@@ -1091,9 +1092,42 @@ describe('VoicePresenceService', () => {
       expect(mockRedis.del).toHaveBeenCalledWith(
         `dm_voice_presence:declines:${dmGroupId}`,
         `dm_voice_presence:call_id:${dmGroupId}`,
+        `dm_voice_presence:call_start:${dmGroupId}`,
       );
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
+      });
+    });
+
+    it('says which call ended, read in the same transaction as the leave', async () => {
+      const dmGroupId = 'dm-which';
+      const userId = 'user-123';
+      mockRedis.get.mockResolvedValueOnce(
+        JSON.stringify({
+          id: userId,
+          username: 'testuser',
+          joinedAt: new Date().toISOString(),
+          isDeafened: false,
+        }),
+      );
+      // DEL, SREM members, SREM user DMs, SCARD, MGET call id and start
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 1],
+        [null, 1],
+        [null, 1],
+        [null, 0],
+        [null, ['call-1', 'call-1:1700000000000']],
+      ]);
+
+      await service.leaveDmVoice(dmGroupId, userId);
+
+      expect(mockMulti.mget).toHaveBeenCalledWith([
+        `dm_voice_presence:call_id:${dmGroupId}`,
+        `dm_voice_presence:call_start:${dmGroupId}`,
+      ]);
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
+        dmGroupId,
+        startedAt: 1_700_000_000_000,
       });
     });
 
@@ -1204,6 +1238,12 @@ describe('VoicePresenceService', () => {
       memberOfDm();
       inCall(caller);
       mockRedis.sadd.mockResolvedValue(1);
+      const presenceRead = mockRedis.mget.getMockImplementation();
+      mockRedis.mget.mockImplementation((keys: string[]) =>
+        keys[1] === `dm_voice_presence:call_start:${dmGroupId}`
+          ? Promise.resolve(['call-1', 'call-1:1700000000000'])
+          : presenceRead!(keys),
+      );
       mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
         isGroup: false,
       });
@@ -1226,6 +1266,7 @@ describe('VoicePresenceService', () => {
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_DECLINED, {
         dmGroupId,
         userId: guest,
+        startedAt: 1_700_000_000_000,
       });
     });
 
@@ -1471,6 +1512,12 @@ describe('VoicePresenceService', () => {
       const startedAt = eventEmitter.emit.mock.calls.find(
         ([event]) => event === DM_CALL_STARTED,
       )?.[1].startedAt;
+      expect(mockMulti.set).toHaveBeenCalledWith(
+        `dm_voice_presence:call_start:${dmGroupId}`,
+        `${idWrite![1]}:${startedAt}`,
+        'EX',
+        86_400,
+      );
       expect(websocketService.sendToRoom).toHaveBeenCalledWith(
         `dm:${dmGroupId}`,
         ServerEvents.DM_VOICE_CALL_STARTED,
@@ -1484,6 +1531,30 @@ describe('VoicePresenceService', () => {
         DM_CALL_ANSWERED,
         expect.anything(),
       );
+    });
+
+    it('tells the push side which call a second member joined', async () => {
+      const dmGroupId = 'dm-push';
+      mockDatabaseService.directMessageGroup.findUnique.mockResolvedValue({
+        id: dmGroupId,
+      });
+      mockRedis.mget.mockResolvedValueOnce(['call-1', 'call-1:1700000000000']);
+      mockDatabaseService.user.findUnique.mockResolvedValue(mockUser);
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 'OK'],
+        [null, 1],
+        [null, 1],
+        [null, 2],
+      ]);
+
+      await service.handleWebhookParticipantJoined(dmGroupId, mockUser.id);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ANSWERED, {
+        dmGroupId,
+        userId: mockUser.id,
+        startedAt: 1_700_000_000_000,
+      });
+      mockRedis.get.mockReset();
     });
 
     it('tells the push side when a second member joins the DM call', async () => {
@@ -1551,6 +1622,8 @@ describe('VoicePresenceService', () => {
           srem: jest.fn(),
           del: jest.fn(),
           scard: jest.fn(),
+          mget: jest.fn().mockReturnThis(),
+          get: jest.fn(),
           exec: jest.fn(),
         };
         chain.set.mockImplementation(() => {
@@ -1927,10 +2000,12 @@ describe('VoicePresenceService', () => {
 
       mockRedis.smembers.mockResolvedValue(['user-1']);
       mockRedis.mget.mockResolvedValue([null]);
-      // The cleanup SREM removed the last member, and nothing is left
+      // The cleanup SREM removed the last member, nothing is left, and MGET
+      // reads the call's id and start
       mockMulti.exec.mockResolvedValueOnce([
         [null, 1],
         [null, 0],
+        [null, ['call-1', 'call-1:1700000000000']],
       ]);
 
       const result = await service.getDmPresence(dmGroupId);
@@ -1948,9 +2023,40 @@ describe('VoicePresenceService', () => {
       expect(mockRedis.del).toHaveBeenCalledWith(
         `dm_voice_presence:declines:${dmGroupId}`,
         `dm_voice_presence:call_id:${dmGroupId}`,
+        `dm_voice_presence:call_start:${dmGroupId}`,
       );
       expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
         dmGroupId,
+        startedAt: 1_700_000_000_000,
+      });
+    });
+
+    it.each([
+      // An old backend started this call: it wrote the id, not the start
+      ['another call', ['call-2', 'call-1:1700000000000'], {}],
+      // The id expires first, long before a long call ends
+      [
+        'an expired id',
+        [null, 'call-1:1700000000000'],
+        { startedAt: 1_700_000_000_000 },
+      ],
+      ['no start', ['call-1', null], {}],
+    ])('names the ended call with %s stored', async (_, stored, named) => {
+      const dmGroupId = 'dm-stored';
+
+      mockRedis.smembers.mockResolvedValue(['user-1']);
+      mockRedis.mget.mockResolvedValueOnce([null]);
+      mockMulti.exec.mockResolvedValueOnce([
+        [null, 1],
+        [null, 0],
+        [null, stored],
+      ]);
+
+      await service.getDmPresence(dmGroupId);
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(DM_CALL_ENDED, {
+        dmGroupId,
+        ...named,
       });
     });
   });

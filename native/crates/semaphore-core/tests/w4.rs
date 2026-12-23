@@ -440,7 +440,10 @@ async fn another_dms_answer_finishing_does_not_take_this_dms_answer() {
 #[tokio::test]
 async fn a_failed_answer_does_not_ring_when_a_cancel_push_came_meanwhile() {
     let mut rig = ringing(DM, "bob").await;
-    answering_that_fails(&mut rig, |rig| rig.core.push_call_cancelled(DM.into())).await;
+    answering_that_fails(&mut rig, |rig| {
+        rig.core.push_call_cancelled(DM.into(), None);
+    })
+    .await;
     assert_eq!(rig.core.incoming_call(), None);
 }
 
@@ -647,10 +650,10 @@ async fn a_newer_pushed_ring_replaces_another_dms_ring() {
 #[tokio::test]
 async fn a_cancel_push_stops_only_its_own_dms_ring() {
     let mut rig = ringing(DM, "bob").await;
-    rig.core.push_call_cancelled(OTHER_DM.into());
+    rig.core.push_call_cancelled(OTHER_DM.into(), None);
     rig.settle().await;
     assert!(rig.core.incoming_call().is_some(), "another DM's cancel");
-    rig.core.push_call_cancelled(DM.into());
+    rig.core.push_call_cancelled(DM.into(), None);
     let events = rig.settle().await;
     assert_eq!(rig.core.incoming_call(), None);
     assert_eq!(cues(&events), vec![SoundCue::IncomingRingStop]);
@@ -881,7 +884,9 @@ async fn a_late_end_of_the_call_before_does_not_silence_a_new_one() {
                 late,
                 json!({ "dmGroupId": DM, "userId": "me", "isGroup": false }),
             )),
-            _ => rig.core.push_call_cancelled(DM.into()),
+            _ => {
+                rig.core.push_call_cancelled(DM.into(), None);
+            }
         }
         rig.settle().await;
         assert_eq!(rig.core.incoming_call(), None, "{late} stops what rings");
@@ -4131,4 +4136,88 @@ async fn joining_already_muted_by_a_moderator_is_silent() {
     let mut rig = rig.signed_in().await;
     rig.core.join_voice(VOICE.into()).await.unwrap();
     assert_eq!(cues(&rig.settle().await), vec![SoundCue::Connected]);
+}
+
+/// Cancels DM's call that started at `start`; whether core took it.
+fn cancel_at(rig: &Rig, start: u64) -> bool {
+    rig.core.push_call_cancelled(DM.into(), Some(start))
+}
+
+#[tokio::test]
+async fn a_late_cancel_of_an_earlier_call_leaves_the_new_ring() {
+    let start = 1_020_000;
+    let mut rig = redialled(start).await;
+    let ringing = rig.core.incoming_call();
+    assert!(!cancel_at(&rig, start - 20_000));
+    let events = rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), ringing);
+    assert!(cues(&events).is_empty());
+}
+
+#[tokio::test]
+async fn a_cancel_of_the_ringing_call_or_a_later_one_stops_it() {
+    for later_ms in [0, 5_000] {
+        let start = 1_020_000;
+        let mut rig = redialled(start).await;
+        assert!(cancel_at(&rig, start + later_ms));
+        rig.settle().await;
+        assert_eq!(rig.core.incoming_call(), None, "{later_ms}");
+        // A late copy of the cancelled call stays quiet.
+        let cancelled = start + later_ms;
+        rig.core
+            .push_incoming_call(pushed_at(DM, "bob", cancelled, start + RING_MS));
+        rig.settle().await;
+        assert_eq!(rig.core.incoming_call(), None, "{later_ms}");
+    }
+}
+
+#[tokio::test]
+async fn a_cancel_before_its_own_ring_push_keeps_it_quiet() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let start = 1_000_000;
+    assert!(cancel_at(&rig, start));
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+    rig.settle().await;
+    assert_eq!(rig.core.incoming_call(), None);
+    // The next call rings.
+    let again = start + 5_000;
+    rig.core
+        .push_incoming_call(pushed_at(DM, "bob", again, again + RING_MS));
+    rig.settle().await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+#[tokio::test]
+async fn a_late_cancel_of_an_earlier_call_lets_the_answered_one_ring_again() {
+    let start = 1_020_000;
+    let mut rig = redialled(start).await;
+    answering_that_fails(&mut rig, |rig| assert!(!cancel_at(rig, start - 20_000))).await;
+    assert!(rig.core.incoming_call().is_some());
+}
+
+/// The cancel's push overtakes its call's socket event (a lagging socket).
+#[tokio::test]
+async fn a_named_cancel_keeps_its_calls_late_socket_event_quiet() {
+    for rang_first in [false, true] {
+        let mut rig = signed_in().await;
+        rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+        let start = 1_000_000;
+        if rang_first {
+            rig.core
+                .push_incoming_call(pushed_at(DM, "bob", start, start + RING_MS));
+            rig.settle().await;
+        }
+        assert!(cancel_at(&rig, start));
+        rig.settle().await;
+        rig.core.ingest(started_at(DM, "bob", start));
+        let events = rig.settle().await;
+        assert_eq!(rig.core.incoming_call(), None, "{rang_first}");
+        assert!(cues(&events).is_empty(), "{rang_first}");
+        // The next call rings.
+        rig.core.ingest(started_at(DM, "bob", start + 5_000));
+        rig.settle().await;
+        assert!(rig.core.incoming_call().is_some(), "{rang_first}");
+    }
 }

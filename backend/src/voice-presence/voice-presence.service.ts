@@ -104,6 +104,12 @@ export class VoicePresenceService {
    * overwrites it.
    */
   private readonly DM_VOICE_CALL_ID_TTL = 120;
+  // When the running call started, for the cancel pushes. Overwritten by the
+  // next call and deleted when this one ends; a day outlives any lost end.
+  // Stored as "<call id>:<start>": a backend that predates this key writes the
+  // id but not the start, so another call's id marks a start left behind
+  private readonly DM_VOICE_CALL_START_PREFIX = 'dm_voice_presence:call_start';
+  private readonly DM_VOICE_CALL_START_TTL = 24 * 60 * 60;
   private readonly VOICE_PRESENCE_TTL = 90; // 90 seconds (3 missed heartbeats at 30s interval)
   // A moderator's server mute, per channel and user: it outlives the call
   private readonly VOICE_SERVER_MUTE_PREFIX = 'voice_server_mute';
@@ -805,6 +811,12 @@ export class VoicePresenceService {
           'EX',
           this.DM_VOICE_CALL_ID_TTL,
         )
+        .set(
+          this.dmCallStartKey(dmGroupId),
+          `${callId}:${startedAt}`,
+          'EX',
+          this.DM_VOICE_CALL_START_TTL,
+        )
         .exec();
 
       // First user joining - emit "call started" event
@@ -850,6 +862,9 @@ export class VoicePresenceService {
         this.eventEmitter.emit(DM_CALL_ANSWERED, {
           dmGroupId,
           userId,
+          ...this.callStart(
+            await this.redis.mget(this.dmCallStartKeys(dmGroupId)),
+          ),
         } satisfies DmCallAnsweredEvent);
       }
       this.logger.log(
@@ -1044,6 +1059,8 @@ export class VoicePresenceService {
         .srem(dmMembersKey, userId)
         .srem(userDmsKey, dmGroupId)
         .scard(dmMembersKey)
+        // In the same transaction, so a call started after it can't answer
+        .mget(this.dmCallStartKeys(dmGroupId))
         .exec();
 
       // Notify other users in the DM call
@@ -1061,6 +1078,7 @@ export class VoicePresenceService {
         dmGroupId,
         results?.[1]?.[1],
         results?.[3]?.[1],
+        results?.[4]?.[1],
       );
 
       this.logger.log(`User ${userId} left DM voice call ${dmGroupId}`);
@@ -1117,6 +1135,7 @@ export class VoicePresenceService {
     this.eventEmitter.emit(DM_CALL_DECLINED, {
       dmGroupId,
       userId,
+      ...this.callStart(await this.redis.mget(this.dmCallStartKeys(dmGroupId))),
     } satisfies DmCallDeclinedEvent);
 
     this.logger.log(
@@ -1136,6 +1155,27 @@ export class VoicePresenceService {
     return `${this.DM_VOICE_CALL_ID_PREFIX}:${dmGroupId}`;
   }
 
+  private dmCallStartKey(dmGroupId: string): string {
+    return `${this.DM_VOICE_CALL_START_PREFIX}:${dmGroupId}`;
+  }
+
+  /** What callStart reads: the call's id and its stored start. */
+  private dmCallStartKeys(dmGroupId: string): string[] {
+    return [this.dmCallIdKey(dmGroupId), this.dmCallStartKey(dmGroupId)];
+  }
+
+  /**
+   * The call's start as an event field. Nothing when there is none, or when it
+   * was stored for another call than the current id. The id expires long before
+   * the start does, so without one the stored start stands.
+   */
+  private callStart(read: unknown): { startedAt?: number } {
+    const [callId, stored] = (read ?? []) as (string | null)[];
+    if (!stored) return {};
+    const [owner, startedAt] = stored.split(':');
+    return callId && callId !== owner ? {} : { startedAt: Number(startedAt) };
+  }
+
   /** Where this call's declines are remembered (a Redis set of user ids). */
   private dmDeclinesKey(dmGroupId: string): string {
     return `${this.DM_VOICE_PRESENCE_DECLINES_PREFIX}:${dmGroupId}`;
@@ -1153,12 +1193,14 @@ export class VoicePresenceService {
     dmGroupId: string,
     removed: unknown,
     remaining: unknown,
+    storedStart: unknown,
   ): Promise<void> {
     if (removed !== 1 || remaining !== 0) return;
 
     await this.redis.del(
       this.dmDeclinesKey(dmGroupId),
       this.dmCallIdKey(dmGroupId),
+      this.dmCallStartKey(dmGroupId),
     );
     this.websocketService.sendToRoom(
       RoomName.dmGroup(dmGroupId),
@@ -1167,6 +1209,7 @@ export class VoicePresenceService {
     );
     this.eventEmitter.emit(DM_CALL_ENDED, {
       dmGroupId,
+      ...this.callStart(storedStart),
     } satisfies DmCallEndedEvent);
     this.logger.log(`DM voice call ${dmGroupId} ended`);
   }
@@ -1237,6 +1280,7 @@ export class VoicePresenceService {
           cleanup.srem(dmMembersKey, expiredUserId);
         }
         cleanup.scard(dmMembersKey);
+        cleanup.mget(this.dmCallStartKeys(dmGroupId));
         const results = await cleanup.exec();
 
         const removed = results
@@ -1248,6 +1292,7 @@ export class VoicePresenceService {
           dmGroupId,
           removed,
           results?.[expiredUserIds.length]?.[1],
+          results?.[expiredUserIds.length + 1]?.[1],
         );
       }
 
