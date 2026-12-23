@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type JSX } from 'react';
-import { styled } from '@mui/material/styles';
+import { styled, useTheme } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
 import { focusRing } from '../theme/states';
@@ -18,13 +18,29 @@ export interface ColourSwatch {
   label: string;
 }
 
-export interface ColourFieldProps {
+export type ColourFieldProps = ColourFieldBase &
+  (
+    | {
+        noneLabel?: undefined;
+        /** The colour, `#rrggbb` (any case). */
+        value: string;
+        /** Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. */
+        onChange: (value: string) => void;
+      }
+    | {
+        /** Offers "no colour" as one more choice after the swatches, named this ("No colour"). */
+        noneLabel: string;
+        value: string | null;
+        /** As above, and `null` for the "no colour" choice. */
+        onChange: (value: string | null) => void;
+      }
+  );
+
+interface ColourFieldBase {
   /** Names the field; shown above it. */
   label: string;
-  /** The colour, `#rrggbb` (any case). */
-  value: string;
-  /** Called with a lower-case `#rrggbb`: a swatch, or a valid hex typed in the field. */
-  onChange: (value: string) => void;
+  /** Called when the hex field starts or stops holding something that is not a colour, so a form can hold its save. */
+  onInvalidChange?: (invalid: boolean) => void;
   /** The ready-made colours, shown as a row of swatches before the hex field. */
   swatches: readonly ColourSwatch[];
   helper?: string;
@@ -105,6 +121,7 @@ const FULL_HEX = /^#?[0-9a-f]{6}$/i;
 
 /**
  * A colour: a row of ready-made swatches (native radios, so arrows move between them) and a hex field for any other.
+ * With `noneLabel` there is one more radio, for no colour (`value` null).
  * Controlled by `value`. The field keeps what is typed and calls `onChange` once it is six digits, or on blur or Enter for a valid shorthand (`#abc`); a value from
  * outside (a swatch, a reset) replaces the text.
  */
@@ -116,18 +133,34 @@ export function ColourField({
   helper,
   disabled = false,
   labelHidden = false,
+  noneLabel,
+  onInvalidChange,
 }: ColourFieldProps): JSX.Element {
   const uid = useId();
   const labelId = `${uid}-label`;
-  const current = parseHex(value) ?? value.toLowerCase();
+  const { palette } = kitTheme(useTheme());
+  /** '' is "no colour". */
+  const current = value === null ? '' : (parseHex(value) ?? value.toLowerCase());
+  const choose = onChange as (next: string | null) => void;
   const [text, setText] = useState(current);
   useEffect(() => {
     setText((typed) => (parseHex(typed) === current ? typed : current));
   }, [current]);
   const typedColour = parseHex(text);
+  const invalid = !typedColour && text.trim() !== '';
+  useEffect(() => {
+    onInvalidChange?.(invalid);
+  }, [invalid, onInvalidChange]);
   /** Blur or Enter: a valid colour (the three-digit shorthand too) that differs from the current one is the choice. */
   const commitText = () => {
-    if (typedColour && typedColour !== current) onChange(typedColour);
+    if (typedColour) {
+      if (typedColour !== current) choose(typedColour);
+      return;
+    }
+    if (text.trim() !== '') return;
+    // Emptied: that is "no colour" where there is such a choice, else the colour comes back.
+    if (noneLabel === undefined) setText(current);
+    else if (current !== '') choose(null);
   };
 
   return (
@@ -148,7 +181,9 @@ export function ColourField({
                 checked={on}
                 disabled={disabled}
                 aria-label={swatch.label}
-                onChange={() => onChange(colour)}
+                onChange={() => choose(colour)}
+                // A checked radio sends no change: a click on it still drops whatever the field holds.
+                onClick={() => setText(colour)}
               />
               <SwatchMark aria-hidden="true" $colour={colour} $on={on} $ink={inkOn(colour)}>
                 {on && <Icon name="Check" size="md" tone="inherit" />}
@@ -156,6 +191,24 @@ export function ColourField({
             </SwatchLabel>
           );
         })}
+        {noneLabel !== undefined && (
+          <SwatchLabel title={noneLabel}>
+            <SwatchInput
+              type="radio"
+              name={`${uid}-swatch`}
+              value=""
+              checked={current === ''}
+              disabled={disabled}
+              aria-label={noneLabel}
+              onChange={() => choose(null)}
+              onClick={() => setText('')}
+            />
+            <SwatchMark aria-hidden="true" $colour={palette.fill} $on={current === ''} $ink={palette.text}>
+              {/* Struck whether chosen or not: the ring marks the choice, the mark says what it is. */}
+              <Icon name="Ban" size="md" tone="inherit" />
+            </SwatchMark>
+          </SwatchLabel>
+        )}
       </Swatches>
       <TextField
         label={`${label} (hex)`}
@@ -165,7 +218,7 @@ export function ColourField({
           // Only a full six digits while typing: "#abc" may be on its way to "#abcdef".
           if (!FULL_HEX.test(next.trim())) return;
           const parsed = parseHex(next);
-          if (parsed && parsed !== current) onChange(parsed);
+          if (parsed && parsed !== current) choose(parsed);
         }}
         onBlur={commitText}
         onKeyDown={(event) => {
@@ -173,7 +226,7 @@ export function ColourField({
         }}
         placeholder="#8e75ff"
         helper={helper}
-        error={typedColour || text.trim() === '' ? undefined : 'Enter a colour like #8e75ff.'}
+        error={invalid ? 'Enter a colour like #8e75ff.' : undefined}
         disabled={disabled}
         maxLength={7}
         autoComplete="off"

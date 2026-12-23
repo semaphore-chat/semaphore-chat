@@ -13,8 +13,8 @@
  * Performance: rows are memoised and the hook keeps an unchanged member's object, so a presence event
  * re-renders only the rows it touched (Profiler test, `__tests__/shell/pieces/MembersIsland.test.tsx`).
  */
-import { memo, useCallback, useContext, useMemo, type JSX } from 'react';
-import { Avatar, Button, ListRow, LoadState, Pill, Skeleton, Stack, Text, personColour, useQueryLoadState, useListFocus, type LoadController, type RowActionsRequest, type RowFocus } from '../../../kit';
+import { memo, useCallback, useContext, useMemo, useState, type JSX } from 'react';
+import { Avatar, Button, ListRow, LoadState, Pill, Skeleton, Stack, Text, personColour, useQueryLoadState, useListFocus, useRoleColour, type LoadController, type RowActionsRequest, type RowFocus } from '../../../kit';
 import { useCommunityMembers, type MemberGroup, type MemberSummary } from '../../../data/members';
 import { presenceWord } from '../../../data/presence';
 import { useAuthenticatedImage } from '../../../hooks/useAuthenticatedImage';
@@ -32,6 +32,8 @@ export interface MembersIslandProps {
   allLoaded: boolean;
   onLoadMore(): void;
   loadingMore: boolean;
+  /** A truncated online list's length: the island says it shows only those. */
+  shownOnline?: number | null;
   state: LoadController;
   /** Opens a member's profile; without it the rows only show. */
   onOpenProfile?(id: string): void;
@@ -49,16 +51,21 @@ interface MemberRowProps {
   onActions?(id: string, name: string, request: RowActionsRequest): void;
 }
 
+/** A group's rows mounted at first, and added by each "Show more". */
+const GROUP_ROWS = 100;
+
 /** An offline member's avatar (the kit's disabled opacity, `tokens.state.disabled`); the name is dimmed by `muted`. */
 const OFFLINE_AVATAR_OPACITY = 0.5;
 
 function MemberRowView({ member, now, focus, onOpen, onActions }: MemberRowProps): JSX.Element {
   const { blobUrl } = useAuthenticatedImage(member.avatarFileId);
   const offline = member.presence === 'offline';
+  const nameColour = useRoleColour(member.colour);
   return (
     <ListRow
       size="lg"
       primary={member.name}
+      primaryColour={nameColour}
       secondary={memberLine(member, now)}
       muted={offline}
       leading={
@@ -102,17 +109,30 @@ export function MembersIsland({
   allLoaded,
   onLoadMore,
   loadingMore,
+  shownOnline = null,
   state,
   onOpenProfile,
   onOpenActions,
   now = Date.now(),
 }: MembersIslandProps): JSX.Element {
+  // The list isn't windowed: a group mounts its first 100 rows, and "Show more" adds 100.
+  const [limits, setLimits] = useState<Readonly<Record<string, number>>>({});
+  const visible = useMemo(
+    () => groups.map((group) => ({ ...group, shown: group.members.slice(0, limits[group.key] ?? GROUP_ROWS) })),
+    [groups, limits],
+  );
+  const showMore = useCallback(
+    (key: string) => setLimits((now) => ({ ...now, [key]: (now[key] ?? GROUP_ROWS) + GROUP_ROWS })),
+    [],
+  );
   const rows = useMemo(
-    () => groups.flatMap((group) => group.members).map((member) => ({ id: member.id, label: member.name, disabled: false })),
-    [groups],
+    () => visible.flatMap((group) => group.shown).map((member) => ({ id: member.id, label: member.name, disabled: false })),
+    [visible],
   );
   const list = useListFocus({ rows, selected: null });
   const line = aroundLine(aroundCount);
+  // Offline's own "Show more" is the one under the list, which also loads the next page.
+  const offlineHidden = visible.some((g) => g.key === 'offline' && g.members.length > g.shown.length);
   // One minute is enough for "Seen 2h ago": rows do not re-render on every parent render.
   const minute = Math.floor(now / 60_000) * 60_000;
 
@@ -140,25 +160,45 @@ export function MembersIsland({
         errorTitle="Couldn't load members"
       >
         <Stack gap="lg">
+          {shownOnline !== null && (
+            <Text variant="meta" tone="secondary" as="p">
+              {`Showing ${shownOnline.toLocaleString('en-US')} online members`}
+            </Text>
+          )}
           <div {...list.listProps}>
             <Stack gap="lg">
-            {groups.map(({ key, title, members }) =>
-              members.length === 0 ? null : (
+            {visible.map(({ key, title, members, shown, count }) => {
+              if (members.length === 0) return null;
+              return (
                 <Stack key={key} gap="xs">
                   <Text variant="section" tone="secondary" as="h3">
-                    {`${title} — ${members.length.toLocaleString()}`}
+                    {`${title} — ${(count ?? members.length).toLocaleString()}`}
                   </Text>
-                  {members.map((member) => (
+                  {shown.map((member) => (
                     <MemberRow key={member.id} member={member} now={minute} focus={list.rowFocus(member.id)} onOpen={onOpenProfile} onActions={onOpenActions} />
                   ))}
+                  {key !== 'offline' && members.length > shown.length && (
+                    <div>
+                      <Button aria-label={`Show more ${title} members`} onClick={() => showMore(key)}>
+                        Show more
+                      </Button>
+                    </div>
+                  )}
                 </Stack>
-              ),
-            )}
+              );
+            })}
             </Stack>
           </div>
-          {!allLoaded && (
+          {(!allLoaded || offlineHidden) && (
             <div>
-              <Button onClick={onLoadMore} loading={loadingMore}>
+              <Button
+                onClick={() => {
+                  // Raised with each page too, so the rows it brings are shown.
+                  showMore('offline');
+                  if (!allLoaded) onLoadMore();
+                }}
+                loading={loadingMore}
+              >
                 Show more
               </Button>
             </div>
@@ -195,11 +235,13 @@ export function MembersIslandConnected({ communityId }: MembersIslandConnectedPr
   return (
     <>
       <MembersIsland
+        key={communityId}
         groups={members.groups}
         aroundCount={members.aroundCount}
         allLoaded={members.allLoaded}
         onLoadMore={members.loadMore}
         loadingMore={members.loadingMore}
+        shownOnline={members.shownOnline}
         state={state}
         onOpenProfile={openProfile ? onOpenProfile : undefined}
         onOpenActions={onOpenActions}

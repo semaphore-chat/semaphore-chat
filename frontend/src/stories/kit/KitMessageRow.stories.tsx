@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Card, Composer, Icon, IconButton, Menu, MessageRow, MessageText, ReactionChip, Stack, Text } from '../../kit';
+import { Button, Card, Composer, Icon, IconButton, Menu, MessageRow, MessageQuote, MessageText, ReactionChip, Stack, Text, useRoleColour } from '../../kit';
 import { useAnchor } from './useAnchor';
 import { tokens } from '../../theme/generated/tokens';
 import { ChatColumn, OnPalette } from './kitChatFixtures';
@@ -308,5 +308,44 @@ export const ToolbarTabOrder = () => (
         </Button>
       </div>
     </ChatColumn>
+  </OnPalette>
+);
+
+function ColouredRow({ name, colour, ...rest }: { name: string; colour: string; mentioned?: boolean; highlighted?: boolean }) {
+  const drawn = useRoleColour(colour);
+  return (
+    <MessageRow
+      author={name}
+      authorColour={drawn}
+      time="8:22 PM"
+      onOpenAuthor={noop}
+      quote={<MessageQuote author={name} authorColour={drawn} line="the message replied to" onOpen={noop} />}
+      body={<MessageText segments={text(rest.mentioned ? 'mentioned: the name takes the text ink' : rest.highlighted ? 'highlighted: the text ink too' : `stored ${colour}`)} />}
+      {...rest}
+    />
+  );
+}
+
+const ColouredBody = () => (
+  <ChatColumn>
+    <ColouredRow name="pink" colour="#FF8FB8" />
+    <ColouredRow name="near black" colour="#050505" />
+    <ColouredRow name="near white" colour="#fafafa" />
+    <ColouredRow name="navy" colour="#000080" />
+    <ColouredRow name="pink mentioned" colour="#FF8FB8" mentioned />
+    <ColouredRow name="pink highlighted" colour="#FF8FB8" highlighted />
+  </ChatColumn>
+);
+
+/** Role colours (`authorColour`) on the name and the quote; a mentioned or highlighted row keeps the text ink. */
+export const RoleColours = () => (
+  <OnPalette palette={PALETTES[0]}>
+    <ColouredBody />
+  </OnPalette>
+);
+
+export const RoleColoursLight = () => (
+  <OnPalette palette={PALETTES[1]}>
+    <ColouredBody />
   </OnPalette>
 );
