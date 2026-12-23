@@ -208,3 +208,15 @@ describe('RoomControlsView: the mic a reconnect left off', () => {
     expect(dismissMicNotice).toHaveBeenCalled();
   });
 });
+
+describe('RoomControlsView: Capture replay', () => {
+  it('is offered only while a capture control is given, and opens it', () => {
+    layout.range = 'wide';
+    const open = vi.fn();
+    renderWithKit(<RoomControlsView model={fakeCallBarModel()} />);
+    expect(screen.queryByRole('button', { name: 'Capture replay' })).not.toBeInTheDocument();
+    renderWithKit(<RoomControlsView model={fakeCallBarModel()} capture={{ open: false, onOpen: open }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Capture replay' }));
+    expect(open).toHaveBeenCalled();
+  });
+});

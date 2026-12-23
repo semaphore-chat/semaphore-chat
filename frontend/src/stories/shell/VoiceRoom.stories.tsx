@@ -149,6 +149,8 @@ interface CallProps {
   soundboard?: boolean;
   /** The soundboard Popover open above its button (tablet and desktop). */
   boardOpen?: boolean;
+  /** Your share is recorded for replay: the Capture replay button. */
+  capture?: boolean;
   /** The voice settings cog after the soundboard. */
   voiceSettings?: boolean;
   /** The voice settings Popover open above its cog (tablet and desktop). */
@@ -255,6 +257,7 @@ function Call({
   cameraOn = camera,
   soundboard = false,
   boardOpen = false,
+  capture = false,
   voiceSettings = false,
   settingsOpen = false,
   more,
@@ -309,6 +312,7 @@ function Call({
               share={{ on: share, toggle: noop }}
               soundboard={soundboard ? { open: false, onOpen: noop } : undefined}
               voiceSettings={voiceSettings || settingsOpen ? { open: settingsOpen, onOpen: noop } : undefined}
+              capture={capture ? { open: false, onOpen: noop } : undefined}
               more={more}
               moreOpen={moreOpen}
               joining={joining}
@@ -493,6 +497,13 @@ const MORE: readonly RoomMoreAction[] = [
   { id: 'soundboard', label: 'Soundboard', icon: 'Music', onSelect: noop },
   { id: 'voice-settings', label: 'Voice settings', icon: 'Settings', onSelect: noop },
 ];
+
+/** Your share is recorded for replay: Capture replay beside Share. */
+export const ControlsCapture = () => <Call people={SHARE_PEOPLE} share capture soundboard />;
+export const ControlsCapturePhoneMore = () => (
+  <Call people={SHARE_PEOPLE} share capture more={[{ id: 'capture', label: 'Capture replay', icon: 'ImagePlay', onSelect: noop }, ...MORE]} moreOpen />
+);
+ControlsCapturePhoneMore.meta = { viewports: ['phone'] };
 
 /** On a phone: Mic, Deafen, camera, More and Leave, five 48 px controls (More closed). */
 export const CallPhoneControls = () => <Call people={SHARE_PEOPLE} more={MORE} />;

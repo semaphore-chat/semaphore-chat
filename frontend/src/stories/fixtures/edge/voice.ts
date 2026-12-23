@@ -625,6 +625,8 @@ export function makeRole(communityId: string, name: string, actions: Action[], p
     createdAt: '2025-03-01T00:00:00Z',
     isDefault: name !== 'Read-only',
     position,
+    colour: null,
+    hoist: false,
   };
 }
 

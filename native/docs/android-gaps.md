@@ -110,7 +110,7 @@ Compose work. The few that need Rust first are marked **FFI** in the table and l
 | DMs | New DM / group (people picker) | done | `screens/PeopleSheets.kt:84`, `app/PeopleStore.kt:52` | |
 | DMs | Group details: members, add people, leave | done | `screens/PeopleSheets.kt:224` | |
 | DMs | DM unread counts (dock badge) | done | `screens/LoungeScreens.kt:353` | |
-| DMs | Friends: list, requests, add, remove | done (the inbox's Friends entry with a requests badge; Online / All / Pending / Blocked; Add friend by username; Remove on the profile. No OS notification for a request, as on web and desktop: #1251) | `screens/FriendsScreen.kt`, `app/FriendsStore.kt`, `app/FriendsHosts.kt` | #1174 |
+| DMs | Friends: list, requests, add, remove | done (the inbox's Friends entry with a requests badge; Online / All / Pending / Blocked; Add friend by username; Remove on the profile. A request from another person raises one silent alert, with Accept and Decline, that opens Friends > Pending and goes when the request ends; a switch turns it off: #1251) | `screens/FriendsScreen.kt`, `app/FriendsStore.kt`, `app/FriendsHosts.kt` | #1174 |
 | DMs | Block / unblock | done (Block on the profile, behind a confirm; Unblock there and on the Blocked tab) | `screens/FriendsScreen.kt` (`ProfileFriendButtons`), `app/FriendsHosts.kt` | #1174 |
 
 ### Voice, video, screen share, replay

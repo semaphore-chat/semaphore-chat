@@ -289,14 +289,6 @@ pub(crate) fn community<T>(
     Some(result)
 }
 
-/// The community a channel belongs to: the scenario's, or one made over the API.
-pub(crate) fn community_of_channel(inner: &Inner, channel_id: &str) -> Option<String> {
-    // W5-A's view of the channels: the scenario's, created communities', and those made, moved
-    // or deleted over the API. Takes `admin` and `accounts`: never call it holding `rbac`.
-    crate::admin::channel_of(inner, channel_id).map(|(community, _)| community.id)
-}
-
-/// `ModerationService.assertMayModerate`: the instance owner may ban, kick and time out anyone but
 /// themselves; everyone else needs a role strictly outranking the target's (and not themselves).
 pub(crate) fn may_moderate(inner: &Inner, actor: &str, community_id: &str, target: &str) -> bool {
     if is_owner(inner, actor) && target != actor {

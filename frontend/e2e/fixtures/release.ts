@@ -13,7 +13,14 @@ import type {
   Page,
   TestInfo,
 } from '@playwright/test';
-import { API_BASE, TEST_USER, loginViaApi, dismissNativeAppOffer } from './auth.fixture';
+import {
+  API_BASE,
+  TEST_USER,
+  loginViaApi,
+  dismissNativeAppOffer,
+  turnOffNewDesign,
+  pinClassicShell,
+} from './auth.fixture';
 import { createTestCommunity, generateTestName } from './test-data';
 
 export const MEMBER_USER = {
@@ -34,6 +41,8 @@ export async function openSession(
   browser: Browser,
   credentials: { username: string; password: string },
   viewport: { width: number; height: number } = DESKTOP_VIEWPORT,
+  /** The classic shell: 'classic' for this tab only (shared users), 'off' on the account (users of the spec's own). */
+  design?: 'classic' | 'off',
 ): Promise<Session> {
   const context = await browser.newContext({
     viewport,
@@ -47,6 +56,8 @@ export async function openSession(
     throw new Error(`Login failed: ${login.status()} ${await login.text()}`);
   }
   const { accessToken } = await login.json();
+  if (design === 'classic') await pinClassicShell(context);
+  if (design === 'off') await turnOffNewDesign(context, accessToken);
   const page = await context.newPage();
   await page.goto('/');
   return { context, page, token: accessToken };

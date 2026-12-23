@@ -61,7 +61,26 @@ describe('Deleting messages and their files (e2e)', () => {
       .set('Authorization', auth())
       .send({ ...place, spans: spans(text), attachments })
       .expect(201);
-    return (res.body as { id: string }).id;
+    const messageId = (res.body as { id: string }).id;
+    // The author's own receipt is written after the response, and locks the
+    // message for a moment: don't let it overlap what the test does next
+    await until(
+      async () =>
+        (await db.readReceipt.count({
+          where: { userId: id.author, lastReadMessageId: messageId },
+        })) > 0,
+      "the author's receipt",
+    );
+    return messageId;
+  }
+
+  /** Polls until `met`. The limit is only there to name what never came. */
+  async function until(met: () => Promise<boolean>, what: string) {
+    const deadline = Date.now() + 20_000;
+    while (!(await met())) {
+      if (Date.now() > deadline) throw new Error(`never saw ${what}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   }
 
   async function reply(
@@ -516,6 +535,27 @@ describe('Deleting messages and their files (e2e)', () => {
   describe('overlapping writes', () => {
     type Tx = Parameters<Parameters<DatabaseService['$transaction']>[0]>[0];
 
+    // What a test leaves behind when it fails half-way would block the next
+    // one: let go of every lock and wait for everything it started
+    const holders = new Set<number>();
+    let releases: (() => Promise<void>)[] = [];
+    let started: Promise<unknown>[] = [];
+    afterEach(async () => {
+      await Promise.allSettled(releases.map((release) => release()));
+      await Promise.all(started);
+      holders.clear();
+      releases = [];
+      started = [];
+    });
+
+    /** Makes `waiting` count what waits for this transaction. */
+    async function countWaitersOf(tx: Tx) {
+      const [{ pid }] = await tx.$queryRaw<
+        { pid: number }[]
+      >`SELECT pg_backend_pid() AS pid`;
+      holders.add(pid);
+    }
+
     /** A second transaction that keeps what `take` locked until released. */
     async function hold(take: (tx: Tx) => Promise<unknown>) {
       let release!: () => void;
@@ -524,17 +564,20 @@ describe('Deleting messages and their files (e2e)', () => {
       const locked = new Promise<void>((resolve) => (ready = resolve));
       const done = db.$transaction(
         async (tx) => {
+          await countWaitersOf(tx);
           await take(tx);
           ready();
           await released;
         },
         { timeout: 30_000 },
       );
-      await Promise.race([locked, done]);
-      return async () => {
+      const letGo = async () => {
         release();
         await done;
       };
+      releases.push(letGo);
+      await Promise.race([locked, done]);
+      return letGo;
     }
 
     /** Holds up a delete where it removes the message, files already released. */
@@ -550,23 +593,34 @@ describe('Deleting messages and their files (e2e)', () => {
     });
     afterAll(() => observer.$disconnect());
 
-    async function waiting(count: number) {
-      for (let attempt = 0; attempt < 300; attempt++) {
+    /**
+     * Until `count` transactions wait for a held one, directly or behind
+     * another that does. Any other lock wait in the database doesn't count.
+     */
+    const waiting = (count: number) =>
+      until(async () => {
         const [{ n }] = await observer.$queryRaw<{ n: number }[]>`
-          SELECT count(*)::int AS n FROM pg_stat_activity
-          WHERE wait_event_type = 'Lock' AND datname = current_database()`;
-        if (n >= count) return;
-        await new Promise((resolve) => setTimeout(resolve, 10));
-      }
-      throw new Error(`never saw ${count} waiting transactions`);
-    }
+          WITH RECURSIVE blocked AS MATERIALIZED (
+            SELECT pid, pg_blocking_pids(pid) AS by FROM pg_stat_activity
+            WHERE wait_event_type = 'Lock' AND datname = current_database()
+          ), behind AS (
+            SELECT pid FROM blocked WHERE by && ${[...holders]}::int[]
+            UNION
+            SELECT b.pid FROM blocked b JOIN behind ON behind.pid = ANY(b.by)
+          )
+          SELECT count(*)::int AS n FROM behind`;
+        return n >= count;
+      }, `${count} waiting transactions`);
 
     /** Starts a query or request now; resolves to how it ended. */
-    const start = <T>(work: PromiseLike<T>) =>
-      Promise.resolve(work.then((value) => value)).then(
+    const start = <T>(work: PromiseLike<T>) => {
+      const ended = Promise.resolve(work.then((value) => value)).then(
         (value) => ({ ok: true as const, value }),
         (error: unknown) => ({ ok: false as const, error }),
       );
+      started.push(ended);
+      return ended;
+    };
 
     const del = (path: string) =>
       start(http().delete(path).set('Authorization', auth()));
@@ -725,9 +779,11 @@ describe('Deleting messages and their files (e2e)', () => {
       const ready = new Promise<void>((resolve) => (goOn = resolve));
       let locked!: () => void;
       const holding = new Promise<void>((resolve) => (locked = resolve));
+      releases.push(() => Promise.resolve(goOn()));
       // The order an edit of the parent takes them in: message, then file
       const editing = start(
         db.$transaction(async (tx) => {
+          await countWaitersOf(tx);
           await tx.$queryRaw`SELECT "id" FROM "Message" WHERE "id" = ${parent} FOR NO KEY UPDATE`;
           locked();
           await ready;
@@ -834,8 +890,8 @@ describe('Deleting messages and their files (e2e)', () => {
         await waiting(2);
         await release();
 
-        expect((await deletingOne).ok).toBe(true);
-        expect((await deletingTwo).ok).toBe(true);
+        expect(await deletingOne).toMatchObject({ ok: true });
+        expect(await deletingTwo).toMatchObject({ ok: true });
         expect((await receipt())?.lastReadMessageId).toBe(first);
       },
     );

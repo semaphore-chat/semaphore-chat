@@ -16,6 +16,7 @@ export const FOOT_ROWS = {
   notifications: 'notifications',
   settings: 'settings',
   profile: 'profile',
+  admin: 'instance-admin',
   signOut: 'sign-out',
 } as const;
 const FOOT_IDS: ReadonlySet<string> = new Set(Object.values(FOOT_ROWS));

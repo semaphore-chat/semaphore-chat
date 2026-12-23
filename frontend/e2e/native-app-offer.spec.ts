@@ -3,8 +3,7 @@
  * across a reload. Its own browser context: the fixtures' contexts start with the offer put away.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { API_BASE, NEW_DESIGN_BANNER_KEY } from './fixtures/auth.fixture';
-// Nothing turns this account's new design on: the old shell is what a first visit gets.
+import { API_BASE } from './fixtures/auth.fixture';
 import { MEMBER_USER } from './fixtures/release';
 
 /** Resolves once the app's socket has a message from the server: the offer waits for the connection. */
@@ -19,8 +18,6 @@ test.describe('Native app offer', { tag: '@smoke' }, () => {
     // The desktop Chrome of the project says Windows, so the offer is the desktop app.
     const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     try {
-      // The "new design" strip would hold the offer back in the old shell.
-      await context.addInitScript((key) => localStorage.setItem(key, 'true'), NEW_DESIGN_BANNER_KEY);
       const login = await context.request.post(`${API_BASE}/auth/login`, { data: MEMBER_USER });
       expect(login.ok(), `login: ${login.status()}`).toBe(true);
       const page = await context.newPage();
@@ -36,7 +33,7 @@ test.describe('Native app offer', { tag: '@smoke' }, () => {
       const connected = socketUp(page);
       await page.reload();
       await connected;
-      await expect(page.getByTestId('shortcut-announcer')).toBeAttached();
+      await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
       await page.clock.runFor(10_000);
       await expect(offer).toHaveCount(0);
     } finally {

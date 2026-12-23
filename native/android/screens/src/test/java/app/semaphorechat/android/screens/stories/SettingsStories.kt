@@ -207,6 +207,13 @@ val SETTINGS_STORIES: List<Story> = listOf(
     Story("settings-notifications-dnd-one-time") {
         Notifications(notifications(DIRTY.copy(values = DIRTY.values.copy(dndEnd = ""))))
     },
+    // A server with the "Friend requests" switch; the stories above are one without it.
+    Story("settings-notifications-friend-requests-on") {
+        Notifications(notifications(NotificationsForm(NotificationValues(friendRequests = true))))
+    },
+    Story("settings-notifications-friend-requests-off") {
+        Notifications(notifications(NotificationsForm(NotificationValues(friendRequests = false))))
+    },
     Story("settings-notifications-muted-off") {
         Notifications(
             notifications(

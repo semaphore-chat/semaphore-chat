@@ -8,7 +8,7 @@ import type { ReactNode } from 'react';
 import { renderHook } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { ThemeProvider } from '../../contexts/ThemeContext';
-import { STORAGE_KEY } from '../../theme/constants';
+import { NEW_DESIGN_CACHE_VERSION, STORAGE_KEY } from '../../theme/constants';
 import { clearDesignPreview, setDesignPreview } from '../../shell/designPreview';
 import { useAuthDesignEnabled } from '../../shell/authDesign';
 
@@ -30,7 +30,7 @@ function renderAuthDesign(search = '', withTheme = false) {
 }
 
 function setAccountSetting(newDesign: boolean): void {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign }));
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign, newDesignVersion: NEW_DESIGN_CACHE_VERSION }));
 }
 
 beforeEach(() => {
@@ -78,6 +78,15 @@ describe('useAuthDesignEnabled', () => {
     setDesignPreview('lounge');
     setAccountSetting(true);
     expect(renderAuthDesign('?design=reset', true).result.current).toBe(true);
+  });
+
+  it('a signed-out browser that has nothing stored gets the new design', () => {
+    expect(renderAuthDesign('', true).result.current).toBe(true);
+  });
+
+  it('the desktop app is classic with nothing stored too', () => {
+    platform.electron = true;
+    expect(renderAuthDesign('', true).result.current).toBe(false);
   });
 
   it('the desktop app is always classic', () => {

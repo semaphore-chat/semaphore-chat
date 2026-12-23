@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef, Suspense, lazy } from 'react';
+import React, { Suspense, lazy } from 'react';
 import {
   Dialog,
   DialogTitle,
@@ -19,34 +19,12 @@ import {
   Collapse,
 } from '@mui/material';
 import { VideocamOutlined, Download, Send, VideoLibrary, ContentCut } from '@mui/icons-material';
-import { useNotification } from '../../contexts/NotificationContext';
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import {
-  channelsControllerFindAllForCommunityOptions,
-  directMessagesControllerFindUserDmGroupsOptions,
-} from '../../api-client/@tanstack/react-query.gen';
-import { livekitControllerCaptureReplayAsync } from '../../api-client/sdk.gen';
-import type { LivekitControllerCaptureReplayAsyncData } from '../../api-client/types.gen';
-import {
-  callReplayApi,
-  isAbortError,
-  replayErrorMessage,
-  replayFileExtension,
-  retryOnceIfReplayBusy,
-  ReplayHttpError,
-} from '../../utils/replayRequest';
-import { downloadBlob } from '../../utils/format';
-import { invalidateClipQueries } from '../../utils/queryInvalidation';
-import { ServerEvents } from '@semaphore-chat/shared';
-import { useServerEvent } from '../../socket-hub/useServerEvent';
-
 import { useParams } from 'react-router-dom';
-import { getApiUrl } from '../../config/env';
-import { getAccessToken } from '../../utils/tokenService';
 import type { Channel } from '../../types/channel.type';
 import type { DirectMessageGroup } from '../../types/direct-message.type';
-import { logger } from '../../utils/logger';
 import { useResponsive } from '../../hooks/useResponsive';
+import { DURATION_PRESETS, useReplayCapture } from '../../data/replayCapture';
+import { useReplayClipJobs } from '../../data/replayClipJobs';
 
 // Lazy-load TrimPreview so the trim UI (and its video player) is only fetched
 // when the user opens the custom-trim UI.
@@ -57,206 +35,36 @@ interface CaptureReplayModalProps {
   onClose: () => void;
 }
 
-interface DurationPreset {
-  minutes: 1 | 2 | 5 | 10;
-  label: string;
-  estimatedSizeMB: number;
-}
-
-const DURATION_PRESETS: DurationPreset[] = [
-  { minutes: 1, label: '1 min', estimatedSizeMB: 45 },
-  { minutes: 2, label: '2 min', estimatedSizeMB: 90 },
-  { minutes: 5, label: '5 min', estimatedSizeMB: 225 },
-  { minutes: 10, label: '10 min', estimatedSizeMB: 450 },
-];
-
 export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
   open,
   onClose,
 }) => {
   const { isMobile } = useResponsive();
 
-  const [selectedDuration, setSelectedDuration] = useState<1 | 2 | 5 | 10>(5);
-  const [destination, setDestination] = useState<'library' | 'channel' | 'dm' | 'download'>('library');
-  const [selectedChannelId, setSelectedChannelId] = useState<string>('');
-  const [selectedDmGroupId, setSelectedDmGroupId] = useState<string>('');
-  const [isDownloading, setIsDownloading] = useState(false);
-  const [useCustomTrim, setUseCustomTrim] = useState(false);
-  const [customRange, setCustomRange] = useState<{ start: number; end: number }>({ start: 0, end: 60 });
-  // the preview snapshot the custom range refers to
-  const [trimSnapshotId, setTrimSnapshotId] = useState<string | null>(null);
-
-  const queryClient = useQueryClient();
-  const { showNotification } = useNotification();
-  // A busy server (503) says when to come back: show it, then retry once.
-  const onBusy = useCallback((message: string) => showNotification(message, 'info'), [showNotification]);
-  // The request in flight (with its busy wait); closing the dialog aborts it,
-  // so nothing is saved, posted or downloaded after the user has left.
-  const requestRef = useRef<AbortController | null>(null);
-  const newRequest = () => {
-    requestRef.current?.abort();
-    requestRef.current = new AbortController();
-    return requestRef.current.signal;
-  };
-  useEffect(() => {
-    if (!open) requestRef.current?.abort();
-  }, [open]);
-  useEffect(() => () => requestRef.current?.abort(), []);
-  // Clips are made in the background; the result arrives as replayClipReady
-  // / replayClipFailed.
-  const { mutateAsync: captureReplayAsync, isPending: isLoading } = useMutation({
-    mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayAsyncData, 'body'> & { signal: AbortSignal }) =>
-      callReplayApi(() => livekitControllerCaptureReplayAsync({ body, signal }), onBusy, { signal }),
-  });
-  const pendingClipJobs = useRef(new Set<string>());
-
-  useServerEvent(ServerEvents.REPLAY_CLIP_READY, (payload) => {
-    if (!pendingClipJobs.current.delete(payload.jobId)) return;
-    invalidateClipQueries(queryClient);
-    showNotification('Recording saved', 'success');
-  });
-  useServerEvent(ServerEvents.REPLAY_CLIP_FAILED, (payload) => {
-    if (!pendingClipJobs.current.delete(payload.jobId)) return;
-    // It may have been saved to the library without being posted
-    invalidateClipQueries(queryClient);
-    showNotification(payload.error || 'Failed to capture replay', 'error');
-  });
-
-  const handleCustomRangeChange = useCallback((start: number, end: number) => {
-    setCustomRange({ start, end });
-  }, []);
-
-  // Reset all state when modal opens
-  useEffect(() => {
-    if (open) {
-      setSelectedDuration(5);
-      setDestination('library');
-      setSelectedChannelId('');
-      setSelectedDmGroupId('');
-      setUseCustomTrim(false);
-      setCustomRange({ start: 0, end: 60 });
-      setTrimSnapshotId(null);
-    }
-  }, [open]);
-
   // Get current community ID from URL params
   const { communityId } = useParams<{ communityId: string }>();
-
-  // Fetch channels for the current community
-  const { data: channelsData } = useQuery({
-    ...channelsControllerFindAllForCommunityOptions({ path: { communityId: communityId || '' } }),
-    enabled: !!communityId && destination === 'channel',
-  });
-
-  // Fetch DM conversations
-  const { data: dmsData } = useQuery({
-    ...directMessagesControllerFindUserDmGroupsOptions(),
-    enabled: destination === 'dm',
-  });
-
-  // Filter to text channels only (no VOICE channels)
-  const textChannels = channelsData?.filter((ch: Channel) => ch.type !== 'VOICE') || [];
-
-  // Downloads the replay via blob (with authentication). The file type
-  // follows the response: MP4 for an H.264 share, WebM for an older one.
-  const downloadReplay = async (url: string, signal: AbortSignal) => {
-    const token = getAccessToken();
-    if (!token) {
-      throw new Error('Not authenticated');
-    }
-
-    const response = await retryOnceIfReplayBusy(
-      () => fetch(getApiUrl(url), { headers: { Authorization: `Bearer ${token}` }, signal }),
-      (r) => r,
-      onBusy,
-      { signal },
-    );
-
-    if (!response.ok) {
-      throw await ReplayHttpError.from(response);
-    }
-
-    const extension = replayFileExtension(response.headers.get('Content-Type'));
-    const blob = await response.blob();
-    if (signal.aborted) return;
-    const blobUrl = URL.createObjectURL(blob);
-
-    try {
-      downloadBlob(blobUrl, `replay-${Date.now()}.${extension}`);
-    } finally {
-      // Always clean up blob URL to prevent memory leaks
-      URL.revokeObjectURL(blobUrl);
-    }
-  };
-
-  const handleCapture = async () => {
-    const signal = newRequest();
-    try {
-      // Validate destination-specific fields
-      if (destination === 'channel' && !selectedChannelId) {
-        showNotification('Please select a channel', 'error');
-        return;
-      }
-      if (destination === 'dm' && !selectedDmGroupId) {
-        showNotification('Please select a DM conversation', 'error');
-        return;
-      }
-
-      // Handle download-only (streaming with blob download)
-      if (destination === 'download') {
-        setIsDownloading(true);
-        try {
-          // A trim downloads the same range it would cut into a clip; the
-          // server ignores the preset when a range is sent.
-          const query = useCustomTrim
-            ? `startSeconds=${customRange.start}&endSeconds=${customRange.end}`
-            : `durationMinutes=${selectedDuration}`;
-          await downloadReplay(`/livekit/replay/stream?${query}`, signal);
-          if (signal.aborted) return;
-          showNotification('Replay clip downloaded successfully!', 'success');
-          onClose();
-        } catch (error) {
-          if (isAbortError(error) || signal.aborted) return;
-          logger.error('Failed to download replay:', error);
-          showNotification(replayErrorMessage(error, 'Failed to download replay clip'), 'error');
-        } finally {
-          setIsDownloading(false);
-        }
-        return;
-      }
-
-      // Handle library/channel/DM saving
-      const captureRequest = useCustomTrim
-        ? {
-            startSeconds: customRange.start,
-            endSeconds: customRange.end,
-            destination: destination as 'library' | 'channel' | 'dm',
-            ...(destination === 'channel' && { targetChannelId: selectedChannelId }),
-            ...(destination === 'dm' && { targetDirectMessageGroupId: selectedDmGroupId }),
-          }
-        : {
-            durationMinutes: selectedDuration,
-            destination: destination as 'library' | 'channel' | 'dm',
-            ...(destination === 'channel' && { targetChannelId: selectedChannelId }),
-            ...(destination === 'dm' && { targetDirectMessageGroupId: selectedDmGroupId }),
-          };
-
-      const { jobId } = await captureReplayAsync({
-        body: {
-          ...captureRequest,
-          ...(useCustomTrim && trimSnapshotId && { snapshotId: trimSnapshotId }),
-        },
-        signal,
-      });
-      pendingClipJobs.current.add(jobId);
-      showNotification("Making your clip. We'll let you know when it's saved.", 'info');
-      onClose();
-    } catch (error: unknown) {
-      if (isAbortError(error) || signal.aborted) return;
-      logger.error('Failed to capture replay:', error);
-      showNotification(replayErrorMessage(error, 'Failed to capture replay'), 'error');
-    }
-  };
+  const {
+    duration: selectedDuration,
+    setDuration: setSelectedDuration,
+    destination,
+    setDestination,
+    channelId: selectedChannelId,
+    setChannelId: setSelectedChannelId,
+    dmGroupId: selectedDmGroupId,
+    setDmGroupId: setSelectedDmGroupId,
+    customTrim: useCustomTrim,
+    setCustomTrim: setUseCustomTrim,
+    setRange: handleCustomRangeChange,
+    setSnapshotId: setTrimSnapshotId,
+    textChannels,
+    dms: dmsData,
+    isCapturing: isLoading,
+    isDownloading,
+    capture: handleCapture,
+  } = useReplayCapture({ open, communityId, onClose });
+  // Clips are made in the background; the result arrives as replayClipReady
+  // / replayClipFailed.
+  useReplayClipJobs();
 
   const selectedPreset = DURATION_PRESETS.find(p => p.minutes === selectedDuration);
 
@@ -446,7 +254,7 @@ export const CaptureReplayModal: React.FC<CaptureReplayModalProps> = ({
                 onChange={(e) => setSelectedDmGroupId(e.target.value)}
                 label="Select DM"
               >
-                {dmsData?.map((dm: DirectMessageGroup) => (
+                {dmsData.map((dm: DirectMessageGroup) => (
                   <MenuItem key={dm.id} value={dm.id}>
                     {dm.members.map((member) => member.user.username).join(', ')}
                   </MenuItem>

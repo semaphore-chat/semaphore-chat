@@ -357,7 +357,7 @@ describe('useLogout', () => {
   });
 
   it("forgets this browser's copy of the new design setting and a sign-in notice still showing (M4)", async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: true }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: false, newDesignVersion: 2 }));
     showDesktopSignInNotice();
     const notice = renderHook(() => useDesktopSignInBanner());
     const queryClient = createTestQueryClient();
@@ -366,7 +366,7 @@ describe('useLogout', () => {
     await act(async () => {
       await result.current.handleLogout();
     });
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: false });
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toEqual({ mode: 'dark', newDesign: true, newDesignVersion: 2, newDesignKnown: false });
     expect(queryClient.getQueryData([{ _id: 'appearanceSettingsControllerGetSettings' }])).toBeUndefined();
     expect(notice.result.current).toBeNull();
   });

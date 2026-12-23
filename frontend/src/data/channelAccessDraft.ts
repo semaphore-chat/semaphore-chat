@@ -28,6 +28,7 @@ import {
   detectEditorPreset,
   presetChanged,
   presetDraftFrom,
+  selectableRole,
   type PresetActor,
   type PresetBase,
   type PresetDraft,
@@ -39,7 +40,7 @@ export const VIEW = 'READ_CHANNEL';
 export interface AccessDraft extends PresetDraft {
   /** Role View allows and denies as drafted. */
   view: PresetOverwrite[];
-  /** Set by the advanced editor: the whole drafted set, in place of the preset choice. */
+  /** Set by the advanced editor or a merge: the whole drafted set, in place of the preset choice. */
   rows?: PresetOverwrite[];
 }
 
@@ -121,24 +122,59 @@ export function accessChanged(draft: AccessDraft, stored: DetectedPreset, stored
   return presetChanged(draft, stored) || !sameRows(draft.view, splitView(storedRows).view);
 }
 
+const targetOf = (row: PresetOverwrite): OverwriteTargetRef =>
+  row.targetType === 'ROLE' ? { targetType: 'ROLE', roleId: row.roleId! } : { targetType: 'EVERYONE' };
+
+/** `theirs` with what `mine` changed from `base`, one action of one target at a time (inherit is a value too). */
+function mergeRows(
+  base: readonly PresetOverwrite[],
+  mine: readonly PresetOverwrite[],
+  theirs: readonly PresetOverwrite[],
+  roles: readonly PresetRole[],
+): PresetOverwrite[] {
+  let result = [...theirs];
+  for (const row of [...base, ...mine]) {
+    const target = targetOf(row);
+    // A deleted role is in neither the list nor what is stored; a stored row stays even if the list lags
+    if (target.targetType === 'ROLE' && !roles.some((role) => role.id === target.roleId) && !theirs.some((r) => r.roleId === target.roleId)) continue;
+    for (const action of [...row.allow, ...row.deny]) {
+      const state = stateOf(mine, target, action);
+      if (state !== stateOf(base, target, action)) result = withState(result, target, action, state);
+    }
+  }
+  return result;
+}
+
 /**
- * The draft moved onto what is now stored (after a 409): what the user did not touch, the preset choice and who can
- * see it each on their own, follows. The advanced editor's rows are all theirs.
+ * What the user chose, to merge: an advanced draft's own rows; for a preset pick, what the preset writes, without
+ * the allows it gives roles at or above the user by itself ("kept automatically") that were not stored before.
+ * `draftSet` adds the ones still needed again, judged against what is stored by then.
  */
-export function rebaseDraft(draft: AccessDraft, from: PresetBase, to: PresetBase): AccessDraft {
-  if (draft.rows) return draft;
-  const was = presetDraftFrom(from.stored);
-  const samePreset =
-    draft.card === was.card &&
-    draft.membersCanAttach === was.membersCanAttach &&
-    draft.postRoleIds.length === was.postRoleIds.length &&
-    draft.postRoleIds.every((id) => was.postRoleIds.includes(id));
-  const sameView = sameRows(draft.view, splitView(from.rows ?? []).view);
-  return {
-    ...draft,
-    ...(samePreset ? presetDraftFrom(to.stored) : {}),
-    view: sameView ? splitView(to.rows ?? []).view : draft.view,
-  };
+function chosenRows(draft: AccessDraft, from: PresetBase & { roles: readonly PresetRole[] }, actor: PresetActor): PresetOverwrite[] {
+  if (draft.rows) return ofRoles(draft.rows, from.roles);
+  const was = from.rows ?? [];
+  return draftSet(draft, from.stored, was, from.roles, actor).rows.map((row) => {
+    const role = from.roles.find((entry) => entry.id === row.roleId);
+    if (!role || selectableRole(role, actor)) return row;
+    return { ...row, allow: row.allow.filter((action) => action === VIEW || stateOf(was, targetOf(row), action) === 'allow') };
+  });
+}
+
+/**
+ * The draft moved onto what is now stored (after a 409), so neither side's change is lost: where the draft differs
+ * from what it started from it wins, and everything else is as stored now. With nothing of the user's left, it is
+ * the stored set, unchanged. (The Private switch is merged the same way by the editor, which holds it apart.)
+ */
+export function rebaseDraft(
+  draft: AccessDraft,
+  from: PresetBase & { roles: readonly PresetRole[] },
+  to: PresetBase & { roles: readonly PresetRole[] },
+  actor: PresetActor,
+): AccessDraft {
+  const was = from.rows ?? [];
+  const now = to.rows ?? [];
+  const merged = mergeRows(ofRoles(was, from.roles), chosenRows(draft, from, actor), now, to.roles);
+  return sameRows(merged, now) ? accessDraftFrom(to.stored, now) : accessDraftFromRows(merged, to.roles, actor);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

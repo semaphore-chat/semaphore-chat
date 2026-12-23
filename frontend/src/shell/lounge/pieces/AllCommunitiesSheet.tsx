@@ -37,6 +37,7 @@ import {
   useInstanceIdentity,
   useMyCommunities,
 } from '../../../data/myCommunities';
+import { hasInstanceAdmin, useInstanceAdminAccess } from '../../../data/instanceAdmin';
 import { useNotificationCount, useUnreadSummary } from '../../../data/unread';
 import { rememberActivatedRow } from '../../routeMemory';
 import { useLoungeLinks } from '../links';
@@ -62,6 +63,7 @@ const COMMUNITIES_PATH = '#/communities';
 const NOTIFICATIONS_PATH = '#/notifications';
 const SETTINGS_PATH = '#/settings';
 const PROFILE_PATH = '#/profile';
+const ADMIN_PATH = '#/admin';
 
 export interface SheetCommunity {
   id: string;
@@ -91,6 +93,8 @@ export interface AllCommunitiesSheetProps {
   onFilterChange(value: string): void;
   /** A phone: Notifications, Settings, Your profile and Sign out at the foot. */
   showSettings: boolean;
+  /** The user may open instance admin: its row, on a phone (which has no user card). */
+  showAdmin?: boolean;
   /** Unread notifications (the bell's count), on the foot's Notifications row. */
   notificationCount?: number;
   /** The foot's Sign out row: the connected sheet opens the confirmation. */
@@ -110,6 +114,7 @@ function Body({
   useLoad,
   filter,
   showSettings,
+  showAdmin = false,
   notificationCount = 0,
   onSignOut,
   onActivate,
@@ -130,11 +135,12 @@ function Body({
             { id: FOOT_ROWS.notifications, label: 'Notifications', disabled: false },
             { id: FOOT_ROWS.settings, label: 'Settings', disabled: false },
             { id: FOOT_ROWS.profile, label: 'Your profile', disabled: false },
+            ...(showAdmin ? [{ id: FOOT_ROWS.admin, label: 'Instance admin', disabled: false }] : []),
             { id: FOOT_ROWS.signOut, label: 'Sign out…', disabled: false },
           ]
         : []),
     ],
-    [canCreate, showSettings],
+    [canCreate, showSettings, showAdmin],
   );
   const rows = useMemo(
     () => [...shown.map((community) => ({ id: community.id, label: community.name, disabled: false })), ...foot],
@@ -213,6 +219,14 @@ function Body({
             href={PROFILE_PATH}
             focus={list.rowFocus(FOOT_ROWS.profile)}
           />
+          {showAdmin && (
+            <ListRow
+              primary="Instance admin"
+              leading={<Icon name="Shield" />}
+              href={ADMIN_PATH}
+              focus={list.rowFocus(FOOT_ROWS.admin)}
+            />
+          )}
           <ListRow
             primary="Sign out…"
             leading={<Icon name="LogOut" />}
@@ -341,6 +355,7 @@ export function AllCommunitiesSheetConnected({ open, onClose, currentId }: AllCo
   }
   const { pictures, onUrl } = useCommunityPictures();
   const requestSignOut = useSignOutRequest();
+  const access = useInstanceAdminAccess();
 
   const items = useMemo<SheetCommunity[]>(
     () =>
@@ -398,6 +413,7 @@ export function AllCommunitiesSheetConnected({ open, onClose, currentId }: AllCo
         filter={filter}
         onFilterChange={setFilter}
         showSettings={range === 'phone'}
+        showAdmin={access.ready && hasInstanceAdmin(access)}
         notificationCount={notificationCount}
         onSignOut={requestSignOut}
         onActivate={onActivate}

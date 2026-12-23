@@ -23,6 +23,7 @@ import type { LoungeParams, RightPanel, ScreenChrome, StageChrome, StageScreen, 
 import { ScreenChromeContext, StageChromeContext } from '../screen';
 import { APP_LINKS, LoungeLinksContext } from '../links';
 import { SignOutConfirmHost } from '../pieces/signOutConfirm';
+import { ModerationHost } from '../pieces/moderation/ModerationHost';
 import { ShellDockConnected, type DockCurrent } from '../pieces/ShellDock';
 import { AllCommunitiesSheetConnected } from '../pieces/AllCommunitiesSheet';
 import { CommunityLeft } from '../pieces/community/CommunityLeft';
@@ -214,6 +215,7 @@ const ThreeIslandsBody = memo(function ThreeIslandsBody({
       <LoungeLinksContext value={screen.links ?? APP_LINKS}>
         {/* One sign-out question above the width switch: the controls that open it come and go with the width. */}
         <SignOutConfirmHost>
+          <ModerationHost>
           <div ref={rootRef} style={{ display: 'contents' }}>
           <ThreeIslands
             dock={
@@ -261,6 +263,7 @@ const ThreeIslandsBody = memo(function ThreeIslandsBody({
               once the call is actually up (shown, or joining): not while a call is on its way out. */}
           {stageHasCall && callShown && <VoiceDebugHost inCall />}
           <AllCommunitiesSheetConnected open={allOpen} onClose={() => setAllOpen(false)} currentId={communityId} />
+          </ModerationHost>
         </SignOutConfirmHost>
       </LoungeLinksContext>
     </ScreenChromeContext>

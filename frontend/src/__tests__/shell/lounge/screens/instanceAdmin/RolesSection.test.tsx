@@ -16,6 +16,8 @@ const role = (overrides: Partial<RoleDto> = {}): RoleDto => ({
   id: 'r-mod',
   name: 'Moderator',
   position: 1,
+  colour: null,
+  hoist: false,
   isDefault: false,
   createdAt: '2026-01-01T00:00:00.000Z',
   actions: ['BAN_USER'],

@@ -1592,6 +1592,20 @@ pub mod types {
     pub struct ChannelOverwritesDto {
         #[serde(rename = "channelId")]
         pub channel_id: ::std::string::String,
+        ///Whether the channel is private, as stored; see `expectedIsPrivate`. Absent from older servers.
+        #[serde(
+            rename = "isPrivate",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub is_private: ::std::option::Option<bool>,
+        ///For a channel that is not private: how many people on its member list see it now, and so stay on the list if it is made private. Returned for one channel, not by the community listing.
+        #[serde(
+            rename = "keptOnListCount",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub kept_on_list_count: ::std::option::Option<i64>,
         ///The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says.
         #[serde(
             rename = "overridableActions",
@@ -4402,8 +4416,16 @@ pub mod types {
     pub struct ManagedChannelDto {
         #[serde(rename = "channelId")]
         pub channel_id: ::std::string::String,
+        ///Whether the channel is private, as stored; see `expectedIsPrivate`. Absent from older servers.
         #[serde(rename = "isPrivate")]
         pub is_private: bool,
+        ///For a channel that is not private: how many people on its member list see it now, and so stay on the list if it is made private. Returned for one channel, not by the community listing.
+        #[serde(
+            rename = "keptOnListCount",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub kept_on_list_count: ::std::option::Option<i64>,
         pub name: ::std::string::String,
         ///The actions this server accepts in an overwrite. Returned for one channel, not by the community listing; absent from older servers. A channel's View (READ_CHANNEL) entries can be edited only when READ_CHANNEL is listed; without it, offer no View controls, whatever `includesView` says.
         #[serde(
@@ -5629,6 +5651,13 @@ pub mod types {
     ///`ReplaceChannelOverwritesDto`
     #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
     pub struct ReplaceChannelOverwritesDto {
+        ///The `isPrivate` the editor started from. If the channel's privacy has changed since, the save is refused with 409.
+        #[serde(
+            rename = "expectedIsPrivate",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub expected_is_private: ::std::option::Option<bool>,
         ///The `revision` the editor started from. If what is stored has changed since, the save is refused with 409.
         #[serde(
             rename = "expectedRevision",
@@ -5643,6 +5672,13 @@ pub mod types {
             default
         )]
         pub includes_view: ::std::option::Option<bool>,
+        ///Makes the channel private or public in the same transaction as the overwrites. Changing it needs what PATCH /channels/:id needs to change it; if anything is refused, nothing is saved.
+        #[serde(
+            rename = "isPrivate",
+            skip_serializing_if = "::std::option::Option::is_none",
+            default
+        )]
+        pub is_private: ::std::option::Option<bool>,
         pub overwrites: ::std::vec::Vec<ReplaceOverwriteInputDto>,
         pub preset: semaphore_wire::enums::ChannelPreset,
     }

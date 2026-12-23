@@ -24,6 +24,7 @@ import {
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { moderationControllerBanUserMutation } from "../../api-client/@tanstack/react-query.gen";
 import { invalidateModerationQueries, invalidateMemberQueries } from "../../utils/queryInvalidation";
+import { BAN_DURATIONS, DEFAULT_BAN_SECONDS } from "../../utils/moderationDurations";
 
 interface BanDialogProps {
   open: boolean;
@@ -32,14 +33,6 @@ interface BanDialogProps {
   userId: string;
   userName: string;
 }
-
-const DURATION_OPTIONS = [
-  { label: "1 hour", value: 60 * 60 },
-  { label: "1 day", value: 24 * 60 * 60 },
-  { label: "1 week", value: 7 * 24 * 60 * 60 },
-  { label: "1 month", value: 30 * 24 * 60 * 60 },
-  { label: "Permanent", value: 0 },
-];
 
 const BanDialog: React.FC<BanDialogProps> = ({
   open,
@@ -50,7 +43,7 @@ const BanDialog: React.FC<BanDialogProps> = ({
 }) => {
   const [reason, setReason] = useState("");
   const [durationType, setDurationType] = useState<"temporary" | "permanent">("permanent");
-  const [durationSeconds, setDurationSeconds] = useState(24 * 60 * 60); // Default 1 day
+  const [durationSeconds, setDurationSeconds] = useState(DEFAULT_BAN_SECONDS);
   const [error, setError] = useState<string | null>(null);
 
   const queryClient = useQueryClient();
@@ -89,7 +82,7 @@ const BanDialog: React.FC<BanDialogProps> = ({
   const handleClose = () => {
     setReason("");
     setDurationType("permanent");
-    setDurationSeconds(24 * 60 * 60);
+    setDurationSeconds(DEFAULT_BAN_SECONDS);
     setError(null);
     onClose();
   };
@@ -149,7 +142,7 @@ const BanDialog: React.FC<BanDialogProps> = ({
                 value={durationSeconds}
                 onChange={(e) => setDurationSeconds(Number(e.target.value))}
               >
-                {DURATION_OPTIONS.filter(opt => opt.value > 0).map((option) => (
+                {BAN_DURATIONS.map((option) => (
                   <FormControlLabel
                     key={option.value}
                     value={option.value}

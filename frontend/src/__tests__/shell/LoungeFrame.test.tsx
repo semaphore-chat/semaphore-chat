@@ -184,7 +184,7 @@ function Handles() {
 /** AppShell's switch, reduced: the new shell for a registered path, a stand-in for the old shell otherwise. */
 function Switch({ routes }: { routes: LoungeRoute[] }) {
   const { pathname } = useLocation();
-  const choice = useMemo(() => chooseShell({ pathname, enabled: true, width: 'wide', routes }), [pathname, routes]);
+  const choice = useMemo(() => chooseShell({ pathname, enabled: true, fixtures: true, width: 'wide', routes }), [pathname, routes]);
   return choice.kind === 'lounge' ? <LoungeRoot choice={choice} /> : <div data-testid="classic-shell" />;
 }
 

@@ -7,9 +7,9 @@
  * The draft starts from the channel as it was when the editor opened (and the preset as it loads, following reloads
  * until the user edits it), and only what differs from that is sent: a rename or preset change someone else makes meanwhile is not undone by fields this
  * user did not touch. The privacy it started from is the one stored with the permissions, and an untouched switch
- * follows it. Mount it with a fresh `key` each time it opens (`useChannelEditor`).
+ * follows it. A save refused because someone else changed the permissions keeps both changes (`rebaseDraft`). Mount it with a fresh `key` each time it opens (`useChannelEditor`).
  */
-import { useCallback, useId, useState, type JSX } from 'react';
+import { useCallback, useEffect, useId, useState, type JSX } from 'react';
 import { Alert, Button, Stack, Tabs, Text, TextField, tabElementId, useConfirmDestructive } from '../../../../kit';
 import {
   CHANNEL_NAME_MAX,
@@ -40,7 +40,7 @@ import { splitView } from '@semaphore-chat/shared';
 import { useCurrentUser } from '../../../../hooks/useCurrentUser';
 import { useChannelPermissions } from '../../../../hooks/useChannelPermissions';
 import type { Channel } from '../../../../types/channel.type';
-import { OVERWRITES_CHANGED_MESSAGE } from '../../../../utils/concurrentEdits';
+import { OVERWRITES_MERGED_MESSAGE, OVERWRITES_NOTHING_LEFT_MESSAGE } from '../../../../utils/concurrentEdits';
 import { getErrorMessage } from '../../../../utils/format';
 import { getHttpStatus } from '../../../../utils/httpError';
 import { logger } from '../../../../utils/logger';
@@ -101,6 +101,18 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
 
   const nameError = channelNameError(name);
   const { roles, actor } = presetData;
+  const storedRows = presetBase?.rows ?? NO_ROWS;
+  // A stored row for a role the list lacks: the role is newer than the list, so load it before permissions are saved
+  const unknownRoles = storedRows
+    .filter((row) => row.targetType === 'ROLE' && !roles.some((role) => role.id === row.roleId))
+    .map((row) => row.roleId)
+    .join();
+  const { refetch } = presetData;
+  useEffect(() => {
+    if (unknownRoles !== '') refetch();
+    // Once for each set of missing roles (not for a new `refetch`)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [unknownRoles]);
   const viewSupported = presetData.overridableActions?.includes(VIEW) === true;
   // From the permissions once loaded; an older server does not say, so then as the editor opened
   const basePrivate = presetBase?.isPrivate ?? base.isPrivate;
@@ -111,11 +123,12 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
     { name, isPrivate: privacyChanged && !viewSupported ? isPrivate : basePrivate },
     { name: base.name, isPrivate: basePrivate },
   );
-  const storedRows = presetBase?.rows ?? NO_ROWS;
   const presetDirty =
     managePermissions && preset !== null && presetBase !== null && accessChanged(preset, presetBase.stored, storedRows, roles, actor);
   const permissionsDirty = presetDirty || (viewSupported && privacyChanged);
   const dirty = body !== null || permissionsDirty;
+  // Saving permissions now would leave the unknown role's row out; a rename alone is fine
+  const roleLoading = unknownRoles !== '' && permissionsDirty;
 
   // The server refuses a save that would hide the channel from the person saving: say so instead.
   const { user } = useCurrentUser();
@@ -164,6 +177,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
       setTab('general');
       return;
     }
+    if (roleLoading) return;
     const change =
       permissionsDirty && drafted !== null
         ? {
@@ -190,8 +204,8 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
         const latest = await presetData.reload();
         setTab('permissions');
         if (latest !== null) {
-          // What this user did not touch follows theirs
-          if (preset !== null && presetBase !== null) setPreset(rebaseDraft(preset, presetBase, latest));
+          // What this user changed, on top of theirs
+          if (preset !== null && presetBase !== null) setPreset(rebaseDraft(preset, { ...presetBase, roles }, latest, actor));
           // The draft stays, so it no longer follows reloads.
           setPresetTouched(true);
           setPresetBase(latest);
@@ -214,6 +228,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
   const useTheirs = () => {
     if (presetBase === null) return;
     setPreset(accessDraftFrom(presetBase.stored, storedRows));
+    setPrivacy(null);
     setPresetTouched(false);
     setConflict(false);
   };
@@ -283,7 +298,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             <Button variant="ghost" onClick={close} disabled={saving}>
               Cancel
             </Button>
-            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut}>
+            <Button variant="primary" onClick={() => void submit()} loading={saving} disabled={!dirty || locksOut || roleLoading}>
               Save changes
             </Button>
           </>
@@ -299,6 +314,13 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
               You wouldn&apos;t be able to see this channel any more. Keep a role of yours allowed to view it.
             </Alert>
           )}
+          {roleLoading && (
+            <div ref={showFailure}>
+              <Alert severity="danger" action={{ label: 'Try again', onClick: presetData.refetch }}>
+                A new role is still loading.
+              </Alert>
+            </div>
+          )}
           {failure !== null && (
             <div ref={showFailure}>
               <Alert severity="danger">{failure}</Alert>
@@ -308,7 +330,7 @@ export function EditChannelDialog({ channel, open, onClose, webhooks }: EditChan
             <div ref={showFailure}>
               <Alert severity="danger" action={{ label: 'Use theirs', onClick: useTheirs }}>
                 <Stack gap="xs">
-                  <Text as="p">{OVERWRITES_CHANGED_MESSAGE}</Text>
+                  <Text as="p">{dirty ? OVERWRITES_MERGED_MESSAGE : OVERWRITES_NOTHING_LEFT_MESSAGE}</Text>
                   <Text variant="section" as="p">
                     Now saved:
                   </Text>

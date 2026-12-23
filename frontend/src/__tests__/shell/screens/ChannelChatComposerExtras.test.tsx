@@ -138,6 +138,7 @@ function makeConversation(orderedMessages: Message[]): Conversation {
     me: 'me',
     orderedMessages,
     isLoading: false,
+    reachesPresent: true,
     error: null,
     listRef: { current: null },
     list: {

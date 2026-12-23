@@ -1,0 +1,231 @@
+/**
+ * The new design's capture dialog (on `useReplayCapture`): what it sends, what it refuses, how a busy server and a
+ * failed capture read, what a DM call leaves out, and that a trim waits for its preview.
+ */
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { delay, http, HttpResponse } from 'msw';
+import { server } from '../../../msw/server';
+import CaptureDialog from '../../../../shell/lounge/pieces/replay/CaptureDialog';
+import { resetClipJobs } from '../../../../data/replayClipJobs';
+import { API, renderInKit } from './replaySetup';
+
+const layout = vi.hoisted(() => ({ range: 'wide' as 'phone' | 'wide' }));
+vi.mock('../../../../kit', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../../kit')>()),
+  useWidthRange: () => layout.range,
+}));
+vi.mock('../../../../api-client/client.gen', async (importOriginal) => {
+  const { createClient, createConfig } = await import('../../../../api-client/client');
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    client: createClient(createConfig({ baseUrl: 'http://localhost:3000' })),
+  };
+});
+vi.mock('../../../../utils/tokenService', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  getAccessToken: () => 'access-token',
+}));
+
+let sent: unknown[];
+
+beforeEach(() => {
+  resetClipJobs();
+  layout.range = 'wide';
+  sent = [];
+  server.use(
+    http.post(`${API}/livekit/replay/capture-async`, async ({ request }) => {
+      sent.push(await request.json());
+      return HttpResponse.json({ jobId: 'job-1' }, { status: 202 });
+    }),
+  );
+});
+
+function open(props: { communityId?: string } = { communityId: 'c-1' }) {
+  const onClose = vi.fn();
+  const view = renderInKit(<CaptureDialog open communityId={props.communityId} onClose={onClose} />);
+  return { ...view, onClose };
+}
+
+const capture = () => screen.getByRole('button', { name: 'Capture' });
+
+describe('CaptureDialog', () => {
+  it('saves the last five minutes to the library by default', async () => {
+    const { user, onClose } = open();
+    expect(screen.getByRole('radio', { name: '5 min' })).toBeChecked();
+    await user.click(capture());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent).toEqual([{ durationMinutes: 5, destination: 'library' }]);
+    expect(await screen.findByText(/Making your clip/)).toBeInTheDocument();
+  });
+
+  it('sends the chosen length to the chosen text channel, and refuses without one', async () => {
+    server.use(
+      http.get(`${API}/channels/community/:id`, () =>
+        HttpResponse.json([
+          { id: 'ch-1', name: 'general', type: 'TEXT' },
+          { id: 'vc-1', name: 'Lobby', type: 'VOICE' },
+        ]),
+      ),
+    );
+    const { user, onClose } = open();
+    await user.click(screen.getByRole('radio', { name: '10 min' }));
+    await user.click(screen.getByRole('radio', { name: 'Share to channel' }));
+    await user.click(capture());
+    expect(await screen.findByText('Please select a channel')).toBeInTheDocument();
+    expect(sent).toEqual([]);
+
+    await user.click(screen.getByRole('combobox', { name: 'Select Channel' }));
+    expect(screen.queryByRole('option', { name: '#Lobby' })).not.toBeInTheDocument();
+    await user.click(await screen.findByRole('option', { name: '#general' }));
+    await user.click(capture());
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(sent).toEqual([{ durationMinutes: 10, destination: 'channel', targetChannelId: 'ch-1' }]);
+  });
+
+  it('offers no channel in a DM call', () => {
+    open({ communityId: undefined });
+    expect(screen.queryByRole('radio', { name: 'Share to channel' })).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Share to DM' })).toBeInTheDocument();
+  });
+
+  it("shows why a capture failed (nothing is being recorded) and stays open", async () => {
+    server.use(
+      http.post(`${API}/livekit/replay/capture-async`, () =>
+        HttpResponse.json({ statusCode: 404, message: 'No active replay session' }, { status: 404 }),
+      ),
+    );
+    const { user, onClose } = open();
+    await user.click(capture());
+    expect(await screen.findByText('No active replay session')).toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(capture()).toBeEnabled();
+  });
+
+  it('waits while the request is out: the button is busy and Cancel is off', async () => {
+    server.use(
+      http.post(`${API}/livekit/replay/capture-async`, async () => {
+        await delay('infinite');
+        return HttpResponse.json({});
+      }),
+    );
+    const { user } = open();
+    await user.click(capture());
+    expect(await screen.findByRole('button', { name: /Capturing/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+  });
+
+  describe('a busy server', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it('says so, waits and tries once more', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true });
+      let tries = 0;
+      server.use(
+        http.post(`${API}/livekit/replay/capture-async`, () => {
+          tries += 1;
+          return tries === 1
+            ? HttpResponse.json({ statusCode: 503, message: 'Replay is busy' }, { status: 503, headers: { 'Retry-After': '1' } })
+            : HttpResponse.json({ jobId: 'job-2' }, { status: 202 });
+        }),
+      );
+      const { user, onClose } = open();
+      await user.click(capture());
+      expect(await screen.findByText('Replay is busy, try again in a moment.')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(1100);
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(tries).toBe(2);
+    });
+  });
+
+  it('keeps Capture off until the trim has a preview', async () => {
+    server.use(
+      http.get(`${API}/livekit/replay/session-info`, async () => {
+        await delay('infinite');
+        return HttpResponse.json({});
+      }),
+    );
+    const { user } = open();
+    await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+    expect(await screen.findByRole('status', { name: 'Loading replay preview' })).toBeInTheDocument();
+    expect(capture()).toBeDisabled();
+    // A preset turns the trim off again.
+    await user.click(screen.getByRole('radio', { name: '2 min' }));
+    expect(capture()).toBeEnabled();
+  });
+
+  describe('a custom trim of a recording with a fraction of a second', () => {
+    function serveBuffer(durationSeconds: number) {
+      const snapshots = { taken: 0 };
+      server.use(
+        http.get(`${API}/livekit/replay/session-info`, () => HttpResponse.json({ hasActiveSession: true })),
+        http.post(`${API}/livekit/replay/preview/snapshot`, () => {
+          snapshots.taken += 1;
+          return HttpResponse.json({ snapshotId: 'snap-1', durationSeconds, bufferStartTime: new Date(0).toISOString() });
+        }),
+      );
+      return snapshots;
+    }
+
+    // The server takes whole seconds only, and none past the end of the recording.
+    it.each([183.42, 183.6])('sends whole seconds for a buffer of %s s', async (length) => {
+      serveBuffer(length);
+      const { user, onClose } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      await screen.findByRole('slider', { name: 'End' });
+      await user.click(capture());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(sent).toEqual([{ startSeconds: 123, endSeconds: 183, destination: 'library', snapshotId: 'snap-1' }]);
+    });
+
+    it('sends the moved range, End dragged all the way right', async () => {
+      serveBuffer(183.6);
+      const { user, onClose } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
+      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '100' } });
+      fireEvent.change(screen.getByRole('slider', { name: 'End' }), { target: { value: '184' } });
+      await user.click(capture());
+      await waitFor(() => expect(onClose).toHaveBeenCalled());
+      expect(sent).toEqual([{ startSeconds: 10, endSeconds: 183, destination: 'library', snapshotId: 'snap-1' }]);
+    });
+
+    it('downloads with whole seconds', async () => {
+      serveBuffer(183.42);
+      const asked: string[] = [];
+      server.use(
+        http.get(`${API}/livekit/replay/stream`, ({ request }) => {
+          asked.push(new URL(request.url).search);
+          return HttpResponse.json({ message: 'stop here' }, { status: 400 });
+        }),
+      );
+      const { user } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      await screen.findByRole('slider', { name: 'End' });
+      await user.click(screen.getByRole('radio', { name: 'Download only' }));
+      await user.click(capture());
+      await waitFor(() => expect(asked).toEqual(['?startSeconds=123&endSeconds=183']));
+    });
+
+    it('under a second of recording is still warming up: nothing to capture yet', async () => {
+      const snapshots = serveBuffer(0.6);
+      const { user } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      expect(await screen.findByText(/Getting your replay ready/)).toBeInTheDocument();
+      expect(snapshots.taken).toBeGreaterThan(0);
+      expect(capture()).toBeDisabled();
+    });
+
+    it('keeps the trim when the window crosses the phone width', async () => {
+      const snapshots = serveBuffer(120);
+      const { user } = open();
+      await user.click(screen.getByRole('button', { name: 'Custom Trim' }));
+      fireEvent.change(await screen.findByRole('slider', { name: 'Start' }), { target: { value: '10' } });
+      layout.range = 'phone';
+      // Any state change renders the dialog again.
+      await user.click(screen.getByRole('radio', { name: 'Download only' }));
+      expect(screen.getByRole('slider', { name: 'Start' })).toHaveValue('10');
+      expect(snapshots.taken).toBe(1);
+    });
+  });
+});
