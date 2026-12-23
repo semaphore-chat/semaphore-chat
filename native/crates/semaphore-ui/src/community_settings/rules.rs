@@ -280,106 +280,19 @@ impl ExpiryPreset {
     }
 }
 
-/// A typed expiry, "2026-12-31 18:30", read in `time`'s zone: the milliseconds, if it is after
-/// `now_ms`. A date alone means the end of that day (23:59). A time the clocks skip or repeat
-/// (daylight saving) takes the later instant of a gap and the earlier of a repeat.
-pub fn parse_expiry(typed: &str, time: &TimeFormat, now_ms: i64) -> Result<i64, String> {
-    const SHAPE: &str = "Use a date like 2026-12-31, or 2026-12-31 18:30";
-    let number = |text: &str, digits: std::ops::RangeInclusive<usize>| -> Option<i16> {
-        (digits.contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_digit()))
-            .then(|| text.parse().ok())
-            .flatten()
-    };
-    let typed = typed.trim();
-    if typed.is_empty() {
-        return Err("Enter a date".into());
-    }
-    let (date, clock) = match typed.split_once([' ', 'T']) {
-        Some((date, clock)) => (date, Some(clock.trim())),
-        None => (typed, None),
-    };
-    let mut parts = date.split('-');
-    let (Some(year), Some(month), Some(day), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return Err(SHAPE.into());
-    };
-    let (Some(year), Some(month), Some(day)) = (
-        number(year, 4..=4),
-        number(month, 1..=2),
-        number(day, 1..=2),
-    ) else {
-        return Err(SHAPE.into());
-    };
-    let (hour, minute) = match clock {
-        None => (23, 59),
-        Some(clock) => {
-            let Some((hour, minute)) = clock
-                .split_once(':')
-                .and_then(|(hour, minute)| Some((number(hour, 1..=2)?, number(minute, 2..=2)?)))
-            else {
-                return Err(SHAPE.into());
-            };
-            (hour, minute)
-        }
-    };
-    let date = jiff::civil::Date::new(year, month as i8, day as i8)
-        .map_err(|_| "That date doesn't exist".to_owned())?;
-    let clock = jiff::civil::Time::new(hour as i8, minute as i8, 0, 0)
-        .map_err(|_| "That time doesn't exist".to_owned())?;
-    let until = date
-        .to_datetime(clock)
-        .to_zoned(time.time_zone())
-        .map_err(|_| "That date is too far away".to_owned())?
-        .timestamp()
-        .as_millisecond();
-    if until <= now_ms {
-        return Err("Choose a time in the future".into());
-    }
-    Ok(until)
-}
+use semaphore_core::invites::InviteFacts;
+pub use semaphore_core::invites::InviteStatus;
 
-/// The chip on an invite row.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InviteStatus {
-    Active,
-    Expired,
-    MaxedOut,
-    Disabled,
-}
-
-impl InviteStatus {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Active => "Active",
-            Self::Expired => "Expired",
-            Self::MaxedOut => "Max Uses Reached",
-            Self::Disabled => "Disabled",
-        }
-    }
-}
-
-/// `InviteManagement`: expired (strictly after `valid_until`) wins, then used up, then disabled.
+/// The chip a community invite row shows.
 pub fn invite_status(invite: &InviteRow, now_ms: i64) -> InviteStatus {
-    if invite.valid_until_ms.is_some_and(|until| now_ms > until) {
-        InviteStatus::Expired
-    } else if invite
-        .max_uses
-        .is_some_and(|max| max > 0 && invite.uses >= max)
-    {
-        InviteStatus::MaxedOut
-    } else if invite.disabled {
-        InviteStatus::Disabled
-    } else {
-        InviteStatus::Active
-    }
+    InviteFacts::from(invite).status(now_ms)
 }
 
 /// "Uses: 3/10", or "Uses: 3" without a limit.
-pub fn uses_label(invite: &InviteRow) -> String {
-    match invite.max_uses {
-        Some(max) if max > 0 => format!("Uses: {}/{max}", invite.uses),
-        _ => format!("Uses: {}", invite.uses),
+pub fn uses_label(uses: u32, max_uses: Option<u32>) -> String {
+    match max_uses {
+        Some(max) if max > 0 => format!("Uses: {uses}/{max}"),
+        _ => format!("Uses: {uses}"),
     }
 }
 

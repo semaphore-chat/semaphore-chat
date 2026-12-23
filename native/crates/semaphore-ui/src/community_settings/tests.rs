@@ -407,9 +407,9 @@ fn an_invite_is_expired_used_up_disabled_or_active() {
     ] {
         assert_eq!(invite_status(&row, now), want, "{row:?}");
     }
-    assert_eq!(uses_label(&invite(3, Some(10), None, false)), "Uses: 3/10");
-    assert_eq!(uses_label(&invite(3, None, None, false)), "Uses: 3");
-    assert_eq!(uses_label(&invite(3, Some(0), None, false)), "Uses: 3");
+    assert_eq!(uses_label(3, Some(10)), "Uses: 3/10");
+    assert_eq!(uses_label(3, None), "Uses: 3");
+    assert_eq!(uses_label(3, Some(0)), "Uses: 3");
 }
 
 #[test]

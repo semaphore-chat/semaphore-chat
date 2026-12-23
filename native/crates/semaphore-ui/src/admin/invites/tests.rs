@@ -41,7 +41,7 @@ fn create_may_pick_no_community(cx: &mut TestAppContext) {
     );
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: Vec::new(),
             max_uses: None,
@@ -60,7 +60,7 @@ fn create_with_a_community_picked_has_no_note(cx: &mut TestAppContext) {
     assert!(!rig.has(cx, "admin-invites-no-community"));
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: vec!["c-nightowl".into()],
             max_uses: None,
@@ -86,7 +86,7 @@ fn create_with_no_communities_at_all_sends_none(cx: &mut TestAppContext) {
     );
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: Vec::new(),
             max_uses: None,
@@ -107,7 +107,7 @@ fn mark_copied_marks_that_invite_as_copied(cx: &mut TestAppContext) {
         view.update(cx, |page, cx| page.mark_copied("aB3x9Q", cx))
     });
     assert_eq!(copied(&rig, cx).as_deref(), Some("aB3x9Q"));
-    assert!(rig.events().is_empty(), "marking sends nothing");
+    assert!(sent(&rig).is_empty(), "marking sends nothing");
 }
 
 #[gpui_kit::test]
@@ -127,7 +127,7 @@ fn create_sends_the_draft(cx: &mut TestAppContext) {
     });
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: vec!["c-northwind".into(), "c-riverside".into()],
             max_uses: Some(5),
@@ -141,7 +141,7 @@ fn copy_link_uses_the_base(cx: &mut TestAppContext) {
     let rig = invites_rig(cx, owner(), ready());
     rig.click(cx, "admin-invites-copy-aB3x9Q");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::CopyLink {
             url: "https://chat.example.com/#/join/aB3x9Q".into()
         }]
@@ -152,14 +152,14 @@ fn copy_link_uses_the_base(cx: &mut TestAppContext) {
 fn delete_confirm_sends_delete(cx: &mut TestAppContext) {
     let rig = invites_rig(cx, owner(), ready());
     rig.click(cx, "admin-invites-delete-fr33Pass");
-    assert!(rig.events().is_empty(), "asks first");
+    assert!(sent(&rig).is_empty(), "asks first");
     assert!(rig.has(cx, "admin-invites-delete-confirm"));
     rig.click(cx, "admin-invites-delete-cancel");
-    assert!(rig.events().is_empty());
+    assert!(sent(&rig).is_empty());
     rig.click(cx, "admin-invites-delete-fr33Pass");
     rig.click(cx, "admin-invites-delete-confirm");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Delete {
             code: "fr33Pass".into()
         }]
@@ -171,11 +171,11 @@ fn controls_follow_the_caps(cx: &mut TestAppContext) {
     let rig = invites_rig(cx, reader(), ready());
     assert!(rig.has(cx, "admin-invites-create-locked"));
     rig.click(cx, "admin-invites-create");
-    assert!(rig.events().is_empty());
+    assert!(sent(&rig).is_empty());
     assert!(!rig.has(cx, "admin-invites-create-submit"));
 
     rig.click(cx, "admin-invites-delete-aB3x9Q");
-    assert!(rig.events().is_empty());
+    assert!(sent(&rig).is_empty());
     assert!(!rig.has(cx, "admin-invites-delete-confirm"));
 
     let rig = invites_rig(cx, InstanceAdminCaps::default(), ready());
@@ -187,7 +187,7 @@ fn controls_follow_the_caps(cx: &mut TestAppContext) {
 fn a_failed_read_asks_again(cx: &mut TestAppContext) {
     let rig = invites_rig(cx, owner(), view(failed(), Vec::new(), AdminOp::default()));
     rig.click(cx, "admin-invites-retry");
-    assert_eq!(rig.events(), [super::InstanceInvitesEvent::Retry]);
+    assert_eq!(sent(&rig), [super::InstanceInvitesEvent::Retry]);
 }
 
 /// A create that fails stays in the form, beside the button that sent it.
@@ -247,7 +247,7 @@ fn while_the_communities_load_the_dialog_shows_the_loading_state_and_waits(
     assert!(rig.has(cx, "admin-invites-communities-loading"));
     assert!(!rig.has(cx, "admin-invites-communities-empty"));
     rig.click(cx, "admin-invites-create-submit");
-    assert!(rig.events().is_empty(), "Create is off until they are read");
+    assert!(sent(&rig).is_empty(), "Create is off until they are read");
 }
 
 #[gpui_kit::test]
@@ -258,7 +258,7 @@ fn communities_that_failed_to_load_say_so_and_create_still_works(cx: &mut TestAp
     assert!(!rig.has(cx, "admin-invites-communities-loading"));
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: Vec::new(),
             max_uses: None,
@@ -275,7 +275,7 @@ fn communities_that_arrive_while_the_dialog_is_open_get_the_default_picks(cx: &m
     assert!(!rig.has(cx, "admin-invites-communities-loading"));
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: vec![
                 "c-northwind".into(),
@@ -299,7 +299,7 @@ fn communities_that_arrive_late_keep_what_the_person_picked(cx: &mut TestAppCont
     arrives(&rig, cx);
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [super::InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: vec!["c-nightowl".into()],
             max_uses: None,
@@ -309,12 +309,34 @@ fn communities_that_arrive_late_keep_what_the_person_picked(cx: &mut TestAppCont
 }
 
 use super::InstanceInvitesEvent as E;
-use crate::community_settings::rules::parse_expiry;
 use crate::messages::TimeFormat;
 use gpui_kit::Window;
 use gpui_kit::component::select::SelectEvent;
 use gpui_kit::test::TestWindowExt as _;
-use jiff::tz::Offset;
+
+/// What the page asked the app to do, without its "the create dialog opened".
+fn sent(rig: &Rig<InstanceInvitesPage, E>) -> Vec<E> {
+    let mut events = rig.events();
+    events.retain(|event| *event != E::OpenCreate);
+    events
+}
+
+#[gpui_kit::test]
+fn communities_are_asked_for_when_the_dialog_opens_and_not_before(cx: &mut TestAppContext) {
+    let rig = invites_rig(cx, owner(), ready());
+    assert!(rig.events().is_empty());
+    rig.click(cx, "admin-invites-create");
+    assert_eq!(rig.events(), [E::OpenCreate]);
+}
+
+/// The words under the "Expires on" field.
+fn hint(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext) -> String {
+    rig.with(cx, |_, window, _| {
+        let field = gpui_kit::ElementId::from("admin-invites-expires-on");
+        let id = gpui_kit::ElementId::NamedChild(std::sync::Arc::new(field), "message".into());
+        window.find(id).label().unwrap_or_default().to_owned()
+    })
+}
 
 fn press(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext, key: &str) {
     let key = key.to_owned();
@@ -335,70 +357,24 @@ fn type_expiry(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext, typed
 /// 2026-12-31 23:59 UTC.
 const YEAR_END: i64 = 1_798_761_540_000;
 
-#[test]
-fn a_date_alone_lasts_to_the_end_of_that_day_in_the_users_zone() {
-    let utc = TimeFormat::fixed(0);
-    assert_eq!(parse_expiry("2026-12-31", &utc, 0), Ok(YEAR_END));
-    assert_eq!(parse_expiry("  2026-12-31 23:59 ", &utc, 0), Ok(YEAR_END));
-    assert_eq!(parse_expiry("2026-12-31T23:59", &utc, 0), Ok(YEAR_END));
-    let mut east = TimeFormat::fixed(0);
-    east.zone = Offset::from_hours(2).ok();
-    assert_eq!(
-        parse_expiry("2026-12-31", &east, 0),
-        Ok(YEAR_END - 2 * 60 * 60 * 1000)
-    );
-    let mut west = TimeFormat::fixed(0);
-    west.zone = Offset::from_hours(-5).ok();
-    assert_eq!(
-        parse_expiry("2026-12-31", &west, 0),
-        Ok(YEAR_END + 5 * 60 * 60 * 1000)
-    );
-}
-
-#[test]
-fn an_expiry_must_be_a_real_date_in_the_future() {
-    let utc = TimeFormat::fixed(0);
-    for typed in [
-        "",
-        "tomorrow",
-        "31/12/2026",
-        "2026-12",
-        "26-12-31",
-        "2026-12-31 7",
-        "2026-12-31 18:3",
-        "2026-12-31-01",
-        "+2026-12-31",
-        "2026-02-29",
-        "2026-13-01",
-        "2026-12-31 24:00",
-        "2026-12-31 12:60",
-    ] {
-        assert!(parse_expiry(typed, &utc, 0).is_err(), "{typed:?}");
-    }
-    assert!(parse_expiry("2028-02-29", &utc, 0).is_ok(), "a leap day");
-    // The limit is strictly after now, to the minute.
-    let now = YEAR_END;
-    assert_eq!(
-        parse_expiry("2026-12-31 23:59", &utc, now),
-        Err("Choose a time in the future".into())
-    );
-    assert_eq!(parse_expiry("2026-12-31 23:59", &utc, now - 1), Ok(now));
-    assert!(parse_expiry("2026-12-30", &utc, now).is_err());
-}
-
 #[gpui_kit::test]
 fn an_exact_date_is_what_create_sends(cx: &mut TestAppContext) {
     // Tall enough for the dialog with its date field: a shorter window scrolls the dialog.
     let rig = tall_rig(cx);
     rig.click(cx, "admin-invites-create");
     rig.click(cx, "admin-invites-expiry-exact");
-    // Nothing typed: nothing sent.
+    // Nothing typed: nothing sent, and the field says why.
+    assert_eq!(
+        hint(&rig, cx),
+        "Your local time. A date alone lasts to the end of that day."
+    );
     rig.click(cx, "admin-invites-create-submit");
-    assert!(rig.events().is_empty());
+    assert!(sent(&rig).is_empty());
+    assert_eq!(hint(&rig, cx), "Enter a date");
     type_expiry(&rig, cx, "2026-12-31");
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [E::Create(InstanceInviteDraft {
             community_ids: Vec::new(),
             max_uses: None,
@@ -413,11 +389,11 @@ fn a_past_date_sends_nothing_and_a_preset_takes_over(cx: &mut TestAppContext) {
     rig.click(cx, "admin-invites-create");
     type_expiry(&rig, cx, "1960-01-01");
     rig.click(cx, "admin-invites-create-submit");
-    assert!(rig.events().is_empty());
+    assert!(sent(&rig).is_empty());
     rig.click(cx, "admin-invites-expiry-never");
     assert!(!rig.has(cx, "admin-invites-expires-on"));
     rig.click(cx, "admin-invites-create-submit");
-    assert_eq!(rig.events().len(), 1);
+    assert_eq!(sent(&rig).len(), 1);
 }
 
 #[gpui_kit::test]
@@ -450,7 +426,7 @@ fn communities_the_user_cant_invite_to_cant_be_ticked(cx: &mut TestAppContext) {
     rig.click(cx, "admin-invites-community-c-nightowl");
     rig.click(cx, "admin-invites-create-submit");
     assert_eq!(
-        rig.events(),
+        sent(&rig),
         [E::Create(InstanceInviteDraft {
             community_ids: vec![
                 "c-northwind".into(),
@@ -493,6 +469,7 @@ fn the_filters_narrow_the_list(cx: &mut TestAppContext) {
     for (status, want) in [
         ("Active", vec!["aB3x9Q", "fr33Pass"]),
         ("Expired", vec!["oldLink"]),
+        ("Max Uses Reached", vec!["fullUp"]),
         ("Disabled", vec!["paused"]),
     ] {
         pick(&rig, cx, false, status);
@@ -513,15 +490,20 @@ fn the_filters_narrow_the_list(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_filter_is_picked_from_the_keyboard(cx: &mut TestAppContext) {
-    let rig = lone_filter_rig(cx);
-    rig.with(cx, |view, window, cx| {
-        let focus = view.read(cx).status_select.clone();
-        gpui_kit::Focusable::focus_handle(focus.read(cx), cx).focus(window, cx);
-    });
-    for key in ["enter", "down", "down", "enter"] {
-        press(&rig, cx, key);
+    // The list's rows in order: All, Active, Expired, Max Uses Reached, Disabled.
+    for (downs, want) in [(2, "oldLink"), (3, "fullUp")] {
+        let rig = lone_filter_rig(cx);
+        rig.with(cx, |view, window, cx| {
+            let focus = view.read(cx).status_select.clone();
+            gpui_kit::Focusable::focus_handle(focus.read(cx), cx).focus(window, cx);
+        });
+        press(&rig, cx, "enter");
+        for _ in 0..downs {
+            press(&rig, cx, "down");
+        }
+        press(&rig, cx, "enter");
+        assert_eq!(shown(&rig, cx), [want]);
     }
-    assert_eq!(shown(&rig, cx), ["oldLink"]);
 }
 
 /// The fixtures' five invites at the stories' clock, wide enough for every row.

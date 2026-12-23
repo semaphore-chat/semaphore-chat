@@ -14,6 +14,7 @@ use crate::panel::PanelClock;
 use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
 use gpui_kit::*;
+use semaphore_core::invites::{InviteStatus, InviteUsage};
 use semaphore_core::model::{
     AdminActionKind as K, AdminInvitesView, AdminOp, AdminPage, InstanceAdminCaps, LoadState,
 };
@@ -216,12 +217,28 @@ pub(super) fn stories() -> Vec<Story> {
         }),
         ("admin-invites-filtered", |_, w, cx| {
             build(owner(), ready(), w, cx, |page, window, cx| {
-                page.filter("Expired", "All", window, cx);
+                page.filter(Some(InviteStatus::Expired), None, window, cx);
             })
         }),
         ("admin-invites-filtered-none", |_, w, cx| {
             build(owner(), ready(), w, cx, |page, window, cx| {
-                page.filter("Disabled", "Exhausted", window, cx);
+                page.filter(
+                    Some(InviteStatus::Disabled),
+                    Some(InviteUsage::Exhausted),
+                    window,
+                    cx,
+                );
+            })
+        }),
+        ("admin-invites-filtered-used-up", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.filter(Some(InviteStatus::MaxedOut), None, window, cx);
+            })
+        }),
+        ("admin-invites-create-exact-empty-tried", |_, w, cx| {
+            build(owner(), ready(), w, cx, |page, window, cx| {
+                page.open_create("", ExpiryPreset::Never, true, window, cx);
+                page.type_expiry("", window, cx);
             })
         }),
         ("admin-invites-create-exact", |_, w, cx| {

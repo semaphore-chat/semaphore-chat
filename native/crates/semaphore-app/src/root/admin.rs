@@ -93,7 +93,8 @@ pub enum Feed {
     MyCommunities,
     /// `InstanceInvitesPage::set_view(core.admin_invites())`.
     Invites,
-    /// `InstanceInvitesPage::set_communities(core.communities())`: what an invite may add.
+    /// `InstanceInvitesPage::set_communities(core.communities())` and `set_refused`: what an
+    /// invite may add, while the create dialog is open.
     InviteCommunities,
     /// `InstanceRolesPage::set_view(core.instance_roles())`.
     Roles,
@@ -108,6 +109,10 @@ pub enum Feed {
 pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
     let page = open.page;
     let feed = match view {
+        // Who may invite where also turns on instance authority.
+        ViewKey::InstancePermissions if page == AdminPage::Invites => {
+            return vec![Feed::Caps, Feed::InviteCommunities];
+        }
         ViewKey::InstancePermissions => Feed::Caps,
         ViewKey::AdminDashboard if page == AdminPage::Dashboard => Feed::Dashboard,
         ViewKey::InstanceSettings if page == AdminPage::Settings => Feed::Settings,
@@ -172,10 +177,6 @@ pub fn opening(open: &OpenState) -> Vec<Feed> {
     });
     if open.page == AdminPage::Communities {
         feeds.push(Feed::MyCommunities);
-    }
-    if open.page == AdminPage::Invites {
-        // The create dialog's "Communities to Auto-Join".
-        feeds.push(Feed::InviteCommunities);
     }
     feeds
 }
@@ -585,21 +586,19 @@ impl AppRoot {
                     let Page::Invites(screen) = &page else {
                         continue;
                     };
-                    let communities = core.communities();
-                    let mut state = core.load_state(ViewKey::Communities);
-                    // Which ones this user may invite to, as far as their roles say: a read
-                    // still out holds the dialog, a failed one leaves the server to decide.
-                    let mut refused = Vec::new();
-                    for community in &communities {
-                        let permissions = core.community_permissions(community.id.clone());
-                        match permissions.state {
-                            LoadState::Loading => state = LoadState::Loading,
-                            LoadState::Ready if !permissions.caps.create_invite => {
-                                refused.push(community.id.clone());
-                            }
-                            _ => {}
-                        }
+                    // Asked only for the create dialog's "Communities to Auto-Join".
+                    if !screen.read(cx).creating() {
+                        continue;
                     }
+                    let communities = core.communities();
+                    let targets =
+                        core.invite_targets(communities.iter().map(|row| row.id.clone()).collect());
+                    // A read still out holds the dialog.
+                    let state = match targets.state {
+                        LoadState::Loading => LoadState::Loading,
+                        _ => core.load_state(ViewKey::Communities),
+                    };
+                    let refused = targets.refused;
                     screen.update(cx, |screen, cx| {
                         screen.set_refused(refused, cx);
                         screen.set_communities(communities, state, cx)
@@ -913,6 +912,9 @@ impl AppRoot {
             return;
         };
         match event.clone() {
+            InstanceInvitesEvent::OpenCreate => {
+                self.feed_admin_now(vec![Feed::InviteCommunities], cx)
+            }
             InstanceInvitesEvent::Create(draft) => {
                 // The new link goes to the clipboard when the create succeeds, if this page is
                 // still the one shown. The log never holds it.
@@ -1048,7 +1050,7 @@ impl AppRoot {
 #[cfg(test)]
 mod tests {
     // Not `super::*`: gpui_kit's glob brings its own `test` attribute.
-    use super::{AskedFilters, Feed, OpenState, ViewKey, feeds, link_to_copy};
+    use super::{AskedFilters, Feed, OpenState, ViewKey, feeds, link_to_copy, opening};
     use semaphore_core::model::{AdminPage, AdminUserQuery};
     use semaphore_core::platform::CoreError;
 
@@ -1153,7 +1155,6 @@ mod tests {
             AdminPage::Dashboard,
             AdminPage::Users,
             AdminPage::Communities,
-            AdminPage::Invites,
             AdminPage::Roles,
             AdminPage::Storage,
             AdminPage::Settings,
@@ -1164,6 +1165,18 @@ mod tests {
                 "{page:?}"
             );
         }
+    }
+
+    /// A change of instance authority changes who may invite where, not only the caps; and
+    /// opening the page reads nothing about communities (the create dialog asks).
+    #[test]
+    fn invite_communities_follow_instance_permissions_and_wait_for_the_dialog() {
+        let open = for_page(AdminPage::Invites);
+        assert_eq!(
+            feeds(&ViewKey::InstancePermissions, &open),
+            vec![Feed::Caps, Feed::InviteCommunities]
+        );
+        assert_eq!(opening(&open), vec![Feed::Caps, Feed::Invites]);
     }
 
     #[test]

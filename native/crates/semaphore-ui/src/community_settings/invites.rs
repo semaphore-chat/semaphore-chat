@@ -186,7 +186,7 @@ impl InvitesTab {
             &self.view.op,
             &act(AdminActionKind::DeleteInvite, Some(&code)),
         );
-        let mut details = vec![uses_label(invite)];
+        let mut details = vec![uses_label(invite.uses, invite.max_uses)];
         if let Some(until) = invite.valid_until_ms {
             details.push(format!("Expires: {}", date_label(&self.time, until)));
         }
