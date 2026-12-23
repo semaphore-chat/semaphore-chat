@@ -8297,6 +8297,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sys-locale",
  "tokio",
  "unicode-segmentation",
  "uuid",

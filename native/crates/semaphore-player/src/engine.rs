@@ -18,6 +18,9 @@
 //!   gets silence before it, and audio that comes earlier (overlapping that silence) loses the
 //!   overlap, so the sound always plays at its own timestamps. Audio-only media plays straight
 //!   through, as before.
+//! - **Speed.** The sound is stretched to it after resampling, keeping its pitch
+//!   ([`crate::tempo`]), and the clock maps what the device played back to media time. What is
+//!   already queued (under [`AUDIO_CAP`]) plays on at the old speed.
 //! - **Seek.** Each seek has a generation. The decoder goes to the keyframe before the target
 //!   and frames before it are dropped; the ring is flushed by the audio callback, which
 //!   acknowledges the generation, and nothing new is queued until it has. The first frame at the
@@ -35,6 +38,7 @@
 use crate::buffered::BufferedReport;
 use crate::resample::Resampler;
 use crate::segments::SegmentFetch;
+use crate::tempo::{Tempo, Timeline};
 use crate::{Error, Frame, Kind, Media, Nv12Image, Source};
 use rtrb::{Consumer, Producer, RingBuffer};
 use semaphore_core::player::{
@@ -137,6 +141,7 @@ enum Command {
     Play,
     Pause,
     Seek(Duration),
+    Speed(f32),
     Stop,
 }
 
@@ -315,6 +320,10 @@ impl MediaPlayer for Player {
     fn set_muted(&self, muted: bool) {
         self.controls.muted.store(muted, Ordering::Relaxed);
     }
+
+    fn set_speed(&self, speed: f32) {
+        let _ = self.commands.send(Command::Speed(speed));
+    }
 }
 
 impl Drop for Player {
@@ -440,6 +449,13 @@ struct Engine {
     resampler: Option<(u32, Resampler)>,
     converted: Vec<f32>,
     pending: VecDeque<i16>,
+    speed: f32,
+    /// Stretches the 48 kHz sound to `speed`, keeping its pitch.
+    tempo: Tempo,
+    stretched: Vec<f32>,
+    /// Sample frames put in `pending` since the last flush: what `timeline` counts in.
+    queued: u64,
+    timeline: Timeline,
     queue: VecDeque<Nv12Image>,
     spare: Vec<Nv12Image>,
     frame_duration: Duration,
@@ -508,6 +524,11 @@ impl Engine {
             resampler: None,
             converted: Vec::new(),
             pending: VecDeque::new(),
+            speed: 1.0,
+            tempo: Tempo::new(channels, 1.0),
+            stretched: Vec::new(),
+            queued: 0,
+            timeline: Timeline::new(1.0),
             queue: VecDeque::new(),
             spare: Vec::new(),
             frame_duration: DEFAULT_FRAME,
@@ -568,8 +589,62 @@ impl Engine {
             Command::Play => self.input(Input::Play),
             Command::Pause => self.input(Input::Pause),
             Command::Seek(to) => self.input(Input::Seek(to)),
+            Command::Speed(speed) => self.set_speed(speed),
             Command::Stop => self.stopped = true,
         }
+    }
+
+    /// What is already queued plays on at the old speed (a few hundred ms); what is decoded from
+    /// now on plays at the new one.
+    fn set_speed(&mut self, speed: f32) {
+        let speed = if speed.is_finite() {
+            speed.clamp(0.5, 2.0)
+        } else {
+            1.0
+        };
+        if speed == self.speed {
+            return;
+        }
+        self.finish_tempo();
+        self.speed = speed;
+        self.tempo = Tempo::new(self.channels, speed);
+        self.timeline.change(self.queued, speed);
+        self.wall.set_speed(speed, Instant::now());
+    }
+
+    /// Queues 48 kHz sound at the speed it plays at.
+    fn queue_audio(&mut self, samples: &[f32]) {
+        self.stretched.clear();
+        self.tempo.process(samples, &mut self.stretched);
+        self.queue_stretched();
+    }
+
+    /// What the stretcher still holds.
+    fn finish_tempo(&mut self) {
+        self.stretched.clear();
+        self.tempo.finish(&mut self.stretched);
+        self.queue_stretched();
+    }
+
+    fn queue_stretched(&mut self) {
+        self.queued += (self.stretched.len() / self.channels) as u64;
+        self.pending.extend(
+            self.stretched
+                .iter()
+                .map(|s| (s * 32767.0).clamp(-32768.0, 32767.0) as i16),
+        );
+    }
+
+    fn queue_silence(&mut self, duration: Duration) {
+        let silence = vec![0.0; Self::frames_for(duration) * self.channels];
+        self.queue_audio(&silence);
+    }
+
+    /// A clock at `position`, at the current speed.
+    fn wall_at(&self, position: Duration) -> WallClock {
+        let mut wall = WallClock::new(position);
+        wall.set_speed(self.speed, Instant::now());
+        wall
     }
 
     fn input(&mut self, input: Input) {
@@ -691,6 +766,9 @@ impl Engine {
         }
         self.pending.clear();
         self.resampler = None;
+        self.tempo = Tempo::new(self.channels, self.speed);
+        self.timeline = Timeline::new(self.speed);
+        self.queued = 0;
         self.flush_generation = generation;
         if let Some(output) = &self.output {
             output
@@ -699,7 +777,7 @@ impl Engine {
                 .store(generation, Ordering::Release);
         }
         self.base = position;
-        self.wall = WallClock::new(position);
+        self.wall = self.wall_at(position);
         if self.playing {
             self.wall.start(Instant::now());
         }
@@ -782,7 +860,7 @@ impl Engine {
         let tick = Duration::from_millis(10);
         match (self.queue.front(), self.clock()) {
             (Some(front), Some(clock)) => match pts(front.pts_us) {
-                Some(due) if due > clock => (due - clock).min(tick),
+                Some(due) if due > clock => (due - clock).div_f32(self.speed).min(tick),
                 _ => Duration::ZERO,
             },
             _ => tick,
@@ -800,7 +878,10 @@ impl Engine {
             let played = output.state.played.load(Ordering::Acquire);
             let delay =
                 Duration::from_millis(u64::from(output.state.delay_ms.load(Ordering::Relaxed)));
-            return Some(AudioClock::new(self.base, SAMPLE_RATE).position(played, delay));
+            // The delay is in the device's time: so many output frames ahead of the speaker.
+            let heard = played.saturating_sub(Self::frames_for(delay) as u64);
+            let media = self.timeline.media(heard).round() as u64;
+            return Some(AudioClock::new(self.base, SAMPLE_RATE).position(media, Duration::ZERO));
         }
         Some(self.wall.position(Instant::now()))
     }
@@ -871,8 +952,9 @@ impl Engine {
         self.pending.clear();
         self.converted.clear();
         self.resampler = None;
+        self.tempo = Tempo::new(self.channels, self.speed);
         self.base = at;
-        self.wall = WallClock::new(at);
+        self.wall = self.wall_at(at);
         if self.playing {
             self.wall.start(Instant::now());
         }
@@ -982,8 +1064,7 @@ impl Engine {
             // fresh one.
             self.finish_audio();
             self.resampler = None;
-            let silence = Self::frames_for(gap.min(MAX_SILENCE)) * out;
-            self.pending.extend(std::iter::repeat_n(0, silence));
+            self.queue_silence(gap.min(MAX_SILENCE));
         }
         let kept = total - start;
         // A frame dropped whole (before a seek's target, or inside the overlap) moves nothing:
@@ -1011,11 +1092,9 @@ impl Engine {
         };
         self.converted.clear();
         resampler.process(&picked, &mut self.converted);
-        self.pending.extend(
-            self.converted
-                .iter()
-                .map(|s| (s * 32767.0).clamp(-32768.0, 32767.0) as i16),
-        );
+        let converted = std::mem::take(&mut self.converted);
+        self.queue_audio(&converted);
+        self.converted = converted;
         if self.video.is_none() && self.seek.as_ref().is_some_and(|s| !s.landed) {
             let target = self.seek.as_ref().map_or(Duration::ZERO, |s| s.target);
             self.land(target);
@@ -1047,10 +1126,9 @@ impl Engine {
         // What the resampler still holds plays first; the next audio starts a fresh one.
         self.finish_audio();
         self.resampler = None;
-        self.pending.extend(std::iter::repeat_n(
-            0,
-            Self::frames_for(fill) * self.channels,
-        ));
+        self.queue_silence(fill);
+        // Nothing more is coming: the stretcher mustn't hold the silence back.
+        self.finish_tempo();
         self.audio_next = Some(expected + fill);
     }
 
@@ -1058,12 +1136,11 @@ impl Engine {
         if let Some((_, resampler)) = &mut self.resampler {
             self.converted.clear();
             resampler.finish(&mut self.converted);
-            self.pending.extend(
-                self.converted
-                    .iter()
-                    .map(|s| (s * 32767.0).clamp(-32768.0, 32767.0) as i16),
-            );
+            let converted = std::mem::take(&mut self.converted);
+            self.queue_audio(&converted);
+            self.converted = converted;
         }
+        self.finish_tempo();
     }
 
     fn push_audio(&mut self) {

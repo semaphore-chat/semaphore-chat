@@ -2,7 +2,7 @@
 //! scrubber, the time and the volume, and the same states as the video player.
 
 use super::PlayerViewEvent;
-use super::controls::{self, Ink, PlayerView, Scrub};
+use super::controls::{self, Ink, PlayerView, Scrub, SpeedMenu};
 use super::model::{self, Failure, KeyCommand, MainButton, Phase};
 use super::session::{Playback, PlayerOpener};
 use crate::kit::{Button, Icon, IconButton, Spinner, Variant, text};
@@ -22,6 +22,7 @@ pub struct AudioPlayer {
     source: AttachmentSource,
     playback: Playback,
     scrub: Scrub,
+    speed: SpeedMenu,
     focus: FocusHandle,
     volume: Entity<SliderState>,
     /// Drawn in an attachment tile, which shows the file's name: only the controls, no card.
@@ -72,6 +73,7 @@ impl AudioPlayer {
             playback,
             in_tile: false,
             scrub: Scrub::default(),
+            speed: SpeedMenu::default(),
             focus: cx.focus_handle(),
             volume,
             _inbox: task,
@@ -90,6 +92,14 @@ impl AudioPlayer {
     /// The attachment this plays.
     pub fn source(&self) -> &AttachmentSource {
         &self.source
+    }
+
+    /// A story's way in: at `speed`, with the speed menu open.
+    #[cfg(feature = "stories")]
+    pub(super) fn show_speed_menu(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.playback.set_speed(speed);
+        self.speed.open = true;
+        cx.notify();
     }
 
     /// Stops for good and frees the file (a sign-out); the next play opens it again.
@@ -115,6 +125,10 @@ impl AudioPlayer {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The speed menu's keys are its own.
+        if self.speed.open {
+            return;
+        }
         let Some(command) = model::key_command(&event.keystroke.key, false) else {
             return;
         };
@@ -245,6 +259,14 @@ impl PlayerView for AudioPlayer {
         &mut self.scrub
     }
 
+    fn speed_menu(&mut self) -> &mut SpeedMenu {
+        &mut self.speed
+    }
+
+    fn keys(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     fn commanded(&mut self, cx: &mut Context<Self>) {
         self.sync(cx);
         cx.notify();
@@ -309,6 +331,11 @@ impl Render for AudioPlayer {
                     .when(!narrow, |row| {
                         row.child(controls::volume_slider(&self.volume))
                     })
+                    .child(controls::speed_control(
+                        self.playback.speed,
+                        self.speed.open,
+                        cx,
+                    ))
                     .into_any_element(),
             };
         let in_tile = self.in_tile;

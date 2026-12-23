@@ -8,9 +8,10 @@
 //!   ([`PlayerSurface`], which the app wraps as the engine's `VideoSink`). While video plays the
 //!   view requests animation frames; otherwise a frame landing wakes it.
 //! - **Events out.** [`PlayerViewEvent`]: Download and Open externally (the owner has the file
-//!   routes and the OS), and the expanded view opening or closing.
+//!   routes and the OS), and full screen starting or ending.
+//! - **Speed.** Both players offer [`model::SPEEDS`]; the sound keeps its pitch.
 //! - **Keys** when focused: space plays or pauses, left and right seek 5 s, up and down change the
-//!   volume, m mutes, f expands (video), Escape closes the expanded view.
+//!   volume, m mutes, f goes full screen and back (video), Escape leaves it.
 
 mod audio;
 mod controls;
@@ -40,7 +41,7 @@ pub enum PlayerViewEvent {
     Download { file_id: String },
     /// Hand the file to the OS's default app: this client can't play it.
     OpenExternally { file_id: String },
-    /// The in-window expanded view opened (`true`) or closed.
+    /// Full screen started (`true`) or ended.
     Expanded(bool),
 }
 

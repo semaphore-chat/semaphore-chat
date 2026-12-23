@@ -495,6 +495,75 @@ fn audio_only_plays_without_a_surface_and_resamples_to_48k() {
 }
 
 #[test]
+fn a_faster_player_takes_less_time_and_keeps_the_pitch_across_pause_and_seek() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("vp9-opus.webm", Some(surface.clone()));
+    until(&rx, "paused", state(PlaybackState::Paused));
+    player.set_speed(2.0);
+    player.play();
+    until(
+        &rx,
+        "a while",
+        |e| matches!(e, PlayerEvent::Position(p) if *p >= Duration::from_millis(400)),
+    );
+    player.pause();
+    until(&rx, "paused", state(PlaybackState::Paused));
+    player.seek(Duration::ZERO);
+    until(&rx, "the landing", |e| {
+        *e == PlayerEvent::Position(Duration::ZERO)
+    });
+    let before = rig.speaker.lock().unwrap().len();
+    player.play();
+    let events = until(&rx, "the end", state(PlaybackState::Ended));
+    let positions: Vec<Duration> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(*p),
+            _ => None,
+        })
+        .collect();
+    assert!(positions.windows(2).all(|w| w[0] <= w[1]), "{positions:?}");
+    // Media time, not the device's: the whole two seconds.
+    let end = *positions.last().expect("positions");
+    assert!(end >= Duration::from_millis(1800), "ended at {end:?}");
+    assert_colour("the end", surface.last(), BLUE);
+    let all = rig.speaker.lock().unwrap()[before..].to_vec();
+    let first = all.iter().position(|s| *s != 0).expect("sound");
+    let last = all.iter().rposition(|s| *s != 0).expect("sound") + 1;
+    let seconds = (last - first) as f64 / 48_000.0;
+    assert!((seconds - 1.0).abs() <= 0.1, "heard {seconds} s at 2x");
+    let rate = crossings_per_second(&all[first..last], 48_000.0);
+    assert!((rate - 880.0).abs() <= 44.0, "{rate} crossings a second");
+}
+
+#[test]
+fn audio_at_half_speed_takes_twice_as_long_at_the_same_pitch() {
+    let rig = Rig::new();
+    let (player, rx) = rig.open("sine.wav", None);
+    player.set_speed(0.5);
+    player.play();
+    let events = until(&rx, "the end", state(PlaybackState::Ended));
+    let heard = rig.heard();
+    assert!(
+        heard.len().abs_diff(96_000) <= 2400,
+        "{} samples",
+        heard.len()
+    );
+    let rate = crossings_per_second(&heard, 48_000.0);
+    assert!((rate - 880.0).abs() <= 44.0, "{rate} crossings a second");
+    let end = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(*p),
+            _ => None,
+        })
+        .next_back()
+        .expect("positions");
+    assert!(end.as_millis().abs_diff(1000) <= 100, "ended at {end:?}");
+}
+
+#[test]
 fn a_paused_seek_lands_within_a_frame_on_the_right_colour() {
     let rig = Rig::new();
     let surface = Arc::new(Surface::default());

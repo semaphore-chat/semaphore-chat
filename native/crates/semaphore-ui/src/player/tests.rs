@@ -415,7 +415,8 @@ fn the_bar_drops_what_does_not_fit_and_keeps_play_and_download_longest() {
     // The narrowest video: the volume slider goes first, everything else stays.
     let narrow = bar_parts(VIDEO_MIN_WIDTH, 11);
     assert!(narrow.download && narrow.expand && narrow.mute && narrow.time);
-    assert!(!narrow.volume);
+    assert!(!narrow.volume && !narrow.speed);
+    assert!(all.speed);
     // A longer time label (over an hour) is still shown at the narrowest.
     assert!(bar_parts(VIDEO_MIN_WIDTH, 17).time);
     // Smaller still: the time, Mute and Expand go before Download.
@@ -811,4 +812,191 @@ fn the_control_bar_strip_shows_over_the_black_bars_of_a_tall_video() {
     let over_black = gpui_kit::black().blend(strip);
     assert!(over_black.l > 0.05, "{over_black:?}");
     assert!(strip.a < 1. && strip.l < 0.2, "{strip:?}");
+}
+
+// ---- Speed. ----
+
+fn speed_label_of<V: gpui_kit::Render + gpui_kit::EventEmitter<PlayerViewEvent> + 'static>(
+    rig: &Rig<V, PlayerViewEvent>,
+    cx: &mut TestAppContext,
+    label: &str,
+) -> bool {
+    use gpui_kit::test::TestQueryExt as _;
+    let name = format!("Playback speed, {label}");
+    rig.with(cx, move |_, window, _| {
+        window.try_find_by_label(&name).is_some()
+    })
+}
+
+fn settle(cx: &mut TestAppContext) {
+    cx.run_until_parked();
+}
+
+#[test]
+fn speeds_read_as_multiples() {
+    assert_eq!(
+        SPEEDS.map(speed_label),
+        ["0.5x", "1x", "1.25x", "1.5x", "2x"]
+    );
+}
+
+#[gpui_kit::test]
+fn a_videos_speed_is_chosen_from_its_menu_and_kept(cx: &mut TestAppContext) {
+    let (rig, fake) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    assert!(speed_label_of(&rig, cx, "1x"));
+    fake.clear();
+    rig.click(cx, "player-speed");
+    assert!(rig.has(cx, "player-speed-menu"));
+    for id in ["50", "100", "125", "150", "200"] {
+        assert!(rig.has(cx, &format!("player-speed-{id}")), "{id}");
+    }
+    rig.click(cx, "player-speed-150");
+    settle(cx);
+    assert_eq!(fake.calls(), [Call::Speed(1.5)]);
+    assert!(!rig.has(cx, "player-speed-menu"), "a choice closes it");
+    assert!(speed_label_of(&rig, cx, "1.5x"));
+    // Pause, seek and play don't touch it.
+    fake.clear();
+    rig.click(cx, "player-play");
+    rig.click(cx, "player-scrubber");
+    rig.click(cx, "player-play");
+    assert!(
+        !fake.calls().iter().any(|c| matches!(c, Call::Speed(_))),
+        "{:?}",
+        fake.calls()
+    );
+    assert!(speed_label_of(&rig, cx, "1.5x"));
+}
+
+#[gpui_kit::test]
+fn the_speed_menu_closes_on_the_pill_and_on_escape_and_keeps_its_keys(cx: &mut TestAppContext) {
+    let (rig, fake) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    rig.click(cx, "player-expand");
+    fake.clear();
+    rig.click(cx, "player-speed");
+    assert!(rig.has(cx, "player-speed-menu"));
+    rig.click(cx, "player-speed");
+    settle(cx);
+    assert!(
+        !rig.has(cx, "player-speed-menu"),
+        "a second press closes it"
+    );
+    rig.click(cx, "player-speed");
+    cx.simulate_keystrokes(rig.window, "down escape");
+    settle(cx);
+    assert!(!rig.has(cx, "player-speed-menu"));
+    assert!(
+        rig.has(cx, "player-overlay"),
+        "Escape closed the menu, not full screen"
+    );
+    assert_eq!(
+        fake.calls(),
+        [],
+        "the menu's keys don't seek or set the volume"
+    );
+}
+
+#[gpui_kit::test]
+fn a_retry_plays_at_the_chosen_speed(cx: &mut TestAppContext) {
+    let (opener, fake) = FakeOpener::rc(Script::audio());
+    let mut playback = Playback::new(source("audio").into(), opener, None);
+    playback.set_speed(2.0);
+    assert_eq!(fake.calls(), [], "no player yet: kept for the open");
+    cx.update(|_| playback.open());
+    assert!(
+        fake.calls().contains(&Call::Speed(2.0)),
+        "{:?}",
+        fake.calls()
+    );
+}
+
+#[gpui_kit::test]
+fn an_audio_rows_speed_is_chosen_from_its_menu(cx: &mut TestAppContext) {
+    let (rig, fake) = audio(cx, Script::audio());
+    rig.click(cx, "player-play");
+    fake.clear();
+    rig.click(cx, "player-speed");
+    rig.click(cx, "player-speed-50");
+    settle(cx);
+    assert_eq!(fake.calls(), [Call::Speed(0.5)]);
+    assert!(speed_label_of(&rig, cx, "0.5x"));
+    fake.clear();
+    rig.click(cx, "player-play");
+    cx.simulate_keystrokes(rig.window, "right space");
+    settle(cx);
+    assert!(speed_label_of(&rig, cx, "0.5x"));
+    assert!(!fake.calls().iter().any(|c| matches!(c, Call::Speed(_))));
+}
+
+// ---- Full screen. ----
+
+fn is_full_screen(rig: &VideoRig, cx: &mut TestAppContext) -> bool {
+    settle(cx);
+    rig.with(cx, |_, window, _| window.is_fullscreen())
+}
+
+#[gpui_kit::test]
+fn full_screen_takes_the_window_and_gives_it_back(cx: &mut TestAppContext) {
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    assert!(!is_full_screen(&rig, cx));
+    for leave in ["escape", "f"] {
+        cx.simulate_keystrokes(rig.window, "f");
+        assert!(rig.has(cx, "player-overlay"));
+        assert!(is_full_screen(&rig, cx), "in");
+        cx.simulate_keystrokes(rig.window, leave);
+        assert!(!rig.has(cx, "player-overlay"));
+        assert!(!is_full_screen(&rig, cx), "out by {leave}");
+    }
+    rig.click(cx, "player-expand");
+    assert!(is_full_screen(&rig, cx));
+    rig.click(cx, "player-expand");
+    assert!(!rig.has(cx, "player-overlay"));
+    assert!(!is_full_screen(&rig, cx), "out by the button");
+}
+
+#[gpui_kit::test]
+fn a_window_that_was_full_screen_stays_so(cx: &mut TestAppContext) {
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    rig.with(cx, |_, window, _| window.toggle_fullscreen());
+    assert!(is_full_screen(&rig, cx));
+    cx.simulate_keystrokes(rig.window, "f");
+    assert!(rig.has(cx, "player-overlay"));
+    assert!(is_full_screen(&rig, cx));
+    cx.simulate_keystrokes(rig.window, "escape");
+    assert!(!rig.has(cx, "player-overlay"));
+    assert!(is_full_screen(&rig, cx), "it was the user's");
+}
+
+#[gpui_kit::test]
+fn leaving_the_windows_full_screen_by_itself_does_not_enter_it_again(cx: &mut TestAppContext) {
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    cx.simulate_keystrokes(rig.window, "f");
+    assert!(rig.has(cx, "player-overlay"));
+    assert!(is_full_screen(&rig, cx));
+    // F11.
+    rig.with(cx, |_, window, _| window.toggle_fullscreen());
+    assert!(!is_full_screen(&rig, cx));
+    cx.simulate_keystrokes(rig.window, "escape");
+    assert!(!rig.has(cx, "player-overlay"));
+    assert!(!is_full_screen(&rig, cx));
+}
+
+#[gpui_kit::test]
+fn closing_a_full_screen_player_gives_the_window_back(cx: &mut TestAppContext) {
+    let (rig, _) = video(cx, Script::video());
+    rig.click(cx, "player-big-play");
+    cx.simulate_keystrokes(rig.window, "f");
+    assert!(rig.has(cx, "player-overlay"));
+    assert!(is_full_screen(&rig, cx));
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |player, cx| player.close(cx))
+    });
+    assert!(!rig.has(cx, "player-overlay"));
+    assert!(!is_full_screen(&rig, cx));
+    assert_eq!(rig.events().last(), Some(&PlayerViewEvent::Expanded(false)));
 }

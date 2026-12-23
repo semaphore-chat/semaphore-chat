@@ -1,5 +1,5 @@
 //! The players' stories: every state of both, a long name, past an hour, a tall video, the
-//! expanded view, and a conversation with a video and an audio attachment. Each player is
+//! full screen view, the speed menu, and a conversation with a video and an audio attachment. Each player is
 //! driven by the fake, the same way the engine drives it.
 
 use super::fake::{FakeOpener, Script};
@@ -382,6 +382,25 @@ pub fn stories() -> Vec<Story> {
                 ..VideoStory::new(paused_at(42))
             }
             .story(window, cx)
+        }),
+        // The speed menu, over a video and by a voice note.
+        Story::new("player-video-speed-menu", |_, window, cx| {
+            let player = VideoStory::new(paused_at(42)).build(window, cx);
+            player.update(cx, |player, cx| player.show_speed_menu(1.25, cx));
+            // Room above the bar's pill for the menu.
+            framed(vec![player.into()], cx)
+        }),
+        Story::new("player-audio-speed-menu", |_, _, cx| {
+            let player = AudioStory::new(audio_at(71, PlaybackState::Paused)).build(cx);
+            player.update(cx, |player, cx| player.show_speed_menu(2., cx));
+            let above = AudioStory {
+                play: false,
+                ..AudioStory::new(Script::audio())
+            };
+            let spacers = [above.build(cx), AudioStory::new(Script::audio()).build(cx)];
+            let mut players: Vec<AnyView> = spacers.into_iter().map(Into::into).collect();
+            players.push(player.into());
+            framed(players, cx)
         }),
         // The audio row.
         Story::new("player-audio-idle", |_, _, cx| {

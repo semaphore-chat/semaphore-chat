@@ -1,8 +1,11 @@
-//! The video attachment: a poster with a big play button, then frames with a control bar, an
-//! in-window expanded view, and the loading, buffering, ended and failed states.
+//! The video attachment: a poster with a big play button, then frames with a control bar, full
+//! screen, and the loading, buffering, ended and failed states.
+//!
+//! Full screen is an overlay filling the window, with the window itself full screen while the
+//! overlay is drawn ([`FullscreenHold`]).
 
 use super::PlayerViewEvent;
-use super::controls::{self, Ink, PlayerView, Scrub};
+use super::controls::{self, Ink, PlayerView, Scrub, SpeedMenu};
 use super::model::{self, Center, KeyCommand, Phase, Picture};
 use super::session::{Playback, PlayerOpener};
 use crate::kit::surface::{Surface, stand_out_fill};
@@ -22,10 +25,53 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// The window's full screen, held while the overlay is drawn: it lives in the element state of
+/// the frame, so it goes when the overlay closes, when the player goes, and when nothing draws
+/// it any more (another channel, a sign-out). Going puts the window back as it was.
+struct FullscreenHold {
+    /// The window wasn't full screen before: leave it again.
+    entered: bool,
+    /// The window has said it is full screen (it takes a moment).
+    seen: bool,
+}
+
+impl FullscreenHold {
+    fn take(window: &mut Window, player: WeakEntity<VideoPlayer>, cx: &mut Context<Self>) -> Self {
+        let entered = !window.is_fullscreen();
+        if entered {
+            window.defer(cx, |window, _| window.toggle_fullscreen());
+        }
+        let handle = window.window_handle();
+        cx.on_release(move |hold, cx| {
+            // `seen` false and not full screen yet: the request is still on its way, and a
+            // second toggle takes it back.
+            let (entered, seen) = (hold.entered, hold.seen);
+            cx.defer(move |cx| {
+                handle
+                    .update(cx, |_, window, _| {
+                        if entered && (window.is_fullscreen() || !seen) {
+                            window.toggle_fullscreen();
+                        }
+                    })
+                    .ok();
+                player
+                    .update(cx, |player, cx| player.full_screen_gone(cx))
+                    .ok();
+            });
+        })
+        .detach();
+        Self {
+            entered,
+            seen: false,
+        }
+    }
+}
+
 pub struct VideoPlayer {
     source: AttachmentSource,
     playback: Playback,
     scrub: Scrub,
+    speed: SpeedMenu,
     poster: Option<ImageSource>,
     size: (f32, f32),
     expanded: bool,
@@ -79,6 +125,7 @@ impl VideoPlayer {
             source,
             playback,
             scrub: Scrub::default(),
+            speed: SpeedMenu::default(),
             poster: None,
             size: model::video_box(dimensions.0, dimensions.1),
             expanded: false,
@@ -132,8 +179,17 @@ impl VideoPlayer {
         &self.source
     }
 
+    /// A story's way in: at `speed`, with the speed menu open.
+    #[cfg(feature = "stories")]
+    pub(super) fn show_speed_menu(&mut self, speed: f32, cx: &mut Context<Self>) {
+        self.playback.set_speed(speed);
+        self.speed.open = true;
+        cx.notify();
+    }
+
     /// Stops for good and frees the file (a sign-out); the next play opens it again.
     pub fn close(&mut self, cx: &mut Context<Self>) {
+        self.full_screen_gone(cx);
         self.playback.close();
         cx.notify();
     }
@@ -163,9 +219,19 @@ impl VideoPlayer {
     pub fn set_expanded(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.expanded != expanded {
             self.expanded = expanded;
+            self.speed.open = false;
             window.focus(&self.focus, cx);
             cx.emit(PlayerViewEvent::Expanded(expanded));
             self.wake(cx);
+        }
+    }
+
+    /// The overlay stopped being drawn without being closed.
+    fn full_screen_gone(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.expanded) {
+            self.speed.open = false;
+            cx.emit(PlayerViewEvent::Expanded(false));
+            cx.notify();
         }
     }
 
@@ -198,7 +264,10 @@ impl VideoPlayer {
         self.hide = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(model::HIDE_AFTER).await;
             this.update(cx, |view, cx| {
-                if view.playback.phase == Phase::Playing && view.scrub.drag.is_none() {
+                if view.playback.phase == Phase::Playing
+                    && view.scrub.drag.is_none()
+                    && !view.speed.open
+                {
                     view.awake = false;
                     cx.notify();
                 }
@@ -208,6 +277,10 @@ impl VideoPlayer {
     }
 
     fn on_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        // The speed menu's keys are its own.
+        if self.speed.open {
+            return;
+        }
         let Some(command) = model::key_command(&event.keystroke.key, true) else {
             return;
         };
@@ -458,9 +531,9 @@ impl VideoPlayer {
     ) -> impl IntoElement {
         let ink = Ink::on_video(cx);
         let (expand_icon, expand_label) = if self.expanded {
-            (LoungeIcon::X, "Close expanded view")
+            (LoungeIcon::X, "Exit full screen")
         } else {
-            (LoungeIcon::Maximize, "Expand")
+            (LoungeIcon::Maximize, "Full screen")
         };
         let width = if self.expanded {
             f32::from(window.viewport_size().width)
@@ -511,6 +584,11 @@ impl VideoPlayer {
                             .then(|| controls::time::<Self>(&self.playback, ink)),
                     )
                     .child(div().flex_1())
+                    .children(
+                        parts.speed.then(|| {
+                            controls::speed_control(self.playback.speed, self.speed.open, cx)
+                        }),
+                    )
                     .children(parts.download.then(|| {
                         IconButton::new("player-save", LoungeIcon::Download, "Download")
                             .small()
@@ -639,6 +717,14 @@ impl PlayerView for VideoPlayer {
         &mut self.scrub
     }
 
+    fn speed_menu(&mut self) -> &mut SpeedMenu {
+        &mut self.speed
+    }
+
+    fn keys(&self) -> &FocusHandle {
+        &self.focus
+    }
+
     fn commanded(&mut self, cx: &mut Context<Self>) {
         self.sync(cx);
         self.wake(cx);
@@ -680,6 +766,14 @@ impl Render for VideoPlayer {
                 .on_key_down(cx.listener(Self::on_key))
                 .child(self.stage(px(RADIUS_MD - 1.), window, cx));
         }
+        let player = cx.weak_entity();
+        let hold =
+            window.use_keyed_state(("player-fullscreen", cx.entity_id()), cx, |window, cx| {
+                FullscreenHold::take(window, player, cx)
+            });
+        if window.is_fullscreen() {
+            hold.update(cx, |hold, _| hold.seen = true);
+        }
         let viewport = window.viewport_size();
         let overlay = div()
             .id("player-overlay")
@@ -701,7 +795,7 @@ impl Render for VideoPlayer {
                     .items_center()
                     .justify_center()
                     .text_color(cx.sem().role.text_secondary)
-                    .child(text(Variant::Caption, "Playing in the expanded view")),
+                    .child(text(Variant::Caption, "Playing in full screen")),
             )
             .child(
                 deferred(anchored().position(point(px(0.), px(0.))).child(overlay))
