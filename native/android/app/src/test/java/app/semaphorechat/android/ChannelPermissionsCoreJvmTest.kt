@@ -18,11 +18,11 @@ import uniffi.semaphore.ChannelDraft
 import uniffi.semaphore.ChannelKind
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
-import uniffi.semaphore.MobileConfig
-import uniffi.semaphore.SecretStore
 import uniffi.semaphore.SessionState
 import uniffi.semaphore.WallClock
-import uniffi.semaphore.start
+import uniffi.semaphore_mobile.MobileConfig
+import uniffi.semaphore_mobile.SecretStore
+import uniffi.semaphore_mobile.start
 import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 

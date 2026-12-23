@@ -70,7 +70,7 @@ class ChannelPermissionsStoreTest {
             val view = ChannelOverwritesView(
                 load, "c1", storedPreset, emptyList(), editable, roles, DetectedPreset(storedPreset, emptyList(), true),
                 listOf(PresetAccess(ChannelPreset.READ_ONLY, missing)), listOf("mods"), "rev-$revision",
-                uniffi.semaphore.AdminOp(emptyList()), rereading, null, storedPrivate, true, false,
+                uniffi.semaphore.AdminOp(false, null, null, null, emptyList(), emptyList()), rereading, null, storedPrivate, true, false,
             )
             val shown = when (val state = load) {
                 is LoadState.Failed -> Load.Failed(state.error.message)

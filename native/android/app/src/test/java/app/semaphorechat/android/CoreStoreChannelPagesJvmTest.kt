@@ -102,17 +102,17 @@ class CoreStoreChannelPagesJvmTest {
             val members = store.channelMembers("c1", "p1")
             store.keepChannelPages { stack }
             assertNotSame(members, store.channelMembers("c1", "p1"))
-            // A Permissions page keeps its unsaved choice while on the stack, and only then.
-            val permissionsPage = Route.ChannelSettings("c1", "t1", ChannelPage.Permissions)
+            // Permissions and its advanced page share one store, kept while either is on the stack.
             val permissions = store.permissionsPage("c1", "t1")
-            permissions.pick(PresetCard.ReadOnly)
-            stack = base + permissionsPage
-            store.keepChannelPages { stack }
-            assertSame(permissions, store.permissionsPage("c1", "t1"))
-            assertEquals(PresetCard.ReadOnly, permissions.model.value.draft?.card)
+            permissions.flag()
+            for (page in listOf(ChannelPage.Permissions, ChannelPage.AdvancedPermissions)) {
+                stack = base + Route.ChannelSettings("c1", "t1", page)
+                store.keepChannelPages { stack }
+                assertSame(permissions, store.permissionsPage("c1", "t1"))
+            }
             stack = base
             store.keepChannelPages { stack }
-            assertNull(store.permissionsPage("c1", "t1").model.value.draft)
+            assertNotSame(permissions, store.permissionsPage("c1", "t1"))
         } finally {
             scope.cancel()
         }
