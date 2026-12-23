@@ -318,9 +318,16 @@ describe('Message effects by kind (e2e)', () => {
       const open = await inChannel('author');
       const muted = await reply('replier', open, mention('member'));
       expect(await notified(muted)).toEqual(['author THREAD_REPLY']);
+
+      // The parent's author muted the channel too: its threads are quiet
+      await db.channelNotificationOverride.create({
+        data: { userId: id.author, channelId, level: 'none' },
+      });
+      const quiet = await reply('replier', open, text());
+      expect(await notified(quiet)).toEqual([]);
     } finally {
       await db.channelNotificationOverride.deleteMany({
-        where: { userId: id.member },
+        where: { userId: { in: [id.member, id.author] } },
       });
     }
   });

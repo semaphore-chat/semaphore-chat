@@ -630,13 +630,9 @@ export class NotificationsService {
       return false;
     }
 
-    // Thread reply notifications bypass channel mute — thread subscription
-    // is an explicit opt-in. DM notification check above still applies.
-    if (type === NotificationType.THREAD_REPLY) {
-      return true;
-    }
-
-    // Check channel-specific settings
+    // Check channel-specific settings. A muted channel is quiet in its threads
+    // too: people are subscribed to a thread by writing in it or starting it,
+    // not by asking to hear from a channel they muted.
     if (channelId) {
       const channelOverride = await this.getChannelOverride(userId, channelId);
       const level = channelOverride?.level ?? settings.defaultChannelLevel;

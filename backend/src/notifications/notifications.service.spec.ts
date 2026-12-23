@@ -1593,7 +1593,7 @@ describe('NotificationsService', () => {
       expect(result).toBe(true);
     });
 
-    it('should return true for thread reply even when channel is muted', async () => {
+    it('should return false for thread reply when channel is muted', async () => {
       const settings = UserNotificationSettingsFactory.build();
       const override = ChannelNotificationOverrideFactory.buildMuted({
         userId,
@@ -1603,6 +1603,26 @@ describe('NotificationsService', () => {
       mockDatabase.userNotificationSettings.upsert.mockResolvedValue(settings);
       mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
         override,
+      );
+
+      const result = await service.shouldNotify(
+        userId,
+        channelId,
+        null,
+        NotificationType.THREAD_REPLY,
+      );
+
+      expect(result).toBe(false);
+    });
+
+    it('should return true for thread reply on the mentions level', async () => {
+      mockDatabase.userNotificationSettings.upsert.mockResolvedValue(
+        UserNotificationSettingsFactory.build({
+          defaultChannelLevel: 'mentions',
+        }),
+      );
+      mockDatabase.channelNotificationOverride.findUnique.mockResolvedValue(
+        null,
       );
 
       const result = await service.shouldNotify(
