@@ -41,6 +41,8 @@ export { AvatarStack } from './display/AvatarStack';
 export type { AvatarStackProps } from './display/AvatarStack';
 export { ProfileCover } from './display/ProfileCover';
 export type { ProfileCoverProps } from './display/ProfileCover';
+export { VideoPreview } from './display/VideoPreview';
+export type { VideoPreviewProps } from './display/VideoPreview';
 export { MediaTile } from './display/MediaTile';
 export type { MediaTileControl, MediaTileProps, MediaTileStatus } from './display/MediaTile';
 export { Badge } from './display/Badge';

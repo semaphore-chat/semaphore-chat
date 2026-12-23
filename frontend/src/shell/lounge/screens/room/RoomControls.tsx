@@ -1,6 +1,6 @@
 /**
- * The voice room's own call controls, on the stage's controls row: mic, Deafen, the camera, sharing a screen, the
- * soundboard, voice settings, and Leave. While mounted, the stage tells the frame to leave its call bar out
+ * The voice room's own call controls, on the stage's controls row: mic, Deafen, the camera, sharing a screen,
+ * Capture replay (while your share is recorded), the soundboard, voice settings, and Leave. While mounted, the stage tells the frame to leave its call bar out
  * (`useStageCallControls`), so these are the call's controls in that room; unmount or a crash brings the bar back.
  *
  * `RoomControlsView` is the arrangement (a fake model drives it in the stories); `RoomControls` reads the call:
@@ -10,7 +10,7 @@
  * soundboard shows for any community channel call (`soundboardAvailable`), as classic's does.
  *
  * On a phone the row is five 48 px controls — mic, Deafen, camera, More, Leave — and More is a Sheet of the actions
- * that do not fit (Share, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
+ * that do not fit (Share, Capture replay, the soundboard, and voice settings). Voice settings is `RoomVoiceSettings` in a
  * `RoomOverlay`: a Popover beside the cog (after the soundboard), a Sheet on a phone or a touch-first device.
  */
 import { useEffect, useRef, useState, type JSX, type Ref } from 'react';
@@ -19,6 +19,7 @@ import { useStageCallControls } from '../../screen';
 import { useCallBarModel, type CallBarModel } from '../../../../data/callBar';
 import { soundboardAvailable } from '../../../../data/soundboard';
 import { useTouchFirst } from '../../../../data/touchFirst';
+import { useReplayBufferActive } from '../../../../contexts/replayBufferActive';
 import { useVoiceConnection } from '../../../../hooks/useVoiceConnection';
 import { useLocalMediaState } from '../../../../hooks/useLocalMediaState';
 import { useVoicePublishPermissions } from '../../../../hooks/useVoicePublishPermissions';
@@ -28,6 +29,11 @@ import { MicControl, MicNotice } from '../../pieces/call/MicControl';
 import { RoomOverlay } from './RoomOverlay';
 import { RoomSoundboard } from './RoomSoundboard';
 import { RoomVoiceSettings } from './RoomVoiceSettings';
+import { retryableLazy } from '../../pieces/retryableLazy';
+import { CaptureUnavailable } from '../../pieces/replay/unavailable';
+
+// The capture dialog (and its trim) is fetched when first opened.
+const CaptureDialog = retryableLazy(() => import('../../pieces/replay/CaptureDialog'));
 
 export interface RoomToggle {
   on: boolean;
@@ -44,6 +50,12 @@ export interface RoomSoundboardControl {
 export interface RoomVoiceSettingsControl {
   open: boolean;
   onOpen(anchor: HTMLElement): void;
+}
+
+/** Capture replay as the row shows it: the button opens the dialog the room renders. */
+export interface RoomCaptureControl {
+  open: boolean;
+  onOpen(): void;
 }
 
 /** One action that does not fit the phone row, in the More Sheet. */
@@ -63,6 +75,8 @@ export interface RoomControlsViewProps {
   share?: RoomToggle;
   /** Absent: no soundboard in this call. */
   soundboard?: RoomSoundboardControl;
+  /** Absent: your screen share is not being recorded for replay. */
+  capture?: RoomCaptureControl;
   /** Absent: no voice settings here. */
   voiceSettings?: RoomVoiceSettingsControl;
   /** On a phone: the actions in More, in order (Share, Soundboard, Voice settings). */
@@ -83,6 +97,7 @@ export function RoomControlsView({
   camera,
   share,
   soundboard,
+  capture,
   voiceSettings,
   more,
   moreOpen = false,
@@ -150,6 +165,9 @@ export function RoomControlsView({
           selected={share.on}
           onClick={share.toggle}
         />
+      )}
+      {capture && !phone && (
+        <IconButton icon="ImagePlay" label="Capture replay" aria-expanded={capture.open} onClick={capture.onOpen} />
       )}
       {soundboard && !phone && (
         <IconButton
@@ -244,6 +262,14 @@ export function RoomControls({
   const { canVideo, canShare } = useVoicePublishPermissions();
   const { toggleVideo, toggleScreenShare } = actions;
   const micRef = useRef<HTMLButtonElement>(null);
+  // As classic: offered while the replay recorder runs for your share. The dialog stays once opened, so it can close.
+  const canCapture = useReplayBufferActive();
+  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureMounted, setCaptureMounted] = useState(false);
+  const openCapture = () => {
+    setCaptureMounted(true);
+    setCaptureOpen(true);
+  };
   const [soundboardAnchor, setSoundboardAnchor] = useState<HTMLElement | null>(null);
   const [soundboardOpen, setSoundboardOpen] = useState(false);
   const [settingsAnchor, setSettingsAnchor] = useState<HTMLElement | null>(null);
@@ -289,6 +315,7 @@ export function RoomControls({
           },
         ]
       : []),
+    ...(canCapture ? [{ id: 'capture', label: 'Capture replay', icon: 'ImagePlay' as const, onSelect: openCapture }] : []),
     ...(communityId !== null
       ? [
           {
@@ -330,9 +357,24 @@ export function RoomControls({
               }
             : undefined
         }
+        capture={canCapture ? { open: captureOpen, onOpen: openCapture } : undefined}
         voiceSettings={{ open: settingsOpen, onOpen: openSettings }}
         more={more}
       />
+      {captureMounted && (
+        <CaptureDialog
+          resetKey=""
+          pending={null}
+          failed={(retry) => (
+            <CaptureUnavailable open={captureOpen} onClose={() => setCaptureOpen(false)} onRetry={retry} />
+          )}
+          props={{
+            open: captureOpen,
+            communityId: model?.place.kind === 'channel' ? (model.place.communityId ?? undefined) : undefined,
+            onClose: () => setCaptureOpen(false),
+          }}
+        />
+      )}
       {communityId !== null && (
         <RoomOverlay
           open={soundboardOpen}
