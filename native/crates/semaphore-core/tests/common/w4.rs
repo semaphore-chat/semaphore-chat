@@ -145,4 +145,26 @@ impl SoundboardBackend for FakeBackend {
     ) -> BackendResult<Vec<wire::SoundboardSoundDto>> {
         self.w4.run("sounds", &[&community_id]).await
     }
+
+    async fn soundboard_controller_play_sound(
+        &self,
+        channel_id: String,
+        body: wire::PlaySoundboardSoundDto,
+    ) -> BackendResult<wire::SoundboardSoundPlayedPayloadDto> {
+        let sound = body.sound_id.to_string();
+        let track = body.can_send_track.unwrap_or(false).to_string();
+        self.w4
+            .run("play_sound", &[&channel_id, &sound, &track])
+            .await
+    }
+
+    async fn soundboard_controller_stop_sound(
+        &self,
+        channel_id: String,
+        body: wire::StopSoundboardSoundDto,
+    ) -> BackendResult<()> {
+        self.w4
+            .run("stop_sound", &[&channel_id, &body.play_id.to_string()])
+            .await
+    }
 }

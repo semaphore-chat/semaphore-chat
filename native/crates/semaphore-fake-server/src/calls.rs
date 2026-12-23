@@ -103,6 +103,8 @@ pub(crate) struct Calls {
     pub declines: BTreeSet<(String, String)>,
     /// (channel, user) pairs a moderator server-muted; outlives the call, as the backend's key.
     pub server_muted: BTreeSet<(String, String)>,
+    /// Soundboard plays so far, for their ids.
+    pub plays: u64,
     /// (community, user) pairs kicked: no longer members.
     pub kicked: BTreeSet<(String, String)>,
     /// The signed-in user's replay sessions, oldest first.

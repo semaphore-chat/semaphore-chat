@@ -18,7 +18,6 @@ import app.semaphorechat.android.screens.CommunityRights
 import app.semaphorechat.android.screens.CreateChannelModel
 import app.semaphorechat.android.screens.CreateOrigin
 import app.semaphorechat.android.screens.Load
-import app.semaphorechat.android.screens.canChangePrivacy
 import app.semaphorechat.android.screens.canDeleteChannel
 import app.semaphorechat.android.screens.canManageMembers
 import app.semaphorechat.android.screens.canManagePermissions
@@ -158,8 +157,7 @@ data class ChannelAdminState(
         val channel = channel(channelId) ?: return Load.Loading
         val edit = edit?.takeIf { it.channelId == channelId } ?: ChannelEditState(channelId)
         val channelRights = ChannelRights.of(rights)
-        // Without the right to change who sees it, an unsaved move of the switch is dropped: it shows what the channel is.
-        val draft = (edit.draft ?: ChannelEdits.of(channel)).let { if (canChangePrivacy(channel, channelRights)) it else it.copy(isPrivate = channel.isPrivate) }
+        val draft = edit.draft ?: ChannelEdits.of(channel)
         return Load.Ready(
             ChannelEditForm(
                 channel = channel,
@@ -386,8 +384,6 @@ class CommunityChannelsStore(
 
     fun setSlowmode(channelId: String, seconds: Int) = edit(channelId) { edit, draft -> edit.edited(draft.copy(slowmodeSeconds = seconds)) }
 
-    fun setPrivate(channelId: String, isPrivate: Boolean) = edit(channelId) { edit, draft -> edit.edited(draft.copy(isPrivate = isPrivate)) }
-
     fun resetEdits(channelId: String) = edit(channelId) { edit, _ ->
         if (edit.saving) edit else edit.copy(draft = null, tried = false, saveError = null, flagged = false)
     }
@@ -404,8 +400,7 @@ class CommunityChannelsStore(
             val draft = edit.draft ?: return@update current
             if (edit.saving) return@update current
             if (channelNameError(draft.name) != null) return@update current.copy(edit = edit.copy(tried = true))
-            val isPrivate = if (canChangePrivacy(saved, ChannelRights.of(current.rights))) draft.isPrivate else saved.isPrivate
-            send = ChannelDraft(draft.name.trim(), saved.type.kind(), isPrivate, draft.slowmodeSeconds.toUInt())
+            send = ChannelDraft(draft.name.trim(), saved.type.kind(), saved.isPrivate, draft.slowmodeSeconds.toUInt())
             current.copy(edit = edit.copy(tried = true, saving = true, saveError = null, flagged = false))
         }
         val draft = send ?: return

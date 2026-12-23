@@ -48,6 +48,7 @@ import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreException
 import uniffi.semaphore.CoreListener
 import uniffi.semaphore.LoadState
+import uniffi.semaphore.MemberSource
 import uniffi.semaphore.MemberList
 import uniffi.semaphore.NotificationKind
 import uniffi.semaphore.ProfileView
@@ -314,8 +315,8 @@ class CoreStore(
     /**
      * The members sheet over a channel, read now (again on every call: opening the sheet reads again,
      * where [watchMembers] keeps its first read) and kept current until [forgetChannelMembers]. A
-     * private channel shows its own members; a public one, the community's; never the community's
-     * for a private channel, nor while the channel list loads or failed ([readChannelMembers]).
+     * restricted channel shows who sees it; any other, the community's; never the community's
+     * for a restricted channel, nor while the channel list loads or failed ([readChannelMembers]).
      */
     fun watchChannelMembers(communityId: String, channelId: String): StateFlow<MembersModel> {
         val watch = ChannelMembersWatch(communityId, MutableStateFlow(readChannelMembers(communityId, channelId)))
@@ -648,7 +649,9 @@ class CoreStore(
         }
         synchronized(channelMembers) { channelMembers.keys.retainAll(open(ChannelPage.Members)) }
         synchronized(webhookPages) { webhookPages.keys.retainAll(open(ChannelPage.Webhooks)) }
-        synchronized(permissionPages) { permissionPages.keys.retainAll(open(ChannelPage.Permissions)) }
+        synchronized(permissionPages) {
+            permissionPages.keys.retainAll(open(ChannelPage.Permissions) + open(ChannelPage.AdvancedPermissions))
+        }
     }
 
     private fun membersAdminBackend() = CoreMembersAdmin(core) { (sessionState.value as? SessionState.SignedIn)?.me?.id }
@@ -1008,9 +1011,10 @@ class CoreStore(
      *
      * - the channel list failed, or has no such channel: a failure, never the community's members;
      * - the channel list still loading: the skeleton;
-     * - a private channel: its own members (core's `channel_members`, failed if the list or the
-     *   online map failed), the skeleton while they load;
-     * - a public one: the community's ([readMembers]), unless the channel list failed: the row is then
+     * - a restricted channel (core's `member_source`): the people who see it (core's
+     *   `channel_members`, failed if the list or the online map failed), the skeleton while they
+     *   load, or while it isn't known which list is the channel's;
+     * - any other: the community's ([readMembers]), unless the channel list failed: the row is then
      *   an old one, and the channel may have become private since.
      */
     private fun readChannelMembers(communityId: String, channelId: String): MembersModel {
@@ -1026,15 +1030,20 @@ class CoreStore(
                 LoadState.Ready -> MembersModel(Load.Failed(CHANNEL_GONE))
             }
         }
-        if (!row.isPrivate) {
-            if (listState is LoadState.Failed) return MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
-            return readMembers(communityId)
+        // Restricted channels (private, or hidden from some role) list who sees them (#1349).
+        when (core.memberSource(channelId)) {
+            MemberSource.PENDING -> return MembersModel()
+            MemberSource.COMMUNITY -> {
+                if (listState is LoadState.Failed) return MembersModel(Load.Failed(errorText(listState.error.code, listState.error.message)))
+                return readMembers(communityId)
+            }
+            MemberSource.CHANNEL -> Unit
         }
         val view = core.channelMembers(channelId)
         return when (val state = view.state) {
             is LoadState.Failed -> MembersModel(Load.Failed(errorText(state.error.code, state.error.message)))
             LoadState.Loading -> MembersModel()
-            LoadState.Ready -> membersOf(MemberList(view.members, truncated = false, onlineTotal = null, onlineTruncated = false), rows)
+            LoadState.Ready -> membersOf(MemberList(view.members, view.truncated, onlineTotal = null, onlineTruncated = false), rows)
         }
     }
 

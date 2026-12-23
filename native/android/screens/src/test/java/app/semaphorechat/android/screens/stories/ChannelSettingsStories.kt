@@ -85,26 +85,16 @@ val CHANNEL_SETTINGS_STORIES: List<Story> = listOf(
     Story("channel-edit") { Edit(EDIT) },
     Story("channel-edit-loading") { Edit(null) },
     Story("channel-edit-edited") {
-        Edit(EDIT.copy(draft = ChannelEdits("photo-walks-2027", 300, true), changes = 3))
+        Edit(EDIT.copy(draft = ChannelEdits("photo-walks-2027", 300), changes = 3))
     },
-    Story("channel-edit-invalid") { Edit(EDIT.copy(draft = ChannelEdits("", 30, false), changes = 1, nameError = ChannelText.NAME_EMPTY)) },
-    Story("channel-edit-saving") { Edit(EDIT.copy(draft = ChannelEdits("walks", 30, false), changes = 1, saving = true)) },
+    Story("channel-edit-invalid") { Edit(EDIT.copy(draft = ChannelEdits("", 30), changes = 1, nameError = ChannelText.NAME_EMPTY)) },
+    Story("channel-edit-saving") { Edit(EDIT.copy(draft = ChannelEdits("walks", 30), changes = 1, saving = true)) },
     Story("channel-edit-save-failed") {
-        Edit(EDIT.copy(draft = ChannelEdits("walks", 30, false), changes = 1, saveError = ChannelText.SAVE_FAILED))
+        Edit(EDIT.copy(draft = ChannelEdits("walks", 30), changes = 1, saveError = ChannelText.SAVE_FAILED))
     },
-    Story("channel-edit-flagged") { Edit(EDIT.copy(draft = ChannelEdits("walks", 30, false), changes = 1, flagged = true)) },
+    Story("channel-edit-flagged") { Edit(EDIT.copy(draft = ChannelEdits("walks", 30), changes = 1, flagged = true)) },
     Story("channel-edit-saved") { Edit(EDIT.copy(notice = ChannelText.SAVED)) },
     Story("channel-edit-voice") { Edit(ChannelEditForm(CHANNELS[4], canEdit = true, canDelete = true)) },
-    // The Private switch moved: what changes, in the desktop's words.
-    Story("channel-edit-private-turned-on") { Edit(EDIT.copy(draft = ChannelEdits("photo-walks", 30, true), changes = 1)) },
-    Story("channel-edit-private-turned-off") {
-        Edit(ChannelEditForm(CHANNELS[3], ChannelEdits("mods-only", 0, false), canEdit = true, canDelete = true, changes = 1))
-    },
-    Story("channel-edit-general-turned-private") {
-        Edit(ChannelEditForm(CHANNELS[0], ChannelEdits("general", 0, true), canEdit = true, changes = 1))
-    },
-    Story("channel-edit-private-locked") { Edit(EDIT.copy(channel = WALKS.copy(managePermissions = false))) },
-    Story("channel-edit-private-checking") { Edit(EDIT.copy(channel = WALKS.copy(managePermissions = null))) },
     Story("channel-edit-delete-only") { Edit(EDIT.copy(canEdit = false)) },
     Story("channel-edit-general") { Edit(ChannelEditForm(CHANNELS[0], canEdit = true, canDelete = false)) },
     Story("channel-edit-long") { Edit(ChannelEditForm(LONG_CHANNELS[6], canEdit = true, canDelete = true)) },
