@@ -25,7 +25,8 @@ use gpui_kit::component::select::SelectState;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::commands::overwrites::{
-    Context as Rules, SAVED_CHANNEL_NOT_PERMISSIONS, SAVED_PERMISSIONS_NOT_CHANNEL, draft_from,
+    ACCESS_CONFLICT_NOTHING_LEFT, Context as Rules, ROLE_LOADING, SAVED_CHANNEL_NOT_PERMISSIONS,
+    SAVED_PERMISSIONS_NOT_CHANNEL, draft_from,
 };
 use semaphore_core::model::{
     AccessBase, AccessDraft, AccessPreview, AdminAction, AdminActionKind, ChannelOverwritesView,
@@ -123,7 +124,10 @@ impl ChannelOverrides {
             }
         }
         self.view = view;
-        if let Some((rules, base)) = access {
+        if let Some((rules, base)) = access.as_ref().filter(|(rules, _)| rules.role_unknown) {
+            // Shown as loading; the draft waits as it is.
+            self.access = Some((rules.clone(), base.clone()));
+        } else if let Some((rules, base)) = access {
             let next = match self.draft.take() {
                 // Untouched: it follows what is stored.
                 Some(draft) if rules.preview(&draft).dirty => {
@@ -171,8 +175,28 @@ impl ChannelOverrides {
         self.conflict.is_some() && self.view.rereading
     }
 
+    fn role_loading(&self) -> bool {
+        self.access
+            .as_ref()
+            .is_some_and(|(rules, _)| rules.role_unknown)
+    }
+
+    /// What the alert about another admin's save says.
+    pub(super) fn conflict_message(&self) -> Option<String> {
+        let message = self.conflict.clone()?;
+        let nothing_left = !self.reading_again() && !self.preview()?.dirty;
+        Some(if nothing_left {
+            ACCESS_CONFLICT_NOTHING_LEFT.to_owned()
+        } else {
+            message
+        })
+    }
+
     pub(super) fn preview(&self) -> Option<AccessPreview> {
-        let (rules, _) = self.access.as_ref()?;
+        let (rules, _) = self
+            .access
+            .as_ref()
+            .filter(|(rules, _)| !rules.role_unknown)?;
         Some(rules.preview(self.draft.as_ref()?))
     }
 
@@ -752,13 +776,28 @@ impl Render for ChannelOverrides {
             }
             LoadState::Ready => {}
         }
+        if self.role_loading() {
+            let entity = cx.weak_entity();
+            return root
+                .child(
+                    Alert::new("overrides-role-loading", Severity::Info, ROLE_LOADING).action(
+                        "Try again",
+                        move |_, cx| {
+                            entity
+                                .update(cx, |_, cx| cx.emit(ChannelOverridesEvent::Retry))
+                                .ok();
+                        },
+                    ),
+                )
+                .into_any_element();
+        }
         let (Some(preview), Some(choice)) = (self.preview(), self.choice()) else {
             return loading(root);
         };
         let busy = self.busy();
         let reading_again = self.reading_again();
         // Said even when theirs already has everything that was changed here.
-        let conflict = self.conflict.clone().map(|message| {
+        let conflict = self.conflict_message().map(|message| {
             if reading_again {
                 return Alert::new("roles-overrides-conflict", Severity::Danger, message);
             }

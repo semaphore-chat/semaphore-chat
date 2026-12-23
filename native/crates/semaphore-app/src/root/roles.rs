@@ -139,10 +139,10 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
             }
         }
         // The capabilities, which say whether this user can view the channel, arrive with these.
-        ViewKey::Channels { community_id } => {
-            if open.overrides.is_some_and(|(id, _)| id == community_id) {
-                out.push(Feed::Overrides);
-            }
+        ViewKey::Channels { community_id }
+            if open.overrides.is_some_and(|(id, _)| id == community_id) =>
+        {
+            out.push(Feed::Overrides);
         }
         _ => {}
     }
@@ -502,7 +502,10 @@ impl AppRoot {
             return;
         };
         match event.clone() {
-            ChannelOverridesEvent::Retry => core.retry_failed(),
+            ChannelOverridesEvent::Retry => match &self.roles.overrides {
+                Some(overrides) => core.retry_access(overrides.channel_id.clone()),
+                None => core.retry_failed(),
+            },
             ChannelOverridesEvent::Save { draft } => {
                 self.w5_fire("saving channel permissions", async move {
                     core.save_channel_access(*draft).await

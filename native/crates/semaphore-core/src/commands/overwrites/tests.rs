@@ -261,6 +261,7 @@ fn context(view_supported: bool) -> Context {
         voice: false,
         on_list: true,
         kept_on_list: None,
+        role_unknown: false,
     }
 }
 
@@ -384,7 +385,7 @@ fn theirs(draft: &AccessDraft, rows: Vec<OverwriteRow>, private: bool) -> Access
     base.revision = Some("r2".into());
     base.is_private = private;
     base.server_private = Some(private);
-    assert_ne!(base.revision, draft.base.revision);
+    let _ = draft;
     base
 }
 
@@ -533,20 +534,114 @@ fn a_merge_drops_a_deleted_roles_row_and_keeps_a_new_roles() {
     assert!(!context.preview(&merged).dirty);
 }
 
-/// What this user changed is everything their save would write, the allows that keep the roles
-/// above them included, as on the web.
+// The editor here is a moderator, with the admin role above: their save adds allows by itself.
+
+fn kept_above(draft: &AccessDraft) -> Vec<OverwriteRow> {
+    draft
+        .rows
+        .iter()
+        .flatten()
+        .filter(|row| matches!(target_of(row), Some("admin" | "mod")) && !row.allow.is_empty())
+        .cloned()
+        .collect()
+}
+
 #[test]
-fn a_merge_counts_the_kept_allows_as_mine() {
+fn a_merge_of_the_same_change_is_clean_below_the_top_role() {
+    let context = context(true);
+    let advanced = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
+    let mut preset = draft_of(vec![]);
+    preset.preset = ChannelPreset::ReadOnly;
+    preset.post_role_ids = vec!["member".into()];
+    let owner_read_only = {
+        let mut owner = context.clone();
+        owner.actor.best = None;
+        owner.actor.held = None;
+        owner.preview(&preset).overwrites
+    };
+    for (mine, saved) in [
+        (advanced, vec![role_row_everyone_denied()]),
+        (preset, owner_read_only),
+    ] {
+        assert!(!context.preview(&mine).kept_role_ids.is_empty());
+        let merged = context.rebase(&mine, theirs(&mine, saved.clone(), false));
+        let preview = context.preview(&merged);
+        assert!(!preview.dirty, "{:?}", preview.overwrites);
+        assert!(same_rows(&preview.overwrites, &saved));
+    }
+}
+
+fn role_row_everyone_denied() -> OverwriteRow {
+    OverwriteRow {
+        target: OverwriteTarget::Everyone,
+        allow: Vec::new(),
+        deny: everyone_of(&[CREATE]),
+        role_missing: false,
+    }
+}
+
+#[test]
+fn a_merge_keeps_their_deny_on_my_own_role() {
     let context = context(true);
     let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
-    let kept = context.preview(&mine).kept_role_ids;
-    let above = kept.first().expect("a role above gets an allow").clone();
-    let base = theirs(&mine, vec![role_row(&above, &[], &[CREATE])], false);
+    let base = theirs(&mine, vec![role_row("mod", &[], &[CREATE])], false);
     let merged = context.rebase(&mine, base);
     assert_eq!(
-        state_in(&context, &merged, &above, CREATE),
-        OverrideState::Allow
+        state_in(&context, &merged, "mod", CREATE),
+        OverrideState::Deny
     );
+}
+
+#[test]
+fn undoing_my_change_after_a_merge_leaves_no_automatic_allows() {
+    let context = context(true);
+    let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
+    let saved = vec![role_row("member", &[], &["SPEAK"])];
+    let merged = context.rebase(&mine, theirs(&mine, saved.clone(), false));
+    assert!(
+        kept_above(&merged).is_empty(),
+        "not mine: {:?}",
+        merged.rows
+    );
+    // The save still keeps them.
+    assert!(!context.preview(&merged).kept_role_ids.is_empty());
+    let undone = context.set_override(&merged, None, CREATE, OverrideState::Inherit);
+    let preview = context.preview(&undone);
+    assert!(
+        same_rows(&preview.overwrites, &saved),
+        "{:?}",
+        preview.overwrites
+    );
+    assert!(!preview.dirty);
+}
+
+#[test]
+fn a_second_merge_keeps_both_admins_changes() {
+    let context = context(true);
+    let mine = context.set_override(&draft_of(vec![]), None, CREATE, OverrideState::Deny);
+    let first = vec![role_row("member", &[], &["SPEAK"])];
+    let merged = context.rebase(&mine, theirs(&mine, first, false));
+    let second = vec![
+        role_row("member", &[], &["SPEAK"]),
+        role_row("mod", &[], &[CREATE]),
+    ];
+    let mut base = theirs(&merged, second, false);
+    base.revision = Some("r3".into());
+    let again = context.rebase(&merged, base);
+    assert!(
+        kept_above(&again)
+            .iter()
+            .all(|row| target_of(row) != Some("mod"))
+    );
+    assert_eq!(
+        state_in(&context, &again, "mod", CREATE),
+        OverrideState::Deny
+    );
+    assert_eq!(
+        state_in(&context, &again, "member", "SPEAK"),
+        OverrideState::Deny
+    );
+    assert!(context.preview(&again).dirty);
 }
 
 // --- Coverage the review named ---

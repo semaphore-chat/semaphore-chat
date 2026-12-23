@@ -978,7 +978,7 @@ async fn an_old_server_takes_the_privacy_and_the_permissions_apart() {
 /// Opening a channel: the permissions are written first, so a refusal leaves it private.
 #[tokio::test]
 async fn a_refused_old_server_save_does_not_open_the_channel() {
-    let mut rig = access_rig(true, old_server()).await;
+    let rig = access_rig(true, old_server()).await;
     rig.backend
         .w5b
         .fail_next("replace_overwrites", refusal(403, "Not above you"));
@@ -1041,11 +1041,25 @@ async fn a_row_of_a_role_not_yet_known_holds_the_save_until_the_roles_are_read()
         json!({ "channelId": CHANNEL, "communityId": COMMUNITY }),
     ));
     let reads = rig.backend.w5b.count("roles");
+    rig.backend
+        .w5b
+        .fail_next("roles comm", refusal(503, "unavailable"));
     rig.settle().await;
     rig.core.channel_overwrites(CHANNEL.into());
-    assert!(rig.core.access_draft(CHANNEL.into()).is_none());
+    rig.core.access_editor(CHANNEL.into());
+    rig.settle().await;
+    let (context, _) = rig.core.access_editor(CHANNEL.into()).expect("loaded");
+    assert!(context.role_unknown, "also after the refetch failed");
     assert!(!rig.core.access_preview(draft.clone()).dirty, "Save is off");
-    assert!(rig.core.save_channel_access(draft).await.is_err());
+    let error = rig
+        .core
+        .save_channel_access(draft.clone())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("A new role is still loading."),
+        "{error}"
+    );
     assert!(puts(&rig).is_empty());
 
     let mut roles = all_roles();
@@ -1054,9 +1068,12 @@ async fn a_row_of_a_role_not_yet_known_holds_the_save_until_the_roles_are_read()
         .unwrap()
         .push(role_json("contractors", 200, MEMBER));
     rig.backend.w5b.answer("roles comm", roles);
+    rig.core.retry_access(CHANNEL.into());
     rig.settle().await;
     assert!(rig.backend.w5b.count("roles") > reads, "roles read again");
-    assert!(rig.core.access_draft(CHANNEL.into()).is_some());
+    let (context, _) = rig.core.access_editor(CHANNEL.into()).expect("loaded");
+    assert!(!context.role_unknown);
+    assert!(rig.core.access_preview(draft).dirty);
 }
 
 #[tokio::test]

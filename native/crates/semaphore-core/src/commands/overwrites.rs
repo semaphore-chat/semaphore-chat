@@ -28,8 +28,13 @@ pub const VIEW: &str = "READ_CHANNEL";
 const MANAGE: &str = "MANAGE_CHANNEL_PERMISSIONS";
 
 /// What a refused save says: the editor keeps the draft and shows what is stored now.
-pub const ACCESS_CONFLICT: &str =
-    "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.";
+pub const ACCESS_CONFLICT: &str = "Someone else changed this channel's permissions. Your changes are now on top of theirs: check them, then save again.";
+/// Instead, when theirs already had everything that was changed here.
+pub const ACCESS_CONFLICT_NOTHING_LEFT: &str =
+    "Someone else changed this channel's permissions, and nothing of yours is left to save.";
+
+/// A stored row is of a role that hasn't been read yet: a save would leave it out.
+pub const ROLE_LOADING: &str = "A new role is still loading.";
 
 /// What a save that only half landed says (an older server takes the privacy apart).
 pub const SAVED_CHANNEL_NOT_PERMISSIONS: &str =
@@ -509,6 +514,8 @@ pub struct Context {
     /// This user is on the private channel's member list (true until it has loaded).
     pub on_list: bool,
     pub kept_on_list: Option<u32>,
+    /// A stored row is of a role not among `roles`: nothing is edited or saved until it is.
+    pub role_unknown: bool,
 }
 
 impl Context {
@@ -531,8 +538,7 @@ impl Context {
             self.role(id).is_some() || to.rows.iter().any(|row| target_of(row) == Some(id))
         };
         let was = &draft.base.rows;
-        // Everything this draft would save, the allows kept for the roles above included.
-        let mine = draft_set(draft, &self.roles, &self.actor).rows;
+        let mine = self.chosen_rows(draft);
         let mut merged = to.rows.clone();
         for row in was.iter().chain(&mine) {
             let target = target_of(row);
@@ -558,6 +564,29 @@ impl Context {
             self.with_rows(&start, merged)
         };
         AccessDraft { is_private, ..next }
+    }
+
+    /// What the user chose, and none of what a save adds by itself: the advanced editor's
+    /// rows; for a preset pick, what the preset writes without the automatic allows for the
+    /// roles above that the base didn't already have.
+    fn chosen_rows(&self, draft: &AccessDraft) -> Vec<OverwriteRow> {
+        if let Some(rows) = &draft.rows {
+            return of_roles(rows, &self.roles);
+        }
+        let set = draft_set(draft, &self.roles, &self.actor);
+        let mut rows = set.rows.clone();
+        for id in &set.kept_role_ids {
+            let target = Some(id.as_str());
+            let Some(row) = row_for(&set.rows, target) else {
+                continue;
+            };
+            for action in row.allow.iter().filter(|a| *a != VIEW) {
+                if state_of(&draft.base.rows, target, action) != OverrideState::Allow {
+                    rows = with_state(&rows, target, "", action, OverrideState::Inherit);
+                }
+            }
+        }
+        rows
     }
 
     fn role(&self, id: &str) -> Option<&Role> {
@@ -980,8 +1009,8 @@ impl State {
     }
 
     /// Whether every stored row's role is among the community's. A row of one that isn't means
-    /// the roles (or the set) are behind: both are read again, once for the same answer, and
-    /// nothing is edited until then, as a save would leave the row out.
+    /// the roles (or the set) are behind: both are read again, once for the same answer (and
+    /// again on `retry_access`).
     fn roles_are_known(
         &mut self,
         community_id: &str,
@@ -1023,9 +1052,7 @@ impl State {
             .filter_map(|row| row.role_id.clone())
             .filter(|id| !roles.iter().any(|role| role.id == *id))
             .collect();
-        if !self.roles_are_known(&community_id, channel_id, unknown) {
-            return None;
-        }
+        let role_unknown = !self.roles_are_known(&community_id, channel_id, unknown);
         let channel = self
             .cache
             .channels(&shared::scoped(shared::CHANNELS, &community_id))
@@ -1074,6 +1101,7 @@ impl State {
                 voice: channel.is_some_and(|(_, voice)| voice),
                 on_list,
                 kept_on_list: found.kept_on_list_count.map(|n| n.max(0) as u32),
+                role_unknown,
             },
             base,
         ))
@@ -1081,6 +1109,18 @@ impl State {
 }
 
 impl Core {
+    /// "Try again" on the editor: the roles and the set are asked for anew.
+    pub fn retry_access(&self, channel_id: String) {
+        self.write(|state, _| {
+            state.w5b.roles_asked.remove(&channel_id);
+            if let Some(community_id) = state.community_of_channel(&channel_id) {
+                state.invalidate(&shared::scoped(keys::ROLES, &community_id));
+                state.invalidate(&shared::scoped(keys::OVERWRITES, &channel_id));
+            }
+        });
+        self.retry_failed();
+    }
+
     /// The rules with what they need to know, and what a draft starts from: for an editor that
     /// applies them itself (the desktop's). `None` as `access_draft`.
     pub fn access_editor(&self, channel_id: String) -> Option<(Context, AccessBase)> {
@@ -1100,15 +1140,15 @@ impl Core {
     /// The draft moved onto what is stored now: what the user didn't touch follows it.
     pub fn rebase_access_draft(&self, draft: AccessDraft) -> AccessDraft {
         self.write(|state, _| match state.access_context(&draft.channel_id) {
-            Some((context, base)) => context.rebase(&draft, base),
-            None => draft,
+            Some((context, base)) if !context.role_unknown => context.rebase(&draft, base),
+            _ => draft,
         })
     }
 
     fn with_access<T>(&self, channel_id: &str, unknown: T, f: impl FnOnce(&Context) -> T) -> T {
         self.write(|state, _| match state.access_context(channel_id) {
-            Some((context, _)) => f(&context),
-            None => unknown,
+            Some((context, _)) if !context.role_unknown => f(&context),
+            _ => unknown,
         })
     }
 
@@ -1176,19 +1216,24 @@ impl Core {
             state.access_context(&channel_id).map(|(context, _)| {
                 let preview = context.preview(&draft);
                 let permissions = permissions_changed(&draft, &context.roles, &context.actor);
-                (preview, permissions)
+                (preview, permissions, context.role_unknown)
             })
         });
         let mut body = None;
         let mut privacy = None;
         let mut checked = Ok(());
         match planned {
+            Some((_, _, true)) => {
+                checked = Err(CoreError::Failed {
+                    message: ROLE_LOADING.into(),
+                });
+            }
             None => {
                 checked = Err(CoreError::Failed {
                     message: "This channel's permissions aren't loaded yet.".into(),
                 });
             }
-            Some((preview, permissions)) => {
+            Some((preview, permissions, false)) => {
                 let view = preview.view_supported;
                 if !view && preview.privacy_changed {
                     privacy = Some(wire::UpdateChannelDto {

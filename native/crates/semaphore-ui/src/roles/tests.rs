@@ -9,7 +9,9 @@ use crate::dms::rig::{Rig, rig};
 use crate::panel::PanelClock;
 use core::prelude::v1::test;
 use gpui_kit::TestAppContext;
-use semaphore_core::commands::overwrites::SAVED_CHANNEL_NOT_PERMISSIONS;
+use semaphore_core::commands::overwrites::{
+    ACCESS_CONFLICT_NOTHING_LEFT, SAVED_CHANNEL_NOT_PERMISSIONS,
+};
 use semaphore_core::model::{
     AccessDraft, AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelOverwritesView,
     ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView, OverwriteRoleOption,
@@ -1536,4 +1538,69 @@ fn save_is_gone_while_core_cant_edit_the_set(cx: &mut TestAppContext) {
     show(&rig, cx, revised("one"));
     rig.click(cx, "overrides-save");
     assert_eq!(saved(&rig.events()).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_clean_merge_says_nothing_of_mine_is_left(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    let written = rig.with(cx, |editor, _, cx| {
+        editor.read(cx).preview().expect("loaded").overwrites
+    });
+    rig.click(cx, "overrides-save");
+    let message = |rig: &Rig<ChannelOverrides, ChannelOverridesEvent>, cx: &mut TestAppContext| {
+        rig.with(cx, |editor, _, cx| editor.read(cx).conflict_message())
+    };
+    let mut theirs = refused_as_changed(false);
+    theirs.overwrites = written;
+    theirs.preset = ChannelPreset::Announcement;
+    theirs.detected = detected(ChannelPreset::Announcement, &[], false);
+    show(&rig, cx, theirs);
+    assert_eq!(
+        message(&rig, cx).as_deref(),
+        Some(ACCESS_CONFLICT_NOTHING_LEFT)
+    );
+}
+
+#[gpui_kit::test]
+fn use_theirs_puts_the_private_switch_back(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.with(cx, |editor, _, cx| {
+        editor.update(cx, |e, cx| e.set_private(true, cx))
+    });
+    rig.click(cx, "overrides-save");
+    show(&rig, cx, refused_as_changed(false));
+    rig.click(cx, "roles-overrides-conflict-action");
+    assert_eq!(
+        rig.with(cx, |editor, _, cx| editor
+            .read(cx)
+            .draft()
+            .and_then(|draft| draft.is_private)),
+        None
+    );
+    rig.clear();
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+}
+
+#[gpui_kit::test]
+fn a_role_still_loading_is_said_and_can_be_tried_again(cx: &mut TestAppContext) {
+    let rig = overrides_rig(cx, revised("one"));
+    rig.click(cx, "preset-announcement");
+    rig.with(cx, |editor, _, cx| {
+        let view = revised("one");
+        let (mut rules, base) = access_for(&view);
+        rules.role_unknown = true;
+        editor.update(cx, |e, cx| e.set_overwrites(view, Some((rules, base)), cx))
+    });
+    assert!(!rig.has(cx, "overrides-save"));
+    rig.clear();
+    press_save(&rig, cx);
+    assert!(rig.events().is_empty());
+    rig.click(cx, "overrides-role-loading-action");
+    assert_eq!(rig.events(), [ChannelOverridesEvent::Retry]);
+    show(&rig, cx, revised("one"));
+    rig.clear();
+    rig.click(cx, "overrides-save");
+    assert_eq!(saved(&rig.events()).len(), 1, "the choice waited");
 }

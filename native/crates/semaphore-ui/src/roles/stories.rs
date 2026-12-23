@@ -5,7 +5,6 @@
 //! assignment dialog; and a channel's presets in each state. `rigs/shot/scripts/w5-roles.steps`
 //! renders them on a desktop and a phone.
 
-use semaphore_core::commands::overwrites::ACCESS_CONFLICT;
 use super::fixtures::{access_for, current};
 use super::{ChannelOverrides, RoleAssignmentDialog, RolesPanel};
 use crate::kit::{Variant, spacing, text};
@@ -14,6 +13,7 @@ use crate::stories::{Story, StoryEnv};
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::commands::overwrites::ACCESS_CONFLICT;
 use semaphore_core::commands::overwrites::VIEW;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp,
@@ -695,11 +695,7 @@ fn ready(viewer: Viewer, rows: Vec<OverwriteRow>, found: DetectedPreset) -> Chan
 
 /// Read-only chosen and saved, refused because the set changed, the set now as `state` says.
 fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
-    let mut refused = failed(
-        K::ReplaceOverwrites,
-        Some("ch-1"),
-        ACCESS_CONFLICT,
-    );
+    let mut refused = failed(K::ReplaceOverwrites, Some("ch-1"), ACCESS_CONFLICT);
     if let Some(error) = refused.error.as_mut() {
         error.code = "CONFLICT".into();
     }
@@ -764,6 +760,25 @@ fn refused_save_already_theirs(cx: &mut App) -> AnyView {
             });
             let access = access_for(&theirs);
             editor.set_overwrites(theirs, Some(access), cx);
+            editor
+        })
+        .into();
+    framed(inner, true, cx)
+}
+
+/// The stored set names a role that hasn't arrived yet.
+fn role_loading(cx: &mut App) -> AnyView {
+    let view = ready(
+        Viewer::Owner,
+        Vec::new(),
+        detected(ChannelPreset::Normal, &[], true),
+    );
+    let inner: AnyView = cx
+        .new(|cx| {
+            let mut editor = ChannelOverrides::new("ch-1".into());
+            let (mut rules, base) = access_for(&view);
+            rules.role_unknown = true;
+            editor.set_overwrites(view, Some((rules, base)), cx);
             editor
         })
         .into();
@@ -1493,6 +1508,7 @@ pub(super) fn all() -> Vec<Story> {
         ("overrides-conflict-nothing-left", |_, _, cx| {
             refused_save_already_theirs(cx)
         }),
+        ("overrides-role-loading", |_, _, cx| role_loading(cx)),
         ("overrides-conflict-reading", |_, _, cx| {
             refused_save(LoadState::Ready, true, cx)
         }),

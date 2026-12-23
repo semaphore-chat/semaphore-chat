@@ -52,6 +52,7 @@ pub(super) fn access_for(view: &ChannelOverwritesView) -> (Rules, AccessBase) {
             voice: view.voice,
             on_list: true,
             kept_on_list: view.is_private.then_some(0).or(Some(3)),
+            role_unknown: false,
         },
         AccessBase {
             revision: view.revision.clone(),
