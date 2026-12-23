@@ -25,7 +25,8 @@ const PREPARE = {
   // shot against a thread that was scrolled before the capture.
   async threadFromTop(page) {
     const moved = await page.evaluate(() => {
-      const replies = document.querySelector('[data-testid="thread-scroll"]');
+      let replies = document.querySelector('[data-chat-thread]')?.parentElement ?? null;
+      while (replies && !/(auto|scroll)/.test(getComputedStyle(replies).overflowY)) replies = replies.parentElement;
       if (!replies) return false;
       replies.scrollTop = 0;
       return true;

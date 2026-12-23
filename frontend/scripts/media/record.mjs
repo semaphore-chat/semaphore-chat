@@ -218,7 +218,7 @@ async function chatScene({ page, actor, start }, { long = false } = {}) {
   await page.keyboard.press('Enter');
   await sleep(long ? 1000 : 600);
   // +1 the 😂 on gracie's "found this from last time".
-  const laugh = page.locator('.MuiChip-root', { hasText: '😂' }).first();
+  const laugh = page.locator('button[aria-pressed]', { hasText: '😂' }).first();
   if (await laugh.isVisible().catch(() => false)) {
     await actor.clickOn(laugh, { moveMs: 750, pause: 120 });
     await sleep(long ? 500 : 250);
@@ -263,17 +263,17 @@ async function scrollUntilVisible(page, messageId) {
  * dropbear, dropbear, pri, pri+dropbear, dropbear, ... one step every
  * `stepMs`; `lead` is how long it has been running when the clip starts.
  *
- * The cursor stays in the empty middle of the voice bar: a hovered stage tile
- * swaps its green speaking ring for the card hover border.
+ * The cursor stays in the empty space of the stage, right of the third tile, clear
+ * of the tiles (their hover controls) and of the call controls below.
  */
 async function voiceScene({ actor, start }, { ms = 5200, stepMs = 1100, lead = 300 } = {}) {
-  await actor.place(420, 868);
+  await actor.place(1060, 560);
   // The people already in Squad Up (`showcaseSquadCrew` in src/stories/fixtures/showcase.ts).
   await actor.showcase('conversation', ['dropbear', 'pri'], stepMs);
   await sleep(lead);
   await start();
   await sleep(600);
-  await actor.move(820, 860, 1400);
+  await actor.move(1180, 660, 1400);
   await sleep(ms - 2000);
 }
 
@@ -304,11 +304,8 @@ async function phoneScene({ page, actor, start }) {
   await actor.place(195, 20);
   await start();
   await sleep(700);
-  // The compact composer's "+" opens a sheet with Attach file / GIF / Emoji.
-  await actor.tap(page.locator('button[aria-label="Add attachment, GIF or emoji"]'));
-  await sleep(700);
-  await actor.tap(page.locator('[data-testid="composer-actions-sheet"] [role="button"]', { hasText: 'GIF' }).first());
-  const search = page.locator('input[placeholder="Search GIFs..."]');
+  await actor.tap(page.locator('button[aria-label="Send a GIF"]'));
+  const search = page.locator('input[placeholder="Search GIFs"]');
   await search.waitFor({ state: 'visible' });
   await sleep(900);
   await actor.type('ok');
@@ -321,19 +318,19 @@ async function phoneScene({ page, actor, start }) {
 }
 
 /**
- * Light theme, now in Squad Up: dropbear and pri talk in the sidebar while
+ * Light theme, now in Squad Up: dropbear and pri talk in the channel list while
  * #general stays open. The cursor drifts right to left along the channel
  * header, clear of message rows (hover toolbars) and header buttons: `move`
  * bows a rightward move downwards and a leftward one upwards, so going right
- * to left the arc rises into the empty app bar instead of dipping into the
+ * to left the arc rises towards the window's edge instead of dipping into the
  * message list.
  */
 async function lightScene({ actor, start }) {
   await actor.showcase('conversation', ['dropbear', 'pri'], 1100);
-  await actor.place(1000, 90);
+  await actor.place(1000, 40);
   await sleep(300);
   await start();
-  await actor.move(600, 92, 1600);
+  await actor.move(600, 42, 1600);
   await sleep(1800);
 }
 

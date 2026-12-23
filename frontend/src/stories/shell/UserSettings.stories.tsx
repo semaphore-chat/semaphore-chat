@@ -297,7 +297,7 @@ export const PrivacyOldServer = settingsStory('privacy', {
         intensity: 'balanced',
         baseColor: '#3b82f6',
         matchSystem: false,
-        newDesign: false,
+        newDesign: true,
         createdAt: '2025-01-01T00:00:00Z',
         updatedAt: '2025-01-01T00:00:00Z',
       }),

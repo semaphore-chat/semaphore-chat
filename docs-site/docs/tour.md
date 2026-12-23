@@ -24,7 +24,7 @@ Real-time text channels with mentions, reactions, link previews, code blocks, im
 
 ![The #general channel of the Couch Co-op community on desktop: a mention, a game screenshot with emoji reactions, an animated GIF, and the member list grouped by role with online status.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/chat-desktop.webp){ loading=lazy data-gallery="chat" data-title="Text channels with images, GIFs, reactions and mentions" }
 
-![The notifications page listing direct messages, a mention and a thread reply.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/notifications-desktop.webp){ loading=lazy data-gallery="chat" data-title="Mentions, replies and DMs in one notifications inbox" }
+![The inbox on desktop, listing direct messages, a group chat, a mention and thread replies.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/notifications-desktop.webp){ loading=lazy data-gallery="chat" data-title="Mentions, replies and DMs in one inbox" }
 
 </div>
 
@@ -44,7 +44,7 @@ Real-time text channels with mentions, reactions, link previews, code blocks, im
 
 ## Voice & video
 
-Voice channels powered by LiveKit, with speaking indicators, screen sharing and a voice bar that stays with you as you move around the app.
+Voice channels powered by LiveKit, with speaking indicators, screen sharing and call controls that stay with you as you move around the app.
 
 <div class="grid tour-desktop" markdown>
 
@@ -62,13 +62,13 @@ Voice channels powered by LiveKit, with speaking indicators, screen sharing and 
 
 <div class="grid tour-desktop" markdown>
 
-![A direct message conversation on desktop, with the conversation list showing unread counts.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-desktop.webp){ loading=lazy data-gallery="dms" data-title="Direct messages and group DMs, with unread badges" }
+![A direct message conversation on desktop, with the inbox list showing unread counts and the other person's profile beside it.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dms-desktop.webp){ loading=lazy data-gallery="dms" data-title="Direct messages and group DMs, with unread badges" }
 
 </div>
 
 <div class="grid tour-phones" markdown>
 
-![The direct message list on a phone, with unread badges and message previews.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dm-list-phone.webp){ loading=lazy data-gallery="dms" data-title="Your conversations at a glance" }
+![The inbox on a phone: direct messages, a group chat, a mention and thread replies, with unread badges and previews.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/dm-list-phone.webp){ loading=lazy data-gallery="dms" data-title="Your inbox at a glance" }
 
 </div>
 
@@ -78,9 +78,9 @@ Communities with text and voice channels, private channels, custom emoji, modera
 
 <div class="grid tour-desktop" markdown>
 
-![The Roles tab of the Lumen Studio community settings, listing the default Community Admin, Moderator and Member roles and the custom Release Manager and Designer roles, with their permissions.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp){ loading=lazy data-gallery="communities" data-title="Roles with granular permissions" }
+![The Roles page of the Lumen Studio community settings, listing the default Community Admin, Moderator and Member roles and the custom Release Manager and Designer roles, with their member and permission counts.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp){ loading=lazy data-gallery="communities" data-title="Roles with granular permissions" }
 
-![The community settings page of Lumen Studio, a product team's community, with its banner, name and description.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-settings-desktop.webp){ loading=lazy data-gallery="communities" data-title="Community settings, members and roles" }
+![The settings of Lumen Studio, a product team's community: the section list, and the Overview with its picture, banner, name and description.](https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-settings-desktop.webp){ loading=lazy data-gallery="communities" data-title="Community settings, members and roles" }
 
 </div>
 

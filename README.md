@@ -41,7 +41,7 @@ Semaphore Chat is a self-hosted, free, open-source communication platform that p
       <br><sub>Direct messages and group DMs</sub>
     </td>
     <td width="33%" align="center" valign="top">
-      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp" alt="Community settings showing custom roles and their permissions."></a>
+      <a href="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp"><img src="https://raw.githubusercontent.com/semaphore-chat/semaphore-chat/media/screenshots/community-roles-desktop.webp" alt="Community settings listing the roles, with their member and permission counts."></a>
       <br><sub>Communities with roles and permissions</sub>
     </td>
     <td width="33%" align="center" valign="top">

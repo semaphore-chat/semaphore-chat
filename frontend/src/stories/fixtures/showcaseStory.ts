@@ -173,6 +173,7 @@ function liveParticipant(v: ShowcaseVoicer): LiveParticipant {
     isMuted: false,
     isSubscribed: false,
     track: undefined,
+    setSubscribed: () => undefined,
   };
   const audio = v.micOn === false ? new Map() : new Map([[mic.trackSid, mic]]);
   const participant = {
@@ -182,7 +183,8 @@ function liveParticipant(v: ShowcaseVoicer): LiveParticipant {
     isSpeaking: !!v.speaking,
     audioTrackPublications: audio,
     videoTrackPublications: new Map(),
-    trackPublications: new Map(),
+    // The new design reads each person's muted mark from here.
+    trackPublications: audio,
     getTrackPublication: (source: string) => (source === 'microphone' && v.micOn !== false ? mic : undefined),
     getTrackPublications: () => [],
     setMicrophoneEnabled: async () => undefined,
@@ -343,7 +345,7 @@ function appearanceHandler(scenario: Scenario, theme: StoryTheme): HttpHandler {
       intensity: theme.intensity,
       baseColor: ACCENT_PRIMARY[theme.accentColor],
       matchSystem: false,
-      newDesign: false,
+      newDesign: true,
       loadRemoteContent: scenario.loadRemoteContent ?? true,
       createdAt: '2025-01-01T00:00:00Z',
       updatedAt: '2025-01-01T00:00:00Z',
@@ -422,6 +424,11 @@ function presenceHandlers(scenario: Scenario): HttpHandler[] {
   const online = (id: string) => SHOWCASE_ONLINE_IDS.has(id);
   const bulk = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, online(id)]));
   return [
+    http.get('/api/presence/community/:communityId', ({ params }) =>
+      HttpResponse.json({
+        onlineUserIds: (scenario.membershipsByCommunity[String(params.communityId)] ?? []).map((m) => m.userId).filter(online),
+        idleUserIds: [],
+      })),
     http.get('/api/presence/user/:userId', ({ params }) =>
       HttpResponse.json({ userId: String(params.userId), isOnline: online(String(params.userId)) })),
     http.get('/api/presence/users/bulk', () =>
@@ -443,6 +450,42 @@ function publicSettingsHandler(scenario: Scenario): HttpHandler {
       desktopBrowserLogin: true,
       appBrowserLogin: true,
     }));
+}
+
+/**
+ * What the new design also asks for: the roles shown as their own group in the member list, no per-channel
+ * notification overrides, nobody blocked, friends as listed.
+ */
+function loungeHandlers(scenario: Scenario): HttpHandler[] {
+  return [
+    http.get('/api/roles/community/:communityId/styles', ({ params }) => {
+      const memberships = scenario.membershipsByCommunity[String(params.communityId)] ?? [];
+      return HttpResponse.json({
+        roles: (scenario.rolesByCommunity[String(params.communityId)] ?? [])
+          .filter((r) => r.hoist || r.colour)
+          .sort((a, b) => a.position - b.position)
+          .map((r) => ({
+            id: r.id,
+            name: r.name,
+            position: r.position,
+            colour: r.colour,
+            hoist: r.hoist,
+            userIds: memberships.filter((m) => m.roles.some((held) => held.id === r.id)).map((m) => m.userId),
+          })),
+      });
+    }),
+    http.get('/api/notifications/channel-overrides', () => HttpResponse.json([])),
+    http.get('/api/users/blocked/:userId', () => HttpResponse.json({ blocked: false })),
+    http.get('/api/friends/status/:userId', ({ params }) => {
+      const found = scenario.friendships.find((f) => f.userAId === params.userId || f.userBId === params.userId);
+      const direction = found?.userAId === scenario.me.id ? 'SENT' : 'RECEIVED';
+      return HttpResponse.json(
+        found
+          ? { status: found.status, direction, friendshipId: found.id }
+          : { status: null, direction: null, friendshipId: null },
+      );
+    }),
+  ];
 }
 
 const voiceHeartbeatHandlers: HttpHandler[] = [
@@ -651,6 +694,7 @@ export function defineShowcase(path: string, options: ShowcaseOptions = {}): Lad
       ...showcaseGifHandlers(),
       publicSettingsHandler(scenario),
       ...presenceHandlers(scenario),
+      ...loungeHandlers(scenario),
       appearanceHandler(scenario, theme),
       ...reactionHandlers(scenario, () => live.sent),
       ...memberRoleHandlers(scenario),

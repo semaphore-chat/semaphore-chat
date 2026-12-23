@@ -667,7 +667,7 @@ const remoteOffHandler = http.get('/api/appearance-settings', () =>
     intensity: 'minimal',
     baseColor: '#8e75ff',
     matchSystem: false,
-    newDesign: false,
+    newDesign: true,
     loadRemoteContent: false,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',

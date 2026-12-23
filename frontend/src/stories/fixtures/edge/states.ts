@@ -87,7 +87,7 @@ export const NOT_FOUND_BODY = { message: 'Not Found', error: 'Not Found', status
 /** NestJS's default 500 body for an unhandled exception. */
 export const INTERNAL_ERROR_BODY = { statusCode: 500, message: 'Internal server error' };
 
-function appearanceHandler(scenario: Scenario, theme: StoryTheme): HttpHandler {
+function appearanceHandler(scenario: Scenario, theme: StoryTheme, newDesign = true): HttpHandler {
   return http.get('/api/appearance-settings', () =>
     HttpResponse.json({
       id: 'appearance-1',
@@ -97,7 +97,7 @@ function appearanceHandler(scenario: Scenario, theme: StoryTheme): HttpHandler {
       intensity: theme.intensity,
       baseColor: ACCENT_PRIMARY[theme.accentColor],
       matchSystem: false,
-      newDesign: false,
+      newDesign,
       loadRemoteContent: scenario.loadRemoteContent ?? true,
       createdAt: '2025-01-01T00:00:00Z',
       updatedAt: '2025-01-01T00:00:00Z',
@@ -256,8 +256,9 @@ export function edgeScreen(scenario: Scenario, path: string, options: EdgeScreen
     );
   };
   const extra = [...(options.extraHandlers ?? [])];
-  if (options.theme) extra.push(appearanceHandler(scenario, options.theme));
-  Screen.msw = makeHandlers(scenario, { extraHandlers: extra });
+  if (options.theme) extra.push(appearanceHandler(scenario, options.theme, false));
+  // The edge stories are about the classic screens; a Lounge story here asks with `?design=lounge`.
+  Screen.msw = makeHandlers(scenario, { extraHandlers: extra, newDesign: false });
   Screen.path = path;
   return Screen;
 }
