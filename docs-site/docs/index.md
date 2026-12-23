@@ -20,7 +20,7 @@ Semaphore Chat is an open-source communication platform that gives you full cont
 - **Real-time messaging** — WebSocket-powered text channels with mentions, reactions, threads, file attachments, and read receipts
 - **Voice & video calls** — Powered by [LiveKit](https://livekit.io/) with screen sharing and system audio capture on the desktop app. Voice connections persist across page navigation
 - **Replay capture** — Continuously buffers screen share sessions so you can retroactively clip the last 1-10 minutes with a visual trim timeline. Share clips to channels, DMs, or save them to a personal clip library with storage quotas. See [Replay Buffer Architecture](architecture/replay-buffer.md)
-- **Desktop app** — [Electron client](installation/desktop-app.md) for Windows and Linux with a custom screen source picker showing live thumbnails, configurable resolution and frame rate, system tray integration, and auto-updates
+- **Native apps** — [Apps for Windows, Linux and Android](installation/desktop-app.md). An [Electron client](installation/desktop-app.md#electron-desktop-app) for Windows and Linux is published too, with a custom screen source picker showing live thumbnails, system tray integration and auto-updates
 - **Communities** — Create servers with text and voice channels, private channels, direct messages, and group DMs with file attachments
 - **Role-based access control** — Granular permissions at the instance and community level, with community bans, timeouts, and moderation logs
 - **Mobile-friendly** — Responsive design with swipe navigation, mobile-optimized layouts, PWA support with push notifications
@@ -44,9 +44,9 @@ Semaphore Chat is an open-source communication platform that gives you full cont
 
     Deploy Semaphore Chat to a Kubernetes cluster with the official Helm chart.
 
-- :material-monitor-arrow-down: **[Desktop App](installation/desktop-app.md)**
+- :material-monitor-arrow-down: **[Desktop and Android apps](installation/desktop-app.md)**
 
-    Download the Electron desktop client for Windows and Linux.
+    Download the app for Windows, Linux or Android.
 
 - :material-account-group: **[Contributing](contributing/index.md)**
 
