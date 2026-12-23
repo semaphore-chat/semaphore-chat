@@ -65,8 +65,12 @@ pub enum RpmManager {
 pub enum ReadyAction {
     /// The AppImage at `path` is the update: restarting runs it.
     Restart { path: PathBuf },
-    /// The package at `path` is downloaded: the user installs it with `command`.
-    Package { path: PathBuf, command: String },
+    /// The package at `path` is downloaded: the user installs it with `command`, which is `None`
+    /// when no command can name the file ([`InstallKind::command`]).
+    Package {
+        path: PathBuf,
+        command: Option<String>,
+    },
     /// The Windows installer at `path` is downloaded and matched `sha256`: restarting runs it
     /// silently ([`crate::update::installer::launch`] checks the hash again first), and it starts
     /// the app again. `release_url` is the release's page, for when it can't be started.

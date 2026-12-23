@@ -1097,4 +1097,13 @@ object Icons {
             ),
         )
     }
+    val House: ImageVector by lazy {
+        strokeIcon(
+            name = "House",
+            paths = listOf(
+                "M 15 21 v -8 a 1 1 0 0 0 -1 -1 h -4 a 1 1 0 0 0 -1 1 v 8",
+                "M 3 10 a 2 2 0 0 1 0.709 -1.528 l 7 -6 a 2 2 0 0 1 2.582 0 l 7 6 A 2 2 0 0 1 21 10 v 9 a 2 2 0 0 1 -2 2 H 5 a 2 2 0 0 1 -2 -2 z",
+            ),
+        )
+    }
 }

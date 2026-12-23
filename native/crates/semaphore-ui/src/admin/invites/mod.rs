@@ -14,18 +14,19 @@ mod stories;
 #[cfg(test)]
 mod tests;
 
+use crate::admin::communities::stat;
 use crate::community_settings::common::{
     Confirm, action_icon, empty_line, field_error, list, loading_rows, locked_button, locked_note,
     mono, phone, settings_group, settings_page, settings_row, tone_chip, who,
 };
 use crate::community_settings::rules::{
-    ExpiryPreset, InviteStatus, Outcome, Pending, act, date_label, failure, invite_status,
-    invite_url, needs, parse_max_uses, running, uses_label,
+    ExpiryPreset, InviteStatus, Outcome, Pending, act, date_label, failure, grouped, invite_status,
+    invite_url, needs, parse_expiry, parse_max_uses, running, uses_label,
 };
 use crate::kit::IconButtonVariant;
 use crate::kit::{
-    Alert, Button, ButtonSize, Checkbox, Dialog, Pill, Severity, TextField, Variant, spacing, text,
-    text_state,
+    Alert, Button, ButtonSize, Checkbox, Dialog, Pill, SelectField, Severity, TextField, Variant,
+    select_state, spacing, text, text_state,
 };
 use crate::messages::TimeFormat;
 use crate::panel::PanelClock;
@@ -33,6 +34,7 @@ use crate::panel::common::{design_icon, error_block};
 use crate::theme::SemTheme;
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::input::InputState;
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::model::{
@@ -46,8 +48,35 @@ const CHIPS_SHOWN: usize = 3;
 /// The longest community name a chip draws whole: a chip has no ellipsis of its own, and a
 /// community's name runs to 100 characters.
 const CHIP_NAME_MAX: usize = 40;
+/// The Status filter's choices, matching the chip on a row.
+const STATUS_LABELS: [&str; 4] = ["All", "Active", "Expired", "Disabled"];
+/// The Usage filter's choices.
+const USAGE_LABELS: [&str; 4] = ["All", "Unused", "Partial", "Exhausted"];
 /// The height the create dialog's community list scrolls within, so the dialog fits a phone.
 const COMMUNITIES_HEIGHT: f32 = 200.;
+/// A filter's width: two sit side by side from a phone up.
+const FILTER_MIN_WIDTH: f32 = 140.;
+const FILTER_MAX_WIDTH: f32 = 220.;
+
+/// Whether an invite passes the two filters, given the labels picked (`"All"` passes everything).
+fn passes(invite: &InstanceInviteRow, status: InviteStatus, shown: &str, usage: &str) -> bool {
+    let status_ok = match shown {
+        "Active" => status == InviteStatus::Active,
+        "Expired" => status == InviteStatus::Expired,
+        "Disabled" => status == InviteStatus::Disabled,
+        _ => true,
+    };
+    let used_up = invite
+        .max_uses
+        .is_some_and(|max| max > 0 && invite.uses >= max);
+    let usage_ok = match usage {
+        "Unused" => invite.uses == 0,
+        "Partial" => invite.uses > 0 && !used_up,
+        "Exhausted" => invite.uses > 0 && used_up,
+        _ => true,
+    };
+    status_ok && usage_ok
+}
 
 /// A community's name as a chip shows it: whole under [`CHIP_NAME_MAX`], else cut with an ellipsis.
 fn chip_name(name: &str) -> String {
@@ -75,6 +104,13 @@ pub struct InstanceInvitesPage {
     communities: Vec<CommunityRow>,
     /// Whether `communities` is still being read, or the read failed.
     communities_state: LoadState,
+    /// Communities whose roles don't let this user invite to them: the server would refuse.
+    refused: Vec<String>,
+    /// The filters' labels.
+    status_shown: &'static str,
+    usage_shown: &'static str,
+    status_select: Entity<SelectState<Vec<SharedString>>>,
+    usage_select: Entity<SelectState<Vec<SharedString>>>,
     /// The person picked a community in the open dialog: a later list doesn't reset their picks.
     picked_by_hand: bool,
     link_base: String,
@@ -87,6 +123,9 @@ pub struct InstanceInvitesPage {
     tried: bool,
     max_uses: Entity<InputState>,
     expiry: ExpiryPreset,
+    /// "Exact date" is chosen: `expires_on` says when, not `expiry`.
+    exact: bool,
+    expires_on: Entity<InputState>,
     picked: Vec<String>,
     copied: Option<String>,
     /// The invite whose delete confirm is open.
@@ -99,7 +138,40 @@ impl EventEmitter<InstanceInvitesEvent> for InstanceInvitesPage {}
 impl InstanceInvitesPage {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let max_uses = text_state(window, cx, false);
-        let _subscriptions = vec![cx.observe(&max_uses, |_, _, cx| cx.notify())];
+        let expires_on = text_state(window, cx, false);
+        let labels = |labels: &[&'static str]| {
+            labels
+                .iter()
+                .map(|label| SharedString::from(*label))
+                .collect::<Vec<_>>()
+        };
+        let status_select = select_state(labels(&STATUS_LABELS), Some(0), window, cx);
+        let usage_select = select_state(labels(&USAGE_LABELS), Some(0), window, cx);
+        let chosen = |choices: &[&'static str], picked: &str| {
+            choices.iter().copied().find(|label| *label == picked)
+        };
+        let _subscriptions = vec![
+            cx.observe(&max_uses, |_, _, cx| cx.notify()),
+            cx.observe(&expires_on, |_, _, cx| cx.notify()),
+            cx.subscribe(&status_select, move |page: &mut Self, _, event, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                if let Some(label) = chosen(&STATUS_LABELS, label) {
+                    page.status_shown = label;
+                    cx.notify();
+                }
+            }),
+            cx.subscribe(&usage_select, move |page: &mut Self, _, event, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else {
+                    return;
+                };
+                if let Some(label) = chosen(&USAGE_LABELS, label) {
+                    page.usage_shown = label;
+                    cx.notify();
+                }
+            }),
+        ];
         Self {
             caps: InstanceAdminCaps::default(),
             view: AdminInvitesView::default(),
@@ -114,6 +186,13 @@ impl InstanceInvitesPage {
             tried: false,
             max_uses,
             expiry: ExpiryPreset::Never,
+            exact: false,
+            expires_on,
+            refused: Vec::new(),
+            status_shown: STATUS_LABELS[0],
+            usage_shown: USAGE_LABELS[0],
+            status_select,
+            usage_select,
             picked: Vec::new(),
             copied: None,
             deleting: None,
@@ -164,24 +243,31 @@ impl InstanceInvitesPage {
         cx.notify();
     }
 
-    /// Still reading the communities, with none to show yet: the dialog waits for them.
+    /// The communities this user may not invite to: they can't be ticked.
+    pub fn set_refused(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
+        self.picked.retain(|picked| !ids.contains(picked));
+        self.refused = ids;
+        if self.creating && !self.picked_by_hand {
+            self.picked = self.default_picks();
+        }
+        cx.notify();
+    }
+
+    /// Still reading the communities, or what this user may do in them: the dialog waits.
     fn communities_loading(&self) -> bool {
-        self.communities.is_empty() && self.communities_state == LoadState::Loading
+        self.communities_state == LoadState::Loading
     }
 
     /// As the web does: the community named "default" if there is one, otherwise all of them.
     fn default_picks(&self) -> Vec<String> {
-        match self
-            .communities
-            .iter()
-            .find(|community| community.name.eq_ignore_ascii_case("default"))
-        {
-            Some(default) => vec![default.id.clone()],
-            None => self
-                .communities
+        let open = || {
+            self.communities
                 .iter()
-                .map(|community| community.id.clone())
-                .collect(),
+                .filter(|community| !self.refused.contains(&community.id))
+        };
+        match open().find(|community| community.name.eq_ignore_ascii_case("default")) {
+            Some(default) => vec![default.id.clone()],
+            None => open().map(|community| community.id.clone()).collect(),
         }
     }
 
@@ -216,9 +302,33 @@ impl InstanceInvitesPage {
         self.open_form(window, cx);
         self.tried = tried;
         self.expiry = expiry;
+        self.exact = false;
         let max_uses = max_uses.to_owned();
         self.max_uses
             .update(cx, |field, cx| field.set_value(max_uses, window, cx));
+    }
+
+    /// "Exact date" chosen in the open create dialog with `typed` in its field.
+    #[cfg(any(test, feature = "stories"))]
+    pub(crate) fn type_expiry(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.exact = true;
+        let typed = typed.to_owned();
+        self.expires_on
+            .update(cx, |field, cx| field.set_value(typed, window, cx));
+        cx.notify();
+    }
+
+    /// The Status and Usage filters set, for stories and tests.
+    #[cfg(any(test, feature = "stories"))]
+    pub(crate) fn filter(
+        &mut self,
+        status: &'static str,
+        usage: &'static str,
+        cx: &mut Context<Self>,
+    ) {
+        self.status_shown = status;
+        self.usage_shown = usage;
+        cx.notify();
     }
 
     /// Only these communities picked in the open create dialog, for stories and tests.
@@ -263,7 +373,10 @@ impl InstanceInvitesPage {
         self.creating = true;
         self.tried = false;
         self.expiry = ExpiryPreset::Never;
+        self.exact = false;
         self.max_uses
+            .update(cx, |field, cx| field.set_value("", window, cx));
+        self.expires_on
             .update(cx, |field, cx| field.set_value("", window, cx));
         self.picked_by_hand = false;
         self.picked = self.default_picks();
@@ -283,15 +396,29 @@ impl InstanceInvitesPage {
             cx.notify();
             return;
         };
+        let Ok(valid_until_ms) = self.valid_until(cx) else {
+            cx.notify();
+            return;
+        };
         // No community is fine: the person joins the instance only.
         self.pending
             .push(Pending::new(Self::create_action(), &self.view.op));
         cx.emit(InstanceInvitesEvent::Create(InstanceInviteDraft {
             community_ids: self.picked.clone(),
             max_uses,
-            valid_until_ms: self.expiry.valid_until(self.clock.now_ms()),
+            valid_until_ms,
         }));
         cx.notify();
+    }
+
+    /// When the new invite would stop working, or why the typed date can't be used.
+    fn valid_until(&self, cx: &App) -> Result<Option<i64>, String> {
+        let now = self.clock.now_ms();
+        if self.exact {
+            parse_expiry(&self.expires_on.read(cx).value(), &self.time, now).map(Some)
+        } else {
+            Ok(self.expiry.valid_until(now))
+        }
     }
 
     fn copy(&mut self, code: &str, cx: &mut Context<Self>) {
@@ -525,6 +652,69 @@ impl InstanceInvitesPage {
         }
     }
 
+    /// The list's four figures, from every row whatever the filters show.
+    fn totals(&self, now: i64, cx: &App) -> AnyElement {
+        let count = |wanted: InviteStatus| {
+            self.view
+                .rows
+                .iter()
+                .filter(|invite| invite_status(&Self::as_invite(invite), now) == wanted)
+                .count()
+        };
+        let uses: u64 = self.view.rows.iter().map(|row| u64::from(row.uses)).sum();
+        div()
+            .id("admin-invites-totals")
+            .test_support()
+            .role(Role::Note)
+            .aria_label(SharedString::from(format!(
+                "{} invites, {} active, {} expired, {} total uses",
+                self.view.rows.len(),
+                count(InviteStatus::Active),
+                count(InviteStatus::Expired),
+                uses
+            )))
+            .flex()
+            .flex_wrap()
+            .gap(spacing(3.))
+            .child(stat(
+                grouped(self.view.rows.len() as u64),
+                "Total invites",
+                cx,
+            ))
+            .child(stat(
+                grouped(count(InviteStatus::Active) as u64),
+                "Active",
+                cx,
+            ))
+            .child(stat(
+                grouped(count(InviteStatus::Expired) as u64),
+                "Expired",
+                cx,
+            ))
+            .child(stat(grouped(uses), "Total uses", cx))
+            .into_any_element()
+    }
+
+    fn filters(&self) -> Div {
+        let filter = |id: &'static str, state, label: &'static str| {
+            div()
+                .flex_1()
+                .min_w(px(FILTER_MIN_WIDTH))
+                .max_w(px(FILTER_MAX_WIDTH))
+                .child(SelectField::new(id, state, label))
+        };
+        div()
+            .flex()
+            .flex_wrap()
+            .gap(spacing(1.))
+            .child(filter(
+                "admin-invites-status",
+                &self.status_select,
+                "Status",
+            ))
+            .child(filter("admin-invites-usage", &self.usage_select, "Usage"))
+    }
+
     fn create_dialog(&self, cx: &mut Context<Self>) -> Dialog {
         let sem = cx.sem().clone();
         let busy = self.busy_creating();
@@ -554,17 +744,56 @@ impl InstanceInvitesPage {
                     .disabled(busy)
                     .on_click(cx.listener(move |page, _, _, cx| {
                         page.expiry = preset;
+                        page.exact = false;
                         cx.notify();
                     }));
-                    if preset == self.expiry {
+                    if preset == self.expiry && !self.exact {
                         button.primary()
                     } else {
                         button.soft()
                     }
                 }));
-        let expires = match self.expiry.valid_until(self.clock.now_ms()) {
-            Some(until) => format!("Expires {}", date_label(&self.time, until)),
-            None => "Never expires".to_owned(),
+        let exact_button = {
+            let button = Button::new("admin-invites-expiry-exact", "Exact date")
+                .text()
+                .size(ButtonSize::Sm)
+                .disabled(busy)
+                .on_click(cx.listener(|page, _, window, cx| {
+                    page.exact = true;
+                    page.expires_on
+                        .update(cx, |field, cx| field.focus(window, cx));
+                    cx.notify();
+                }));
+            if self.exact {
+                button.primary()
+            } else {
+                button.soft()
+            }
+        };
+        let presets = presets.child(exact_button);
+        let until = self.valid_until(cx);
+        let expiry_error = until.clone().err();
+        let exact_field = self.exact.then(|| {
+            // An empty field isn't called wrong before "Create" is pressed.
+            let shown = self.tried || !self.expires_on.read(cx).value().trim().is_empty();
+            let error = expiry_error.clone().filter(|_| shown);
+            TextField::new("admin-invites-expires-on", &self.expires_on, "Expires on")
+                .placeholder("YYYY-MM-DD HH:MM")
+                .disabled(busy)
+                .error(error.is_some())
+                .helper(error.unwrap_or_else(|| {
+                    "Your local time. A date alone lasts to the end of that day.".to_owned()
+                }))
+        });
+        let expires = match until {
+            Ok(Some(until)) if self.exact => Some(format!(
+                "Expires {} at {}",
+                date_label(&self.time, until),
+                self.time.clock(until)
+            )),
+            Ok(Some(until)) => Some(format!("Expires {}", date_label(&self.time, until))),
+            Ok(None) => Some("Never expires".to_owned()),
+            Err(_) => None,
         };
         let communities: Vec<AnyElement> = self
             .communities
@@ -573,18 +802,25 @@ impl InstanceInvitesPage {
                 let id = community.id.clone();
                 let toggle = cx.weak_entity();
                 let checked = self.picked.iter().any(|picked| picked == &community.id);
-                Checkbox::new(
+                let refused = self.refused.contains(&community.id);
+                let checkbox = Checkbox::new(
                     SharedString::from(format!("admin-invites-community-{id}")),
                     community.name.clone(),
                     checked,
-                )
-                .disabled(busy)
-                .on_change(move |on, _, cx| {
-                    toggle
-                        .update(cx, |page, cx| page.toggle_community(&id, on, cx))
-                        .ok();
-                })
-                .into_any_element()
+                );
+                let checkbox = if refused {
+                    checkbox.description("You can't invite people to this community")
+                } else {
+                    checkbox
+                };
+                checkbox
+                    .disabled(busy || refused)
+                    .on_change(move |on, _, cx| {
+                        toggle
+                            .update(cx, |page, cx| page.toggle_community(&id, on, cx))
+                            .ok();
+                    })
+                    .into_any_element()
             })
             .collect();
         let nothing_picked = (!self.communities.is_empty() && self.picked.is_empty()).then(|| {
@@ -624,7 +860,10 @@ impl InstanceInvitesPage {
                                     .text_color(sem.role.text_secondary),
                             )
                             .child(presets)
-                            .child(text(Variant::Caption, expires).text_color(sem.role.text_secondary)),
+                            .children(exact_field)
+                            .children(expires.map(|line| {
+                                text(Variant::Caption, line).text_color(sem.role.text_secondary)
+                            })),
                     )
                     .child(
                         div()
@@ -694,7 +933,11 @@ impl InstanceInvitesPage {
                 Button::new("admin-invites-create-submit", "Create Invite")
                     .primary()
                     .loading(busy)
-                    .disabled(uses_error.is_some() || self.communities_loading())
+                    .disabled(
+                        uses_error.is_some()
+                            || expiry_error.is_some()
+                            || self.communities_loading(),
+                    )
                     .on_click(move |_, _, cx| {
                         submit.update(cx, |page, cx| page.submit(cx)).ok();
                     }),
@@ -756,6 +999,7 @@ impl Render for InstanceInvitesPage {
             (!self.caps.invites_create).then(|| needs("Create instance invites")),
             cx,
         );
+        let mut shown = 0;
         let listing: AnyElement = match &self.view.state {
             LoadState::Loading => loading_rows("admin-invites-loading", "Loading invites", 3),
             LoadState::Failed { error } => error_block(
@@ -770,18 +1014,40 @@ impl Render for InstanceInvitesPage {
             }
             LoadState::Ready => {
                 let now = self.clock.now_ms();
-                let invites = self.view.rows.clone();
+                let invites: Vec<_> = self
+                    .view
+                    .rows
+                    .iter()
+                    .filter(|invite| {
+                        let status = invite_status(&Self::as_invite(invite), now);
+                        passes(invite, status, self.status_shown, self.usage_shown)
+                    })
+                    .cloned()
+                    .collect();
+                shown = invites.len();
                 let items: Vec<_> = invites
                     .iter()
                     .map(|invite| self.invite_row(invite, now, narrow, cx))
                     .collect();
-                list("admin-invites-list", "Invites")
-                    .children(items)
+                let rows: AnyElement = if items.is_empty() {
+                    empty_line("No invites match these filters", cx).into_any_element()
+                } else {
+                    list("admin-invites-list", "Invites")
+                        .children(items)
+                        .into_any_element()
+                };
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(spacing(2.))
+                    .child(self.totals(now, cx))
+                    .child(self.filters())
+                    .child(rows)
                     .into_any_element()
             }
         };
         let title = match self.view.state {
-            LoadState::Ready => format!("Invites ({})", self.view.rows.len()),
+            LoadState::Ready => format!("Invites ({shown})"),
             _ => "Invites".to_owned(),
         };
         let body: AnyElement = if !self.caps.invites_read {

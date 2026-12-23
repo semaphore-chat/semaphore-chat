@@ -36,7 +36,7 @@ Every file, with its version in the name, is on the [latest release page](https:
     sudo apt install ./Semaphore-Chat-Linux.deb
     ```
 
-    When there is an update, the app downloads the new package and shows the command that installs it.
+    When there is an update, the app downloads the new package and shows the command that installs it, with a button that copies it.
 
 === "Linux (Fedora/openSUSE)"
 
@@ -44,7 +44,7 @@ Every file, with its version in the name, is on the [latest release page](https:
     sudo dnf install ./Semaphore-Chat-Linux.rpm      # openSUSE: sudo zypper install
     ```
 
-    When there is an update, the app downloads the new package and shows the command that installs it.
+    When there is an update, the app downloads the new package and shows the command that installs it, with a button that copies it.
 
 === "Android"
 

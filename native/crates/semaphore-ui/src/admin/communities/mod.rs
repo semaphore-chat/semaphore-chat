@@ -51,6 +51,8 @@ pub enum CommunitiesEvent {
     LoadMore,
     /// A row opened: the owner feeds `set_detail` from `Core::admin_community(id)`.
     Open { community_id: String },
+    /// "Open community" on the detail card, offered only to a member: the owner goes there.
+    Visit { community_id: String },
     /// Confirmed: `Core::force_delete_community(id)`.
     ForceDelete { community_id: String },
     /// The read failed and the user asked again: `Core::retry_failed`.
@@ -61,6 +63,8 @@ pub struct CommunitiesPage {
     caps: InstanceAdminCaps,
     view: AdminCommunitiesView,
     detail: Option<AdminCommunityView>,
+    /// The ids of the communities this user is in; `None` until they are read.
+    member_of: Option<Vec<String>>,
     field: Entity<InputState>,
     /// What is in the search field, and the query that went out last.
     typed: String,
@@ -94,6 +98,7 @@ impl CommunitiesPage {
             caps: InstanceAdminCaps::default(),
             view: AdminCommunitiesView::default(),
             detail: None,
+            member_of: None,
             field,
             typed: String::new(),
             asked: None,
@@ -115,6 +120,13 @@ impl CommunitiesPage {
     /// `Core::admin_communities(search)`.
     pub fn set_view(&mut self, view: AdminCommunitiesView, cx: &mut Context<Self>) {
         self.view = view;
+        cx.notify();
+    }
+
+    /// The communities this user is in (`Core::communities()`), `None` while they aren't read:
+    /// only those can be opened in the app.
+    pub fn set_member_of(&mut self, ids: Option<Vec<String>>, cx: &mut Context<Self>) {
+        self.member_of = ids;
         cx.notify();
     }
 
@@ -417,6 +429,24 @@ impl CommunitiesPage {
         let error = failure(&detail.op, &delete);
         let locked = (!self.caps.communities_delete).then(|| needs("Delete communities"));
         let id = community.id.clone();
+        let visit_id = community.id.clone();
+        let member = self
+            .member_of
+            .as_ref()
+            .map(|ids| ids.iter().any(|mine| *mine == community.id));
+        let visit = locked_button(
+            Button::new("admin-community-open", "Open community")
+                .primary()
+                .disabled(member != Some(true))
+                .on_click(cx.listener(move |_, _: &ClickEvent, _, cx| {
+                    cx.emit(CommunitiesEvent::Visit {
+                        community_id: visit_id.clone(),
+                    });
+                })),
+            "admin-community-open-locked",
+            (member == Some(false)).then(|| "You're not a member of this community.".to_owned()),
+            cx,
+        );
         div()
             .flex()
             .flex_col()
@@ -479,17 +509,26 @@ impl CommunitiesPage {
                             .test_support()
                             .child(field_error(error.message.clone(), cx))
                     }))
-                    .child(locked_button(
-                        Button::new("admin-community-delete", "Delete Community")
-                            .danger()
-                            .loading(busy)
-                            .on_click(cx.listener(move |page, _, window, cx| {
-                                page.start_delete(&id, window, cx);
-                            })),
-                        "admin-community-delete-locked",
-                        locked,
-                        cx,
-                    )),
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_start()
+                            .justify_end()
+                            .gap(spacing(1.))
+                            .child(visit)
+                            .child(locked_button(
+                                Button::new("admin-community-delete", "Delete Community")
+                                    .danger()
+                                    .loading(busy)
+                                    .on_click(cx.listener(move |page, _, window, cx| {
+                                        page.start_delete(&id, window, cx);
+                                    })),
+                                "admin-community-delete-locked",
+                                locked,
+                                cx,
+                            )),
+                    ),
             )
             .into_any_element()
     }
@@ -609,7 +648,7 @@ impl CommunitiesPage {
 }
 
 /// A small self-labelling figure: the value over its name.
-fn stat(value: impl std::fmt::Display, label: &'static str, cx: &App) -> Div {
+pub(crate) fn stat(value: impl std::fmt::Display, label: &'static str, cx: &App) -> Div {
     let sem = cx.sem();
     div()
         .flex()

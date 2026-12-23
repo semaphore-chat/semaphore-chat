@@ -20,7 +20,9 @@
 use super::AppRoot;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-use semaphore_core::model::{AdminPage, AdminUserQuery, InstanceAdminCaps, SessionState, ViewKey};
+use semaphore_core::model::{
+    AdminPage, AdminUserQuery, InstanceAdminCaps, LoadState, SessionState, ViewKey,
+};
 use semaphore_core::platform::CoreError;
 use semaphore_ui::admin::communities::{CommunitiesEvent, CommunitiesPage};
 use semaphore_ui::admin::dashboard::{DashboardEvent, DashboardPage};
@@ -87,6 +89,8 @@ pub enum Feed {
     Communities(String),
     /// `CommunitiesPage::set_detail(Some(core.admin_community(id)))` for the open community.
     CommunityDetail(String),
+    /// `CommunitiesPage::set_member_of(core.communities())`: which ones can be opened.
+    MyCommunities,
     /// `InstanceInvitesPage::set_view(core.admin_invites())`.
     Invites,
     /// `InstanceInvitesPage::set_communities(core.communities())`: what an invite may add.
@@ -133,6 +137,11 @@ pub fn feeds(view: &ViewKey, open: &OpenState) -> Vec<Feed> {
         }
         ViewKey::AdminInvites if page == AdminPage::Invites => Feed::Invites,
         ViewKey::Communities if page == AdminPage::Invites => Feed::InviteCommunities,
+        ViewKey::Communities if page == AdminPage::Communities => Feed::MyCommunities,
+        // What an invite may add people to follows the roles in each community.
+        ViewKey::CommunityPermissions { .. } if page == AdminPage::Invites => {
+            Feed::InviteCommunities
+        }
         ViewKey::InstanceRoles if page == AdminPage::Roles => Feed::Roles,
         ViewKey::InstanceRoleUsers { role_id }
             if page == AdminPage::Roles && open.role.as_deref() == Some(role_id.as_str()) =>
@@ -161,6 +170,9 @@ pub fn opening(open: &OpenState) -> Vec<Feed> {
         AdminPage::Roles => Feed::Roles,
         AdminPage::Storage => Feed::Storage,
     });
+    if open.page == AdminPage::Communities {
+        feeds.push(Feed::MyCommunities);
+    }
     if open.page == AdminPage::Invites {
         // The create dialog's "Communities to Auto-Join".
         feeds.push(Feed::InviteCommunities);
@@ -554,6 +566,14 @@ impl AppRoot {
                     let view = core.admin_community(community_id);
                     screen.update(cx, |screen, cx| screen.set_detail(Some(view), cx));
                 }
+                Feed::MyCommunities => {
+                    let Page::Communities(screen) = &page else {
+                        continue;
+                    };
+                    let mine = (core.load_state(ViewKey::Communities) == LoadState::Ready)
+                        .then(|| core.communities().into_iter().map(|row| row.id).collect());
+                    screen.update(cx, |screen, cx| screen.set_member_of(mine, cx));
+                }
                 Feed::Invites => {
                     let Page::Invites(screen) = &page else {
                         continue;
@@ -566,8 +586,22 @@ impl AppRoot {
                         continue;
                     };
                     let communities = core.communities();
-                    let state = core.load_state(ViewKey::Communities);
+                    let mut state = core.load_state(ViewKey::Communities);
+                    // Which ones this user may invite to, as far as their roles say: a read
+                    // still out holds the dialog, a failed one leaves the server to decide.
+                    let mut refused = Vec::new();
+                    for community in &communities {
+                        let permissions = core.community_permissions(community.id.clone());
+                        match permissions.state {
+                            LoadState::Loading => state = LoadState::Loading,
+                            LoadState::Ready if !permissions.caps.create_invite => {
+                                refused.push(community.id.clone());
+                            }
+                            _ => {}
+                        }
+                    }
                     screen.update(cx, |screen, cx| {
+                        screen.set_refused(refused, cx);
                         screen.set_communities(communities, state, cx)
                     });
                 }
@@ -827,6 +861,9 @@ impl AppRoot {
                 let view = core.admin_community(community_id);
                 screen.update(cx, |screen, cx| screen.set_detail(Some(view), cx));
             }
+            CommunitiesEvent::Visit { community_id } => {
+                self.shell_navigate(Route::Community { community_id }, cx);
+            }
             CommunitiesEvent::ForceDelete { community_id } => {
                 // On success the community is gone: the detail closes, so nothing asks the server
                 // for it again. Its op records the end the page's confirm waits on.
@@ -1063,6 +1100,20 @@ mod tests {
                 },
                 vec![Feed::Communities(String::new())],
                 ViewKey::AdminInvites,
+            ),
+            (
+                AdminPage::Communities,
+                ViewKey::Communities,
+                vec![Feed::MyCommunities],
+                ViewKey::AdminInvites,
+            ),
+            (
+                AdminPage::Invites,
+                ViewKey::CommunityPermissions {
+                    community_id: "c1".into(),
+                },
+                vec![Feed::InviteCommunities],
+                ViewKey::AdminDashboard,
             ),
             (
                 AdminPage::Invites,

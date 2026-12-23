@@ -194,3 +194,37 @@ fn a_refused_delete_stays_on_its_action(cx: &mut TestAppContext) {
         "the refusal sits by the button that sent it"
     );
 }
+
+#[gpui_kit::test]
+fn a_member_opens_the_community_and_others_cant(cx: &mut TestAppContext) {
+    let rig = page_rig(cx, owner(), ready());
+    with_detail(
+        &rig,
+        cx,
+        detail(Some(rows()[0].clone()), 4_812, AdminOp::default()),
+    );
+    let id = rows()[0].id.clone();
+    // Not read yet: off, and no reason claimed.
+    rig.click(cx, "admin-community-open");
+    assert!(rig.events().is_empty());
+    assert!(!rig.has(cx, "admin-community-open-locked"));
+
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| page.set_member_of(Some(Vec::new()), cx))
+    });
+    rig.click(cx, "admin-community-open");
+    assert!(rig.events().is_empty());
+    assert!(rig.has(cx, "admin-community-open-locked"));
+
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| {
+            page.set_member_of(Some(vec![rows()[0].id.clone()]), cx)
+        })
+    });
+    assert!(!rig.has(cx, "admin-community-open-locked"));
+    rig.click(cx, "admin-community-open");
+    assert_eq!(
+        rig.events(),
+        [super::CommunitiesEvent::Visit { community_id: id }]
+    );
+}

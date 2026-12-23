@@ -350,13 +350,13 @@ mod tests {
                 version,
                 action: ReadyAction::Package {
                     path: "/tmp/a.deb".into(),
-                    command: "sudo apt install '/tmp/a.deb'".into(),
+                    command: Some("sudo apt install '/tmp/a.deb'".into()),
                 },
             }),
             UpdateStatus::Ready {
                 version: "1.4.0".into(),
                 how: ReadyHow::Package {
-                    command: "sudo apt install '/tmp/a.deb'".into(),
+                    command: Some("sudo apt install '/tmp/a.deb'".into()),
                 },
             }
         );

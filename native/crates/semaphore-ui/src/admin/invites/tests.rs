@@ -307,3 +307,239 @@ fn communities_that_arrive_late_keep_what_the_person_picked(cx: &mut TestAppCont
         })]
     );
 }
+
+use super::InstanceInvitesEvent as E;
+use crate::community_settings::rules::parse_expiry;
+use crate::messages::TimeFormat;
+use gpui_kit::Window;
+use gpui_kit::component::select::SelectEvent;
+use gpui_kit::test::TestWindowExt as _;
+use jiff::tz::Offset;
+
+fn press(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext, key: &str) {
+    let key = key.to_owned();
+    rig.with(cx, move |_, window: &mut Window, cx| window.press(&key, cx));
+}
+
+fn type_expiry(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext, typed: &str) {
+    let typed = typed.to_owned();
+    rig.with(cx, move |view, window, cx| {
+        view.update(cx, |page, cx| {
+            page.set_time(TimeFormat::fixed(1_000), cx);
+            page.pick_communities(&[], cx);
+            page.type_expiry(&typed, window, cx);
+        })
+    });
+}
+
+/// 2026-12-31 23:59 UTC.
+const YEAR_END: i64 = 1_798_761_540_000;
+
+#[test]
+fn a_date_alone_lasts_to_the_end_of_that_day_in_the_users_zone() {
+    let utc = TimeFormat::fixed(0);
+    assert_eq!(parse_expiry("2026-12-31", &utc, 0), Ok(YEAR_END));
+    assert_eq!(parse_expiry("  2026-12-31 23:59 ", &utc, 0), Ok(YEAR_END));
+    assert_eq!(parse_expiry("2026-12-31T23:59", &utc, 0), Ok(YEAR_END));
+    let mut east = TimeFormat::fixed(0);
+    east.zone = Offset::from_hours(2).ok();
+    assert_eq!(
+        parse_expiry("2026-12-31", &east, 0),
+        Ok(YEAR_END - 2 * 60 * 60 * 1000)
+    );
+    let mut west = TimeFormat::fixed(0);
+    west.zone = Offset::from_hours(-5).ok();
+    assert_eq!(
+        parse_expiry("2026-12-31", &west, 0),
+        Ok(YEAR_END + 5 * 60 * 60 * 1000)
+    );
+}
+
+#[test]
+fn an_expiry_must_be_a_real_date_in_the_future() {
+    let utc = TimeFormat::fixed(0);
+    for typed in [
+        "",
+        "tomorrow",
+        "31/12/2026",
+        "2026-12",
+        "26-12-31",
+        "2026-12-31 7",
+        "2026-12-31 18:3",
+        "2026-12-31-01",
+        "+2026-12-31",
+        "2026-02-29",
+        "2026-13-01",
+        "2026-12-31 24:00",
+        "2026-12-31 12:60",
+    ] {
+        assert!(parse_expiry(typed, &utc, 0).is_err(), "{typed:?}");
+    }
+    assert!(parse_expiry("2028-02-29", &utc, 0).is_ok(), "a leap day");
+    // The limit is strictly after now, to the minute.
+    let now = YEAR_END;
+    assert_eq!(
+        parse_expiry("2026-12-31 23:59", &utc, now),
+        Err("Choose a time in the future".into())
+    );
+    assert_eq!(parse_expiry("2026-12-31 23:59", &utc, now - 1), Ok(now));
+    assert!(parse_expiry("2026-12-30", &utc, now).is_err());
+}
+
+#[gpui_kit::test]
+fn an_exact_date_is_what_create_sends(cx: &mut TestAppContext) {
+    // Tall enough for the dialog with its date field: a shorter window scrolls the dialog.
+    let rig = tall_rig(cx);
+    rig.click(cx, "admin-invites-create");
+    rig.click(cx, "admin-invites-expiry-exact");
+    // Nothing typed: nothing sent.
+    rig.click(cx, "admin-invites-create-submit");
+    assert!(rig.events().is_empty());
+    type_expiry(&rig, cx, "2026-12-31");
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [E::Create(InstanceInviteDraft {
+            community_ids: Vec::new(),
+            max_uses: None,
+            valid_until_ms: Some(YEAR_END),
+        })]
+    );
+}
+
+#[gpui_kit::test]
+fn a_past_date_sends_nothing_and_a_preset_takes_over(cx: &mut TestAppContext) {
+    let rig = invites_rig(cx, owner(), ready());
+    rig.click(cx, "admin-invites-create");
+    type_expiry(&rig, cx, "1960-01-01");
+    rig.click(cx, "admin-invites-create-submit");
+    assert!(rig.events().is_empty());
+    rig.click(cx, "admin-invites-expiry-never");
+    assert!(!rig.has(cx, "admin-invites-expires-on"));
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(rig.events().len(), 1);
+}
+
+#[gpui_kit::test]
+fn exact_date_is_chosen_from_the_keyboard_and_takes_typing(cx: &mut TestAppContext) {
+    let rig = invites_rig(cx, owner(), ready());
+    rig.click(cx, "admin-invites-create");
+    rig.click(cx, "admin-invites-expiry-month");
+    press(&rig, cx, "tab");
+    press(&rig, cx, "enter");
+    assert!(rig.has(cx, "admin-invites-expires-on"));
+    // The field has the focus.
+    for key in ["2", "0", "2", "6", "-", "1", "2", "-", "3", "1"] {
+        press(&rig, cx, key);
+    }
+    let typed = rig.with(cx, |view, _, cx| {
+        view.read(cx).expires_on.read(cx).value().to_string()
+    });
+    assert_eq!(typed, "2026-12-31");
+}
+
+#[gpui_kit::test]
+fn communities_the_user_cant_invite_to_cant_be_ticked(cx: &mut TestAppContext) {
+    let rig = invites_rig(cx, owner(), ready());
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| {
+            page.set_refused(vec!["c-nightowl".into()], cx)
+        })
+    });
+    rig.click(cx, "admin-invites-create");
+    rig.click(cx, "admin-invites-community-c-nightowl");
+    rig.click(cx, "admin-invites-create-submit");
+    assert_eq!(
+        rig.events(),
+        [E::Create(InstanceInviteDraft {
+            community_ids: vec![
+                "c-northwind".into(),
+                "c-riverside".into(),
+                "c-archived".into()
+            ],
+            max_uses: None,
+            valid_until_ms: None,
+        })]
+    );
+}
+
+fn shown(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext) -> Vec<&'static str> {
+    ["aB3x9Q", "fr33Pass", "oldLink", "fullUp", "paused"]
+        .into_iter()
+        .filter(|code| rig.has(cx, &format!("admin-invites-copy-{code}")))
+        .collect()
+}
+
+fn pick(rig: &Rig<InstanceInvitesPage, E>, cx: &mut TestAppContext, usage: bool, label: &str) {
+    let label = gpui_kit::SharedString::from(label.to_owned());
+    rig.with(cx, move |view, _, cx| {
+        let select = if usage {
+            view.read(cx).usage_select.clone()
+        } else {
+            view.read(cx).status_select.clone()
+        };
+        select.update(cx, |_, cx| cx.emit(SelectEvent::Confirm(Some(label))));
+    });
+}
+
+#[gpui_kit::test]
+fn the_filters_narrow_the_list(cx: &mut TestAppContext) {
+    let rig = lone_filter_rig(cx);
+    assert_eq!(
+        shown(&rig, cx),
+        ["aB3x9Q", "fr33Pass", "oldLink", "fullUp", "paused"]
+    );
+    assert!(rig.has(cx, "admin-invites-totals"));
+    for (status, want) in [
+        ("Active", vec!["aB3x9Q", "fr33Pass"]),
+        ("Expired", vec!["oldLink"]),
+        ("Disabled", vec!["paused"]),
+    ] {
+        pick(&rig, cx, false, status);
+        assert_eq!(shown(&rig, cx), want, "{status}");
+    }
+    pick(&rig, cx, false, "All");
+    for (usage, want) in [
+        ("Unused", vec!["paused"]),
+        ("Partial", vec!["aB3x9Q", "fr33Pass", "oldLink"]),
+        ("Exhausted", vec!["fullUp"]),
+    ] {
+        pick(&rig, cx, true, usage);
+        assert_eq!(shown(&rig, cx), want, "{usage}");
+    }
+    pick(&rig, cx, false, "Disabled");
+    assert_eq!(shown(&rig, cx), Vec::<&str>::new(), "no matches");
+}
+
+#[gpui_kit::test]
+fn a_filter_is_picked_from_the_keyboard(cx: &mut TestAppContext) {
+    let rig = lone_filter_rig(cx);
+    rig.with(cx, |view, window, cx| {
+        let focus = view.read(cx).status_select.clone();
+        gpui_kit::Focusable::focus_handle(focus.read(cx), cx).focus(window, cx);
+    });
+    for key in ["enter", "down", "down", "enter"] {
+        press(&rig, cx, key);
+    }
+    assert_eq!(shown(&rig, cx), ["oldLink"]);
+}
+
+/// The fixtures' five invites at the stories' clock, wide enough for every row.
+fn lone_filter_rig(cx: &mut TestAppContext) -> Rig<InstanceInvitesPage, E> {
+    let rig = invites_rig(cx, owner(), ready());
+    rig.with(cx, |view, _, cx| {
+        view.update(cx, |page, cx| page.set_clock(PanelClock::fixed(now()), cx))
+    });
+    rig
+}
+
+fn tall_rig(cx: &mut TestAppContext) -> Rig<InstanceInvitesPage, E> {
+    crate::dms::rig::rig_sized(cx, 1200., 1200., |window, cx| {
+        let mut page = InstanceInvitesPage::new(window, cx);
+        page.set_caps(owner(), cx);
+        page.set_clock(PanelClock::fixed(1_000), cx);
+        page.set_communities(communities(), LoadState::Ready, cx);
+        page.set_view(ready(), cx);
+        page
+    })
+}
