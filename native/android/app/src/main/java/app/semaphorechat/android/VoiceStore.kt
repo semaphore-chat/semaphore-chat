@@ -756,6 +756,9 @@ class VoiceStore(
     val details: StateFlow<CallDetailsModel?> = detailsState.asStateFlow()
     val micDowngraded: StateFlow<Boolean> get() = platform.micDowngraded
 
+    /** The engine gave up publishing the mic (#1481). */
+    val micUnpublished: StateFlow<Boolean> get() = engineControls.micUnpublished
+
     /** Where a joined (or retried) call opens: the app pushes `Route.Voice` or `Route.DmCall`. */
     @Volatile
     var onJoined: (CallRoomRef) -> Unit = {}

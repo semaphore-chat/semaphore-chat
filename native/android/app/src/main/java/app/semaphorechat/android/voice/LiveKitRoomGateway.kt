@@ -237,7 +237,7 @@ class LiveKitRoomGateway(
     }
 
     override suspend fun setMicrophoneEnabled(on: Boolean) {
-        if (!liveRoom().localParticipant.setMicrophoneEnabled(on)) AppLog.w(TAG, "the mic was not published")
+        check(liveRoom().localParticipant.setMicrophoneEnabled(on)) { "the mic was not published" }
     }
 
     override fun setPushToTalk(held: Boolean) {

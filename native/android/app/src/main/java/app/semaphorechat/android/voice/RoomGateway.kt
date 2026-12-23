@@ -2,6 +2,8 @@
 
 package app.semaphorechat.android.voice
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import app.semaphorechat.android.kit.voice.VideoSurface
 import kotlinx.coroutines.flow.Flow
 import uniffi.semaphore.ConnectionQuality
@@ -27,7 +29,11 @@ interface VoiceEngineControls {
     /** Switches to the other camera; the choice lasts for the call. */
     fun switchCamera() {}
 
+    /** The mic could not be published, so it shows off; false again at the next mute or deafen. */
+    val micUnpublished: StateFlow<Boolean> get() = NEVER
+
     companion object {
+        private val NEVER: StateFlow<Boolean> = MutableStateFlow(false)
         val None = object : VoiceEngineControls {}
     }
 }

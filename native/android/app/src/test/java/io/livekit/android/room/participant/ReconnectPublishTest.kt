@@ -57,9 +57,10 @@ import org.robolectric.annotation.Config
  * camera change waits until our tracks have been republished, and one turned off stays off, as
  * does a screen share.
  * Without the patch (livekit-android 2.31.0, `-Psemaphore.livekitPatch=off --tests
- * '*ReconnectPublishTest'`) every case fails but two: [aScreenShareLeftOnIsRepublished] guards what
- * already worked, and [aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed] guards the
- * patch's own code.
+ * '*ReconnectPublishTest'`) every case fails but four: [aScreenShareLeftOnIsRepublished] guards what
+ * already worked, [aCameraTurnedOffWhileTheRoomClosesIsNotTouchedOnceDisposed] guards the
+ * patch's own code, and the two about a publish nobody answers (#1481) pin what the SDK does,
+ * which the engine's retry relies on.
  *
  * A case drops the connection ([drop]), lets the SDK reconnect ([rejoin], [subscriberUp],
  * [publisherUp]) and watches which tracks it asks the server to add.
@@ -187,6 +188,42 @@ class ReconnectPublishTest : MockE2ETest() {
     private suspend fun assertDone(result: Deferred<Boolean>, expected: Boolean) {
         assertTrue("the change is still waiting", result.isCompleted)
         assertEquals(expected, result.await())
+    }
+
+    @Test
+    fun aMicEnabledAgainWhileItsPublishIsUnansweredAddsOneTrack() = runTest {
+        connect()
+        holdAdds = true
+        val first = change { local.setMicrophoneEnabled(true) }
+        val second = change { local.setMicrophoneEnabled(true) }
+        settle()
+        assertEquals("the second waits for the first", 1, added.size)
+
+        answer(added.single())
+
+        assertDone(first, true)
+        assertDone(second, true)
+        assertEquals(1, added.size)
+        assertEquals(1, local.trackPublications.size)
+    }
+
+    @Test
+    fun aMicPublishNobodyAnswersFailsAndTheNextOnePublishes() = runTest {
+        connect()
+        holdAdds = true
+        val first = change { local.setMicrophoneEnabled(true) }
+        coroutineRule.dispatcher.scheduler.advanceTimeBy(21_000)
+        coroutineRule.dispatcher.scheduler.runCurrent()
+        assertDone(first, false)
+        assertNull(mic)
+
+        val second = change { local.setMicrophoneEnabled(true) }
+        settle()
+        assertEquals(2, added.size)
+        answer(added.last())
+
+        assertDone(second, true)
+        assertEquals(1, local.trackPublications.size)
     }
 
     @Test

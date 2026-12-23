@@ -811,8 +811,9 @@ class LiveKitMediaEngineTest {
 
     @Test
     fun aMicFailureLeavesTheEngineRunning() = runTest {
-        // The first refusal is in connect's restore, the second in what a room event started.
-        val gateway = FakeRoomGateway().apply { failMic = 2 }
+        // The first three refusals are in connect's restore (the publish, the one retry, then taking
+        // the mic down), the last in what a room event started.
+        val gateway = FakeRoomGateway().apply { failMic = 3 }
         val core = FakeCore()
         val log = RecordingLog()
         val engine = newEngine(gateway, core, log)
@@ -824,6 +825,7 @@ class LiveKitMediaEngineTest {
             core.reports.last().second.status,
         )
 
+        gateway.failMic = 1
         gateway.emit(RoomGateway.Event.LocalPermissionsChanged(RoomGateway.Permissions(true)))
         runCurrent()
         gateway.addParticipant("bob", "Bob")
@@ -836,7 +838,12 @@ class LiveKitMediaEngineTest {
         )
         assertEquals(
             "what happened is logged, not swallowed",
-            listOf("the mic was not restored", "the mic could not be set after a room event"),
+            listOf(
+                "the mic was not published",
+                "the mic was not published",
+                "the mic was not restored",
+                "the mic could not be set after a room event",
+            ),
             log.messages,
         )
         assertTrue(log.errors.all { it is IllegalStateException && it.message == "the mic refused" })
@@ -2599,4 +2606,148 @@ class LiveKitMediaEngineTest {
         runCurrent()
         assertNull(core.reports.last().second.participants.last().screenShare)
     }
+
+    /**
+     * The first unmute of a call, its publish still under way: the connection drops and comes back
+     * quickly (the SDK says nothing to the room about that), the request is lost, and the publish
+     * fails when it times out (#1481). Returns the hold that publish waits on.
+     */
+    private fun kotlinx.coroutines.test.TestScope.unmuteStillPublishing(
+        gateway: FakeRoomGateway,
+        core: FakeCore,
+    ): Pair<LiveKitMediaEngine, CompletableDeferred<Unit>> {
+        val engine = newEngine(gateway, core)
+        runCurrent()
+        engine.setMuted(true)
+        runCurrent()
+        val held = CompletableDeferred<Unit>()
+        backgroundScope.launch { engine.connect("wss://livekit.example", "token", 1u) }
+        runCurrent()
+        gateway.mic.clear()
+        gateway.micHold = held
+        engine.setMuted(false)
+        runCurrent()
+        assertEquals(listOf(true), gateway.mic)
+        gateway.micHold = null
+        return engine to held
+    }
+
+    private fun kotlinx.coroutines.test.TestScope.lose(held: CompletableDeferred<Unit>) {
+        held.completeExceptionally(IllegalStateException("the mic was not published"))
+        runCurrent()
+    }
+
+    @Test
+    fun aMicWhosePublishDidNotFinishIsPublishedAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (_, held) = unmuteStillPublishing(gateway, core)
+
+        lose(held)
+
+        assertEquals(listOf(true, true), gateway.mic)
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    @Test
+    fun aMicPublishThatFinishesLateIsNotMadeAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (_, held) = unmuteStillPublishing(gateway, core)
+
+        held.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf(true), gateway.mic)
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    @Test
+    fun aMicThatCannotBePublishedTwiceShowsOff() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (engine, held) = unmuteStillPublishing(gateway, core)
+        gateway.failMic = 1
+
+        lose(held)
+
+        assertTrue(core.reports.last().second.muted)
+        assertTrue("and the call says why", engine.micUnpublished.value)
+        assertEquals("then taken down, in case another publish got through", listOf(true, false), gateway.mic)
+
+        engine.setMuted(false)
+        runCurrent()
+        assertFalse(engine.micUnpublished.value)
+        assertFalse(core.reports.last().second.muted)
+    }
+
+    @Test
+    fun aMicMutedWhileItWasPublishingIsNotPublishedAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (engine, held) = unmuteStillPublishing(gateway, core)
+        engine.setMuted(true)
+        runCurrent()
+
+        lose(held)
+
+        assertEquals(listOf(true, false), gateway.mic)
+        assertTrue(core.reports.last().second.muted)
+    }
+
+    @Test
+    fun aMicDeafenedWhileItWasPublishingIsNotPublishedAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (engine, held) = unmuteStillPublishing(gateway, core)
+        engine.setDeafened(true)
+        runCurrent()
+
+        lose(held)
+
+        assertEquals(listOf(true, false), gateway.mic)
+        assertTrue(core.reports.last().second.deafened)
+    }
+
+    @Test
+    fun aCallLeftWhileTheMicWasPublishingPublishesNothing() = runTest {
+        val gateway = FakeRoomGateway()
+        val (engine, held) = unmuteStillPublishing(gateway, FakeCore())
+        backgroundScope.launch { engine.disconnect() }
+        runCurrent()
+
+        lose(held)
+
+        assertEquals(listOf(true), gateway.mic)
+    }
+
+    @Test
+    fun aMicNoLongerAllowedWhileItWasPublishingIsNotPublishedAgain() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (_, held) = unmuteStillPublishing(gateway, core)
+        gateway.changeRights { canPublishMicrophone = false }
+        runCurrent()
+
+        lose(held)
+
+        assertEquals(1, gateway.mic.count { it })
+        assertTrue(core.reports.last().second.muted)
+    }
+
+    @Test
+    fun aMicPublishCutOffByAFullReconnectWaitsForIt() = runTest {
+        val gateway = FakeRoomGateway()
+        val core = FakeCore()
+        val (_, held) = unmuteStillPublishing(gateway, core)
+        emit(gateway, RoomGateway.Event.Reconnecting)
+
+        lose(held)
+        assertEquals("no room to publish on yet", listOf(true), gateway.mic)
+
+        emit(gateway, RoomGateway.Event.Reconnected)
+        assertEquals(listOf(true, true), gateway.mic)
+        assertFalse(core.reports.last().second.muted)
+    }
 }
+

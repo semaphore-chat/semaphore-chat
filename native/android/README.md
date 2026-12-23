@@ -405,7 +405,9 @@ waits for the capture's thread, which may be waiting for the lock.
 `cleanup()` marks the participant closed until the next connect and takes the saved list before it
 disposes any track, so an off can't touch a disposed one; it opens the gate last, so an on that was
 waiting finds the room closed. It also ends the tracks the reconnect had not republished yet. Not
-covered: a first publish cut off by a quick (resume) reconnect.
+covered here: a first publish cut off by a quick (resume) reconnect, which the SDK tells nobody
+about. Its request is lost and the publish fails after 20 s, so the engine (`syncMic`, #1481)
+makes a failed mic publish once more, and shows the mic off if that fails too.
 
 How the patch is built:
 
