@@ -90,7 +90,7 @@ object LoungeText {
     const val TRY_AGAIN = "Try again"
     const val JOIN = "Join"
     const val MARK_ALL_READ = "Mark all as read"
-    const val MARK_ALL_FAILED = "Some channels couldn't be marked as read. Try again."
+    const val MARK_ALL_FAILED = "Couldn't mark this community as read. Try again."
     const val NOTIFICATION_SETTINGS = "Notification settings"
     const val LEAVE = "Leave community"
     const val LEAVE_BODY = "You'll lose access to its channels and messages. To come back, you'll need a new invite."

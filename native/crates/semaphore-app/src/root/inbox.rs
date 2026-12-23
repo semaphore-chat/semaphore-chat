@@ -1354,11 +1354,12 @@ fn log_failure(what: &str, result: Result<(), CoreError>) {
     }
 }
 
-/// What to say when some channels of "Mark all as read" failed.
-fn community_read_toast(result: &Result<(), CoreError>) -> Option<&'static str> {
-    result
-        .is_err()
-        .then_some("Some channels couldn't be marked as read. Try again.")
+/// What to say when "Mark all as read" failed: core's message, the server's own for a refusal.
+fn community_read_toast(result: &Result<(), CoreError>) -> Option<String> {
+    result.as_ref().err().map(|error| match error {
+        CoreError::Refused { message, .. } | CoreError::Failed { message } => message.clone(),
+        _ => "Couldn't mark this community as read. Try again.".into(),
+    })
 }
 
 /// Whether the pane is on this DM, for the rig.
@@ -1720,14 +1721,29 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn mark_all_as_read_says_when_some_channels_failed() {
+    fn mark_all_as_read_says_what_core_says_about_a_failure() {
         assert_eq!(community_read_toast(&Ok(())), None);
-        let failed = Err(CoreError::Failed {
-            message: "429".into(),
+        let refused = Err(CoreError::Refused {
+            code: "FORBIDDEN".into(),
+            message: "Insufficient permissions".into(),
         });
         assert_eq!(
-            community_read_toast(&failed),
+            community_read_toast(&refused).as_deref(),
+            Some("Insufficient permissions")
+        );
+        let channels = Err(CoreError::Failed {
+            message: "Some channels couldn't be marked as read. Try again.".into(),
+        });
+        assert_eq!(
+            community_read_toast(&channels).as_deref(),
             Some("Some channels couldn't be marked as read. Try again.")
+        );
+        let other = Err(CoreError::Unavailable {
+            what: "read marks".into(),
+        });
+        assert_eq!(
+            community_read_toast(&other).as_deref(),
+            Some("Couldn't mark this community as read. Try again.")
         );
     }
 

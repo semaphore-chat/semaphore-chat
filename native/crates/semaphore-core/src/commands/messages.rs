@@ -81,6 +81,11 @@ impl Drop for MarkingCommunity {
     }
 }
 
+/// What "Mark all as read" says when its one request fails without the server saying why.
+const COMMUNITY_READ_FAILED: &str = "Couldn't mark this community as read. Try again.";
+/// What it says on a server without that request, when some of the channels fail.
+const CHANNELS_READ_FAILED: &str = "Some channels couldn't be marked as read. Try again.";
+
 impl State {
     /// Each channel's unread and mention counts, by id.
     fn channel_counts(&self) -> HashMap<String, (i64, i64)> {
@@ -581,11 +586,14 @@ impl Core {
 
     /// "Mark all as read" for a community, in one request. The counts drop by what was unread
     /// when it left, so a message that arrives meanwhile stays unread; then they and the
-    /// notifications are read again. A refusal is returned.
+    /// notifications are read again.
     ///
     /// A server without the request: every channel of the cached list with unread messages, each
     /// as [`Core::mark_conversation_read`], `MARK_PACE` apart to stay under the server's rate
-    /// limits. One that fails doesn't stop the rest; the first error is returned.
+    /// limits. One that fails doesn't stop the rest.
+    ///
+    /// An error's message is what to show: a refusal of the one request in the server's words,
+    /// any other failure of it, or of some channel, in core's.
     ///
     /// Stops when the session ends. Does nothing while the community is already being marked.
     pub async fn mark_community_read(&self, community_id: String) -> Result<(), CoreError> {
@@ -632,7 +640,19 @@ impl Core {
             Err(error) if route_missing(&error) => {
                 return self.mark_channels_read(channels, epoch).await;
             }
-            Err(error) => Err(self.backend_refused(error)),
+            Err(error) => {
+                // A body that isn't the API's (a proxy's page) is not the server's own words.
+                let own_words = error.code.as_str() != "UNKNOWN";
+                Err(match self.backend_refused(error) {
+                    refused @ CoreError::Refused { .. } if own_words => refused,
+                    other => {
+                        log::warn!("marking a community read failed: {other}");
+                        CoreError::Failed {
+                            message: COMMUNITY_READ_FAILED.into(),
+                        }
+                    }
+                })
+            }
             Ok(positions) => {
                 self.write(|state, _| state.community_read(&before, &positions));
                 Ok(())
@@ -672,7 +692,12 @@ impl Core {
             }
             tokio::time::sleep(MARK_PACE).await;
         }
-        failed.map_or(Ok(()), Err)
+        failed.map_or(Ok(()), |error| {
+            log::warn!("marking a community's channels read failed: {error}");
+            Err(CoreError::Failed {
+                message: CHANNELS_READ_FAILED.into(),
+            })
+        })
     }
 
     /// Marks a channel or DM read up to its newest message, whatever is on screen: the web's

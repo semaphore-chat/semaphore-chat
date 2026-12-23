@@ -1655,7 +1655,10 @@ async fn a_refused_community_read_marks_nothing() {
             ),
         );
         let error = rig.core.mark_community_read("comm".into()).await;
-        assert!(matches!(error, Err(CoreError::Refused { .. })), "{error:?}");
+        assert!(
+            matches!(&error, Err(CoreError::Refused { message, .. }) if message == "Community not found"),
+            "{error:?}"
+        );
         assert!(read_marks(&rig).is_empty());
         rig.core.run_until_idle().await;
         assert_eq!(badges(&rig), [(2, 1), (2, 0)]);
@@ -1760,4 +1763,86 @@ async fn mark_community_read_stops_when_the_session_ends() {
     rig.core.sign_out().await.unwrap();
     task.await.unwrap().unwrap();
     assert_eq!(read_marks(&rig).len(), 1);
+}
+
+const COMMUNITY_FAILED: &str = "Couldn't mark this community as read. Try again.";
+
+/// A server error, and a proxy's own page: neither is the server saying why.
+#[tokio::test]
+async fn a_failed_community_read_says_the_community_could_not_be_marked() {
+    for failure in [
+        api_error(500, ErrorCode::Unknown("X".into()), "Internal server error"),
+        unparsed_error(404, "<html>Not Found</html>"),
+    ] {
+        let rig = unread_community().await;
+        rig.backend.w2.fail_next("mark_community", failure);
+        let error = rig.core.mark_community_read("comm".into()).await;
+        assert!(
+            matches!(&error, Err(CoreError::Failed { message }) if message == COMMUNITY_FAILED),
+            "{error:?}"
+        );
+    }
+}
+
+/// An older server, one channel refused: the words are about the channels, not that refusal.
+#[tokio::test(start_paused = true)]
+async fn a_channel_refused_on_an_older_server_says_some_could_not_be_marked() {
+    let rig = two_unread().await;
+    rig.backend.messages.lock().unwrap().remove("other");
+    *rig.backend.page_error.lock().unwrap() = Some(api_error(
+        403,
+        ErrorCode::Unknown("NOPE".into()),
+        "No access",
+    ));
+    let error = rig.core.mark_community_read("comm".into()).await;
+    assert!(
+        matches!(&error, Err(CoreError::Failed { message })
+            if message == "Some channels couldn't be marked as read. Try again."),
+        "{error:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_read_receipt_after_the_answer_leaves_the_channel_read() {
+    let rig = unread_community().await;
+    rig.backend.w2.answer("mark_community", positions());
+    *rig.backend.unread_error.lock().unwrap() = Some(unavailable_error());
+    rig.core.mark_community_read("comm".into()).await.unwrap();
+    rig.core.ingest(event(
+        "readReceiptUpdated",
+        json!({
+            "channelId": CHANNEL, "directMessageGroupId": null,
+            "lastReadMessageId": "m-4", "lastReadAt": "2026-09-22T19:00:00.000Z",
+        }),
+    ));
+    rig.core.run_until_idle().await;
+    assert_eq!(badges(&rig), [(0, 0), (0, 0)]);
+}
+
+#[tokio::test]
+async fn a_channel_that_did_not_move_keeps_its_counts_and_notifications_are_read_again() {
+    let rig = unread_community().await;
+    rig.backend
+        .w2
+        .answer("notifications", json!({ "notifications": [] }));
+    rig.core.notifications();
+    rig.core.run_until_idle().await;
+    let reads = |rig: &Rig| {
+        let calls = rig.backend.w2.calls.lock().unwrap();
+        calls
+            .iter()
+            .filter(|call| call.starts_with("notifications "))
+            .count()
+    };
+    let before = reads(&rig);
+    assert!(before > 0);
+    rig.backend
+        .w2
+        .answer("mark_community", json!([positions()[0]]));
+    *rig.backend.unread_error.lock().unwrap() = Some(unavailable_error());
+
+    rig.core.mark_community_read("comm".into()).await.unwrap();
+    rig.core.run_until_idle().await;
+    assert_eq!(badges(&rig), [(0, 0), (2, 0)]);
+    assert!(reads(&rig) > before);
 }

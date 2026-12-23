@@ -46,7 +46,8 @@ pub(super) fn operation_id(method: &Method, route: &str) -> Option<&'static str>
 
 /// `markCommunityReadAndAnnounce`: every channel the caller sees, up to its newest message; the
 /// answer holds only the positions that moved, and each is announced. Notifications are read in
-/// every one of those channels, moved or not. A caller outside the community is refused.
+/// every one of those channels, moved or not. A caller outside the community is refused, unless
+/// they're the instance owner (`RbacGuard`).
 async fn mark_community_read(
     State(inner): State<Arc<Inner>>,
     headers: HeaderMap,
@@ -58,8 +59,9 @@ async fn mark_community_read(
         return response;
     }
     let user = inner.user_of(bearer_token(&headers));
-    let community = crate::admin::community(&inner, &community_id)
-        .filter(|_| crate::rbac::is_member(&inner, &community_id, &user));
+    let community = crate::admin::community(&inner, &community_id).filter(|_| {
+        crate::rbac::is_owner(&inner, &user) || crate::rbac::is_member(&inner, &community_id, &user)
+    });
     let Some(community) = community else {
         return inner.error(403, "FORBIDDEN", "Insufficient permissions", false);
     };

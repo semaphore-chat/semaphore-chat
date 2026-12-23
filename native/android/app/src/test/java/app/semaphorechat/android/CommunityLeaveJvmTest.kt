@@ -165,13 +165,19 @@ class CommunityLeaveJvmTest {
     fun markAllAsReadAsksCoreAndTellsOnlyOfAFailure() {
         val run = Harness(CompletableDeferred())
         try {
-            val failures = AtomicInteger()
-            run.model.markCommunityRead("c-lumen") { failures.incrementAndGet() }
+            val failures = AtomicReference(emptyList<String>())
+            val failed = { text: String -> failures.set(failures.get() + text) }
+            run.model.markCommunityRead("c-lumen", failed)
             until("asked") { run.marked.get() == listOf("c-lumen") }
             run.markFailure.set(CoreException.Refused("FORBIDDEN", "No."))
-            run.model.markCommunityRead("c-trail") { failures.incrementAndGet() }
-            until("told") { failures.get() == 1 }
-            assertEquals(listOf("c-lumen", "c-trail"), run.marked.get())
+            run.model.markCommunityRead("c-trail", failed)
+            until("told") { failures.get() == listOf("No.") }
+            run.markFailure.set(CoreException.Unavailable("read marks"))
+            run.model.markCommunityRead("c-trail", failed)
+            until("told twice") {
+                failures.get() == listOf("No.", "Couldn't mark this community as read. Try again.")
+            }
+            assertEquals(listOf("c-lumen", "c-trail", "c-trail"), run.marked.get())
         } finally {
             run.close()
         }

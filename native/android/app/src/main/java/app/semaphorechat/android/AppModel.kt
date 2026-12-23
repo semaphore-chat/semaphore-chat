@@ -10,6 +10,7 @@ package app.semaphorechat.android
 import app.semaphorechat.android.kit.chat.RemotePictures
 import app.semaphorechat.android.kit.layout.WidthRange
 import app.semaphorechat.android.telecom.TelecomCallController
+import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.CommunitySummary
 import app.semaphorechat.android.screens.Frame
 import app.semaphorechat.android.screens.LoungeSettler
@@ -1009,14 +1010,14 @@ class AppModel(
 
     /**
      * The community menu's "Mark all as read". Core marks it in one request and ignores a second
-     * tap while it runs; [onFailed] is told of a failure, on [scope].
+     * tap while it runs; [onFailed] is given a failure's line, on [scope].
      */
-    fun markCommunityRead(communityId: String, onFailed: () -> Unit) {
+    fun markCommunityRead(communityId: String, onFailed: (String) -> Unit) {
         scope.launch {
             try {
                 core.markCommunityRead(communityId)
-            } catch (_: CoreException) {
-                onFailed()
+            } catch (failure: CoreException) {
+                onFailed(failureText(failure, LoungeText.MARK_ALL_FAILED))
             }
         }
     }

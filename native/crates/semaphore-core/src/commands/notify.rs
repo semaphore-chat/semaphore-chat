@@ -24,6 +24,7 @@ use crate::model::{
 use crate::notify::{NotifyInput, Verdict, decide, friend_request_skip};
 use crate::platform::{CoreError, CoreEvent, ReadMark};
 use crate::resync::unavailable;
+use crate::retry::RetryClass;
 use crate::store::{channel_ref, span_input};
 use crate::text::spans_to_text;
 use semaphore_wire::enums::{NotificationLevel, NotificationSoundType, NotificationType};
@@ -1395,13 +1396,18 @@ impl Core {
     /// `LEVEL_PACE` apart (the server's rate limits), which another community's call stops. Does
     /// nothing until the channel list is in.
     pub async fn load_channel_levels(&self, community_id: String) {
-        let begun = self.write(|state, _| {
+        // The one request's failure, waited out like any query's (every community's, as it's one
+        // request).
+        let bulk = keys::op(keys::CHANNEL_LEVEL);
+        let begun = self.write(|state, now| {
             let loading = state.w2.levels_loading.as_ref();
             if loading.is_some_and(|(id, _)| *id == community_id) {
                 return None;
             }
             state.w2.levels_loading = None;
-            if state.w2.levels_loaded.contains(&community_id) {
+            if state.w2.levels_loaded.contains(&community_id)
+                || state.failed_queries.waiting(&bulk, now)
+            {
                 return None;
             }
             let channels: Vec<String> = state
@@ -1445,6 +1451,7 @@ impl Core {
                         if state.session_epoch != epoch {
                             return;
                         }
+                        state.failed_queries.remove(&bulk);
                         for channel_id in &channels {
                             // Known since, or being read: that answer is the newer one.
                             if !wanted(state, channel_id) {
@@ -1467,9 +1474,14 @@ impl Core {
                 }
                 Err(error) if route_missing(&error) => {}
                 Err(error) => {
+                    let class = RetryClass::of(&error);
                     self.backend_failed(error);
-                    // Not loaded: the next call asks again.
-                    self.write(|state, _| {
+                    // Not loaded: a call after the wait asks again.
+                    self.write(|state, now| {
+                        if state.session_epoch == epoch {
+                            let seed = state.retry_seed;
+                            state.failed_queries.record(bulk, None, class, now, seed);
+                        }
                         if current(state) {
                             state.w2.levels_loading = None;
                         }

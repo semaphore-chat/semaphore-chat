@@ -2344,8 +2344,91 @@ async fn a_failed_read_of_the_channel_levels_is_asked_again() {
     assert_eq!(after(&rig, 0).await, 0, "not an older server");
     assert_eq!(rig.core.channel_notify_level_known("a".into()), None);
 
+    after(&rig, 0).await;
+    rig.clock.advance(5_000);
     rig.core.load_channel_levels("one".into()).await;
     assert!(rig.core.channel_notify_level_known("a".into()).is_some());
+}
+
+/// The desktop asks on every unread change: a failure waits, at least as long as the server said.
+#[tokio::test(start_paused = true)]
+async fn a_failed_read_of_the_channel_levels_waits_as_long_as_the_server_asks() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend.w2.answer("channel_overrides", json!([]));
+    let mut limited = api_error(429, ErrorCode::Unknown("X".into()), "slow down");
+    limited.retry_after_ms = Some(30_000);
+    rig.backend.w2.fail_next("channel_overrides", limited);
+    rig.core.load_channel_levels("one".into()).await;
+    rig.core.load_channel_levels("one".into()).await;
+    rig.clock.advance(29_000);
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(rig.backend.w2.count("channel_overrides"), 1);
+    rig.clock.advance(1_000);
+    rig.core.load_channel_levels("one".into()).await;
+    assert_eq!(rig.backend.w2.count("channel_overrides"), 2);
+    assert!(rig.core.channel_notify_level_known("a".into()).is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_level_set_here_while_all_of_them_are_read_is_not_overwritten() {
+    let rig = with_channels(&[("one", &["a"])]).await;
+    rig.backend
+        .w2
+        .answer("channel_overrides", json!([override_json("a", "none")]));
+    rig.backend
+        .w2
+        .answer("set_channel_level", override_json("a", "all"));
+    let release = rig.backend.w2.hold("channel_overrides");
+    tokio::join!(rig.core.load_channel_levels("one".into()), async {
+        tokio::task::yield_now().await;
+        rig.core
+            .set_channel_notify_level("a".into(), Some(NotifyLevel::All))
+            .await
+            .unwrap();
+        release.send(()).unwrap();
+    });
+    rig.core.run_until_idle().await;
+    let level = rig.core.channel_notify_level_known("a".into()).unwrap();
+    assert_eq!(level.level, Some(NotifyLevel::All));
+}
+
+#[tokio::test]
+async fn marking_a_community_leaves_another_community_and_a_dm_unread() {
+    let rig = w2_unsigned();
+    rig.backend.unread.lock().unwrap().extend(
+        [
+            ("channelId", "here"),
+            ("channelId", "far"),
+            ("directMessageGroupId", GROUP),
+        ]
+        .map(|(field, id)| json!({ field: id, "unreadCount": 2, "mentionCount": 1 })),
+    );
+    let rig = rig.signed_in().await;
+    for (community, id) in [("one", "here"), ("two", "far")] {
+        *rig.backend.channels.lock().unwrap() = vec![json!({
+            "id": id, "name": id, "communityId": community, "type": "TEXT", "position": 1,
+            "slowmodeSeconds": 0, "preset": "NORMAL", "isPrivate": false,
+            "createdAt": "2026-09-22T18:00:00.000Z",
+        })];
+        rig.core.channels(community.into());
+        rig.core.run_until_idle().await;
+    }
+    rig.core.dm_list();
+    rig.core.run_until_idle().await;
+    rig.backend.w2.answer(
+        "mark_community",
+        json!([{ "channelId": "here", "lastReadMessageId": "h-1",
+                 "lastReadAt": "2026-09-22T19:00:00.000Z" }]),
+    );
+    *rig.backend.unread_error.lock().unwrap() = Some(server_error());
+
+    rig.core.mark_community_read("one".into()).await.unwrap();
+    rig.core.run_until_idle().await;
+    let unread = |community: &str| rig.core.channels(community.into())[0].unread_count;
+    assert_eq!((unread("one"), unread("two")), (0, 2));
+    let dms = rig.core.dm_list();
+    let trip = dms.rows.iter().find(|row| row.id == GROUP).unwrap();
+    assert_eq!((trip.unread, trip.mentions), (2, 1));
 }
 
 #[tokio::test(start_paused = true)]

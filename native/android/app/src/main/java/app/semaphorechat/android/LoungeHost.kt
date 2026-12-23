@@ -44,7 +44,6 @@ import app.semaphorechat.android.kit.chat.MediaItem
 import app.semaphorechat.android.kit.chat.displayName
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.SettingsSection
-import app.semaphorechat.android.screens.LoungeText
 import app.semaphorechat.android.screens.AttachmentLook
 import app.semaphorechat.android.screens.AttachmentModel
 import app.semaphorechat.android.screens.ChatActions
@@ -154,8 +153,8 @@ internal fun LoungeLeft(
                 CommunityMenuActions(
                     onMarkRead = route.id?.let { id ->
                         {
-                            model.markCommunityRead(id) {
-                                Toast.makeText(context.applicationContext, LoungeText.MARK_ALL_FAILED, Toast.LENGTH_SHORT).show()
+                            model.markCommunityRead(id) { text ->
+                                Toast.makeText(context.applicationContext, text, Toast.LENGTH_SHORT).show()
                             }
                         }
                     },
