@@ -30,6 +30,7 @@ import uniffi.semaphore.CoreListener
 import uniffi.semaphore.ErrorView
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.MemberList
+import uniffi.semaphore.MemberSource
 import uniffi.semaphore.MemberView
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
@@ -82,6 +83,8 @@ class CoreStoreChannelMembersJvmTest {
         val privateView = AtomicReference(ChannelMembersView(LoadState.Loading, emptyList(), false))
         val privateReads = AtomicInteger()
         val retries = AtomicInteger()
+        /** Public channels hidden from some role. */
+        val restricted = AtomicReference<Set<String>>(emptySet())
         val session = AtomicReference<SessionState>(SessionState.SignedIn(UserView("me", "me", null, null)))
     }
 
@@ -99,6 +102,10 @@ class CoreStoreChannelMembersJvmTest {
         override fun channels(communityId: String): List<ChannelRow> = world.rows.get()
         override fun members(communityId: String): MemberList? = world.communityList.get()?.let { MemberList(it, truncated = false) }
         override fun membersPresence(): LoadState = world.presence.get()
+        override fun memberSource(channelId: String): MemberSource {
+            val row = world.rows.get().first { it.id == channelId }
+            return if (row.isPrivate || channelId in world.restricted.get()) MemberSource.CHANNEL else MemberSource.COMMUNITY
+        }
         override fun channelMembers(channelId: String): ChannelMembersView {
             world.privateReads.incrementAndGet()
             return world.privateView.get()
@@ -153,6 +160,12 @@ class CoreStoreChannelMembersJvmTest {
     fun aPublicChannelShowsTheCommunitysMembers() {
         assertEquals(listOf("me", "friend", "outsider"), ids("general"))
         assertEquals("a public channel never asks for a channel list", 0, world.privateReads.get())
+    }
+
+    @Test
+    fun aPublicChannelHiddenFromARoleShowsOnlyWhoSeesIt() {
+        world.restricted.set(setOf("general"))
+        assertEquals(listOf("me", "friend"), ids("general"))
     }
 
     @Test

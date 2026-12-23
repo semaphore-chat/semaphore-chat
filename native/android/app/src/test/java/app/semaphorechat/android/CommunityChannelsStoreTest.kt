@@ -291,7 +291,7 @@ class CommunityChannelsStoreTest {
         assertEquals(ChannelText.SAVED, form.notice)
         assertEquals("best-clips", form.channel.name)
         // The next edit takes the notice away.
-        store.setPrivate("clips", true)
+        store.setSlowmode("clips", 60)
         assertNull(store.form("clips").notice)
     }
 
@@ -438,7 +438,6 @@ class CommunityChannelsStoreTest {
         val form = store.form("clips")
         assertTrue(form.canEdit)
         assertFalse(form.canDelete)
-        assertTrue(form.canChangePrivate)
         core.rights = CommunityRights(deleteChannel = true)
         store.read()
         assertFalse(store.form("clips").canEdit)
@@ -447,23 +446,6 @@ class CommunityChannelsStoreTest {
         assertFalse(store.form("general").canDelete)
         // A gone channel reads as loading: its page closes.
         assertEquals(Load.Loading, store.state.editForm("gone"))
-    }
-
-    @Test
-    fun losingTheRightToChangePrivacyShowsAndSavesTheChannelsRealState() = runTest {
-        val core = FakeBackend()
-        val store = store(core)
-        store.openEditor("clips")
-        store.setPrivate("clips", true)
-        assertTrue(store.form("clips").draft.isPrivate)
-        core.list[1] = ChannelAdminItem("clips", "clips", managePermissions = false)
-        store.read()
-        assertFalse(store.form("clips").canChangePrivate)
-        assertFalse(store.form("clips").draft.isPrivate)
-        store.setSlowmode("clips", 60)
-        store.save("clips")
-        advanceUntilIdle()
-        assertFalse(core.updates.single().second.isPrivate)
     }
 
     @Test

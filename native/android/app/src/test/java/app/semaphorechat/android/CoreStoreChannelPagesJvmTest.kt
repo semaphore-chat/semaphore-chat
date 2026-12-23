@@ -8,10 +8,6 @@
 package app.semaphorechat.android
 
 import app.semaphorechat.android.screens.ChannelPage
-import app.semaphorechat.android.screens.ChannelPermissionsInfo
-import app.semaphorechat.android.screens.PresetCard
-import app.semaphorechat.android.screens.PresetChoice
-import app.semaphorechat.android.screens.PresetRole
 import app.semaphorechat.android.screens.CommunitySection
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.PersonRow
@@ -26,8 +22,11 @@ import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Test
+import uniffi.semaphore.AccessDraft
+import uniffi.semaphore.AccessTexts
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.CoreListener
+import uniffi.semaphore.OverrideState
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.WallClock
 
@@ -53,11 +52,17 @@ class CoreStoreChannelPagesJvmTest {
     }
 
     private object Permissions : ChannelPermissionsBackend {
-        override fun read(communityId: String, channelId: String) = PermissionsRead(
-            Load.Ready(ChannelPermissionsInfo(PresetChoice(PresetCard.Normal), editable = true, roles = listOf(PresetRole("mods", "Mods", belowMe = true)))),
-        )
-        override fun preview(channelId: String, choice: PresetChoice) = emptyList<String>()
-        override suspend fun save(channelId: String, choice: PresetChoice, expectedRevision: String?) = Unit
+        override fun read(communityId: String, channelId: String) = PermissionsRead(Load.Loading)
+        override fun texts() = AccessTexts("", "", "", "")
+        override fun preview(draft: AccessDraft) = error("no draft")
+        override fun matrix(draft: AccessDraft, roleId: String?) = error("no draft")
+        override fun rebase(draft: AccessDraft) = draft
+        override fun setOverride(draft: AccessDraft, roleId: String?, action: String, state: OverrideState) = draft
+        override fun clear(draft: AccessDraft, roleId: String?) = draft
+        override fun allowAbove(draft: AccessDraft, roleId: String, action: String) = draft
+        override fun setView(draft: AccessDraft, roleId: String, on: Boolean) = draft
+        override fun retry(channelId: String) = Unit
+        override suspend fun save(draft: AccessDraft) = Unit
     }
 
     private fun until(what: String, condition: () -> Boolean) {

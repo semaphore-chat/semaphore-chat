@@ -23,7 +23,6 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.stories.STORY_THEMES
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -144,42 +143,6 @@ class ChannelSettingsScreensTest {
     }
 
     @Test
-    fun theEditorLocksPrivateWithoutThePermissionsRight() {
-        val channel = ChannelAdminItem("b", "clips", managePermissions = false)
-        show { ChannelEditScreen(Load.Ready(ChannelEditForm(channel, canEdit = true, canDelete = true)), ChannelEditActions(), onBack = {}) }
-        rule.onNodeWithTag(ChannelSettingsTags.EDIT_NAME).assertExists()
-        rule.onNodeWithText(ChannelText.PRIVATE_LOCKED).assertExists()
-        rule.onNodeWithTag(ChannelSettingsTags.EDIT_SLOWMODE).assertIsEnabled()
-        rule.onNodeWithTag(ChannelSettingsTags.EDIT_DELETE).performScrollTo().assertIsEnabled()
-    }
-
-    @Test
-    fun aMovedPrivateSwitchSaysWhatChanges() {
-        val kinds = listOf(
-            ChannelAdminItem("a", "clips", managePermissions = true) to ChannelText.PRIVATE_MOVED_ON,
-            ChannelAdminItem("b", "general", managePermissions = true) to ChannelText.PRIVATE_MOVED_ON_GENERAL,
-        )
-        for ((channel, note) in kinds) {
-            assertEquals(note, privateMovedNote(channel, true))
-        }
-        val private = ChannelAdminItem("c", "mods", isPrivate = true, managePermissions = true)
-        assertEquals(ChannelText.PRIVATE_MOVED_OFF, privateMovedNote(private, false))
-        assertNull(privateMovedNote(private, true))
-        assertNull(privateMovedNote(kinds[0].first, false))
-    }
-
-    @Test
-    fun theEditorShowsTheMovedSwitchsLineAndTheSavedOneWhenNotMoved() {
-        val channel = ChannelAdminItem("b", "clips", managePermissions = true)
-        val form = mutableStateOf(ChannelEditForm(channel, canEdit = true))
-        show { ChannelEditScreen(Load.Ready(form.value), ChannelEditActions(), onBack = {}) }
-        rule.onNodeWithText(ChannelText.PRIVATE_DESCRIPTION).assertExists()
-        form.value = form.value.copy(draft = ChannelEdits("clips", 0, true), changes = 1)
-        rule.onNodeWithText(ChannelText.PRIVATE_MOVED_ON).assertExists()
-        rule.onNodeWithText(ChannelText.PRIVATE_DESCRIPTION).assertDoesNotExist()
-    }
-
-    @Test
     fun theEditorSendsEditsAndBackWithChangesFlags() {
         val names = mutableListOf<String>()
         var flagged = 0
@@ -197,7 +160,7 @@ class ChannelSettingsScreensTest {
         // Typed into the saved name (where the caret lands is the field's business).
         assertEquals(setOf('x', 'c', 'l', 'i', 'p', 's'), names.single().toSet())
         rule.onNodeWithTag(ChannelSettingsTags.EDIT_DELETE).assertDoesNotExist()
-        form.value = form.value.copy(draft = ChannelEdits("clipsx", 0, false), changes = 1)
+        form.value = form.value.copy(draft = ChannelEdits("clipsx", 0), changes = 1)
         rule.onNodeWithContentDescription(SettingsText.BACK).performClick()
         assertEquals(1, flagged)
         assertEquals(0, back)
