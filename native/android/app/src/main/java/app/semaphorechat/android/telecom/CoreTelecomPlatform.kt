@@ -81,8 +81,11 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
         )
         AppLog.d(TAG, "adding a call dm=${call.dmGroupId}")
         var adding: Job? = null
-        // Cancels addCall, and with it what this process holds for the call.
-        val abandon: () -> Unit = { adding?.cancel() }
+        // Cancels addCall, and with it what this process holds for the call. The system may still show it.
+        val abandon: () -> Unit = {
+            AppLog.w(TAG, "telecom kept refusing to end a call; letting go of it")
+            adding?.cancel()
+        }
         adding = scope.launch {
             val scopeRef = CompletableDeferred<CallControlScope>()
             // What follows the call's endpoints lives as long as the call.
@@ -108,7 +111,8 @@ class CoreTelecomPlatform(context: Context, private val scope: CoroutineScope) :
                             if (ok) pickedUp.value = true
                             if (!ok) {
                                 val call = control()
-                                disconnectCall(code(EndCause.ERROR), { call.tryDisconnect(it) }, abandon)
+                                // Not awaited: Telecom runs it only after this callback has returned.
+                                scope.launch { disconnectCall(code(EndCause.ERROR), { call.tryDisconnect(it) }, abandon) }
                             }
                         },
                         { cause ->
