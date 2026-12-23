@@ -9,7 +9,9 @@
 //!
 //! **Playing.** One 10 ms frame at a time, paced by a timer, to the `soundboard` track's source
 //! and to the mixer (so we hear it too, it follows deafen, and the echo canceller knows it). The
-//! track is published on the first play of a call and stays for the call, as on the web.
+//! track is published on the first play of a call and stays for the call.
+//!
+//! An event's sound (#1309, `play_local`) goes to the mixer alone: everyone plays their own copy.
 
 mod ogg;
 mod opus;
@@ -214,6 +216,29 @@ impl SoundCache {
     }
 }
 
+/// What is left queued when the last frame is pushed: waited for before the input goes.
+const TAIL: Duration = Duration::from_millis(60);
+
+/// Frames queued at once when an event's sound starts. The device asks for 20 ms or more at a
+/// time, so one frame ahead of it would leave a hole. Under the mixer's 60 ms, and under `TAIL`.
+const LEAD_FRAMES: usize = 4;
+
+/// Plays `sound` to the local mixer alone, in real time, then returns.
+pub(crate) async fn play_local(sound: Arc<[i16]>, mut input: MixerInput) {
+    let period = Duration::from_millis(10);
+    let mut chunks = sound.chunks(FRAME_SAMPLES);
+    for chunk in chunks.by_ref().take(LEAD_FRAMES) {
+        input.push(chunk);
+    }
+    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Burst);
+    for chunk in chunks {
+        tick.tick().await;
+        input.push(chunk);
+    }
+    tokio::time::sleep(TAIL).await;
+}
+
 /// Plays `sound` to the track's source and the local mixer, in real time, then returns.
 pub(crate) async fn play(source: NativeAudioSource, sound: Arc<[i16]>, mut monitor: MixerInput) {
     let mut tick = tokio::time::interval(Duration::from_millis(10));
@@ -239,6 +264,7 @@ pub(crate) async fn play(source: NativeAudioSource, sound: Arc<[i16]>, mut monit
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::mixer::{AudioSource, Mixer};
 
     struct Fake(Result<Pcm, String>);
 
@@ -355,6 +381,27 @@ mod tests {
             samples: vec![f32::NAN, f32::INFINITY, 4.0],
         }));
         assert_eq!(&*decode(MP3, Some(&not_numbers)).unwrap(), &[0, 0, 32_767]);
+    }
+
+    /// The device asks for 20 ms at a time, from right after the start.
+    #[tokio::test(start_paused = true)]
+    async fn an_event_sound_starts_without_a_hole_and_ends_uncut() {
+        let mixer = Mixer::default();
+        let input = mixer.add_input("s", "a", AudioSource::Soundboard);
+        let task = tokio::spawn(play_local(vec![1_000; 4_800].into(), input));
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let mut out = [0i16; 960];
+        mixer.render(&mut out);
+        assert!(out.iter().all(|&s| s == 1_000), "a hole at the start");
+        let mut heard = out.len();
+        while !task.is_finished() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            mixer.render(&mut out);
+            heard += out.iter().filter(|&&s| s != 0).count();
+        }
+        mixer.render(&mut out);
+        heard += out.iter().filter(|&&s| s != 0).count();
+        assert_eq!(heard, 4_800);
     }
 
     #[test]

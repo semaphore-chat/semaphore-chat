@@ -453,6 +453,8 @@ fn sounds(state: LoadState, rows: Vec<SoundboardSound>) -> SoundboardView {
         sounds: rows,
         playing: None,
         error: None,
+        blocked: None,
+        cooldown_until_ms: None,
     }
 }
 

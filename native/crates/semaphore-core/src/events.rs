@@ -695,6 +695,8 @@ impl State {
     /// One event from the server.
     pub fn apply_event(&mut self, name: &str, payload: serde_json::Value, now: u64) {
         let event = ServerEvent::decode(name, payload);
+        // Sounds play and stop by these (#1309). First: a deleted sound is still listed here.
+        self.w4_sound_event(&event, now);
         // W5: each lane's own handling, before the shared rules below (which only invalidate).
         self.w5a_event(&event, now);
         self.w5b_event(&event, now);
@@ -1010,8 +1012,7 @@ impl State {
             | ServerEvent::UserUnbanned(_)
             | ServerEvent::WebhookCreated(_)
             | ServerEvent::WebhookDeleted(_) => {}
-            // This client doesn't play these yet (#1309). The server has the player send a track while a
-            // client like this one is in the call.
+            // `w4_sound_event` above.
             ServerEvent::SoundboardSoundPlayed(_) | ServerEvent::SoundboardSoundStopped(_) => {}
             // W4: a DM call the other person declined, or one that ended.
             ServerEvent::DmVoiceCallDeclined(event) => self.w4_declined(&event),

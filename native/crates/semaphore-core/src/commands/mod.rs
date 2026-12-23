@@ -55,6 +55,7 @@ pub use roles::presets;
 mod session;
 pub mod social;
 mod soundboard;
+pub(crate) mod soundboard_events;
 mod voice;
 
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
