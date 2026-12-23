@@ -526,7 +526,7 @@ export function Composer({
                         },
                 }}
               />
-              <Spacer aria-hidden />
+              {(onAttach !== undefined || emoji !== undefined) && <Spacer aria-hidden />}
               {emoji}
             </SurfaceContext>
           </FieldBox>

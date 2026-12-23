@@ -15,6 +15,7 @@ const measure = (field: Locator) =>
       text: rect.width,
       height: rect.height,
       pill: pill.getBoundingClientRect().width,
+      pad: rect.top - pill.getBoundingClientRect().top - (pill.getBoundingClientRect().bottom - rect.bottom),
       stacked: buttons.length > 0 && buttons.every((b) => b.top >= rect.bottom),
     };
   });
@@ -25,8 +26,10 @@ test('a narrow box gives the text its own row, and the placeholder stays one lin
   await expect(fields).toHaveCount(7);
   const all = [];
   for (let i = 0; i < 7; i += 1) all.push(await measure(fields.nth(i)));
-  // The first six are under the limit, the last (400 px) keeps one row.
-  for (const narrow of all.slice(0, 6)) {
+  // The first six are under the limit, the last (400 px) keeps one row. The inline editor (the fifth) has no buttons.
+  const inline = all[4];
+  expect(Math.abs(inline.pad)).toBeLessThan(1);
+  for (const narrow of all.slice(0, 6).filter((box) => box !== inline)) {
     expect(narrow.stacked).toBe(true);
     expect(narrow.text).toBeGreaterThan(narrow.pill - 30);
   }

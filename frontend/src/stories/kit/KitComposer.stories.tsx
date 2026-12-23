@@ -283,7 +283,7 @@ const NARROW: { label: string; width: number; props: Shown }[] = [
       attachments: <AttachmentTile kind="file" name="notes-from-the-last-game-night.txt" detail="2 KB" onRemove={noop} />,
     },
   },
-  { label: '240 px, editing in place', width: 240, props: { initial: LONG_DRAFT, mode: 'save', inline: true, onCancel: noop, onAttach: undefined } },
+  { label: '240 px, editing in place', width: 240, props: { initial: LONG_DRAFT, mode: 'save', inline: true, onCancel: noop, onAttach: undefined, emoji: undefined } },
   { label: '320 px: still on its own row', width: 320, props: { initial: LONG_DRAFT } },
   { label: '400 px (a thread beside the channel): one row', width: 400, props: { initial: LONG_DRAFT } },
 ];
