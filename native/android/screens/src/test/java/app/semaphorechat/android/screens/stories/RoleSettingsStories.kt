@@ -124,6 +124,7 @@ val ROLE_SETTINGS_STORIES: List<Story> = listOf(
     },
     Story("role-edit-flagged") { Edit(form(draft = RoleDraft("Walkers", CREW.actions.toSet())).copy(changes = 1, flagged = true)) },
     Story("role-edit-saved") { Edit(form().copy(notice = RoleText.SAVED)) },
+    Story("role-edit-merged") { Edit(form().copy(notice = RoleText.MERGED)) },
     // A default role: the name locked, no Delete (with why).
     Story("role-edit-default") { Edit(form(ROLES[4])) },
     // As a moderator: a role above them, read-only with why; one below, with what they can't grant off.

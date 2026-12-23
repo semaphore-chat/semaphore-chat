@@ -15,6 +15,7 @@ use axum::routing::{get, patch, post, put};
 use semaphore_wire::enums::{ChannelPreset, OverwriteTarget, RbacAction};
 use semaphore_wire::types::{ChannelOverwriteDto, RoleDto};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -445,7 +446,19 @@ async fn update(
                     "Cannot change the name of default roles. Only permissions can be modified.",
                 ));
             }
-            let actions = names(body.get("actions"));
+            let mut actions = names(body.get("actions"));
+            if let (Some(next), Some(base)) = (&actions, names(body.get("baseActions"))) {
+                let current: Vec<String> = existing
+                    .actions
+                    .iter()
+                    .map(|action| action.as_str().into_owned())
+                    .collect();
+                let merged = rbac::merge_actions(&current, &base, next);
+                if merged.is_empty() {
+                    return Err(refuse(409, "CONFLICT", rbac::MERGE_EMPTY));
+                }
+                actions = Some(merged);
+            }
             if let Some(actions) = &actions {
                 invalid_actions(actions)?;
                 st.holds(actions)?;
@@ -852,9 +865,41 @@ fn overwrites_json(channel_id: &str, overwrites: Option<&Overwrites>) -> Value {
     });
     json!({
         "channelId": channel_id,
+        "revision": revision(overwrites),
         "preset": preset,
         "overwrites": rows,
     })
+}
+
+/// `overwritesRevision`: a hash of the preset and the rows, whatever their order.
+fn revision(overwrites: Option<&Overwrites>) -> String {
+    let (preset, rows) = overwrites.map_or((ChannelPreset::Normal, Vec::new()), |o| {
+        (o.preset.clone(), o.rows.clone())
+    });
+    let mut lines: Vec<String> = rows
+        .iter()
+        .map(|row| {
+            let sorted = |actions: &[semaphore_wire::enums::RbacAction]| {
+                let mut names: Vec<String> = actions
+                    .iter()
+                    .map(|action| action.as_str().into_owned())
+                    .collect();
+                names.sort();
+                names.join(",")
+            };
+            let target = serde_json::to_value(&row.target_type).unwrap_or(Value::Null);
+            format!(
+                "{target}|{}|{}|{}",
+                row.role_id.as_deref().unwrap_or_default(),
+                sorted(&row.allow),
+                sorted(&row.deny)
+            )
+        })
+        .collect();
+    lines.sort();
+    let preset = serde_json::to_value(preset).unwrap_or(Value::Null);
+    let digest = Sha256::digest(format!("{preset}\n{}", lines.join("\n")));
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 async fn overwrites(
@@ -1027,6 +1072,15 @@ async fn replace_overwrites(
                             ),
                         ));
                     }
+                }
+                if let Some(expected) = body["expectedRevision"].as_str()
+                    && expected != revision(rbac.overwrites.get(&channel_id))
+                {
+                    return Err(refuse(
+                        409,
+                        "CONFLICT",
+                        "The channel's permissions changed, reload and try again",
+                    ));
                 }
                 rbac.overwrites.insert(
                     channel_id.clone(),

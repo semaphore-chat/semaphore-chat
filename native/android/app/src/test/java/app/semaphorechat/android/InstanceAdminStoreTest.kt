@@ -30,6 +30,7 @@ import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.PermissionGroup
 import app.semaphorechat.android.screens.RegistrationChoice
 import app.semaphorechat.android.screens.RoleDraftValues
+import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.RoleUserRow
 import app.semaphorechat.android.screens.SettingsField
 import app.semaphorechat.android.screens.StorageFilter
@@ -198,6 +199,8 @@ class InstanceAdminStoreTest {
         val updatedRoles = mutableListOf<Pair<String, RoleDraftValues>>()
         val deletedRoles = mutableListOf<String>()
         var roleWriteFails = false
+        /** The server's answer to a role update: it kept another admin's changes. */
+        var roleMerged = false
         var roleUsersReads = 0
         var roleUsers: Load<List<RoleUserRow>> = Load.Ready(listOf(RoleUserRow("u1", "Ada Lovelace")))
         var storageReads = 0
@@ -345,10 +348,11 @@ class InstanceAdminStoreTest {
             createdRoles += draft
         }
 
-        override suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues) {
+        override suspend fun updateInstanceRole(roleId: String, draft: RoleDraftValues): Boolean {
             action()
             if (roleWriteFails) throw CoreException.Failed("Service Unavailable (503)")
             updatedRoles += roleId to draft
+            return roleMerged
         }
 
         override suspend fun deleteInstanceRole(roleId: String) {
@@ -1372,6 +1376,58 @@ class InstanceAdminStoreTest {
             core.createdRoles,
         )
         assertNull(store.model.value.roles.editor)
+    }
+
+    @Test
+    fun aMergedRoleSaveSendsWhatItOpenedWithAndSaysSo() = runTest {
+        val core = FakeBackend().apply { roleMerged = true }
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        val opened = store.model.value.roles.editor!!
+        store.setRoleName("Support team")
+        store.saveRole()
+        advanceUntilIdle()
+        val sent = core.updatedRoles.single().second
+        assertEquals(opened.originalName, sent.baseName)
+        assertEquals(opened.originalActions.sorted(), sent.baseActions)
+        assertEquals(RoleText.MERGED, store.model.value.roles.notice)
+        store.openRole("r1", isNew = false)
+        assertEquals(null, store.model.value.roles.notice)
+    }
+
+    @Test
+    fun anUntouchedRoleEditorFollowsTheReloadAndAChangedOneKeepsWhatItOpenedWith() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        core.instanceRoles = rolesRead(role.copy(name = "Helpers"))
+        store.read()
+        assertEquals("Helpers", store.model.value.roles.editor?.name)
+        store.setRoleName("Support team")
+        core.instanceRoles = rolesRead(role.copy(name = "Moved again"))
+        store.read()
+        store.saveRole()
+        advanceUntilIdle()
+        assertEquals("Helpers", core.updatedRoles.single().second.baseName)
+    }
+
+    @Test
+    fun resetAfterTheRoleMovedShowsItAsItIsNow() = runTest {
+        val core = FakeBackend()
+        val store = InstanceAdminStore(core, this)
+        store.read()
+        store.open(InstanceAdminSection.Roles)
+        store.openRole("r1", isNew = false)
+        store.setRoleName("Support team")
+        core.instanceRoles = rolesRead(role.copy(name = "Helpers"))
+        store.read()
+        store.resetRole()
+        assertEquals("Helpers", store.model.value.roles.editor?.name)
+        assertEquals(false, store.model.value.roles.editor?.isDirty())
     }
 
     @Test
