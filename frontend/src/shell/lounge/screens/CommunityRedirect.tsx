@@ -6,20 +6,18 @@
  *
  * With no text channel to open it says so; while the list loads (or fails: the left island shows that) it is empty.
  */
-import { useEffect, type JSX } from 'react';
-import { useNavigate } from 'react-router-dom';
+import type { JSX } from 'react';
 import { ChatPane, Stack, Text, useWidthRange } from '../../../kit';
 import { useCommunityChannels } from '../../../data/channels';
 import { useCurrentUser } from '../../../hooks/useCurrentUser';
 import { getLastChannelId, pickInitialChannel } from '../../../utils/lastChannel';
-import { noteReplacing } from '../../routeMemory';
 import { useLoungeLinks } from '../links';
 import type { LoungeScreenProps } from '../screen';
+import { useReplaceWith } from '../useReplaceWith';
 
 export function CommunityRedirect({ params }: LoungeScreenProps): JSX.Element | null {
   const communityId = params.communityId ?? '';
   const range = useWidthRange();
-  const navigate = useNavigate();
   const links = useLoungeLinks();
   const { user } = useCurrentUser();
   const userId = user?.id;
@@ -28,12 +26,7 @@ export function CommunityRedirect({ params }: LoungeScreenProps): JSX.Element | 
   const target = wanted ? pickInitialChannel(all, getLastChannelId(userId, communityId)) : null;
   const targetHref = target === null ? null : links.channel(communityId, target.id);
 
-  useEffect(() => {
-    if (targetHref === null) return;
-    // The home's entry is replaced: the channel's Back must not think the home came before it.
-    noteReplacing();
-    navigate(targetHref.replace(/^#/, ''), { replace: true });
-  }, [targetHref, navigate]);
+  useReplaceWith(targetHref === null ? null : targetHref.replace(/^#/, ''));
 
   if (!wanted || target !== null) return null;
   // In a ChatPane's state region: the room around it a chat's own empty state has.
