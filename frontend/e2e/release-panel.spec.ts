@@ -14,11 +14,14 @@ import {
   channelUrl,
 } from './fixtures';
 
+// Classic shell: its docked side panel (the new design's thread island and pins: lounge-wide).
+test.use({ classicShell: true });
+
 // Drop the communities this test's worlds created so the shared `testuser` does not pile them up
 test.afterEach(async ({ request }) => deleteWorlds(request));
 
 test.describe('Release smoke: docked side panel', () => {
-  test('thread and pins dock beside the chat, Esc closes, narrow windows use a drawer @smoke', async ({
+  test('thread and pins dock beside the chat, Esc closes, narrow windows use a drawer', async ({
     browser,
     request,
   }, testInfo) => {

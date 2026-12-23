@@ -491,6 +491,8 @@ export function buildScenario(options: BuildScenarioOptions = {}): Scenario {
       createdAt: community.createdAt,
       isDefault: true,
       position: 0,
+      colour: null,
+      hoist: false,
     };
     const memberRole: RoleDto = {
       actions: ['CREATE_MESSAGE', 'READ_MESSAGE', 'READ_CHANNEL', 'READ_COMMUNITY'] as never,
@@ -499,6 +501,8 @@ export function buildScenario(options: BuildScenarioOptions = {}): Scenario {
       createdAt: community.createdAt,
       isDefault: true,
       position: 1,
+      colour: null,
+      hoist: false,
     };
     rolesByCommunity[community.id] = [ownerRole, memberRole];
 

@@ -31,6 +31,7 @@ import { PUBLIC_USER_SELECT } from '@/common/constants/user-select.constant';
 import { RoomEvents } from '@/rooms/room-subscription.events';
 import { ChannelAccessService } from '@/roles/channel-access.service';
 import { RoomName } from '@/common/utils/room-name.util';
+import { PresenceService } from '@/presence/presence.service';
 
 describe('MembershipService', () => {
   let service: MembershipService;
@@ -42,6 +43,7 @@ describe('MembershipService', () => {
   let inviteService: Mocked<InviteService>;
   let websocketServiceMock: Mocked<WebsocketService>;
   let channelAccessService: Mocked<ChannelAccessService>;
+  let presenceService: Mocked<PresenceService>;
 
   beforeEach(async () => {
     mockDatabase = createMockDatabase();
@@ -61,6 +63,7 @@ describe('MembershipService', () => {
     inviteService = unitRef.get(InviteService);
     websocketServiceMock = unitRef.get(WebsocketService);
     channelAccessService = unitRef.get(ChannelAccessService);
+    presenceService = unitRef.get(PresenceService);
   });
 
   afterEach(() => {
@@ -1698,6 +1701,31 @@ describe('MembershipService', () => {
       await expect(service.searchMembers(community.id, 'test')).rejects.toThrow(
         'Database error',
       );
+    });
+  });
+
+  describe('findOnline', () => {
+    it('reads only the online memberships, in bounded id lists', async () => {
+      const onlineUserIds = Array.from({ length: 25_000 }, (_, i) => `u${i}`);
+      presenceService.getCommunityPresence.mockResolvedValue({
+        onlineUserIds,
+        idleUserIds: [],
+        onlineCount: onlineUserIds.length,
+        memberCount: 90_000,
+      });
+      mockDatabase.membership.findMany.mockResolvedValue([]);
+      mockDatabase.userRoles.findMany.mockResolvedValue([]);
+      mockDatabase.user.findMany.mockResolvedValue([]);
+
+      await service.findOnline('community-1');
+
+      const asked = mockDatabase.membership.findMany.mock.calls.map(
+        ([args]) =>
+          (args as { where: { userId?: { in: string[] } } }).where.userId?.in ??
+          [],
+      );
+      expect(asked.map((ids) => ids.length)).toEqual([10_000, 10_000, 5_000]);
+      expect(asked.flat()).toEqual(onlineUserIds);
     });
   });
 });

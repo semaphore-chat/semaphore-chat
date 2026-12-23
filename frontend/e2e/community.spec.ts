@@ -7,9 +7,12 @@
 import { test, expect, TEST_USER, loginViaApi } from './fixtures';
 import { generateTestName, createTestCommunity, deleteCommunity } from './fixtures';
 
+// Classic shell: these drive its sidebar and invite page (the Lounge's are covered by lounge-pieces and lounge-community-settings).
+test.use({ classicShell: true });
+
 test.describe('Community Management', () => {
   test.describe('Switch Communities', () => {
-    test('can switch between communities @smoke', async ({ authenticatedPage, request }) => {
+    test('can switch between communities', async ({ authenticatedPage, request }) => {
       const { accessToken } = await loginViaApi(request, TEST_USER);
 
       // Create two test communities

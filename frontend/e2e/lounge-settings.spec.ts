@@ -43,7 +43,7 @@ async function openSettings(browser: Parameters<typeof openSession>[0], request:
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Settings sections' });
 
 test.describe('The Lounge user settings', () => {
-  test('Notifications: a change pins the unsaved bar; Save keeps it across a reload', async ({ browser, request }, testInfo) => {
+  test('Notifications: a change pins the unsaved bar; Save keeps it across a reload @smoke', async ({ browser, request }, testInfo) => {
     const { user, page, context } = await openSettings(browser, request, '/settings/notifications');
     await expect(page.getByRole('heading', { name: 'Notifications', level: 2 })).toBeVisible(EVENTUAL);
     const dms = page.getByRole('switch', { name: /Direct messages/ });

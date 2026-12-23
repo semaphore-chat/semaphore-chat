@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { QueryClient } from '@tanstack/react-query';
+import { QueryClient, QueryObserver } from '@tanstack/react-query';
 import type { InfiniteData } from '@tanstack/react-query';
 import type { PaginatedMessagesResponseDto, DmPeerReadDto } from '../../../api-client/types.gen';
 import {
@@ -637,7 +637,7 @@ describe('messageHandlers', () => {
       expect(peerReads).toHaveLength(0);
     });
 
-    it('initializes peer reads cache when it does not exist yet', () => {
+    it('leaves uncached peer reads alone, so one reader is never taken for the whole list', () => {
       const queryClient = new QueryClient();
 
       queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'current-user' });
@@ -661,8 +661,39 @@ describe('messageHandlers', () => {
         path: { directMessageGroupId: 'dm-1' },
       });
       const peerReads = queryClient.getQueryData<DmPeerReadDto[]>(peerReadsKey);
-      expect(peerReads).toHaveLength(1);
-      expect(peerReads![0].userId).toBe('alice-id');
+      expect(peerReads).toBeUndefined();
+    });
+
+    it('refetches when the first peer reads fetch is still in flight, as its answer may predate the event', async () => {
+      const queryClient = new QueryClient();
+      queryClient.setQueryData(userControllerGetProfileQueryKey(), { id: 'current-user' });
+      const peerReadsKey = readReceiptsControllerGetDmPeerReadsQueryKey({ path: { directMessageGroupId: 'dm-1' } });
+      const answers: ((value: DmPeerReadDto[]) => void)[] = [];
+      const observer = new QueryObserver<DmPeerReadDto[]>(queryClient, {
+        queryKey: peerReadsKey,
+        queryFn: () => new Promise<DmPeerReadDto[]>((resolve) => answers.push(resolve)),
+      });
+      const unsubscribe = observer.subscribe(() => undefined);
+
+      handleReadReceiptUpdated(
+        {
+          channelId: null,
+          directMessageGroupId: 'dm-1',
+          lastReadMessageId: 'msg-5',
+          lastReadAt: '2024-01-15T00:00:00Z',
+          userId: 'alice-id',
+          username: 'alice',
+          displayName: 'Alice',
+          avatarUrl: null,
+        },
+        queryClient,
+      );
+
+      await vi.waitFor(() => expect(answers).toHaveLength(2));
+      answers[0]([]);
+      answers[1]([{ userId: 'alice-id', lastReadAt: '2024-01-15T00:00:00Z' }]);
+      await vi.waitFor(() => expect(queryClient.getQueryData(peerReadsKey)).toHaveLength(1));
+      unsubscribe();
     });
 
     it('skips self-reads (does not update peer reads for current user)', () => {

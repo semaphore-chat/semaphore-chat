@@ -8,8 +8,18 @@ import MessageListCore, { type MessageRowContext } from '../../../../features/ch
 import type { Conversation } from '../../../../data/chat/useConversation';
 import type { Message } from '../../../../types/message.type';
 import { ChatRow } from './ChatRow';
+import type { SeenBy } from '../../../../data/chat/seenBy';
 
-export function ChatList({ conversation, onEscapeToInput }: { conversation: Conversation; onEscapeToInput?: () => void }): JSX.Element {
+export function ChatList({
+  conversation,
+  onEscapeToInput,
+  seen = null,
+}: {
+  conversation: Conversation;
+  onEscapeToInput?: () => void;
+  /** A DM's "Seen by" (channels have none). */
+  seen?: SeenBy | null;
+}): JSX.Element {
   const renderRow = useCallback(
     (message: Message, ctx: MessageRowContext) => (
       <ChatRow
@@ -20,12 +30,13 @@ export function ChatList({ conversation, onEscapeToInput }: { conversation: Conv
         showDaySeparator={ctx.showDaySeparator}
         showUnreadDivider={ctx.showUnreadDivider}
         isHighlighted={ctx.isHighlighted}
+        seen={message.id === seen?.messageId ? seen : undefined}
         tabStop={ctx.isRovingFocused}
         onRovingKeyDown={ctx.onRovingKeyDown}
         onRovingFocus={ctx.onRovingFocus}
       />
     ),
-    [],
+    [seen],
   );
   return (
     <MessageListCore

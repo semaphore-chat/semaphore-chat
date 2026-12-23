@@ -117,6 +117,10 @@ jobs:
         env:
           LK_STACK_NAME: ci-sharebr-${{ github.run_id }}
         run: native/crates/semaphore-media-livekit/proof/test-share-bitrate.sh
+      # The ICE interface filter is wired into the factory (#1200): the name rule's tests pass
+      # even if a webrtc-sys rebase drops that line. Needs no LiveKit and no network.
+      - name: ICE interfaces
+        run: native/crates/semaphore-media-livekit/proof/test-ice-interfaces.sh
       # Right after Verify, which has fetched every crate the workspace builds.
       - name: Save the cargo registry
         if: ${{ !cancelled() && env.NATIVE_CACHE_SAVE == 'true' && steps.cargo-cache.outputs.cache-hit != 'true' }}

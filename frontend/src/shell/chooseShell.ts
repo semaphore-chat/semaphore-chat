@@ -28,6 +28,11 @@ export interface ChooseShellInput {
    * new shell there. The real screens are web-only for now, at every width and zoom.
    */
   electron?: boolean;
+  /**
+   * The test fixtures (`/__lounge...`) may show: this tab asked for the new design itself (`?design=lounge`). The
+   * account setting alone never opens them.
+   */
+  fixtures?: boolean;
   routes?: readonly LoungeRoute[];
 }
 
@@ -55,7 +60,7 @@ function rankedTable(routes: readonly LoungeRoute[]): RankedRoute[] {
  * A path nothing matches is the old shell's, unless it is one neither shell
  * serves: then the new shell's not-found route (`NOT_FOUND_PATH`), never the
  * old shell's, and never a fixture's. In the desktop app only a fixture can be
- * the new shell. A channel route is the new shell's whatever the channel's
+ * the new shell, and a fixture shows only with `fixtures`. A channel route is the new shell's whatever the channel's
  * type: the screen picks the chat or the room. A conversation is the new
  * shell's whether or not its call runs: the call shows inline, at its top.
  */
@@ -64,6 +69,7 @@ export function chooseShell({
   enabled,
   width,
   electron = false,
+  fixtures = false,
   routes = LOUNGE_ROUTES,
 }: ChooseShellInput): ShellChoice {
   if (!enabled) {
@@ -90,7 +96,7 @@ export function chooseShell({
     return CLASSIC;
   }
   const fixture = route.path.startsWith(LOUNGE_FIXTURE_PREFIX);
-  if (electron && !fixture) {
+  if (fixture ? !fixtures : electron) {
     return CLASSIC;
   }
   return { kind: 'lounge', route, params: match.params };

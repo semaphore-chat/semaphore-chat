@@ -130,9 +130,9 @@ test.describe('Profiles on the Lounge', () => {
     try {
       // Sign-in goes to `/`, which the inbox replaces once the account's design is known.
       await page.goto('/#/login');
-      await page.getByRole('textbox', { name: 'Username' }).fill(world.member.username);
-      await page.getByRole('textbox', { name: 'Password' }).fill(world.member.password);
-      await page.getByRole('button', { name: 'Login' }).click();
+      await page.locator('input[name="username"]').fill(world.member.username);
+      await page.locator('input[name="password"]').fill(world.member.password);
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
       await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached(EVENTUAL);
 
@@ -155,6 +155,31 @@ test.describe('Profiles on the Lounge', () => {
       await expect(page).toHaveURL(new RegExp(`#/community/${world.c1.id}/settings/members$`), EVENTUAL);
       await expect(page.locator('[data-shell="lounge"]')).toBeAttached();
       await shot(page, testInfo, 'old-community-edit-link');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('home asked for again while the inbox is still loading: the inbox, not a blank page', async ({ browser, request }) => {
+    const user = await registerFreshUser(request);
+    await setNewDesign(request, user.token);
+    const { page, context } = await openSession(browser, user, WIDE);
+    try {
+      // The inbox's code arrives when the test says so (the dev server's module, or a build's chunk).
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => (release = resolve));
+      await page.route(/\/InboxScreen[.-]/, async (route) => {
+        await held;
+        await route.continue();
+      });
+      await page.goto('/#/');
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      await page.goto('/#/friends');
+      await page.goto('/#/');
+      await expect(page).toHaveURL(/#\/direct-messages$/, EVENTUAL);
+      release();
+      await expect(page.getByRole('heading', { level: 1 }).first()).toBeVisible(EVENTUAL);
+      await expect(page).toHaveURL(/#\/direct-messages$/);
     } finally {
       await context.close();
     }

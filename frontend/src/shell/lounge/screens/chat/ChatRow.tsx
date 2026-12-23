@@ -35,6 +35,7 @@ import {
   MessageRow,
   MessageText,
   ReactionChip,
+  SeenLine,
   Stack,
   Tooltip,
   personColour,
@@ -45,6 +46,7 @@ import {
   type MessageRowFocus,
   type OpenActionsRequest,
 } from '../../../../kit';
+import type { SeenBy } from '../../../../data/chat/seenBy';
 import { useReactionPeople, type ReactionPerson } from '../../../../data/chat/useReactionPeople';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import { useAuthenticatedFile, useAuthenticatedImage } from '../../../../hooks/useAuthenticatedFile';
@@ -105,6 +107,8 @@ export interface ChatRowShared {
   openViewer(message: Message, fileId: string): void;
   /** Who reacted to the message (a reaction's chip asked: that reaction first); focus returns to `returnTo`. */
   showReactions(message: Message, reactionKey?: string, returnTo?: HTMLElement | null): void;
+  /** A DM's "Seen by" line was pressed: list everyone; focus returns to `returnTo`. */
+  showSeenBy?: (returnTo: HTMLElement | null) => void;
   /** Which message is being edited in place. */
   editing: EditingStore;
   /** Sends a failed message again (the same row); settles on the server's answer. */
@@ -137,9 +141,18 @@ export interface ChatRowProps {
   showDaySeparator: boolean;
   showUnreadDivider: boolean;
   isHighlighted: boolean;
+  /** This is the message a DM's "Seen by" goes under. */
+  seen?: SeenBy;
   tabStop: boolean;
   onRovingKeyDown: (event: KeyboardEvent<HTMLDivElement>, index: number) => void;
   onRovingFocus: (index: number) => void;
+}
+
+/** "Ava, Ben, Cy and 2 more": the line's tooltip. */
+function seenList(seen: SeenBy): string {
+  const rest = seen.total - seen.readers.length;
+  const names = seen.readers.map((reader) => reader.name).join(', ');
+  return rest > 0 ? `${names} and ${rest} more` : names;
 }
 
 /**
@@ -590,6 +603,7 @@ function ChatRowBody({
   showDaySeparator,
   showUnreadDivider,
   isHighlighted,
+  seen,
   tabStop,
   onRovingKeyDown,
   onRovingFocus,
@@ -697,6 +711,15 @@ function ChatRowBody({
           // Inside a thread the parent's count is the separator under it; a pending or failed row has no thread.
           message.replyCount > 0 && shared.openThread !== undefined && !view.optimistic ? (
             <RepliesButton message={message} open={shared.openThread} />
+          ) : seen !== undefined ? (
+            <SeenLine
+              names={seen.names}
+              more={seen.more}
+              // One reader: the line already says all there is.
+              {...(seen.total > 1
+                ? { tip: seenList(seen), onShow: () => shared.showSeenBy?.(rowRef.current) }
+                : {})}
+            />
           ) : undefined
         }
         onOpenAuthor={view.hasProfile && openProfile && authorId ? () => openProfile(authorId) : undefined}

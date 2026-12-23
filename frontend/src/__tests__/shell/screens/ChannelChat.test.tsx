@@ -98,6 +98,7 @@ function makeConversation(overrides: Partial<Conversation> = {}): Conversation {
     me: 'me',
     orderedMessages: [],
     isLoading: false,
+    reachesPresent: true,
     error: null,
     listRef: { current: null },
     list: {

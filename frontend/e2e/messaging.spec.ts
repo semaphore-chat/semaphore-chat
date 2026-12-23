@@ -12,6 +12,9 @@ import {
   deleteCommunity,
 } from './fixtures';
 
+// Classic shell: these drive its composer and channel list (the Lounge's are covered by lounge-chat and lounge-pieces).
+test.use({ classicShell: true });
+
 test.describe('Messaging', () => {
   let testCommunity: { id: string; name: string };
   let _testChannel: { id: string; name: string };
@@ -75,7 +78,7 @@ test.describe('Channels', () => {
   });
 
   test.describe('Channel Navigation', () => {
-    test('can switch between channels @smoke', async ({ authenticatedPage, request }) => {
+    test('can switch between channels', async ({ authenticatedPage, request }) => {
       const channel1 = await createTestChannel(request, testCommunity.id, {
         name: 'channel-one',
         type: 'TEXT',
@@ -108,7 +111,7 @@ test.describe('Channels', () => {
   });
 
   test.describe('Create Channel', () => {
-    test('can create a text channel @smoke', async ({ authenticatedPage }) => {
+    test('can create a text channel', async ({ authenticatedPage }) => {
       await authenticatedPage.reload();
 
       const communityElement = authenticatedPage.getByText(testCommunity.name);

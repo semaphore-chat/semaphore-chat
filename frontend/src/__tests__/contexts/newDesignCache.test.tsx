@@ -8,7 +8,8 @@ import { act, render, screen } from '@testing-library/react';
 import { useEffect } from 'react';
 import { ThemeProvider, useNewDesignSetting, useTheme } from '../../contexts/ThemeContext';
 import { forgetNewDesignSetting } from '../../contexts/newDesignCache';
-import { STORAGE_KEY } from '../../theme/constants';
+import { NEW_DESIGN_CACHE_VERSION, STORAGE_KEY } from '../../theme/constants';
+import { readCachedNewDesign } from '../../contexts/newDesignCache';
 import { createTestQueryClient } from '../test-utils';
 
 const changes: unknown[] = [];
@@ -24,15 +25,19 @@ beforeEach(() => {
   changes.length = 0;
 });
 
+/** A cached entry as the app writes it now. */
+const stored = (entry: object) =>
+  localStorage.setItem(STORAGE_KEY, JSON.stringify({ ...entry, newDesignVersion: NEW_DESIGN_CACHE_VERSION }));
+
 describe('forgetNewDesignSetting', () => {
-  it('turns the setting off in the provider and in storage, and sends nothing to the server', async () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'dark', newDesign: true }));
+  it('puts the setting back on in the provider and in storage, and sends nothing to the server', async () => {
+    stored({ mode: 'dark', newDesign: false });
     render(
       <ThemeProvider>
         <Probe />
       </ThemeProvider>,
     );
-    expect(screen.getByTestId('new-design')).toHaveTextContent('true');
+    expect(screen.getByTestId('new-design')).toHaveTextContent('false');
     // Let the provider's own first effects run (they notify listeners once, as on any mount).
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
@@ -43,15 +48,31 @@ describe('forgetNewDesignSetting', () => {
       forgetNewDesignSetting(createTestQueryClient());
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(screen.getByTestId('new-design')).toHaveTextContent('false');
-    expect(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}')).toMatchObject({ newDesign: false });
+    expect(screen.getByTestId('new-design')).toHaveTextContent('true');
+    expect(readCachedNewDesign()).toBe(true);
     // useThemeSync sends a change to the server from these callbacks: none may fire.
     expect(changes).toEqual([]);
   });
 
-  it('leaves a browser with the setting off as it is', () => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ mode: 'light' }));
+  it("does not leave one account's choice for the next, and keeps the other settings", () => {
+    stored({ mode: 'light', newDesign: false });
     forgetNewDesignSetting(createTestQueryClient());
-    expect(localStorage.getItem(STORAGE_KEY)).toBe(JSON.stringify({ mode: 'light' }));
+    expect(readCachedNewDesign()).toBe(true);
+    expect(JSON.parse(localStorage.getItem(STORAGE_KEY)!)).toMatchObject({ mode: 'light', newDesign: true });
+  });
+});
+
+describe('readCachedNewDesign', () => {
+  it('is on with nothing stored, with an unreadable entry, and with a false from before the default changed', () => {
+    expect(readCachedNewDesign()).toBe(true);
+    localStorage.setItem(STORAGE_KEY, '{nope');
+    expect(readCachedNewDesign()).toBe(true);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ newDesign: false }));
+    expect(readCachedNewDesign()).toBe(true);
+  });
+
+  it('respects a false written since', () => {
+    stored({ newDesign: false });
+    expect(readCachedNewDesign()).toBe(false);
   });
 });
