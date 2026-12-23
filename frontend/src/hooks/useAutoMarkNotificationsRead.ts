@@ -18,7 +18,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 
 import { logger } from '../utils/logger';
-import { isOnScreen, subscribeViewedConversation, type ConversationTarget } from '../utils/activeContextTracking';
+import { isOnScreen, subscribeViewedConversation, viewedRevision } from '../utils/activeContextTracking';
 import { useWindowFocus } from './useWindowFocus';
 
 interface UseAutoMarkNotificationsReadOptions {
@@ -61,10 +61,8 @@ export function useAutoMarkNotificationsRead(options: UseAutoMarkNotificationsRe
   });
 
   const isFocused = useWindowFocus();
-  const target: ConversationTarget =
-    contextType === VoiceSessionType.Channel ? { channelId: contextId } : { directMessageGroupId: contextId };
-  // Re-run when the router's answer changes (a covering thread opens or closes)
-  const onScreen = useSyncExternalStore(subscribeViewedConversation, () => isOnScreen(target));
+  // Re-run when what is on screen changes (a thread opens or closes, beside the conversation or over it)
+  const viewed = useSyncExternalStore(subscribeViewedConversation, viewedRevision);
 
   const markAsReadRef = useRef(markAsRead);
   markAsReadRef.current = markAsRead;
@@ -84,7 +82,7 @@ export function useAutoMarkNotificationsRead(options: UseAutoMarkNotificationsRe
         contextType === VoiceSessionType.Channel
           ? n.channelId === contextId
           : n.directMessageGroupId === contextId;
-      // Under a covering thread only that thread's replies are seen
+      // A thread reply is seen only in its open thread
       return inContext && isOnScreen(n);
     });
 
@@ -121,7 +119,7 @@ export function useAutoMarkNotificationsRead(options: UseAutoMarkNotificationsRe
     return () => {
       isCancelled = true;
     };
-  }, [contextType, contextId, enabled, notificationsData, isFocused, onScreen]);
+  }, [contextType, contextId, enabled, notificationsData, isFocused, viewed]);
 }
 
 export default useAutoMarkNotificationsRead;

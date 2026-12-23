@@ -178,6 +178,12 @@ describe('the conversation on screen', () => {
     expect(await unreadAfterMessage({ channelId: 'ch-1' })).toBe(0);
   });
 
+  it('alerts for a reply in a thread that is not open', async () => {
+    const { notify } = mount('#/community/c-1/channel/ch-1');
+    await notify(reply('p-1'));
+    expect(sound).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['phone', 'compact'])('at %s the thread covers the channel: only its own replies are on screen', async (range) => {
     width.value = range;
     const { notify } = mount('#/community/c-1/channel/ch-1?thread=p-1');
@@ -222,6 +228,53 @@ describe('marking notifications read on the conversation on screen', () => {
     );
     return marked;
   }
+
+  const Channel = () => {
+    useAutoMarkNotificationsRead({ contextType: VoiceSessionType.Channel, contextId: 'ch-1' });
+    return null;
+  };
+
+  /** One channel mention, and one reply in each of two threads. */
+  function serveChannel() {
+    const marked: string[] = [];
+    server.use(
+      http.get('http://localhost:3000/api/notifications', () =>
+        HttpResponse.json({
+          total: 3,
+          unreadCount: 3,
+          notifications: [
+            { id: 'n-channel', channelId: 'ch-1', parentMessageId: null, read: false, dismissed: false },
+            { id: 'n-p1', channelId: 'ch-1', parentMessageId: 'p-1', read: false, dismissed: false },
+            { id: 'n-p2', channelId: 'ch-1', parentMessageId: 'p-2', read: false, dismissed: false },
+          ],
+        }),
+      ),
+      http.post('http://localhost:3000/api/notifications/:id/read', ({ params }) => {
+        marked.push(params.id as string);
+        return HttpResponse.json({});
+      }),
+    );
+    return marked;
+  }
+
+  async function goTo(hash: string) {
+    await act(async () => {
+      window.location.hash = hash;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+  }
+
+  it.each([
+    ['wide', 'beside the channel', ['n-channel']],
+    ['phone', 'covering it', ['n-channel']],
+  ])('at %s, opening a thread %s reads its replies and no other thread’s', async (range, _where, before) => {
+    width.value = range;
+    const marked = serveChannel();
+    mount('#/community/c-1/channel/ch-1', <Channel />);
+    await waitFor(() => expect(marked).toEqual(before));
+    await goTo('#/community/c-1/channel/ch-1?thread=p-1');
+    await waitFor(() => expect(marked).toEqual(['n-channel', 'n-p1']));
+  });
 
   it('waits for the focus: a DM in a background tab is not read', async () => {
     focused = false;

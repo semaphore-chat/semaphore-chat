@@ -28,12 +28,40 @@ export interface ConversationTarget {
   parentMessageId?: string | null;
 }
 
+/** The thread a screen says it shows itself (the classic design opens one without naming it in the URL). */
+export interface ShownThread {
+  channelId: string;
+  threadId: string | null;
+  threadCovers: boolean;
+}
+
+let routed = NOTHING_VIEWED;
+let shownThread: ShownThread | null = null;
 let viewed = NOTHING_VIEWED;
+let revision = 0;
 const listeners = new Set<() => void>();
 
-export function setViewedConversation(next: ViewedConversation): void {
-  viewed = next;
+function publish(): void {
+  const own = shownThread && shownThread.channelId === routed.channelId ? shownThread : null;
+  viewed = own ? { ...routed, threadId: own.threadId, threadCovers: own.threadCovers } : routed;
+  revision += 1;
   listeners.forEach((listener) => listener());
+}
+
+export function setViewedConversation(next: ViewedConversation): void {
+  routed = next;
+  publish();
+}
+
+/** Overrides the router's thread for that channel; null hands the answer back to the router. */
+export function setShownThread(next: ShownThread | null): void {
+  shownThread = next;
+  publish();
+}
+
+/** Changes whenever the answer may have: a `useSyncExternalStore` snapshot. */
+export function viewedRevision(): number {
+  return revision;
 }
 
 export function subscribeViewedConversation(listener: () => void): () => void {
@@ -54,8 +82,9 @@ export function isOnScreen({ channelId, directMessageGroupId, parentMessageId }:
   const same =
     (!!channelId && viewed.channelId === channelId) ||
     (!!directMessageGroupId && viewed.directMessageGroupId === directMessageGroupId);
-  // Under a covering thread only that thread's replies are visible.
-  return same && (!viewed.threadCovers || parentMessageId === viewed.threadId);
+  if (!same) return false;
+  // A thread reply shows only in its open thread; anything else is hidden under a covering one.
+  return parentMessageId ? parentMessageId === viewed.threadId : !viewed.threadCovers;
 }
 
 /** Shown, and the user is looking: the window is visible and has focus. */

@@ -7,6 +7,7 @@ import { ThreadPanelProvider } from '../../contexts/ThreadPanelProvider';
 import { useThreadPanel } from '../../contexts/ThreadPanelContext';
 import { DEVICE_BREAKPOINTS } from '../../utils/breakpoints';
 import type { Message } from '../../types/message.type';
+import { isOnScreen, NOTHING_VIEWED, setViewedConversation } from '../../utils/activeContextTracking';
 
 const env = vi.hoisted(() => ({ electron: false, phone: true }));
 const parent = vi.hoisted(() => ({ id: 'parent-1' }) as unknown as Message);
@@ -153,6 +154,30 @@ describe('ChannelMessageContainer and ?thread=', () => {
     await user.click(screen.getByRole('button', { name: 'close thread' }));
     await waitFor(() => expect(screen.queryByTestId('thread-panel')).toBeNull());
     expect(screen.getByTestId('where')).toHaveTextContent(/^\/community\/c1\/channel\/ch-1$/);
+  });
+
+  it.each([
+    ['a phone', true, false],
+    ['a wider window', false, true],
+  ])('reports a thread opened by a click on %s', async (_where, phone, channelShown) => {
+    env.phone = phone;
+    // As the router reports it: the click writes no `?thread=`
+    setViewedConversation({ ...NOTHING_VIEWED, channelId: 'ch-1' });
+    const reply = { channelId: 'ch-1', parentMessageId: 'parent-1' };
+    const { user } = renderWithProviders(
+      <ThreadPanelProvider>
+        <ChannelMessageContainer channelId="ch-1" communityId="c1" />
+      </ThreadPanelProvider>,
+    );
+    expect(isOnScreen(reply)).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'open thread' }));
+    await screen.findByTestId('thread-panel');
+    expect(isOnScreen(reply)).toBe(true);
+    expect(isOnScreen({ channelId: 'ch-1' })).toBe(channelShown);
+    await user.click(screen.getByRole('button', { name: 'close thread', hidden: true }));
+    await waitFor(() => expect(isOnScreen(reply)).toBe(false));
+    expect(isOnScreen({ channelId: 'ch-1' })).toBe(true);
+    setViewedConversation(NOTHING_VIEWED);
   });
 
   it('a thread param that is not an id is ignored', async () => {

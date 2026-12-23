@@ -2,6 +2,7 @@ import {
   isOnScreen,
   isViewedAndFocused,
   NOTHING_VIEWED,
+  setShownThread,
   setViewedConversation,
 } from '../../utils/activeContextTracking';
 
@@ -45,6 +46,25 @@ describe('activeContextTracking', () => {
     setViewedConversation({ ...NOTHING_VIEWED, directMessageGroupId: 'dm-1' });
     expect(isViewedAndFocused({ directMessageGroupId: 'dm-1' })).toBe(true);
     expect(isViewedAndFocused({ directMessageGroupId: 'dm-2' })).toBe(false);
+  });
+
+  it('shows a thread reply only when its thread is open', () => {
+    setViewedConversation(channel);
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-1' })).toBe(false);
+    setViewedConversation({ ...channel, threadId: 'p-1' });
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-1' })).toBe(true);
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-2' })).toBe(false);
+    expect(isOnScreen({ channelId: 'ch-1' })).toBe(true);
+  });
+
+  it('takes the thread a screen reports for its channel over the router’s', () => {
+    setViewedConversation({ ...channel, threadId: 'p-1', threadCovers: true });
+    setShownThread({ channelId: 'ch-1', threadId: 'p-2', threadCovers: false });
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-2' })).toBe(true);
+    expect(isOnScreen({ channelId: 'ch-1' })).toBe(true);
+    setShownThread({ channelId: 'ch-2', threadId: 'p-3', threadCovers: false });
+    expect(isOnScreen({ channelId: 'ch-1', parentMessageId: 'p-1' })).toBe(true);
+    setShownThread(null);
   });
 
   it('under a covering thread shows only that thread', () => {
