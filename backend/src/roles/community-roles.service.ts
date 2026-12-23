@@ -60,6 +60,7 @@ interface RoleStanding {
   held: Set<RbacActions>;
   heldRoleIds: Set<string>;
 }
+import { toRoleDto } from './role.mapper';
 
 @Injectable()
 export class CommunityRolesService {
@@ -450,14 +451,7 @@ export class CommunityRolesService {
       },
     });
 
-    const roles: RoleDto[] = userRoles.map((ur) => ({
-      id: ur.role.id,
-      name: ur.role.name,
-      actions: ur.role.actions,
-      createdAt: ur.role.createdAt,
-      isDefault: ur.role.isDefault,
-      position: ur.role.position,
-    }));
+    const roles: RoleDto[] = userRoles.map((ur) => toRoleDto(ur.role));
 
     return {
       userId,
@@ -500,14 +494,7 @@ export class CommunityRolesService {
       },
     });
 
-    const roles: RoleDto[] = userRoles.map((ur) => ({
-      id: ur.role.id,
-      name: ur.role.name,
-      actions: ur.role.actions,
-      createdAt: ur.role.createdAt,
-      isDefault: ur.role.isDefault,
-      position: ur.role.position,
-    }));
+    const roles: RoleDto[] = userRoles.map((ur) => toRoleDto(ur.role));
 
     return {
       userId,
@@ -669,14 +656,7 @@ export class CommunityRolesService {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -694,14 +674,7 @@ export class CommunityRolesService {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -717,14 +690,7 @@ export class CommunityRolesService {
 
     if (!role) return null;
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -825,14 +791,7 @@ export class CommunityRolesService {
       take: 200,
     });
 
-    const roleDtos: RoleDto[] = roles.map((role) => ({
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    }));
+    const roleDtos: RoleDto[] = roles.map((role) => toRoleDto(role));
 
     return {
       communityId,
@@ -1058,14 +1017,7 @@ export class CommunityRolesService {
       });
     }
 
-    return {
-      id: role.id,
-      name: role.name,
-      actions: role.actions,
-      createdAt: role.createdAt,
-      isDefault: role.isDefault,
-      position: role.position,
-    };
+    return toRoleDto(role);
   }
 
   /**
@@ -1237,14 +1189,7 @@ export class CommunityRolesService {
       });
     }
 
-    return {
-      id: updatedRole.id,
-      name: updatedRole.name,
-      actions: updatedRole.actions,
-      createdAt: updatedRole.createdAt,
-      isDefault: updatedRole.isDefault,
-      position: updatedRole.position,
-    };
+    return toRoleDto(updatedRole);
   }
 
   /**

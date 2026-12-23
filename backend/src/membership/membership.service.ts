@@ -47,6 +47,7 @@ import {
   lockUserForMembership,
   lockMembershipForRemoval,
 } from '@/channels/channel-lock.util';
+import { toRoleDto } from '@/roles/role.mapper';
 
 @Injectable()
 export class MembershipService {
@@ -452,14 +453,7 @@ export class MembershipService {
     });
     for (const ur of userRoles) {
       const existing = rolesByUserId.get(ur.userId) || [];
-      existing.push({
-        id: ur.role.id,
-        name: ur.role.name,
-        actions: ur.role.actions,
-        createdAt: ur.role.createdAt,
-        isDefault: ur.role.isDefault,
-        position: ur.role.position,
-      });
+      existing.push(toRoleDto(ur.role));
       rolesByUserId.set(ur.userId, existing);
     }
     return rolesByUserId;
