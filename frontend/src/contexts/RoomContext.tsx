@@ -26,7 +26,10 @@ export const RoomProvider: React.FC<RoomProviderProps> = ({ children }) => {
       const state = stateRef.current;
       const channelId = state.currentChannelId;
 
-      // Use fetch with keepalive to ensure request completes during page unload
+      // Use fetch with keepalive to ensure request completes during page unload.
+      // Not fetchWithSession: the page is gone before a 401 could be answered,
+      // and a refresh cut off mid-way could lose the rotated refresh token. With
+      // an expired token, the participant_left webhook removes the presence.
       if (channelId) {
         fetch(`${baseUrl}/channels/${channelId}/voice-presence/leave`, {
           // The leave route is a POST; a DELETE here was a 404 on every unload, so the presence was never removed.

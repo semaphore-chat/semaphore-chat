@@ -28,6 +28,11 @@ interface ParticipantVolumeStorage {
     fun saveUser(account: String, userId: String, percent: Int)
 
     fun saveStream(account: String, userId: String, percent: Int)
+
+    /** Whose soundboard sounds are muted here: per device, not per account (as desktop keeps it). */
+    fun soundboardMuted(): Set<String>
+
+    fun saveSoundboardMuted(userId: String, muted: Boolean)
 }
 
 /** The account the volumes belong to: the server and our user id on it. */
@@ -39,6 +44,14 @@ fun clampVolume(percent: Int): Int = percent.coerceIn(0, 200)
 /** In memory only: the tests', and a store with no device storage. */
 class MemoryParticipantVolumes : ParticipantVolumeStorage {
     private val volumes = mutableMapOf<String, ParticipantVolumes>()
+
+    private val muted = mutableSetOf<String>()
+
+    override fun soundboardMuted(): Set<String> = muted.toSet()
+
+    override fun saveSoundboardMuted(userId: String, muted: Boolean) {
+        if (muted) this.muted += userId else this.muted -= userId
+    }
 
     override fun load(account: String): ParticipantVolumes = volumes[account] ?: ParticipantVolumes()
 
@@ -61,8 +74,8 @@ private fun Map<String, Int>.kept(userId: String, percent: Int): Map<String, Int
 /**
  * The volumes on this phone, in their own preferences file: a device preference like Settings >
  * Voice & video, kept across sign-outs and never sent to the server. Keys are
- * `user|<account>|<id>` and `stream|<account>|<id>` ([accountKey]); a value of the wrong type is
- * skipped, and one out of range is clamped.
+ * `user|<account>|<id>` and `stream|<account>|<id>` ([accountKey]), and `soundboard_muted|<id>`
+ * for "Mute soundboard"; a value of the wrong type is skipped, and one out of range is clamped.
  */
 class PrefsParticipantVolumes(private val prefs: SharedPreferences) : ParticipantVolumeStorage {
     constructor(context: Context) : this(context.getSharedPreferences(FILE, Context.MODE_PRIVATE))
@@ -82,6 +95,17 @@ class PrefsParticipantVolumes(private val prefs: SharedPreferences) : Participan
         return ParticipantVolumes(user, stream)
     }
 
+    override fun soundboardMuted(): Set<String> = prefs.all.entries
+        .filter { it.key.startsWith(SOUNDBOARD_MUTED) && it.value == true }
+        .map { it.key.removePrefix(SOUNDBOARD_MUTED) }
+        .toSet()
+
+    override fun saveSoundboardMuted(userId: String, muted: Boolean) {
+        val edit = prefs.edit()
+        if (muted) edit.putBoolean(SOUNDBOARD_MUTED + userId, true) else edit.remove(SOUNDBOARD_MUTED + userId)
+        edit.apply()
+    }
+
     override fun saveUser(account: String, userId: String, percent: Int) = save(key(USER, account, userId), percent)
 
     override fun saveStream(account: String, userId: String, percent: Int) = save(key(STREAM, account, userId), percent)
@@ -99,5 +123,6 @@ class PrefsParticipantVolumes(private val prefs: SharedPreferences) : Participan
         const val FILE = "participant_volumes"
         private const val USER = "user"
         private const val STREAM = "stream"
+        private const val SOUNDBOARD_MUTED = "soundboard_muted|"
     }
 }

@@ -109,6 +109,14 @@ impl MessagesBackend for HttpBackend {
         rpc!(self, c => c.read_receipts_controller_mark_as_read(body))
     }
 
+    async fn read_receipts_controller_mark_community_as_read(
+        &self,
+        community_id: String,
+    ) -> BackendResult<Vec<wire::ChannelReadPositionDto>> {
+        let community_id = community_id.as_str();
+        rpc!(self, c => c.read_receipts_controller_mark_community_as_read(community_id))
+    }
+
     async fn read_receipts_controller_get_dm_peer_reads(
         &self,
         dm_group_id: String,

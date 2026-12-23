@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.semaphorechat.android.design.Icons
@@ -53,6 +54,9 @@ interface VideoSurface {
     /** Detaches the renderer and releases it. Called when the tile leaves. */
     fun detach(renderer: TextureViewRenderer)
 }
+
+/** A mute mark's size on a video tile. */
+internal fun videoBadgeSize(bucket: GridBucket): Dp = if (bucket == GridBucket.Crowd) 16.dp else 20.dp
 
 /**
  * One person's tile with their video (the web's video `MediaTile`): the camera filling the tile,
@@ -119,7 +123,7 @@ fun VideoTile(
                     .padding(Tokens.Space.Xs),
                 horizontalArrangement = Arrangement.spacedBy(Tokens.Space.Xs),
             ) {
-                badges.forEach { VoiceBadgeChip(it, if (bucket == GridBucket.Crowd) 16.dp else 20.dp) }
+                badges.forEach { VoiceBadgeChip(it, videoBadgeSize(bucket)) }
             }
         }
         Box(

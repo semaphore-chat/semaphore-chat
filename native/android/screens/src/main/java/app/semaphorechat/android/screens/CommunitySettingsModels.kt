@@ -135,6 +135,8 @@ class CommunityMenuActions(
     val onInvite: (() -> Unit)? = null,
     val onSettings: (() -> Unit)? = null,
     val onCreateChannel: (() -> Unit)? = null,
+    val onMarkRead: (() -> Unit)? = null,
+    val onNotifications: (() -> Unit)? = null,
 )
 
 // ----- invites ---------------------------------------------------------------------------------

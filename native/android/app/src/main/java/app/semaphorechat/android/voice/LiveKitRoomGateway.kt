@@ -92,6 +92,8 @@ class LiveKitRoomGateway(
     /** The soundboard sound playing, mixed into the mic's frames and into what we hear (#1182). */
     private val soundboard = SoundboardMixer()
 
+    override val eventSounds = EventSounds()
+
     /** The mic's input volume and voice-activity gate, after WebRTC's own processing. */
     private val mic = MicProcessor(soundboard = soundboard)
 
@@ -106,7 +108,7 @@ class LiveKitRoomGateway(
 
     private val room = LiveKit.create(
         appContext,
-        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic, soundboard.renderProcessor, audioHandler)),
+        overrides = LiveKitOverrides(audioOptions = liveKitAudioOptions(mic, soundRenderProcessor(soundboard, eventSounds), audioHandler)),
     ).also {
         // A tile's frames arrive at the layer its size asks for: a small tile costs less downlink
         // and decode, and a tile that leaves the grid stops asking.
@@ -168,8 +170,9 @@ class LiveKitRoomGateway(
 
     /**
      * Has the server forget us as if its node had died, which ends in a full reconnect (for the
-     * device tests). The SDK's `SERVER_LEAVE_FULL_RECONNECT` would ask for one directly, but the
-     * open-source server (v1.13.7, `Room.onSimulateScenario`) has no case for it and ignores it.
+     * device tests). The SDK's `SERVER_LEAVE_FULL_RECONNECT` would ask for one directly, but
+     * open-source servers up to at least v1.13.7 have no case for it in `Room.onSimulateScenario`
+     * and ignore it, so this asks in a way every server we support understands.
      */
     internal fun forceFullReconnectForTest() {
         liveRoom().sendSimulateScenario(Room.SimulateScenario.NODE_FAILURE)
@@ -556,11 +559,15 @@ class LiveKitRoomGateway(
                 val identity = event.participant.identity?.value ?: return
                 when (val track = event.track) {
                     is RemoteAudioTrack -> {
-                        val handle = audioTrack(track, event.publication.source == Track.Source.SCREEN_SHARE_AUDIO)
+                        val handle = audioTrack(
+                            track,
+                            event.publication.source == Track.Source.SCREEN_SHARE_AUDIO,
+                            soundboard = event.publication.name == SOUNDBOARD_TRACK_NAME,
+                        )
                         // Deafen and volume before the engine hears of it: it may already be playing.
                         val now = playback.get()
                         handle.setEnabled(now.enabled)
-                        handle.setVolume(now.volume(identity, handle.screenShareAudio))
+                        handle.setVolume(now.volume(identity, handle.screenShareAudio, handle.soundboard))
                         tracks[event.publication.sid] = identity to handle
                         send(RoomGateway.Event.TrackSubscribed(identity, handle))
                     }
@@ -675,9 +682,10 @@ class LiveKitRoomGateway(
         channel.trySend(event)
     }
 
-    private fun audioTrack(audio: RemoteAudioTrack, screenShareAudio: Boolean) =
+    private fun audioTrack(audio: RemoteAudioTrack, screenShareAudio: Boolean, soundboard: Boolean) =
         object : RoomGateway.AudioTrack {
             override val screenShareAudio = screenShareAudio
+            override val soundboard = soundboard
 
             override fun setEnabled(on: Boolean) {
                 audio.enabled = on

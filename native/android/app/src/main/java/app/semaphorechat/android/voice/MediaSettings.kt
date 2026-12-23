@@ -37,10 +37,11 @@ data class MediaSettings(
     /** On mobile data, our camera goes out at 360p and 15 fps, one layer. */
     val dataSaver: Boolean = false,
     /**
-     * Others' soundboard sounds play here. Off unsubscribes their `soundboard` track; a sound sent
-     * from an Android phone is in that person's mic and still plays (#1182).
+     * How loud soundboard sounds play here, 0 to 100 percent; 0 is off. Core keeps the engine told
+     * (`setSoundboardVolume`), which is what applies it. A sound an old Android app plays is in
+     * that person's mic and is not affected.
      */
-    val soundboardSounds: Boolean = true,
+    val soundboardVolume: Int = 100,
     /** Push to talk closes the mic until the call bar's button is held. */
     val inputMode: InputMode = InputMode.VoiceActivity,
 ) {
@@ -49,11 +50,13 @@ data class MediaSettings(
         sensitivity = sensitivity.coerceIn(0, MAX_SENSITIVITY),
         inputVolume = inputVolume.coerceIn(0, MAX_VOLUME),
         outputVolume = outputVolume.coerceIn(0, MAX_VOLUME),
+        soundboardVolume = soundboardVolume.coerceIn(0, MAX_SOUNDBOARD_VOLUME),
     )
 
     companion object {
         const val MAX_SENSITIVITY = 100
         const val MAX_VOLUME = 200
+        const val MAX_SOUNDBOARD_VOLUME = 100
     }
 }
 

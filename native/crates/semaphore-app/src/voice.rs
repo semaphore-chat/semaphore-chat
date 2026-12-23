@@ -334,6 +334,10 @@ impl VoiceController for AppVoice {
         });
     }
 
+    fn stop_sound(&self) {
+        self.core.stop_sound();
+    }
+
     fn retry_soundboard(&self) {
         self.core.retry_failed();
     }

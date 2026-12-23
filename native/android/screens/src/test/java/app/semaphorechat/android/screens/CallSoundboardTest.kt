@@ -61,6 +61,18 @@ class CallSoundboardTest {
     }
 
     @Test
+    fun aDeletedSoundThatStillPlaysCanBeStopped() {
+        model = model.copy(playing = "gone")
+        sheet()
+        rule.onNodeWithText(CallSoundboardText.STOP).performClick()
+        assertEquals(listOf("stop"), log)
+        model = model.copy(playing = "s1")
+        rule.onNodeWithText(CallSoundboardText.STOP).assertDoesNotExist()
+        model = model.copy(playing = null)
+        rule.onNodeWithText(CallSoundboardText.STOP).assertDoesNotExist()
+    }
+
+    @Test
     fun theGridWaitsWhileAPressIsOnItsWayAndWhileTheMicIsOff() {
         model = model.copy(starting = "s1")
         sheet()

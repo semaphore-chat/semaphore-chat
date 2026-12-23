@@ -692,11 +692,14 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
                 max = 200f,
                 formatValue = { VoiceSettingsText.percent(Math.round(it)) },
             )
-            Switch(
-                checked = model.soundboardSounds,
-                onCheckedChange = actions.onSoundboardSounds,
-                label = VoiceSettingsText.SOUNDBOARD_SOUNDS,
-                description = VoiceSettingsText.SOUNDBOARD_SOUNDS_DESCRIPTION,
+            Slider(
+                label = VoiceSettingsText.SOUNDBOARD_VOLUME,
+                value = model.soundboardVolume.toFloat(),
+                onValueChange = { actions.onSoundboardVolume(Math.round(it)) },
+                max = 100f,
+                formatValue = {
+                    if (Math.round(it) == 0) VoiceSettingsText.SOUNDBOARD_OFF else VoiceSettingsText.percent(Math.round(it))
+                },
             )
         }
         SettingsGroup(VoiceSettingsText.QUALITY) {

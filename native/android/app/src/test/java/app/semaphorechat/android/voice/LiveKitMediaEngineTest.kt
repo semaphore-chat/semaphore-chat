@@ -2317,6 +2317,28 @@ class LiveKitMediaEngineTest {
     }
 
     @Test
+    fun theSoundboardAtZeroDropsItsTracksAndRaisingItBringsThemBack() = runTest {
+        val gateway = FakeRoomGateway()
+        gateway.addParticipant("bob")
+        val mic = gateway.publishAudio("bob")
+        val soundboard = gateway.publishAudio("bob", "sb-bob", TrackSource.Unknown, SOUNDBOARD_TRACK_NAME)
+        val engine = newEngine(gateway, FakeCore())
+        runCurrent()
+        engine.connect("wss://livekit.example", "token", 1u)
+        runCurrent()
+
+        engine.setSoundboardVolume(0u)
+        runCurrent()
+        assertFalse("nothing of it downloads", soundboard.desired)
+        assertTrue("the mic is left alone", mic.desired)
+
+        engine.setSoundboardVolume(30u)
+        runCurrent()
+        assertTrue(soundboard.desired)
+        assertEquals(2, soundboard.subscribes)
+    }
+
+    @Test
     fun aMicPublishedMidCallIsSubscribed() = runTest {
         val gateway = FakeRoomGateway()
         val engine = newEngine(gateway, FakeCore())

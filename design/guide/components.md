@@ -841,12 +841,18 @@ Stories: `kit-media-tile--kinds`, `kit-media-tile--kinds-light`,
 `kit-media-tile--kinds-tinted`, `kit-media-tile--speaking`,
 `kit-media-tile--speaking-light`, `kit-media-tile--long-label`,
 `kit-media-tile--small-tiles`, `kit-media-tile--small-tiles-light`,
-`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--speaking-cropped`,
+`kit-media-tile--phone-pair`, `kit-media-tile--open-actions`. The native kit adds `kit-media-tile--sound`,
+`kit-media-tile--sound-light`, `kit-media-tile--speaking-cropped`,
 `kit-media-tile--speaking-cropped-light`, `kit-media-tile--blank-label`,
 `kit-media-tile--blank-label-light` and `kit-media-tile--long-label-light`.
 
 **In the native kit** the tile is `MediaTile::new(id, label, kind)` with
-`.speaking(..)`, `.on_surface(..)` and `.fit(..)`, and the video is a slot, not
+`.speaking(..)`, `.sound(emoji, name)`, `.controls(elements, wrap)`,
+`.on_surface(..)` and `.fit(..)`. `.sound` is the web's `sound` prop.
+`.controls` puts the screen's own marks and buttons at the top left, in one row
+before the sound's chip, so neither covers the other; the chip shrinks with an
+ellipsis, and the status marks stay at the row's far end. With `wrap`, for a
+small tile, the row wraps. The video is a slot, not
 a ref: `.video(|slot| ...)` returns the element that paints the frames (a
 `canvas` over the call's frames). The tile lays it out over its whole box,
 under the caption chip, and hands it a `VideoSlot` with the `fit` and the corner
