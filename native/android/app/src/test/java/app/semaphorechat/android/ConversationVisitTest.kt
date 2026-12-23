@@ -414,6 +414,32 @@ class ConversationVisitTest {
         assertTrue("and core closed it: ${core.calls}", "close" in core.calls)
     }
 
+    /**
+     * Left while its open is on its way, then many others opened: the list is kept until that open
+     * ends, so choosing the conversation again gets the same list, and the old open's end doesn't
+     * close the chat on screen.
+     */
+    @Test
+    fun anOldOpenThatEndsLateDoesNotCloseTheConversationOpenedAgain() {
+        val core = Core()
+        val old = CompletableDeferred<Unit>()
+        core.answers += old
+        val it = Listed(core)
+        it.chat.open()
+        it.lists.leave(channel)
+        repeat(KEPT_CONVERSATIONS) { n -> it.lists.conversation(Conversation.Thread("p$n")) }
+        val again = it.lists.conversation(channel)
+        again.open()
+        core.calls.clear()
+        old.complete(Unit)
+        assertEquals("nothing closes or covers it", emptyList<String>(), core.calls)
+
+        // With nothing on its way it is dropped as any other.
+        it.lists.leave(channel)
+        repeat(KEPT_CONVERSATIONS) { n -> it.lists.conversation(Conversation.Thread("q$n")) }
+        assertTrue(it.lists.conversation(channel) !== again)
+    }
+
     @org.junit.After
     fun stop() = scope.cancel()
 }

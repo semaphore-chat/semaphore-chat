@@ -382,8 +382,15 @@ class ConversationStore(
      * would show it "ready" and empty (#1522). The next visit always starts with a reset.
      */
     private var awaitingReset = false
-    /** Whether CoreStore must keep this list: a screen shows it, or Back returns to it. */
-    val kept: Boolean get() = displayed || covered
+    /** Opens and jumps on their way in core. Written under [lock]. */
+    @Volatile
+    private var opening = 0
+    /**
+     * Whether CoreStore must keep this list: a screen shows it, Back returns to it, or an open is
+     * on its way. That open, ending after the reader left, closes the conversation ([run]): from a
+     * dropped list, it would close the chat a newer list has opened again.
+     */
+    val kept: Boolean get() = displayed || covered || opening > 0
     private var typingCheck: Job? = null
     /** Failed sends whose Retry is running: drawn busy. */
     private val retrying = HashSet<String>()
@@ -531,6 +538,7 @@ class ConversationStore(
      * with rows (the ones shown, or the newest page after a failed jump): then the chat stays.
      */
     private fun run(seq: Int, command: suspend () -> Unit) {
+        synchronized(lock) { opening++ }
         scope.launch {
             val failure = try {
                 command()
@@ -543,6 +551,7 @@ class ConversationStore(
             // messages would never count as unread or notify. Left meanwhile, it is left again: the
             // open may have reached core after the close.
             synchronized(lock) {
+                opening--
                 if (left) core.closeConversation(conversation) else if (!displayed) core.coverConversation(conversation)
             }
             if (failure == null) return@launch
