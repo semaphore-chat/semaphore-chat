@@ -130,8 +130,54 @@ class CallTapCoreJvmTest {
         }
     }
 
+    /** Signed in, taps Answer for [ring] after [before], and expects the join to be asked for. */
+    private fun answered(ring: Ring, before: (SemaphoreCore) -> Unit = {}) {
+        assumeTrue("android.sh passes the fake server", server != null)
+        session { core, model ->
+            runBlocking { core.signIn(server!!, "me", "pw") }
+            until("signed in") { model.server != null }
+            before(core)
+            model.callTapped(CallTap(ring, answer = true))
+            until("an outcome") { model.answerRequest.value != null || model.linkNotice.value != null }
+            assertNull("not over", model.linkNotice.value)
+            assertEquals(AnswerRequest(dm, "Priya"), model.answerRequest.value)
+            assertNull("its ringtone stops", core.incomingCall())
+        }
+    }
+
+    /** Tapped in time, but the app took longer to start than the ring had left: the join asks the server. */
     @Test
-    fun anAnswerToARingPastItsExpiryJoinsNothing() = lateAnswer(ring(-1_000))
+    fun anAnswerToARingThatRanOutMeanwhileIsStillAnswered() = answered(ring(-1_000))
+
+    @Test
+    fun anAnswerToARingThatRanOutAndWasCancelledJoinsNothing() {
+        val ring = ring(-1_000)
+        try {
+            lateAnswer(ring) { CancelledRings.add(dm, ring.startedAtMs) }
+        } finally {
+            CancelledRings.clear()
+        }
+    }
+
+    /** The caller rings again within the push cooldown: the ring comes by socket alone, the cancel by push. */
+    @Test
+    fun anAnswerToARedialAfterACancelledCallIsAnswered() {
+        for (named in listOf(true, false)) {
+            val first = ring(30_000).let { it.copy(startedAtMs = it.startedAtMs - 5_000, expiresAtMs = it.expiresAtMs - 5_000) }
+            val second = ring(30_000)
+            try {
+                answered(second) { core ->
+                    core.pushIncomingCall(first.toPushed())
+                    core.pushCallCancelled(dm, if (named) first.startedAtMs.toULong() else null)
+                    CancelledRings.add(dm, first.startedAtMs.takeIf { named })
+                    core.pushIncomingCall(second.toPushed())
+                    assertNotNull("core rings the second call", core.incomingCall())
+                }
+            } finally {
+                CancelledRings.clear()
+            }
+        }
+    }
 
     @Test
     fun anAnswerToARingCoreStoppedJoinsNothing() {
@@ -145,7 +191,11 @@ class CallTapCoreJvmTest {
     @Test
     fun anAnswerAfterACancelThatCameWithNoCoreJoinsNothing() {
         try {
-            lateAnswer(ring(30_000)) { CancelledRings.add(dm) }
+            for (named in listOf(true, false)) {
+                val ring = ring(30_000)
+                CancelledRings.clear()
+                lateAnswer(ring) { CancelledRings.add(dm, ring.startedAtMs.takeIf { named }) }
+            }
         } finally {
             CancelledRings.clear()
         }

@@ -106,23 +106,40 @@ fun ringRemainingMs(expiresAtMs: Long, nowMs: Long): Long = (expiresAtMs - nowMs
 
 /**
  * The DM calls a cancel push said are over, or taken elsewhere: an Answer tapped after one (before
- * this process had a core to hear it) joins nothing. Kept as long as a ring can last; a new ring
- * for the DM clears it.
+ * this process had a core to hear it) joins nothing. A cancel is about the call it names and those
+ * before it, never a later one: the caller may ring again at once, which the server doesn't push.
  */
 object CancelledRings {
-    private val at = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    /** [startedAtMs]: the cancelled call's start; null from a server that doesn't say. */
+    private data class Cancelled(val startedAtMs: Long?, val atMs: Long)
 
-    fun add(dmGroupId: String, nowMs: Long = System.currentTimeMillis()) {
-        at[dmGroupId] = nowMs
+    private val byDm = java.util.concurrent.ConcurrentHashMap<String, Cancelled>()
+
+    fun add(dmGroupId: String, startedAtMs: Long?, nowMs: Long = System.currentTimeMillis()) {
+        byDm.compute(dmGroupId) { _, known ->
+            // A late cancel of an earlier call doesn't take a later one's place.
+            val later = known?.startedAtMs?.takeIf { startedAtMs != null && it > startedAtMs }
+            Cancelled(later ?: startedAtMs, nowMs)
+        }
     }
 
-    fun remove(dmGroupId: String) {
-        at.remove(dmGroupId)
+    /** A new ring was pushed: a cancel that named no call was about one before it. */
+    fun ringPushed(dmGroupId: String) {
+        byDm.computeIfPresent(dmGroupId) { _, known -> known.takeIf { it.startedAtMs != null } }
     }
 
-    fun has(dmGroupId: String, nowMs: Long): Boolean = at[dmGroupId]?.let { nowMs - it < RING_MS } == true
+    /**
+     * Whether [ring] was cancelled. [heldStartMs]: the start of the ring core holds for the DM now,
+     * if any, which may be later than the one tapped. A cancel that named no call yields to it, and
+     * lasts only as long as a ring can.
+     */
+    fun cancelled(ring: Ring, heldStartMs: Long?, nowMs: Long): Boolean {
+        val known = byDm[ring.dmGroupId] ?: return false
+        val start = known.startedAtMs ?: return heldStartMs == null && nowMs - known.atMs < RING_MS
+        return maxOf(ring.startedAtMs, heldStartMs ?: 0L) <= start
+    }
 
-    fun clear() = at.clear()
+    fun clear() = byDm.clear()
 }
 
 /** Where a ring shows: in the app while it is on screen, else as the call notification. */

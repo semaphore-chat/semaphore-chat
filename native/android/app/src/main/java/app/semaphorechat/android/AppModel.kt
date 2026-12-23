@@ -868,26 +868,31 @@ class AppModel(
 
     private fun goCall(tap: CallTap) {
         val ring = tap.ring
-        // A late Answer: the ring ran out, or a cancel push said it was over.
-        val now = System.currentTimeMillis()
-        val over = tap.answer &&
-            (ringRemainingMs(ring.expiresAtMs, now) <= 0 || CancelledRings.has(ring.dmGroupId, now))
+        // A cancel push said this call was over, before or after the tap.
+        val cancelled = tap.answer &&
+            CancelledRings.cancelled(ring, heldRing(ring.dmGroupId)?.startedAtMs?.toLong(), System.currentTimeMillis())
         // A ring this core never heard (the app started for it) rings here too; one it has is kept,
         // and one it stopped (cancelled, declined elsewhere) stays stopped.
-        if (!over) runCatching { core.pushIncomingCall(ring.toPushed()) }
+        if (!cancelled) runCatching { core.pushIncomingCall(ring.toPushed()) }
         openDm(ring.dmGroupId)
         if (!tap.answer) return
-        if (over) callOver(ring.dmGroupId) else answerRingingCall(ring.dmGroupId, ring.name, false)
+        if (cancelled) callOver(ring.dmGroupId) else answerRingingCall(ring, ring.name, false)
     }
 
+    private fun heldRing(dmGroupId: String) =
+        runCatching { core.incomingCall() }.getOrNull()?.takeIf { it.dmGroupId == dmGroupId }
+
     /**
-     * Answer for a ring, from a notification, the full-screen ring or the app's own prompt. Only a
-     * ring core holds is answered; the join then asks the server that the call is still on.
+     * Answer for a ring, from a notification, the full-screen ring or the app's own prompt. One that
+     * core stopped is over. One that ran out may have been answered in time (the app took a while to
+     * start), so it goes on: the join asks the server whether the call is still on.
      */
-    fun answerRingingCall(dmGroupId: String, name: String, video: Boolean) {
+    fun answerRingingCall(ring: Ring, name: String, video: Boolean) {
+        val dmGroupId = ring.dmGroupId
         // A second Answer for the call being joined.
         if (voice?.holdsDm(dmGroupId) == true || answerState.value?.dmGroupId == dmGroupId) return
-        if (runCatching { core.incomingCall() }.getOrNull()?.dmGroupId != dmGroupId) {
+        // Core first, the clock after: a ring that runs out in between is not one core stopped.
+        if (heldRing(dmGroupId) == null && ringRemainingMs(ring.expiresAtMs, System.currentTimeMillis()) > 0) {
             callOver(dmGroupId)
             return
         }

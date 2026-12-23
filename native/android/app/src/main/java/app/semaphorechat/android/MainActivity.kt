@@ -493,7 +493,8 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
     // A ring's Join is an answer, as the notification's: it goes through the model, which then asks
     // for the join below (`answer`).
     val onDmCall: (String, String, Boolean) -> Unit = { id, name, video ->
-        if (ring?.dmGroupId == id) model.answerRingingCall(id, name, video) else joinDm(id, name, video, false, false)
+        val rings = ring?.takeIf { it.dmGroupId == id }
+        if (rings != null) model.answerRingingCall(rings, name, video) else joinDm(id, name, video, false, false)
     }
     LaunchedEffect(answer) {
         val request = answer ?: return@LaunchedEffect
