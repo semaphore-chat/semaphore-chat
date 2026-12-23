@@ -192,7 +192,25 @@ jobs:
           # export-web.sh checks out the pinned commit.
           fetch-depth: 0
           persist-credentials: false
+      # The check pulls from Docker Hub and npm, so a pull request runs it only when it touches
+      # what the check reads; pushes and manual runs always do.
+      - name: Does the cache vector check need to run?
+        id: cache-vectors-needed
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "pull_request" ] && git diff --quiet "origin/$BASE_REF"...HEAD -- \
+            native/fixtures/cache native/contract native/tools/web-export \
+            native/scripts/gen-cache-vectors.sh native/scripts/export-web.sh \
+            .github/workflows/native-spike.yml; then
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Cache vector check skipped: nothing it reads changed." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Check
+        if: steps.cache-vectors-needed.outputs.run == 'true'
         run: native/scripts/gen-cache-vectors.sh --check
 
   core-mobile:

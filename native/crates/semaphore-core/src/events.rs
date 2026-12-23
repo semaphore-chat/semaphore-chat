@@ -834,19 +834,25 @@ impl State {
         let scope = ["channelId", "directMessageGroupId", "dmGroupId"]
             .iter()
             .find_map(|field| payload.get(field)?.as_str());
+        // A query named in both lists is read once: a second invalidation would mark the read
+        // the first one started as old.
+        let mut stale = std::collections::BTreeSet::new();
+        // The rule names the web's block queries; this client's block list comes with friends.
+        if name == "userBlocksChanged" {
+            stale.insert(keys::op(keys::FRIENDS));
+        }
         for op in rule.invalidate.iter().chain(rule.set) {
             let (op, scoped) = match op.split_once(':') {
                 Some((op, _)) => (op, true),
                 None => (*op, false),
             };
-            match (scoped, scope) {
-                (true, Some(id)) if op != keys::THREAD_REPLIES => {
-                    self.invalidate(&keys::scoped(op, id));
-                }
-                _ => {
-                    self.invalidate(&keys::op(op));
-                }
-            }
+            stale.insert(match (scoped, scope) {
+                (true, Some(id)) if op != keys::THREAD_REPLIES => keys::scoped(op, id),
+                _ => keys::op(op),
+            });
+        }
+        for key in stale {
+            self.invalidate(&key);
         }
     }
 
@@ -961,6 +967,9 @@ impl State {
                         *count += 1;
                         self.view_changed(ViewKey::Rail);
                     }
+                    // As for the unread counts below: a read already answered may have counted
+                    // this one.
+                    self.invalidate(&key);
                 }
                 let is_mention = matches!(
                     event.type_,
@@ -991,19 +1000,17 @@ impl State {
                 self.w2_on_notification_read(&event.notification_id);
                 if let Some(conversation) =
                     self.mention_notifications.remove(&event.notification_id)
-                {
-                    if let Conversation::Channel { id } | Conversation::DirectMessage { id } =
+                    && let Conversation::Channel { id } | Conversation::DirectMessage { id } =
                         &conversation
-                    {
-                        let id = id.clone();
-                        let before = self.dm_mentions(&conversation);
-                        self.bump_unread(&conversation, &id, 0, -1);
-                        self.dm_mentions_read(before - self.dm_mentions(&conversation));
-                    }
-                } else {
-                    self.invalidate(&keys::op(keys::UNREAD));
+                {
+                    let id = id.clone();
+                    let before = self.dm_mentions(&conversation);
+                    self.bump_unread(&conversation, &id, 0, -1);
+                    self.dm_mentions_read(before - self.dm_mentions(&conversation));
                 }
-                // The server has the last word: another device may have read the same one.
+                // The server has the last word: its counts may have left this one out already,
+                // and another device may have read the same one.
+                self.invalidate(&keys::op(keys::UNREAD));
                 self.invalidate(&keys::op(keys::NOTIFICATION_COUNT));
             }
             ServerEvent::VoiceChannelUserJoined(event) => {
