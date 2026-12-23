@@ -21,7 +21,7 @@ use self::editor::EditorState;
 use crate::community_settings::common::{
     Confirm, locked_note, phone, settings_group, settings_page, settings_row,
 };
-use crate::community_settings::rules::{Outcome, Pending, act, needs, running};
+use crate::community_settings::rules::{Outcome, Pending, ROLE_MERGED_NOTICE, act, needs, running};
 use crate::kit::{Alert, Button, Dialog, Severity, Variant, spacing, text};
 use crate::theme::SemTheme;
 use gpui_kit::prelude::*;
@@ -66,6 +66,8 @@ pub struct InstanceRolesPage {
     /// The editor's changes, followed until core records that they ended (`AdminOp::finished`):
     /// a saved role closes its editor.
     pending: Vec<Pending>,
+    /// The last save kept someone else's changes: said above the list until the next change.
+    merged: bool,
 }
 
 impl EventEmitter<InstanceRolesEvent> for InstanceRolesPage {}
@@ -96,6 +98,7 @@ impl InstanceRolesPage {
             users_for: None,
             confirming: None,
             pending: Vec::new(),
+            merged: false,
         }
     }
 
@@ -113,6 +116,7 @@ impl InstanceRolesPage {
                 Outcome::Waiting => true,
                 Outcome::Failed => false,
                 Outcome::Succeeded => {
+                    self.merged |= pending.merged(&view.op);
                     done.push(pending.action.clone());
                     false
                 }
@@ -151,6 +155,7 @@ impl InstanceRolesPage {
             return;
         }
         self.pending.push(Pending::new(action, &self.view.op));
+        self.merged = false;
         cx.emit(event);
         cx.notify();
     }
@@ -162,6 +167,7 @@ impl InstanceRolesPage {
             return;
         }
         self.editor = Some(EditorState::create(window, cx));
+        self.merged = false;
         cx.notify();
     }
 
@@ -182,6 +188,7 @@ impl InstanceRolesPage {
             return;
         }
         self.editor = Some(EditorState::edit(&role, window, cx));
+        self.merged = false;
         cx.notify();
     }
 
@@ -267,7 +274,20 @@ impl InstanceRolesPage {
         if self.editor.is_some() {
             return self.editor_view(narrow, cx);
         }
-        self.list_card(narrow, cx)
+        if !self.merged {
+            return self.list_card(narrow, cx);
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(spacing(1.5))
+            .child(Alert::new(
+                "admin-roles-merged",
+                Severity::Success,
+                ROLE_MERGED_NOTICE,
+            ))
+            .child(self.list_card(narrow, cx))
+            .into_any_element()
     }
 
     fn confirm_dialog(&self, cx: &mut Context<Self>) -> Option<Dialog> {
@@ -394,6 +414,7 @@ impl InstanceRolesPage {
 
 impl Render for InstanceRolesPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.follow_role(window, cx);
         let narrow = phone(window);
         let actions = if self.editor.is_some() {
             Vec::new()

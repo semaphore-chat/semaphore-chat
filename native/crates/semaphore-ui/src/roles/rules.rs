@@ -306,17 +306,20 @@ impl RoleDraftState {
     }
 
     /// What a save of an edit sends: the name only when it changed (spaces around don't count),
-    /// the actions only when the set changed (their order doesn't count). Unknown actions are
-    /// kept: they're in `actions` from the start and nothing can take them out.
+    /// the actions only when the set changed (their order doesn't count), with what the editor
+    /// opened with. Unknown actions are kept: they're in `actions` from the start and nothing can
+    /// take them out.
     pub fn changes(&self) -> RolePatch {
         let name = clean_name(&self.name);
+        let changed = self.actions != self.original_actions;
         RolePatch {
             name: match &self.original_name {
                 Some(original) if original.trim() == name => None,
                 _ => Some(name.to_owned()),
             },
-            actions: (self.actions != self.original_actions)
-                .then(|| self.actions.iter().cloned().collect()),
+            actions: changed.then(|| self.actions.iter().cloned().collect()),
+            base_actions: (changed && !self.is_new())
+                .then(|| self.original_actions.iter().cloned().collect()),
         }
     }
 
@@ -624,7 +627,7 @@ pub fn preset_dirty(choice: &PresetChoice, stored: &PresetChoice) -> bool {
         return false;
     }
     choice.card != stored.card
-        || choice.post_role_ids != stored.post_role_ids
+        || (choice.card.has_posters() && choice.post_role_ids != stored.post_role_ids)
         || (choice.card == Card::Normal && choice.members_can_attach != stored.members_can_attach)
 }
 

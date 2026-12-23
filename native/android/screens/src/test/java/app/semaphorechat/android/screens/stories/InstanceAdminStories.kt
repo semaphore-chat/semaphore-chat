@@ -5,6 +5,7 @@ package app.semaphorechat.android.screens.stories
 import androidx.compose.runtime.Composable
 import app.semaphorechat.android.kit.stories.ALL_STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.AttentionLevel
 import app.semaphorechat.android.screens.AttentionRow
 import app.semaphorechat.android.screens.AttentionTarget
@@ -646,6 +647,7 @@ val INSTANCE_ADMIN_STORIES: List<Story> = listOf(
         )
     },
     // Instance roles.
+    Story("instance-admin-roles-merged") { roles(InstanceRolesPage(rows = Load.Ready(ROLES), notice = RoleText.MERGED)) },
     Story("instance-admin-roles") { roles(InstanceRolesPage(rows = Load.Ready(ROLES), grantable = ALL_ACTIONS, groups = GROUPS)) },
     Story("instance-admin-roles-loading") { roles(InstanceRolesPage()) },
     Story("instance-admin-roles-empty") { roles(InstanceRolesPage(rows = Load.Ready(emptyList()))) },

@@ -595,6 +595,9 @@ pub enum Outcome {
     Failed,
 }
 
+/// What a role editor's page says after a save that kept someone else's changes.
+pub const ROLE_MERGED_NOTICE: &str = "Saved. Changes made in the meantime were kept.";
+
 /// A change a view sent, followed until core records that it ended (`AdminOp::finished`): a
 /// start and an end that reach the view in one batch can't be missed.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -610,6 +613,12 @@ impl Pending {
             action,
             after: before.last_finished_seq(),
         }
+    }
+
+    /// Whether the change ended keeping someone else's changes (`AdminActionOutcome::merged`).
+    pub fn merged(&self, op: &AdminOp) -> bool {
+        op.finished_since(&self.action, self.after)
+            .is_some_and(|done| done.merged)
     }
 
     /// The op as core shows it now: waiting until this action's end is recorded, then whether

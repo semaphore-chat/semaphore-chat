@@ -43,6 +43,7 @@ pub enum RoleBlock {
 pub struct RolePatch {
     pub name: Option<String>,
     pub actions: Option<Vec<String>>,
+    pub base_actions: Option<Vec<String>>,
 }
 
 #[uniffi::remote(Record)]
@@ -150,13 +151,16 @@ pub struct ChannelOverwritesView {
     pub detected: DetectedPreset,
     pub preset_access: Vec<PresetAccess>,
     pub default_post_role_ids: Vec<String>,
+    pub revision: Option<String>,
     pub op: AdminOp,
+    pub rereading: bool,
 }
 
 #[uniffi::remote(Record)]
 pub struct OverwritesDraft {
     pub preset: ChannelPreset,
     pub overwrites: Vec<OverwriteRow>,
+    pub expected_revision: Option<String>,
 }
 
 #[uniffi::remote(Record)]
@@ -356,7 +360,7 @@ impl SemaphoreCore {
         community_id: String,
         role_id: String,
         patch: RolePatch,
-    ) -> Result<(), CoreError> {
+    ) -> Result<bool, CoreError> {
         self.run(move |core| async move { core.update_role(community_id, role_id, patch).await })
             .await
     }

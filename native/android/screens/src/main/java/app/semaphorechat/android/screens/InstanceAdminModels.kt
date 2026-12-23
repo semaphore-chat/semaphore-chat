@@ -558,7 +558,13 @@ fun confirmsCommunityName(typed: String, name: String): Boolean {
 data class PermissionGroup(val label: String, val actions: List<String>)
 
 /** A new instance role, or an edit of one: the name and the whole action list. */
-data class RoleDraftValues(val name: String, val actions: List<String>)
+/** [baseName] and [baseActions]: what an edit's page opened with; null for a new role. */
+data class RoleDraftValues(
+    val name: String,
+    val actions: List<String>,
+    val baseName: String? = null,
+    val baseActions: List<String>? = null,
+)
 
 /** `CreateRoleDto.name`'s bound, counted as core counts it. */
 const val ROLE_NAME_MAX = 50
@@ -645,7 +651,12 @@ data class InstanceRoleEditor(
         val order = groups.flatMap { it.actions }
         val known = order.filter { it in actions }
         val unknown = actions.filter { it !in order }.sorted()
-        return RoleDraftValues(if (isDefault) originalName.orEmpty() else name.trim(), known + unknown)
+        return RoleDraftValues(
+            if (isDefault) originalName.orEmpty() else name.trim(),
+            known + unknown,
+            baseName = originalName,
+            baseActions = originalName?.let { originalActions.sorted() },
+        )
     }
 
     fun toggle(action: String): InstanceRoleEditor {
@@ -677,6 +688,8 @@ data class InstanceRolesPage(
     val editor: InstanceRoleEditor? = null,
     /** The role's page opened before the list answered. */
     val editorLoading: Boolean = false,
+    /** Said above the list after a save that kept another admin's changes. */
+    val notice: String? = null,
     /** The role whose delete confirm is open. */
     val confirmDelete: String? = null,
     /** The role whose users dialog is open. */
