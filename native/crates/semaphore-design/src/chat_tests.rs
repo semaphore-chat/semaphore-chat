@@ -257,7 +257,7 @@ fn unread_bar_text_says_how_many_and_since_when() {
     );
     assert_eq!(
         unread_bar_text(12, Some("Yesterday")),
-        "12 new messages since Yesterday"
+        "12 new messages since yesterday"
     );
     assert_eq!(unread_bar_text(240, None), "240 new messages");
 }

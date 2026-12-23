@@ -242,14 +242,25 @@ pub enum Page {
     Newer,
 }
 
+/// The height the unread bar takes at the top of the list, with its gaps.
+const UNREAD_BAR_ROOM: f32 = SPACE_XS + CONTROL_MD + SPACE_XS;
+
+/// Where the first unread message is, as far as the loaded rows tell.
+enum FirstUnread {
+    /// The last one read is loaded, at this index and seq: the divider is under it.
+    AfterRow(usize, i64),
+    /// The last one read is gone, and this row is the first unread.
+    Row(usize, i64),
+    /// Newer than every row loaded.
+    Below,
+    /// Above the rows loaded, or unknown.
+    Unloaded,
+}
+
 /// The small "loading" pill over the list's top or bottom edge. Still: it asks for no frames.
 /// `under_bar` keeps the older page's words clear of the unread bar.
 fn loading_page(page: Page, under_bar: bool) -> AnyElement {
-    let top = if under_bar {
-        SPACE_XS + CONTROL_MD + SPACE_XS
-    } else {
-        SPACE_XS
-    };
+    let top = if under_bar { UNREAD_BAR_ROOM } else { SPACE_XS };
     let (id, label) = match page {
         Page::Older => ("loading-older", "Loading older messages…"),
         Page::Newer => ("loading-newer", "Loading newer messages…"),
@@ -367,6 +378,9 @@ pub struct MessageList {
     jump_drawn: Option<u64>,
     /// Core's unread marker, loaded or not: what the unread bar says.
     marker: Option<UnreadMarker>,
+    /// When the first unread message was sent, remembered from when the last one read had a row
+    /// after it here: what places it once that one is deleted or unloaded.
+    first_unread_ms: Option<i64>,
     /// The reader has been at the newest message since this marker came: the unread bar is done.
     read_to_newest: bool,
     /// Whether the unread bar is drawn, decided from what the last frame showed.
@@ -670,6 +684,7 @@ impl MessageList {
             new_while_away: 0,
             jump_drawn: None,
             marker: None,
+            first_unread_ms: None,
             read_to_newest: false,
             unread_bar: false,
             animation_timer: None,
@@ -721,12 +736,14 @@ impl MessageList {
         let after = |marker: Option<&UnreadMarker>| marker.map(|m| m.after_message_id.clone());
         if after(self.marker.as_ref()) != after(marker) {
             self.read_to_newest = false;
+            self.first_unread_ms = None;
         }
         if self.marker.as_ref() != marker {
             self.marker = marker.cloned();
             self.unread_bar &= marker.is_some();
             cx.notify();
         }
+        self.note_first_unread();
         let old = self.shared.unread.replace(divider);
         if old != divider {
             // The row the divider follows grows by it, and the one after it may lose its grouping.
@@ -752,12 +769,58 @@ impl MessageList {
 
     /// The index of the row the marker follows, if it is loaded.
     fn marker_index(&self) -> Option<usize> {
-        let after_seq = self.marker.as_ref()?.after_seq?;
-        self.shared.rows.borrow().index_of(after_seq)
+        let marker = self.marker.as_ref()?;
+        let rows = self.shared.rows.borrow();
+        let ix = rows.index_of(marker.after_seq?)?;
+        // Seqs start again after a reset, so the row is checked against the message.
+        (rows.get(ix)?.id.as_deref() == Some(marker.after_message_id.as_str())).then_some(ix)
     }
 
-    /// The unread bar shows while the divider is above the view or not loaded, until the reader
-    /// has been at the newest message.
+    /// Whether the last message read has its row here. When it hasn't, the owner reads
+    /// `Core::unread_marker` again after a change.
+    pub fn unread_row_loaded(&self) -> bool {
+        self.marker_index().is_some()
+    }
+
+    fn note_first_unread(&mut self) {
+        let Some(ix) = self.marker_index() else {
+            return;
+        };
+        if let Some(row) = self.shared.rows.borrow().get(ix + 1) {
+            self.first_unread_ms = Some(row.sent_at_ms);
+        }
+    }
+
+    fn first_unread(&self) -> FirstUnread {
+        let rows = self.shared.rows.borrow();
+        if let Some(ix) = self.marker_index()
+            && let Some(row) = rows.get(ix)
+        {
+            return FirstUnread::AfterRow(ix, row.seq);
+        }
+        let Some(sent) = self.first_unread_ms else {
+            return FirstUnread::Unloaded;
+        };
+        // Rows are in the order they were sent: the first one sent no earlier.
+        let (mut from, mut to) = (0, rows.len());
+        while from < to {
+            let mid = from + (to - from) / 2;
+            if rows.get(mid).is_some_and(|row| row.sent_at_ms < sent) {
+                from = mid + 1;
+            } else {
+                to = mid;
+            }
+        }
+        match rows.get(from) {
+            // With no older row before it, an earlier one may be the first.
+            Some(row) if from > 0 => FirstUnread::Row(from, row.seq),
+            None if !rows.is_empty() => FirstUnread::Below,
+            _ => FirstUnread::Unloaded,
+        }
+    }
+
+    /// The unread bar shows while the first unread message is above the view, until the reader has
+    /// been at the newest message.
     fn update_unread_bar(&mut self, cx: &mut Context<Self>) {
         if self.status != ListStatus::Ready {
             return;
@@ -771,45 +834,69 @@ impl MessageList {
         {
             self.read_to_newest = true;
         }
+        let above = |ix| self.list.item_is_above_viewport(ix) == Some(true);
         let shown = self.marker.is_some()
             && !self.read_to_newest
-            && self
-                .marker_index()
-                .is_none_or(|ix| self.list.item_is_above_viewport(ix) == Some(true));
+            && match self.first_unread() {
+                FirstUnread::AfterRow(ix, _) | FirstUnread::Row(ix, _) => above(ix),
+                FirstUnread::Below => false,
+                FirstUnread::Unloaded => true,
+            };
         if std::mem::replace(&mut self.unread_bar, shown) != shown {
             cx.notify();
         }
     }
 
     /// The unread bar's words while it shows. The time is the first unread message's, left out
-    /// while that message isn't loaded.
+    /// if it was never here.
     pub fn unread_bar_label(&self) -> Option<String> {
         let marker = self.marker.as_ref().filter(|_| self.unread_bar)?;
-        let since = self.marker_index().and_then(|ix| {
-            let sent = self.shared.rows.borrow().get(ix + 1)?.sent_at_ms;
-            Some(inbox_time(&self.shared.time, sent))
-        });
+        let since = self
+            .first_unread_ms
+            .map(|sent| inbox_time(&self.shared.time, sent));
         Some(unread_bar_text(
             u64::from(marker.unread_count),
             since.as_deref(),
         ))
     }
 
-    /// To the first unread message: scrolls to the divider when its row is loaded, else asks the
-    /// owner for the rows around it. The list takes the focus the bar had.
+    /// To the first unread message: scrolls to it when the loaded rows tell where it is, else asks
+    /// the owner for the rows around the last one read. The list takes the focus the bar had.
     fn jump_to_unread(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(marker) = self.marker.clone() else {
             return;
         };
-        match marker.after_seq.filter(|_| self.marker_index().is_some()) {
-            Some(after_seq) => self.scroll_to_seq(after_seq, 0.),
-            None => cx.emit(MessageListEvent::JumpToUnread {
-                message_id: marker.after_message_id,
-            }),
+        match self.first_unread() {
+            FirstUnread::AfterRow(_, seq) | FirstUnread::Row(_, seq) => self.scroll_to_seq(seq, 0.),
+            FirstUnread::Below | FirstUnread::Unloaded => {
+                // A held selection keeps core from replacing the rows.
+                self.set_selection(None, cx);
+                cx.emit(MessageListEvent::JumpToUnread {
+                    message_id: marker.after_message_id,
+                });
+            }
         }
         window.focus(&self.focus, cx);
         self.refresh_jump(cx);
         cx.notify();
+    }
+
+    /// Scrolls on so that the row at `ix`, just revealed, isn't under the unread bar.
+    fn clear_unread_bar(&self, ix: usize) {
+        if !self.unread_bar {
+            return;
+        }
+        let at = self.list.logical_scroll_top();
+        let top = self
+            .list
+            .bounds_for_item(ix)
+            .map(|bounds| bounds.top() - self.list.viewport_bounds().top())
+            .or_else(|| (at.item_ix == ix).then(|| -at.offset_in_item));
+        if let Some(top) = top
+            && top < px(UNREAD_BAR_ROOM)
+        {
+            self.list.scroll_by(top - px(UNREAD_BAR_ROOM));
+        }
     }
 
     fn render_unread_bar(&self, cx: &mut Context<Self>) -> Option<UnreadBar> {
@@ -1289,6 +1376,7 @@ impl MessageList {
             self.list.set_follow_mode(FollowMode::Normal);
         }
         self.list.scroll_to_reveal_item(ix);
+        self.clear_unread_bar(ix);
         self.shared.roving.set(Some(seq));
         self.sync_focusable_row(cx);
         let handle = self.shared.row_focus(seq, cx).handle;
@@ -1644,6 +1732,7 @@ impl MessageList {
         if own_send_at_end {
             self.scroll_to_latest();
         }
+        self.note_first_unread();
         self.retarget_seen();
         resolve_quote_text(&self.shared);
         if announce {

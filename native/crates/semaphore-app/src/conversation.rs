@@ -991,11 +991,11 @@ impl ConversationPane {
                         cx.notify();
                     }
                 }
-                // The divider's row may have just arrived.
+                // The divider's row may have just arrived, gone, or come back.
                 if self
                     .list
                     .as_ref()
-                    .is_some_and(|list| list.read(cx).unread_divider().is_none())
+                    .is_some_and(|list| !list.read(cx).unread_row_loaded())
                 {
                     self.refresh_unread(cx);
                 }

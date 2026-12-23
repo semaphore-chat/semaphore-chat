@@ -424,7 +424,7 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Sm), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
                 UnreadBar("1 new message since 3:42 PM", onJump = {}, onMarkRead = {})
-                UnreadBar("128 new messages since Yesterday", onJump = {}, onMarkRead = {})
+                UnreadBar("128 new messages since yesterday", onJump = {}, onMarkRead = {})
                 UnreadBar("40 new messages", onJump = {}, onMarkRead = {})
                 UnreadBar("12 new messages since Friday, September 18, 2025 at a very late hour", onJump = {}, onMarkRead = {})
             }

@@ -202,11 +202,19 @@ pub const UNREAD_BAR_MARK_READ: &str = "Mark as read";
 pub const UNREAD_BAR_JUMP: &str = "Jump to the first unread message";
 
 /// The unread bar's words: "12 new messages since 3:42 PM". `since` is when the first unread
-/// message was sent, as a list writes it; `None` when that message isn't loaded.
+/// message was sent, as a list writes it ("Yesterday" reads "since yesterday" here); `None` when
+/// that isn't known.
 pub fn unread_bar_text(count: u64, since: Option<&str>) -> String {
     let noun = if count == 1 { "message" } else { "messages" };
     match since {
-        Some(since) => format!("{count} new {noun} since {since}"),
+        Some(since) => {
+            let since = if since == "Yesterday" {
+                "yesterday"
+            } else {
+                since
+            };
+            format!("{count} new {noun} since {since}")
+        }
         None => format!("{count} new {noun}"),
     }
 }

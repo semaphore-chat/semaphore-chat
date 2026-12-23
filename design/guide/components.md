@@ -1955,8 +1955,11 @@ is the label, and its action "Jump to the first unread message". It shows while
 the unread divider (ListSeparator `unread`) is above the screen or not loaded,
 until the reader has been at the newest message or marks the conversation
 read: reading on below the divider, it takes them back to it. The label is "1 new message since 3:42 PM", "12
-new messages since Yesterday", or "40 new messages" when the first unread
-message is not loaded, with the time as a list writes it.
+new messages since yesterday", or "40 new messages" when the time of the first
+unread message is not known, with the time as a list writes it ("Yesterday" in
+lower case here). The GPUI list remembers that time once it has had the
+message's place, so it shows the bar only while the message is above the rows on
+screen, also after the last one read is deleted or unloaded.
 
 |Prop|Values|Default|Meaning|
 |---|---|---|---|
@@ -1965,7 +1968,9 @@ message is not loaded, with the time as a list writes it.
 |`onMarkRead`|function|none (required)|Mark the conversation read to its newest message; the divider goes.|
 
 Stories: `kit-unread-bar` (Android: dark, light and tinted, short and long
-labels). Android kit only so far: the web and GPUI kits are #1238.
+labels); native `kit-unread-bar-states` (dark, light and tinted),
+`messages-unread-bar` and `messages-unread-bar-unloaded`. Android and native
+kits only so far: the web kit is #1238.
 
 ### SeenLine
 

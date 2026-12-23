@@ -36,6 +36,19 @@ pub(crate) fn fake_server(len: usize, last_read: usize, unread: usize) -> Rig {
     fake_server_on(Rig::new(), len, last_read, unread)
 }
 
+/// [`history`] with a second between messages, all before the fakes' own time (18:00), so what
+/// arrives later is newer.
+fn timed_history(len: usize) -> Vec<semaphore_wire::types::MessageDto> {
+    (0..len)
+        .rev()
+        .map(|n| {
+            let mut row = common::message_json(&format!("m-{n}"), "someone", &format!("m {n}"));
+            row["sentAt"] = json!(format!("2026-09-22T17:{:02}:{:02}.000Z", n / 60, n % 60));
+            serde_json::from_value(row).expect("a message")
+        })
+        .collect()
+}
+
 /// [`fake_server`] over a rig of the caller's, such as one with a media engine.
 pub(crate) fn fake_server_on(rig: Rig, len: usize, last_read: usize, unread: usize) -> Rig {
     for id in [CHANNEL, OTHER] {
@@ -54,7 +67,7 @@ pub(crate) fn fake_server_on(rig: Rig, len: usize, last_read: usize, unread: usi
         counts(CHANNEL, format!("m-{last_read}"), unread),
         counts(OTHER, "o-2".into(), 0),
     ];
-    rig.backend.set_messages(history("m", len));
+    rig.backend.set_messages(timed_history(len));
     let mut others = history("o", 3);
     for row in &mut others {
         row.channel_id = Some(OTHER.into());
@@ -703,6 +716,42 @@ impl Reader {
         self.pump(cx);
     }
 
+    /// A click without what follows it.
+    fn press(&mut self, cx: &mut TestAppContext, id: impl Into<ElementId>) {
+        let id = id.into();
+        cx.update_window(self.pane.window, |_, window, cx| window.click(id, cx))
+            .expect("window");
+    }
+
+    /// Someone deletes a message: the server loses it and says so.
+    fn delete(&mut self, cx: &mut TestAppContext, id: &str) {
+        self.core
+            .backend
+            .messages
+            .lock()
+            .unwrap()
+            .get_mut(CHANNEL)
+            .unwrap()
+            .retain(|row| row.id != id);
+        self.core.core.ingest(common::event(
+            "deleteMessage",
+            json!({ "messageId": id, "channelId": CHANNEL, "directMessageGroupId": null }),
+        ));
+        self.pump(cx);
+    }
+
+    fn notice(&self, cx: &mut TestAppContext) -> Option<String> {
+        self.pane.pane.read_with(cx, |pane, _| pane.notice.clone())
+    }
+
+    fn list_has_focus(&self, cx: &mut TestAppContext) -> bool {
+        let list = self.list(cx);
+        cx.update_window(self.pane.window, |_, window, cx| {
+            list.read(cx).focus_handle().is_focused(window)
+        })
+        .expect("window")
+    }
+
     fn has_divider(&self, cx: &mut TestAppContext) -> bool {
         self.list(cx)
             .read_with(cx, |list, _| list.unread_divider().is_some())
@@ -730,13 +779,12 @@ fn the_unread_bar_shows_below_the_divider_and_goes_back_to_it(cx: &mut TestAppCo
 }
 
 #[gpui_kit::test]
-fn an_unloaded_first_unread_is_counted_without_a_time_and_loaded_on_a_press(
-    cx: &mut TestAppContext,
-) {
+fn an_unloaded_first_unread_keeps_its_time_and_is_loaded_on_a_press(cx: &mut TestAppContext) {
     let mut reader = reader(cx, 200, 40, 159);
     reader.open(cx, here());
     reader.jump(cx, here(), "m-150");
-    assert_eq!(reader.bar(cx).as_deref(), Some("159 new messages"));
+    let label = reader.bar(cx).expect("the first unread is above");
+    assert!(label.starts_with("159 new messages since "), "{label}");
 
     reader.click(cx, "unread-bar");
     assert!(
@@ -745,6 +793,146 @@ fn an_unloaded_first_unread_is_counted_without_a_time_and_loaded_on_a_press(
     );
     assert_eq!(reader.bar(cx), None);
     assert!(reader.marks().is_empty(), "{:?}", reader.marks());
+    assert!(reader.list_has_focus(cx));
+}
+
+#[gpui_kit::test]
+fn a_first_unread_never_loaded_is_counted_without_a_time(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 200, 40, 159);
+    // A link straight to a later message: the list never holds the last one read.
+    reader.jump(cx, here(), "m-150");
+    reader.open(cx, here());
+    assert_eq!(reader.bar(cx).as_deref(), Some("159 new messages"));
+}
+
+#[gpui_kit::test]
+fn a_jump_to_before_the_first_unread_shows_no_bar(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 400, 300, 99);
+    reader.open(cx, here());
+    reader.jump(cx, here(), "m-60");
+    assert!(reader.on_screen(cx, "m-60"));
+    assert_eq!(reader.bar(cx), None, "the first unread is below");
+}
+
+#[gpui_kit::test]
+fn a_deleted_last_read_message_leaves_the_bar_to_the_first_unread(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 80, 4, 75);
+    reader.open(cx, here());
+    assert!(reader.on_screen(cx, "m-5"));
+    reader.delete(cx, "m-4");
+    assert!(!reader.has_divider(cx));
+    assert_eq!(reader.bar(cx), None, "the first unread is in view");
+
+    reader.scroll_up_to(cx, "m-20");
+    let label = reader.bar(cx).expect("the first unread is above");
+    assert!(label.starts_with("75 new messages since "), "{label}");
+    reader.click(cx, "unread-bar");
+    assert!(reader.on_screen(cx, "m-5"));
+    assert_eq!(reader.bar(cx), None);
+    assert_eq!(reader.notice(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_last_read_message_deleted_while_unloaded_gives_a_plain_message(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 200, 40, 159);
+    reader.open(cx, here());
+    reader.jump(cx, here(), "m-150");
+    reader.delete(cx, "m-40");
+
+    reader.click(cx, "unread-bar");
+    assert_eq!(
+        reader.notice(cx).as_deref(),
+        Some("Couldn't find your last read message. It may have been deleted.")
+    );
+}
+
+#[gpui_kit::test]
+fn a_held_selection_does_not_stop_the_bar(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 200, 40, 159);
+    reader.open(cx, here());
+    reader.jump(cx, here(), "m-150");
+    reader.list(cx).update(cx, |list, cx| list.select_all(cx));
+    reader.pump(cx);
+
+    reader.click(cx, "unread-bar");
+    assert_eq!(reader.notice(cx), None);
+    assert!(reader.on_screen(cx, "m-40"));
+}
+
+#[gpui_kit::test]
+fn two_presses_during_the_load_land_once(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 200, 40, 159);
+    reader.open(cx, here());
+    reader.jump(cx, here(), "m-150");
+
+    reader.press(cx, "unread-bar");
+    reader.press(cx, "unread-bar");
+    reader.pump(cx);
+    assert_eq!(reader.notice(cx), None);
+    assert!(reader.on_screen(cx, "m-40"));
+    assert!(reader.marks().is_empty(), "{:?}", reader.marks());
+}
+
+#[gpui_kit::test]
+fn a_switch_during_the_load_stays_on_the_new_conversation(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 200, 40, 159);
+    reader.open(cx, here());
+    reader.jump(cx, here(), "m-150");
+
+    reader.press(cx, "unread-bar");
+    reader.open(cx, there());
+    assert_eq!(reader.notice(cx), None);
+    assert_eq!(reader.bar(cx), None);
+    let shown = reader
+        .pane
+        .pane
+        .read_with(cx, |pane, _| pane.conversation.clone());
+    assert_eq!(shown, Some(there()));
+}
+
+#[gpui_kit::test]
+fn the_divider_returns_when_its_row_is_paged_back_in(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 40, 4, 35);
+    reader.open(cx, here());
+    let first = reader.seq(cx, "m-4");
+    // More than a window holds arrives, so the oldest rows leave it.
+    for n in 0..1100 {
+        let id = format!("new-{n}");
+        reader
+            .core
+            .backend
+            .messages
+            .lock()
+            .unwrap()
+            .get_mut(CHANNEL)
+            .unwrap()
+            .insert(0, message(&id, "someone", &id));
+        reader.core.core.ingest(new_message(&id, "someone", &id));
+    }
+    reader.pump(cx);
+    let loaded = |reader: &Reader, cx: &mut TestAppContext| {
+        reader.pane.pane.read_with(cx, |pane, _| {
+            pane.rows.iter().any(|row| row.id.as_deref() == Some("m-4"))
+        })
+    };
+    assert!(!loaded(&reader, cx), "evicted");
+
+    for _ in 0..10 {
+        if loaded(&reader, cx) {
+            break;
+        }
+        reader.list(cx).update(cx, |_, cx| {
+            cx.emit(semaphore_ui::messages::MessageListEvent::LoadOlder)
+        });
+        reader.pump(cx);
+    }
+    assert!(loaded(&reader, cx), "paged back in");
+    let divider = reader
+        .list(cx)
+        .read_with(cx, |list, _| list.unread_divider().map(|d| d.after_seq));
+    let now = reader.seq(cx, "m-4");
+    assert_ne!(now, first, "a new row");
+    assert_eq!(divider, Some(now));
 }
 
 #[gpui_kit::test]
