@@ -319,6 +319,11 @@ async fn deafening_in_a_dm_call_goes_to_the_dm_presence_route() {
 
     client.core.set_deafened(true).await.unwrap();
     assert!(client.core.voice().deafened);
+    // The server hears from the background.
+    until("the deafen request", || {
+        !statuses(&server, "DmVoicePresenceController_updateDmDeafenState").is_empty()
+    })
+    .await;
     assert_eq!(
         statuses(&server, "DmVoicePresenceController_updateDmDeafenState"),
         [201]

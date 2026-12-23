@@ -4221,3 +4221,239 @@ async fn a_named_cancel_keeps_its_calls_late_socket_event_quiet() {
         assert!(rig.core.incoming_call().is_some(), "{rang_first}");
     }
 }
+
+/// What the server was told about my deafen state, oldest first.
+fn deafen_told(rig: &Rig) -> Vec<bool> {
+    rig.backend
+        .w4
+        .calls()
+        .iter()
+        .filter_map(|call| call.strip_prefix("dm_deafen dm-1 "))
+        .map(|deafened| deafened == "true")
+        .collect()
+}
+
+fn server_error() -> BackendError {
+    refusal(500, "INTERNAL_SERVER_ERROR")
+}
+
+/// Two presses while the first request is still out: one request at a time, and the server ends
+/// on the latest state, whatever order two would have arrived in.
+#[tokio::test]
+async fn deafen_requests_go_one_at_a_time_and_end_on_the_latest() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    let hold = rig.backend.w4.hold("dm_deafen");
+    let first = tokio::spawn({
+        let core = rig.core.clone();
+        async move {
+            let _ = core.set_deafened(true).await;
+            core.run_until_idle().await;
+        }
+    });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(deafen_told(&rig), [true], "the first is out");
+
+    let second = tokio::spawn({
+        let core = rig.core.clone();
+        async move {
+            let _ = core.set_deafened(false).await;
+            core.run_until_idle().await;
+        }
+    });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(deafen_told(&rig), [true], "nothing overtakes it");
+
+    hold.send(()).unwrap();
+    first.await.unwrap();
+    second.await.unwrap();
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig), [true, false]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_deafen_request_is_sent_again() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    rig.backend.w4.fail_next("dm_deafen", server_error());
+    let _ = rig.core.set_deafened(true).await;
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig), [true, true]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_deafen_request_that_keeps_failing_is_given_up_and_sent_again_after_a_reconnect() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    rig.core.ingest(connected());
+    rig.settle().await;
+    rig.backend.w4.fail_always("dm_deafen", server_error());
+    let _ = rig.core.set_deafened(true).await;
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig).len(), 4, "a limit");
+
+    rig.backend.w4.always_errors.lock().unwrap().clear();
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig).len(), 5);
+    assert_eq!(deafen_told(&rig).last(), Some(&true));
+}
+
+/// The server drops a voice presence it stops hearing from, so a deafened call says so again; a
+/// call that was never deafened has nothing to say.
+#[tokio::test]
+async fn a_reconnect_tells_the_server_the_deafen_state_again_when_there_is_one_to_tell() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    rig.core.ingest(connected());
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig), [] as [bool; 0]);
+
+    let _ = rig.core.set_deafened(true).await;
+    rig.settle().await;
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig), [true, true], "the socket's reconnect");
+
+    let at = |status| VoiceView {
+        status,
+        deafened: true,
+        ..VoiceView::default()
+    };
+    rig.core.ingest_media(1, at(VoiceStatus::Reconnecting));
+    rig.core.ingest_media(1, at(VoiceStatus::Connected));
+    rig.settle().await;
+    assert_eq!(
+        deafen_told(&rig),
+        [true, true, true],
+        "the call's reconnect"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn nothing_more_is_sent_once_the_call_is_over_or_the_user_signed_out() {
+    for sign_out in [false, true] {
+        let mut rig = in_dm_call(&["bob"]).await;
+        rig.backend.w4.fail_always("dm_deafen", server_error());
+        let _ = rig.core.set_deafened(true).await;
+        let core = rig.core.clone();
+        let sender = tokio::spawn(async move { core.run_until_idle().await });
+        while deafen_told(&rig).is_empty() {
+            tokio::task::yield_now().await;
+        }
+        if sign_out {
+            rig.core.sign_out().await.unwrap();
+        } else {
+            rig.core.leave_voice().await.unwrap();
+        }
+        sender.await.unwrap();
+        rig.settle().await;
+        assert_eq!(deafen_told(&rig).len(), 1, "sign_out={sign_out}");
+    }
+}
+
+/// A press while the last allowed attempt is out is still sent.
+#[tokio::test(start_paused = true)]
+async fn a_deafen_press_during_the_last_failing_attempt_is_sent() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    rig.backend.w4.fail_always("dm_deafen", server_error());
+    let _ = rig.core.set_deafened(true).await;
+    let core = rig.core.clone();
+    let sender = tokio::spawn(async move { core.run_until_idle().await });
+    while deafen_told(&rig).len() < 3 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let hold = rig.backend.w4.hold("dm_deafen");
+    while deafen_told(&rig).len() < 4 {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // The fourth is out. The user undeafens; the server is fine from the next request on.
+    let _ = rig.core.set_deafened(false).await;
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    hold.send(()).unwrap();
+    for _ in 0..3 {
+        tokio::task::yield_now().await;
+    }
+    rig.backend.w4.always_errors.lock().unwrap().clear();
+    sender.await.unwrap();
+    rig.settle().await;
+    assert_eq!(
+        deafen_told(&rig).last(),
+        Some(&false),
+        "{:?}",
+        deafen_told(&rig)
+    );
+}
+
+/// The join itself carries no deafen state, so it is told after.
+#[tokio::test(start_paused = true)]
+async fn joining_deafened_tells_the_server() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    rig.core.leave_voice().await.unwrap();
+    let _ = rig.core.set_deafened(true).await;
+    rig.core.join_dm_call("dm-1".into()).await.unwrap();
+    rig.settle().await;
+    assert!(rig.core.voice().deafened);
+    assert_eq!(deafen_told(&rig), [true]);
+}
+
+/// A request made before the call is in changes nothing on the server, so it is repeated.
+#[tokio::test(start_paused = true)]
+async fn deafening_while_joining_is_told_again_once_in() {
+    let mut rig = signed_in().await;
+    rig.backend.w4.answer("dm_users", json!([presence("bob")]));
+    let hold = rig.backend.w4.hold("dm_token");
+    let core = rig.core.clone();
+    let join = tokio::spawn(async move { core.join_dm_call("dm-1".into()).await });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(rig.core.voice().status, VoiceStatus::Connecting);
+    let _ = rig.core.set_deafened(true).await;
+    rig.settle().await;
+    let before = deafen_told(&rig).len();
+    let _ = hold.send(());
+    join.await.unwrap().unwrap();
+    rig.settle().await;
+    assert!(
+        deafen_told(&rig).len() > before,
+        "before {before}, after {:?}",
+        deafen_told(&rig)
+    );
+}
+
+/// The request out is for the participant the reconnect replaced, so its OK doesn't count.
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_during_a_deafen_request_sends_it_again() {
+    let mut rig = in_dm_call(&["bob"]).await;
+    let hold = rig.backend.w4.hold("dm_deafen");
+    let _ = rig.core.set_deafened(true).await;
+    let core = rig.core.clone();
+    let sender = tokio::spawn(async move { core.run_until_idle().await });
+    while deafen_told(&rig).is_empty() {
+        tokio::task::yield_now().await;
+    }
+    let at = |status| VoiceView {
+        status,
+        deafened: true,
+        ..VoiceView::default()
+    };
+    rig.core.ingest_media(1, at(VoiceStatus::Reconnecting));
+    rig.core.ingest_media(1, at(VoiceStatus::Connected));
+    let core = rig.core.clone();
+    let resend = tokio::spawn(async move { core.run_until_idle().await });
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    hold.send(()).unwrap();
+    sender.await.unwrap();
+    resend.await.unwrap();
+    rig.settle().await;
+    assert_eq!(deafen_told(&rig), [true, true]);
+}

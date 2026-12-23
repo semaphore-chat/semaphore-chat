@@ -94,7 +94,7 @@ async fn a_failed_join_leaves_nothing_behind() {
 
 #[tokio::test]
 async fn mute_and_deafen_reach_the_engine_and_show_at_once() {
-    let rig = in_call(&["me"]).await;
+    let mut rig = in_call(&["me"]).await;
     rig.core
         .ingest_media(CALL, report(VoiceStatus::Connected, vec![seen("me")]));
     rig.media.calls.lock().unwrap().clear();
@@ -106,6 +106,8 @@ async fn mute_and_deafen_reach_the_engine_and_show_at_once() {
     rig.core.set_deafened(true).await.unwrap();
     assert_eq!(media_calls(&rig), ["muted true", "deafened true"]);
     assert!(rig.core.voice().deafened);
+    // The server hears from the background.
+    rig.settle().await;
     assert_eq!(voice_calls(&rig), ["join", "deafen"]);
 }
 
