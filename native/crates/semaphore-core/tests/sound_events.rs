@@ -630,3 +630,18 @@ async fn two_plays_of_one_file_share_one_fetch() {
     assert_eq!(rig.backend.w4.count("file"), 1);
     assert_eq!(calls(&rig, "event").len(), 2);
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_deleted_sounds_file_is_dropped() {
+    let rig = joined(NEW, 100).await;
+    wait(3_000).await;
+    assert_eq!(rig.backend.w4.count("file"), 2);
+    rig.core.ingest(event(
+        "soundboardSoundDeleted",
+        json!({ "communityId": COMMUNITY, "soundId": S1 }),
+    ));
+    // A play of it already on its way reads the file again.
+    rig.core.ingest(played("p1", "bob"));
+    wait(10).await;
+    assert_eq!(rig.backend.w4.count("file"), 3);
+}

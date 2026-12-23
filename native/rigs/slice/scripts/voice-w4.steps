@@ -103,9 +103,10 @@ wait core surface hidden
 expect core no-element voice-notice
 server dm_call_leave "{\"dmGroupId\": \"$ID(dm-priya)\", \"userId\": \"$ID(u-priya)\"}"
 
-# 3. Squad Up: the soundboard. Rimshot (Ogg Opus, decoded built in) goes out on the published
-# `soundboard` track LiveKit lists, and we hear it too. Navigated to, the channel shows its
-# pre-join (WP); the sidebar row would join straight away.
+# 3. Squad Up: the soundboard. The press goes to the server, which tells the call (#1309): we
+# play Rimshot (Ogg Opus, decoded built in) ourselves, show the badge and publish no
+# `soundboard` track. Navigated to, the channel shows its pre-join (WP); the sidebar row would
+# join straight away.
 navigate /community/$ID(c-couch)/channel/$ID(vc-squad)
 wait core element voice-prejoin-join
 click voice-prejoin-join
@@ -119,8 +120,10 @@ tick 100
 snap 03-live-soundboard
 forget sounds
 click sound-d0424970-cbfa-5e9a-a0b0-d2472bc106e1
-wait core livekit track $ID(vc-squad) $ID(me) soundboard within 15
+wait core requests SoundboardController_playSound >= 1 within 15
+wait core soundboard badge $ID(me) within 15
 wait core sound heard within 15
+expect core livekit no-track $ID(vc-squad) $ID(me) soundboard
 
 # 4. A moderator mutes me: the mic can't come back until they lift it.
 server server_mute "{\"channelId\": \"$ID(vc-squad)\", \"userId\": \"$ID(me)\", \"mute\": true}"

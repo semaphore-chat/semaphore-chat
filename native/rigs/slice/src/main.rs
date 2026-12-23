@@ -485,9 +485,12 @@ enum W4 {
     },
     /// `soundboard playing ID|none`: the engine's sound in my call (`LocalMediaView::soundboard`).
     SoundboardPlaying(Option<String>),
-    /// `livekit track ROOM IDENTITY NAME`: LiveKit's server lists that participant publishing a
-    /// track by that name (needs --livekit-http).
+    /// `soundboard badge IDENTITY|none`: who the call shows playing a sound.
+    SoundboardBadge(Option<String>),
+    /// `livekit track|no-track ROOM IDENTITY NAME`: LiveKit's server does (or doesn't) list that
+    /// participant publishing a track by that name (needs --livekit-http).
     LiveKitTrack {
+        present: bool,
         room: String,
         identity: String,
         name: String,
@@ -905,7 +908,18 @@ fn condition(words: &[&str]) -> Result<Condition> {
         }),
         ["soundboard", "playing", "none"] => Condition::W4(W4::SoundboardPlaying(None)),
         ["soundboard", "playing", id] => Condition::W4(W4::SoundboardPlaying(Some((*id).into()))),
-        ["livekit", "track", room, identity, name] => Condition::W4(W4::LiveKitTrack {
+        ["soundboard", "badge", "none"] => Condition::W4(W4::SoundboardBadge(None)),
+        ["soundboard", "badge", identity] => {
+            Condition::W4(W4::SoundboardBadge(Some((*identity).into())))
+        }
+        [
+            "livekit",
+            kind @ ("track" | "no-track"),
+            room,
+            identity,
+            name,
+        ] => Condition::W4(W4::LiveKitTrack {
+            present: *kind == "track",
             room: (*room).into(),
             identity: (*identity).into(),
             name: (*name).into(),
@@ -1703,12 +1717,13 @@ impl Rig {
             return Ok(found == *open);
         }
         if let W4::LiveKitTrack {
+            present,
             room,
             identity,
             name,
         } = condition
         {
-            return self.livekit_has_track(room, identity, name);
+            return Ok(self.livekit_has_track(room, identity, name)? == *present);
         }
         if let W4::LiveKitParticipant {
             room,
@@ -1828,6 +1843,13 @@ impl Rig {
                     .app_voice()
                     .is_some_and(|voice| voice.engine.screen_share_volume(identity) == *percent),
                 W4::SoundboardPlaying(id) => core.voice().local.soundboard == *id,
+                W4::SoundboardBadge(identity) => {
+                    let playing = core.voice().sounds_playing;
+                    match identity {
+                        None => playing.is_empty(),
+                        Some(identity) => playing.iter().any(|sound| sound.user_id == *identity),
+                    }
+                }
                 W4::Replay(state) => {
                     let now = core.voice().replay;
                     match state.as_str() {

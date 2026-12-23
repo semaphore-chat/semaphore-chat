@@ -16,8 +16,9 @@ pub struct SoundboardView {
     pub community_id: String,
     pub state: LoadState,
     pub sounds: Vec<SoundboardSound>,
-    /// My sound: from `Core::play_sound` until it ends or is stopped. In a call that plays tracks
-    /// (an older server), from the press until the engine says it has ended.
+    /// My sound, to show Stop on. In a call that plays events, from the server's answer to the
+    /// press until it ends or is stopped; against an older server, from the press until the
+    /// engine says it has ended.
     pub playing: Option<String>,
     /// Why I can't play one now; `None` when I can.
     pub blocked: Option<SoundboardBlocked>,
