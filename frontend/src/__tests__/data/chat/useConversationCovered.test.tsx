@@ -4,6 +4,8 @@
  */
 import { describe, expect, it, vi } from 'vitest';
 import { act, renderHook } from '@testing-library/react';
+import { QueryClient } from '@tanstack/react-query';
+import { createTestWrapper } from '../../test-utils/wrappers';
 import { createMessage } from '../../test-utils/factories';
 
 const spies = vi.hoisted(() => ({ range: vi.fn(), announcement: 'aiko: hello' }));
@@ -25,6 +27,7 @@ describe('useConversation under a cover (a thread over the channel)', () => {
     hook.result = { messages: [createMessage({ id: 'b' }), createMessage({ id: 'a' })], isLoading: false, error: null, isLoadingMore: false, mode: 'normal', isDetachedFromPresent: false };
     const { result, rerender } = renderHook(({ covered }) => useConversation({ communityId: 'c-1', channelId: 'ch-1', covered }), {
       initialProps: { covered: true },
+      wrapper: createTestWrapper({ queryClient: new QueryClient() }),
     });
     expect(result.current.announcement).toBe('');
     // A message arrives in view under the thread: the list reports its range.

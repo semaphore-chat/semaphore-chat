@@ -4,7 +4,7 @@ import { readReceiptsControllerGetUnreadCountsOptions } from "../api-client/@tan
 import type { UnreadCountDto } from "../api-client";
 
 export function useReadReceipts() {
-  const { data: unreadCounts } = useQuery({
+  const { data: unreadCounts, isFetching: countsFetching } = useQuery({
     ...readReceiptsControllerGetUnreadCountsOptions(),
     refetchOnWindowFocus: true,
   });
@@ -47,5 +47,5 @@ export function useReadReceipts() {
       .reduce((sum, c) => sum + c.unreadCount, 0);
   }, [unreadCounts]);
 
-  return { unreadCount, mentionCount, lastReadMessageId, hasUnread, allUnreadCounts: unreadCounts, totalDmUnreadCount };
+  return { unreadCount, mentionCount, lastReadMessageId, hasUnread, allUnreadCounts: unreadCounts, countsFetching, totalDmUnreadCount };
 }

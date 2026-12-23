@@ -124,6 +124,12 @@ export interface MessageListCoreProps {
    */
   onVisibleRangeChange?: (startIndex: number, endIndex: number) => void;
 
+  /**
+   * Reports where the unread divider's row is against the view, once the list has been positioned: on scroll, and
+   * while everything fits. Not called while there is no divider among the loaded messages.
+   */
+  onUnreadDividerPosition?: (position: 'above' | 'visible' | 'below') => void;
+
   /** Escape (pressed while a row has roving focus, no menu open) returns
    * focus to the message composer — implemented by the caller since the
    * composer lives outside this component. */
@@ -264,6 +270,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       startAt = 'end',
       onAtBottomChange,
       onVisibleRangeChange,
+      onUnreadDividerPosition,
       onEscapeToInput,
     },
     ref,
@@ -532,6 +539,31 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
     const onVisibleRangeChangeRef = useRef(onVisibleRangeChange);
     onVisibleRangeChangeRef.current = onVisibleRangeChange;
 
+    // Not before the list has scrolled to where it opens: until then it stands at the top, over an old divider.
+    const settledRef = useRef(false);
+    const dividerRef = useRef({ unreadCount, lastReadIndex, report: onUnreadDividerPosition });
+    dividerRef.current = { unreadCount, lastReadIndex, report: onUnreadDividerPosition };
+    const reportDivider = useCallback(() => {
+      const handle = vlistRef.current;
+      const { unreadCount: unread, lastReadIndex: lastRead, report } = dividerRef.current;
+      if (!settledRef.current || !handle || !report || unread <= 0 || lastRead === -1) return;
+      const index = lastRead + 1;
+      if (index >= orderedMessagesRef.current.length || handle.viewportSize <= 0) return;
+      // Pinned but not at the end yet: a scroll there is still on its way, and what is in view now means nothing.
+      if (pinnedRef.current && handle.scrollSize - handle.scrollOffset - handle.viewportSize >= BOTTOM_PIN_THRESHOLD_PX) return;
+      const top = handle.getItemOffset(index);
+      report(
+        top < handle.scrollOffset - 1 ? 'above' : top >= handle.scrollOffset + handle.viewportSize ? 'below' : 'visible',
+      );
+    }, []);
+    const settle = useCallback(() => {
+      settledRef.current = true;
+      requestAnimationFrame(reportDivider);
+    }, [reportDivider]);
+    useEffect(() => {
+      reportDivider();
+    }, [unreadCount, lastReadIndex, onUnreadDividerPosition, reportDivider]);
+
     /** Reports [0, len - 1] when every row fits the viewport, where no
      * scroll event will ever report it. Waits for virtua to measure the
      * viewport; virtua's scrollSize is max(content, viewport), so the content
@@ -598,6 +630,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           scrollToBottomRef.current();
         }
         reportRangeIfFits();
+        reportDivider();
       });
       rowObserverRef.current = observer;
       // Rows that mounted before the observer existed.
@@ -608,7 +641,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         observer.disconnect();
         rowObserverRef.current = null;
       };
-    }, [reportRangeIfFits, noteMeasured]);
+    }, [reportRangeIfFits, noteMeasured, reportDivider]);
 
     // Row ref. React 19 calls the returned cleanup when the row unmounts
     // (virtua recycling it, or the message going away) instead of calling
@@ -711,6 +744,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       cancelPositioningRafs();
       cancelResume();
       initialPositionedRef.current = false;
+      settledRef.current = false;
       pinnedRef.current = true;
       loadOlderInFlightRef.current = false;
       loadNewerInFlightRef.current = false;
@@ -780,6 +814,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
           const readerSeq = readerScrollSeqRef.current;
           positioningRafsRef.current[1] = requestAnimationFrame(() => {
             if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
+            settle();
           });
         });
         positioningRafsRef.current = [raf1, 0];
@@ -817,6 +852,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
           if (readerSeq === readerScrollSeqRef.current) goToRow(len - 1, "end");
+          settle();
         });
       });
       positioningRafsRef.current = [raf1, 0];
@@ -827,7 +863,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
       // doesn't re-run on every highlight change — only at the start of a
       // positioning epoch. resetKey/mode are deps so a context/mode switch
       // re-positions even when the new context has the same message count.
-    }, [len, resetKey, mode, onAtBottomChange, startAt, goToRow, readerScrollSeqRef]);
+    }, [len, resetKey, mode, onAtBottomChange, startAt, goToRow, readerScrollSeqRef, settle]);
 
     // Stick-to-bottom: a newer message appended while pinned (not a prepend), or rows added above the newest one
     // with the first row unchanged (messages missed during a disconnect, #839).
@@ -902,6 +938,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const readerSeq = readerScrollSeqRef.current;
         positioningRafsRef.current[1] = requestAnimationFrame(() => {
           if (readerSeq === readerScrollSeqRef.current) goToRow(idx, "center");
+          settle();
         });
       });
       positioningRafsRef.current = [raf1, 0];
@@ -912,7 +949,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         initialPositionedRef.current = true;
         onAtBottomChange?.(false);
       }
-    }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange, goToRow, readerScrollSeqRef]);
+    }, [highlightMessageId, highlightSeq, orderedMessages, mode, onAtBottomChange, goToRow, readerScrollSeqRef, settle]);
 
     const handleScroll = useCallback(
       (offset: number) => {
@@ -945,6 +982,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         const startIndex = handle.findItemIndex(offset);
         const endIndex = handle.findItemIndex(offset + viewportSize);
         onVisibleRangeChange?.(startIndex, endIndex);
+        reportDivider();
 
         // Older-page load: near the top, not already loading, more to fetch.
         // The in-flight ref covers the window between this call and the next
@@ -994,6 +1032,7 @@ const MessageListCore = forwardRef<MessageListCoreHandle, MessageListCoreProps>(
         startAt,
         getScroller,
         noteScroll,
+        reportDivider,
       ],
     );
 
