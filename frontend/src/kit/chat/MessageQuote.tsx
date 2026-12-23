@@ -1,5 +1,6 @@
 import { stripBidiOverrides } from './messageSegments';
-import type { JSX } from 'react';
+import { useContext, type JSX } from 'react';
+import { RowTintedContext } from './rowTint';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { kitTheme } from '../theme/KitProvider';
@@ -13,6 +14,8 @@ import { useRowTabIndex } from './rowTabScope';
 export interface MessageQuoteProps {
   /** Who wrote the message replied to. */
   author: string;
+  /** Their role's name colour (`useRoleColour`); not drawn inside a mentioned or highlighted row. */
+  authorColour?: string;
   /** One line of it; it gives way with an ellipsis. */
   line: string;
   /** The message replied to was deleted: no author or words, and nothing to open. */
@@ -79,14 +82,15 @@ const Hidden = styled('span')({ ...visuallyHidden });
  * `onOpen` it is a button that shows that message ("Reply to aiko: ok that run…"). A deleted original says so and
  * opens nothing.
  */
-export function MessageQuote({ author, line: rawLine, deleted = false, onOpen }: MessageQuoteProps): JSX.Element {
+export function MessageQuote({ author, authorColour, line: rawLine, deleted = false, onOpen }: MessageQuoteProps): JSX.Element {
+  const tinted = useContext(RowTintedContext);
   const line = stripBidiOverrides(rawLine);
   const on = useSurface();
   const tabIndex = useRowTabIndex();
   const content = (
     <>
       {!deleted && (
-        <span data-author="" dir="auto">
+        <span data-author="" dir="auto" style={authorColour && !tinted ? { color: authorColour } : undefined}>
           {author}
         </span>
       )}

@@ -26,6 +26,12 @@ import { useRowActions, type RowActionsRequest } from './useRowActions';
 export interface ListRowProps {
   primary: string;
   /**
+   * A role's name colour (`useRoleColour`) for `primary`. Not drawn on a selected, muted or disabled row.
+   */
+  primaryColour?: string;
+  /** The rest of the first line, in the row's own ink: " · 14:05" after a coloured name. */
+  primarySuffix?: string;
+  /**
    * The second line: plain words, or kit content for a body that needs marks (a search result's match). It is one
    * line, cut with an ellipsis.
    */
@@ -346,6 +352,8 @@ const Line = styled('span', { shouldForwardProp: transientProps })<LineProps>(
  */
 export function ListRow({
   primary,
+  primaryColour,
+  primarySuffix,
   secondary,
   leading,
   trailing,
@@ -438,7 +446,8 @@ export function ListRow({
           $weight={unread || strong ? tokens.text.bodyStrong.weight : tokens.text.body.weight}
           $tone={tone(muted, (unread || strong) && !selected)}
         >
-          {primary}
+          {primaryColour && !selected && !muted && !disabled ? <span style={{ color: primaryColour }}>{primary}</span> : primary}
+          {primarySuffix}
           {spokenState !== '' && <Hidden>{spokenState}</Hidden>}
         </Line>
         {secondary !== undefined && (

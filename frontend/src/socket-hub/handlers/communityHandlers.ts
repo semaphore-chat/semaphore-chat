@@ -3,6 +3,7 @@ import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateViewerQueries } from '../../utils/queryInvalidation';
 import { forgetLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
+import { refreshForReader } from './roleStylesCache';
 
 /**
  * The current user left a community (in this tab or another session): drop it, no toast. The community's own
@@ -30,12 +31,14 @@ export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.M
 };
 
 export const handleMemberAddedToCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_ADDED_TO_COMMUNITY> = (
-  _payload,
+  payload,
   queryClient: QueryClient,
 ) => {
   queryClient.invalidateQueries({
     queryKey: [{ _id: 'communityControllerFindAllMine' }],
   });
+  // Someone who rejoins may still hold the styles and online list from before.
+  refreshForReader(queryClient, payload.communityId, payload.userId);
 };
 
 // =============================================================================

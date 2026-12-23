@@ -27,6 +27,7 @@ import { Avatar } from '../display/Avatar';
 import { Icon } from '../display/Icon';
 import { Button } from '../controls/Button';
 import { RowTabScopeContext } from './rowTabScope';
+import { RowTintedContext } from './rowTint';
 
 export type MessageState = 'sent' | 'pending' | 'failed';
 
@@ -51,6 +52,8 @@ export interface MessageRowFocus {
 export interface MessageRowProps {
   /** Who wrote it. Shown on the first row of a group; read on every row. */
   author: string;
+  /** The author's role name colour (`useRoleColour`); the name takes `text` on a mentioned or highlighted row. */
+  authorColour?: string;
   avatarSrc?: string;
   /** The author's own colour, `#rrggbb`, for the avatar. */
   avatarColour?: string;
@@ -342,6 +345,7 @@ const Hidden = styled('span')({ ...visuallyHidden });
  */
 export function MessageRow({
   author,
+  authorColour,
   avatarSrc,
   avatarColour,
   time,
@@ -372,6 +376,8 @@ export function MessageRow({
   const on = useSurface();
   const uid = useId();
   const authorId = `${uid}-author`;
+  const tinted = mentioned || highlighted;
+  const nameColour = authorColour && !tinted ? { color: authorColour } : undefined;
   const timeId = `${uid}-time`;
   // The running long press: its timer, where it started and the row it marks as pressed.
   const press = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number; row: HTMLElement } | null>(null);
@@ -596,11 +602,11 @@ export function MessageRow({
         ) : (
           <Header>
             {onOpenAuthor !== undefined ? (
-              <NameButton id={authorId} type="button" dir="auto" onClick={onOpenAuthor} tabIndex={tabActive ? undefined : -1}>
+              <NameButton id={authorId} type="button" dir="auto" style={nameColour} onClick={onOpenAuthor} tabIndex={tabActive ? undefined : -1}>
                 {author}
               </NameButton>
             ) : (
-              <Name id={authorId} dir="auto">
+              <Name id={authorId} dir="auto" style={nameColour}>
                 {author}
               </Name>
             )}
@@ -609,7 +615,11 @@ export function MessageRow({
           </Header>
         )}
         {continued && (edited || pinned || pending) && <Header>{marks}</Header>}
-        {quote !== undefined && <Slot>{quote}</Slot>}
+        {quote !== undefined && (
+          <RowTintedContext value={tinted}>
+            <Slot>{quote}</Slot>
+          </RowTintedContext>
+        )}
         {body !== undefined && <Slot>{body}</Slot>}
         {attachments !== undefined && <Slot>{attachments}</Slot>}
         {failed && (

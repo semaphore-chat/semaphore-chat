@@ -806,7 +806,9 @@ const ROLES_URL = `/api/roles/community/${LOUNGE_COMMUNITY_ID}`;
 const MEMBERS_URL = `/api/membership/community/${LOUNGE_COMMUNITY_ID}`;
 const AT_ROLES = '2026-01-01T00:00:00.000Z';
 
-const storyRole = (id: string, name: string, position: number, isDefault: boolean, actions: string[]) => ({
+const storyRole = (id: string, name: string, position: number, isDefault: boolean, actions: string[], colour: string | null = null, hoist = false) => ({
+  colour,
+  hoist,
   id,
   name,
   position,
@@ -815,9 +817,9 @@ const storyRole = (id: string, name: string, position: number, isDefault: boolea
   actions,
 });
 const STORY_PEOPLE_ROLES = [
-  storyRole('r-admin', 'Community Admin', 1, true, ADMIN),
-  storyRole('r-mod', 'Moderator', 5, true, ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER', 'TIMEOUT_USER', 'MANAGE_CHANNEL_PERMISSIONS']),
-  storyRole('r-host', 'Event host', 10, false, ['CREATE_MESSAGE', 'CREATE_REACTION']),
+  storyRole('r-admin', 'Community Admin', 1, true, ADMIN, null, true),
+  storyRole('r-mod', 'Moderator', 5, true, ['CREATE_MESSAGE', 'CREATE_REACTION', 'KICK_USER', 'TIMEOUT_USER', 'MANAGE_CHANNEL_PERMISSIONS'], '#5ed1d1', true),
+  storyRole('r-host', 'Event host', 10, false, ['CREATE_MESSAGE', 'CREATE_REACTION'], '#c792f0'),
   storyRole('r-member', 'Member', 100, true, ['CREATE_MESSAGE', 'READ_MESSAGE', 'CREATE_REACTION']),
 ];
 const MANY_ROLES = [
@@ -979,6 +981,57 @@ export const RoleEditorSoundboard = rolesStory({
 export const RoleEditorMembers = rolesStory({
   clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('Search members to add', 'samira')],
 });
+
+/** The role editor, light: the colour, its preview on both themes and the grouping switch. */
+export const RoleEditorLight = rolesStory({ mode: 'light', clicks: () => [...roleRowAction('Event host', 'Edit role')] });
+
+/** A role with no colour that is shown separately. */
+export const RoleEditorNoColour = rolesStory({ clicks: () => [...roleRowAction('Community Admin', 'Edit role')] });
+
+/** A hex that is not a colour: the field says so and Save waits. */
+export const RoleEditorInvalidHex = rolesStory({
+  clicks: () => [...roleRowAction('Event host', 'Edit role'), wait(300), fill('#8e75ff', '#12')],
+});
+
+/** The default Member role has no colour or grouping. */
+export const RoleEditorMemberRole = rolesStory({ clicks: () => [...roleRowAction('Member', 'Edit role')] });
+
+/** A server without role colours: neither control. */
+export const RoleEditorOldServer = rolesStory({
+  handlers: [rolesHandler(STORY_PEOPLE_ROLES.map((role) => ({ ...role, colour: undefined, hoist: undefined }))), roleHoldersHandler()],
+  clicks: () => [...roleRowAction('Event host', 'Edit role')],
+});
+
+/** Someone else changed the colour meanwhile: the user's choice stays, with what is saved now and "Use theirs". */
+function colourConflictStory() {
+  let moved = false;
+  return rolesStory({
+    handlers: [
+      http.get(ROLES_URL, () =>
+        HttpResponse.json({
+          communityId: LOUNGE_COMMUNITY_ID,
+          roles: STORY_PEOPLE_ROLES.map((role) => (moved && role.id === 'r-host' ? { ...role, colour: '#ffa366', hoist: true } : role)),
+        }),
+      ),
+      http.put(`${ROLES_URL}/:roleId`, () => {
+        moved = true;
+        return HttpResponse.json({ statusCode: 409, message: 'The role changed, reload and try again' }, { status: 409 });
+      }),
+      roleHoldersHandler(),
+    ],
+    clicks: () => [
+      ...roleRowAction('Event host', 'Edit role'),
+      wait(300),
+      () => {
+        const swatch = document.querySelector<HTMLInputElement>('[role="dialog"] input[aria-label="Blue"]');
+        swatch?.click();
+        return swatch !== null;
+      },
+      click('[role="dialog"] button', 'Save changes'),
+    ],
+  });
+}
+export const RoleEditorColourConflict = colourConflictStory();
 
 /** Someone who may edit roles but not read them: the list says so; Reset is still theirs. */
 export const RolesNoRead = rolesStory({ actions: ['UPDATE_ROLE'] });

@@ -51,11 +51,13 @@ function ChannelMembersList({
   return (
     <>
       <MembersIsland
+        key={`${communityId}/${channelId}`}
         groups={members.groups}
         aroundCount={members.aroundCount}
         allLoaded={members.allLoaded}
         onLoadMore={members.loadMore}
         loadingMore={members.loadingMore}
+        shownOnline={members.shownOnline}
         state={state}
         onOpenProfile={openProfile ? onOpenProfile : undefined}
         onOpenActions={onOpenActions}

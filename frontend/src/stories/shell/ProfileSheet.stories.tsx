@@ -58,11 +58,16 @@ const FRIENDSHIP: Record<Friend, Record<string, unknown>> = {
   friends: { status: 'ACCEPTED', direction: null, friendshipId: 'f-1' },
 };
 
+/** Coloured roles: the pill has a dot in the colour. */
+const ROLE_COLOURS: Record<string, string> = { Admin: '#ff8fb8', Design: '#e0c060', 'Community Admin': '#ff8fb8', 'Event Hosts': '#000080' };
+
 const role = (name: string, position: number, isDefault = false) => ({
   id: `r-${name}`,
   name,
   position,
   isDefault,
+  colour: ROLE_COLOURS[name] ?? null,
+  hoist: true,
   actions: [],
   createdAt: '2025-01-01T00:00:00.000Z',
 });
