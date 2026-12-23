@@ -23,7 +23,10 @@ export const HEADERS_TIMEOUT_MS = 60 * 1000;
  */
 export const BODY_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 
-/** The one route that takes files, and so gets REQUEST_TIMEOUT_MS. */
+/**
+ * The one route that takes files. Its multipart uploads get
+ * REQUEST_TIMEOUT_MS.
+ */
 export const UPLOAD_PATH = '/api/file-upload';
 
 /**
@@ -61,16 +64,44 @@ export function dropStalledRequestBodies(idleMs = BODY_IDLE_TIMEOUT_MS) {
   };
 }
 
-/** Drops a request to any route but the upload one whose body takes too long. */
+/**
+ * Drops a request whose body takes too long, unless it is a multipart upload.
+ */
 export function limitOtherBodies(limitMs = OTHER_BODY_TIMEOUT_MS) {
   return (req: Request, res: Response, next: NextFunction): void => {
-    if (!req.complete && req.path !== UPLOAD_PATH) {
-      const timer = setTimeout(() => {
-        if (!req.complete) req.socket.destroy();
-      }, limitMs);
-      timer.unref();
-      res.on('close', () => clearTimeout(timer));
-    }
+    // req.is, as the upload parser (multer) decides what it reads
+    const isUpload =
+      req.path === UPLOAD_PATH && req.is('multipart/form-data') !== false;
+    if (!req.complete && !isUpload) limitBody(req, res, limitMs);
     next();
   };
+}
+
+/**
+ * Drops the connection if the body has not arrived within `limitMs`. Runs
+ * until then, not until the answer is sent, and holds nothing afterwards.
+ */
+function limitBody(req: Request, res: Response, limitMs: number): void {
+  const { socket } = req;
+  const stop = () => {
+    clearTimeout(timer);
+    req.off('end', stop);
+    socket.off('close', stop);
+  };
+  const stopIfOver = () => {
+    if (req.complete || socket.destroyed) stop();
+  };
+  const timer = setTimeout(() => {
+    stop();
+    if (!req.complete) socket.destroy();
+  }, limitMs).unref();
+  // Fires once a body that is read, or thrown away after the answer, is in
+  req.once('end', stop);
+  // A small body, or none, is in by now whether or not anything reads it
+  setImmediate(stopIfOver);
+  res.once('close', () => {
+    stopIfOver();
+    // Once answered, a request no longer hears that its connection ended
+    if (!req.complete && !socket.destroyed) socket.once('close', stop);
+  });
 }
