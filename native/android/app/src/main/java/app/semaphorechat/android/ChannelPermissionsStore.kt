@@ -253,7 +253,7 @@ class ChannelPermissionsStore(
         val next = change(info, draft)
         if (next == draft) return@synchronized
         // Theirs chosen: the refusal is over, and doesn't return with a later edit.
-        val theirs = !current.rereading && backend.preview(next)?.dirty != true
+        val theirs = !current.rereading && backend.preview(next)?.dirty == false
         state.value = judged(
             current.copy(
                 draft = next,
