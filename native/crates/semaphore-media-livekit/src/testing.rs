@@ -139,6 +139,8 @@ pub struct FakeVideoSource {
     height: u32,
     fps: u32,
     i420: bool,
+    /// Moving detail, so the encoder spends its bitrate, instead of a flat grey.
+    detailed: bool,
     control: Arc<FakeVideoControl>,
     hold: Option<StartHold>,
     hold_frame: Option<StartHold>,
@@ -168,6 +170,7 @@ impl FakeVideoSource {
                 height,
                 fps: fps.max(1),
                 i420,
+                detailed: false,
                 control: control.clone(),
                 hold: None,
                 hold_frame: None,
@@ -213,6 +216,11 @@ impl crate::video::local::VideoCaptureSource for FakeVideoSource {
         *lock(&self.control.end) = Some(tx.clone());
         let control = self.control.clone();
         let (width, height, i420) = (self.width, self.height, self.i420);
+        let detail = if self.detailed {
+            detail(width, height, if i420 { 1 } else { 4 })
+        } else {
+            Vec::new()
+        };
         let period = std::time::Duration::from_secs_f64(1.0 / self.fps as f64);
         let hold_frame = self.hold_frame;
         let thread = std::thread::Builder::new()
@@ -237,8 +245,12 @@ impl crate::video::local::VideoCaptureSource for FakeVideoSource {
                 let mut bgra = vec![0u8; (width * height * 4) as usize];
                 loop {
                     let level = 16 + (frame * 8 % 200) as u8;
+                    let picture = detail.get(frame as usize % detail.len().max(1));
                     if i420 {
-                        y.fill(level);
+                        match picture {
+                            Some(picture) => y.copy_from_slice(picture),
+                            None => y.fill(level),
+                        }
                         on_frame(SourceFrame::I420 {
                             width,
                             height,
@@ -250,8 +262,12 @@ impl crate::video::local::VideoCaptureSource for FakeVideoSource {
                             stride_v: chroma_w,
                         });
                     } else {
-                        for pixel in bgra.as_chunks_mut::<4>().0 {
-                            pixel.copy_from_slice(&[level, level, level, 255]);
+                        if let Some(picture) = picture {
+                            bgra.copy_from_slice(picture);
+                        } else {
+                            for pixel in bgra.as_chunks_mut::<4>().0 {
+                                pixel.copy_from_slice(&[level, level, level, 255]);
+                            }
                         }
                         on_frame(SourceFrame::Bgra {
                             width,
@@ -285,11 +301,39 @@ impl crate::video::local::VideoCaptureSource for FakeVideoSource {
     }
 }
 
+/// The pictures a `detailed` source cycles through: 8x8 blocks of pseudo-random greys, a few Mbps at
+/// 720p30. Finer or stronger noise makes OpenH264 skip most frames to hold its bitrate. `bytes` is
+/// 1 for a luma plane and 4 for BGRA.
+fn detail(width: u32, height: u32, bytes: usize) -> Vec<Vec<u8>> {
+    let mut state = 0x9e37_79b9u32;
+    let mut picture = || {
+        let blocks: Vec<u8> = (0..(width.div_ceil(8) * height.div_ceil(8)))
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                100 + (state >> 8) as u8 % 48
+            })
+            .collect();
+        let mut out = Vec::with_capacity((width * height) as usize * bytes);
+        for y in 0..height {
+            for x in 0..width {
+                let grey = blocks[(y / 8 * width.div_ceil(8) + x / 8) as usize];
+                out.extend_from_slice(&[grey, grey, grey, 255][..bytes]);
+            }
+        }
+        out
+    };
+    (0..4).map(|_| picture()).collect()
+}
+
 /// Fake cameras and screens for the engine: each start makes a new [`FakeVideoSource`] whose
 /// control is kept here, and a start can be made to fail.
 pub struct FakeVideoSources {
     pub camera_size: (u32, u32),
     pub screen_size: (u32, u32),
+    /// Sources send moving detail at their full bitrate, not a flat grey of a few packets.
+    pub detailed: bool,
     pub fail_next_camera: Mutex<Option<String>>,
     pub fail_next_screen: Mutex<Option<String>>,
     pub cameras: Mutex<Vec<Arc<FakeVideoControl>>>,
@@ -309,6 +353,7 @@ impl Default for FakeVideoSources {
         Self {
             camera_size: (1280, 720),
             screen_size: (1920, 1080),
+            detailed: false,
             fail_next_camera: Mutex::default(),
             fail_next_screen: Mutex::default(),
             cameras: Mutex::default(),
@@ -348,6 +393,7 @@ impl crate::video::local::VideoSources for FakeVideoSources {
         }
         let (width, height) = self.camera_size;
         let (mut source, control) = FakeVideoSource::camera(width, height, 30);
+        source.detailed = self.detailed;
         source.hold = lock(&self.hold_next_camera).take();
         source.hold_frame = lock(&self.hold_next_camera_frame).take();
         lock(&self.cameras).push(control);
@@ -373,6 +419,7 @@ impl crate::video::local::VideoSources for FakeVideoSources {
         }
         let (width, height) = self.screen_size;
         let (mut source, control) = FakeVideoSource::screen(width, height, request.fps);
+        source.detailed = self.detailed;
         source.hold_frame = lock(&self.hold_next_screen_frame).take();
         lock(&self.screens).push(control);
         Ok(Box::new(source))

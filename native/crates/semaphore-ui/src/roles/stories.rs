@@ -5,6 +5,7 @@
 //! assignment dialog; and a channel's presets in each state. `rigs/shot/scripts/w5-roles.steps`
 //! renders them on a desktop and a phone.
 
+use super::fixtures::{access_for, current};
 use super::{ChannelOverrides, RoleAssignmentDialog, RolesPanel};
 use crate::kit::{Variant, spacing, text};
 use crate::messages::fixture::NOW_MS;
@@ -12,11 +13,13 @@ use crate::stories::{Story, StoryEnv};
 use crate::theme::{DEFAULT_BASE, SemTheme, ThemeInput};
 use gpui_kit::prelude::*;
 use gpui_kit::*;
+use semaphore_core::commands::overwrites::ACCESS_CONFLICT;
+use semaphore_core::commands::overwrites::VIEW;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionOutcome, AdminActionState, AdminOp,
     ChannelOverwritesView, ChannelPreset, DetectedPreset, ErrorView, LoadState, MemberRolesView,
-    NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup, PresetAccess,
-    RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
+    NotAllowed, OverrideState, OverwriteRoleOption, OverwriteRow, OverwriteTarget, PermissionGroup,
+    PresetAccess, RoleBlock, RoleMembersView, RoleRow, RolesView, UserView,
 };
 use semaphore_design::lounge::RADIUS_CARD;
 use semaphore_design::{Intensity, Mode};
@@ -610,7 +613,8 @@ fn overwrites(
             .collect(),
     })
     .collect();
-    ChannelOverwritesView {
+    // A current server: View entries too.
+    current(ChannelOverwritesView {
         state,
         channel_id: "ch-1".into(),
         preset: found.preset,
@@ -637,7 +641,11 @@ fn overwrites(
         revision: Some("revision-1".into()),
         rereading: false,
         op: op(actions),
-    }
+        overridable_actions: None,
+        is_private: false,
+        can_view: true,
+        voice: false,
+    })
 }
 
 fn read_only_rows() -> Vec<OverwriteRow> {
@@ -675,13 +683,33 @@ fn overrides(
     let inner: AnyView = cx
         .new(|cx| {
             let mut editor = ChannelOverrides::new("ch-1".into());
-            editor.set_overwrites(quiet, cx);
+            let access = access_for(&quiet);
+            editor.set_overwrites(quiet, Some(access), cx);
             tweak(&mut editor, cx);
-            editor.set_overwrites(view, cx);
+            let access = access_for(&view);
+            editor.set_overwrites(view, Some(access), cx);
             editor
         })
         .into();
     framed(inner, true, cx)
+}
+
+/// The advanced permissions of a channel as `viewer` sees them.
+fn advanced(
+    viewer: Viewer,
+    voice: bool,
+    cx: &mut App,
+    tweak: impl FnOnce(&mut ChannelOverrides, &mut Context<ChannelOverrides>),
+) -> AnyView {
+    let view = ready(
+        viewer,
+        Vec::new(),
+        detected(ChannelPreset::Normal, &[], true),
+    );
+    overrides(ChannelOverwritesView { voice, ..view }, cx, |editor, cx| {
+        editor.open_advanced(true, cx);
+        tweak(editor, cx);
+    })
 }
 
 fn ready(viewer: Viewer, rows: Vec<OverwriteRow>, found: DetectedPreset) -> ChannelOverwritesView {
@@ -690,11 +718,7 @@ fn ready(viewer: Viewer, rows: Vec<OverwriteRow>, found: DetectedPreset) -> Chan
 
 /// Read-only chosen and saved, refused because the set changed, the set now as `state` says.
 fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
-    let mut refused = failed(
-        K::ReplaceOverwrites,
-        Some("ch-1"),
-        "Someone else changed this channel's permissions. Saving again replaces their changes with yours.",
-    );
+    let mut refused = failed(K::ReplaceOverwrites, Some("ch-1"), ACCESS_CONFLICT);
     if let Some(error) = refused.error.as_mut() {
         error.code = "CONFLICT".into();
     }
@@ -720,6 +744,73 @@ fn refused_save(state: LoadState, rereading: bool, cx: &mut App) -> AnyView {
         editor.choose(super::Card::ReadOnly, cx);
         editor.save(cx);
     })
+}
+
+/// Read-only chosen and saved, refused because another admin had just saved the same: nothing
+/// of the choice is left to save.
+fn refused_save_already_theirs(cx: &mut App) -> AnyView {
+    let mut refused = failed(K::ReplaceOverwrites, Some("ch-1"), ACCESS_CONFLICT);
+    if let Some(error) = refused.error.as_mut() {
+        error.code = "CONFLICT".into();
+    }
+    let before = ready(
+        Viewer::Owner,
+        Vec::new(),
+        detected(ChannelPreset::Normal, &[], true),
+    );
+    let inner: AnyView = cx
+        .new(|cx| {
+            let mut editor = ChannelOverrides::new("ch-1".into());
+            let access = access_for(&before);
+            editor.set_overwrites(before.clone(), Some(access), cx);
+            editor.choose(super::Card::ReadOnly, cx);
+            let written = editor.preview().expect("loaded").overwrites;
+            let posters = editor.draft().expect("chosen").post_role_ids.clone();
+            editor.save(cx);
+            let mut theirs = ChannelOverwritesView {
+                overwrites: written,
+                preset: ChannelPreset::ReadOnly,
+                detected: DetectedPreset {
+                    preset: ChannelPreset::ReadOnly,
+                    post_role_ids: posters,
+                    members_can_attach: false,
+                },
+                revision: Some("revision-2".into()),
+                op: op(vec![refused.clone()]),
+                ..before
+            };
+            // The end of the save the editor sent above.
+            theirs.op.finished.push(AdminActionOutcome {
+                action: refused.action,
+                seq: 1,
+                error: refused.error,
+                merged: false,
+            });
+            let access = access_for(&theirs);
+            editor.set_overwrites(theirs, Some(access), cx);
+            editor
+        })
+        .into();
+    framed(inner, true, cx)
+}
+
+/// The stored set names a role that hasn't arrived yet.
+fn role_loading(cx: &mut App) -> AnyView {
+    let view = ready(
+        Viewer::Owner,
+        Vec::new(),
+        detected(ChannelPreset::Normal, &[], true),
+    );
+    let inner: AnyView = cx
+        .new(|cx| {
+            let mut editor = ChannelOverrides::new("ch-1".into());
+            let (mut rules, base) = access_for(&view);
+            rules.role_unknown = true;
+            editor.set_overwrites(view, Some((rules, base)), cx);
+            editor
+        })
+        .into();
+    framed(inner, true, cx)
 }
 
 use AdminActionKind as K;
@@ -1241,6 +1332,94 @@ pub(super) fn all() -> Vec<Story> {
                 |dialog, cx| dialog.toggle("r-hosts", cx),
             )
         }),
+        // ---- Who sees it, and the advanced permissions. ----
+        ("overrides-private", |_, _, cx| {
+            let view = ready(
+                Viewer::Admin,
+                vec![row(on_role("r-hosts", "Event Hosts"), &[VIEW], &[])],
+                detected(ChannelPreset::Normal, &[], true),
+            );
+            overrides(
+                ChannelOverwritesView {
+                    is_private: true,
+                    ..view
+                },
+                cx,
+                |_, _| {},
+            )
+        }),
+        ("overrides-made-private", |_, _, cx| {
+            overrides(
+                ready(
+                    Viewer::Owner,
+                    Vec::new(),
+                    detected(ChannelPreset::Normal, &[], true),
+                ),
+                cx,
+                |editor, cx| {
+                    editor.set_private(true, cx);
+                    editor.set_view_role("r-hosts", true, cx);
+                },
+            )
+        }),
+        ("overrides-hides-me", |_, _, cx| {
+            overrides(
+                ready(
+                    Viewer::Admin,
+                    Vec::new(),
+                    detected(ChannelPreset::Normal, &[], true),
+                ),
+                cx,
+                |editor, cx| {
+                    editor.open_advanced(true, cx);
+                    editor.set_target(Some("r-admin".into()), cx);
+                    editor.set_override(VIEW, OverrideState::Deny, cx);
+                    editor.open_advanced(false, cx);
+                },
+            )
+        }),
+        ("overrides-old-server", |_, _, cx| {
+            // No list of what an overwrite can hold: a server from before View entries.
+            let view = ready(
+                Viewer::Owner,
+                Vec::new(),
+                detected(ChannelPreset::Normal, &[], true),
+            );
+            overrides(
+                ChannelOverwritesView {
+                    overridable_actions: None,
+                    ..view
+                },
+                cx,
+                |_, _| {},
+            )
+        }),
+        ("overrides-advanced-everyone", |_, _, cx| {
+            advanced(Viewer::Owner, false, cx, |_, _| {})
+        }),
+        ("overrides-advanced-role", |_, _, cx| {
+            advanced(Viewer::Owner, false, cx, |editor, cx| {
+                editor.set_target(Some("r-hosts".into()), cx);
+                editor.set_override("CREATE_MESSAGE", OverrideState::Deny, cx);
+                editor.set_override("ATTACH_FILES", OverrideState::Allow, cx);
+            })
+        }),
+        ("overrides-advanced-locked", |_, _, cx| {
+            advanced(Viewer::Moderator, false, cx, |editor, cx| {
+                editor.set_target(Some("r-admin".into()), cx);
+            })
+        }),
+        ("overrides-advanced-kept-above", |_, _, cx| {
+            advanced(Viewer::Moderator, false, cx, |editor, cx| {
+                editor.set_target(Some("r-hosts".into()), cx);
+                editor.set_override("CREATE_MESSAGE", OverrideState::Deny, cx);
+            })
+        }),
+        ("overrides-advanced-voice", |_, _, cx| {
+            advanced(Viewer::Owner, true, cx, |editor, cx| {
+                editor.set_target(Some("r-mod".into()), cx);
+            })
+        }),
         // ---- Channel presets. ----
         ("overrides-loading", |_, _, cx| {
             overrides(
@@ -1343,7 +1522,6 @@ pub(super) fn all() -> Vec<Story> {
                 |editor, cx| {
                     editor.choose(super::Card::Announcement, cx);
                     editor.toggle_poster("r-bots", cx);
-                    editor.set_kept(Some(vec!["r-admin".into()]), cx);
                 },
             )
         }),
@@ -1434,6 +1612,10 @@ pub(super) fn all() -> Vec<Story> {
             refused_save(LoadState::Ready, false, cx)
         }),
         // Refused, and the set not read again yet: nothing is "Now saved", Save is off.
+        ("overrides-conflict-nothing-left", |_, _, cx| {
+            refused_save_already_theirs(cx)
+        }),
+        ("overrides-role-loading", |_, _, cx| role_loading(cx)),
         ("overrides-conflict-reading", |_, _, cx| {
             refused_save(LoadState::Ready, true, cx)
         }),

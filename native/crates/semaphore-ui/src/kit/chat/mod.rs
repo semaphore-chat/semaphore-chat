@@ -14,8 +14,6 @@ mod quote;
 mod reaction;
 pub(crate) use reaction::is_context_menu_key;
 mod row;
-#[cfg(test)]
-pub(crate) use row::name_ink;
 #[cfg(feature = "stories")]
 pub(crate) mod stories;
 #[cfg(feature = "stories")]

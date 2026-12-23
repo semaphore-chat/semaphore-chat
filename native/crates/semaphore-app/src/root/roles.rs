@@ -12,9 +12,8 @@
 
 use super::AppRoot;
 use gpui_kit::*;
-use semaphore_core::model::{OverwritesDraft, RolePatch, UserView, ViewKey};
+use semaphore_core::model::{RolePatch, UserView, ViewKey};
 use semaphore_core::{Core, CoreError, CoreEvent};
-use semaphore_ui::roles::rules::stored_choice;
 use semaphore_ui::roles::{
     ChannelOverrides, ChannelOverridesEvent, RoleAssignmentDialog, RoleAssignmentEvent, RolesEvent,
     RolesPanel,
@@ -122,7 +121,8 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
                 out.push(Feed::AssignMember);
             }
         }
-        ViewKey::ChannelOverwrites { channel_id } => {
+        // The private member list says whether this user is on it.
+        ViewKey::ChannelOverwrites { channel_id } | ViewKey::PrivateMembers { channel_id } => {
             if open.overrides.is_some_and(|(_, id)| id == channel_id) {
                 out.push(Feed::Overrides);
             }
@@ -137,6 +137,12 @@ pub(crate) fn feeds(view: &ViewKey, open: Open) -> Vec<Feed> {
             if open.overrides.is_some_and(|(id, _)| id == community_id) {
                 out.push(Feed::Overrides);
             }
+        }
+        // The capabilities, which say whether this user can view the channel, arrive with these.
+        ViewKey::Channels { community_id }
+            if open.overrides.is_some_and(|(id, _)| id == community_id) =>
+        {
+            out.push(Feed::Overrides);
         }
         _ => {}
     }
@@ -395,30 +401,16 @@ impl AppRoot {
         }
     }
 
-    /// The overrides' view, and the roles its choice keeps (`BuiltPreset::auto_allowed_role_ids`).
+    /// The overrides' view: what is stored, and the rules its draft is edited with.
     fn feed_overrides(&mut self, core: &Core, cx: &mut Context<Self>) {
         let Some(overrides) = &self.roles.overrides else {
             return;
         };
         let view = core.channel_overwrites(overrides.channel_id.clone());
-        let ready = view.state == semaphore_core::model::LoadState::Ready;
-        let stored = stored_choice(&view.detected);
-        let channel_id = overrides.channel_id.clone();
-        overrides.view.update(cx, |o, cx| {
-            o.set_overwrites(view, cx);
-            // The view's own choice: it keeps an edit until its save succeeds.
-            let choice = o.choice().cloned().unwrap_or(stored);
-            let kept = ready.then(|| {
-                core.build_preset(
-                    channel_id,
-                    choice.card.preset(),
-                    choice.post_role_ids,
-                    choice.members_can_attach,
-                )
-                .auto_allowed_role_ids
-            });
-            o.set_kept(kept, cx);
-        });
+        let access = core.access_editor(overrides.channel_id.clone());
+        overrides
+            .view
+            .update(cx, |o, cx| o.set_overwrites(view, access, cx));
     }
 
     /// The assignment dialog over the shell, while it's open.
@@ -542,32 +534,19 @@ impl AppRoot {
         &mut self,
         _: Entity<ChannelOverrides>,
         event: &ChannelOverridesEvent,
-        cx: &mut Context<Self>,
+        _: &mut Context<Self>,
     ) {
         let Some(core) = self.core() else {
             return;
         };
         match event.clone() {
-            ChannelOverridesEvent::Preview { .. } => self.feed_overrides(&core, cx),
-            ChannelOverridesEvent::Retry => core.retry_failed(),
-            ChannelOverridesEvent::Save {
-                channel_id,
-                choice,
-                expected_revision,
-            } => {
-                let built = core.build_preset(
-                    channel_id.clone(),
-                    choice.card.preset(),
-                    choice.post_role_ids,
-                    choice.members_can_attach,
-                );
-                let draft = OverwritesDraft {
-                    preset: built.preset,
-                    overwrites: built.overwrites,
-                    expected_revision,
-                };
+            ChannelOverridesEvent::Retry => match &self.roles.overrides {
+                Some(overrides) => core.retry_access(overrides.channel_id.clone()),
+                None => core.retry_failed(),
+            },
+            ChannelOverridesEvent::Save { draft } => {
                 self.w5_fire("saving channel permissions", async move {
-                    core.replace_channel_overwrites(channel_id, draft).await
+                    core.save_channel_access(*draft).await
                 });
             }
         }
@@ -820,9 +799,32 @@ mod tests {
                 vec![],
             ),
             (ViewKey::Session, all, vec![]),
+            // Capabilities arrive with the channels: they say whether this user can view it.
             (
                 ViewKey::Channels {
                     community_id: "c1".into(),
+                },
+                all,
+                vec![Feed::Overrides],
+            ),
+            (
+                ViewKey::Channels {
+                    community_id: "c2".into(),
+                },
+                all,
+                vec![],
+            ),
+            // The private member list says whether this user is on it.
+            (
+                ViewKey::PrivateMembers {
+                    channel_id: "ch1".into(),
+                },
+                all,
+                vec![Feed::Overrides],
+            ),
+            (
+                ViewKey::PrivateMembers {
+                    channel_id: "ch2".into(),
                 },
                 all,
                 vec![],
@@ -983,17 +985,32 @@ mod tests {
             .expect("signed in");
         let rig = super::super::inbox::tests::app_rig(cx, false);
         let channel = entity_uuid("cc-general");
+        // The stored set, the roles and this user's standing have to be read before there is a
+        // draft.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        // Core's reads run only while something drives it.
+        let driver = core.clone();
+        net.spawn(async move { driver.drive().await });
+        let mut draft = loop {
+            // The draft needs the channel's community and its channel list too.
+            for community in core.communities() {
+                core.channels(community.id);
+            }
+            core.channel_overwrites(channel.clone());
+            if let Some(draft) = core.access_draft(channel.clone()) {
+                break draft;
+            }
+            assert!(std::time::Instant::now() < deadline, "no draft");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            cx.run_until_parked();
+        };
+        draft.members_can_attach = false;
+        draft.base.revision = Some("not-the-stored-one".into());
         rig.root.update(cx, |root, cx| {
             root.services = Some(services);
             let view = cx.new(|_| ChannelOverrides::new(channel.clone()));
             let save = ChannelOverridesEvent::Save {
-                channel_id: channel.clone(),
-                choice: semaphore_ui::roles::rules::PresetChoice {
-                    card: semaphore_ui::roles::rules::Card::Normal,
-                    post_role_ids: vec![],
-                    members_can_attach: false,
-                },
-                expected_revision: Some("not-the-stored-one".into()),
+                draft: Box::new(draft),
             };
             root.on_overrides(view, &save, cx);
         });

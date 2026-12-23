@@ -4,10 +4,11 @@
 //!
 //! Permission and rank rules are core's: these read its flags and turn its reasons into words.
 
+use semaphore_core::commands::overwrites::VIEW;
 use semaphore_core::model::{
     AdminAction, AdminActionKind, AdminActionState, AdminOp, ChannelPreset, ColourChange,
-    DetectedPreset, ErrorView, NotAllowed, OverwriteRoleOption, OverwriteRow, OverwriteTarget,
-    PermissionGroup, PresetAccess, RoleBlock, RolePatch, RoleRow, RolesView,
+    DetectedPreset, ErrorView, LockReason, NotAllowed, OverwriteRoleOption, OverwriteRow,
+    OverwriteTarget, PermissionGroup, PresetAccess, RoleBlock, RolePatch, RoleRow, RolesView,
 };
 use std::collections::BTreeSet;
 
@@ -807,7 +808,13 @@ pub fn summarize(overwrites: &[OverwriteRow]) -> Vec<String> {
             let list = |actions: &[String]| {
                 actions
                     .iter()
-                    .map(|a| action_label(a).map_or_else(|| a.clone(), str::to_lowercase))
+                    .map(|a| {
+                        if a == VIEW {
+                            "view channel".into()
+                        } else {
+                            action_label(a).map_or_else(|| a.clone(), str::to_lowercase)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join(", ")
             };
@@ -821,4 +828,103 @@ pub fn summarize(overwrites: &[OverwriteRow]) -> Vec<String> {
             format!("{}: {}", target_name(row), parts.join("; "))
         })
         .collect()
+}
+
+// ---- Channel permissions: who sees it, and the advanced editor (`channelAccessDraft.ts`). ----
+
+/// An action's name in the channel's permissions.
+pub fn channel_action_label(action: &str) -> String {
+    if action == VIEW {
+        "View channel".into()
+    } else {
+        label_of(action)
+    }
+}
+
+/// What it lets someone do (the web's `ACTION_DESCRIPTIONS`, for the channel's actions).
+pub fn channel_action_description(action: &str) -> &'static str {
+    match action {
+        VIEW => "See the channel and everything in it.",
+        "CREATE_MESSAGE" => "Send messages in channels.",
+        "ATTACH_FILES" => "Attach files to messages.",
+        "CREATE_REACTION" => "Add reactions to messages.",
+        "PIN_MESSAGE" => "Pin messages in a channel.",
+        "UNPIN_MESSAGE" => "Unpin messages.",
+        "DELETE_ANY_MESSAGE" => "Delete anyone's messages.",
+        "JOIN_CHANNEL" => "Join voice channels.",
+        "SPEAK" => "Talk in voice channels.",
+        "VIDEO" => "Turn their camera on.",
+        "SCREEN_SHARE" => "Share their screen in a call.",
+        "MUTE_PARTICIPANT" => "Mute people in a voice call.",
+        "CAPTURE_REPLAY" => "Capture voice replays.",
+        _ => "",
+    }
+}
+
+pub fn action_group_label(id: &str) -> &'static str {
+    match id {
+        "general" => "General",
+        "chat" => "Chat",
+        "voice" => "Voice",
+        _ => "Other",
+    }
+}
+
+/// Why a control is locked.
+pub fn lock_text(reason: LockReason, action: &str) -> String {
+    match reason {
+        LockReason::MissingAction => format!(
+            "You need the \"{}\" permission to change this.",
+            channel_action_label(action)
+        ),
+        LockReason::CannotView => {
+            "Only people who can see this channel can change who sees it.".into()
+        }
+        LockReason::HigherRoleHasDeny => "Only someone above this role can change it.".into(),
+        LockReason::HigherRoleDeny => "You can't deny this to a role at or above yours.".into(),
+        LockReason::OnlySourceAbove => "Only someone above this role can take this away.".into(),
+    }
+}
+
+/// "A, B and C".
+pub fn name_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [most @ .., last] => format!("{} and {last}", most.join(", ")),
+    }
+}
+
+/// Plain words for who sees a channel: the roles its View entries allow and deny.
+pub fn audience_text(allowed: &[String], denied: &[String], private: bool) -> String {
+    let allowed = name_list(allowed);
+    if private {
+        return if allowed.is_empty() {
+            "Only people added in Private channels can see this channel.".into()
+        } else {
+            format!(
+                "Only people added in Private channels and people with {allowed} can see this channel."
+            )
+        };
+    }
+    let denied = name_list(denied);
+    if denied.is_empty() {
+        return "Everyone in the community can see this channel.".into();
+    }
+    let still = if allowed.is_empty() {
+        String::new()
+    } else {
+        format!(" People who also have {allowed} still see it.")
+    };
+    format!("Everyone in the community can see this channel, except people with {denied}.{still}")
+}
+
+/// What making a channel private keeps of its list. An older server doesn't count it.
+pub fn list_kept(count: Option<u32>) -> String {
+    match count {
+        Some(0) => "No one already on its list keeps seeing it.".into(),
+        Some(1) => "1 person already on its list keeps seeing it.".into(),
+        Some(count) => format!("{count} people already on its list keep seeing it."),
+        None => "People already on its list keep seeing it.".into(),
+    }
 }

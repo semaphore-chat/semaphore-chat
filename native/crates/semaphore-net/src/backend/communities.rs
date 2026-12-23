@@ -75,6 +75,17 @@ impl CommunitiesBackend for HttpBackend {
         rpc!(self, c => c.presence_controller_get_community_presence(community_id))
     }
 
+    async fn membership_controller_find_viewers_for_channel(
+        &self,
+        channel_id: String,
+        limit: Option<i64>,
+        continuation_token: Option<String>,
+    ) -> BackendResult<wire::PaginatedMembershipsResponseDto> {
+        let channel_id = channel_id.as_str();
+        let token = continuation_token.as_deref();
+        rpc!(self, c => c.membership_controller_find_viewers_for_channel(channel_id, token, limit))
+    }
+
     async fn presence_controller_get_bulk_presence(
         &self,
     ) -> BackendResult<wire::BulkPresenceResponseDto> {

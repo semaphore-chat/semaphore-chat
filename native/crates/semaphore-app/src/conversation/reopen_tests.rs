@@ -683,3 +683,122 @@ fn a_failure_with_rows_on_screen_keeps_them(cx: &mut TestAppContext) {
     });
     assert_eq!(reader.status(cx), ListStatus::Ready);
 }
+
+/// Role styles that colour `ann` with `hex`.
+fn styled(hex: &str) -> Value {
+    json!({ "roles": [{
+        "id": "admin", "name": "Admin", "position": 1, "colour": hex, "hoist": false,
+        "userIds": ["ann"],
+    }] })
+}
+
+fn ann(hex: &str) -> std::collections::HashMap<String, String> {
+    std::collections::HashMap::from([("ann".to_owned(), hex.to_owned())])
+}
+
+impl Reader {
+    fn show_in(&mut self, cx: &mut TestAppContext, to: Conversation, community: Option<&str>) {
+        let community = community.map(str::to_owned);
+        self.pane_does(cx, |pane, window, cx| {
+            pane.show(to, community, None, window, cx)
+        });
+    }
+
+    /// The server's styles change; core reads them again and says so to the pane.
+    fn restyle(&mut self, cx: &mut TestAppContext, hex: &str) {
+        *self.core.backend.role_styles.lock().unwrap() = Some(styled(hex));
+        self.core
+            .core
+            .invalidate(&keys::scoped(keys::ROLE_STYLES, "comm"));
+        self.pump(cx);
+    }
+
+    /// The colours each thing on screen draws from: the list, the thread's, the pins, the search.
+    fn drawn_colours(
+        &self,
+        cx: &mut TestAppContext,
+    ) -> Vec<std::collections::HashMap<String, String>> {
+        self.pane.pane.read_with(cx, |pane, cx| {
+            let lists = [pane.list.as_ref(), pane.thread_list()];
+            let mut drawn: Vec<_> = lists
+                .into_iter()
+                .flatten()
+                .map(|list| list.read(cx).author_colours())
+                .collect();
+            match &pane.side {
+                Some(side::Side::Pins { panel, .. }) => {
+                    drawn.push(panel.read(cx).author_colours().clone());
+                }
+                Some(side::Side::Search { panel, .. }) => {
+                    drawn.push(panel.read(cx).author_colours().clone());
+                }
+                _ => {}
+            }
+            drawn
+        })
+    }
+}
+
+#[gpui_kit::test]
+fn names_follow_their_communitys_role_colours(cx: &mut TestAppContext) {
+    let mut reader = reader(cx, 3, 2, 0);
+    *reader.core.backend.role_styles.lock().unwrap() = Some(styled("#111111"));
+    reader.show_in(cx, here(), Some("comm"));
+    assert_eq!(reader.drawn_colours(cx), [ann("#111111")]);
+
+    // A thread, then each panel in its place: what is open follows, as the list does.
+    reader.pane_does(cx, |pane, window, cx| {
+        pane.open_thread("m-1".into(), window, cx)
+    });
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#111111"); 2]);
+    reader.restyle(cx, "#222222");
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#222222"); 2]);
+    reader.pane_does(cx, |pane, window, cx| pane.show_pins(window, cx));
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#222222"); 2]);
+    reader.restyle(cx, "#333333");
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#333333"); 2]);
+    reader.pane_does(cx, |pane, window, cx| pane.show_search(window, cx));
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#333333"); 2]);
+    reader.restyle(cx, "#444444");
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#444444"); 2]);
+
+    // Only this community's event is acted on: with the pane's copy emptied, another's leaves it.
+    let restyled = |id: &str| CoreEvent::ViewChanged {
+        view: ViewKey::RoleStyles {
+            community_id: id.into(),
+        },
+    };
+    reader
+        .pane
+        .pane
+        .update(cx, |pane, _| pane.author_colours.clear());
+    reader.pane.send_core(cx, restyled("other"));
+    assert!(
+        reader
+            .pane
+            .pane
+            .read_with(cx, |pane, _| pane.author_colours.is_empty())
+    );
+    reader.pane.send_core(cx, restyled("comm"));
+    assert_eq!(reader.drawn_colours(cx), vec![ann("#444444"); 2]);
+
+    // Another community, its styles already read: its colours at once. A DM has none.
+    *reader.core.backend.role_styles.lock().unwrap() = Some(styled("#555555"));
+    reader.core.core.author_colours("comm2".into());
+    reader
+        .pane
+        .runtime
+        .block_on(reader.core.core.run_until_idle());
+    reader.core.events.take();
+    reader.show_in(cx, there(), Some("comm2"));
+    assert!(!reader.drawn_colours(cx).is_empty());
+    assert!(
+        reader
+            .drawn_colours(cx)
+            .iter()
+            .all(|c| *c == ann("#555555"))
+    );
+    reader.show_in(cx, Conversation::DirectMessage { id: "dm".into() }, None);
+    assert!(!reader.drawn_colours(cx).is_empty());
+    assert!(reader.drawn_colours(cx).iter().all(HashMap::is_empty));
+}

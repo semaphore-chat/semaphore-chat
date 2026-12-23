@@ -110,6 +110,11 @@ impl PinsPanel {
         cx.notify();
     }
 
+    /// The role colours the names are drawn from.
+    pub fn author_colours(&self) -> &HashMap<String, String> {
+        &self.author_colours
+    }
+
     /// Names read these as they draw.
     pub fn set_author_colours(&mut self, colours: HashMap<String, String>, cx: &mut Context<Self>) {
         if self.author_colours != colours {
@@ -262,6 +267,11 @@ impl SearchPanel {
             }
             cx.notify();
         }
+    }
+
+    /// The role colours the names are drawn from.
+    pub fn author_colours(&self) -> &HashMap<String, String> {
+        &self.author_colours
     }
 
     /// Names read these as they draw.

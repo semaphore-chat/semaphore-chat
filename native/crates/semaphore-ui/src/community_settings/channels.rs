@@ -80,8 +80,6 @@ struct Editing {
     channel_id: String,
     tab: EditTab,
     tried: bool,
-    /// `None` until the switch is moved; then what it was set to.
-    private: Option<bool>,
 }
 
 pub struct ChannelsTab {
@@ -121,7 +119,7 @@ fn kind_label(kind: ChannelKind) -> &'static str {
     }
 }
 
-/// The private switch with what it does, in the create and the edit dialog.
+/// The private switch with what it does, in the create dialog.
 fn private_switch(
     id: impl Into<ElementId>,
     on: bool,
@@ -331,15 +329,6 @@ impl ChannelsTab {
         cx.notify();
     }
 
-    /// Moves the edit dialog's private switch, for stories.
-    #[cfg(feature = "stories")]
-    pub(crate) fn set_edit_private(&mut self, on: bool, cx: &mut Context<Self>) {
-        if let Some(editing) = self.editing.as_mut() {
-            editing.private = Some(on);
-        }
-        cx.notify();
-    }
-
     fn send(&mut self, action: AdminAction, event: ChannelsEvent, cx: &mut Context<Self>) {
         self.pending.push(Pending::new(action, &self.op));
         cx.emit(event);
@@ -368,7 +357,6 @@ impl ChannelsTab {
             channel_id: channel_id.clone(),
             tab: EditTab::General,
             tried: false,
-            private: None,
         });
         self.webhooks = WebhooksView {
             channel_id: channel_id.clone(),
@@ -414,7 +402,6 @@ impl ChannelsTab {
         }
         editing.tried = true;
         let channel_id = editing.channel_id.clone();
-        let chosen_private = editing.private;
         let name = self.edit_name.read(cx).value().trim().to_owned();
         let Some(channel) = self.channels.iter().find(|c| c.id == channel_id) else {
             return;
@@ -423,16 +410,11 @@ impl ChannelsTab {
             cx.notify();
             return;
         }
-        // The kind and slowmode are fixed; privacy changes only with the right to manage it.
-        let private = if self.caps.manage_channel_permissions {
-            chosen_private.unwrap_or(channel.is_private)
-        } else {
-            channel.is_private
-        };
+        // The kind and slowmode are fixed; privacy is changed on the Permissions tab.
         let draft = ChannelDraft {
             name,
             kind: channel.kind,
-            is_private: private,
+            is_private: channel.is_private,
             slowmode_seconds: channel.slowmode_seconds,
         };
         self.send(
@@ -989,7 +971,6 @@ impl ChannelsTab {
         let close = cx.weak_entity();
         let cancel = cx.weak_entity();
         let submit = cx.weak_entity();
-        let toggle = cx.weak_entity();
         let narrow = phone(window);
         let mut dialog = Dialog::new(
             "edit-channel-dialog",
@@ -1027,51 +1008,12 @@ impl ChannelsTab {
             if let Some(error) = name_error {
                 name = name.helper(error);
             }
-            // Without the right the unsaved switch is dropped: it shows what the channel is.
-            let on = if can_permissions {
-                editing.private.unwrap_or(channel.is_private)
-            } else {
-                channel.is_private
-            };
-            let hint = if !can_permissions {
-                needs("Manage channel permissions")
-            } else if on == channel.is_private {
-                "Only members you add can see it.".to_owned()
-            } else if on {
-                if channel.name == GENERAL_CHANNEL {
-                    "Only you and people already on its member list keep access, and new members aren't added any more. Add others under Private Channels.".to_owned()
-                } else {
-                    "Only you and people already on its member list keep access. Add others under Private Channels.".to_owned()
-                }
-            } else {
-                "Everyone in the community will see it, including its past messages.".to_owned()
-            };
-            let private = private_switch(
-                "channel-edit-private",
-                on,
-                hint,
-                busy || !can_permissions,
-                move |on, _, cx| {
-                    toggle
-                        .update(cx, |tab, cx| {
-                            if !tab.caps.manage_channel_permissions {
-                                return;
-                            }
-                            if let Some(editing) = tab.editing.as_mut() {
-                                editing.private = Some(on);
-                            }
-                            cx.notify();
-                        })
-                        .ok();
-                },
-            );
             let webhooks = (channel.kind != ChannelKind::Voice).then(|| self.webhooks_section(cx));
             dialog = dialog
                 .body(
                     body.pt(spacing(1.))
                         .children(server_error(update_error.as_ref()))
                         .child(name)
-                        .child(private)
                         .children(webhooks),
                 )
                 .action(

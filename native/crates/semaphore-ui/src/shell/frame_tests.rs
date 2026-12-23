@@ -7,7 +7,7 @@
 use super::lounge::lines::MemberGroups;
 use super::lounge::{Face, Retry};
 use super::press::LONG_PRESS;
-use super::source::{Load, MemberRow, RailCounts, ShellSource};
+use super::source::{Load, MemberRow, OnlineCount, RailCounts, ShellSource};
 use super::{ContentSlot, Shell, ShellEvent};
 use crate::kit::{BehaviourRoot, PhonePane};
 use crate::messages::fixture::{self, Body};
@@ -693,15 +693,15 @@ fn members_loading(cx: &mut VisualTestContext) -> bool {
 fn the_members_online_count_shows_only_for_ready_or_empty_lists() {
     let groups = MemberGroups::default();
     assert_eq!(
-        super::frame::members_around(&Face::Ready, &groups, false, None),
+        super::frame::members_around(&Face::Ready, &groups, false, OnlineCount::default()),
         Some(0)
     );
     assert_eq!(
-        super::frame::members_around(&Face::Empty, &groups, false, None),
+        super::frame::members_around(&Face::Empty, &groups, false, OnlineCount::default()),
         Some(0)
     );
     assert_eq!(
-        super::frame::members_around(&Face::Loading, &groups, false, None),
+        super::frame::members_around(&Face::Loading, &groups, false, OnlineCount::default()),
         None,
         "no count while loading"
     );
@@ -710,7 +710,7 @@ fn the_members_online_count_shows_only_for_ready_or_empty_lists() {
             &Face::Error("Nope".into(), Retry::new(|_, _| {})),
             &groups,
             false,
-            None
+            OnlineCount::default()
         ),
         None,
         "no count when the list failed"

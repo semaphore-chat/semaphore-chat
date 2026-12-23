@@ -9,7 +9,7 @@
 //! truncated list says so under the heading. A right-click on a row asks for the moderation menu,
 //! as W5's members panel did. Row ids are `member-<id>`.
 
-use super::lines::{MemberGroup, MemberGroups, around_line, grouped, member_line};
+use super::lines::{MemberGroup, MemberGroups, around_line, grouped, listed_notice, member_line};
 use super::{Face, IdAct, MemberSummary, Rows, column, focused, text_line};
 use crate::kit::{Avatar, AvatarSize, Button, ListRow, Pill, PillSize, Presence, RowSize};
 use crate::shell::press::{LONG_PRESS, Press, moved_too_far};
@@ -105,9 +105,13 @@ const OFFLINE_AVATAR_OPACITY: f32 = 0.5;
 /// A group's rows drawn at first, and added by each "Show more": the list isn't windowed.
 pub(crate) const GROUP_ROWS: usize = 100;
 
-/// How many rows each group shows beyond the first `GROUP_ROWS`.
+/// How many rows each group shows beyond the first `GROUP_ROWS`, and the row "Show more" just
+/// added first, to take focus once it is drawn.
 #[derive(Default)]
-struct Limits(HashMap<String, usize>);
+struct Limits {
+    more: HashMap<String, usize>,
+    focus: Option<String>,
+}
 
 /// A member's dot: offline, away when idle, else online.
 pub(crate) fn member_presence(member: &MemberSummary) -> Presence {
@@ -303,7 +307,7 @@ impl RenderOnce for MembersIsland {
             |_, _| Limits::default(),
         );
         let shown_of = |group: &MemberGroup| {
-            let more = limits.read(cx).0.get(&group.key).copied().unwrap_or(0);
+            let more = limits.read(cx).more.get(&group.key).copied().unwrap_or(0);
             group.members.len().min(GROUP_ROWS + more)
         };
         let shown_counts: Vec<usize> = groups.iter().map(shown_of).collect();
@@ -320,6 +324,12 @@ impl RenderOnce for MembersIsland {
             window,
             cx,
         );
+        if let Some(id) = limits.update(cx, |limits, _| limits.focus.take())
+            && let Some((handle, _)) = rows.focus(&id)
+        {
+            // After the frame: the row it belongs to is in the tree by then.
+            window.defer(cx, move |window, cx| window.focus(&handle, cx));
+        }
         let sections: Vec<AnyElement> = groups
             .iter()
             .zip(&shown_counts)
@@ -347,16 +357,19 @@ impl RenderOnce for MembersIsland {
                     }))
                     .when(shown < group.members.len(), |section| {
                         let (limits, key) = (limits.clone(), group.key.clone());
+                        let first_new = group.members[shown].id.clone();
                         section.child(
                             div().child(
                                 Button::new(
                                     SharedString::from(format!("members-more-{}", group.key)),
                                     "Show more",
                                 )
+                                .accessibility_label(format!("Show more {} members", group.title))
                                 .soft()
                                 .on_click(move |_, _, cx| {
                                     limits.update(cx, |limits, cx| {
-                                        *limits.0.entry(key.clone()).or_default() += GROUP_ROWS;
+                                        *limits.more.entry(key.clone()).or_default() += GROUP_ROWS;
+                                        limits.focus = Some(first_new.clone());
                                         cx.notify();
                                     });
                                 }),
@@ -366,7 +379,7 @@ impl RenderOnce for MembersIsland {
                     .into_any_element()
             })
             .collect();
-        let shown = self.groups.members().count();
+        let notice = listed_notice(self.truncated, self.online_truncated, &self.groups);
         let line = around_line(self.around);
         column()
             .gap(px(SPACE_LG))
@@ -377,21 +390,8 @@ impl RenderOnce for MembersIsland {
                     .when_some(line, |heading, line| {
                         heading.child(text_line(t::TEXT_META, line).text_color(secondary))
                     })
-                    .when(self.online_truncated, |heading| {
-                        let online = self.groups.online();
-                        heading.child(
-                            text_line(
-                                t::TEXT_META,
-                                format!("Showing {} online members", grouped(online)),
-                            )
-                            .text_color(secondary),
-                        )
-                    })
-                    .when(self.truncated, |heading| {
-                        heading.child(
-                            text_line(t::TEXT_META, format!("Showing the first {shown}"))
-                                .text_color(secondary),
-                        )
+                    .when_some(notice, |heading, notice| {
+                        heading.child(text_line(t::TEXT_META, notice).text_color(secondary))
                     }),
             )
             .child(

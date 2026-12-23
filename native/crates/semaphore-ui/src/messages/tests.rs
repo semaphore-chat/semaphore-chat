@@ -17,6 +17,7 @@ use super::{MediaSource, ReplyPreview};
 use gpui_kit::*;
 use semaphore_core::model::{
     AttachmentKind, AttachmentView, ListOp, MessageRow, ReplyToView, SegKind, SendState, TextStyle,
+    WebhookView,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -3590,8 +3591,49 @@ fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppCo
     let ava = fixture::me();
     let author = ava.id.clone();
     let mention = fixture::message(3, ava.clone(), NOW_MS, Body::default().mention("@me", "me"));
-    let rows = vec![message(1, ava.clone(), "first"), mention];
-    let (view, cx) = open_list(cx, rows, Rc::new(NoMedia));
+    let mut hook = message(4, ava.clone(), "from a hook");
+    hook.webhook = Some(WebhookView {
+        id: "hook".into(),
+        name: "Hook".into(),
+        avatar_url: None,
+    });
+    let reply = |seq, body: Body| {
+        let mut row = fixture::message(seq, ava.clone(), NOW_MS, body);
+        row.reply_to = Some(ReplyToView {
+            message_id: "m1".into(),
+            author: ava.clone(),
+            text: "first".into(),
+            deleted: false,
+        });
+        row
+    };
+    let rows = vec![
+        message(1, ava.clone(), "first"),
+        mention,
+        hook,
+        reply(5, Body::default().text("a reply")),
+        reply(6, Body::default().mention("@me", "me")),
+    ];
+    let (view, cx) = open_list(cx, rows.clone(), Rc::new(NoMedia));
+    view.update(cx, |view, cx| {
+        let replies = rows
+            .iter()
+            .filter(|row| row.reply_to.is_some())
+            .map(|row| {
+                let preview = ReplyPreview {
+                    author: "Ava".into(),
+                    text: "first".into(),
+                    deleted: false,
+                };
+                (row.seq, preview)
+            })
+            .collect();
+        view.set_replies(replies, cx);
+    });
+    draw(cx);
+    let quotes = |cx: &mut VisualTestContext| {
+        view.read_with(cx, |view, _| view.shared.drawn_quotes.borrow().clone())
+    };
     let drawn = |cx: &mut VisualTestContext| {
         view.read_with(cx, |view, _| view.shared.drawn_names.borrow().clone())
     };
@@ -3609,6 +3651,9 @@ fn a_role_colour_change_redraws_names_without_rebuilding_rows(cx: &mut TestAppCo
         assert!(expected.is_some());
         assert_eq!(drawn(cx)[&1], expected, "drawn through the rule");
         assert_eq!(drawn(cx)[&3], None, "a mentioned row keeps the text ink");
+        assert_eq!(drawn(cx)[&4], None, "a webhook has no role");
+        assert_eq!(quotes(cx)[&5], expected, "the quoted author too");
+        assert_eq!(quotes(cx)[&6], None, "not on a tinted row");
         assert!(
             Rc::ptr_eq(&before, &prepared(cx)),
             "no row is prepared again"

@@ -2,7 +2,7 @@
 //! them: the web's `communitiesModel.ts`, `community/lines.ts` and `memberLines.ts`.
 
 use super::{MemberSummary, RoomPerson};
-use crate::shell::MemberRow;
+use crate::shell::{MemberRow, OnlineCount};
 use semaphore_core::model::{ChannelKind, ChannelRow, CommunityRow};
 use semaphore_design::LoungeIcon;
 use std::collections::{BTreeMap, HashSet};
@@ -380,8 +380,35 @@ pub fn group_summaries(
     MemberGroups { groups }
 }
 
-/// The community's "N online": the server's count (`total`), else the listed one when the list
-/// holds every member; none otherwise.
-pub fn around_count(groups: &MemberGroups, truncated: bool, total: Option<u32>) -> Option<u32> {
-    total.or_else(|| (!truncated).then(|| groups.online()))
+/// The community's "N online": the rows' own count, which follows presence at once. When the
+/// server cut its online list, its `total` (never less than the rows). None when no source knows:
+/// a paged list from a server without a count.
+pub fn around_count(groups: &MemberGroups, truncated: bool, online: OnlineCount) -> Option<u32> {
+    let listed = groups.online();
+    if online.truncated {
+        online.total.map(|total| total.max(listed))
+    } else {
+        (online.total.is_some() || !truncated).then_some(listed)
+    }
+}
+
+/// What a list that isn't the whole says under the heading. A cut online list wins: one notice.
+pub fn listed_notice(
+    truncated: bool,
+    online_truncated: bool,
+    groups: &MemberGroups,
+) -> Option<String> {
+    if online_truncated {
+        Some(format!(
+            "Showing {} online members",
+            grouped(groups.online())
+        ))
+    } else {
+        truncated.then(|| {
+            format!(
+                "Showing {} members",
+                grouped(groups.members().count() as u32)
+            )
+        })
+    }
 }

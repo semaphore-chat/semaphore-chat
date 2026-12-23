@@ -10,6 +10,7 @@
 
 use crate::cache::keys;
 use crate::client::{Core, State};
+use crate::commands::community_admin::admin_keys::VIEWERS;
 use crate::lifecycle::ConnectionState;
 use crate::model::{Conversation, SessionState, SignOutReason, UserView, ViewKey};
 use crate::platform::ReadMark;
@@ -961,21 +962,41 @@ impl State {
             | ServerEvent::UserKicked(_) => {
                 self.invalidate_for(name);
                 self.invalidate(&keys::op(keys::MEMBERS));
+                self.invalidate(&keys::op(VIEWERS));
             }
-            ServerEvent::ChannelCreated(_)
-            | ServerEvent::ChannelDeleted(_)
-            | ServerEvent::ChannelPermissionsUpdated(_)
-            | ServerEvent::ChannelsReordered(_)
-            | ServerEvent::ChannelUpdated(_)
-            | ServerEvent::CommunityDeleted(_)
-            | ServerEvent::CommunityUpdated(_)
+            // Who sees a restricted channel may have changed, and after a role given to or
+            // taken from this user, which channels they see (the web's
+            // `invalidateViewerQueries` and `invalidateOwnChannels`).
+            ServerEvent::RoleAssigned(ref event) if event.user_id == self.me_id() => {
+                self.invalidate_for(name);
+                self.invalidate(&keys::op(keys::CHANNELS));
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::RoleUnassigned(ref event) if event.user_id == self.me_id() => {
+                self.invalidate_for(name);
+                self.invalidate(&keys::op(keys::CHANNELS));
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::ChannelPermissionsUpdated(_)
             | ServerEvent::RoleAssigned(_)
             | ServerEvent::RoleCreated(_)
             | ServerEvent::RoleDeleted(_)
             | ServerEvent::RoleUnassigned(_)
-            | ServerEvent::RoleUpdated(_)
+            | ServerEvent::RoleUpdated(_) => {
+                self.invalidate_for(name);
+                self.invalidate(&keys::op(VIEWERS));
+            }
+            ServerEvent::ChannelCreated(_)
+            | ServerEvent::ChannelDeleted(_)
+            | ServerEvent::ChannelsReordered(_)
+            | ServerEvent::ChannelUpdated(_)
+            | ServerEvent::CommunityDeleted(_)
+            | ServerEvent::CommunityUpdated(_)
             | ServerEvent::TimeoutRemoved(_)
             | ServerEvent::UserTimedOut(_) => self.invalidate_for(name),
+            ServerEvent::PrivateChannelAdded(_) | ServerEvent::PrivateChannelRemoved(_) => {
+                self.invalidate(&keys::op(VIEWERS));
+            }
             // W5-A's hub changed the caches for these (a private channel joined or left, the
             // community's assets), and W5-B's for the unban.
             ServerEvent::AliasGroupCreated(_)
@@ -984,8 +1005,6 @@ impl State {
             | ServerEvent::AliasGroupUpdated(_)
             | ServerEvent::CustomEmojiCreated(_)
             | ServerEvent::CustomEmojiDeleted(_)
-            | ServerEvent::PrivateChannelAdded(_)
-            | ServerEvent::PrivateChannelRemoved(_)
             | ServerEvent::SoundboardSoundCreated(_)
             | ServerEvent::SoundboardSoundDeleted(_)
             | ServerEvent::UserUnbanned(_)

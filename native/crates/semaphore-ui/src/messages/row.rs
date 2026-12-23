@@ -121,6 +121,9 @@ pub(crate) struct Shared {
     /// The name ink each row last drew with.
     #[cfg(test)]
     pub drawn_names: RefCell<HashMap<i64, Option<Hsla>>>,
+    /// The colour each reply's quoted author was drawn in, by seq.
+    #[cfg(test)]
+    pub drawn_quotes: RefCell<HashMap<i64, Option<Hsla>>>,
     /// Rows keeping their old header and separator, because taking them away now would move the
     /// rows under the reader's eyes. See `MessageList::freeze_anchor_decor`.
     pub frozen_decor: RefCell<HashMap<i64, Decor>>,
@@ -683,6 +686,11 @@ fn render_quote(
                 .filter(|_| !tinted)
                 .and_then(|quoted| shared.author_ink(&quoted.author.id, cx)),
         );
+    #[cfg(test)]
+    shared
+        .drawn_quotes
+        .borrow_mut()
+        .insert(row.seq, quote.drawn_author_colour());
     let target = row
         .reply_to
         .as_ref()
@@ -1556,15 +1564,6 @@ pub(crate) fn render_row(
         shared.focus_row.set(Some(seq));
     }
     let tab_stop = shared.tab_stop_seq() == Some(seq);
-    #[cfg(test)]
-    shared.drawn_names.borrow_mut().insert(
-        seq,
-        crate::kit::chat::name_ink(
-            shared.author_ink(&row.author.id, cx),
-            prepared.mentions_me,
-            shared.highlight.get() == Some(seq),
-        ),
-    );
     let mut kit_row = KitRow::new(
         ("message", row.seq as u64),
         prepared.author.clone(),
@@ -1592,6 +1591,11 @@ pub(crate) fn render_row(
             .into_iter()
             .map(|chip| unselectable(shared, chip)),
     );
+    #[cfg(test)]
+    shared
+        .drawn_names
+        .borrow_mut()
+        .insert(seq, kit_row.name_colour());
     if let Some(body) = body {
         kit_row = kit_row.body(body);
     }

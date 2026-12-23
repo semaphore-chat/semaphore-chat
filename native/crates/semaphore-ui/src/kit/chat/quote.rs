@@ -54,6 +54,12 @@ impl MessageQuote {
         self
     }
 
+    /// The colour the author is drawn in, when it isn't the text ink.
+    #[cfg(test)]
+    pub(crate) fn drawn_author_colour(&self) -> Option<Hsla> {
+        self.author_colour.filter(|_| !self.deleted)
+    }
+
     /// The message replied to was deleted: no author or words, and nothing to open.
     pub fn deleted(mut self, deleted: bool) -> Self {
         self.deleted = deleted;

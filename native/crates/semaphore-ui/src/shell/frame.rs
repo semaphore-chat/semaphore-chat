@@ -33,10 +33,11 @@ use gpui_kit::*;
 use semaphore_core::ConnectionState;
 use semaphore_core::model::{
     ChannelKind, ChannelNotifyLevelView, ChannelPreset, ChannelRow, CommunityRow, LoadState,
-    NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
+    MemberSource, NotifyLevel, ParticipantView, SessionState, UserView, VoiceRoom, VoiceStatus,
 };
 use semaphore_design::LoungeIcon;
 use semaphore_design::lounge::{LAYOUT_GUTTER, SPACE_SM};
+use std::borrow::Cow;
 use std::collections::HashSet;
 use std::time::Instant;
 
@@ -81,10 +82,10 @@ pub(super) fn members_around(
     face: &Face,
     groups: &MemberGroups,
     truncated: bool,
-    total: Option<u32>,
+    online: OnlineCount,
 ) -> Option<u32> {
     if matches!(face, Face::Ready | Face::Empty) {
-        around_count(groups, truncated, total)
+        around_count(groups, truncated, online)
     } else {
         None
     }
@@ -278,11 +279,9 @@ impl Shell {
             _ => Vec::new(),
         };
         let around = match &page.rows {
-            Load::Ready(list) => around_count(
-                &group_members(list, &rows),
-                page.truncated,
-                page.online.total,
-            ),
+            Load::Ready(list) => {
+                around_count(&group_members(list, &rows), page.truncated, page.online)
+            }
             _ => None,
         };
 
@@ -709,41 +708,49 @@ impl Shell {
         cx: &mut Context<Self>,
     ) -> MembersIsland {
         let channel_id = self.nav.current().channel_id().map(str::to_owned);
-        // A private channel's members are its own: never the community's. Until the channel list
-        // is in, or when listing it failed, there is no safe list to show.
-        // What the list holds: the whole community's, or a private channel's own.
+        // A restricted channel's members are those who see it: never the whole community, its
+        // list or its count. Until the channel list is in, or when listing it failed, there is no
+        // safe list to show.
+        // What the list holds: the whole community's, or a restricted channel's own.
         let mut online = OnlineCount::default();
         let mut scope = community_id.to_owned();
+        let own_page;
         let (channels, list, truncated) = match self.source.channels(community_id) {
-            Load::Loading => (Vec::new(), Load::Loading, false),
-            Load::Failed(error) => (Vec::new(), Load::Failed(error), false),
+            Load::Loading => (Vec::new(), Cow::Owned(Load::Loading), false),
+            Load::Failed(error) => (Vec::new(), Cow::Owned(Load::Failed(error)), false),
             Load::Ready(channels) => {
-                let private = channel_id
+                let source = channel_id
                     .as_deref()
-                    .is_some_and(|id| channels.iter().any(|row| row.id == id && row.is_private));
-                if private {
-                    let id = channel_id.as_deref().unwrap_or_default();
-                    scope = id.to_owned();
-                    (channels, self.source.channel_members(id), false)
-                } else {
-                    online = page.online;
-                    (channels, page.rows.clone(), page.truncated)
+                    .map(|id| (id, self.source.member_source(community_id, id)));
+                match source {
+                    Some((_, MemberSource::Pending)) => {
+                        (channels, Cow::Owned(Load::Loading), false)
+                    }
+                    Some((id, MemberSource::Channel)) => {
+                        scope = id.to_owned();
+                        own_page = self.source.channel_list(id);
+                        (channels, Cow::Borrowed(&own_page.rows), own_page.truncated)
+                    }
+                    Some((_, MemberSource::Community)) | None => {
+                        online = page.online;
+                        (channels, Cow::Borrowed(&page.rows), page.truncated)
+                    }
                 }
             }
         };
-        let (mut groups, face) = match list {
+        let (mut groups, face) = match list.as_ref() {
             Load::Ready(rows) if rows.is_empty() => (Default::default(), Face::Empty),
-            Load::Ready(rows) => (group_members(&rows, &channels), Face::Ready),
+            Load::Ready(rows) => (group_members(rows, &channels), Face::Ready),
             Load::Loading => (Default::default(), Face::Loading),
             Load::Failed(error) => (
                 Default::default(),
-                Face::Error(error.message, Retry::new(self.retry(cx))),
+                Face::Error(error.message.clone(), Retry::new(self.retry(cx))),
             ),
         };
         if let Some(total) = online.total.filter(|_| online.truncated) {
             groups.count_left_out(total);
         }
-        let around = members_around(&face, &groups, truncated, online.total);
+        let around = members_around(&face, &groups, truncated, online);
         let (profile, menu) = (cx.entity().downgrade(), cx.entity().downgrade());
         let menu_community = community_id.to_owned();
         MembersIsland::new(groups, face)
