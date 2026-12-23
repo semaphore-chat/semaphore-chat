@@ -32,6 +32,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry
 import androidx.test.runner.lifecycle.Stage
+import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.ConnectText
 import app.semaphorechat.android.screens.FriendsText
 import app.semaphorechat.android.screens.FriendsTab
@@ -43,9 +44,6 @@ import app.semaphorechat.android.screens.PushHelpTags
 import app.semaphorechat.android.screens.PushHelpText
 import app.semaphorechat.android.screens.SignInText
 import java.io.File
-import java.net.InetSocketAddress
-import java.net.Socket
-import java.net.URI
 import java.nio.ByteBuffer
 import java.security.MessageDigest
 import java.util.UUID
@@ -166,25 +164,9 @@ class DevicePushTest {
         )
     }
 
-    /** The fake server's control API; its response body. */
-    private fun controlFor(server: String, name: String, json: String): String {
-        val url = URI(server)
-        val body = json.toByteArray(Charsets.UTF_8)
-        Socket().use { socket ->
-            socket.connect(InetSocketAddress(url.host, url.port), 10_000)
-            val head = "POST /__control/$name HTTP/1.1\r\nHost: ${url.host}\r\nContent-Type: application/json\r\n" +
-                "Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
-            socket.getOutputStream().apply {
-                write(head.toByteArray(Charsets.UTF_8))
-                write(body)
-                flush()
-            }
-            val response = socket.getInputStream().readBytes().toString(Charsets.UTF_8)
-            val status = response.substringBefore("\r\n")
-            assertTrue("the fake server refused $name: $status", status.contains(" 200 "))
-            return response.substringAfter("\r\n\r\n")
-        }
-    }
+    /** The fake server's control API ([fakeControl]). */
+    private fun controlFor(server: String, name: String, json: String): String =
+        fakeControl(server, name, json)
 
     private fun activitiesIn(stage: Stage): Int {
         var count = 0
