@@ -114,6 +114,8 @@ export function beginJoin(target: Omit<PendingJoin, 'cancelled' | 'room' | 'abor
     }
   }
   pendingJoin = { ...target, cancelled: false, room: null, abort: new AbortController() };
+  // In a call from the start of the join: another tab's update must not reload this one mid-join.
+  setUpdateDeferred(true);
   return pendingJoin;
 }
 
@@ -129,6 +131,7 @@ export function cancelPendingJoin(): PendingJoin | null {
   if (!join) return null;
   pendingJoin = null;
   join.cancelled = true;
+  setUpdateDeferred(false);
   join.abort.abort();
   if (join.room) {
     logger.info('[Voice] Cancelling the pending join');
@@ -921,6 +924,7 @@ export async function joinVoiceChannel(
     }
     logger.error("[Voice] Failed to join voice channel:", error);
     const message = error instanceof Error ? error.message : "Failed to join voice channel";
+    if (!quiet) setUpdateDeferred(false);
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
     attemptFailed(
       attempt,
@@ -1008,7 +1012,7 @@ async function leaveVoice(deps: VoiceActionDeps, options: LeaveOptions = {}) {
   setRoom(null);
   dispatch({ type: VoiceActionType.SetDisconnected });
   clearConnectionState();
-  setUpdateDeferred(false);
+  if (!options.keepPendingJoin) setUpdateDeferred(false);
   if (state.isConnected) {
     playSound(Sounds.disconnected);
   }
@@ -1160,6 +1164,7 @@ export async function joinDmVoice(
     }
     logger.error("Failed to join DM voice call:", error);
     const message = error instanceof Error ? error.message : "Failed to join DM voice call";
+    if (!quiet) setUpdateDeferred(false);
     dispatch({ type: VoiceActionType.SetConnectionError, payload: message });
     attemptFailed(attempt, error, { type: 'dm', dmGroupId, dmGroupName, ...(startMuted && { startMuted }) }, dispatch);
     setRoom(null);

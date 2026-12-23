@@ -165,6 +165,9 @@ import {
   endVoiceSession,
   discardRoomForRejoin,
   getPendingJoin,
+  beginJoin,
+  endJoin,
+  cancelPendingJoin,
   LEAVE_REST_TIMEOUT_MS,
   MIC_ENABLE_TIMEOUT_MS,
   toggleMicrophone,
@@ -193,6 +196,7 @@ import { VideoLayoutMode } from '../../types/videoLayout';
 import type { Room } from 'livekit-client';
 import { livekitControllerGenerateToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState } from '../../api-client/sdk.gen';
 import { getCachedItem, setCachedItem } from '../../utils/storage';
+import { isUpdateDeferred, setUpdateDeferred } from '../../utils/swUpdate';
 import { JOIN_PRESENCE_TIMEOUT_MS, ICE_SUMMARY_DELAY_MS } from '../../features/voice/voiceActions';
 import { getJoinAttempts, resetJoinAttempts } from '../../features/voice/joinAttemptLog';
 import { resetJoinFailureReporting } from '../../features/voice/joinFailureReport';
@@ -1357,6 +1361,55 @@ describe('voiceActions resilience (#309)', () => {
       await leaveVoiceChannel(createMockDeps());
 
       expect(cancel).toHaveBeenCalled();
+    });
+  });
+
+  describe('the in-a-call mark that holds web updates back', () => {
+    beforeEach(() => setUpdateDeferred(false));
+
+    it('is set while a join connects, and stays once connected', async () => {
+      let connected: () => void = () => {};
+      mockRoomInstance.connect.mockReturnValueOnce(new Promise<void>((resolve) => { connected = resolve; }));
+      const joining = joinVoiceChannel(params, connectingDeps());
+      expect(isUpdateDeferred()).toBe(true);
+      await vi.waitFor(() => expect(mockRoomInstance.connect).toHaveBeenCalled());
+      connected();
+      await joining;
+      expect(isUpdateDeferred()).toBe(true);
+      setUpdateDeferred(false);
+    });
+
+    it.each([
+      ['channel', () => joinVoiceChannel(params, connectingDeps()), livekitControllerGenerateToken],
+      ['DM', () => joinDmVoice(dmParams, connectingDeps()), livekitControllerGenerateDmToken],
+    ])('is cleared when a %s join fails', async (_kind, join, token) => {
+      vi.mocked(token).mockRejectedValueOnce(new Error('no token'));
+      const joining = join();
+      expect(isUpdateDeferred()).toBe(true);
+      await expect(joining).rejects.toThrow('no token');
+      expect(isUpdateDeferred()).toBe(false);
+    });
+
+    it('stays when an automatic rejoin attempt fails: the call is still reconnecting', async () => {
+      vi.mocked(livekitControllerGenerateToken).mockRejectedValueOnce(new Error('offline'));
+      await expect(joinVoiceChannel({ ...params, quiet: true }, connectingDeps())).rejects.toThrow('offline');
+      expect(isUpdateDeferred()).toBe(true);
+      setUpdateDeferred(false);
+    });
+
+    it('is cleared when the join is cancelled', () => {
+      beginJoin({ kind: 'user', channelId: 'ch-1' });
+      cancelPendingJoin();
+      expect(isUpdateDeferred()).toBe(false);
+    });
+
+    it('stays while the old call is left for the new one', async () => {
+      const join = beginJoin({ kind: 'user', channelId: 'ch-2' })!;
+      await leaveVoiceChannel(createMockDeps(), { keepPendingJoin: true });
+      expect(isUpdateDeferred()).toBe(true);
+      endJoin(join);
+      await leaveVoiceChannel(createMockDeps());
+      expect(isUpdateDeferred()).toBe(false);
     });
   });
 
