@@ -147,6 +147,7 @@ The **new web design is now the default** for everyone, with a switch back to th
 
 #### Android app
 
+- **Chats you leave while they load no longer come back empty** ("No messages yet"), or stop counting as open while you read them. (#1523)
 - **Mic, camera and screen share come back as you left them** after a dropped connection. (#1467)
 - **Notifications and calls:** Reply and Mark as read work after a failed start, push stays on after a storage error, and incoming calls ring and clear correctly. (#1469)
 - **Settings pages no longer stay on "loading"** when two updates arrive at almost the same time. (#1427)
