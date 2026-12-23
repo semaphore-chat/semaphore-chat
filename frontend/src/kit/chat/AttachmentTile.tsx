@@ -43,6 +43,8 @@ export interface AttachmentTileProps {
   /** The image's own width and height in pixels: the box is sized from them before the picture arrives. */
   width?: number | null;
   height?: number | null;
+  /** A `video` takes its container's whole width at 16:9 (a card of its own), not the message box. */
+  fill?: boolean;
   /**
    * Opens the image (the screen's viewer), asks for a video's or audio's address to play (then give `src`), or
    * downloads the file. Without it the tile is not pressable (a queued file).
@@ -69,8 +71,8 @@ const pressable = (palette: ReturnType<typeof kitTheme>['palette']) => ({
   '&[aria-busy="true"]': { cursor: 'progress' },
 });
 
-const ImageButton = styled('button', { shouldForwardProp: transientProps })<{ $on: Surface; $w: number; $h: number }>(
-  ({ theme, $on, $w, $h }) => {
+const ImageButton = styled('button', { shouldForwardProp: transientProps })<{ $on: Surface; $w: number; $h: number; $fill?: boolean }>(
+  ({ theme, $on, $w, $h, $fill }) => {
     const { palette } = kitTheme(theme);
     return {
       ...pressable(palette),
@@ -78,9 +80,9 @@ const ImageButton = styled('button', { shouldForwardProp: transientProps })<{ $o
       display: 'block',
       padding: 0,
       // The box is fixed before the picture loads (its aspect ratio holds as it shrinks), so the list never shifts.
-      width: `${$w}px`,
+      width: $fill ? '100%' : `${$w}px`,
       maxWidth: '100%',
-      aspectRatio: `${$w} / ${$h}`,
+      aspectRatio: $fill ? '16 / 9' : `${$w} / ${$h}`,
       // A narrow column shrinks the box with its shape, but never under the smallest side (the picture letterboxes).
       minHeight: `${IMAGE_MIN_SIDE}px`,
       overflow: 'hidden',
@@ -137,11 +139,11 @@ const PlayBadge = styled('span')(({ theme }) => {
 });
 
 /** A video playing in its box: the browser's own controls. */
-const VideoBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface; $w: number; $h: number }>(
-  ({ theme, $on, $w, $h }) => ({
-    width: `${$w}px`,
+const VideoBox = styled('div', { shouldForwardProp: transientProps })<{ $on: Surface; $w: number; $h: number; $fill: boolean }>(
+  ({ theme, $on, $w, $h, $fill }) => ({
+    width: $fill ? '100%' : `${$w}px`,
     maxWidth: '100%',
-    aspectRatio: `${$w} / ${$h}`,
+    aspectRatio: $fill ? '16 / 9' : `${$w} / ${$h}`,
     minHeight: `${IMAGE_MIN_SIDE}px`,
     overflow: 'hidden',
     borderRadius: `${tokens.radius.md}px`,
@@ -283,6 +285,7 @@ function Tile({
   onLoadError,
   width,
   height,
+  fill = false,
   onOpen,
   busy = false,
 }: Omit<AttachmentTileProps, 'onRemove' | 'progress' | 'error' | 'onRetry'>): JSX.Element {
@@ -324,7 +327,7 @@ function Tile({
     const box = imageBox(width, height);
     if (src !== undefined) {
       return (
-        <VideoBox $on={on} $w={box.width} $h={box.height}>
+        <VideoBox $on={on} $w={box.width} $h={box.height} $fill={fill}>
           {/* eslint-disable-next-line jsx-a11y/media-has-caption -- a file someone sent has no caption track to give */}
           <video ref={(el) => void (player.current = el)} src={src} poster={poster} controls autoPlay playsInline preload="metadata" aria-label={name} tabIndex={tabIndex ?? 0} />
         </VideoBox>
@@ -340,6 +343,7 @@ function Tile({
         $on={on}
         $w={box.width}
         $h={box.height}
+        $fill={fill}
       >
         {poster !== undefined && !failed && (
           <Picture src={poster} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />

@@ -7,7 +7,7 @@
  * that section, with Back to the list on a phone. Back in the nav (and Escape at compact and wide) leaves settings to
  * where they were opened from, as Discord's settings close.
  */
-import { useEffect, startTransition, type JSX } from 'react';
+import { useEffect, lazy, Suspense, startTransition, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Icon, ListRow, Stack, useScreenEscape, useWidthRange, ESCAPE_PRIORITY } from '../../../kit';
 import { usePrivacySettings } from '../../../data/privacySettings';
@@ -19,6 +19,7 @@ import { AppearanceSection } from './settings/AppearanceSection';
 import { PrivacySection } from './settings/PrivacySection';
 import { SessionsSection } from './settings/SessionsSection';
 import { AppSection } from './settings/AppSection';
+import { SectionSkeleton } from './settings/parts';
 import { useAppSection } from './settings/useAppSection';
 import {
   USER_SETTINGS_PATH,
@@ -29,6 +30,8 @@ import {
   settingsReturnPath,
   userSettingsPath,
 } from './settings/sections';
+
+const ClipsSection = lazy(() => import('./settings/ClipsSection').then((m) => ({ default: m.ClipsSection })));
 
 /**
  * Leaves settings to where they were opened from. With unsaved changes in a section's footer it stays and flags the
@@ -93,6 +96,12 @@ function UserSettingsContent({ params }: LoungeScreenProps): JSX.Element {
   switch (section.id) {
     case 'profile':
       return <ProfileSection />;
+    case 'clips':
+      return (
+        <Suspense fallback={<SectionSkeleton title="Clips" label="Loading clips" />}>
+          <ClipsSection />
+        </Suspense>
+      );
     case 'notifications':
       return <NotificationsSection />;
     case 'voice':

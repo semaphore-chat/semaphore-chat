@@ -329,3 +329,29 @@ describe('ListRow hoverTrailing (Discord’s channel gear)', () => {
     expect(rulesFor(row, ':focus-within [data-row-hover]').some((rule) => rule.style.opacity === '1')).toBe(true);
   });
 });
+
+describe('ListRow hoverReplaces (the inbox’s dismiss over the time)', () => {
+  const row = () =>
+    renderWithKit(
+      <ListRow
+        primary="aiko in #general"
+        href="#m"
+        trailing={<Text variant="meta">10:42</Text>}
+        hoverTrailing={<IconButton icon="X" label="Dismiss" size="sm" />}
+        hoverReplaces
+      />,
+    );
+
+  it('puts the controls in the trailing content’s place, which gives way only where the device hovers', () => {
+    row();
+    const rest = screen.getByText('10:42').closest('[data-row-rest]') as HTMLElement;
+    const slot = screen.getByRole('button', { name: 'Dismiss' }).closest('[data-row-hover]') as HTMLElement;
+    expect(slot.parentElement).toBe(rest.parentElement);
+    const wrapper = screen.getByRole('link').parentElement as HTMLElement;
+    for (const selector of [':hover [data-row-rest]', ':focus-within [data-row-rest]']) {
+      const hidden = rulesFor(wrapper, selector).filter((rule) => rule.style.opacity === '0');
+      expect(hidden.length).toBeGreaterThan(0);
+      expect(hidden.every((rule) => (rule.parentRule as CSSMediaRule | null)?.conditionText?.includes('hover: hover') ?? false)).toBe(true);
+    }
+  });
+});

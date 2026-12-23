@@ -18,6 +18,7 @@ import type { VoiceRoomPerson } from '../../../../data/voiceRoom';
 import { RoomPeople } from './RoomPeople';
 import { RoomTile } from './RoomTile';
 import { RoomUserMenu } from './RoomUserMenu';
+import { CloseOnRouteChange } from '../../pieces/moderation/CloseOnRouteChange';
 
 export interface RoomCallProps {
   name: string;
@@ -59,6 +60,8 @@ interface MenuTarget {
   name: string;
   avatarFileId: string | null;
   deafened: boolean;
+  /** The community the call was in as the menu was asked for. */
+  communityId: string | null;
   /** The row button, or the tile (its wrapper) the right-click opened on: focus returns here. */
   anchor: HTMLElement | null;
   /** A right-click at the cursor; absent for a People row. */
@@ -129,6 +132,7 @@ export function RoomCall({
       name: person.name,
       avatarFileId: person.avatarFileId,
       deafened: person.deafened,
+      communityId,
       anchor,
     });
   const openTileMenu = (tile: StageTile, at: { x: number; y: number }, anchor: HTMLElement | null) =>
@@ -137,6 +141,7 @@ export function RoomCall({
       name: tile.name,
       avatarFileId: tile.avatarFileId,
       deafened: tile.deafened,
+      communityId,
       anchor,
       point: at,
     });
@@ -237,6 +242,7 @@ export function RoomCall({
         sideOpen={open}
         onSideClose={() => setOpen(false)}
       />
+      {menuOpen && <CloseOnRouteChange onChange={() => setMenu(null)} />}
       {menuOpen && menu !== null && (
         <RoomUserMenu
           key={`${menu.identity}:${menu.point ? 'point' : 'anchor'}`}
@@ -244,7 +250,7 @@ export function RoomCall({
           identity={menu.identity}
           name={menu.name}
           avatarFileId={menu.avatarFileId}
-          communityId={communityId}
+          communityId={menu.communityId}
           deafened={menu.deafened}
           anchor={menu.anchor}
           point={menu.point}
