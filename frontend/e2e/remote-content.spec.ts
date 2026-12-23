@@ -98,7 +98,7 @@ for (const shell of ['classic', 'lounge'] as const) {
     const world = await loungeWorld(request);
     const ids = await seed(request, world);
     await setLoadRemoteContent(request, world.member.token, false);
-    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP);
+    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP, shell === 'lounge' ? undefined : 'classic');
     try {
       const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
       await decorateMessages(page, ids);
@@ -119,7 +119,7 @@ for (const shell of ['classic', 'lounge'] as const) {
     const world = await loungeWorld(request);
     const ids = await seed(request, world);
     await setLoadRemoteContent(request, world.member.token, true);
-    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP);
+    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP, shell === 'lounge' ? undefined : 'classic');
     try {
       const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
       await page.route(/remote-e2e\.test\/|media\.giphy\.com\//, (route) =>
@@ -146,7 +146,7 @@ for (const shell of ['classic', 'lounge'] as const) {
     const ids = await seed(request, world);
     // The setting is ON: only the withheld "not known yet" state keeps the pictures back.
     await setLoadRemoteContent(request, world.member.token, true);
-    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP);
+    const { context, page } = await openSession(browser, world.member, shell === 'lounge' ? PHONE : DESKTOP, shell === 'lounge' ? undefined : 'classic');
     try {
       const otherHosts = recordOtherHosts(page, new URL(baseURL!).origin);
       await page.route(/remote-e2e\.test\/|media\.giphy\.com\//, (route) =>

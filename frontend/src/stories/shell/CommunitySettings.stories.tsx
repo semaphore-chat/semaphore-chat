@@ -689,16 +689,22 @@ export const ChannelEditNameOnly = settingsStory('channels', {
 });
 
 /** The channel's permissions changed under the editor: the draft stays, and it says what is saved now. */
-function channelConflictStory(theirs: unknown[], roles = STORY_ROLES) {
-  // The first load is Normal; after the refused save the stored set is `theirs`.
+function channelConflictStory(theirs: unknown[] | 'same', roles = STORY_ROLES) {
+  // The first load is Normal; after the refused save the stored set is `theirs` ('same': what the save sent).
   let moved = false;
+  let sent: { preset: string; overwrites: unknown[] } | null = null;
   return channelStory('channels', {
     handlers: [
       http.get(`/api/roles/community/${LOUNGE_COMMUNITY_ID}`, () => HttpResponse.json({ communityId: LOUNGE_COMMUNITY_ID, roles })),
       http.get('/api/channels/:id/overwrites', ({ params }) =>
-        HttpResponse.json({ channelId: params.id, preset: moved ? 'CUSTOM' : 'NORMAL', overwrites: moved ? theirs : [], revision: moved ? 'r2' : 'r1' }),
+        HttpResponse.json({
+          channelId: params.id,
+          ...(!moved ? { preset: 'NORMAL', overwrites: [] } : theirs === 'same' ? sent : { preset: 'CUSTOM', overwrites: theirs }),
+          revision: moved ? 'r2' : 'r1',
+        }),
       ),
-      http.put('/api/channels/:id/overwrites', () => {
+      http.put('/api/channels/:id/overwrites', async ({ request }) => {
+        sent = (await request.json()) as typeof sent;
         moved = true;
         return HttpResponse.json({ statusCode: 409, message: 'Changed' }, { status: 409 });
       }),
@@ -719,6 +725,9 @@ function channelConflictStory(theirs: unknown[], roles = STORY_ROLES) {
 }
 export const ChannelEditConflict = channelConflictStory(CUSTOM_OVERWRITES);
 
+/** Someone else saved the very thing this user picked: nothing left to save. */
+export const ChannelEditConflictNothingLeft = channelConflictStory('same');
+
 const LONG_ROLES = Array.from({ length: 9 }, (_, i) => ({
   ...STORY_ROLES[0],
   id: `r-long-${i}`,
@@ -731,6 +740,30 @@ export const ChannelEditConflictLongSet = channelConflictStory(
   [...STORY_ROLES, ...LONG_ROLES],
 );
 ChannelEditConflictLongSet.meta = { viewports: ['phone'] };
+
+/** A stored entry names a role the list does not have yet: Save is off, and says why. */
+export const ChannelEditRoleLoading = channelStory('channels', {
+  handlers: [
+    http.get('/api/channels/:id/overwrites', ({ params }) =>
+      HttpResponse.json({
+        channelId: params.id,
+        preset: 'CUSTOM',
+        overwrites: [{ targetType: 'ROLE', roleId: 'r-new', allow: [], deny: ['CREATE_REACTION'] }],
+        revision: 'r1',
+      }),
+    ),
+  ],
+  clicks: () => [
+    ...rowAction('Edit #general', '#general', 'Edit channel'),
+    wait(300),
+    click('[role="tab"]', 'Permissions'),
+    () => {
+      const option = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] label')).find((label) => label.textContent?.startsWith('Read-only'));
+      option?.click();
+      return option !== undefined;
+    },
+  ],
+});
 
 /** Private channels: the first private channel's members, Remove on each, Add members. */
 export const PrivateChannels = channelStory('private-channels');
@@ -878,10 +911,28 @@ const rolesStory = (options: StoryOptions = {}) =>
     handlers: [...(options.handlers ?? []), rolesMembersHandler(), rolesHandler(), roleHoldersHandler()],
   });
 
+/** What a member's More menu asks before offering kick, time out and ban (`useMemberModeration`). */
+const moderationTargetHandlers = [
+  http.get(`/api/membership/community/${LOUNGE_COMMUNITY_ID}/user/:userId`, ({ params }) =>
+    HttpResponse.json(
+      roleMember(person(String(params.userId), String(params.userId).replace('u-', '')), MEMBER_ROLE_IDS[String(params.userId)] ?? ['r-member']),
+    ),
+  ),
+  // Another person's account only: `/users/profile` is your own and stays with the scenario's handler.
+  http.get('/api/users/:userId', ({ params }) =>
+    params.userId === 'profile' ? undefined : HttpResponse.json(account(String(params.userId), String(params.userId).replace('u-', ''))),
+  ),
+  http.get('/api/moderation/timeout-status/:communityId/:userId', ({ params }) =>
+    HttpResponse.json({ isTimedOut: params.userId === 'u-gracie' }),
+  ),
+  // The list decides whether a row you don't outrank has anything to offer.
+  http.get('/api/moderation/timeouts/:communityId', () => HttpResponse.json([{ id: 't-gracie', userId: 'u-gracie' }])),
+];
+
 const membersStory = (options: StoryOptions = {}) =>
   settingsStory('members', {
     ...options,
-    handlers: [...(options.handlers ?? []), roleOfMemberHandler(), accountsHandler(NEW_ACCOUNTS)],
+    handlers: [...(options.handlers ?? []), roleOfMemberHandler(), accountsHandler(NEW_ACCOUNTS), ...moderationTargetHandlers],
   });
 
 /** A row's own action, or its phone menu's item: the second step passes once a dialog is open. */
@@ -1011,8 +1062,32 @@ export const MemberAddError = membersStory({ handlers: [failing('/api/users/sear
 export const MembersPhoneMenu = membersStory({ clicks: () => [click('button', 'More for Samira')] });
 MembersPhoneMenu.meta = { viewports: ['phone'] };
 
-/** Remove someone: the question. */
-export const MemberRemove = membersStory({ clicks: () => [click('button', 'More for Samira'), wait(200), click('[role="menuitem"]', 'Remove from community')] });
+/** Remove someone, for who may not Kick (who may, removes by kicking): the question. */
+export const MemberRemove = membersStory({
+  actions: ADMIN.filter((action) => action !== 'KICK_USER'),
+  clicks: () => [click('button', 'More for dropbear'), wait(200), click('[role="menuitem"]', 'Remove from community')],
+});
+
+/** Someone below you: Kick, Time out and Ban under the other actions. */
+export const MembersModerationMenu = membersStory({ clicks: () => [click('button', 'More for dropbear')] });
+
+/** Someone timed out: Remove timeout stands in for Time out. */
+export const MembersTimedOutMenu = membersStory({ clicks: () => [click('button', 'More for Gracie Abernathy')] });
+
+/** Only the timeout permission, and someone of your rank who is timed out: their row releases them. */
+export const MembersReleaseOnlyMenu = membersStory({
+  actions: ['TIMEOUT_USER'],
+  handlers: [
+    membersHandler([roleMember(person(me.id, 'alexk', 'Alex Kim'), ['r-admin', 'r-member']), roleMember(person('u-gracie', 'gracie', 'Gracie Abernathy'), ['r-admin', 'r-member'])]),
+  ],
+  clicks: () => [click('button', 'More for Gracie Abernathy')],
+});
+
+/** The dialog's own chunk loads on the first moderation action. */
+const dialogShown: DriverStep = () => document.querySelector('[role="dialog"] textarea') !== null;
+
+/** Ban someone: the reason and whether it ends. */
+export const MemberBan = membersStory({ clicks: () => [click('button', 'More for dropbear'), wait(500), click('[role="menuitem"]', 'Ban'), dialogShown] });
 
 // ---------------------------------------------------------------------------------------------------------------
 // Part 4: Custom emoji, Soundboard, Mention groups and Moderation (M2)

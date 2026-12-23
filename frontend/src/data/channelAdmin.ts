@@ -353,8 +353,8 @@ export interface ChannelPresetData {
   /** For a public channel: how many on its list would stay if it were made private. Absent from older servers. */
   keptOnListCount?: number;
   refetch(): void;
-  /** Loads the stored set again; null when that fails. */
-  reload(): Promise<PresetBase | null>;
+  /** Loads the stored set and the roles again; null when that fails. */
+  reload(): Promise<(PresetBase & { roles: PresetRole[] }) | null>;
 }
 
 /** The stored preset an editor's draft started from, with its revision. */
@@ -372,6 +372,8 @@ export const asRows = (overwrites: readonly ChannelOverwriteDto[]) => overwrites
 
 const NO_ROLES: PresetRole[] = [];
 const NO_OVERWRITES: ChannelOverwriteDto[] = [];
+const presetRoles = (roles: readonly PresetRole[]): PresetRole[] =>
+  roles.map((role) => ({ id: role.id, name: role.name, position: role.position, actions: role.actions }));
 
 /** What the Permissions tab needs: the community's roles, the user's rank and actions, and the stored preset. */
 export function useChannelPresetData(communityId: string, channelId: string, { enabled = true }: { enabled?: boolean } = {}): ChannelPresetData {
@@ -382,7 +384,7 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
   const overwritesQuery = useQuery({ ...channelPermissionsControllerGetOverwritesOptions({ path: { id: channelId } }), enabled });
 
   const roles = useMemo<PresetRole[]>(
-    () => rolesQuery.data?.roles.map((role) => ({ id: role.id, name: role.name, position: role.position, actions: role.actions })) ?? NO_ROLES,
+    () => (rolesQuery.data ? presetRoles(rolesQuery.data.roles) : NO_ROLES),
     [rolesQuery.data],
   );
   const mine = mineQuery.data?.roles;
@@ -413,11 +415,13 @@ export function useChannelPresetData(communityId: string, channelId: string, { e
     void refetchOverwrites();
   }, [refetchRoles, refetchMine, refetchOverwrites]);
   const reload = useCallback(async () => {
-    const { data, isError } = await refetchOverwrites();
-    if (isError || !data) return null;
+    const [{ data, isError }, list] = await Promise.all([refetchOverwrites(), refetchRoles()]);
+    if (isError || !data || list.isError || !list.data) return null;
     const rows = asRows(data.overwrites);
-    return { stored: { ...detectEditorPreset(rows, roles, actor), saved: data.preset }, revision: data.revision, isPrivate: data.isPrivate, rows };
-  }, [refetchOverwrites, roles, actor]);
+    const now = presetRoles(list.data.roles);
+    const stored = { ...detectEditorPreset(rows, now, actor), saved: data.preset };
+    return { stored, revision: data.revision, isPrivate: data.isPrivate, rows, roles: now };
+  }, [refetchOverwrites, refetchRoles, actor]);
   return {
     status,
     roles,

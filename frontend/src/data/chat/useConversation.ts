@@ -49,6 +49,8 @@ export interface Conversation {
   me: string;
   /** Oldest first, as the list core renders them. */
   orderedMessages: Message[];
+  /** The loaded window ends at the newest message: not a jump to an older one, nor a window trimmed far from it. */
+  reachesPresent: boolean;
   isLoading: boolean;
   error: unknown;
   listRef: RefObject<MessageListCoreHandle | null>;
@@ -177,6 +179,7 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
   return {
     me,
     orderedMessages,
+    reachesPresent: mode === 'anchored' ? !hasNewer : !isDetachedFromPresent,
     isLoading,
     error,
     listRef,

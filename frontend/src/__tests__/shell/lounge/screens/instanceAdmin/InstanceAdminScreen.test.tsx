@@ -5,6 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { screen } from '@testing-library/react';
+import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../../../test-utils';
 import { KitProvider } from '../../../../../kit';
 import {
@@ -28,6 +29,10 @@ const render = (ui: ReactNode, path = '/admin') =>
     { routerProps: { initialEntries: [path] } },
   );
 
+function LocationProbe() {
+  return <p data-testid="location">{useLocation().pathname}</p>;
+}
+
 describe('InstanceAdminScreen', () => {
   it('lists only the pages the user may open', () => {
     access.mockReturnValue({ ...instanceAdminAccess(new Set(['READ_INSTANCE_INVITE'])), ready: true });
@@ -36,6 +41,23 @@ describe('InstanceAdminScreen', () => {
     expect(screen.getByRole('button', { name: 'Invites' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Users' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Roles' })).toBeNull();
+  });
+
+  it('links an admin to the Debug page, and nobody else', async () => {
+    access.mockReturnValue({ ...instanceAdminAccess(new Set(['READ_INSTANCE_INVITE'])), ready: true });
+    const { user, unmount } = render(
+      <>
+        <instanceAdminScreen.Nav params={{}} />
+        <LocationProbe />
+      </>,
+    );
+    await user.click(screen.getByRole('button', { name: 'Debug' }));
+    expect(screen.getByTestId('location')).toHaveTextContent('/admin/debug');
+    unmount();
+
+    access.mockReturnValue({ ...instanceAdminAccess(new Set()), ready: true });
+    render(<instanceAdminScreen.Nav params={{}} />);
+    expect(screen.queryByRole('button', { name: 'Debug' })).toBeNull();
   });
 
   it('shows the dashboard only with its permission, and says so without it', () => {

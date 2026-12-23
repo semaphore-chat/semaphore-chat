@@ -772,6 +772,8 @@ function role(
     createdAt: at('09:00', custom?.createdDaysAgo ?? COMMUNITY_AGE_DAYS),
     isDefault: !custom,
     position,
+    colour: null,
+    hoist: false,
   };
 }
 

@@ -38,6 +38,19 @@ async fn with_channels() -> Rig {
     rig
 }
 
+/// [`with_channels`], with whose member list `TEXT_A` shows known too: `channel_members` reads
+/// nothing before that.
+async fn with_source() -> Rig {
+    let mut rig = with_channels().await;
+    rig.core.member_source(TEXT_A.into());
+    rig.settle().await;
+    assert_ne!(
+        rig.core.member_source(TEXT_A.into()),
+        semaphore_core::model::MemberSource::Pending
+    );
+    rig
+}
+
 fn names(rig: &Rig) -> Vec<String> {
     rig.core
         .channels(COMMUNITY.into())
@@ -377,6 +390,27 @@ async fn creating_a_channel_adds_it_once_the_server_agrees() {
     ));
     rig.settle().await;
     assert_eq!(names(&rig).iter().filter(|name| *name == "news").count(), 1);
+}
+
+#[tokio::test]
+async fn a_channel_i_create_reads_the_capabilities_again() {
+    let rig = Rig::new();
+    *rig.backend.capabilities.lock().unwrap() =
+        Some(json!({ "communityId": COMMUNITY, "channels": [] }));
+    let mut rig = rig.signed_in().await;
+    rig.core.channels(COMMUNITY.into());
+    rig.settle().await;
+    let reads = rig.backend.capability_requests.load(Ordering::SeqCst);
+    let new = "00000000-0000-4000-8000-00000000aa09";
+    rig.backend
+        .w4
+        .answer("create_channel", channel_json(new, "news", "TEXT", 2));
+    rig.core
+        .create_channel(COMMUNITY.into(), draft("news", true, 0))
+        .await
+        .unwrap();
+    rig.settle().await;
+    assert!(rig.backend.capability_requests.load(Ordering::SeqCst) > reads);
 }
 
 #[tokio::test]
@@ -954,7 +988,7 @@ async fn private_members_list_add_and_remove() {
 
 #[tokio::test]
 async fn channel_members_join_the_list_with_presence_and_leave_roles_empty() {
-    let mut rig = Rig::new().signed_in().await;
+    let mut rig = with_source().await;
     rig.backend.w4.answer(
         "private_members",
         json!([
@@ -986,7 +1020,7 @@ async fn channel_members_join_the_list_with_presence_and_leave_roles_empty() {
 
 #[tokio::test]
 async fn channel_members_fail_on_403_and_never_fall_back_to_community_members() {
-    let mut rig = Rig::new().signed_in().await;
+    let mut rig = with_source().await;
     rig.backend
         .w4
         .fail_next("private_members", refusal(403, "FORBIDDEN"));
@@ -1006,7 +1040,7 @@ async fn channel_members_fail_on_403_and_never_fall_back_to_community_members() 
 
 #[tokio::test]
 async fn channel_members_fail_when_the_presence_map_fails() {
-    let mut rig = Rig::new().signed_in().await;
+    let mut rig = with_source().await;
     rig.backend.w4.answer(
         "private_members",
         json!([private_member_json("ann", TEXT_A)]),
@@ -1024,7 +1058,7 @@ async fn channel_members_fail_when_the_presence_map_fails() {
 
 #[tokio::test]
 async fn channel_members_read_again_after_a_kick_leave_or_ban() {
-    let mut rig = Rig::new().signed_in().await;
+    let mut rig = with_source().await;
     rig.backend.w4.answer(
         "private_members",
         json!([
@@ -1061,7 +1095,7 @@ async fn channel_members_read_again_after_a_kick_leave_or_ban() {
 
 #[tokio::test]
 async fn a_channel_member_list_reads_again_when_presence_changes() {
-    let mut rig = Rig::new().signed_in().await;
+    let mut rig = with_source().await;
     rig.backend.w4.answer(
         "private_members",
         json!([private_member_json("ann", TEXT_A)]),

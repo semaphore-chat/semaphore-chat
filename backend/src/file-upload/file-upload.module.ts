@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { FileUploadService } from './file-upload.service';
 import { FileUploadController } from './file-upload.controller';
+import { uploadStorage } from './upload-storage';
 import { MulterModule } from '@nestjs/platform-express';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { RolesModule } from '@/roles/roles.module';
@@ -25,7 +26,9 @@ import { MediaDimensionsService } from '@/file/media-dimensions.service';
     MulterModule.registerAsync({
       imports: [ConfigModule],
       useFactory: (configService: ConfigService) => ({
-        dest: configService.get<string>('FILE_UPLOAD_DEST') || './uploads',
+        storage: uploadStorage(
+          configService.get<string>('FILE_UPLOAD_DEST') || './uploads',
+        ),
         // Browsers send a non-ASCII file name as plain UTF-8 in the multipart
         // `filename` parameter; the default decodes it as Latin-1.
         defParamCharset: 'utf8',

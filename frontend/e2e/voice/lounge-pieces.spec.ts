@@ -963,11 +963,10 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       });
     expect(await soundboardTracks(a), "A's soundboard publications").toBe(0);
 
-    // A opens a classic page (with the classic voice bar) and stays there while audio flows. Not a channel tap: on
-    // the fixture (since 10c-1) and on the real route at phone width (since 10c-2b) a text channel opens the Lounge
-    // chat, which keeps the Lounge call bar; /direct-messages is the Lounge inbox since I1a, /friends its Friends page
-    // since I3.
-    await goTo(a.page, '/profile/edit');
+    // A switches this tab to the classic design on another page (with the classic voice bar) and stays there while
+    // audio flows. Every page has a new-design screen, so only the tab's preview opens a classic one.
+    const stage = new URL(a.page.url()).hash.slice(1);
+    await goTo(a.page, '/profile/edit?design=classic');
     await expect(fixture(a.page)).toHaveCount(0, { timeout: 20_000 });
     await expect(classicBar(a.page)).toBeVisible({ timeout: 20_000 });
     await waitForAudioFlow(b, a);
@@ -976,7 +975,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     await expectCallUntouched(b, onB, 'A in the classic chat (on B)');
 
     // And back to the Lounge: the stage of the room (the card's join opened it), with its own controls.
-    await a.page.goBack();
+    await goTo(a.page, `${stage}?design=lounge`);
     await expect(roomControls(a.page)).toBeVisible({ timeout: 20_000 });
     await expect(callBar(a.page)).toHaveCount(0);
     await waitForAudioFlow(b, a);
@@ -1220,6 +1219,13 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
     // As above: a missing headless capture is soft, and nothing runs on.
     expect.soft(sharing, "the stage's Share started A's screen share (headless capture)").toBe(true);
     if (!sharing) return;
+    // The watch hook subscribes only to publications B already has: A publishing it is not yet B seeing it.
+    await expect
+      .poll(async () => (await getSubscriptionState(b, a.identity))?.screenShare.published ?? false, {
+        timeout: 15_000,
+        message: 'B sees A\'s share',
+      })
+      .toBe(true);
     await watchScreenShareOf(b, a.identity);
     await waitForVideoFlow(b, a, 'screenshare');
     expect(await subscribedTo(b, a), 'B watches A\'s share').toBe(true);

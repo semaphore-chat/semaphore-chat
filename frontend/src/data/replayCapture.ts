@@ -1,0 +1,233 @@
+/**
+ * Capturing a replay: the choices (how much, where to), the channel and DM lists, and the request itself (library,
+ * channel, DM or download). Shared by the classic `CaptureReplayModal` and the new design's capture dialog; what the
+ * clip does afterwards is `replayClipJobs`.
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useMutation, useQuery } from '@tanstack/react-query';
+import {
+  channelsControllerFindAllForCommunityOptions,
+  directMessagesControllerFindUserDmGroupsOptions,
+} from '../api-client/@tanstack/react-query.gen';
+import { livekitControllerCaptureReplayAsync } from '../api-client/sdk.gen';
+import type { LivekitControllerCaptureReplayAsyncData } from '../api-client/types.gen';
+import {
+  callReplayApi,
+  isAbortError,
+  replayErrorMessage,
+  replayFileExtension,
+  retryOnceIfReplayBusy,
+  ReplayHttpError,
+} from '../utils/replayRequest';
+import { downloadBlob } from '../utils/format';
+import { getApiUrl } from '../config/env';
+import { getAccessToken } from '../utils/tokenService';
+import { showNotice } from '../contexts/noticeChannel';
+import type { Channel } from '../types/channel.type';
+import type { DirectMessageGroup } from '../types/direct-message.type';
+import { logger } from '../utils/logger';
+import { addClipJob } from './replayClipJobs';
+
+export type ReplayMinutes = 1 | 2 | 5 | 10;
+export type ReplayDestination = 'library' | 'channel' | 'dm' | 'download';
+
+export const DURATION_PRESETS: readonly { minutes: ReplayMinutes; label: string; estimatedSizeMB: number }[] = [
+  { minutes: 1, label: '1 min', estimatedSizeMB: 45 },
+  { minutes: 2, label: '2 min', estimatedSizeMB: 90 },
+  { minutes: 5, label: '5 min', estimatedSizeMB: 225 },
+  { minutes: 10, label: '10 min', estimatedSizeMB: 450 },
+];
+
+export interface UseReplayCaptureOptions {
+  /** The dialog is open: opening resets the choices, closing aborts the request in flight. */
+  open: boolean;
+  /** Whose text channels "Share to channel" lists. */
+  communityId: string | undefined;
+  onClose(): void;
+}
+
+export function useReplayCapture({ open, communityId, onClose }: UseReplayCaptureOptions) {
+  const [duration, setDuration] = useState<ReplayMinutes>(5);
+  const [destination, setDestination] = useState<ReplayDestination>('library');
+  const [channelId, setChannelId] = useState('');
+  const [dmGroupId, setDmGroupId] = useState('');
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [customTrim, setCustomTrim] = useState(false);
+  const [range, setRange] = useState<{ start: number; end: number }>({ start: 0, end: 60 });
+  // the preview snapshot the custom range refers to
+  const [snapshotId, setSnapshotId] = useState<string | null>(null);
+
+  // A busy server (503) says when to come back: show it, then retry once.
+  const onBusy = useCallback((message: string) => showNotice(message, 'info'), []);
+  // The request in flight (with its busy wait); closing the dialog aborts it,
+  // so nothing is saved, posted or downloaded after the user has left.
+  const requestRef = useRef<AbortController | null>(null);
+  const newRequest = () => {
+    requestRef.current?.abort();
+    requestRef.current = new AbortController();
+    return requestRef.current.signal;
+  };
+  useEffect(() => {
+    if (!open) requestRef.current?.abort();
+  }, [open]);
+  useEffect(() => () => requestRef.current?.abort(), []);
+
+  const { mutateAsync: captureReplayAsync, isPending: isCapturing } = useMutation({
+    mutationFn: ({ body, signal }: Pick<LivekitControllerCaptureReplayAsyncData, 'body'> & { signal: AbortSignal }) =>
+      callReplayApi(() => livekitControllerCaptureReplayAsync({ body, signal }), onBusy, { signal }),
+  });
+
+  const changeRange = useCallback((start: number, end: number) => {
+    setRange({ start, end });
+  }, []);
+
+  // Reset all state when the dialog opens
+  useEffect(() => {
+    if (open) {
+      setDuration(5);
+      setDestination('library');
+      setChannelId('');
+      setDmGroupId('');
+      setCustomTrim(false);
+      setRange({ start: 0, end: 60 });
+      setSnapshotId(null);
+    }
+  }, [open]);
+
+  const channelsQuery = useQuery({
+    ...channelsControllerFindAllForCommunityOptions({ path: { communityId: communityId || '' } }),
+    enabled: !!communityId && destination === 'channel',
+  });
+  const dmsQuery = useQuery({
+    ...directMessagesControllerFindUserDmGroupsOptions(),
+    enabled: destination === 'dm',
+  });
+  // Text channels only (no VOICE channels)
+  const textChannels: Channel[] = channelsQuery.data?.filter((ch: Channel) => ch.type !== 'VOICE') || [];
+  const dms: DirectMessageGroup[] = dmsQuery.data ?? [];
+
+  // Downloads the replay via blob (with authentication). The file type
+  // follows the response: MP4 for an H.264 share, WebM for an older one.
+  const downloadReplay = async (url: string, signal: AbortSignal) => {
+    const token = getAccessToken();
+    if (!token) {
+      throw new Error('Not authenticated');
+    }
+
+    const response = await retryOnceIfReplayBusy(
+      () => fetch(getApiUrl(url), { headers: { Authorization: `Bearer ${token}` }, signal }),
+      (r) => r,
+      onBusy,
+      { signal },
+    );
+
+    if (!response.ok) {
+      throw await ReplayHttpError.from(response);
+    }
+
+    const extension = replayFileExtension(response.headers.get('Content-Type'));
+    const blob = await response.blob();
+    if (signal.aborted) return;
+    const blobUrl = URL.createObjectURL(blob);
+
+    try {
+      downloadBlob(blobUrl, `replay-${Date.now()}.${extension}`);
+    } finally {
+      // Always clean up blob URL to prevent memory leaks
+      URL.revokeObjectURL(blobUrl);
+    }
+  };
+
+  const capture = async () => {
+    const signal = newRequest();
+    try {
+      // Validate destination-specific fields
+      if (destination === 'channel' && !channelId) {
+        showNotice('Please select a channel', 'error');
+        return;
+      }
+      if (destination === 'dm' && !dmGroupId) {
+        showNotice('Please select a DM conversation', 'error');
+        return;
+      }
+
+      // Handle download-only (streaming with blob download)
+      if (destination === 'download') {
+        setIsDownloading(true);
+        try {
+          // A trim downloads the same range it would cut into a clip; the
+          // server ignores the preset when a range is sent.
+          const query = customTrim
+            ? `startSeconds=${range.start}&endSeconds=${range.end}`
+            : `durationMinutes=${duration}`;
+          await downloadReplay(`/livekit/replay/stream?${query}`, signal);
+          if (signal.aborted) return;
+          showNotice('Replay clip downloaded successfully!', 'success');
+          onClose();
+        } catch (error) {
+          if (isAbortError(error) || signal.aborted) return;
+          logger.error('Failed to download replay:', error);
+          showNotice(replayErrorMessage(error, 'Failed to download replay clip'), 'error');
+        } finally {
+          setIsDownloading(false);
+        }
+        return;
+      }
+
+      // Handle library/channel/DM saving
+      const captureRequest = customTrim
+        ? {
+            startSeconds: range.start,
+            endSeconds: range.end,
+            destination: destination as 'library' | 'channel' | 'dm',
+            ...(destination === 'channel' && { targetChannelId: channelId }),
+            ...(destination === 'dm' && { targetDirectMessageGroupId: dmGroupId }),
+          }
+        : {
+            durationMinutes: duration,
+            destination: destination as 'library' | 'channel' | 'dm',
+            ...(destination === 'channel' && { targetChannelId: channelId }),
+            ...(destination === 'dm' && { targetDirectMessageGroupId: dmGroupId }),
+          };
+
+      const { jobId } = await captureReplayAsync({
+        body: {
+          ...captureRequest,
+          ...(customTrim && snapshotId && { snapshotId }),
+        },
+        signal,
+      });
+      addClipJob(jobId);
+      showNotice("Making your clip. We'll let you know when it's saved.", 'info');
+      onClose();
+    } catch (error: unknown) {
+      if (isAbortError(error) || signal.aborted) return;
+      logger.error('Failed to capture replay:', error);
+      showNotice(replayErrorMessage(error, 'Failed to capture replay'), 'error');
+    }
+  };
+
+  return {
+    duration,
+    setDuration,
+    destination,
+    setDestination,
+    channelId,
+    setChannelId,
+    dmGroupId,
+    setDmGroupId,
+    customTrim,
+    setCustomTrim,
+    range,
+    setRange: changeRange,
+    snapshotId,
+    setSnapshotId,
+    textChannels,
+    channelsLoading: channelsQuery.isLoading,
+    dms,
+    dmsLoading: dmsQuery.isLoading,
+    isCapturing,
+    isDownloading,
+    capture,
+  };
+}

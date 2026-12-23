@@ -256,6 +256,7 @@ async fn attached_and_left_reopens_without_a_request() {
         assert_eq!(requests(&rig), asked);
         let expected = row.map_or(Landing::Newest, |id| unread_at(&rig, id));
         assert_eq!(one_landing(&events), expected);
+        assert!(has_reset(&events), "a new list gets the rows");
     }
 }
 

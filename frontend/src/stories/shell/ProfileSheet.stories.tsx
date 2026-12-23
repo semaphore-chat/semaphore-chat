@@ -85,7 +85,22 @@ const ROLES: Record<string, ReturnType<typeof role>[]> = {
   ],
 };
 
+const publicClip = (i: number) => ({
+  id: `clip-${i}`,
+  fileId: `file-${i}`,
+  channelId: null,
+  durationSeconds: 45 * i,
+  isPublic: true,
+  capturedAt: '2026-03-05T15:30:00Z',
+  downloadUrl: `/file/file-${i}`,
+  sizeBytes: 18_000_000 * i,
+  filename: `replay-${i}.mp4`,
+});
+
 const handlers = (friend: Friend): HttpHandler[] => [
+  http.get('/api/livekit/clips/user/:userId', ({ params }) =>
+    HttpResponse.json(params.userId === 'u-aiko' ? [publicClip(1), publicClip(2)] : []),
+  ),
   // Their member entry never answers: the skeleton stays (the profile has loaded).
   http.get('/api/membership/community/:communityId/user/u-slow-member', async () => {
     await delay('infinite');

@@ -12,6 +12,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.semaphorechat.android.kit.collectOnMain
 import app.semaphorechat.android.screens.AddFriendActions
 import app.semaphorechat.android.screens.AddFriendSheet
@@ -20,6 +22,7 @@ import app.semaphorechat.android.screens.FriendConfirmDialog
 import app.semaphorechat.android.screens.FriendsActions
 import app.semaphorechat.android.screens.FriendsData
 import app.semaphorechat.android.screens.FriendsScreen
+import app.semaphorechat.android.screens.FriendsTab
 import app.semaphorechat.android.screens.Load
 import app.semaphorechat.android.screens.ProfileFriendActions
 import app.semaphorechat.android.screens.ProfileFriendButtons
@@ -35,6 +38,8 @@ fun FriendsHost(model: AppModel, onAddFriend: () -> Unit, onOpenProfile: (String
     val store = model.store.friends
     LaunchedEffect(Unit) { model.store.watchFriends() }
     val friends by store.model.collectOnMain()
+    val context = LocalContext.current
+    FriendRequestsSeenEffect(friends.tab) { AndroidNotifier(context).friendRequestsSeen() }
     val messaging = remember { model.messagePersonStore() }
     val actions = remember(store) {
         FriendsActions(
@@ -53,6 +58,15 @@ fun FriendsHost(model: AppModel, onAddFriend: () -> Unit, onOpenProfile: (String
         )
     }
     FriendsScreen(friends, actions)
+}
+
+/** Calls [seen] each time the app is resumed with the Pending tab showing, and when it is picked. */
+@Composable
+internal fun FriendRequestsSeenEffect(tab: FriendsTab, seen: () -> Unit) {
+    if (tab == FriendsTab.Pending) LifecycleResumeEffect(Unit) {
+        seen()
+        onPauseOrDispose {}
+    }
 }
 
 /** Add friend's sheet, over the Friends screen. */

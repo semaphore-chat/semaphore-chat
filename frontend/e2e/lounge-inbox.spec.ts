@@ -57,7 +57,7 @@ async function inboxWorld(request: APIRequestContext): Promise<InboxWorld> {
 
 async function memberNotifications(request: APIRequestContext, token: string) {
   const res = await request.get(`${API_BASE}/notifications?limit=50`, { headers: { Authorization: `Bearer ${token}` } });
-  return ((await res.json()) as { notifications: Array<{ id: string; type: string; read: boolean; channelId: string | null }> }).notifications;
+  return ((await res.json()) as { notifications: Array<{ id: string; type: string; read: boolean; dismissed: boolean; channelId: string | null }> }).notifications;
 }
 
 async function mentionCount(request: APIRequestContext, token: string, channelId: string) {
@@ -210,6 +210,38 @@ test.describe('The Lounge inbox', () => {
       await expect(row).not.toHaveAccessibleName(/unread/, EVENTUAL);
       await expect(inbox(page).getByRole('button', { name: 'Mark all read' })).toBeDisabled();
       await shot(page, testInfo, 'i1-mentions-after-reading-channel');
+    } finally {
+      await context.close();
+    }
+  });
+
+  test('a mention is marked read, then dismissed, from its row without opening it; another tab follows', async ({ browser, request }, testInfo) => {
+    const world = await inboxWorld(request);
+    const { context, page } = await openSession(browser, world.member, WIDE);
+    try {
+      await openInbox(page, '/notifications');
+      const other = await context.newPage();
+      await openInbox(other, '/notifications');
+      const mention = (on: Page) => inbox(on).getByRole('link', { name: new RegExp(`^${escapeRe(world.ownerName)} in #lobby`) });
+      await expect(mention(page)).toHaveAccessibleName(/unread/, EVENTUAL);
+      await expect(mention(other)).toHaveAccessibleName(/unread/, EVENTUAL);
+
+      await mention(page).hover();
+      await shot(page, testInfo, 'i1-mention-hover-actions');
+      await inbox(page).getByRole('button', { name: 'Mark as read' }).click();
+      await expect(mention(page)).not.toHaveAccessibleName(/unread/);
+      await expect(tab(page, 'Mentions')).toHaveText(/^Mentions$/);
+      await expect(page).toHaveURL(/#\/notifications/);
+      await expect(mention(other)).not.toHaveAccessibleName(/unread/, EVENTUAL);
+      await expect(tab(other, 'Mentions')).toHaveText(/^Mentions$/, EVENTUAL);
+
+      await mention(page).hover();
+      await inbox(page).getByRole('button', { name: 'Dismiss' }).click();
+      await expect(mention(page)).toHaveCount(0);
+      await expect(mention(other)).toHaveCount(0, EVENTUAL);
+      await expect
+        .poll(async () => (await memberNotifications(request, world.member.token)).filter((n) => n.channelId === world.c1.lobbyId && !n.dismissed).length, EVENTUAL)
+        .toBe(0);
     } finally {
       await context.close();
     }

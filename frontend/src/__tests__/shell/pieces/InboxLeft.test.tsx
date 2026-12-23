@@ -7,15 +7,22 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { ReactNode } from 'react';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { ThemeProvider, createTheme } from '@mui/material/styles';
 import { MemoryRouter, useLocation } from 'react-router-dom';
 import { http, HttpResponse } from 'msw';
 import { server } from '../../msw/server';
 import { createTestQueryClient } from '../../test-utils';
+import {
+  notificationsControllerGetNotificationsQueryKey,
+  notificationsControllerGetUnreadCountQueryKey,
+} from '../../../api-client/@tanstack/react-query.gen';
+import type { NotificationListResponseDto } from '../../../api-client/types.gen';
+import { handleNotificationRead } from '../../../socket-hub/handlers/notificationHandlers';
 import { createTestHubWrapper } from '../../test-utils/wrappers';
 import { createEventBus } from '../../../socket-hub/emitter';
+import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
@@ -87,7 +94,7 @@ interface Setup {
   counts?: unknown[];
 }
 
-const calls = { markRead: [] as string[], markAll: 0 };
+const calls = { markRead: [] as string[], markAll: 0, dismissed: [] as string[] };
 
 function serve({ dms = [dmGracie, dmSquad], notifications = [mentionAiko, dmNotification], counts }: Setup = {}) {
   server.use(
@@ -181,10 +188,200 @@ beforeEach(() => {
   mocks.voiceState = {};
   calls.markRead = [];
   calls.markAll = 0;
+  calls.dismissed = [];
   location = '';
 });
 
 describe('InboxLeft', () => {
+  describe('a mention’s actions', () => {
+    /** The server answers `status`, after the caller has looked at the page. */
+    function hold(path: 'read' | 'dismiss', status = 200) {
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => (release = resolve));
+      server.use(
+        http.post(`${BASE}/api/notifications/:id/${path}`, async ({ params }) => {
+          calls[path === 'read' ? 'markRead' : 'dismissed'].push(String(params.id));
+          await gate;
+          return HttpResponse.json({}, { status });
+        }),
+      );
+      return () => release();
+    }
+    const mentionLink = () => within(inbox()).queryByRole('link', { name: /aiko in #general/ });
+
+    it('Mark as read: the row is read and the counts drop at once, without opening it', async () => {
+      serve();
+      const release = hold('read');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      expect(tab(/^Mentions/)).toHaveTextContent('2');
+      await user.click(within(inbox()).getByRole('button', { name: 'Mark as read' }));
+      await waitFor(() => expect(mentionLink()).not.toHaveAccessibleName(/unread/));
+      expect(tab(/^Mentions/)).toHaveTextContent('1');
+      expect(calls.markRead).toEqual(['n-aiko']);
+      expect(location).toBe('/notifications');
+      release();
+    });
+
+    it('Dismiss: the row goes and the counts drop at once', async () => {
+      serve();
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      await user.click(within(inbox()).getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      expect(tab(/^Mentions/)).toHaveTextContent('1');
+      expect(calls.dismissed).toEqual(['n-aiko']);
+      release();
+    });
+
+    it('a refused dismiss puts the row and the count back and says so', async () => {
+      serve();
+      const release = hold('dismiss', 500);
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      await user.click(within(inbox()).getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      release();
+      expect(await screen.findByText("Couldn't dismiss it")).toBeInTheDocument();
+      await waitFor(() => expect(mentionLink()).toHaveAccessibleName(/unread/));
+      expect(tab(/^Mentions/)).toHaveTextContent('2');
+    });
+
+    it('a refused dismiss puts back only its own row and counts, not what changed meanwhile', async () => {
+      const b = { ...mentionAiko, id: 'n-b', createdAt: ago(20), author: { ...mentionAiko.author, id: 'u-b', username: 'bo' } };
+      serve({ notifications: [mentionAiko, b] });
+      const release = hold('dismiss', 500);
+      const { user, queryClient } = renderInbox('/notifications');
+      await rowLinks();
+      act(() => void queryClient.setQueryData(notificationsControllerGetUnreadCountQueryKey(), { count: 2 }));
+      await user.click(within(inbox()).getAllByRole('button', { name: 'Dismiss' })[0]);
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      // Meanwhile B is read and C arrives; then the server is gone, so no refetch can tidy up after the refusal.
+      const listKey = notificationsControllerGetNotificationsQueryKey();
+      const countKey = notificationsControllerGetUnreadCountQueryKey();
+      const c = { ...mentionAiko, id: 'n-c', createdAt: ago(1), author: { ...mentionAiko.author, id: 'u-c', username: 'cy' } };
+      act(() => {
+        handleNotificationRead({ notificationId: 'n-b' }, queryClient);
+        queryClient.setQueriesData<NotificationListResponseDto>({ queryKey: listKey }, (old) =>
+          old && { ...old, notifications: [c as never, ...old.notifications], total: old.total + 1, unreadCount: old.unreadCount + 1 },
+        );
+        queryClient.setQueryData(countKey, { count: 1 });
+      });
+      server.use(http.get(`${BASE}/api/notifications`, () => HttpResponse.json({}, { status: 500 })));
+      release();
+      expect(await screen.findByText("Couldn't dismiss it")).toBeInTheDocument();
+      const [list] = queryClient.getQueriesData<NotificationListResponseDto>({ queryKey: listKey }).map(([, data]) => data);
+      expect(list?.notifications.map((n) => [n.id, n.read])).toEqual([
+        ['n-c', false],
+        ['n-aiko', false],
+        ['n-b', true],
+      ]);
+      expect(list?.unreadCount).toBe(2);
+      expect(queryClient.getQueryData(countKey)).toEqual({ count: 2 });
+    });
+
+    it('a refused mark as read unreads only its own row', async () => {
+      const b = { ...mentionAiko, id: 'n-b', createdAt: ago(20), author: { ...mentionAiko.author, id: 'u-b', username: 'bo' } };
+      serve({ notifications: [mentionAiko, b] });
+      const release = hold('read', 500);
+      const { user, queryClient } = renderInbox('/notifications');
+      await rowLinks();
+      await user.click(within(inbox()).getAllByRole('button', { name: 'Mark as read' })[0]);
+      const listKey = notificationsControllerGetNotificationsQueryKey();
+      await waitFor(() => expect(mentionLink()).not.toHaveAccessibleName(/unread/));
+      act(() => handleNotificationRead({ notificationId: 'n-b' }, queryClient));
+      server.use(http.get(`${BASE}/api/notifications`, () => HttpResponse.json({}, { status: 500 })));
+      release();
+      expect(await screen.findByText("Couldn't mark it as read")).toBeInTheDocument();
+      const [list] = queryClient.getQueriesData<NotificationListResponseDto>({ queryKey: listKey }).map(([, data]) => data);
+      expect(list?.notifications.map((n) => [n.id, n.read])).toEqual([
+        ['n-aiko', false],
+        ['n-b', true],
+      ]);
+      expect(list?.unreadCount).toBe(1);
+    });
+
+    it('dismissing a mention already read leaves the counts alone', async () => {
+      serve({ notifications: [{ ...mentionAiko, read: true }] });
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      expect(tab(/^Mentions/)).toHaveTextContent('2');
+      await user.click(within(inbox()).getByRole('button', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      expect(tab(/^Mentions/)).toHaveTextContent('2');
+      release();
+    });
+
+    it('dismissing the last mention from the keyboard leaves focus on the tab', async () => {
+      serve();
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      within(inbox()).getByRole('button', { name: 'Dismiss' }).focus();
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      await waitFor(() => expect(tab(/^Mentions/)).toHaveFocus());
+      release();
+    });
+
+    it('dismissing the last mention from its menu leaves focus on the tab', async () => {
+      serve();
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      const [link] = await rowLinks();
+      link.focus();
+      await user.keyboard('{Shift>}{F10}{/Shift}');
+      await user.click(within(await screen.findByRole('menu')).getByRole('menuitem', { name: 'Dismiss' }));
+      await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+      await waitFor(() => expect(tab(/^Mentions/)).toHaveFocus());
+      release();
+    });
+
+    it('with another mention left, focus goes to it', async () => {
+      const b = { ...mentionAiko, id: 'n-b', createdAt: ago(20), author: { ...mentionAiko.author, id: 'u-b', username: 'bo' } };
+      serve({ notifications: [mentionAiko, b] });
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      await rowLinks();
+      within(inbox()).getAllByRole('button', { name: 'Dismiss' })[0].focus();
+      await user.keyboard('{Enter}');
+      await waitFor(() => expect(within(inbox()).getByRole('link', { name: /bo in #general/ })).toHaveFocus());
+      release();
+    });
+
+    it('Shift+F10 on the row opens a menu with both actions', async () => {
+      serve();
+      const release = hold('dismiss');
+      const { user } = renderInbox('/notifications');
+      const [link] = await rowLinks();
+      link.focus();
+      await user.keyboard('{Shift>}{F10}{/Shift}');
+      const menu = await screen.findByRole('menu', { name: 'Actions for aiko in #general' });
+      expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Mark as read', 'Dismiss']);
+      await user.click(within(menu).getByRole('menuitem', { name: 'Dismiss' }));
+      await waitFor(() => expect(mentionLink()).toBeNull());
+      release();
+    });
+
+    it('touch-first: no buttons on the row; a long press opens a sheet', async () => {
+      mockViewport(WIDTH.phone);
+      serve();
+      const release = hold('read');
+      const { user } = renderInbox('/notifications');
+      const [link] = await rowLinks();
+      expect(within(inbox()).queryByRole('button', { name: 'Dismiss' })).toBeNull();
+      fireEvent.pointerDown(link, { pointerType: 'touch', clientX: 5, clientY: 5 });
+      const sheet = await screen.findByRole('dialog', { name: 'aiko in #general' });
+      fireEvent.pointerUp(link, { pointerType: 'touch' });
+      await user.click(within(sheet).getByRole('button', { name: 'Mark as read' }));
+      await waitFor(() => expect(calls.markRead).toEqual(['n-aiko']));
+      expect(location).toBe('/notifications');
+      release();
+    });
+  });
+
   it('All: the tabs with the inbox counts, and conversations and mentions newest first', async () => {
     serve();
     renderInbox();

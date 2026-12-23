@@ -171,6 +171,8 @@ const role = (overrides: Partial<RoleDto> = {}): RoleDto => ({
   id: 'r-mod',
   name: 'Moderator',
   position: 1,
+  colour: null,
+  hoist: false,
   isDefault: false,
   createdAt: AT,
   actions: ['READ_USER', 'BAN_USER', 'DELETE_USER'],

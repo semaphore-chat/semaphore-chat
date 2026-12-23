@@ -1,5 +1,4 @@
-import React, { startTransition, Suspense, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { Suspense, useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { instanceControllerGetPublicSettingsOptions } from '../api-client/@tanstack/react-query.gen';
 import { useCurrentUser } from '../hooks/useCurrentUser';
@@ -31,7 +30,6 @@ import { currentLoungeRoot, renewLoungeRoot } from './loungeRootLazy';
  * the shell kind says `classic` while they show.
  */
 const LoungeShell: React.FC<{ choice: LoungeChoice }> = ({ choice }) => {
-  const navigate = useNavigate();
   const [Root, setRoot] = useState(currentLoungeRoot);
   return (
     <ErrorBoundary
@@ -39,13 +37,10 @@ const LoungeShell: React.FC<{ choice: LoungeChoice }> = ({ choice }) => {
         <ShellKindContext value="classic">
           <NewDesignErrorFallback
             onBack={() => {
-              // This tab goes back to the current design; the next visit to a new-design route gets a fresh load.
-              // Both as transitions: the current screen stays until the old shell's page is ready.
+              // This tab shows the old design on the same page; the next visit to a new-design route gets a fresh
+              // load. The choice is deferred (useShellChoice): this screen stays until the old page is ready.
               renewLoungeRoot();
               setDesignPreview('classic');
-              startTransition(() => {
-                void navigate('/');
-              });
             }}
             onRetry={() => {
               setRoot(() => renewLoungeRoot());
@@ -93,7 +88,7 @@ const AppShell: React.FC = () => {
   const { state: voiceState, actions: voiceActions } = useVoiceConnection();
 
   // Sync theme settings with server (server wins on initial load)
-  useThemeSync();
+  const settingsUnavailable = useThemeSync();
 
   // Attempt to recover voice connection after page refresh. Called here only:
   // each call holds its own "attempted" flag, so a call inside a layout would
@@ -138,8 +133,9 @@ const AppShell: React.FC = () => {
     if (callChannelId) noteVoiceChannels([callChannelId]);
   }, [callChannelId]);
 
-  // Old shell or new: the route, the width and the "new design" setting (or this tab's preview).
-  const choice = useShellChoice();
+  // Old shell or new: the route, the width and the "new design" setting (or this tab's preview). Null on a first
+  // sign-in in this browser, until the account's setting is here.
+  const choice = useShellChoice(settingsUnavailable);
 
   return (
     <LayoutProviders>
@@ -147,8 +143,10 @@ const AppShell: React.FC = () => {
       {/* The call's audio, subscriptions and behaviour, above the shell and
           layout choice: a breakpoint or shell change swaps what is below, never these. */}
       <VoiceSessionLayer>
-        <ShellKindContext value={choice.kind}>
-          {choice.kind === 'classic' ? (
+        <ShellKindContext value={choice?.kind ?? 'classic'}>
+          {choice === null ? (
+            <AppLoadingFallback />
+          ) : choice.kind === 'classic' ? (
             <ClassicShell userData={userData as User | undefined} />
           ) : (
             <LoungeShell choice={choice} />

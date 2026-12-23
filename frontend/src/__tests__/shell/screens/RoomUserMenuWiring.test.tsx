@@ -5,7 +5,8 @@
  */
 import type { JSX } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, useNavigate } from 'react-router-dom';
 import type { StageTile, VoiceStage } from '../../../data/voiceStage';
 import type { VoiceRoomPeople, VoiceRoomPerson } from '../../../data/voiceRoom';
 
@@ -220,5 +221,26 @@ describe('"Mute soundboard" on the stage menu (#1309)', () => {
   it('is not offered in a DM', async () => {
     await open(true);
     expect(screen.queryByRole('checkbox', { name: 'Mute soundboard' })).toBeNull();
+  });
+});
+
+describe('the in-call menu and the route', () => {
+  it('closes when the route changes under it', async () => {
+    let navigateTo: (path: string) => void = () => undefined;
+    function Nav() {
+      const navigate = useNavigate();
+      navigateTo = (path) => void navigate(path);
+      return null;
+    }
+    renderWithKit(
+      <MemoryRouter>
+        <Nav />
+        {renderRoom(stageOf())}
+      </MemoryRouter>,
+    );
+    fireEvent.contextMenu(screen.getByRole('group', { name: 'pri' }), { clientX: 30, clientY: 40 });
+    expect(await screen.findByRole('dialog', { name: 'Options for pri' })).toBeInTheDocument();
+    act(() => navigateTo('/community/c-2/channel/x'));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Options for pri' })).toBeNull());
   });
 });

@@ -50,6 +50,8 @@ const ROLE: RoleDto = {
   isDefault: false,
   createdAt: '2026-01-01T00:00:00.000Z',
   actions: ['BAN_USER'],
+  colour: null,
+  hoist: false,
 };
 
 const m = vi.hoisted(() => ({

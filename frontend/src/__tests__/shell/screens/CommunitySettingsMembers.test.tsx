@@ -1,7 +1,8 @@
 /**
  * Community settings > Members (#848 C4, U3b), with the real SettingsFrame and the server through MSW: the searchable
  * member list with its role tags, each member's More menu and its actions per permission, changing roles, adding
- * someone, and remove / kick / timeout / ban each asking first and reporting a failure.
+ * someone, and remove / kick / timeout / ban each asking first and reporting a failure. Who may be moderated follows
+ * the server's rank rule; the kick, ban and timeout dialogs are `ModerationDialog`'s.
  */
 import React from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -76,6 +77,7 @@ let members: { id: string; userId: string; communityId: string; joinedAt: string
 let failKick: boolean;
 let failAdd: boolean;
 let failSearch: boolean;
+let timedOut: string[];
 let searches: { q: string | null; communityId: string | null }[];
 
 const record = async (request: Request, path: string) => {
@@ -98,6 +100,7 @@ beforeEach(() => {
   failKick = false;
   failAdd = false;
   failSearch = false;
+  timedOut = [];
   searches = [];
   members = [
     memberRow('me', ME, ['r-admin', 'r-member']),
@@ -159,9 +162,18 @@ beforeEach(() => {
       members = members.filter((member) => member.userId !== params.userId);
       return new HttpResponse(null, { status: 204 });
     }),
+    http.get(`${API}/membership/community/c-1/user/:userId`, ({ params }) => {
+      const found = members.find((member) => member.userId === params.userId);
+      return found ? HttpResponse.json(found) : HttpResponse.json({ message: 'Membership not found' }, { status: 404 });
+    }),
+    http.get(`${API}/users/:userId`, ({ params }) => HttpResponse.json(PEOPLE[String(params.userId)])),
+    http.get(`${API}/moderation/timeout-status/:communityId/:userId`, ({ params }) =>
+      HttpResponse.json({ isTimedOut: timedOut.includes(String(params.userId)) }),
+    ),
+    http.get(`${API}/moderation/timeouts/c-1`, () => HttpResponse.json(timedOut.map((userId) => ({ id: `t-${userId}`, userId })))),
     http.post(`${API}/moderation/kick/:communityId/:userId`, async ({ request, params }) => {
       await record(request, `kick/${String(params.userId)}`);
-      if (failKick) return HttpResponse.json({}, { status: 500 });
+      if (failKick) return HttpResponse.json({ statusCode: 403, message: 'Cannot kick a user with equal or higher role' }, { status: 403 });
       members = members.filter((member) => member.userId !== params.userId);
       return HttpResponse.json({ success: true });
     }),
@@ -204,6 +216,7 @@ function renderAt(path: string) {
 }
 
 const memberList = () => screen.getByRole('list', { name: 'Members' });
+const items = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((item) => item.textContent);
 const openMenu = async (name: string) => {
   const button = await screen.findByRole('button', { name: `More for ${name}` });
   button.click();
@@ -239,25 +252,60 @@ describe('Members', () => {
   it('each row’s menu holds the actions the user’s permissions allow', async () => {
     renderAt('/community/c-1/settings/members');
     const menu = await openMenu('Samira');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
-      'Change roles',
-      'Remove from community',
-      'Kick',
-      'Time out',
-      'Ban',
-    ]);
+    // Who may kick removes by kicking: "Remove from community" is for those who may not.
+    await waitFor(() => expect(items(menu)).toEqual(['Change roles', 'Kick', 'Time out', 'Ban']));
+  });
+
+  it('Remove from community is only where Kick is not, never on your rank, yourself or the owner', async () => {
+    communityActions = ['DELETE_MEMBER', 'BAN_USER'];
+    PEOPLE['u-owner'] = { ...user('u-owner', 'olga', 'Olga'), role: 'OWNER' };
+    members = [...members, memberRow('diego', 'u-diego', ['r-admin']), memberRow('owner', 'u-owner', ['r-member'])];
+    const { user: u } = renderAt('/community/c-1/settings/members');
+    const menu = await openMenu('Samira');
+    await waitFor(() => expect(items(menu)).toEqual(['Remove from community', 'Ban']));
+    await u.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    for (const name of ['Alex Kim', 'Diego', 'Olga']) {
+      expect(screen.queryByRole('button', { name: `More for ${name}` }), name).toBeNull();
+    }
+  });
+
+  it('someone timed out who has your rank can be released from their row', async () => {
+    communityActions = ['TIMEOUT_USER'];
+    timedOut = ['u-diego'];
+    members = [...members, memberRow('diego', 'u-diego', ['r-admin'])];
+    renderAt('/community/c-1/settings/members');
+    const menu = await openMenu('Diego');
+    await waitFor(() => expect(items(menu)).toEqual(['Remove timeout']));
+  });
+
+  it('your own row offers no moderation, and nobody of your rank or above does', async () => {
+    members = [...members, memberRow('diego', 'u-diego', ['r-admin'])];
+    const { user } = renderAt('/community/c-1/settings/members');
+    expect(items(await openMenu('Alex Kim'))).toEqual(['Change roles']);
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    const menu = await openMenu('Diego');
+    await waitFor(() => expect(items(menu)).toEqual(['Change roles']));
+  });
+
+  it('someone holding only Time out gets the section’s menu with Time out', async () => {
+    communityActions = ['TIMEOUT_USER'];
+    renderAt('/community/c-1/settings/members');
+    const menu = await openMenu('Samira');
+    await waitFor(() => expect(items(menu)).toEqual(['Time out']));
   });
 
   it('without moderation actions the menu keeps only Change roles and Remove', async () => {
     communityActions = ['UPDATE_MEMBER', 'DELETE_MEMBER'];
     const { unmount } = renderAt('/community/c-1/settings/members');
     let menu = await openMenu('Samira');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Change roles', 'Remove from community']);
+    expect(items(menu)).toEqual(['Change roles', 'Remove from community']);
     unmount();
     communityActions = ['DELETE_MEMBER'];
     renderAt('/community/c-1/settings/members');
     menu = await openMenu('Samira');
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Remove from community']);
+    expect(items(menu)).toEqual(['Remove from community']);
   });
 
   it('Change roles assigns what is turned on and removes what is turned off', async () => {
@@ -276,41 +324,46 @@ describe('Members', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Change roles for Zoë' })).toBeNull());
   });
 
-  it('Remove, Kick, Time out and Ban each ask first and call their endpoint', async () => {
+  it('Remove asks first and calls its endpoint', async () => {
+    communityActions = ['DELETE_MEMBER'];
     const { user } = renderAt('/community/c-1/settings/members');
     await user.click(within(await openMenu('Samira')).getByRole('menuitem', { name: 'Remove from community' }));
-    let dialog = await screen.findByRole('dialog', { name: 'Remove Samira?' });
+    const dialog = await screen.findByRole('dialog', { name: 'Remove Samira?' });
     await user.click(within(dialog).getByRole('button', { name: 'Remove member' }));
     await waitFor(() => expect(requests).toContainEqual({ method: 'DELETE', path: 'membership/u-samira', body: undefined }));
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Samira?' })).toBeNull());
-
-    await user.click(within(await openMenu('dropbear')).getByRole('menuitem', { name: 'Kick' }));
-    dialog = await screen.findByRole('dialog', { name: 'Kick dropbear?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Kick' }));
-    await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'kick/u-dropbear', body: {} }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Kick dropbear?' })).toBeNull());
-
-    await user.click(within(await openMenu('Zoë')).getByRole('menuitem', { name: 'Time out' }));
-    dialog = await screen.findByRole('dialog', { name: 'Time out Zoë?' });
-    expect(dialog).toHaveTextContent("They can't send messages for 10 minutes.");
-    await user.click(within(dialog).getByRole('button', { name: 'Time out' }));
-    await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'timeout/u-zoe', body: { durationSeconds: 600 } }));
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Time out Zoë?' })).toBeNull());
-
-    await user.click(within(await openMenu('Alex Kim')).getByRole('menuitem', { name: 'Ban' }));
-    dialog = await screen.findByRole('dialog', { name: 'Ban Alex Kim?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Ban' }));
-    await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'ban/u-me', body: {} }));
   });
 
-  it('a refused action stays open with the error', async () => {
+  it('Kick, Time out and Ban each ask first and call their endpoint', async () => {
+    const { user } = renderAt('/community/c-1/settings/members');
+    await user.click(await within(await openMenu('dropbear')).findByRole('menuitem', { name: 'Kick' }));
+    let dialog = await screen.findByRole('dialog', { name: 'Kick dropbear' });
+    await user.type(within(dialog).getByRole('textbox', { name: 'Reason (optional)' }), '  spamming  ');
+    await user.click(within(dialog).getByRole('button', { name: 'Kick user' }));
+    await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'kick/u-dropbear', body: { reason: 'spamming' } }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Kick dropbear' })).toBeNull());
+
+    await user.click(await within(await openMenu('Zoë')).findByRole('menuitem', { name: 'Time out' }));
+    dialog = await screen.findByRole('dialog', { name: 'Time out Zoë' });
+    await user.click(within(dialog).getByRole('radio', { name: '1 hour' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Time out user' }));
+    await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'timeout/u-zoe', body: { durationSeconds: 3600 } }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Time out Zoë' })).toBeNull());
+
+    await user.click(await within(await openMenu('Zoë')).findByRole('menuitem', { name: 'Ban' }));
+    dialog = await screen.findByRole('dialog', { name: 'Ban Zoë' });
+    await user.click(within(dialog).getByRole('button', { name: 'Ban user' }));
+    await waitFor(() => expect(requests).toContainEqual({ method: 'POST', path: 'ban/u-zoe', body: {} }));
+  });
+
+  it('a refused action stays open with the server’s words', async () => {
     failKick = true;
     const { user } = renderAt('/community/c-1/settings/members');
-    await user.click(within(await openMenu('Samira')).getByRole('menuitem', { name: 'Kick' }));
-    const dialog = await screen.findByRole('dialog', { name: 'Kick Samira?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Kick' }));
-    expect(await within(dialog).findByText("Couldn't finish that. Try again.")).toBeInTheDocument();
-    expect(screen.getByRole('dialog', { name: 'Kick Samira?' })).toBeInTheDocument();
+    await user.click(await within(await openMenu('Samira')).findByRole('menuitem', { name: 'Kick' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Kick Samira' });
+    await user.click(within(dialog).getByRole('button', { name: 'Kick user' }));
+    expect(await within(dialog).findByText('Cannot kick a user with equal or higher role')).toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Kick Samira' })).toBeInTheDocument();
   });
 
   it('a refused add says why and keeps the sheet open', async () => {

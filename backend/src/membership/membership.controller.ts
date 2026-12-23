@@ -27,6 +27,7 @@ import {
   MembershipResponseDto,
   PaginatedMembershipsResponseDto,
 } from './dto/membership-response.dto';
+import { OnlineMembersDto } from './dto/online-members.dto';
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
@@ -100,6 +101,20 @@ export class MembershipController {
       query || '',
       limit,
     );
+  }
+
+  @Get('/community/:communityId/online')
+  @ApiOkResponse({ type: OnlineMembersDto })
+  @RequiredActions(RbacActions.READ_MEMBER)
+  @RbacResource({
+    type: RbacResourceType.COMMUNITY,
+    idKey: 'communityId',
+    source: ResourceIdSource.PARAM,
+  })
+  findOnline(
+    @Param('communityId', ParseUUIDPipe) communityId: string,
+  ): Promise<OnlineMembersDto> {
+    return this.membershipService.findOnline(communityId);
   }
 
   @Get('/channel/:channelId/viewers')

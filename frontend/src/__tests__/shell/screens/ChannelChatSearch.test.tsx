@@ -115,6 +115,7 @@ function makeConversation(): Conversation {
     me: 'me',
     orderedMessages: [createMessage({ id: 'm-1', channelId: 'ch-1', authorId: 'u-aiko', replyCount: 1, spans: [{ type: SpanType.PLAINTEXT, text: 'the parent' }] })],
     isLoading: false,
+    reachesPresent: true,
     error: null,
     listRef: { current: null },
     list: {
