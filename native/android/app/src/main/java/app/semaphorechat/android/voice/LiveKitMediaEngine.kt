@@ -83,6 +83,8 @@ class LiveKitMediaEngine(
     private val decoder: SoundboardDecoder = PlatformSoundboardDecoder(),
     /** Where [decoder] runs: never the engine's own one-at-a-time dispatcher. */
     private val decoding: CoroutineContext = Dispatchers.Default,
+    /** Whether the device has a network: a rejoin waits for one without spending attempts. */
+    private val networkUp: NetworkUp = Rejoin.alwaysUp(),
     /** Milliseconds on a monotonic clock, for the bitrates. */
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : MediaEngineHost, VoiceEngineControls {
@@ -1047,8 +1049,9 @@ class LiveKitMediaEngine(
 
     /**
      * Waits out [Rejoin.delayMs] before every attempt, asks core for a fresh token each time, and
-     * puts back the mic, the deafen and the volumes once the room takes us. Unbounded: the call
-     * stays wanted until core disconnects.
+     * puts back the mic, the deafen and the volumes once the room takes us. After
+     * [Rejoin.MAX_ATTEMPTS] failures, or [Rejoin.MAX_OFFLINE_MS] with no network, the call ends
+     * ([giveUp]).
      */
     private fun startRejoin() {
         val url = url ?: return
@@ -1060,10 +1063,16 @@ class LiveKitMediaEngine(
         rejoin?.cancel()
         rejoin = launchEngine("the rejoin of call $joined stopped") {
             var attempt = 1u
+            var offlineLeft = Rejoin.MAX_OFFLINE_MS
             while (isActive && !leaving && call == joined) {
                 link = Link.Reconnecting(attempt)
                 publish()
-                delay(Rejoin.delayMs(attempt))
+                Rejoin.backOff(networkUp, Rejoin.delayMs(attempt))
+                if (!networkUp.value) {
+                    val lost = clock()
+                    if (!Rejoin.awaitNetwork(networkUp, offlineLeft)) return@launchEngine giveUp()
+                    offlineLeft -= clock() - lost
+                }
                 if (leaving || call != joined) return@launchEngine
                 val token = try {
                     core.voiceToken()
@@ -1086,9 +1095,21 @@ class LiveKitMediaEngine(
                     publish()
                     return@launchEngine
                 }
-                if (attempt < UInt.MAX_VALUE) attempt++
+                if (attempt >= Rejoin.MAX_ATTEMPTS) return@launchEngine giveUp()
+                attempt++
             }
         }
+    }
+
+    /**
+     * The rejoin is over: core ends the call on this report, saying so and offering Retry. It
+     * doesn't ask us to leave, so everything the call holds is let go here.
+     */
+    private fun giveUp() {
+        rejoin = null
+        link = Link.Disconnected("could not reconnect")
+        publish()
+        engineScope.launch { disconnect() }
     }
 
     /** Connects the room; [restore] follows and sets the mic, whatever changed during the join. */

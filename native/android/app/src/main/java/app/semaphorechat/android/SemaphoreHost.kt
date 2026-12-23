@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -423,7 +424,8 @@ object SemaphoreHost {
         val gateway = LiveKitRoomGateway(app, audioOwnership) {
             CallNotification.SHARE_NOTIFICATION_ID to CallNotification.buildShare(app)
         }
-        val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope)
+        val networkUp = MutableStateFlow(true)
+        val engine = LiveKitMediaEngine(gateway, mediaCore, modelScope, networkUp = networkUp)
         // A device preference: read before core starts, so the first call already has it.
         val voiceSettings = VoiceSettingsStore(PrefsVoiceSettingsStorage(app), engine::setMediaSettings, gateway::micState)
         val started = start(
@@ -455,7 +457,7 @@ object SemaphoreHost {
         )
         // The network back: pictures that failed while it was gone, and still on screen, try again.
         val network = connectivity?.let {
-            watchNetwork(it, core) {
+            watchNetwork(it, core, networkUp) {
                 images.retryFailed()
                 avatars.retryFailed()
             }
@@ -656,16 +658,23 @@ object SemaphoreHost {
     }
 
     /** The default network coming and going, as core's `network_changed`. */
-    private fun watchNetwork(connectivity: ConnectivityManager, core: SemaphoreCore, onAvailable: () -> Unit): ConnectivityManager.NetworkCallback {
+    private fun watchNetwork(
+        connectivity: ConnectivityManager,
+        core: SemaphoreCore,
+        up: MutableStateFlow<Boolean>,
+        onAvailable: () -> Unit,
+    ): ConnectivityManager.NetworkCallback {
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) {
                 AppLog.d(TAG, "network available")
+                up.value = true
                 core.networkChanged(NetworkState.AVAILABLE)
                 onAvailable()
             }
 
             override fun onLost(network: Network) {
                 AppLog.d(TAG, "network lost")
+                up.value = false
                 core.networkChanged(NetworkState.UNAVAILABLE)
             }
         }
