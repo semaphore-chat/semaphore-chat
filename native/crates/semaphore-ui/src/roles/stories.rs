@@ -742,11 +742,16 @@ fn refused_save_already_theirs(cx: &mut App) -> AnyView {
             editor.set_overwrites(before.clone(), Some(access), cx);
             editor.choose(super::Card::ReadOnly, cx);
             let written = editor.preview().expect("loaded").overwrites;
+            let posters = editor.draft().expect("chosen").post_role_ids.clone();
             editor.save(cx);
             let mut theirs = ChannelOverwritesView {
                 overwrites: written,
                 preset: ChannelPreset::ReadOnly,
-                detected: detected(ChannelPreset::ReadOnly, &[], false),
+                detected: DetectedPreset {
+                    preset: ChannelPreset::ReadOnly,
+                    post_role_ids: posters,
+                    members_can_attach: false,
+                },
                 revision: Some("revision-2".into()),
                 op: op(vec![refused.clone()]),
                 ..before
