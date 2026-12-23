@@ -1,4 +1,4 @@
-import { Pill, type PillSize, type PillTone } from '../../kit';
+import { Pill, useRoleColour, type PillSize, type PillTone } from '../../kit';
 import { tokens } from '../../theme/generated/tokens';
 import { KitStage, Row } from '../fixtures/kitStory';
 
@@ -40,6 +40,19 @@ const Grid = () => (
   </>
 );
 
+function RoleDot({ name, colour }: { name: string; colour: string }) {
+  return <Pill dotColour={useRoleColour(colour)}>{name}</Pill>;
+}
+
+const RoleDotRow = () => (
+  <Row label="Role pills">
+    <RoleDot name="Pink" colour="#FF8FB8" />
+    <RoleDot name="Near black" colour="#050505" />
+    <RoleDot name="Near white" colour="#fafafa" />
+    <RoleDot name="Navy" colour="#000080" />
+  </Row>
+);
+
 /** Five tones, each plain, with a dot and with an icon, at two sizes. */
 export const Tones = () => (
   <KitStage mode="dark">
@@ -58,5 +71,18 @@ export const TonesLight = () => (
 export const TonesTinted = () => (
   <KitStage mode="dark" base="#0d9488" intensity="vibrant">
     <Grid />
+  </KitStage>
+);
+
+/** A role's colour as the dot (`useRoleColour`), stored near black, near white and as a preset. */
+export const RoleDots = () => (
+  <KitStage mode="dark">
+    <RoleDotRow />
+  </KitStage>
+);
+
+export const RoleDotsLight = () => (
+  <KitStage mode="light">
+    <RoleDotRow />
   </KitStage>
 );

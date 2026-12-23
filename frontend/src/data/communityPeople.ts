@@ -42,7 +42,7 @@ import type {
 import { ACTION_DESCRIPTIONS, ACTION_LABELS, PERMISSION_GROUPS, RBAC_ACTIONS, type RbacAction } from '../constants/rbacActions';
 import { useAllCommunityMembers } from '../hooks/useAllCommunityMembers';
 import { useDebounce } from '../hooks/useDebounce';
-import { keptOtherChanges, roleUpdateBody } from '../utils/concurrentEdits';
+import { keptOtherChanges, roleUpdateBody, type RoleDisplay } from '../utils/concurrentEdits';
 import { invalidateAllRoleQueries, invalidateMemberQueries, invalidateModerationQueries, invalidateTimeoutQueries } from '../utils/queryInvalidation';
 import { getErrorMessage } from '../utils/format';
 import { getHttpStatus } from '../utils/httpError';
@@ -141,6 +141,10 @@ export function roleSaveMessage(error: unknown, verb: 'create' | 'save'): string
   return verb === 'create' ? "Couldn't create the role. Try again." : "Couldn't save the role. Try again.";
 }
 
+/** Pure: whether the server's roles carry a name colour and grouping. An older server leaves both out. */
+export const hasRoleDisplayFields = (roles: readonly Partial<Pick<RoleDto, 'colour' | 'hoist'>>[]): boolean =>
+  roles.some((role) => role.colour !== undefined || role.hoist !== undefined);
+
 /** Pure: whether a role is the fixed default everyone gets. It stays last, and cannot be renamed or deleted. */
 export function isMemberRole(role: Pick<RoleDto, 'isDefault' | 'name'>): boolean {
   return role.isDefault && role.name === 'Member';
@@ -191,13 +195,16 @@ export function useRoleMemberCounts(
 export interface RoleDraft {
   name: string;
   actions: string[];
+  /** Left out when the role cannot have one (Member, an older server). */
+  colour?: string | null;
+  hoist?: boolean;
 }
 
 /** Create, rename, edit, delete, move and reset the community's roles. Every change refreshes the roles everywhere. */
 export function useRoleAdmin(communityId: string): {
   create(input: RoleDraft): Promise<void>;
   /** `opened` is the role as the editor opened it. Resolves true when someone else's changes were kept too. */
-  update(opened: Pick<RoleDto, 'id' | 'name' | 'actions'>, input: RoleDraft): Promise<boolean>;
+  update(opened: Pick<RoleDto, 'id' | 'name' | 'actions'> & RoleDisplay, input: RoleDraft): Promise<boolean>;
   remove(roleId: string): Promise<void>;
   reorder(roleIds: string[]): Promise<void>;
   resetDefaults(): Promise<void>;
@@ -221,16 +228,23 @@ export function useRoleAdmin(communityId: string): {
   const { mutateAsync: reset } = resetMutation;
 
   const create = useCallback(
-    async ({ name, actions }: RoleDraft) => {
-      await createRole({ path: { communityId }, body: { name: name.trim(), actions: actions as CreateRoleDto['actions'] } });
+    async ({ name, actions, colour, hoist }: RoleDraft) => {
+      await createRole({
+        path: { communityId },
+        body: { name: name.trim(), actions: actions as CreateRoleDto['actions'], ...(colour && { colour }), ...(hoist && { hoist }) },
+      });
     },
     [communityId, createRole],
   );
   const update = useCallback(
-    async (opened: Pick<RoleDto, 'id' | 'name' | 'actions'>, { name, actions }: RoleDraft) => {
-      const body: UpdateRoleDto = roleUpdateBody(opened, { name, actions: actions as RoleDto['actions'] });
+    async (opened: Pick<RoleDto, 'id' | 'name' | 'actions'> & RoleDisplay, { name, actions, colour, hoist }: RoleDraft) => {
+      const body: UpdateRoleDto = roleUpdateBody(opened, { name, actions: actions as RoleDto['actions'], colour, hoist });
       const saved = await updateRole({ path: { communityId, roleId: opened.id }, body });
-      return keptOtherChanges(actions, saved.actions);
+      return (
+        keptOtherChanges(actions, saved.actions) ||
+        (colour !== undefined && saved.colour !== colour) ||
+        (hoist !== undefined && saved.hoist !== hoist)
+      );
     },
     [communityId, updateRole],
   );

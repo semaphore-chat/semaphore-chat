@@ -5,7 +5,7 @@
  * right island and Settings > Profile's preview all draw this one view.
  */
 import type { JSX, ReactNode } from 'react';
-import { Pill, ProfileCover, Skeleton, Stack, Text, personColour, type Presence } from '../../../../kit';
+import { Pill, ProfileCover, Skeleton, Stack, Text, personColour, useRoleColour, type Presence } from '../../../../kit';
 import type { PublicProfile } from '../../../../data/profile';
 import type { ProfileMembership } from '../../../../data/members';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
@@ -32,6 +32,11 @@ export interface ProfileViewProps {
   membership?: ProfileMembership;
   /** Buttons under the profile: Message, the friend button, Edit profile. */
   actions?: ReactNode;
+}
+
+/** A role's pill, with a dot in its colour when it has one. */
+function RolePill({ name, colour }: { name: string; colour?: string | null }): JSX.Element {
+  return <Pill dotColour={useRoleColour(colour)}>{name}</Pill>;
 }
 
 export function ProfileView({ profile, avatarSrc, bannerSrc, presence, headingAs = 'h2', membership, actions }: ProfileViewProps): JSX.Element {
@@ -79,7 +84,7 @@ export function ProfileView({ profile, avatarSrc, bannerSrc, presence, headingAs
             <Stack gap="xs" direction="row" wrap>
               {membership.roles.map((role, index) => (
                 <span key={`${index}-${role}`} role="listitem" style={ITEM}>
-                  <Pill>{role}</Pill>
+                  <RolePill name={role} colour={membership.colours?.[index]} />
                 </span>
               ))}
             </Stack>

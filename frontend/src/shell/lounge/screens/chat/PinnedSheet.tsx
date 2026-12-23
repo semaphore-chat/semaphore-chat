@@ -11,7 +11,8 @@
  */
 import { useEffect, useRef, useState, type JSX } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Avatar, Button, IconButton, ListRow, Sheet, Skeleton, Stack, Text, personColour, useToasts } from '../../../../kit';
+import { Avatar, Button, IconButton, ListRow, Sheet, Skeleton, Stack, Text, personColour, useRoleColour, useToasts } from '../../../../kit';
+import { useAuthorColour } from '../../../../data/roleStyles';
 import { userControllerGetUserByIdOptions } from '../../../../api-client/@tanstack/react-query.gen';
 import type { PinnedMessageDto } from '../../../../api-client/types.gen';
 import { pinnedText, usePinnedList } from '../../../../data/chat/usePinnedList';
@@ -40,8 +41,10 @@ function PinRow({
   onJump,
   onUnpin,
   rowRef,
+  communityId,
 }: {
   pin: PinnedMessageDto;
+  communityId: string;
   canUnpin: boolean;
   onJump: () => void;
   onUnpin: () => void;
@@ -54,6 +57,7 @@ function PinRow({
     enabled: !!authorId && !pin.author && !pin.webhook,
   });
   const name = pin.webhook?.name ?? (pin.author?.displayName || pin.author?.username || user?.displayName || user?.username || 'Unknown');
+  const colour = useRoleColour(useAuthorColour(pin.webhook ? undefined : communityId, authorId));
   const words = pinnedText(pin);
   const files = pin.attachments.length;
   const secondary = [words, files > 0 ? filesLine(files) : ''].filter(Boolean).join(' · ') || 'No text';
@@ -61,7 +65,9 @@ function PinRow({
     <ListRow
       ref={rowRef}
       size="lg"
-      primary={`${name} · ${formatMessageTime(pin.sentAt)}`}
+      primary={name}
+      primaryColour={colour}
+      primarySuffix={` · ${formatMessageTime(pin.sentAt)}`}
       secondary={secondary}
       leading={<Avatar name={name} colour={authorId && !pin.webhook ? personColour(authorId) : undefined} size="md" decorative />}
       label={`Show the message from ${name}: ${secondary}`}
@@ -131,6 +137,7 @@ function usePinnedListView({
       <Stack gap="xs">
         {list.map((pin, index) => (
           <PinRow
+            communityId={communityId}
             key={pin.id}
             pin={pin}
             canUnpin={canUnpin && writable}
