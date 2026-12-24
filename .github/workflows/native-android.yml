@@ -108,8 +108,10 @@ jobs:
           path: |
             ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
             ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
-          key: native-gradle-device-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
-          restore-keys: native-gradle-device-
+          key: native-gradle-shared-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
+          restore-keys: |
+            native-gradle-shared-
+            native-gradle-device-
       - name: Restore the cargo registry
         id: cargo-cache
         uses: actions/cache/restore@v6
@@ -191,8 +193,10 @@ jobs:
           path: |
             ${{ env.NATIVE_GRADLE_CACHE }}/caches/modules-2
             ${{ env.NATIVE_GRADLE_CACHE }}/wrapper/dists
-          key: native-gradle-device-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
-          restore-keys: native-gradle-device-
+          key: native-gradle-shared-${{ hashFiles('native/android/**/*.gradle.kts', 'native/android/gradle.properties', 'native/android/gradle/wrapper/gradle-wrapper.properties', 'native/docker/Dockerfile.android') }}
+          restore-keys: |
+            native-gradle-shared-
+            native-gradle-device-
       - name: Restore the cargo registry
         uses: actions/cache/restore@v6
         with:

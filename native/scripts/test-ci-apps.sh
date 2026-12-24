@@ -26,6 +26,7 @@ check true true native/third_party/vendor/webrtc-sys/build.rs
 check true true native/scripts/in-image.sh
 check true true design/tokens.json
 check true true .github/workflows/native.yml
+check true true native/crates/semaphore-app/assets/sounds/pluck.wav
 check true true a/path/nobody/listed
 check true true ''
 

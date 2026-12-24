@@ -6,7 +6,7 @@
 #
 # Reads changed paths on stdin (repo-relative, one per line) and prints `desktop=true|false` and
 # `android=true|false`, for $GITHUB_OUTPUT. A path on neither list counts for both, and so does an
-# empty list. .github/scripts/release-parts.sh (changes_part) sorts paths the same way for releases.
+# empty list.
 # Test, which holds the lists to the crates' dependencies: native/scripts/test-ci-apps.sh
 set -euo pipefail
 
@@ -17,6 +17,8 @@ while IFS= read -r path; do
   [ -n "$path" ] || continue
   seen=true
   case "$path" in
+    # Android's CallCuesRobolectricTest compares its copies with these files.
+    native/crates/semaphore-app/assets/sounds/*) desktop=true; android=true ;;
     native/crates/semaphore-app/* | native/crates/semaphore-ui/* | \
       native/crates/semaphore-platform-desktop/* | native/crates/semaphore-player/* | \
       native/crates/semaphore-sysaudio/* | native/crates/semaphore-media-livekit/* | \

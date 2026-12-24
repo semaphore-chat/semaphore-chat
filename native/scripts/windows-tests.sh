@@ -49,9 +49,11 @@ case "${1:-}" in
     if [ $# -gt 0 ] && [ "$1" != -- ]; then target="$1"; shift; fi
     if [ "${1:-}" = -- ]; then shift; fi
     # tr: jq on Windows ends lines with CRLF.
-    exes="$(jq -r --arg package "/$package#" --arg target "$target" '
+    # The delimiters stay inside the filter: Git Bash rewrites an argument that starts with / to a
+    # Windows path before a native jq sees it.
+    exes="$(jq -r --arg package "$package" --arg target "$target" '
       select(.reason == "compiler-artifact" and .profile.test and .executable != null
-        and (.package_id | contains($package))
+        and (.package_id | contains("/" + $package + "#"))
         and ($target == "" or .target.name == $target)) | .executable' "$list" | tr -d '\r')"
     [ -n "$exes" ] || { echo "windows-tests.sh: build made no test harness for $package $target" >&2; exit 1; }
     export CARGO_MANIFEST_DIR="$PWD/crates/$package"
