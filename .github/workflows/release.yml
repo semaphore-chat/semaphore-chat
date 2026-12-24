@@ -27,8 +27,8 @@ name: Release
 # that changes only the notes, parts, combine or feed scripts builds no app
 # (.github/scripts/release-needs-build.sh). Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
-# Tags are plain vX.Y.Z: a pre-release tag (v1.0.0-rc.1) still gets images and the chart from
-# docker-publish.yml and helm-publish.yml, but this workflow refuses it, so no GitHub release.
+# Tags are plain vX.Y.Z: this workflow, docker-publish.yml and helm-publish.yml each refuse a
+# pre-release tag (v1.0.0-rc.1).
 # See CLAUDE.md, "Cutting a release", and native/docs/packaging.md, "Releasing".
 
 on:
