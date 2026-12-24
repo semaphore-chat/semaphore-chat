@@ -1360,6 +1360,8 @@ class VoiceStore(
             mine.answering = true
             refresh()
             live = answerIsLive(answer, mine, muted, micAllowed)
+            // The app may have come on screen since the press put its service off.
+            if (live) ensureService(name, micAllowed)
             if (live && !serviceUp && !inForeground()) {
                 // No service took the press and the app is off screen: a call joined now would freeze.
                 live = false
@@ -1410,6 +1412,7 @@ class VoiceStore(
             stopService()
             return AnsweredJoin.Failed
         }
+        ensureService(name, micAllowed)
         // A video call: the camera once in, if it may be used (its button asks otherwise).
         if (dm?.video == true && cameraAllowed()) setCamera(true)
         onJoined(room)
@@ -1728,6 +1731,7 @@ class VoiceStore(
                 stopService()
                 return@launch
             }
+            ensureService(ended.model.roomName, lastMicAllowed)
             onJoined(ended.room)
         }
     }
@@ -1908,6 +1912,16 @@ class VoiceStore(
         )
         if (started) serviceUp = true
         return started
+    }
+
+    /**
+     * Starts the service of a call that has none, with the mute as it is now. [foregrounded] can
+     * have passed before the join showed a call, leaving the start it was to make.
+     */
+    private suspend fun ensureService(room: String, micAllowed: Boolean) {
+        if (serviceUp) return
+        val view = core.view()
+        startService(room, micAllowed, view.muted || view.deafened)
     }
 
     /** Whether the call [CallService] is starting for is on hold in Telecom now. */
