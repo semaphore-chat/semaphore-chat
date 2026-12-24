@@ -47,11 +47,18 @@ pub enum PreviewEvent {
     Refresh,
 }
 
+/// How often a dragged handle seeks the preview.
+pub const SCRUB_EVERY: Duration = Duration::from_millis(150);
+
 pub struct TrimPreview {
     playback: Playback,
     /// `Core::replay_snapshot`'s id: its MP4, by range.
     snapshot_id: String,
     wait: WaitSpinner,
+    /// Running while the drag's last seek is recent: the next waits for it.
+    scrubbing: Option<Task<()>>,
+    /// Where the drag has got to since, not yet asked of the player.
+    scrub_to: Option<Duration>,
     /// A fresh snapshot is on its way: the spinner, whatever the player says.
     fetching: bool,
     /// Why the last snapshot couldn't be made (the server's words), shown as the failure.
@@ -99,6 +106,8 @@ impl TrimPreview {
             playback,
             snapshot_id,
             wait: WaitSpinner::default(),
+            scrubbing: None,
+            scrub_to: None,
             fetching: false,
             snapshot_error: None,
             start,
@@ -194,10 +203,44 @@ impl TrimPreview {
         cx.notify();
     }
 
-    /// Moves the playhead (a click on the timeline, the start handle passing it).
+    /// Moves the playhead (a click on the timeline, a jump button).
     pub fn seek(&mut self, to: Duration, cx: &mut Context<Self>) {
-        self.playback.seek(to);
+        self.seek_now(to);
         self.commanded(cx);
+    }
+
+    /// Moves the playhead with a dragged handle: the player is asked at most every
+    /// [`SCRUB_EVERY`], and always for where the drag ended.
+    pub fn scrub(&mut self, to: Duration, cx: &mut Context<Self>) {
+        if self.scrubbing.is_some() {
+            self.scrub_to = Some(to);
+            self.playback.position = to;
+        } else {
+            self.playback.seek(to);
+            self.hold_scrub(cx);
+        }
+        self.commanded(cx);
+    }
+
+    fn hold_scrub(&mut self, cx: &mut Context<Self>) {
+        self.scrubbing = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SCRUB_EVERY).await;
+            this.update(cx, |view, cx| {
+                view.scrubbing = None;
+                if let Some(to) = view.scrub_to.take() {
+                    view.playback.seek(to);
+                    view.hold_scrub(cx);
+                    view.commanded(cx);
+                }
+            })
+            .ok();
+        }));
+    }
+
+    /// Seeks at once; a drag's seek still waiting is outdated.
+    fn seek_now(&mut self, to: Duration) {
+        self.scrub_to = None;
+        self.playback.seek(to);
     }
 
     pub fn jump_to_start(&mut self, cx: &mut Context<Self>) {
@@ -220,7 +263,7 @@ impl TrimPreview {
             Phase::Paused | Phase::Ended => {
                 self.pause_asked = false;
                 if self.playback.position + SELECTION_END_SLACK >= self.end {
-                    self.playback.seek(self.start);
+                    self.seek_now(self.start);
                 }
                 self.playback.play();
             }
@@ -235,7 +278,7 @@ impl TrimPreview {
             return;
         }
         self.pause_asked = false;
-        self.playback.seek(self.start);
+        self.seek_now(self.start);
         self.playback.play();
         self.commanded(cx);
     }
@@ -249,6 +292,7 @@ impl TrimPreview {
         ));
         self.wrapping = false;
         self.pause_asked = false;
+        self.scrub_to = None;
         self.playback.open();
         self.commanded(cx);
     }
@@ -277,6 +321,10 @@ impl TrimPreview {
         if !changed {
             return;
         }
+        // An older seek's landing doesn't pull the playhead back from where the drag is.
+        if let Some(to) = self.scrub_to {
+            self.playback.position = to;
+        }
         let position = self.playback.position;
         if position + SELECTION_END_SLACK < self.end {
             self.wrapping = false;
@@ -289,7 +337,7 @@ impl TrimPreview {
             match selection_step(position, self.start, self.end, self.looping) {
                 Some(SelectionAction::SeekTo(start)) if !self.wrapping => {
                     self.wrapping = true;
-                    self.playback.seek(start);
+                    self.seek_now(start);
                     // The player may have reached the end before the seek landed: play on.
                     self.playback.play();
                 }
@@ -305,7 +353,7 @@ impl TrimPreview {
             // every 250 ms): the end all the same, and the player stopped there, so play on.
             self.wrapping = true;
             let start = self.start;
-            self.playback.seek(start);
+            self.seek_now(start);
             self.playback.play();
         }
         // The player says it isn't playing: the pause landed.

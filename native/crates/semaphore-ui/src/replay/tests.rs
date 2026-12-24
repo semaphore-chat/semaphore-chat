@@ -952,6 +952,32 @@ mod preview {
     }
 
     #[gpui_kit::test]
+    fn a_dragged_start_seeks_a_few_times_and_ends_where_the_drag_did(cx: &mut TestAppContext) {
+        let fake = opened_at_start();
+        let rig = timeline(cx, Some(&fake));
+        fake.clear();
+        // Twenty moves of the start handle, each past the playhead, faster than the player
+        // is asked.
+        for seconds in 51..=70 {
+            rig.with(cx, move |trim, _, cx| {
+                trim.update(cx, |trim, cx| {
+                    trim.set_handle(model::Handle::Start, seconds, cx)
+                })
+            });
+        }
+        assert_eq!(fake.calls(), [Call::Seek(51 * S)], "the first at once");
+        assert_eq!(position(&rig, cx), 70 * S, "the playhead keeps up");
+        cx.executor()
+            .advance_clock(crate::replay::preview::SCRUB_EVERY);
+        cx.run_until_parked();
+        assert_eq!(fake.calls(), [Call::Seek(51 * S), Call::Seek(70 * S)]);
+        cx.executor()
+            .advance_clock(crate::replay::preview::SCRUB_EVERY * 3);
+        cx.run_until_parked();
+        assert_eq!(fake.calls().len(), 2, "nothing more");
+    }
+
+    #[gpui_kit::test]
     fn loop_on_wraps_to_the_start(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = timeline(cx, Some(&fake));

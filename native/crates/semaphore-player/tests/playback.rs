@@ -696,6 +696,66 @@ fn a_large_video_at_two_frames_a_second_seeks_and_plays_to_its_end_on_several_th
     assert_colour("the last frame", surface.last(), BLUE);
 }
 
+/// A surface whose next upload, once armed, waits to be let go: the decode thread stands still
+/// in the middle of a seek.
+#[derive(Default)]
+struct Held {
+    gate: Mutex<Option<(mpsc::Sender<()>, Receiver<()>)>>,
+}
+
+impl VideoSink for Held {
+    fn upload(&self, _: &Nv12Frame<'_>) {
+        let gate = self.gate.lock().unwrap().take();
+        if let Some((held, release)) = gate {
+            held.send(()).unwrap();
+            release.recv_timeout(DEADLINE).expect("released");
+        }
+    }
+
+    fn remove(&self) {}
+}
+
+#[test]
+fn twenty_quick_seeks_land_only_on_the_last() {
+    let rig = Rig::new();
+    let surface = Arc::new(Held::default());
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let events = Arc::new(move |event: PlayerEvent| {
+        let _ = tx.lock().unwrap().send(event);
+    });
+    let player = rig
+        .players
+        .open_with_sink(source("h264-aac.mp4"), events, Some(surface.clone()));
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    until(&rx, "the first frame", landed);
+    let (held_tx, held) = mpsc::channel();
+    let (release, release_rx) = mpsc::channel();
+    *surface.gate.lock().unwrap() = Some((held_tx, release_rx));
+    // Its keyframe (1 s) is shown first, and held there.
+    player.seek(Duration::from_millis(1800));
+    held.recv_timeout(DEADLINE).expect("the keyframe");
+    for step in 0..18 {
+        player.seek(Duration::from_millis(1100 + step * 30));
+    }
+    player.seek(Duration::from_millis(500));
+    release.send(()).unwrap();
+    let events = until(&rx, "the last one", landed);
+    let positions: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(p.as_millis()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(positions, [500]);
+    let started = events
+        .iter()
+        .filter(|e| **e == PlayerEvent::Seeking(true))
+        .count();
+    assert_eq!(started, 2, "the first, and the last of the nineteen");
+}
+
 #[test]
 fn a_seek_while_playing_flushes_and_plays_on_from_there() {
     let rig = Rig::new();

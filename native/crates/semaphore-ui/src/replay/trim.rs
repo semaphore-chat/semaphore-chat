@@ -424,7 +424,7 @@ impl TrimTimeline {
                 && playhead < secs(range.start)
                 && let Some((preview, _)) = &self.preview
             {
-                preview.update(cx, |preview, cx| preview.seek(secs(range.start), cx));
+                preview.update(cx, |preview, cx| preview.scrub(secs(range.start), cx));
             }
             cx.notify();
         }

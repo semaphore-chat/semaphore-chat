@@ -26,7 +26,8 @@
 //!   acknowledges the generation, and nothing new is queued until it has. The first frame at the
 //!   target shows even when paused, and a [`PlayerEvent::Position`] reports where it landed.
 //!   Paused, the keyframe shows at once while the rest decodes, unless the picture already there
-//!   is nearer the target; only the target's frame counts as landing.
+//!   is nearer the target; only the target's frame counts as landing. A newer seek replaces one
+//!   still decoding, and of several waiting only the last runs.
 //! - **Pause.** The pause is given to the output callback as a generation too, and reported only
 //!   once a callback has acknowledged it with a buffer of silence: no frame computed while
 //!   playing is written by the callback after [`PlayerEvent::State`] says Paused. A resampling
@@ -582,21 +583,28 @@ impl Engine {
         while !self.stopped {
             let wait = self.wait();
             match commands.recv_timeout(wait) {
-                Ok(command) => {
-                    self.command(command);
-                    while let Ok(command) = commands.try_recv() {
-                        self.command(command);
-                    }
-                }
+                Ok(command) => self.take_commands(Some(command), commands),
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,
             }
             if self.stopped {
                 break;
             }
-            self.pump();
+            self.pump(commands);
         }
         self.release();
+    }
+
+    /// Runs `first` and whatever else is waiting. Of the seeks only the last: the others are
+    /// outdated, and each would cost a read and a decode.
+    fn take_commands(&mut self, first: Option<Command>, commands: &mpsc::Receiver<Command>) {
+        let waiting: Vec<Command> = first.into_iter().chain(commands.try_iter()).collect();
+        let last_seek = waiting.iter().rposition(|c| matches!(c, Command::Seek(_)));
+        for (index, command) in waiting.into_iter().enumerate() {
+            if !matches!(command, Command::Seek(_)) || Some(index) == last_seek {
+                self.command(command);
+            }
+        }
     }
 
     fn command(&mut self, command: Command) {
@@ -911,8 +919,21 @@ impl Engine {
         Some(self.wall.position(Instant::now()))
     }
 
-    fn pump(&mut self) {
-        while self.wants_more() {
+    fn pump(&mut self, commands: &mpsc::Receiver<Command>) {
+        loop {
+            // Between frames, so a newer seek interrupts the one being decoded.
+            self.take_commands(None, commands);
+            if self.stopped
+                || matches!(
+                    self.machine.state(),
+                    semaphore_core::player::PlaybackState::Failed(_)
+                )
+            {
+                return;
+            }
+            if !self.wants_more() {
+                break;
+            }
             match self.media.next_frame() {
                 Ok(Some(Frame::Video(frame))) => {
                     let at = pts(frame.pts_us).unwrap_or(Duration::ZERO);
@@ -981,12 +1002,6 @@ impl Engine {
             }
             // An AAC stream the decoder refused as more than LC: its sound stops here.
             self.stop_refused_audio();
-            if matches!(
-                self.machine.state(),
-                semaphore_core::player::PlaybackState::Failed(_)
-            ) {
-                return;
-            }
         }
         self.fill_blocked_audio();
         self.push_audio();
