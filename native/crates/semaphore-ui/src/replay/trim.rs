@@ -765,7 +765,7 @@ impl Render for TrimTimeline {
                 .child(Alert::new(
                     "replay-trim-alert-1",
                     Severity::Danger,
-                    format!("Couldn't load the replay: {}", error.message),
+                    format!("Couldn't load the replay: {}", error.line()),
                 ))
                 .child(
                     div().child(

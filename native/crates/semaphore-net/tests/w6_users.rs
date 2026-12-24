@@ -289,7 +289,10 @@ async fn a_plain_user_is_refused() {
     let LoadState::Failed { error } = view.state else {
         panic!("{view:?}")
     };
-    assert_eq!(error.message, "FORBIDDEN (403): Forbidden resource");
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("FORBIDDEN", "Forbidden resource")
+    );
 
     // A change is refused here, in the backend's words, before anything is sent.
     priya.core.instance_permissions();

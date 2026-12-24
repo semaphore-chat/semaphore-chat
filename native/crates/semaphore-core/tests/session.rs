@@ -57,7 +57,12 @@ async fn a_failed_list_says_so_and_waits_for_a_retry() {
     let LoadState::Failed { error } = rig.core.load_state(ViewKey::Communities) else {
         panic!("expected a failure");
     };
-    assert!(error.message.contains("INTERNAL"), "{error:?}");
+    // A 500's words say nothing: the view keeps the code alone.
+    assert_eq!(
+        (error.code.as_str(), error.message.as_str()),
+        ("INTERNAL", ""),
+        "{error:?}"
+    );
     let before = community_requests(&rig);
     // A UI reading every frame must not turn one failure into a request per frame.
     for _ in 0..5 {

@@ -168,7 +168,7 @@ impl RoleAssignmentDialog {
             return Alert::new(
                 "roles-assign-alert-1",
                 Severity::Danger,
-                format!("Failed to load role information: {}", error.message),
+                format!("Failed to load role information: {}", error.line()),
             )
             .into_any_element();
         }

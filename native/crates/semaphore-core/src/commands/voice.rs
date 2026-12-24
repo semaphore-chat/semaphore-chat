@@ -211,7 +211,7 @@ fn in_call(status: VoiceStatus) -> bool {
 
 fn failed(error: &CoreError) -> LocalShare {
     LocalShare::Failed {
-        message: error.to_string(),
+        message: error.line_or(crate::wording::SERVER_ERROR),
     }
 }
 

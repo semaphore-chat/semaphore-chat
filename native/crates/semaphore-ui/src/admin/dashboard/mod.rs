@@ -871,7 +871,7 @@ impl Render for DashboardPage {
             error_block(
                 "admin-dashboard-retry",
                 "Couldn't load the admin dashboard",
-                error.message.clone(),
+                error.line().to_owned(),
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(DashboardEvent::Retry)),
                 cx,
             )

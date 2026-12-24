@@ -57,7 +57,7 @@ impl InstanceRolesPage {
                 .child(Alert::new(
                     "admin-roles-rows-alert-1",
                     Severity::Danger,
-                    format!("Failed to load instance roles: {}", error.message),
+                    format!("Failed to load instance roles: {}", error.line()),
                 ))
                 .child(
                     Button::new("admin-roles-retry", "Try again")

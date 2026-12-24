@@ -237,13 +237,10 @@ async fn an_invite_the_server_refuses_says_its_words() {
         error(404, "NOT_FOUND", "No invite found for the provided code."),
     );
     let failure = rig.core.accept_invite("GONE".into()).await.unwrap_err();
-    let CoreError::Failed { message } = failure else {
-        panic!("a refusal is a failure");
-    };
-    // Core's errors carry the server's code first, as every failed command does.
-    assert!(
-        message.ends_with("No invite found for the provided code."),
-        "{message}"
+    assert_eq!(
+        failure.shown(),
+        Some("No invite found for the provided code."),
+        "{failure:?}"
     );
 }
 

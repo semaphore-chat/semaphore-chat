@@ -1100,7 +1100,11 @@ pub(crate) fn unavailable(what: &str) -> CoreError {
 }
 
 pub(crate) fn failed(error: crate::backend::BackendError) -> CoreError {
-    CoreError::Failed {
-        message: error.to_string(),
+    CoreError::Server {
+        code: error.code.as_str().into_owned(),
+        status: error.status,
+        message: error.message,
+        retryable: error.retryable,
+        retry_after_ms: error.retry_after_ms,
     }
 }

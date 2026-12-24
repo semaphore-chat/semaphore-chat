@@ -129,14 +129,14 @@ class CoreCommunityAssets(private val core: SemaphoreCoreInterface) : CommunityA
 }
 
 /**
- * Runs a change; a failure with the "CODE (status): " form carries the server's own words from the
- * view's op ([AdminOp.error], set as the change ends) instead. A server refusal
- * ([CoreException.Refused]) already has them and passes through as it is.
+ * Runs a change; a failed one reads as the view's op has it ([AdminOp.error], set as the change
+ * ends). A server refusal ([CoreException.Refused]) passes through as it is.
  */
 private suspend fun refused(op: () -> AdminOp, kind: AdminActionKind, change: suspend () -> Unit) {
     try {
         change()
-    } catch (failure: CoreException.Failed) {
+    } catch (failure: CoreException) {
+        if (failure !is CoreException.Failed && failure !is CoreException.Server) throw failure
         val shown = op().takeIf { it.action?.kind == kind }?.error ?: throw failure
         throw CoreException.Failed(viewErrorText(shown))
     }

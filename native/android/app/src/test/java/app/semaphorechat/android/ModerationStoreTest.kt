@@ -245,7 +245,7 @@ class ModerationStoreTest {
         store.setReason("late")
         store.confirm()
         assertEquals("", store.dialog.value!!.model.reason)
-        core.fails = "FORBIDDEN (403): Missing permissions"
+        core.fails = "Missing permissions"
         core.gate!!.complete(Unit)
         runCurrent()
         val failed = store.dialog.value!!.model

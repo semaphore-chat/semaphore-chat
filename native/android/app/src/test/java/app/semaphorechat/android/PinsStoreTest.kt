@@ -50,9 +50,9 @@ class PinsStoreTest {
             unpinned += messageId
             refusedAfter[messageId]?.let { gate ->
                 gate.await()
-                throw CoreException.Failed("FORBIDDEN (403): no")
+                throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
             }
-            if (unpinFails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (unpinFails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
         }
     }
 

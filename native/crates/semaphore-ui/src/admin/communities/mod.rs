@@ -382,7 +382,7 @@ impl CommunitiesPage {
             LoadState::Failed { error } => error_block(
                 "admin-communities-retry",
                 "Failed to load communities",
-                error.message.clone(),
+                error.line().to_owned(),
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(CommunitiesEvent::Retry)),
                 cx,
             ),
@@ -552,7 +552,7 @@ impl CommunitiesPage {
             LoadState::Failed { error } => Alert::new(
                 "admin-communities-alert-1",
                 Severity::Danger,
-                error.message.clone(),
+                error.line().to_owned(),
             )
             .into_any_element(),
             LoadState::Ready => match &detail.community {

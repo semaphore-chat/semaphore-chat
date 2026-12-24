@@ -761,10 +761,7 @@ impl Render for ChannelOverrides {
                         Alert::new(
                             "roles-overrides-alert-1",
                             Severity::Danger,
-                            format!(
-                                "Couldn't load this channel's permissions: {}",
-                                error.message
-                            ),
+                            format!("Couldn't load this channel's permissions: {}", error.line()),
                         )
                         .action("Try again", move |_, cx| {
                             entity

@@ -339,6 +339,7 @@ fn message(what: &str, error: &CoreError) -> String {
         | CoreError::RoleChanged { .. }
         | CoreError::Cancelled { .. } => what.to_owned(),
         CoreError::Unavailable { what: why } => format!("{what}: {why}"),
+        server @ CoreError::Server { .. } => server.shown().unwrap_or(what).to_owned(),
     }
 }
 

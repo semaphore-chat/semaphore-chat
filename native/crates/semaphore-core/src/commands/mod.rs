@@ -71,8 +71,8 @@ use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, Effect, State, user_view};
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    BrowserSignInView, Conversation, ErrorView, Landing, SessionState, SignOutReason, UserView,
-    ViewKey, VoiceView,
+    BrowserSignInView, Conversation, Landing, SessionState, SignOutReason, UserView, ViewKey,
+    VoiceView,
 };
 use crate::platform::{CoreError, CoreEvent};
 use crate::store::{Load, LoadTarget, Presence, Window};
@@ -238,41 +238,6 @@ fn key_for(view: &ViewKey) -> Option<QueryKey> {
             .or_else(|| instance_admin::key_for(view))
             .or_else(|| gifs::key_for(view))
             .or_else(|| reading::key_for(view)),
-    }
-}
-
-fn core_error_view(error: &CoreError) -> ErrorView {
-    match error {
-        CoreError::Unavailable { what } => ErrorView {
-            code: "UNAVAILABLE".into(),
-            message: format!("not available: {what}"),
-            retryable: false,
-            retry_after_ms: None,
-        },
-        CoreError::Failed { message } => ErrorView {
-            code: "FAILED".into(),
-            message: message.clone(),
-            retryable: true,
-            retry_after_ms: None,
-        },
-        CoreError::RoleChanged { message, .. } => ErrorView {
-            code: "CONFLICT".into(),
-            message: message.clone(),
-            retryable: false,
-            retry_after_ms: None,
-        },
-        CoreError::Refused { code, message } => ErrorView {
-            code: code.clone(),
-            message: message.clone(),
-            retryable: false,
-            retry_after_ms: None,
-        },
-        CoreError::Cancelled { .. } => ErrorView {
-            code: "CANCELLED".into(),
-            message: error.to_string(),
-            retryable: true,
-            retry_after_ms: None,
-        },
     }
 }
 

@@ -75,7 +75,7 @@ class SettingsStoreTest {
 
         private suspend fun call() {
             gate?.await()
-            if (fails) throw CoreException.Failed("FORBIDDEN (403): no")
+            if (fails) throw CoreException.Server("FORBIDDEN", 403u, "no", false, null)
         }
 
         override fun notificationSettings() = notify

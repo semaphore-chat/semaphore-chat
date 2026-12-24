@@ -12,7 +12,7 @@ use crate::cache::keys;
 use crate::client::{Core, State};
 use crate::commands::calls::ReplayOp;
 use crate::model::{
-    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, ErrorView, QueuedCapture,
+    CaptureRequest, CapturedClip, Clip, ClipDestination, ClipsView, QueuedCapture,
     REPLAY_RETRY_DELAYS_MS, ReplayClipResult, ReplayMinutes, ReplaySessionView, ReplaySnapshot,
     ReplaySnapshotResult, ReplayState, ReplayTrim, ReplayWait, ViewKey, VoiceRoom,
 };
@@ -364,7 +364,7 @@ impl Core {
                     } else {
                         log::warn!("starting the replay buffer failed: {error}");
                         state.voice.replay = ReplayState::Failed {
-                            message: error.to_string(),
+                            message: error.line_or(crate::wording::SERVER_ERROR),
                         };
                     }
                     state.view_changed(ViewKey::Voice);
@@ -773,12 +773,7 @@ impl Core {
             }
             state.w4.clips_busy.retain(|busy| busy != clip_id);
             if let Err(error) = &result {
-                state.w4.clips_error = Some(ErrorView {
-                    code: "FAILED".into(),
-                    message: error.to_string(),
-                    retryable: true,
-                    retry_after_ms: None,
-                });
+                state.w4.clips_error = Some(error.view());
             }
             state.view_changed(ViewKey::Clips);
         });

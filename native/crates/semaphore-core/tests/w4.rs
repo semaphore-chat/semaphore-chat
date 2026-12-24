@@ -1158,7 +1158,7 @@ async fn a_blocked_dm_fails_the_join_with_the_servers_message() {
         .w4
         .fail_next("dm_token", refusal(403, "FORBIDDEN"));
     let error = rig.core.join_dm_call(DM.into()).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }));
+    assert!(matches!(error, CoreError::Server { status: 403, .. }));
     rig.settle().await;
     assert_eq!(rig.core.voice(), VoiceView::default());
     let failure = rig.core.voice_diagnostics().last_failure.unwrap();
@@ -1361,7 +1361,10 @@ async fn a_moderator_mutes_someone_in_the_call() {
         .w4
         .fail_next("mute", refusal(500, "INTERNAL_SERVER_ERROR"));
     let error = rig.core.server_mute("bob".into(), false).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::Server { status: 500, .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]
@@ -1386,7 +1389,10 @@ async fn a_moderator_removes_someone_from_the_call() {
         .w4
         .fail_next("remove", refusal(500, "INTERNAL_SERVER_ERROR"));
     let error = rig.core.remove_from_call("bob".into()).await.unwrap_err();
-    assert!(matches!(error, CoreError::Failed { .. }), "{error:?}");
+    assert!(
+        matches!(error, CoreError::Server { status: 500, .. }),
+        "{error:?}"
+    );
 }
 
 #[tokio::test]

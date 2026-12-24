@@ -22,8 +22,6 @@ use crate::sounds::Sounds;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::CoreEvent;
-#[cfg(test)]
-use semaphore_core::model::ErrorView;
 use semaphore_core::model::{
     Conversation, FriendRequestAlert, LoadState, MessageLink, NotificationKind, NotifySound,
     OsNotification, SessionState, ViewKey,
@@ -122,23 +120,6 @@ pub(super) fn tab_for_route(route: &Route, current: InboxTab) -> Option<InboxTab
             keep => keep,
         }),
         _ => None,
-    }
-}
-
-#[cfg(test)]
-fn error_view(error: &CoreError) -> ErrorView {
-    ErrorView {
-        code: String::new(),
-        message: match error {
-            CoreError::Failed { message } => message.clone(),
-            CoreError::Unavailable { what } => what.clone(),
-            CoreError::Cancelled { what } => what.clone(),
-            CoreError::Refused { message, .. } | CoreError::RoleChanged { message, .. } => {
-                message.clone()
-            }
-        },
-        retryable: false,
-        retry_after_ms: None,
     }
 }
 
@@ -1222,7 +1203,12 @@ impl AppRoot {
                     move |_, result, _, cx| {
                         let picker = dialog.read(cx).picker().clone();
                         picker.update(cx, |picker, cx| {
-                            picker.set_results(&asked, result.map_err(|e| e.to_string()), cx)
+                            picker.set_results(
+                                &asked,
+                                result
+                                    .map_err(|e| e.line_or(semaphore_core::wording::SERVER_ERROR)),
+                                cx,
+                            )
                         });
                     },
                 );
@@ -1241,7 +1227,10 @@ impl AppRoot {
                         }
                         Err(error) => dialog.update(cx, |dialog, cx| {
                             dialog.set_busy(false, cx);
-                            dialog.set_failed(Some(error.to_string()), cx);
+                            dialog.set_failed(
+                                Some(error.line_or(semaphore_core::wording::SERVER_ERROR)),
+                                cx,
+                            );
                         }),
                     },
                 );
@@ -1358,9 +1347,11 @@ fn log_failure(what: &str, result: Result<(), CoreError>) {
 
 /// What to say when "Mark all as read" failed: core's message, the server's own for a refusal.
 fn community_read_toast(result: &Result<(), CoreError>) -> Option<String> {
-    result.as_ref().err().map(|error| match error {
-        CoreError::Refused { message, .. } | CoreError::Failed { message } => message.clone(),
-        _ => "Couldn't mark this community as read. Try again.".into(),
+    result.as_ref().err().map(|error| {
+        error
+            .shown()
+            .unwrap_or("Couldn't mark this community as read. Try again.")
+            .to_owned()
     })
 }
 
@@ -1417,15 +1408,6 @@ pub(super) mod tests {
             Some(InboxTab::Mentions)
         );
         assert_eq!(tab_for_route(&Route::Friends, InboxTab::Messages), None);
-    }
-
-    #[test]
-    fn a_refused_call_reads_as_its_message() {
-        let view = error_view(&CoreError::Failed {
-            message: "Friend request already sent".into(),
-        });
-        assert_eq!(view.message, "Friend request already sent");
-        assert!(!view.retryable);
     }
 
     #[test]

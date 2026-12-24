@@ -507,7 +507,7 @@ impl RolesPanel {
                 return Alert::new(
                     "roles-list-alert-3",
                     Severity::Danger,
-                    format!("Failed to load roles: {}", error.message),
+                    format!("Failed to load roles: {}", error.line()),
                 )
                 .into_any_element();
             }
@@ -626,7 +626,7 @@ impl RolesPanel {
                 LoadState::Failed { error } => Alert::new(
                     "roles-list-alert-6",
                     Severity::Danger,
-                    format!("Failed to load the role's members: {}", error.message),
+                    format!("Failed to load the role's members: {}", error.line()),
                 )
                 .into_any_element(),
                 LoadState::Ready if view.users.is_empty() => {

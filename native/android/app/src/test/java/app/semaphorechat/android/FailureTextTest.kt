@@ -36,22 +36,31 @@ class FailureTextTest {
         assertEquals("fallback", failureText(CoreException.Cancelled("x"), "fallback"))
     }
 
+    private fun server(code: String, status: Int, message: String) =
+        CoreException.Server(code, status.toUShort(), message, false, null)
+
     @Test
-    fun aServerErrorsRawTextIsNotShown() {
-        val raw = "INTERNAL_SERVER_ERROR (500): Internal server error"
-        assertEquals("fallback", failureText(CoreException.Failed(raw), "fallback"))
-        val refused = "FORBIDDEN (403): Missing permission"
-        assertEquals("Missing permission", failureText(CoreException.Failed(refused), "fallback"))
+    fun aServersRefusalShowsItsSentenceAndNothingElseOfAServerDoes() {
+        assertEquals("Missing permission", failureText(server("FORBIDDEN", 403, "Missing permission"), "fallback"))
+        for (hidden in listOf(
+            server("INTERNAL_SERVER_ERROR", 500, "Internal server error"),
+            server("UNAUTHORIZED", 401, "Unauthorized"),
+            server("RATE_LIMITED", 429, "slow down"),
+            server("CLIENT_UNREACHABLE", 0, "error sending request"),
+            server("NOT_FOUND", 404, ""),
+        )) {
+            assertEquals("fallback", failureText(hidden, "fallback"))
+        }
     }
 
     @Test
-    fun aFailedReadsViewShowsNoCodeOrStatus() {
-        fun view(message: String) = ErrorView("FAILED", message, true, null)
-        assertEquals("Missing permission", viewErrorText(view("FORBIDDEN (403): Missing permission")))
-        assertEquals(SERVER_ERROR_FALLBACK, viewErrorText(view("INTERNAL_SERVER_ERROR (500): Internal server error")))
+    fun aFailedReadsViewReadsByItsCode() {
+        fun view(code: String, message: String) = ErrorView(code, message, true, null)
+        assertEquals("Missing permission", viewErrorText(view("FORBIDDEN", "Missing permission")))
+        assertEquals(SERVER_ERROR_FALLBACK, viewErrorText(view("INTERNAL_SERVER_ERROR", "")))
         assertEquals(
             "Can't reach the server. Check your connection and try again.",
-            viewErrorText(view("CLIENT_UNREACHABLE (0): error sending request")),
+            viewErrorText(view("CLIENT_UNREACHABLE", "error sending request")),
         )
     }
 }

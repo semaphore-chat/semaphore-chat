@@ -229,7 +229,7 @@ class InstanceAdminStoreTest {
 
         private suspend fun action(gate: Boolean = true) {
             if (gate) actionGate?.await()
-            if (actionFails) throw CoreException.Failed("FORBIDDEN (403): Missing permissions")
+            if (actionFails) throw CoreException.Server("FORBIDDEN", 403u, "Missing permissions", false, null)
         }
 
         override fun rights(): InstanceRights? {

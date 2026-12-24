@@ -64,7 +64,7 @@ impl StoragePage {
                 .child(Alert::new(
                     "admin-storage-rows-alert-1",
                     Severity::Danger,
-                    format!("Failed to load user storage data: {}", error.message),
+                    format!("Failed to load user storage data: {}", error.line()),
                 ))
                 .child(
                     Button::new("admin-storage-retry", "Try again")

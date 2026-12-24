@@ -1078,7 +1078,7 @@ async fn a_rejoin_token_that_fails_for_now_leaves_the_call_rejoining() {
         *rig.backend.token_error.lock().unwrap() = Some(error);
 
         assert!(
-            matches!(rig.core.voice_token().await, Err(CoreError::Failed { .. })),
+            matches!(rig.core.voice_token().await, Err(CoreError::Server { .. })),
             "{what}: the engine keeps trying"
         );
         rig.settle().await;

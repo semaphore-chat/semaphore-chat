@@ -998,7 +998,7 @@ impl Render for InstanceInvitesPage {
             LoadState::Failed { error } => error_block(
                 "admin-invites-retry",
                 "Failed to load invites",
-                error.message.clone(),
+                error.line().to_owned(),
                 cx.listener(|_, _: &ClickEvent, _, cx| cx.emit(InstanceInvitesEvent::Retry)),
                 cx,
             ),

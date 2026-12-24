@@ -6,7 +6,7 @@
 use crate::cache::QueryKey;
 use crate::lifecycle::ConnectionState;
 use crate::model::{
-    Conversation, FriendRequestAlert, Landing, ListOp, MediaDiagnostics, NotifySound,
+    Conversation, ErrorView, FriendRequestAlert, Landing, ListOp, MediaDiagnostics, NotifySound,
     OsNotification, RemovalCause, ScreenShareRequest, ShareVideoCodec, ShareVp8Reason, SoundCue,
     VideoDemand, ViewKey, WatchedStream,
 };
@@ -33,6 +33,85 @@ pub enum CoreError {
         colour: Option<String>,
         hoist: Option<bool>,
     },
+    /// What the server or the HTTP client answered. Only `resync::failed` makes one; `message`
+    /// may not be fit to show, so ask [`CoreError::shown`].
+    #[error("{code} ({status}): {message}")]
+    Server {
+        /// The server's `ErrorCode`, kept verbatim.
+        code: String,
+        /// The HTTP status, or 0 when the request never got a response.
+        status: u16,
+        message: String,
+        retryable: bool,
+        retry_after_ms: Option<u64>,
+    },
+}
+
+impl CoreError {
+    /// The line the user may see, as the web's `serverErrorMessage`: the server's sentence for a
+    /// refusal (a 4xx other than 401 and 429), and core's or the engine's own words as they are.
+    /// `None` (show the caller's own line) for anything else the server or the HTTP client said,
+    /// and for a blank one.
+    pub fn shown(&self) -> Option<&str> {
+        let words = match self {
+            Self::Server {
+                status, message, ..
+            } => {
+                ((400..500).contains(status) && !matches!(status, 401 | 429)).then_some(message)?
+            }
+            Self::Failed { message }
+            | Self::Refused { message, .. }
+            | Self::RoleChanged { message, .. } => message,
+            Self::Unavailable { .. } | Self::Cancelled { .. } => return None,
+        };
+        (!words.trim().is_empty()).then_some(words.as_str())
+    }
+
+    /// [`CoreError::shown`] for a place that also words what this platform can't do and what was
+    /// called off (their `Display`), with `fallback` when there is nothing to say.
+    pub fn line_or(&self, fallback: &str) -> String {
+        let line = match self {
+            Self::Unavailable { .. } | Self::Cancelled { .. } => Some(self.to_string()),
+            _ => self.shown().map(str::to_owned),
+        };
+        line.unwrap_or_else(|| fallback.to_owned())
+    }
+
+    /// As a failed read or change shows it. A server's 500 says nothing, so its words are left
+    /// out for the caller's own line ([`ErrorView::line`]).
+    pub fn view(&self) -> ErrorView {
+        let (code, message, retryable) = match self {
+            Self::Server {
+                code,
+                status,
+                message,
+                retryable,
+                retry_after_ms,
+            } => {
+                return ErrorView {
+                    code: code.clone(),
+                    message: if *status == 500 {
+                        String::new()
+                    } else {
+                        message.clone()
+                    },
+                    retryable: *retryable,
+                    retry_after_ms: *retry_after_ms,
+                };
+            }
+            Self::Unavailable { what } => ("UNAVAILABLE", format!("not available: {what}"), false),
+            Self::Failed { message } => ("FAILED", message.clone(), true),
+            Self::RoleChanged { message, .. } => ("CONFLICT", message.clone(), false),
+            Self::Refused { code, message } => (code.as_str(), message.clone(), false),
+            Self::Cancelled { .. } => ("CANCELLED", self.to_string(), true),
+        };
+        ErrorView {
+            code: code.to_owned(),
+            message,
+            retryable,
+            retry_after_ms: None,
+        }
+    }
 }
 
 /// How far a conversation was read: the newest message read, and when its reader read it (not when
@@ -434,4 +513,119 @@ pub enum LoopbackPage {
     Denied,
     /// 400 "This link doesn't work. Start again from the app."
     BadRequest,
+}
+
+#[cfg(test)]
+mod error_tests {
+    use super::CoreError;
+
+    fn server(status: u16, message: &str) -> CoreError {
+        CoreError::Server {
+            code: "SOME_CODE".into(),
+            status,
+            message: message.into(),
+            retryable: status >= 500,
+            retry_after_ms: (status == 429).then_some(1_000),
+        }
+    }
+
+    fn failed(message: &str) -> CoreError {
+        CoreError::Failed {
+            message: message.into(),
+        }
+    }
+
+    #[test]
+    fn a_failure_shows_only_words_meant_for_the_user() {
+        let words = "Missing permission";
+        let cases = [
+            (server(400, words), Some(words)),
+            (server(403, words), Some(words)),
+            (server(404, words), Some(words)),
+            (server(499, words), Some(words)),
+            (server(0, words), None),
+            (server(401, words), None),
+            (server(429, words), None),
+            (server(500, words), None),
+            (server(503, words), None),
+            (server(404, ""), None),
+            (server(404, "  "), None),
+            (failed("the room refused"), Some("the room refused")),
+            (
+                failed("Couldn't open (again)"),
+                Some("Couldn't open (again)"),
+            ),
+            (failed("  "), None),
+            (
+                CoreError::Refused {
+                    code: "X".into(),
+                    message: words.into(),
+                },
+                Some(words),
+            ),
+            (
+                CoreError::RoleChanged {
+                    message: words.into(),
+                    colour: None,
+                    hoist: None,
+                },
+                Some(words),
+            ),
+            (CoreError::Unavailable { what: words.into() }, None),
+            (CoreError::Cancelled { what: words.into() }, None),
+        ];
+        for (error, shown) in cases {
+            assert_eq!(error.shown(), shown, "{error:?}");
+        }
+    }
+
+    #[test]
+    fn a_server_failure_logs_its_code_and_status() {
+        assert_eq!(
+            server(403, "Missing permission").to_string(),
+            "SOME_CODE (403): Missing permission"
+        );
+    }
+
+    #[test]
+    fn a_line_has_the_callers_own_for_what_may_not_be_shown() {
+        assert_eq!(
+            server(500, "boom").line_or("Couldn't save"),
+            "Couldn't save"
+        );
+        assert_eq!(server(403, "No").line_or("Couldn't save"), "No");
+        assert_eq!(
+            CoreError::Cancelled { what: "it".into() }.line_or("x"),
+            "it was cancelled"
+        );
+    }
+
+    #[test]
+    fn a_view_keeps_the_code_and_leaves_out_a_500s_words() {
+        let shown = |error: &CoreError| {
+            let view = error.view();
+            (view.code, view.message, view.retryable, view.retry_after_ms)
+        };
+        let of = |code: &str, message: &str, retryable, after| {
+            (code.to_owned(), message.to_owned(), retryable, after)
+        };
+        assert_eq!(
+            shown(&server(500, "Internal server error")),
+            of("SOME_CODE", "", true, None)
+        );
+        assert_eq!(
+            shown(&server(503, "GIF search is not configured")),
+            of("SOME_CODE", "GIF search is not configured", true, None)
+        );
+        assert_eq!(
+            shown(&server(429, "slow down")),
+            of("SOME_CODE", "slow down", false, Some(1_000))
+        );
+        assert_eq!(
+            shown(&failed("the room refused")),
+            of("FAILED", "the room refused", true, None)
+        );
+        assert_eq!(server(500, "x").view().line(), crate::wording::SERVER_ERROR);
+        assert_eq!(server(403, "No").view().line(), "No");
+    }
 }

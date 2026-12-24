@@ -326,7 +326,7 @@ impl ModerationMenu {
                             .text_color(sem.role.danger),
                     )
                     .child(
-                        text(Variant::Caption, error.message.clone())
+                        text(Variant::Caption, error.line().to_owned())
                             .text_color(sem.role.text_secondary),
                     ),
             ),

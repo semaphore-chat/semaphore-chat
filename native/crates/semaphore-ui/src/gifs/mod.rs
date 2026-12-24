@@ -583,7 +583,7 @@ impl GifPicker {
             .child(crate::panel::common::error_block(
                 "gif-retry",
                 "Couldn't load GIFs",
-                error.message.clone(),
+                error.line().to_owned(),
                 cx.listener(|this, _, window, cx| {
                     this.focus_search(window, cx);
                     cx.emit(GifPickerEvent::Retry)

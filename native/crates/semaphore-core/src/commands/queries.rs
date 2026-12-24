@@ -1,7 +1,7 @@
 //! Fetching queries into the cache, and what a UI reads about their load state.
 
 use super::community_admin::admin_keys;
-use super::{MAX_MEMBERS, MEMBER_PAGE_SIZE, MENTION_SEARCH_LIMIT, core_error_view, key_for};
+use super::{MAX_MEMBERS, MEMBER_PAGE_SIZE, MENTION_SEARCH_LIMIT, key_for};
 use crate::cache::{CacheValue, MemberPages, QueryKey, keys};
 use crate::client::{Core, State};
 use crate::model::{LoadState, SessionState, SignOutReason, ViewKey};
@@ -138,7 +138,7 @@ impl Core {
                     let shown = State::shows_failure(&key);
                     let retry_at = state.failed_queries.record(
                         key.clone(),
-                        shown.then(|| core_error_view(&error)),
+                        shown.then(|| error.view()),
                         class,
                         now,
                         state.retry_seed,

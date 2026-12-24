@@ -71,6 +71,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.selects.select
+import uniffi.semaphore.CoreException
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
 import uniffi.semaphore.LocalShare
@@ -673,6 +674,8 @@ fun JoinFailureClass.toKind(): JoinFailureKind = when (this) {
     JoinFailureClass.UNKNOWN -> JoinFailureKind.Unknown
 }
 
+private const val JOIN_FAILED = "Couldn't join the call."
+
 /** Core's word for a join that was given up: nothing failed, so nothing is said. */
 private fun leftWhileJoining(failure: Throwable): Boolean =
     failure.message?.contains("the call was left while joining") == true
@@ -685,7 +688,7 @@ private fun leftWhileJoining(failure: Throwable): Boolean =
 fun joinFailureNotice(failure: Throwable, before: JoinFailure?, after: JoinFailure?): JoinFailureNotice =
     JoinFailureNotice(
         kind = after?.takeIf { it != before }?.`class`?.toKind(),
-        fallback = failure.message ?: "Couldn't join the call.",
+        fallback = (failure as? CoreException)?.let { failureText(it, JOIN_FAILED) } ?: failure.message ?: JOIN_FAILED,
     )
 
 /**

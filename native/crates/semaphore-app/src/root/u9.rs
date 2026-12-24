@@ -33,7 +33,7 @@ use crate::conversation::EscapePane;
 use gpui_kit::prelude::*;
 use gpui_kit::*;
 use semaphore_core::cache::keys;
-use semaphore_core::model::{ChannelKind, DmRow, ErrorView, SessionState, ViewKey};
+use semaphore_core::model::{ChannelKind, DmRow, SessionState, ViewKey};
 use semaphore_core::{Core, CoreEvent};
 use semaphore_ui::auth::{InviteJoinState, InviteScreen};
 use semaphore_ui::dms::names::dm_title;
@@ -310,7 +310,9 @@ impl AppRoot {
             move |_, result, _, cx| {
                 let join = match result {
                     Ok(join) => InviteJoinState::Joined(join),
-                    Err(error) => InviteJoinState::Failed(error.to_string()),
+                    Err(error) => InviteJoinState::Failed(
+                        error.line_or(semaphore_core::wording::SERVER_ERROR),
+                    ),
                 };
                 screen.update(cx, |screen, cx| screen.set_join(join, cx));
             },
@@ -535,7 +537,9 @@ impl AppRoot {
                         panel.update(cx, |panel, cx| {
                             panel.set_add_results(
                                 &asked,
-                                result.map_err(|error| error.to_string()),
+                                result.map_err(|error| {
+                                    error.line_or(semaphore_core::wording::SERVER_ERROR)
+                                }),
                                 cx,
                             )
                         });
@@ -557,7 +561,7 @@ impl AppRoot {
                     move |_, result, _, cx| {
                         let outcome = match result {
                             Ok(()) => AddOutcome::Sent,
-                            Err(error) => AddOutcome::Failed(error_view(&error)),
+                            Err(error) => AddOutcome::Failed(error.view()),
                         };
                         panel.update(cx, |panel, cx| panel.set_add_outcome(&to, outcome, cx));
                     },
@@ -646,7 +650,12 @@ impl AppRoot {
             async move { core.search_users(query, Some(SEARCH_LIMIT)).await },
             move |_, result, _, cx| {
                 picker.update(cx, |picker, cx| {
-                    picker.set_results(&asked, result.map_err(|error| error.to_string()), cx)
+                    picker.set_results(
+                        &asked,
+                        result
+                            .map_err(|error| error.line_or(semaphore_core::wording::SERVER_ERROR)),
+                        cx,
+                    )
                 });
             },
         );
@@ -686,7 +695,7 @@ impl AppRoot {
                     Err(error) => {
                         if let Some(add) = &mut this.u9.add_people {
                             add.busy = false;
-                            add.failed = Some(error.to_string());
+                            add.failed = Some(error.line_or(semaphore_core::wording::SERVER_ERROR));
                         }
                     }
                 }
@@ -1074,16 +1083,6 @@ fn add_people_dialog(add: &AddPeople, cx: &mut Context<AppRoot>) -> AnyElement {
                 .ok();
         })
         .into_any_element()
-}
-
-/// A failed change as the screens' `AddOutcome::Failed` takes it.
-fn error_view(error: &semaphore_core::platform::CoreError) -> ErrorView {
-    ErrorView {
-        code: String::new(),
-        message: error.to_string(),
-        retryable: false,
-        retry_after_ms: None,
-    }
 }
 
 #[cfg(test)]

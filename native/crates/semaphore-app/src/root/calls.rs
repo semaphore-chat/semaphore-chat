@@ -73,6 +73,14 @@ const DM_STAGE_MAX: f32 = 0.8;
 /// The window whose debug panel Ctrl+Shift+D toggles.
 struct DebugTarget(WeakEntity<AppRoot>);
 
+/// `what`, and after it the line the user may see about `error`, if there is one.
+fn after(what: String, error: &CoreError) -> String {
+    match error.line_or("") {
+        line if line.is_empty() => what,
+        line => format!("{what}: {line}"),
+    }
+}
+
 impl Global for DebugTarget {}
 
 /// Ctrl+Shift+D, anywhere in the window, focused or not: a global handler, since nothing may hold
@@ -1240,9 +1248,10 @@ impl AppRoot {
                 }
                 Err(error) => {
                     log::warn!("timing out from the call: {error}");
-                    let request = ToastRequest::new(format!("Couldn't time out {name}: {error}"))
-                        .id(VOICE_MODERATION_TOAST)
-                        .danger();
+                    let request =
+                        ToastRequest::new(after(format!("Couldn't time out {name}"), &error))
+                            .id(VOICE_MODERATION_TOAST)
+                            .danger();
                     this.toasts().show(request, cx);
                 }
             }
@@ -1273,7 +1282,7 @@ impl AppRoot {
                 }
                 Err(error) => {
                     log::warn!("lifting a timeout from the call: {error}");
-                    ToastRequest::new(format!("Couldn't lift {name}'s timeout: {error}"))
+                    ToastRequest::new(after(format!("Couldn't lift {name}'s timeout"), &error))
                         .id(VOICE_MODERATION_TOAST)
                         .danger()
                 }

@@ -25,32 +25,18 @@ pub enum OpenFailure {
     Other,
 }
 
-/// Reads the failure a first page load got as the three faces the list draws. Backend errors
-/// carry the server's code and status at the front of their message (`NOT_FOUND (404): ...`),
-/// where a refusal carries the code itself.
+/// Reads the failure a first page load got as the three faces the list draws.
 pub fn open_failure(error: &CoreError) -> OpenFailure {
     match error {
-        CoreError::Failed { message } => {
-            let (code, status) = match message.split_once(' ') {
-                Some((code, rest)) => {
-                    let status = rest
-                        .strip_prefix('(')
-                        .and_then(|rest| rest.split_once(')'))
-                        .and_then(|(status, _)| status.parse::<u16>().ok());
-                    (code, status)
-                }
-                None => (message.as_str(), None),
-            };
-            match code {
-                "NOT_FOUND" => OpenFailure::NotFound,
-                "FORBIDDEN" => OpenFailure::NoAccess,
-                _ => match status {
-                    Some(404) => OpenFailure::NotFound,
-                    Some(403) => OpenFailure::NoAccess,
-                    _ => OpenFailure::Other,
-                },
-            }
-        }
+        CoreError::Server { code, status, .. } => match code.as_str() {
+            "NOT_FOUND" => OpenFailure::NotFound,
+            "FORBIDDEN" => OpenFailure::NoAccess,
+            _ => match status {
+                404 => OpenFailure::NotFound,
+                403 => OpenFailure::NoAccess,
+                _ => OpenFailure::Other,
+            },
+        },
         CoreError::Refused { code, .. } => match code.as_str() {
             "NOT_FOUND" => OpenFailure::NotFound,
             "FORBIDDEN" => OpenFailure::NoAccess,
@@ -858,59 +844,40 @@ mod tests {
 
     #[test]
     fn open_failure_reads_the_server_code_and_status() {
-        let failed = |message: &str| CoreError::Failed {
-            message: message.into(),
+        let server = |code: &str, status| CoreError::Server {
+            code: code.into(),
+            status,
+            message: "words".into(),
+            retryable: false,
+            retry_after_ms: None,
         };
-        assert_eq!(
-            open_failure(&failed("NOT_FOUND (404): Channel not found")),
-            OpenFailure::NotFound
-        );
-        assert_eq!(
-            open_failure(&failed("FORBIDDEN (403): Missing permission")),
-            OpenFailure::NoAccess
-        );
-        assert_eq!(
-            open_failure(&failed("INTERNAL_SERVER_ERROR (500): boom")),
-            OpenFailure::Other
-        );
-        assert_eq!(
-            open_failure(&failed("SOMETHING_NEW (404): gone")),
-            OpenFailure::NotFound
-        );
-        assert_eq!(
-            open_failure(&failed("SOMETHING_NEW (403): off limits")),
-            OpenFailure::NoAccess
-        );
-        assert_eq!(
-            open_failure(&failed("not available on this platform: the backend")),
-            OpenFailure::Other
-        );
-        assert_eq!(
-            open_failure(&CoreError::Refused {
-                code: "NOT_FOUND".into(),
-                message: "Channel not found".into(),
-            }),
-            OpenFailure::NotFound
-        );
-        assert_eq!(
-            open_failure(&CoreError::Refused {
-                code: "FORBIDDEN".into(),
-                message: "Missing permission".into(),
-            }),
-            OpenFailure::NoAccess
-        );
-        assert_eq!(
-            open_failure(&CoreError::Refused {
-                code: "RATE_LIMITED".into(),
-                message: "Slow down".into(),
-            }),
-            OpenFailure::Other
-        );
-        assert_eq!(
-            open_failure(&CoreError::Unavailable {
-                what: "the backend".into()
-            }),
-            OpenFailure::Other
-        );
+        let refused = |code: &str| CoreError::Refused {
+            code: code.into(),
+            message: "words".into(),
+        };
+        let cases = [
+            (server("NOT_FOUND", 404), OpenFailure::NotFound),
+            (server("CHANNEL_NOT_FOUND", 404), OpenFailure::NotFound),
+            (server("FORBIDDEN", 403), OpenFailure::NoAccess),
+            (server("MISSING_PERMISSION", 403), OpenFailure::NoAccess),
+            (server("INTERNAL_SERVER_ERROR", 500), OpenFailure::Other),
+            (server("CLIENT_UNREACHABLE", 0), OpenFailure::Other),
+            (refused("NOT_FOUND"), OpenFailure::NotFound),
+            (refused("FORBIDDEN"), OpenFailure::NoAccess),
+            (refused("CONFLICT"), OpenFailure::Other),
+            (
+                CoreError::Failed {
+                    message: "NOT_FOUND".into(),
+                },
+                OpenFailure::Other,
+            ),
+            (
+                CoreError::Cancelled { what: "it".into() },
+                OpenFailure::Other,
+            ),
+        ];
+        for (error, face) in cases {
+            assert_eq!(open_failure(&error), face, "{error:?}");
+        }
     }
 }

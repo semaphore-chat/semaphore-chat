@@ -139,7 +139,7 @@ pub fn soundboard_popover(
                 .child(Alert::new(
                     "voice-soundboard-alert-1",
                     Severity::Danger,
-                    format!("Couldn't load the sounds: {}", error.message),
+                    format!("Couldn't load the sounds: {}", error.line()),
                 ))
                 .child(
                     div().flex().justify_end().child(
@@ -213,7 +213,7 @@ pub fn soundboard_popover(
                     Alert::new(
                         "voice-soundboard-alert-2",
                         Severity::Danger,
-                        format!("Couldn't play that sound: {}", error.message),
+                        format!("Couldn't play that sound: {}", error.line()),
                     )
                 }),
         )

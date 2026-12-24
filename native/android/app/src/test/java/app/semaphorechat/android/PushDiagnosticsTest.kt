@@ -134,17 +134,17 @@ class PushDiagnosticsTest {
     @Test
     fun aKeyReadThatFailedIsCouldNotCheckNotNoPush() = runBlocking {
         val sources = FakeSources(installed = listOf(ntfy), saved = ntfy.packageName, accepted = true)
-        sources.key = { throw CoreException.Failed("BAD_GATEWAY (502): proxy") }
+        sources.key = { throw CoreException.Server("BAD_GATEWAY", 502u, "proxy", false, null) }
         val gateway = gatherPushFacts(sources)
         assertNull(gateway.pushEnabled)
         assertEquals(PushMode.Socket, gateway.mode)
         assertEquals(DeliveryStatus.Background(BackgroundReason.NotFinished), deliveryStatus(gateway))
         assertTrue(pushChecks(gateway, null).of(PushCheckId.ServerPush).detail.startsWith("Couldn't reach"))
 
-        sources.key = { throw CoreException.Failed("CLIENT_UNREACHABLE (0): offline") }
+        sources.key = { throw CoreException.Server("CLIENT_UNREACHABLE", 0u, "offline", false, null) }
         assertNull(gatherPushFacts(sources).pushEnabled)
 
-        sources.key = { throw CoreException.Failed("NOT_FOUND (404): no push") }
+        sources.key = { throw CoreException.Server("NOT_FOUND", 404u, "no push", false, null) }
         val notFound = gatherPushFacts(sources)
         assertEquals(false, notFound.pushEnabled)
         assertEquals(DeliveryStatus.Background(BackgroundReason.NoServerPush), deliveryStatus(notFound))
@@ -336,7 +336,8 @@ class PushDiagnosticsTest {
 
     @Test
     fun theServersRefusalsAreToldApart() = runBlocking {
-        fun failure(status: Int, message: String) = CoreException.Failed("HTTP ($status): $message")
+        fun failure(status: Int, message: String) =
+            CoreException.Server("HTTP", status.toUShort(), message, false, null)
         assertEquals(TestOutcome.Throttled, runPushTest(PushMode.Push, FakeTester(failure = failure(429, "Too Many Requests"))))
         assertEquals(TestOutcome.NotConfigured, runPushTest(PushMode.Push, FakeTester(failure = failure(404, "not configured"))))
         assertEquals(
