@@ -1801,15 +1801,7 @@ impl AppRoot {
         signed_in: &DesktopSignIn,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let message = match &signed_in.ip_address {
-            Some(ip) => format!(
-                "A desktop app signed in to your account from {ip}. If this wasn't you, change your password."
-            ),
-            None => {
-                "A desktop app signed in to your account. If this wasn't you, change your password."
-                    .to_owned()
-            }
-        };
+        let message = semaphore_core::wording::desktop_sign_in(signed_in.ip_address.as_deref());
         let review = cx.entity().downgrade();
         let dismiss = review.clone();
         div()

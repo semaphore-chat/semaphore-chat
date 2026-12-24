@@ -6,6 +6,36 @@ pub const USED_UP: &str = "Used up";
 /// For a failure whose own words may not be shown, where the screen has no line of its own.
 pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
 
+/// The speeds the players offer, as recorded first being 1.0.
+pub const PLAYBACK_SPEEDS: [f32; 5] = [0.5, 1., 1.25, 1.5, 2.];
+
+/// "1x", "1.25x".
+pub fn speed_label(speed: f32) -> String {
+    format!("{speed}x")
+}
+
+/// The warning that a desktop app signed in to this account, from `ip_address` if the server
+/// knows it.
+pub fn desktop_sign_in(ip_address: Option<&str>) -> String {
+    let from = ip_address
+        .map(|ip| format!(" from {ip}"))
+        .unwrap_or_default();
+    format!(
+        "A desktop app signed in to your account{from}. If this wasn't you, change your password."
+    )
+}
+
+/// Who removed a message and why, from the removing user's shown name and the reason: only
+/// moderators are sent those. `None` when neither is known.
+pub fn removed_line(by: Option<&str>, reason: Option<&str>) -> Option<String> {
+    match (by, reason.filter(|reason| !reason.is_empty())) {
+        (None, None) => None,
+        (Some(by), None) => Some(format!("Removed by {by}")),
+        (None, Some(reason)) => Some(format!("Removed: {reason}")),
+        (Some(by), Some(reason)) => Some(format!("Removed by {by}: {reason}")),
+    }
+}
+
 /// The line for a failed call that never reached the server, by its client code.
 pub fn connection_problem(code: &str) -> Option<&'static str> {
     use crate::auth_forms::{SignInProblem, sign_in_problem_text};
@@ -55,6 +85,44 @@ pub fn count_label(n: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_desktop_sign_in_names_the_address_only_when_known() {
+        assert_eq!(
+            desktop_sign_in(Some("203.0.113.7")),
+            "A desktop app signed in to your account from 203.0.113.7. If this wasn't you, change your password."
+        );
+        assert_eq!(
+            desktop_sign_in(None),
+            "A desktop app signed in to your account. If this wasn't you, change your password."
+        );
+    }
+
+    #[test]
+    fn a_removed_message_says_what_is_known() {
+        assert_eq!(removed_line(None, None), None);
+        assert_eq!(removed_line(None, Some("")), None);
+        assert_eq!(
+            removed_line(Some("Ada"), Some("")).as_deref(),
+            Some("Removed by Ada")
+        );
+        assert_eq!(
+            removed_line(None, Some("spam")).as_deref(),
+            Some("Removed: spam")
+        );
+        assert_eq!(
+            removed_line(Some("Ada"), Some("spam")).as_deref(),
+            Some("Removed by Ada: spam")
+        );
+    }
+
+    #[test]
+    fn speeds_are_labelled_without_trailing_zeros() {
+        assert_eq!(
+            PLAYBACK_SPEEDS.map(speed_label),
+            ["0.5x", "1x", "1.25x", "1.5x", "2x"]
+        );
+    }
 
     #[test]
     fn counts_go_compact_from_a_million() {
