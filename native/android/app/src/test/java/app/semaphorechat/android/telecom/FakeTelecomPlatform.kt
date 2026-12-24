@@ -147,8 +147,12 @@ class FakeTelecomHandle(
         return setInactiveResult
     }
 
+    /** Telecom replies to [stillHeld] only once this completes. */
+    var stillHeldGate: CompletableDeferred<Unit>? = null
+
     override suspend fun stillHeld(): Boolean {
         stillHeldCount++
+        stillHeldGate?.await()
         return !dropped
     }
 

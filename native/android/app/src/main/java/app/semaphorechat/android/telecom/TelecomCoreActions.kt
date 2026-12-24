@@ -159,9 +159,24 @@ class TelecomCoreActions(
 
     override suspend fun systemAnswered(ring: Ring, video: Boolean) = answering.answer(ring, video)
 
-    override fun keepAlive(ring: Ring, refused: () -> Unit) = RingService.start(context, ring.dmGroupId, ring.name, refused)
+    override fun keepAlive(ring: Ring, refused: () -> Unit) {
+        // The process's scope: a stop must still be sent after the session has gone.
+        TelecomRuntime.scope.launch(ringService) { RingService.start(context, ring.dmGroupId, ring.name, refused) }
+    }
 
-    override fun release(dm: String) = RingService.stop(context, dm)
+    override fun release(dm: String) {
+        TelecomRuntime.scope.launch(ringService) { RingService.stop(context, dm) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private companion object {
+        /**
+         * Where [RingService] is started and stopped, one at a time and in order: both wait for a
+         * system service, which nothing on Telecom's line may ([TelecomCallbacks]). The process's,
+         * so one session's stop can't pass the next one's start.
+         */
+        val ringService = Dispatchers.IO.limitedParallelism(1)
+    }
 }
 
 /**

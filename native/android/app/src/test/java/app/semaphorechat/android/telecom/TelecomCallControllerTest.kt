@@ -1404,6 +1404,54 @@ class TelecomCallControllerTest {
         assertTrue(handle.disconnects.isEmpty())
     }
 
+    /** The headset answers, then Answer in the app is tapped too: that press's join is the one that lands. */
+    @Test
+    fun aSystemAnswerThatAnAppPressTookOverIsStillChecked() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        val handle = h.platform.handle("dm-1")!!
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        handle.dropped = true
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 2))
+        assertEquals(1, handle.stillHeldCount)
+        assertTrue("LiveKit has the sound", h.controller.audio.isEmpty())
+        assertEquals(listOf(EndCause.ERROR), handle.disconnects)
+    }
+
+    @Test
+    fun anAnswerOnlyInTheAppIsNotChecked() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        h.controller.answer("dm-1", video = false)
+        runCurrent()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        assertEquals(0, h.platform.handle("dm-1")!!.stillHeldCount)
+    }
+
+    /** Asking is a setActive, so it can undo a hold Telecom was putting on just then. */
+    @Test
+    fun aHoldWhileTelecomIsAskedIsSaidAgain() = runTest {
+        val h = harness()
+        input(h, TelecomInputs(ring = ring()))
+        val handle = h.platform.handle("dm-1")!!
+        handle.stillHeldGate = CompletableDeferred()
+        assertTrue(h.platform.fireAnswer("dm-1"))
+        runCurrent()
+        input(h, TelecomInputs(room = DmCallRef("dm-1"), connected = true, othersInRoom = 1))
+        h.controller.answerEnded(ring(), null)
+        runCurrent()
+        assertEquals(1, handle.stillHeldCount)
+        assertTrue(h.platform.fireSetInactive("dm-1") == true)
+        handle.stillHeldGate!!.complete(Unit)
+        runCurrent()
+        assertEquals(1, handle.setInactiveCount)
+        assertNotNull("still held", h.controller.onHold.value)
+    }
+
     @Test
     fun anAnswerJoinedOnHoldIsNotAskedToBeActive() = runTest {
         val h = harness()

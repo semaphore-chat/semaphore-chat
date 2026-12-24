@@ -20,6 +20,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.Person
 import androidx.core.text.BidiFormatter
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
@@ -198,11 +199,20 @@ object IncomingCallNotification {
         return listOfNotNull(posted, held).maxOrNull()
     }
 
+    /** The start of the ring shown or held for each DM, as this process knows it: asks no service. */
+    private val shownStarts = ConcurrentHashMap<String, Long>()
+
+    fun knownStartMs(dmGroupId: String): Long? {
+        val held = LastPushedRing.held?.takeIf { it.dmGroupId == dmGroupId }?.startedAtMs
+        return listOfNotNull(shownStarts[dmGroupId], held).maxOrNull()
+    }
+
     /**
      * Posts the ring. A call-style notification the system refuses (it wants a foreground service
      * or a usable full-screen intent) falls back to the same notification without the style, so
      * the ring never goes missing; the log says which was posted.
      */
+    @Synchronized
     fun show(context: Context, ring: Ring, remainingMs: Long, inCall: Boolean) {
         // A ring that is over never posts: the notification would loop with no timeout.
         if (remainingMs <= 0) {
@@ -218,6 +228,7 @@ object IncomingCallNotification {
         // Before the post: the full-screen ring can open the moment it is posted, and it closes
         // itself when its ring is not in [ActiveRings].
         ActiveRings.shown(ring.dmGroupId)
+        shownStarts[ring.dmGroupId] = ring.startedAtMs
         val channel = if (inCall) NotifyChannels.CALL_WAITING else NotifyChannels.INCOMING_CALLS
         try {
             // Built either way: that refreshes what Answer and Decline carry.
@@ -245,13 +256,33 @@ object IncomingCallNotification {
         }
     }
 
-    fun withdraw(context: Context, dmGroupId: String) {
+    fun withdraw(context: Context, dmGroupId: String): Unit = withdraw(context, dmGroupId) { true }
+
+    /**
+     * [withdraw] for a ring declined when [knownStartMs] was [declinedStartMs], and run later: a
+     * newer ring of the same DM, shown meanwhile, stays.
+     */
+    fun withdrawDeclined(context: Context, dmGroupId: String, declinedStartMs: Long?): Unit =
+        withdraw(context, dmGroupId) {
+            val now = knownStartMs(dmGroupId)
+            now == null || (declinedStartMs != null && now <= declinedStartMs)
+        }
+
+    private fun withdraw(context: Context, dmGroupId: String, wanted: () -> Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
+        // With [show], so none is posted between the check and the cancel.
+        synchronized(this) {
+            if (wanted()) cancelRing(manager, dmGroupId)
+        }
+    }
+
+    private fun cancelRing(manager: NotificationManager?, dmGroupId: String) {
         val channel = manager?.activeNotifications?.firstOrNull { it.tag == tag(dmGroupId) && it.id == 0 }?.notification?.channelId ?: "unknown"
         manager?.cancel(tag(dmGroupId), 0)
         AppLog.d(TAG, "incoming call notification cancelled dm=$dmGroupId channel=$channel id=0")
         ActiveRings.gone(dmGroupId)
         LastPushedRing.clear(dmGroupId)
+        shownStarts.remove(dmGroupId)
     }
 
     fun answeringTag(dmGroupId: String) = "answering:$dmGroupId"
@@ -404,7 +435,9 @@ object RingDecline {
      * which must not wait for the notification service ([Answering.answer]).
      */
     suspend fun decline(context: Context, dm: String, token: String?): Unit = coroutineScope {
-        launch(Dispatchers.IO) { IncomingCallNotification.withdraw(context, dm) }
+        // Read now: by the time the withdraw runs, this DM may be ringing again.
+        val declined = IncomingCallNotification.knownStartMs(dm)
+        launch(Dispatchers.IO) { IncomingCallNotification.withdrawDeclined(context, dm, declined) }
         val session = SemaphoreHost.current()
         val core = session?.host?.core()
         val server = PrefsPushStore(context).owner?.server

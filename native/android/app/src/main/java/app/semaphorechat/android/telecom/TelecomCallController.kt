@@ -169,6 +169,9 @@ class TelecomCallController(
         /** The system answered it, and [Answering] is joining it: only [answerEnded] ends that. */
         var bySystem: Boolean = false
 
+        /** The system answered it, and Telecom is still to be asked, once joined, whether it has the call. */
+        var askIfHeld: Boolean = false
+
         /** Its room was ours at some point: once it no longer is, the call is over. */
         var entered: Boolean = false
 
@@ -279,7 +282,6 @@ class TelecomCallController(
             if (!current(slot)) return@enqueue
             slot.entered = true
             if (slot.phase == Phase.ANSWERING) joined(slot)
-            if (current(slot) && slot.phase == Phase.ACTIVE) checkStillHeld(slot)
         }
     }
 
@@ -379,6 +381,11 @@ class TelecomCallController(
                 core.setMuted(false)
             }
             active(slot)
+            // Whoever's press joined it: Answer in the app may have followed the system's.
+            if (slot.askIfHeld) {
+                slot.askIfHeld = false
+                checkStillHeld(slot)
+            }
             return@withLock
         }
         slot.holdWhileAnswering = false
@@ -510,9 +517,17 @@ class TelecomCallController(
             // Held meanwhile: Telecom has it, and asking would resume it.
             if (!current(slot) || slot.phase != Phase.ACTIVE) return@enqueue
             // Twice the bound: Telecom may still be waiting for its answer, and replies only then.
-            if (withTimeoutOrNull(2 * TELECOM_MS) { call.stillHeld() } != false) return@enqueue
-            runCatching { AppLog.w(TAG, "telecom dropped the answered call; going on without it") }
-            letGo(slot, call)
+            when (withTimeoutOrNull(2 * TELECOM_MS) { call.stillHeld() }) {
+                false -> {
+                    runCatching { AppLog.w(TAG, "telecom dropped the answered call; going on without it") }
+                    letGo(slot, call)
+                }
+                // Asking makes the call active: a hold that came meanwhile is said again.
+                true -> if (current(slot) && slot.phase == Phase.HELD) {
+                    withTimeoutOrNull(TELECOM_MS) { call.setInactive() }
+                }
+                null -> Unit
+            }
         }
     }
 
@@ -645,12 +660,16 @@ class TelecomCallController(
     }
 
     private suspend fun onSystemAnswer(slot: Slot, video: Boolean): Boolean {
-        if (slot.phase == Phase.ANSWERING) return true
+        if (slot.phase == Phase.ANSWERING) {
+            slot.askIfHeld = true
+            return true
+        }
         val ring = slot.ring
         if (slot.phase != Phase.RINGING || ring == null) return false
         // Marked before the call, so an input saying the ring is gone isn't read as a missed call.
         slot.phase = Phase.ANSWERING
         slot.bySystem = true
+        slot.askIfHeld = true
         publish()
         core.systemAnswered(ring, video)
         return true
