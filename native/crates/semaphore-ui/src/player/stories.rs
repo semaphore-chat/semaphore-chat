@@ -300,6 +300,16 @@ pub fn stories() -> Vec<Story> {
         Story::new("player-video-paused", |_, window, cx| {
             VideoStory::new(paused_at(42)).story(window, cx)
         }),
+        // Opened, the first frame still on its way.
+        Story::new("player-video-no-frame", |_, window, cx| {
+            VideoStory::new(Script::video().no_frame()).story(window, cx)
+        }),
+        // A seek that is taking a while: the spinner over the frame it left.
+        Story::new("player-video-seeking", |_, window, cx| {
+            let player = VideoStory::new(paused_at(42).seeking()).build(window, cx);
+            player.update(cx, |player, cx| player.elapse_spinner_wait(cx));
+            framed(vec![player.into()], cx)
+        }),
         Story::new("player-video-buffering", |_, window, cx| {
             VideoStory::new(
                 Script::video()

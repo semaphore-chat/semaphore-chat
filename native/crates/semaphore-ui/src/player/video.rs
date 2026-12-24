@@ -8,7 +8,7 @@ use super::PlayerViewEvent;
 use super::controls::{self, Ink, PlayerView, Scrub, SpeedMenu};
 use super::fullscreen;
 use super::model::{self, Center, KeyCommand, Phase, Picture};
-use super::session::{Playback, PlayerOpener};
+use super::session::{Playback, PlayerOpener, WaitSpinner};
 use crate::kit::surface::{Surface, stand_out_fill};
 use crate::kit::{Button, ButtonSize, Icon, IconButton, Spinner, Variant, text};
 use crate::theme::SemTheme as _;
@@ -53,6 +53,7 @@ impl FullscreenHold {
 pub struct VideoPlayer {
     source: AttachmentSource,
     playback: Playback,
+    wait: WaitSpinner,
     scrub: Scrub,
     speed: SpeedMenu,
     poster: Option<ImageSource>,
@@ -113,6 +114,7 @@ impl VideoPlayer {
         Self {
             source,
             playback,
+            wait: WaitSpinner::default(),
             scrub: Scrub::default(),
             speed: SpeedMenu::default(),
             poster: None,
@@ -149,7 +151,7 @@ impl VideoPlayer {
     }
 
     pub fn controls_visible(&self) -> bool {
-        model::video_shown(&self.playback.phase, self.playback.has_frame(), self.awake).controls
+        self.shown().controls
     }
 
     /// The box this player takes inline, in px, before the row's `max_w_full`.
@@ -191,6 +193,23 @@ impl VideoPlayer {
         self.full_screen_gone(cx);
         self.speed.open = false;
         self.playback.close();
+        cx.notify();
+    }
+
+    fn shown(&self) -> model::Shown {
+        model::video_shown(
+            &self.playback.phase,
+            self.playback.has_frame(),
+            self.awake,
+            self.wait.shown(&self.playback),
+        )
+    }
+
+    /// A story's way in: the wait for a seek's spinner is over.
+    #[cfg(feature = "stories")]
+    pub(super) fn elapse_spinner_wait(&mut self, cx: &mut Context<Self>) {
+        self.sync(cx);
+        self.wait.elapse();
         cx.notify();
     }
 
@@ -238,7 +257,10 @@ impl VideoPlayer {
     /// Takes the player's events. Called by the inbox's task, and after every command.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let was_playing = self.playback.phase == Phase::Playing;
-        if self.playback.drain() {
+        let changed = self.playback.drain();
+        self.wait
+            .update(self.playback.seeking, |view: &mut Self| &mut view.wait, cx);
+        if changed {
             let playing = self.playback.phase == Phase::Playing;
             if playing && !was_playing {
                 self.wake(cx);
@@ -687,7 +709,7 @@ impl VideoPlayer {
 
     /// Picture, centre and controls, filling whatever holds it.
     fn stage(&self, radius: Pixels, window: &Window, cx: &mut Context<Self>) -> Stateful<Div> {
-        let shown = model::video_shown(&self.playback.phase, self.playback.has_frame(), self.awake);
+        let shown = self.shown();
         let picture = self.picture(shown.picture, radius);
         let center = self.center(shown.center, radius, cx);
         let resting = self.playback.phase == Phase::Idle;

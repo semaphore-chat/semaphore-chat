@@ -19,7 +19,7 @@ use crate::kit::IconButtonVariant;
 use crate::kit::{Alert, Button, ButtonSize, IconButton, Severity, Spinner, Variant, text};
 use crate::panel::common::is_phone;
 use crate::player::model::{NO_PARTIAL_TEXT, Phase};
-use crate::player::{Playback, Players};
+use crate::player::{Playback, Players, WaitSpinner};
 use crate::theme::SemTheme as _;
 use crate::voice::frames::Fit;
 use gpui_kit::base::TestSupportExt as _;
@@ -51,6 +51,7 @@ pub struct TrimPreview {
     playback: Playback,
     /// `Core::replay_snapshot`'s id: its MP4, by range.
     snapshot_id: String,
+    wait: WaitSpinner,
     /// A fresh snapshot is on its way: the spinner, whatever the player says.
     fetching: bool,
     /// Why the last snapshot couldn't be made (the server's words), shown as the failure.
@@ -97,6 +98,7 @@ impl TrimPreview {
         let mut preview = Self {
             playback,
             snapshot_id,
+            wait: WaitSpinner::default(),
             fetching: false,
             snapshot_error: None,
             start,
@@ -108,6 +110,14 @@ impl TrimPreview {
         };
         preview.sync(cx);
         preview
+    }
+
+    /// A story's way in: the wait for a seek's spinner is over.
+    #[cfg(feature = "stories")]
+    pub(super) fn elapse_spinner_wait(&mut self, cx: &mut Context<Self>) {
+        self.sync(cx);
+        self.wait.elapse();
+        cx.notify();
     }
 
     pub fn phase(&self) -> &Phase {
@@ -261,7 +271,10 @@ impl TrimPreview {
 
     /// Takes the player's events, then applies the selection's end.
     fn sync(&mut self, cx: &mut Context<Self>) {
-        if !self.playback.drain() {
+        let changed = self.playback.drain();
+        self.wait
+            .update(self.playback.seeking, |view: &mut Self| &mut view.wait, cx);
+        if !changed {
             return;
         }
         let position = self.playback.position;
@@ -399,6 +412,7 @@ impl TrimPreview {
         let retry = self.snapshot_error.is_some()
             || self.playback.phase != Phase::Failed(PlayerError::NoPartialDownloads);
         let loading = self.fetching
+            || self.wait.shown(&self.playback)
             || matches!(
                 self.playback.phase,
                 Phase::Idle | Phase::Loading | Phase::Buffering

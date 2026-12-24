@@ -188,7 +188,10 @@ impl Capture {
             let entity = trim.read(cx).preview_entity().cloned();
             if let Some(entity) = entity {
                 entity.update(cx, |preview_view, cx| {
-                    preview_view.set_looping(preview.looping, cx)
+                    preview_view.set_looping(preview.looping, cx);
+                    if preview.script.seeking {
+                        preview_view.elapse_spinner_wait(cx);
+                    }
                 });
             }
         }
@@ -504,6 +507,18 @@ pub fn stories() -> Vec<Story> {
                 looping: false,
             })
             .story(window, cx)
+        }),
+        // Open, the first frame still on its way.
+        Story::new("replay-preview-no-frame", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.no_frame();
+            Capture::preview(preview).story(window, cx)
+        }),
+        // A seek that is taking a while: the spinner over the frame it left.
+        Story::new("replay-preview-seeking", |_, window, cx| {
+            let mut preview = Preview::at(192, PlaybackState::Paused);
+            preview.script = preview.script.seeking();
+            Capture::preview(preview).story(window, cx)
         }),
         Story::new("replay-preview-playing", |_, window, cx| {
             Capture::preview(Preview::at(215, PlaybackState::Playing)).story(window, cx)

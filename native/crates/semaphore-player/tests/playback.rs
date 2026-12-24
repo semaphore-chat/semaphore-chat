@@ -597,6 +597,28 @@ fn a_paused_seek_lands_within_a_frame_on_the_right_colour() {
 }
 
 #[test]
+fn looking_for_a_picture_is_said_from_the_open_and_each_seek_until_it_is_shown() {
+    let rig = Rig::new();
+    let surface = Arc::new(Surface::default());
+    let (player, rx) = rig.open("vp9-opus.webm", Some(surface.clone()));
+    let looking = |events: &[PlayerEvent]| -> Vec<bool> {
+        events
+            .iter()
+            .filter_map(|e| match e {
+                PlayerEvent::Seeking(on) => Some(*on),
+                _ => None,
+            })
+            .collect()
+    };
+    let landed = |e: &PlayerEvent| *e == PlayerEvent::Seeking(false);
+    let opening = until(&rx, "the first frame", landed);
+    assert_eq!(looking(&opening), [true, false]);
+    assert_eq!(surface.count(), 1, "out before it says so");
+    player.seek(Duration::from_millis(1500));
+    assert_eq!(looking(&until(&rx, "the seek", landed)), [true, false]);
+}
+
+#[test]
 fn a_seek_while_playing_flushes_and_plays_on_from_there() {
     let rig = Rig::new();
     let surface = Arc::new(Surface::default());

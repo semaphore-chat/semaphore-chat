@@ -929,6 +929,29 @@ mod preview {
     }
 
     #[gpui_kit::test]
+    fn the_preview_spins_until_the_first_frame_and_over_a_slow_seek(cx: &mut TestAppContext) {
+        let spins = |rig: &TrimRig, cx: &mut TestAppContext| rig.has(cx, "trim-preview-loading");
+        let fake = FakeOpener::new(Script::video().no_frame());
+        let rig = timeline(cx, Some(&fake));
+        assert!(spins(&rig, cx), "open, no frame yet");
+        fake.handle().frame([1, 2, 3]);
+        fake.handle().emit(PlayerEvent::Seeking(false));
+        cx.run_until_parked();
+        assert!(!spins(&rig, cx));
+
+        fake.handle().emit(PlayerEvent::Seeking(true));
+        cx.run_until_parked();
+        assert!(!spins(&rig, cx), "not at once over an old frame");
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        cx.run_until_parked();
+        assert!(spins(&rig, cx));
+        fake.handle().emit(PlayerEvent::Seeking(false));
+        cx.run_until_parked();
+        assert!(!spins(&rig, cx));
+    }
+
+    #[gpui_kit::test]
     fn loop_on_wraps_to_the_start(cx: &mut TestAppContext) {
         let fake = opened_at_start();
         let rig = timeline(cx, Some(&fake));

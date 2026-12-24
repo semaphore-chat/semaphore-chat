@@ -559,6 +559,7 @@ impl Engine {
                 generation: 0,
                 landed: false,
             });
+            (engine.context.events)(PlayerEvent::Seeking(true));
         }
         engine
     }
@@ -759,6 +760,8 @@ impl Engine {
     }
 
     fn seek_to(&mut self, position: Duration, generation: u64) {
+        // Before the demuxer's own seek, which may wait for the network.
+        (self.context.events)(PlayerEvent::Seeking(true));
         if let Err(error) = self.media.seek(position) {
             self.input(Input::Failed(player_error(error, &self.buffered)));
             return;
@@ -1012,6 +1015,7 @@ impl Engine {
         }
         (self.context.events)(PlayerEvent::Position(at));
         self.last_position = Some(Instant::now());
+        (self.context.events)(PlayerEvent::Seeking(false));
     }
 
     /// A seek past the last frame, or audio only: land where it was asked.
