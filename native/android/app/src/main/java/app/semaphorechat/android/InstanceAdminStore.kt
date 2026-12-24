@@ -245,19 +245,8 @@ internal fun grouped(count: Long): String {
     return out.toString()
 }
 
-/** A tile's number: grouped below a million, else compact with one decimal ("1.2M"), as the web. */
-internal fun countLabel(count: Long): String {
-    if (count < 1_000_000) return grouped(count)
-    val units = listOf(1e6 to "M", 1e9 to "B", 1e12 to "T")
-    var unit = 0
-    while (unit + 1 < units.size && count >= units[unit + 1].first) unit++
-    var scaled = Math.round(count / units[unit].first * 10.0) / 10.0
-    if (scaled >= 1000 && unit + 1 < units.size) {
-        unit++
-        scaled = Math.round(count / units[unit].first * 10.0) / 10.0
-    }
-    return "$scaled${units[unit].second}"
-}
+/** A tile's number ("1,234", "1.2M"): core's, as desktop's. */
+internal fun countLabel(count: Long): String = uniffi.semaphore.countLabel(count.toULong())
 
 /** The dashboard's stats and storage, as the screen draws them. */
 internal fun dashboardModel(

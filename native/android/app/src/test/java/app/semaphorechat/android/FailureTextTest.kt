@@ -33,4 +33,12 @@ class FailureTextTest {
     fun otherErrorsReadAsTheFallback() {
         assertEquals("fallback", failureText(CoreException.Cancelled("x"), "fallback"))
     }
+
+    @Test
+    fun aServerErrorsRawTextIsNotShown() {
+        val raw = "INTERNAL_SERVER_ERROR (500): Internal server error"
+        assertEquals("fallback", failureText(CoreException.Failed(raw), "fallback"))
+        val refused = "FORBIDDEN (403): Missing permission"
+        assertEquals("Missing permission", failureText(CoreException.Failed(refused), "fallback"))
+    }
 }

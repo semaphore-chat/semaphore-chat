@@ -14,6 +14,7 @@
 //! - Timers are effects that sleep, as the sign-in deadline's: they look their play up by number
 //!   and do nothing when it's gone.
 
+use super::core_error_view;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::Duration;
@@ -675,15 +676,7 @@ impl Core {
             if state.session_epoch != epoch {
                 return;
             }
-            state.w4.sound_error = Some((
-                community_id.to_owned(),
-                ErrorView {
-                    code: "FAILED".into(),
-                    message: error.to_string(),
-                    retryable: true,
-                    retry_after_ms: None,
-                },
-            ));
+            state.w4.sound_error = Some((community_id.to_owned(), core_error_view(error)));
             state.view_changed(ViewKey::Soundboard {
                 community_id: community_id.to_owned(),
             });

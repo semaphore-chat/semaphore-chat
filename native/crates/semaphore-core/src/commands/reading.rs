@@ -65,11 +65,9 @@ fn meta_key(parent_message_id: &str) -> QueryKey {
     keys::scoped(keys::THREAD_META, parent_message_id)
 }
 
-/// A failure as a UI shows it. Core's errors carry the server's code at the front of the
-/// message (`NOT_FOUND (404): ...`), so a missing thread reads as `NOT_FOUND`, not `FAILED`.
+/// A failure as a UI shows it: a missing thread (`NOT_FOUND`) has nothing to retry.
 fn with_server_code(mut error: ErrorView) -> ErrorView {
-    if error.message.starts_with(&format!("{NOT_FOUND} (")) {
-        error.code = NOT_FOUND.into();
+    if error.code == NOT_FOUND {
         error.retryable = false;
     }
     error

@@ -23,6 +23,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -37,6 +38,7 @@ import uniffi.semaphore.MediaStatus
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.Reception
 import uniffi.semaphore.VideoDemand
+import uniffi.semaphore.MicStart
 import uniffi.semaphore.VideoTrackView
 import uniffi.semaphore.WatchedStream
 
@@ -80,8 +82,6 @@ class LiveKitMediaEngine(
     private val decoder: SoundboardDecoder = PlatformSoundboardDecoder(),
     /** Where [decoder] runs: never the engine's own one-at-a-time dispatcher. */
     private val decoding: CoroutineContext = Dispatchers.Default,
-    /** Whether the device has a network: a rejoin waits for one without spending attempts. */
-    private val networkUp: NetworkUp = Rejoin.alwaysUp(),
     /** Milliseconds on a monotonic clock, for the bitrates. */
     private val clock: () -> Long = { android.os.SystemClock.elapsedRealtime() },
 ) : MediaEngineHost, VoiceEngineControls {
@@ -107,9 +107,24 @@ class LiveKitMediaEngine(
     private var call: ULong? = null
     private var url: String? = null
 
+    /** The network as core last said ([connectivityChanged]). */
+    private val network = MutableStateFlow(Rejoin.Network())
+
     /** The mic as the user set it, across calls. */
     private var muted = false
     private var deafened = false
+
+    /**
+     * [muted] is the room's doing (a moderator's mute, no right to speak, or a retry of a call
+     * that ended so), not the user's: in push to talk the lift undoes it ([liftRoomMute]).
+     */
+    private var roomMuted = false
+
+    /** What the call about to connect starts its mic as ([startWith]). */
+    private var nextStart: Pair<ULong, MicStart>? = null
+
+    /** The talk button is down, whether or not a mute lets the gate open. */
+    private var talkHeld = false
 
     /** Guards [askedMuted], [askedDeafened] and [askedLeave] with the mic's gate ([applyMicGate]). */
     private val micGate = Any()
@@ -293,13 +308,15 @@ class LiveKitMediaEngine(
         statsTotals = null
         forgetCamera()
         roomUp = false
-        applyMicGate()
         pttHeld = false
+        talkHeld = false
         gateway.setPushToTalk(false)
         endSound()
         endEventSounds()
         videoDemands = emptyList()
         watched = emptyList()
+        begin(call)
+        applyMicGate()
         try {
             join(url, token)
         } catch (cancelled: CancellationException) {
@@ -347,6 +364,7 @@ class LiveKitMediaEngine(
         roomUp = false
         applyMicGate()
         pttHeld = false
+        talkHeld = false
         gateway.setPushToTalk(false)
         endSound()
         endEventSounds()
@@ -412,7 +430,13 @@ class LiveKitMediaEngine(
     override fun setMuted(muted: Boolean) {
         askMic { askedMuted = muted }
         launchEngine("the mic could not be set to $muted") {
+            nextStart?.let { (call, start) ->
+                // An unmute is the next call's alone: it must not open the one it replaces.
+                nextStart = call to start.copy(muted = muted, roomMuted = start.roomMuted && muted)
+                if (!muted) return@launchEngine
+            }
             this@LiveKitMediaEngine.muted = muted
+            roomMuted = false
             micUnpublishedState.value = false
             micRejoined = false
             // Muted stays muted: holding the talk button does not unmute it, so its gate closes too.
@@ -424,9 +448,49 @@ class LiveKitMediaEngine(
         }
     }
 
+    override fun setRoomMuted() {
+        launchEngine("the room's mute could not be set") {
+            nextStart?.let { (call, start) -> nextStart = call to start.copy(roomMuted = true) }
+            muteForRoom()
+            syncMic()
+            publish()
+        }
+    }
+
+    /**
+     * Held until [connect] of [call]: the engine may still be in the call this one replaces, where
+     * nothing may open for it.
+     */
+    override fun startWith(call: ULong, start: MicStart) {
+        askMic {
+            askedMuted = start.muted
+            askedDeafened = start.deafened
+        }
+        launchEngine("the mic of call $call could not be set") { nextStart = call to start }
+    }
+
+    /** [call]'s mic starts as [startWith] said, in place of what the last call left. */
+    private fun begin(call: ULong) {
+        val start = nextStart?.takeIf { it.first == call }?.second ?: return
+        nextStart = null
+        muted = start.muted
+        deafened = start.deafened
+        roomMuted = false
+        // The user's own mute is the stronger one: the room's must not be what lifts it.
+        if (start.roomMuted) muteForRoom()
+    }
+
+    override fun connectivityChanged(available: Boolean) {
+        network.update { Rejoin.Network(available, if (available) it.returns + 1 else it.returns) }
+    }
+
     override fun setDeafened(deafened: Boolean) {
         askMic { askedDeafened = deafened }
         launchEngine("the deafen could not be set to $deafened") {
+            nextStart?.let { (call, start) ->
+                nextStart = call to start.copy(deafened = deafened)
+                if (!deafened) return@launchEngine
+            }
             this@LiveKitMediaEngine.deafened = deafened
             if (deafened) endSound()
             // Before the mic, which can wait out a reconnect.
@@ -438,7 +502,10 @@ class LiveKitMediaEngine(
 
     /** The talk button went down or up (or the bar left the screen): the gate follows it at once. */
     override fun setPushToTalkHeld(held: Boolean) {
-        launchEngine("the push-to-talk button could not be set") { applyPushToTalk(held) }
+        launchEngine("the push-to-talk button could not be set") {
+            talkHeld = held
+            applyPushToTalk(held)
+        }
     }
 
     /** Captures from the other camera for the rest of the call (see [cameraFacing]). */
@@ -773,7 +840,10 @@ class LiveKitMediaEngine(
         launchEngine("the voice settings could not be applied") {
             this@LiveKitMediaEngine.settings = settings.clamped()
             // Back on voice activity, the talk button has nothing to hold open.
-            if (this@LiveKitMediaEngine.settings.inputMode != InputMode.PushToTalk) applyPushToTalk(false)
+            if (this@LiveKitMediaEngine.settings.inputMode != InputMode.PushToTalk) {
+                talkHeld = false
+                applyPushToTalk(false)
+            }
             if (gateway.applySettings(this@LiveKitMediaEngine.settings)) syncMic()
             applyAudio()
             applySubscriptions()
@@ -960,10 +1030,10 @@ class LiveKitMediaEngine(
             while (isActive && !leaving && call == joined) {
                 link = Link.Reconnecting(attempt)
                 publish()
-                Rejoin.backOff(networkUp, Rejoin.delayMs(attempt))
-                if (!networkUp.value) {
+                Rejoin.backOff(network, Rejoin.delayMs(attempt))
+                if (!network.value.up) {
                     val lost = clock()
-                    if (!Rejoin.awaitNetwork(networkUp, offlineLeft)) return@launchEngine giveUp(joined)
+                    if (!Rejoin.awaitNetwork(network, offlineLeft)) return@launchEngine giveUp(joined)
                     offlineLeft -= clock() - lost
                 }
                 if (leaving || call != joined) return@launchEngine
@@ -1033,7 +1103,10 @@ class LiveKitMediaEngine(
      * ([applyMicGate]).
      */
     private suspend fun syncMic() {
-        if (call != null && joining == null) muteWithoutSpeech()
+        if (call != null && joining == null) {
+            muteWithoutSpeech()
+            liftRoomMute()
+        }
         // An on opens it before the room's mic goes on, so nothing said is cut off.
         applyMicGate()
         if (call == null || joining != null) return
@@ -1204,12 +1277,34 @@ class LiveKitMediaEngine(
         // Only while connected, and in a room: the gateway answers "no permission" until a room is
         // joined again (every rejoin), and that is not a loss. A dropped room has no identity
         // before the drop's event is handled.
-        if (!permissions.canPublishMicrophone && !muted && link is Link.Connected && gateway.snapshot().localIdentity.isNotEmpty()) {
-            // Without the right to speak the mic shows muted, so that lifting the mute (or a
-            // timeout) doesn't open it by itself: the user unmutes.
-            muted = true
-            applyPushToTalk(false)
+        if (!permissions.canPublishMicrophone && link is Link.Connected && gateway.snapshot().localIdentity.isNotEmpty()) {
+            muteForRoom()
         }
+    }
+
+    /**
+     * The mic shows muted, so that lifting a moderator's mute (or a timeout) doesn't open it by
+     * itself: the user unmutes. A user's own mute stays theirs.
+     */
+    private fun muteForRoom() {
+        if (muted) return
+        muted = true
+        roomMuted = true
+        applyPushToTalk(false)
+        endSound()
+    }
+
+    /**
+     * The room lets us speak. In push to talk the talk button doesn't unmute, so the room's mute
+     * must not outlive the lift, or the button stays dead; the mic still opens only while held.
+     */
+    private fun liftRoomMute() {
+        if (!roomMuted || settings.inputMode != InputMode.PushToTalk || link !is Link.Connected) return
+        val snapshot = gateway.snapshot()
+        if (!snapshot.permissions.canPublishMicrophone || snapshot.localIdentity.isEmpty()) return
+        muted = false
+        roomMuted = false
+        applyPushToTalk(talkHeld)
     }
 
     /**
@@ -1379,6 +1474,7 @@ class LiveKitMediaEngine(
             status = status(),
             muted = muted || deafened,
             deafened = deafened,
+            roomMuted = roomMuted,
             participants = listOf(self) + others,
             local = MediaLocal(
                 cameraOn = cameraShown(snapshot),

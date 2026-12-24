@@ -76,6 +76,32 @@ class TelecomCoreActionsTest {
         override fun retryReplay() = Unit
 
         override suspend fun refreshPresence() = Unit
+
+        override fun setWatchedStreams(watched: List<WatchedStream>) = Unit
+
+        override fun setParticipantVolume(identity: String, percent: Int) = Unit
+
+        override fun setScreenShareVolume(identity: String, percent: Int) = Unit
+
+        override fun setSoundboardMuted(userId: String, muted: Boolean) = Unit
+
+        override fun soundboardMuted(): Set<String> = emptySet()
+
+        override fun moderation(channelId: String): CallModeration = CallModeration()
+
+        override fun rereadPresence(channelId: String) = Unit
+
+        override suspend fun serverMute(identity: String, mute: Boolean) = Unit
+
+        override suspend fun removeFromCall(identity: String) = Unit
+
+        override fun meId(): String? = null
+
+        override fun diagnostics(): VoiceDiagnosticsView? = null
+
+        override fun diagnosticsReport(): String = ""
+
+        override suspend fun refreshDiagnostics() = Unit
     }
 
     private class NoAnswerActions : AnswerActions {

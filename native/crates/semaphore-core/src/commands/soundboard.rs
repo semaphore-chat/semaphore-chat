@@ -5,6 +5,7 @@
 //! the file goes to `MediaEngine::play_soundboard`, which decodes it and sends it on its own
 //! `soundboard` track.
 
+use super::core_error_view;
 use crate::cache::keys;
 use crate::client::Core;
 use crate::model::{ErrorView, SoundboardSound, SoundboardView, ViewKey, VoiceRoom, VoiceStatus};
@@ -144,15 +145,7 @@ impl Core {
                 state.w4.sound_playing = None;
             }
             if let Err(error) = &result {
-                state.w4.sound_error = Some((
-                    community_id.clone(),
-                    ErrorView {
-                        code: "FAILED".into(),
-                        message: error.to_string(),
-                        retryable: true,
-                        retry_after_ms: None,
-                    },
-                ));
+                state.w4.sound_error = Some((community_id.clone(), core_error_view(error)));
             }
             state.view_changed(ViewKey::Soundboard { community_id });
         });

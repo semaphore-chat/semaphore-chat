@@ -438,6 +438,7 @@ class VoiceStoreTest {
     private class FakeEngineControls : VoiceEngineControls {
         val holds = mutableListOf<Boolean>()
         var flips = 0
+        override val micUnpublished = kotlinx.coroutines.flow.MutableStateFlow(false)
 
         override fun setPushToTalkHeld(held: Boolean) {
             holds += held

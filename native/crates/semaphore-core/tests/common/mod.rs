@@ -24,10 +24,10 @@ use semaphore_core::backend::{
     VoiceBackend,
 };
 use semaphore_core::model::{
-    Conversation, ListOp, MessageRow, ScreenShareRequest, VideoDemand, VoiceView,
+    Conversation, ListOp, MessageRow, ScreenShareRequest, VideoDemand, VoiceView, WatchedStream,
 };
 use semaphore_core::platform::{
-    Clock, CoreError, CoreEvent, EventSink, MediaEngine, ScreenShareStarted,
+    Clock, CoreError, CoreEvent, EventSink, MediaEngine, MicStart, ScreenShareStarted,
 };
 use semaphore_core::realtime::{Realtime, RealtimeError, RealtimeEvent};
 use semaphore_core::{Core, Services};
@@ -1517,6 +1517,14 @@ impl MediaEngine for FakeMedia {
     fn set_room_muted(&self) {
         self.calls.lock().unwrap().push("room muted".into());
     }
+    /// Recorded as the setters it amounts to, which is what the join tests read.
+    fn start_with(&self, _call: u64, start: MicStart) {
+        self.set_deafened(start.deafened);
+        self.set_muted(start.muted);
+        if start.room_muted && !start.muted {
+            self.set_room_muted();
+        }
+    }
     fn set_deafened(&self, deafened: bool) {
         self.calls
             .lock()
@@ -1530,6 +1538,7 @@ impl MediaEngine for FakeMedia {
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
         *self.demands.lock().unwrap() = demands;
     }
+    fn set_watched_streams(&self, _watched: Vec<WatchedStream>) {}
     fn connectivity_changed(&self, available: bool) {
         self.connectivity.lock().unwrap().push(available);
     }

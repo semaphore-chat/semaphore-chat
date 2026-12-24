@@ -241,7 +241,7 @@ fn key_for(view: &ViewKey) -> Option<QueryKey> {
     }
 }
 
-fn core_error_view(error: &CoreError) -> ErrorView {
+pub(crate) fn core_error_view(error: &CoreError) -> ErrorView {
     match error {
         CoreError::Unavailable { what } => ErrorView {
             code: "UNAVAILABLE".into(),
@@ -249,9 +249,18 @@ fn core_error_view(error: &CoreError) -> ErrorView {
             retryable: false,
             retry_after_ms: None,
         },
+        // A backend failure keeps its code, and only words meant for the user.
         CoreError::Failed { message } => ErrorView {
-            code: "FAILED".into(),
-            message: message.clone(),
+            code: crate::wording::backend_parts(message)
+                .map_or("FAILED", |(code, ..)| code)
+                .into(),
+            message: match crate::wording::shown_failure(message) {
+                Some(words) => words.into(),
+                None => crate::wording::failure_line(
+                    crate::wording::backend_parts(message).map_or("", |(code, ..)| code),
+                )
+                .into(),
+            },
             retryable: true,
             retry_after_ms: None,
         },
