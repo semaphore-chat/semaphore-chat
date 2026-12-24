@@ -105,16 +105,13 @@ The section's "Console issues" list, and `issues` in `report.json`, collect four
 
 ## Theme changes: dark and light
 
-Ladle captures in **dark** mode by default. Light mode shows only in the theme stories:
+Ladle captures in **dark** mode by default. Light mode shows only in the stories that set it, whose export name ends in `Light` (`shell-dock--light`, `shell-loungeshortcuts--shortcut-sheet-light`, the kit's `...Light` stories, ...), and in the `edgeScreen` stories that pass a light `theme`.
 
-- `edge-states-theme--light-*` (channel chat, channel list, DM list, DM chat, notifications, settings), each paired with a `--dark-*` version;
-- the accent stories `edge-states-theme--accent-amber-balanced-light`, `--accent-rose-vibrant-dark` and `--accent-rose-vibrant-dark-channel-list`.
-
-Changes under `src/theme/` are global, so the run samples stories and may not include these. If you touched colours, tokens, the theme or anything whose contrast depends on the mode, check that the theme stories were captured. If they weren't, do an extra run **before** your final one:
+Changes under `src/theme/` are global, so the run samples stories and may not include these. If you touched colours, tokens, the theme or anything whose contrast depends on the mode, check that the light stories of what you changed were captured. If they weren't, do an extra run **before** your final one:
 
 ```bash
 frontend/scripts/ui-review/ui-review.sh --base origin/main \
-  --stories "$(jq -r '.stories | keys[] | select(startswith("edge-states-theme--"))' .ui-review/work/head-meta.json | paste -sd, -)"
+  --stories "$(jq -r '.stories | keys[] | select(endswith("-light"))' .ui-review/work/head-meta.json | paste -sd, -)"
 ```
 
 In both modes, check that text and icons are readable against their background, that selected, hover and unread states stay distinguishable, and that nothing is still hard-coded to one mode (a white card in dark mode, or dark text on a dark header).

@@ -28,7 +28,7 @@ const VOICE_SETTINGS_KEY = VOICE_SETTINGS_STORAGE_KEY;
 // Same-tab sync event: each useVoiceSettings() call holds its own useState,
 // and localStorage 'storage' events only fire in OTHER tabs. Without this
 // event, a mode change made in the settings dialog would never reach other
-// mounted instances (e.g. usePushToTalk inside VoiceBottomBar) until remount.
+// mounted instances (e.g. usePushToTalk in the voice session) until remount.
 const VOICE_SETTINGS_EVENT = VOICE_SETTINGS_CHANGED_EVENT;
 
 const DEFAULT_VOICE_SETTINGS: VoiceSettings = {

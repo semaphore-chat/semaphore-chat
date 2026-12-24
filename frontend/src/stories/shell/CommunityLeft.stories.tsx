@@ -90,7 +90,7 @@ function StoryUserCardBody({ user, account }: StoryUserCardProps): JSX.Element {
   const requestSignOut = useSignOutRequest();
   return (
     <>
-      <UserCard {...user} onSignOut={requestSignOut} />
+      <UserCard {...user} onSignOut={requestSignOut} onShortcuts={() => undefined} />
       {account && <ClickOnMount find={findAccountMenu} />}
       {account === 'signOut' && <ClickOnMount find={findSignOutItem} />}
     </>
@@ -260,7 +260,7 @@ export const UserServerMuted = () => <Left user={USER_SERVER_MUTED} />;
 /** In a call with push-to-talk on V. */
 export const UserPushToTalk = () => <Left user={{ ...USER_IN_CALL, call: { mic: 'pushToTalk', deafened: false, keyLabel: 'V' } }} />;
 
-/** The user card's account menu open: Settings, Your profile, Sign out…. A phone has no user card (the All sheet has these). */
+/** The user card's account menu open: Settings, Keyboard shortcuts, Your profile, Sign out…. A phone has no user card (the All sheet has these). */
 export const AccountMenu = () => <Left user={USER_IDLE} account="menu" />;
 
 /** Sign out… asks first: the question over the screen. Cancel returns to the account menu's button. */

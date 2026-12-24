@@ -7,7 +7,6 @@ import {
   removeServer,
   clearAllServers,
   hasServers,
-  updateServer,
 } from '../../utils/serverStorage';
 
 // Stub crypto.randomUUID for deterministic IDs
@@ -211,7 +210,7 @@ describe('serverStorage', () => {
   });
 
   // =========================================================================
-  // hasServers / updateServer
+  // hasServers
   // =========================================================================
 
   describe('hasServers', () => {
@@ -222,19 +221,6 @@ describe('serverStorage', () => {
     it('returns true when servers exist', () => {
       addServer('A', 'https://a.com');
       expect(hasServers()).toBe(true);
-    });
-  });
-
-  describe('updateServer', () => {
-    it('updates partial server properties', () => {
-      const s = addServer('Old Name', 'https://a.com');
-      const updated = updateServer(s.id, { name: 'New Name' });
-      expect(updated.name).toBe('New Name');
-      expect(updated.url).toBe('https://a.com');
-    });
-
-    it('throws when the server does not exist', () => {
-      expect(() => updateServer('nonexistent', { name: 'X' })).toThrow('Server not found');
     });
   });
 });

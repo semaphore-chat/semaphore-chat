@@ -19,6 +19,7 @@ import {
   useListFocus,
   useToasts,
   useWidthRange,
+  type RowActionsRequest,
   type RowFocus,
 } from '../../../kit';
 import { useMyCommunities } from '../../../data/myCommunities';
@@ -27,6 +28,7 @@ import { useLoungeLinks } from '../links';
 import { rememberActivatedRow, rowMarker } from '../../routeMemory';
 import { CommunityPictureProbes } from './communityPictures';
 import { useCommunityPictures } from './useCommunityPictures';
+import { useCommunityIconActions } from './community/useCommunityIconActions';
 import { ALL_LABEL, ALL_ROW, DOCK_LABEL, INBOX_ROW, dockRowId } from './communitiesModel';
 
 /** What the dock marks as current, from the route's params (no `useParams` in pieces). */
@@ -58,6 +60,8 @@ export interface ShellDockProps {
   bottomBar: boolean;
   /** An item was chosen (Enter, Space or a click), with its row id: `inbox`, `all` or a community id. */
   onActivate?(id: string): void;
+  /** A community's own actions were asked for (right-click, long press, the context-menu key). */
+  onOpenActions?(id: string, request: RowActionsRequest): void;
 }
 
 const NONE: readonly DockCommunity[] = [];
@@ -73,6 +77,7 @@ interface CommunityItemProps {
   newMessages: boolean;
   current: boolean;
   focus: RowFocus;
+  onOpenActions: ShellDockProps['onOpenActions'];
 }
 
 /** Shallow equality of two plain objects (the list's opaque `focus` holds a tab index and two per-id callbacks). */
@@ -88,7 +93,7 @@ function shallowEqual(a: object, b: object): boolean {
  * `focus` is a new object each render with the same contents, so it is compared by contents).
  */
 const CommunityItem = memo(
-  function CommunityItem({ id, name, href, src, mentions, newMessages, current, focus }: CommunityItemProps): JSX.Element {
+  function CommunityItem({ id, name, href, src, mentions, newMessages, current, focus, onOpenActions }: CommunityItemProps): JSX.Element {
     return (
       <DockItem
         // Marks the item for RouteFocus's remembered row (DockItem takes no data attributes).
@@ -101,6 +106,7 @@ const CommunityItem = memo(
         unreadLabel="mentions"
         newMessages={newMessages}
         focus={focus}
+        onOpenActions={onOpenActions && ((request) => onOpenActions(id, request))}
       />
     );
   },
@@ -121,6 +127,7 @@ export function ShellDock({
   allOpen = false,
   bottomBar,
   onActivate,
+  onOpenActions,
 }: ShellDockProps): JSX.Element {
   const shown = status === 'ready' ? communities : NONE;
   const links = useLoungeLinks();
@@ -186,6 +193,7 @@ export function ShellDock({
           newMessages={community.newMessages}
           current={current?.kind === 'community' && current.id === community.id}
           focus={list.rowFocus(community.id)}
+          onOpenActions={onOpenActions}
         />
       ))}
     </Dock>
@@ -211,6 +219,7 @@ export function ShellDockConnected({ current, onOpenAll, allOpen = false }: Shel
   const { pathname } = useLocation();
   const toasts = useToasts();
   const { pictures, onUrl } = useCommunityPictures();
+  const { ask: askCommunityActions, element: communityActions } = useCommunityIconActions(current);
 
   const items = useMemo<DockCommunity[]>(
     () =>
@@ -248,6 +257,14 @@ export function ShellDockConnected({ current, onOpenAll, allOpen = false }: Shel
     [pathname],
   );
 
+  const onOpenActions = useCallback(
+    (id: string, request: RowActionsRequest) => {
+      const community = communities.find((entry) => entry.id === id);
+      if (community) askCommunityActions({ communityId: id, name: community.name, request });
+    },
+    [communities, askCommunityActions],
+  );
+
   return (
     <>
       <CommunityPictureProbes communities={communities} onUrl={onUrl} />
@@ -261,7 +278,9 @@ export function ShellDockConnected({ current, onOpenAll, allOpen = false }: Shel
         allOpen={allOpen}
         bottomBar={range === 'phone'}
         onActivate={onActivate}
+        onOpenActions={onOpenActions}
       />
+      {communityActions}
     </>
   );
 }

@@ -89,7 +89,7 @@ Type-check and lint the new files (`--exec`, step 0), then go on to step 3.
 
 ## 3. Capture before/after
 
-Rerun step 1's command whenever you added stories or changed code. For quick iterations on a few stories, `--stories id1,id2` captures exactly those, without a probe, in about 1.5 minutes for four stories. A story id is the file name and the export name in kebab case, joined by `--`: `EdgeNavNotifications.stories.tsx` with `export const LongNamesNarrow320` gives `edge-nav-notifications--long-names-narrow320` (digits stay attached to the word before them). An unknown id stops the run and suggests the right one. Finish with the normal run on committed code, because that is the run the PR section should come from.
+Rerun step 1's command whenever you added stories or changed code. For quick iterations on a few stories, `--stories id1,id2` captures exactly those, without a probe, in about 1.5 minutes for four stories. A story id is the file name and the export name in kebab case, joined by `--`: `EdgeChatWorstCase.stories.tsx` with `export const EverythingAtOnce` gives `edge-chat-worst-case--everything-at-once` (digits stay attached to the word before them: `LongNamesNarrow320` gives `long-names-narrow320`). An unknown id stops the run and suggests the right one. Finish with the normal run on committed code, because that is the run the PR section should come from.
 
 ## 4. Look at every screenshot
 
@@ -105,7 +105,7 @@ Check each against this list. The detail for each item, the composite anatomy an
 2. **Overlap, clipping, overflow:** nothing overlaps or is cut off, there's no horizontal scroll (the page is no wider than the viewport), and nothing is hidden under the app bar, bottom nav, composer or voice bar.
 3. **Truncation:** long text ends with an ellipsis where that's intended, and labels don't wrap into a mess or push controls off-screen.
 4. **Touch targets** are at least 44×44 CSS px on phone and tablet (`TOUCH_TARGETS.MINIMUM`). Phone panels are shown 1:1. Confirm borderline sizes in the code.
-5. **Theme:** if you touched colours, the theme or tokens, check dark (the Ladle default) and light (`edge-states-theme--light-*`), and that contrast is still readable.
+5. **Theme:** if you touched colours, the theme or tokens, check dark (the Ladle default) and light (the `...Light` stories), and that contrast is still readable.
 6. **The other viewports aren't regressed:** a phone fix must not break tablet or desktop, and the reverse.
 7. **No sandbox artefacts:** no blank or half-loaded page, stuck spinner, "Loading...", skeleton, "Story not found", error boundary, broken image, or mock-error toast you didn't intend.
 8. **Console issues** in the section (page errors, render errors, unhandled requests): an issue on the head side only is yours. It usually means a missing MSW handler or broken code.

@@ -11,8 +11,8 @@
 export const SIDEBAR_WIDTH = 80;
 
 /**
- * Default width of the channel sidebar next to the community rail (the
- * `TwoColumnLayout` sidebar in the community and DM views).
+ * Default width of the channel sidebar next to the community rail (in the
+ * community and DM views).
  */
 export const CHANNEL_SIDEBAR_WIDTH = 280;
 

@@ -1,5 +1,5 @@
 /**
- * The one answer to "which conversation is on screen", for both designs: set from the router
+ * The one answer to "which conversation is on screen": set from the router
  * (shell/useTrackViewedConversation) and read by the alerts, the unread bump and the auto-mark-read of
  * notifications. A module store, because the socket-hub handlers run outside React.
  */
@@ -28,34 +28,17 @@ export interface ConversationTarget {
   parentMessageId?: string | null;
 }
 
-/** The thread a screen says it shows itself (the classic design opens one without naming it in the URL). */
-export interface ShownThread {
-  channelId: string;
-  threadId: string | null;
-  threadCovers: boolean;
-}
-
-let routed = NOTHING_VIEWED;
-let shownThread: ShownThread | null = null;
 let viewed = NOTHING_VIEWED;
 let revision = 0;
 const listeners = new Set<() => void>();
 
 function publish(): void {
-  const own = shownThread && shownThread.channelId === routed.channelId ? shownThread : null;
-  viewed = own ? { ...routed, threadId: own.threadId, threadCovers: own.threadCovers } : routed;
   revision += 1;
   listeners.forEach((listener) => listener());
 }
 
 export function setViewedConversation(next: ViewedConversation): void {
-  routed = next;
-  publish();
-}
-
-/** Overrides the router's thread for that channel; null hands the answer back to the router. */
-export function setShownThread(next: ShownThread | null): void {
-  shownThread = next;
+  viewed = next;
   publish();
 }
 

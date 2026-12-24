@@ -175,3 +175,14 @@ describe('UserCardConnected sign-out', () => {
     expect(signOut.fn).not.toHaveBeenCalled();
   });
 });
+
+describe('UserCardConnected: keyboard shortcuts', () => {
+  it('the account menu opens the shortcut sheet', async () => {
+    const { user } = renderConnected();
+    await user.click(screen.getByRole('button', { name: 'Account menu' }));
+    await user.click(await screen.findByRole('menuitem', { name: 'Keyboard shortcuts' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' });
+    await user.click(within(sheet).getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});

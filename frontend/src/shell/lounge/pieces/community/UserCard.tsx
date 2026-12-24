@@ -4,13 +4,14 @@
  * call the mic and deafen STATE as status (an icon and words, no buttons: the call controls live on the
  * call bar at every width). The state comes from the call bar model, the one model both shells read, so
  * push-to-talk, server mute and a missing SPEAK permission read as they do on the classic bar.
- * The account menu at its end (a "more" button): Settings, Your profile (your profile Sheet), and Sign
- * out…, asked first (the frame's sign-out question, `../signOutConfirm`).
+ * The account menu at its end (a "more" button): Settings, Keyboard shortcuts (the shortcut sheet), Your profile
+ * (your profile Sheet), and Sign out…, asked first (the frame's sign-out question, `../signOutConfirm`).
  */
-import { startTransition, useContext, useRef, useState, type JSX } from 'react';
+import { startTransition, useCallback, useContext, useRef, useState, type JSX } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Avatar, Card, Icon, IconButton, Menu, Skeleton, Stack, Text, personColour, type MenuEntry } from '../../../../kit';
 import { useSignOutRequest } from '../signOutRequest';
+import { ShortcutSheet } from '../../frame/LoungeShortcuts';
 import { useCallBarModel } from '../../../../data/callBar';
 import { callFromModel, callState } from './lines';
 import { useConnectionState } from '../../../../data/connection';
@@ -49,14 +50,16 @@ export interface UserCardProps {
   onSignOut(): void;
   /** Present only for an admin: the entry to `/admin`. */
   onInstanceAdmin?: () => void;
+  /** The entry that opens the shortcut sheet. */
+  onShortcuts?: () => void;
 }
 
 export const ACCOUNT_MENU_LABEL = 'Account menu';
 
-type AccountMenuProps = Pick<UserCardProps, 'onSettings' | 'onProfile' | 'onSignOut' | 'onInstanceAdmin'>;
+type AccountMenuProps = Pick<UserCardProps, 'onSettings' | 'onProfile' | 'onSignOut' | 'onInstanceAdmin' | 'onShortcuts'>;
 
 /** The card's one button: a menu of the account's places and Sign out…. */
-function AccountMenu({ onSettings, onProfile, onSignOut, onInstanceAdmin }: AccountMenuProps): JSX.Element {
+function AccountMenu({ onSettings, onProfile, onSignOut, onInstanceAdmin, onShortcuts }: AccountMenuProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const choose = (action: () => void) => () => {
@@ -67,9 +70,14 @@ function AccountMenu({ onSettings, onProfile, onSignOut, onInstanceAdmin }: Acco
     onInstanceAdmin === undefined
       ? []
       : [{ id: 'instance-admin', label: 'Instance admin', icon: 'Shield', onSelect: choose(onInstanceAdmin) }];
+  const shortcutItems: MenuEntry[] =
+    onShortcuts === undefined
+      ? []
+      : [{ id: 'shortcuts', label: 'Keyboard shortcuts', icon: 'Keyboard', onSelect: choose(onShortcuts) }];
   const items: MenuEntry[] = [
     { id: 'settings', label: 'Settings', icon: 'Settings', onSelect: choose(onSettings) },
     ...adminItems,
+    ...shortcutItems,
     { id: 'profile', label: 'Your profile', icon: 'User', onSelect: choose(onProfile) },
     { id: 'sign-out', label: 'Sign out…', icon: 'LogOut', tone: 'danger', onSelect: choose(onSignOut) },
   ];
@@ -108,10 +116,17 @@ export function UserCard({
   onProfile,
   onSignOut,
   onInstanceAdmin,
+  onShortcuts,
 }: UserCardProps): JSX.Element {
   const state = call ? callState(call) : null;
   const menu = (
-    <AccountMenu onSettings={onSettings} onProfile={onProfile} onSignOut={onSignOut} onInstanceAdmin={onInstanceAdmin} />
+    <AccountMenu
+      onSettings={onSettings}
+      onProfile={onProfile}
+      onSignOut={onSignOut}
+      onInstanceAdmin={onInstanceAdmin}
+      onShortcuts={onShortcuts}
+    />
   );
   if (name === null) {
     return (
@@ -167,10 +182,13 @@ export function UserCardConnected(): JSX.Element {
   const openProfile = useContext(UserProfileContext)?.openProfile;
   const access = useInstanceAdminAccess();
   const isAdmin = access.ready && hasInstanceAdmin(access);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const closeShortcuts = useCallback(() => setShortcutsOpen(false), []);
 
   // While a join runs the card says so (the model already names the room being joined).
   const line = model ? `${model.phase === 'connecting' ? 'Joining' : 'In'} ${model.place.name}` : (user?.status ?? null);
   return (
+    <>
     <UserCard
       name={user ? user.displayName || user.username : null}
       src={blobUrl ?? undefined}
@@ -184,6 +202,9 @@ export function UserCardConnected(): JSX.Element {
       onProfile={() => (user && openProfile ? openProfile(user.id) : startTransition(() => navigate('/profile')))}
       onSignOut={requestSignOut}
       onInstanceAdmin={isAdmin ? () => startTransition(() => navigate('/admin')) : undefined}
+      onShortcuts={() => setShortcutsOpen(true)}
     />
+    <ShortcutSheet open={shortcutsOpen} onClose={closeShortcuts} />
+    </>
   );
 }

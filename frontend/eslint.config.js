@@ -46,7 +46,7 @@ function headlessPatterns(components) {
     },
     {
       group: ['**/hooks/useScreenShare'],
-      message: 'useScreenShare owns the classic source picker; stop a share with the call bar model.',
+      message: 'The classic useScreenShare hook is gone: stop a share with the call bar model.',
     },
     {
       group: ['**/utils/SocketContext', '**/utils/SocketProvider', '**/utils/socketSingleton'],

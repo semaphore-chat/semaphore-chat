@@ -35,7 +35,12 @@ export interface LeaveCommunityConfirm {
 }
 
 /** The question and the leave, for the community `communityId` named `name`. */
-export function useLeaveCommunityConfirm(communityId: string, name: string): LeaveCommunityConfirm {
+export function useLeaveCommunityConfirm(
+  communityId: string,
+  name: string,
+  /** `stay`: asked from outside the community (its dock icon), so leaving does not move the user. */
+  { stay = false }: { stay?: boolean } = {},
+): LeaveCommunityConfirm {
   const { leave } = useLeaveCommunity(communityId);
   const activeCall = useActiveChannelCall();
   const inCall = activeCall !== null && activeCall.communityId === communityId;
@@ -51,8 +56,8 @@ export function useLeaveCommunityConfirm(communityId: string, name: string): Lea
     if (readLastCommunity() === communityId) forgetLastCommunity();
     toasts.show({ id: 'community-left', tone: 'positive', message: `Left ${name}` });
     // The closing dialog's history entry goes first (the system Back): a replace now would rewrite it instead.
-    navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
-  }, [toasts, name, navigate, communityId]);
+    if (!stay) navigateAfterLayers(() => startTransition(() => void navigate('/', { replace: true })));
+  }, [toasts, name, navigate, communityId, stay]);
   const { request, dialog } = useConfirmDestructive({
     title: leaveTitle(name),
     description: leaveDescription(inCall),
