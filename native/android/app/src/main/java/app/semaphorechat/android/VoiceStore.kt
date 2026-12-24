@@ -763,6 +763,10 @@ class VoiceStore(
 ) {
     private val work: CoroutineScope = scope + dispatcher
 
+    /** [ANSWER_CHECK_MS]; only a device test that holds the server's answer changes it. */
+    @Volatile
+    internal var answerCheckMs = ANSWER_CHECK_MS
+
     private val callState = MutableStateFlow<VoiceCallModel?>(null)
     private val endedState = MutableStateFlow<EndedCall?>(null)
     private val prejoinState = MutableStateFlow<PrejoinModel?>(null)
@@ -1432,7 +1436,7 @@ class VoiceStore(
      */
     private suspend fun answerIsLive(dm: DmJoin, mine: JoinAttempt, muted: Boolean, micAllowed: Boolean): Boolean {
         val asking = work.async { runCatching { core.dmCallHasOthers(dm.room.dmGroupId) }.getOrNull() }
-        val asked = withTimeoutOrNull(ANSWER_CHECK_MS) {
+        val asked = withTimeoutOrNull(answerCheckMs) {
             select<Boolean?> {
                 mine.hungUp.onAwait { null }
                 asking.onAwait { it }

@@ -88,6 +88,13 @@ pub(crate) struct ChannelCaps {
     pub thread_reply: Option<bool>,
 }
 
+/// A route `hold_route` is holding. Dropping it (a release, a `reset`) lets every waiter go.
+pub(crate) struct RouteHold {
+    released: watch::Sender<()>,
+    /// When the hold ends by itself, so a forgotten one can't hang a test run.
+    until: tokio::time::Instant,
+}
+
 #[derive(Default)]
 pub(crate) struct Faults {
     pub refuse_connections: bool,
@@ -111,6 +118,8 @@ pub(crate) struct Faults {
     pub fail_routes: HashMap<String, RouteFault>,
     /// How long a named operation's handler waits after its request arrives.
     pub delay_routes: HashMap<String, Duration>,
+    /// `hold_route`: named operations whose requests wait, as `delay_routes` does, until released.
+    pub held_routes: HashMap<String, RouteHold>,
     /// `set_channel_caps`: capabilities a channel reports, overriding what the roles say.
     pub channel_caps: HashMap<String, ChannelCaps>,
     /// How long a named operation's response is held after its handler has run: the server has
@@ -563,6 +572,36 @@ impl Inner {
         lock(&self.faults)
             .delay_routes
             .insert(operation.to_owned(), delay);
+    }
+
+    /// Makes this operation's requests wait before the handler runs, until
+    /// [`Self::release_route`] or `limit`. Holding it again releases those waiting on the last hold.
+    pub fn hold_route(&self, operation: &str, limit: Duration) {
+        let hold = RouteHold {
+            released: watch::channel(()).0,
+            until: tokio::time::Instant::now() + limit,
+        };
+        lock(&self.faults)
+            .held_routes
+            .insert(operation.to_owned(), hold);
+    }
+
+    /// Lets the requests `hold_route` kept waiting go, and holds no more.
+    pub fn release_route(&self, operation: &str) {
+        lock(&self.faults).held_routes.remove(operation);
+    }
+
+    /// Waits while this operation is held.
+    pub async fn wait_for_release(&self, operation: Option<&str>) {
+        let held = operation.and_then(|operation| {
+            let faults = lock(&self.faults);
+            let hold = faults.held_routes.get(operation)?;
+            Some((hold.released.subscribe(), hold.until))
+        });
+        if let Some((mut released, until)) = held {
+            // Nothing is ever sent: `changed` ends when the sender is dropped.
+            let _ = tokio::time::timeout_at(until, released.changed()).await;
+        }
     }
 
     /// How long this operation's responses are held after the handler ran.
