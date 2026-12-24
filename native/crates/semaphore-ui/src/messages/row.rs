@@ -712,12 +712,7 @@ fn render_removed(row: &MessageRow, cx: &App) -> impl IntoElement {
             .filter(|name| !name.is_empty())
             .unwrap_or_else(|| user.username.clone())
     });
-    let label = match (by, row.removed_reason.as_deref().filter(|r| !r.is_empty())) {
-        (None, None) => None,
-        (Some(by), None) => Some(format!("Removed by {by}")),
-        (None, Some(reason)) => Some(format!("Removed: {reason}")),
-        (Some(by), Some(reason)) => Some(format!("Removed by {by}: {reason}")),
-    };
+    let label = semaphore_core::wording::removed_line(by.as_deref(), row.removed_reason.as_deref());
     div()
         .flex()
         .flex_col()
