@@ -915,6 +915,30 @@ mod tests {
         assert_eq!(fixture.server.count("/a.AppImage"), 0);
     }
 
+    /// After an Android-only release the feed's APK is newer than its top level, which is
+    /// the desktop's version.
+    #[tokio::test]
+    async fn a_feed_where_only_the_apk_is_newer_is_up_to_date() {
+        let fixture = Fixture::new("apkonly").await;
+        let url = fixture.server.url("/a.AppImage");
+        fixture.server.route(
+            "/latest.json",
+            Response::ok(format!(
+                r#"{{"version": "0.9.0", "artifacts": [
+                    {{"kind": "appimage", "arch": "x86_64", "url": "{url}",
+                      "sha256": "{sha}", "size": {size}}},
+                    {{"kind": "apk", "arch": "arm64", "version": "0.9.1",
+                      "notes_url": "https://example.org/apk-notes",
+                      "url": "https://example.org/a.apk", "sha256": "{sha}", "size": {size}}}]}}"#,
+                sha = digest(BODY),
+                size = BODY.len()
+            )),
+        );
+        let updater = fixture.updater();
+        assert_eq!(updater.check_and_download().await, UpdateState::UpToDate);
+        assert_eq!(fixture.server.count("/a.AppImage"), 0);
+    }
+
     #[tokio::test]
     async fn an_older_version_in_the_feed_is_up_to_date() {
         let fixture = Fixture::new("older").await;
@@ -2026,6 +2050,8 @@ mod tests {
             url: "https://example.org/a.deb".into(),
             sha256: Sha256Digest::parse(&digest(BODY)).unwrap(),
             size: BODY.len() as u64,
+            version: None,
+            notes_url: None,
         };
         assert_eq!(artifact.kind.extension(), "deb");
     }

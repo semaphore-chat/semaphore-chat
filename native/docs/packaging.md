@@ -242,6 +242,10 @@ next to the packages it built, which `scripts/test-packages.sh` checks:
   version newer. **A stable build ignores pre-release versions** in the feed; a pre-release build
   (`2.0.0-beta.1`) accepts them.
 - `notes_url` is optional; the update card links it when it is there.
+- **The top-level `version` and `notes_url` are the desktop's.** An artifact may have its own
+  `version` and `notes_url`, under the same rules (a bad one rejects the whole manifest), and the
+  release writes both on the `apk` entry. Android compares that version, shows only that link, and
+  uses the top-level pair only when the entry has no `version`. Desktop ignores them.
 - `kind` is `appimage`, `deb`, `rpm`, `windows-zip`, `windows-nsis` (the installer, which an
   installer-installed copy downloads and runs; the portable zip is only announced) or `apk` (the
   Android release APK, `arch: arm64`). A kind this build doesn't know, or another

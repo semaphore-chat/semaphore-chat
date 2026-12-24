@@ -12,6 +12,12 @@
 //! }
 //! ```
 //!
+//! **The top-level `version` and `notes_url` describe the desktop build.** An artifact may carry
+//! its own `version` and `notes_url` (the pipeline writes them on the APK), so that one app can be
+//! released without the other. Both are optional and held to the same rules as the top-level
+//! ones; the Android check ([`crate::check`]) falls back to the top level without them, and the
+//! desktop updater reads only the top level.
+//!
 //! Validation is strict where a wrong answer would install the wrong thing, and lenient only where
 //! the release pipeline may grow: an artifact of a `kind` or `arch` this build doesn't know is
 //! ignored (so a future macOS artifact doesn't break today's build), while an artifact that *is*
@@ -194,6 +200,10 @@ pub struct Artifact {
     pub url: String,
     pub sha256: Sha256Digest,
     pub size: u64,
+    /// This artifact's own version, when it isn't simply the manifest's.
+    pub version: Option<Version>,
+    /// The release notes for that version.
+    pub notes_url: Option<String>,
 }
 
 /// A release, as the pipeline publishes it.
@@ -221,25 +231,13 @@ impl ReleaseManifest {
             .as_object()
             .ok_or(ManifestError::Shape("the manifest is not a JSON object"))?;
 
-        let version_text = object
-            .get("version")
-            .ok_or(ManifestError::Missing("version"))?
-            .as_str()
-            .ok_or(ManifestError::Field("version", "is not a string"))?;
-        let version = parse_version(version_text).map_err(|error| ManifestError::BadVersion {
-            text: error.text,
-            message: error.message,
-        })?;
-
-        let notes_url = match object.get("notes_url") {
-            None | Some(Value::Null) => None,
-            Some(value) => {
-                let text = value
-                    .as_str()
-                    .ok_or(ManifestError::Field("notes_url", "is not a string"))?;
-                Some(trusted_url(text, "notes_url")?.to_string())
-            }
-        };
+        let version = version_field(
+            object
+                .get("version")
+                .ok_or(ManifestError::Missing("version"))?,
+            "version",
+        )?;
+        let notes_url = optional_url(object.get("notes_url"), "notes_url")?;
 
         let entries = object
             .get("artifacts")
@@ -329,13 +327,48 @@ fn parse_artifact(entry: &Value) -> Result<Option<Artifact>, ManifestError> {
         return Err(ManifestError::Field("artifacts[].size", "is over 512 MiB"));
     }
 
+    let version = match object.get("version") {
+        None | Some(Value::Null) => None,
+        Some(value) => Some(version_field(value, "artifacts[].version")?),
+    };
+    let notes_url = optional_url(object.get("notes_url"), "artifacts[].notes_url")?;
+
     Ok(Some(Artifact {
         kind,
         arch,
         url,
         sha256,
         size,
+        version,
+        notes_url,
     }))
+}
+
+/// A `version` field, top-level or an artifact's.
+fn version_field(value: &Value, field: &'static str) -> Result<Version, ManifestError> {
+    let text = value
+        .as_str()
+        .ok_or(ManifestError::Field(field, "is not a string"))?;
+    parse_version(text).map_err(|error| ManifestError::BadVersion {
+        text: error.text,
+        message: error.message,
+    })
+}
+
+/// A link that may be left out (or `null`), but must be trusted when it is there.
+fn optional_url(
+    value: Option<&Value>,
+    field: &'static str,
+) -> Result<Option<String>, ManifestError> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let text = value
+                .as_str()
+                .ok_or(ManifestError::Field(field, "is not a string"))?;
+            Ok(Some(trusted_url(text, field)?.to_string()))
+        }
+    }
 }
 
 /// A URL the manifest may point at: `https`, or `http` to a loopback host (tests and rigs serve
@@ -503,6 +536,56 @@ mod tests {
             ReleaseManifest::parse(document("1.4.0", &good("appimage", "x86_64")).as_bytes())
                 .unwrap();
         assert_eq!(manifest.notes_url, None);
+    }
+
+    /// An APK entry with extra fields spliced in.
+    fn apk_with(fields: &str) -> String {
+        let entry = good("apk", "arm64").replacen('{', &format!("{{{fields}, "), 1);
+        document("1.4.0", &entry)
+    }
+
+    #[test]
+    fn an_artifact_may_name_its_own_version_and_notes() {
+        let body = apk_with(r#""version": "1.4.1", "notes_url": "https://example.org/v1.4.1""#);
+        let manifest = ReleaseManifest::parse(body.as_bytes()).unwrap();
+        assert_eq!(manifest.version, Version::new(1, 4, 0));
+        assert_eq!(manifest.notes_url, None);
+        assert_eq!(manifest.artifacts[0].version, Some(Version::new(1, 4, 1)));
+        assert_eq!(
+            manifest.artifacts[0].notes_url.as_deref(),
+            Some("https://example.org/v1.4.1")
+        );
+    }
+
+    #[test]
+    fn an_artifacts_version_and_notes_are_optional() {
+        for body in [
+            document("1.4.0", &good("apk", "arm64")),
+            apk_with(r#""version": null, "notes_url": null"#),
+        ] {
+            let manifest = ReleaseManifest::parse(body.as_bytes()).unwrap();
+            assert_eq!(manifest.artifacts[0].version, None);
+            assert_eq!(manifest.artifacts[0].notes_url, None);
+        }
+    }
+
+    #[test]
+    fn a_bad_artifact_version_or_notes_url_is_an_error() {
+        for fields in [
+            r#""version": "v1.4.1""#,
+            r#""version": "1.4""#,
+            r#""version": """#,
+            r#""version": 141"#,
+            r#""notes_url": "http://example.org/notes""#,
+            r#""notes_url": "https://user:secret@example.org/notes""#,
+            r#""notes_url": "notes""#,
+            r#""notes_url": 7"#,
+        ] {
+            assert!(
+                ReleaseManifest::parse(apk_with(fields).as_bytes()).is_err(),
+                "{fields}"
+            );
+        }
     }
 
     #[test]

@@ -2,7 +2,7 @@
 //!
 //! The desktop updater does the same selection with [`ReleaseManifest::artifact_for`] and
 //! [`is_newer`]; Android has no desktop artifact, and its update check needs one answer: the APK
-//! for this device's ABI, if the feed's version is newer. Fetching stays with the caller (the
+//! for this device's ABI, if that APK's version is newer (its own, else the feed's). Fetching stays with the caller (the
 //! desktop updater's own download machinery; `semaphore-mobile` for Android), so this module is
 //! pure and tested without a server.
 
@@ -12,7 +12,7 @@ use crate::version::{VersionError, is_newer};
 use semver::Version;
 use std::fmt;
 
-/// The artifact a running build would install: the feed's version, and where and what it is.
+/// The artifact a running build would install: its version, and where and what it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AvailableUpdate {
     pub version: Version,
@@ -58,7 +58,7 @@ impl From<ManifestError> for UpdateCheckError {
 }
 
 /// Verifies `signature_file` against the feed's exact bytes, parses it, and picks the APK for
-/// `arch` when the feed's version is newer than `running`.
+/// `arch` when its version is newer than `running`.
 ///
 /// The signature is checked before a single field is parsed, as on desktop.
 pub fn check_signed_feed(
@@ -87,27 +87,33 @@ pub fn check_signed_feed(
     Ok(result)
 }
 
-/// The APK for `arch` in `manifest`, when its version is newer than `running`.
+/// The APK for `arch` in `manifest`, when its version is newer than `running`. The version is the
+/// entry's own, with the entry's notes link; an entry without one has the feed's of both.
 pub fn select_update(
     manifest: &ReleaseManifest,
     running: &Version,
     arch: Arch,
 ) -> Option<AvailableUpdate> {
+    let artifact = manifest.artifact_for(ArtifactKind::Apk, arch)?;
+    // The top-level link belongs to the top-level version: never show it for another one.
+    let (version, notes_url) = match &artifact.version {
+        Some(version) => (version, &artifact.notes_url),
+        None => (&manifest.version, &manifest.notes_url),
+    };
     // A stable build ignores a pre-release in the feed; a pre-release build takes one, as the
     // desktop updater does (`semaphore-platform-desktop`'s state).
-    if running.pre.is_empty() && !manifest.version.pre.is_empty() {
+    if running.pre.is_empty() && !version.pre.is_empty() {
         return None;
     }
-    if !is_newer(&manifest.version, running) {
+    if !is_newer(version, running) {
         return None;
     }
-    let artifact = manifest.artifact_for(ArtifactKind::Apk, arch)?;
     Some(AvailableUpdate {
-        version: manifest.version.clone(),
+        version: version.clone(),
         url: artifact.url.clone(),
         sha256: artifact.sha256,
         size: artifact.size,
-        notes_url: manifest.notes_url.clone(),
+        notes_url: notes_url.clone(),
     })
 }
 
@@ -208,6 +214,69 @@ mod tests {
             select_update(&manifest, &running("0.12.0"), Arch::Arm64),
             None
         );
+    }
+
+    /// A feed at `top` whose APK entry says it is `apk`.
+    fn split_manifest(top: &str, apk: &str, notes: bool) -> ReleaseManifest {
+        let notes = if notes {
+            r#", "notes_url": "https://example.org/apk-notes""#
+        } else {
+            ""
+        };
+        let entry =
+            artifact("apk", "arm64").replacen('{', &format!(r#"{{"version": "{apk}"{notes}, "#), 1);
+        ReleaseManifest::parse(manifest(top, &entry).as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn the_apk_entrys_version_decides_whatever_the_feeds_is() {
+        let running = running("0.17.1");
+        // Top levels older than, equal to and newer than the running build.
+        for top in ["0.17.0", "0.17.1", "0.19.0"] {
+            let newer = split_manifest(top, "0.17.2", true);
+            let update = select_update(&newer, &running, Arch::Arm64).unwrap();
+            assert_eq!(update.version.to_string(), "0.17.2", "top {top}");
+            assert_eq!(
+                update.notes_url.as_deref(),
+                Some("https://example.org/apk-notes")
+            );
+            for apk in ["0.17.1", "0.17.0"] {
+                assert_eq!(
+                    select_update(&split_manifest(top, apk, true), &running, Arch::Arm64),
+                    None,
+                    "top {top}, apk {apk}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_apk_with_its_own_version_never_borrows_the_feeds_notes() {
+        let feed = split_manifest("0.17.0", "0.17.1", false);
+        let update = select_update(&feed, &running("0.17.0"), Arch::Arm64).unwrap();
+        assert_eq!(update.notes_url, None);
+    }
+
+    #[test]
+    fn a_stable_build_ignores_a_pre_release_apk() {
+        let feed = split_manifest("0.19.0", "0.18.0-rc.1", true);
+        assert_eq!(select_update(&feed, &running("0.17.0"), Arch::Arm64), None);
+    }
+
+    #[test]
+    fn a_bad_apk_version_is_an_error_not_the_feeds_version() {
+        let entry = artifact("apk", "arm64").replacen('{', r#"{"version": "latest", "#, 1);
+        let body = manifest("0.12.0", &entry);
+        assert!(matches!(
+            check_signed_feed(
+                &SignatureCheck::Off,
+                body.as_bytes(),
+                b"",
+                &running("0.11.0"),
+                Arch::Arm64
+            ),
+            Err(UpdateCheckError::Manifest(_))
+        ));
     }
 
     #[test]
