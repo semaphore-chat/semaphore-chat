@@ -309,8 +309,36 @@ jobs:
       - name: Check iOS
         run: cargo check --locked -p semaphore-core --target aarch64-apple-ios
 
+  # Which app the pull request can affect (native/scripts/ci-apps.sh holds the lists). Skipped on
+  # pushes and manual runs: then everything runs.
+  changes:
+    name: Which apps the change affects
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      desktop: ${{ steps.apps.outputs.desktop }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sort the changed files
+        id: apps
+        # bash: with pipefail, so a failed diff fails the job (and the Windows job runs) instead of
+        # looking like an empty change.
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --no-renames --name-only "origin/$BASE_REF"...HEAD | native/scripts/ci-apps.sh >> "$GITHUB_OUTPUT"
+
   windows-link:
     name: Link the desktop app (Windows)
+    # Not on a pull request that can only affect Android (see `changes`).
+    needs: changes
+    # Skipped only when `changes` positively said no ('false'): a failed or skipped detection runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.desktop != 'false' }}
     # UNTESTED until the branch is pushed. libwebrtc plus GPUI has never been linked on MSVC.
     # Hosted runners have no GPU, so this proves build and link only, nothing about rendering.
     runs-on: windows-latest

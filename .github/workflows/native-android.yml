@@ -55,8 +55,36 @@ env:
   NATIVE_CACHE_SAVE: ${{ github.ref == 'refs/heads/main' }}
 
 jobs:
+  # Which app the pull request can affect (native/scripts/ci-apps.sh holds the lists). Skipped on
+  # pushes and manual runs: then everything runs.
+  changes:
+    name: Which apps the change affects
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      android: ${{ steps.apps.outputs.android }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Sort the changed files
+        id: apps
+        # bash: with pipefail, so a failed diff fails the job (and the Android jobs runs) instead of
+        # looking like an empty change.
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git diff --no-renames --name-only "origin/$BASE_REF"...HEAD | native/scripts/ci-apps.sh >> "$GITHUB_OUTPUT"
+
+  # Both jobs below: not on a pull request that can only affect the desktop (see `changes`).
   debug-apk:
     name: Build the debug APK (arm64-v8a)
+    needs: changes
+    # Skipped only when `changes` positively said no ('false'): a failed or skipped detection runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-latest
     # The image build (SDK, NDK, a Gradle distribution) dominates a run that misses the registry.
     timeout-minutes: 60
@@ -131,6 +159,9 @@ jobs:
   # falls back to software emulation and the boot times out.
   device-test:
     name: Instrumented test on the x86_64 emulator
+    needs: changes
+    # Skipped only when `changes` positively said no ('false'): a failed or skipped detection runs it.
+    if: ${{ !cancelled() && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-latest
     # The emulator image (a ~350 MB emulator and a ~1 GB system image) dominates a run that misses
     # the registry; the emulator build and boot come on top of the APK's build.
