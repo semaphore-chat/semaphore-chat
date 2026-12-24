@@ -4,9 +4,13 @@
  * Co-op current, Lumen Studio 2 mentions, Friday LAN new messages, Wavelength both (the count wins).
  * `connected` renders the connected dock in the Lounge frame against the sandbox's MSW data.
  */
-import { useRef, useState, type JSX } from 'react';
+import { useEffect, useRef, useState, type JSX } from 'react';
 import { ShellDock, type DockCurrent, type ShellDockProps } from '../../shell/lounge/pieces/ShellDock';
 import type { ModeName } from '../../theme/derive/derivePalette';
+import { CommunityIconActionsView, type CommunityIconAction } from '../../shell/lounge/pieces/community/CommunityIconActions';
+import type { RowActionsRequest } from '../../kit';
+import { useWidthRange } from '../../kit';
+import { useTouchFirst } from '../../data/touchFirst';
 import { LoungePiecesFrame } from '../fixtures/LoungePiecesFrame';
 import { LONG_NAME, MOCKUP_STATES, sampleCommunities, type SampleCommunity } from '../fixtures/loungeCommunities';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
@@ -94,6 +98,73 @@ export const LongNames = () => (
     current={{ kind: 'community', id: 'long' }}
   />
 );
+
+const ALL_ACTIONS: readonly CommunityIconAction[] = ['markRead', 'invite', 'settings', 'leave'];
+const MEMBER_ACTIONS: readonly CommunityIconAction[] = ['markRead', 'leave'];
+
+/** A community icon's actions, asked for by a right-click on it: a Menu, or a Sheet on a touch-first device. */
+function MenuStory({
+  mode = 'dark',
+  name = 'Friday LAN',
+  actions = ALL_ACTIONS,
+  unread = true,
+}: {
+  mode?: ModeName;
+  name?: string;
+  actions?: readonly CommunityIconAction[];
+  unread?: boolean;
+}): JSX.Element {
+  const communities = sampleCommunities(5, MOCKUP_STATES).map((community) =>
+    community.id === 'c-4' ? { ...community, name } : community,
+  );
+  const [request, setRequest] = useState<RowActionsRequest | null>(null);
+  const touch = useTouchFirst(useWidthRange());
+  useEffect(() => {
+    let frame = 0;
+    const open = () => {
+      const item = document.querySelector<HTMLElement>('nav a[href="#/community/c-4"]');
+      const box = item?.getBoundingClientRect();
+      if (item === null || box === undefined || box.width === 0) {
+        frame = requestAnimationFrame(open);
+        return;
+      }
+      setRequest({ via: 'pointer', x: box.left + box.width / 2, y: box.top + box.height / 2, anchor: item });
+    };
+    open();
+    return () => cancelAnimationFrame(frame);
+  }, []);
+  return (
+    <>
+      <DockStory mode={mode} communities={communities} />
+      {request !== null && (
+        <KitFrameStage mode={mode}>
+          <CommunityIconActionsView
+            open
+            name={name}
+            request={request}
+            touch={touch}
+            actions={actions}
+            unread={unread}
+            onAction={() => undefined}
+            onClose={() => undefined}
+          />
+        </KitFrameStage>
+      )}
+    </>
+  );
+}
+
+/** Right-click or long press on a community, with every right. */
+export const CommunityMenu = () => <MenuStory />;
+
+/** The same, light. */
+export const CommunityMenuLight = () => <MenuStory mode="light" />;
+
+/** A plain member with nothing unread: Mark as read is off; no invite or settings. */
+export const CommunityMenuMember = () => <MenuStory actions={MEMBER_ACTIONS} unread={false} />;
+
+/** A long community name in the phone's sheet. */
+export const CommunityMenuLongName = () => <MenuStory name={LONG_NAME} />;
 
 /** The mock-ups' sample user. */
 const sampleUser = http.get('/api/users/profile', () =>

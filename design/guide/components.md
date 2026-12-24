@@ -2938,6 +2938,7 @@ nothing.
 |`href`|an address|none|Makes the item a link.|
 |`id`|text|none|The id of the element.|
 |`focus`|`rowFocus(id)` from `useListFocus`|none|Joins the Dock's keyboard list. See [Dock](#dock).|
+|`onOpenActions`|a function|none|The item's own actions, asked for as a ListRow's are: a right-click, a touch long press, the context-menu key or Shift+F10. It gets how they were asked for, the point, and the item to anchor a Menu to. The browser's menu stays away and a long press does not activate the item. Open a Menu at the point, or a Sheet on a touch-first device. Web kit only so far.|
 
 The ring is always there and is clear when the item is not current, so
 becoming current moves nothing. The count is a danger Badge and a warning dot is

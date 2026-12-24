@@ -2,8 +2,9 @@
  * The Lounge's desktop keyboard shortcuts (design §3 PR 10e), at compact and wide (a phone has none), on the pure
  * table and matchers of `utils/shortcuts.ts` that the old desktop layout's `useGlobalShortcuts` reads too:
  *
- * - Alt+↑/↓: the previous or next text channel of the community; Alt+Shift+↑/↓: the previous or next unread one
- *   ("No unread channels" when there is none). Where it went is announced. Not from a field other than the channel's
+ * - Alt+↑/↓: the previous or next text channel of the community, or in the inbox the previous or next conversation
+ *   in the left island's order; Alt+Shift+↑/↓: the previous or next unread one ("No unread channels" /
+ *   "No unread conversations" when there is none). Where it went is announced. Not from a field other than the channel's
  *   composer, not while a layer is open.
  * - Mod+/: the shortcut sheet (a kit Dialog); again closes it. It opens from a field too, never over another layer.
  * - Push-to-talk owns its key (`KeyboardEvent.code`, while connected to voice in push-to-talk mode), whatever
@@ -20,6 +21,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { Button, Dialog, ESCAPE_PRIORITY, KeyCap, Stack, Text, useAnnounce, useScreenEscape, useWidthRange } from '../../../kit';
 import { useTouchFirst } from '../../../data/touchFirst';
 import { useCommunityChannels } from '../../../data/channels';
+import { dmConversationPath, inboxRows, useDmConversations } from '../../../data/inbox';
 import { useUnreadSummary } from '../../../data/unread';
 import {
   findNavTarget,
@@ -40,9 +42,11 @@ import { logger } from '../../../utils/logger';
 import { useLoungeLinks } from '../links';
 import { usePushToTalkKey } from '../usePushToTalkKey';
 
-/** The community's text channels in the left island's order, the open one, and how to go to one. */
+/** The community's text channels (or your conversations) in the left island's order, the open one, and how to go to one. */
 interface NavSource {
   items: NavItem[];
+  /** Said when there is no unread one to go to. */
+  noneUnread: string;
   currentId: string | undefined;
   select(id: string): void;
 }
@@ -69,6 +73,7 @@ function CommunityNav({
   useEffect(() => {
     source.current = {
       items: text.map((channel) => ({ id: channel.id, label: `#${channel.name}`, unread: unread.channel(channel.id).unread > 0 })),
+      noneUnread: 'No unread channels',
       currentId: channelId ?? undefined,
       select: (id) => navigate(links.channel(communityId, id).replace(/^#/, '')),
     };
@@ -79,14 +84,36 @@ function CommunityNav({
   return null;
 }
 
+/** Keeps `source` up to date with your conversations, in the order the inbox lists them. */
+function InboxNav({ dmGroupId, source }: { dmGroupId: string | null; source: { current: NavSource | null } }): null {
+  const navigate = useNavigate();
+  const { conversations } = useDmConversations();
+  useEffect(() => {
+    source.current = {
+      items: inboxRows('messages', conversations, []).flatMap((row) =>
+        row.kind === 'dm' ? [{ id: row.dm.id, label: row.dm.name ?? 'Conversation', unread: row.dm.unread > 0 }] : [],
+      ),
+      noneUnread: 'No unread conversations',
+      currentId: dmGroupId ?? undefined,
+      select: (id) => navigate(dmConversationPath(id)),
+    };
+    return () => {
+      source.current = null;
+    };
+  }, [conversations, dmGroupId, navigate, source]);
+  return null;
+}
+
 export interface LoungeShortcutsProps {
-  /** The community whose channels Alt+↑/↓ walks; null (the inbox): no channel shortcuts. */
+  /** The community whose channels Alt+↑/↓ walks; null: no channel shortcuts. */
   communityId: string | null;
   /** The open channel, which Escape marks read. */
   channelId: string | null;
+  /** The inbox screens: Alt+↑/↓ walks your conversations from the open one (null: none open). */
+  inbox?: { dmGroupId: string | null };
 }
 
-export function LoungeShortcuts({ communityId, channelId }: LoungeShortcutsProps): JSX.Element {
+export function LoungeShortcuts({ communityId, channelId, inbox }: LoungeShortcutsProps): JSX.Element {
   const queryClient = useQueryClient();
   const announce = useAnnounce();
   const source = useRef<NavSource | null>(null);
@@ -116,7 +143,7 @@ export function LoungeShortcuts({ communityId, channelId }: LoungeShortcutsProps
       if (nav === null) return false;
       const target = findNavTarget(nav.items, nav.currentId, direction, unreadOnly);
       if (target === null) {
-        if (unreadOnly) announceRef.current('No unread channels');
+        if (unreadOnly) announceRef.current(nav.noneUnread);
         return true;
       }
       nav.select(target.id);
@@ -167,6 +194,7 @@ export function LoungeShortcuts({ communityId, channelId }: LoungeShortcutsProps
   return (
     <>
       {communityId !== null && <CommunityNav communityId={communityId} channelId={channelId} source={source} />}
+      {inbox !== undefined && <InboxNav dmGroupId={inbox.dmGroupId} source={source} />}
       <ShortcutSheet open={sheetOpen} onClose={closeSheet} />
     </>
   );
@@ -185,6 +213,18 @@ export interface ShortcutSheetProps {
 export function ShortcutSheet({ open, onClose, mac = isMacPlatform(), touch }: ShortcutSheetProps): JSX.Element {
   const touchFirst = useTouchFirst(useWidthRange());
   const hideEditLast = touch ?? touchFirst;
+  // Mod+/ closes a sheet opened without the frame's listener (the account menu). The frame's own toggle runs first
+  // and marks the key used.
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || matchGlobalShortcut(event, mac) !== 'shortcutSheet') return;
+      event.preventDefault();
+      onClose();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [open, mac, onClose]);
   return (
     <Dialog
       open={open}

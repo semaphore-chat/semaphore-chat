@@ -7,13 +7,16 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { useLocation } from 'react-router-dom';
 import { ESCAPE_PRIORITY, KitProvider, useScreenEscape } from '../../../kit';
 import { VoiceStateContext, type VoiceState } from '../../../contexts/VoiceContext';
+import { VoiceProvider } from '../../../contexts/VoiceProvider';
+import { RoomProvider } from '../../../contexts/RoomContext';
 import { VOICE_SETTINGS_KEY } from '../../../hooks/useVoiceSettings';
 import { LoungeShortcuts, ShortcutSheet } from '../../../shell/lounge/frame/LoungeShortcuts';
 import {
   channelsControllerFindAllForCommunityQueryKey,
+  directMessagesControllerFindUserDmGroupsQueryKey,
   readReceiptsControllerGetUnreadCountsQueryKey,
 } from '../../../api-client/@tanstack/react-query.gen';
-import { createChannel, createTestQueryClient, renderWithProviders } from '../../test-utils';
+import { createChannel, createDmGroup, createTestQueryClient, renderWithProviders } from '../../test-utils';
 
 const marked = vi.hoisted(() => ({ calls: [] as unknown[][] }));
 vi.mock('../../../utils/markConversationRead', () => ({
@@ -215,5 +218,71 @@ describe('LoungeShortcuts', () => {
       fireEvent.keyDown(document.body, { key: 'Escape', code: 'Escape' });
       await waitFor(() => expect(marked.calls).toEqual([['channel', 'ch-b']]));
     });
+  });
+});
+
+/** The inbox: the same keys walk the conversations, in the order the left island lists them (newest first). */
+function setupInbox(dmGroupId: string | null = 'dm-b') {
+  const queryClient = createTestQueryClient();
+  const at = (day: number) => new Date(Date.UTC(2026, 0, day)).toISOString();
+  queryClient.setQueryData(directMessagesControllerFindUserDmGroupsQueryKey(), [
+    createDmGroup({ id: 'dm-c', name: 'charlie', isGroup: true, createdAt: at(1), lastMessage: null }),
+    createDmGroup({ id: 'dm-a', name: 'alpha', isGroup: true, createdAt: at(3), lastMessage: null }),
+    createDmGroup({ id: 'dm-b', name: 'bravo', isGroup: true, createdAt: at(2), lastMessage: null }),
+  ]);
+  queryClient.setQueryData(readReceiptsControllerGetUnreadCountsQueryKey(), [
+    { directMessageGroupId: 'dm-a', unreadCount: 1, mentionCount: 0, lastReadMessageId: null },
+  ]);
+  return renderWithProviders(
+    <VoiceProvider>
+      <RoomProvider>
+        <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+          <LoungeShortcuts communityId={null} channelId={null} inbox={{ dmGroupId }} />
+          <Where />
+        </KitProvider>
+      </RoomProvider>
+    </VoiceProvider>,
+    { queryClient, routerProps: { initialEntries: [dmGroupId ? `/direct-messages/${dmGroupId}` : '/direct-messages'] } },
+  );
+}
+
+describe('LoungeShortcuts in the inbox', () => {
+  it('Alt+↓ and Alt+↑ go to the next and previous conversation', async () => {
+    setupInbox();
+    fireEvent.keyDown(document.body, { key: 'ArrowDown', altKey: true });
+    await waitFor(() => expect(where()).toBe('/direct-messages/dm-c'));
+    expect(await screen.findByText('charlie')).toBeInTheDocument();
+  });
+
+  it('Alt+↑ goes to the previous one', async () => {
+    setupInbox();
+    fireEvent.keyDown(document.body, { key: 'ArrowUp', altKey: true });
+    await waitFor(() => expect(where()).toBe('/direct-messages/dm-a'));
+  });
+
+  it('Alt+Shift+↓ goes to the next unread conversation', async () => {
+    setupInbox();
+    fireEvent.keyDown(document.body, { key: 'ArrowDown', altKey: true, shiftKey: true });
+    await waitFor(() => expect(where()).toBe('/direct-messages/dm-a'));
+  });
+
+  it('says when no conversation is unread', async () => {
+    setupInbox('dm-a');
+    fireEvent.keyDown(document.body, { key: 'ArrowDown', altKey: true, shiftKey: true });
+    expect(await screen.findByText('No unread conversations')).toBeInTheDocument();
+    expect(where()).toBe('/direct-messages/dm-a');
+  });
+});
+
+describe('ShortcutSheet opened from elsewhere (the account menu)', () => {
+  it('Ctrl+/ closes it', () => {
+    const onClose = vi.fn();
+    renderWithProviders(
+      <KitProvider base="#8E75FF" mode="dark" intensity="minimal">
+        <ShortcutSheet open onClose={onClose} />
+      </KitProvider>,
+    );
+    fireEvent.keyDown(document.body, { key: '/', ctrlKey: true });
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

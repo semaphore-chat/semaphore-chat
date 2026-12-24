@@ -1,4 +1,4 @@
-import { useCallback, type JSX, type MouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { useCallback, useRef, type JSX, type MouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { styled } from '@mui/material/styles';
 import { tokens } from '../../theme/generated/tokens';
 import { Avatar } from '../display/Avatar';
@@ -13,6 +13,7 @@ import { interactiveStates } from '../theme/states';
 import { transientProps } from '../theme/transientProps';
 import { assignRef } from '../behaviour/assignRef';
 import { rowFocusProps, type RowFocus } from '../behaviour/hosts/listFocus';
+import { useRowActions, type RowActionsRequest } from '../lists/useRowActions';
 
 export interface DockItemProps {
   /** The community's name: the accessible name, the tooltip and where the initials come from. */
@@ -41,6 +42,11 @@ export interface DockItemProps {
   id?: string;
   /** Joins a keyboard list: `useListFocus(...).rowFocus(id)`. The Dock is then one Tab stop. */
   focus?: RowFocus;
+  /**
+   * The item's own actions: a right-click, a touch long press, the context-menu key or Shift+F10 (as a ListRow's).
+   * The browser's menu is kept away and a long press does not also activate the item.
+   */
+  onOpenActions?: (request: RowActionsRequest) => void;
 }
 
 /** The ring and the gap that separates it from the picture. The outer size always includes both. */
@@ -48,16 +54,19 @@ const RING = tokens.border.selected;
 
 interface LookProps {
   $current: boolean;
+  /** Has its own actions: a long press must not raise the system's callout or select text. */
+  $actions: boolean;
 }
 
 /**
  * One look for the button and the link. The ring is a border that is always there (transparent when
  * not current), so becoming current moves nothing. Inside it a surface-coloured gap, then the avatar.
  */
-const look = ({ theme, $current }: LookProps & { theme: Parameters<typeof kitTheme>[0] }) => {
+const look = ({ theme, $current, $actions }: LookProps & { theme: Parameters<typeof kitTheme>[0] }) => {
   const { palette } = kitTheme(theme);
   return {
     ...reducedMotion,
+    ...($actions && { WebkitTouchCallout: 'none' as const, userSelect: 'none' as const }),
     position: 'relative',
     flex: '0 0 auto',
     boxSizing: 'border-box',
@@ -155,6 +164,7 @@ export function DockItem({
   ref,
   id,
   focus,
+  onOpenActions,
 }: DockItemProps): JSX.Element {
   const count = Number.isFinite(unread) ? Math.floor(unread) : 0;
   const reconnecting = status === 'reconnecting';
@@ -162,9 +172,12 @@ export function DockItem({
   const dot = newMessages && count <= 0;
   const roving = rowFocusProps(focus);
   const rovingRef = roving?.ref;
+  const main = useRef<HTMLElement | null>(null);
+  const actions = useRowActions({ onOpenActions, main });
   // Stable, so neither the caller's ref nor the list's is detached and attached again on every render.
   const mainRef = useCallback(
     (element: HTMLElement | null) => {
+      main.current = element;
       assignRef(ref, element);
       rovingRef?.(element);
     },
@@ -211,6 +224,8 @@ export function DockItem({
           aria-label={label}
           aria-current={ariaCurrent}
           $current={current}
+          $actions={actions !== undefined}
+          {...actions}
         >
           {content}
         </Anchor>
@@ -224,6 +239,8 @@ export function DockItem({
           aria-label={label}
           aria-current={ariaCurrent}
           $current={current}
+          $actions={actions !== undefined}
+          {...actions}
         >
           {content}
         </Button>
