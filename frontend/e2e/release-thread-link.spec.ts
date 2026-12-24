@@ -1,6 +1,6 @@
 /**
  * Release smoke: a thread link (`?thread=<id>`) opened cold on a touch device (real overlay history). The thread
- * opens, its close button closes it, and it stays closed (the URL drops the param, and no history entry reopens it).
+ * opens, one press of its close button closes it, and it stays closed (the URL drops the param, and no history entry reopens it).
  *
  * Run: scripts/run-e2e.sh release-thread-link
  */
@@ -67,8 +67,6 @@ test('phone: a ?thread= link opens the thread; Back closes it and it stays close
   await closesAndStaysClosed(browser, request, { width: 390, height: 844 });
 });
 
-// Product bug: at 820 px the first press of Close only drops `?thread=` from the address; the thread Sheet stays
-// open until a second press. Turn this back on with the fix.
-test.fixme('tablet: a ?thread= link opens the thread; Close closes it and it stays closed', async ({ browser, request }) => {
+test('tablet: a ?thread= link opens the thread; Close closes it and it stays closed', async ({ browser, request }) => {
   await closesAndStaysClosed(browser, request, { width: 820, height: 1180 });
 });

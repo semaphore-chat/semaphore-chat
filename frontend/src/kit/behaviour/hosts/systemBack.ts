@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
+import { onFirstPopState } from '../../../utils/firstPopState';
 import { useBehaviourHost } from './hostContext';
 import type { OverlayHost } from './overlay';
 
@@ -33,8 +34,9 @@ import type { OverlayHost } from './overlay';
  * closes) or from before a reload name layers that are not open: landing on one, the bridge steps on
  * over it in the direction the user went, so neither Back nor Forward lands on a dead entry.
  *
- * The bridge's own traversals between entries of the same URL are hidden from the router (its popstate
- * listener runs first, in the capture phase, and stops the event): there is nothing for it to route.
+ * The bridge's own traversals between entries of the same URL are hidden from the router (the bridge hears
+ * each popstate first, through `utils/firstPopState.ts`, and stops the event): there is nothing for it to
+ * route, and after a replace it would route back to the old entry (a closed `?thread=` would open again).
  *
  * Entry ids carry a token made per bridge, so entries from before a reload or from an earlier bridge
  * never pass for open layers.
@@ -269,9 +271,9 @@ export function createSystemBack({ win, overlay, back }: SystemBackOptions): Sys
     sync();
   }
 
-  // Capture: at the window, capture listeners run before the router's, whose re-render can step the stack,
-  // and only from here can the bridge hide its own traversals from the router.
-  win.addEventListener('popstate', onPopState, true);
+  // Before the router's listener, whose re-render can step the stack: only from there can the bridge hide its
+  // own traversals from the router.
+  const offPopState = onFirstPopState(win, onPopState);
   const offStack = overlay.machine.subscribe(schedule);
 
   // Entries left from before a reload (or an earlier bridge) are stepped back over at once. The marker is taken
@@ -300,7 +302,7 @@ export function createSystemBack({ win, overlay, back }: SystemBackOptions): Sys
       if (pending !== null) clearTimeout(pending.timer);
       pending = null;
       offStack();
-      win.removeEventListener('popstate', onPopState, true);
+      offPopState();
       const runs = waiting;
       waiting = [];
       runs.forEach((run) => run());
