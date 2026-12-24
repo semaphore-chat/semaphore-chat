@@ -26,6 +26,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.VoiceRoom
 
@@ -33,6 +34,7 @@ import uniffi.semaphore.VoiceRoom
  * What a system answer needs of the app ([AnswerActions]): the "Answering" notification, the voice
  * store's join, and core's ring. [incoming] and [controller] are set once the session has them.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class SessionAnswerActions(
     private val context: Context,
     private val core: SemaphoreCore,
@@ -45,9 +47,19 @@ class SessionAnswerActions(
     @Volatile
     var controller: TelecomCallController? = null
 
-    override fun openScreen(ring: Ring): Boolean = IncomingCallNotification.showAnswering(context, ring)
+    /**
+     * Where the notification service is asked, one at a time and in order: it can keep us waiting
+     * for as long as Telecom waits for the session's own line ([Answering.answer]).
+     */
+    private val notifications = Dispatchers.IO.limitedParallelism(1)
 
-    override fun closeScreen(ring: Ring) = IncomingCallNotification.withdrawAnswering(context, ring.dmGroupId)
+    override suspend fun openScreen(ring: Ring): Boolean =
+        withContext(notifications) { IncomingCallNotification.showAnswering(context, ring) }
+
+    // The process's scope: the notification must go after the session has.
+    override fun closeScreen(ring: Ring) {
+        TelecomRuntime.scope.launch(notifications) { IncomingCallNotification.withdrawAnswering(context, ring.dmGroupId) }
+    }
 
     override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin =
         voice.joinAnsweredDm(
@@ -76,7 +88,11 @@ class SessionAnswerActions(
     override suspend fun decline(ring: Ring) =
         RingDecline.decline(context, ring.dmGroupId, ring.declineToken ?: RingTokens.get(ring.dmGroupId))
 
-    override fun missed(ring: Ring) = IncomingCallNotification.showMissed(context, ring.dmGroupId, ring.callerName)
+    override fun missed(ring: Ring) {
+        TelecomRuntime.scope.launch(notifications) {
+            IncomingCallNotification.showMissed(context, ring.dmGroupId, ring.callerName)
+        }
+    }
 
     override fun ringChanged() {
         incoming?.refresh()
@@ -143,9 +159,24 @@ class TelecomCoreActions(
 
     override suspend fun systemAnswered(ring: Ring, video: Boolean) = answering.answer(ring, video)
 
-    override fun keepAlive(ring: Ring, refused: () -> Unit) = RingService.start(context, ring.dmGroupId, ring.name, refused)
+    override fun keepAlive(ring: Ring, refused: () -> Unit) {
+        // The process's scope: a stop must still be sent after the session has gone.
+        TelecomRuntime.scope.launch(ringService) { RingService.start(context, ring.dmGroupId, ring.name, refused) }
+    }
 
-    override fun release(dm: String) = RingService.stop(context, dm)
+    override fun release(dm: String) {
+        TelecomRuntime.scope.launch(ringService) { RingService.stop(context, dm) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private companion object {
+        /**
+         * Where [RingService] is started and stopped, one at a time and in order: both wait for a
+         * system service, which nothing on Telecom's line may ([TelecomCallbacks]). The process's,
+         * so one session's stop can't pass the next one's start.
+         */
+        val ringService = Dispatchers.IO.limitedParallelism(1)
+    }
 }
 
 /**

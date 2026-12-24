@@ -43,6 +43,8 @@ class TelecomAudioRoutesTest {
         override suspend fun answer(video: Boolean): Boolean = true
         override suspend fun setActive(): Boolean = true
         override suspend fun setInactive(): Boolean = true
+
+        override suspend fun stillHeld(): Boolean = true
         override suspend fun disconnect(cause: EndCause) = Unit
         override val endpoints: StateFlow<List<AudioOutput>> = endpointsState
         override val endpoint: StateFlow<AudioOutput?> = endpointState

@@ -156,10 +156,13 @@ fun answerTurn(current: Answer?, event: AnswerEvent): AnswerTurn {
 
 /** What [Answering] asks of the app. */
 interface AnswerActions {
-    /** Opens the "Answering" screen (a full-screen intent). False when the system won't show it. */
-    fun openScreen(ring: Ring): Boolean
+    /**
+     * Opens the "Answering" screen (a full-screen intent). False when the system won't show it.
+     * Asks the notification service, so it must suspend rather than block: see [Answering.answer].
+     */
+    suspend fun openScreen(ring: Ring): Boolean
 
-    /** The answer needs no screen any more: its notification goes. */
+    /** The answer needs no screen any more: its notification goes, after any [openScreen] asked for before. */
     fun closeScreen(ring: Ring)
 
     /** Joins the DM's call, with the microphone, while a screen of ours is visible. */
@@ -240,7 +243,14 @@ class Answering(
         work.launch { turn(event) }
     }
 
-    /** The system answered [ring]. Returns once the answer is recorded and its screen asked for. */
+    /**
+     * The system answered [ring]. Returns once the answer is recorded; its screen opens meanwhile.
+     *
+     * Telecom (Android 14) holds its global lock until we return, for at most 5 seconds, and then
+     * drops the call. A ring being posted can hold the notification service's lock while it waits,
+     * through the audio service, for Telecom's: a call to the notification service from here would
+     * then wait for us to return (#1634). So nothing here waits for a system service.
+     */
     suspend fun answer(ring: Ring, video: Boolean) = withContext(dispatcher) {
         turn(AnswerEvent.Answered(ring, video))
         // The caller may have gone while the system was answering.
@@ -295,7 +305,7 @@ class Answering(
         if (now == null) return
         if (turn.openScreen) {
             log("answering: waiting for a screen")
-            if (!screenUp() && !actions.openScreen(now.ring)) turn(AnswerEvent.NoScreen)
+            if (!screenUp()) openScreen(now)
         }
         if (turn.join) {
             log("answering: joining from a resumed screen")
@@ -316,6 +326,15 @@ class Answering(
                 }
                 turn(AnswerEvent.JoinEnded(now.ring, result))
             }
+        }
+    }
+
+    /** Undispatched: asked for here and now, so a [AnswerActions.closeScreen] after it comes after it. */
+    private fun openScreen(waiting: Answer) {
+        work.launch(start = CoroutineStart.UNDISPATCHED) {
+            val opened = actions.openScreen(waiting.ring)
+            // The same wait still: not another answer's, nor a later try of this one.
+            if (!opened && state.value == waiting) turn(AnswerEvent.NoScreen)
         }
     }
 

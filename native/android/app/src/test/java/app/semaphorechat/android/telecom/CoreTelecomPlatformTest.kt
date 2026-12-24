@@ -3,6 +3,8 @@
 package app.semaphorechat.android.telecom
 
 import android.telecom.DisconnectCause
+import androidx.core.telecom.CallControlResult
+import androidx.core.telecom.CallException
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -62,5 +64,31 @@ class CoreTelecomPlatformTest {
         assertEquals(listOf("disconnect $missed", "disconnect $local"), disconnecting(missed, setOf(local)))
         assertEquals(listOf("disconnect $missed", "disconnect $local", "abandon"), disconnecting(missed, emptySet()))
         assertEquals(listOf("disconnect $local", "abandon"), disconnecting(local, emptySet()))
+    }
+
+    /** What [CoreTelecomPlatform.stillTracked] says to Telecom's [replies], in order, and how many it asked for. */
+    private fun asking(vararg replies: CallControlResult): Pair<Boolean, Int> {
+        var asked = 0
+        val held = runBlocking { CoreTelecomPlatform.stillTracked { replies[asked++] } }
+        return held to asked
+    }
+
+    /**
+     * An answer joined within Telecom's 5 seconds is asked about while Telecom still waits: when it
+     * drops the call, the question gets error 1 (seen on Android 14), and only the next one error 3 (#1634).
+     */
+    @Test
+    fun aCallDroppedWhileTheQuestionWaitedIsNoLongerHeld() {
+        val unknown = CallControlResult.Error(CallException.ERROR_UNKNOWN)
+        val notTracked = CallControlResult.Error(CallException.ERROR_CALL_IS_NOT_BEING_TRACKED)
+        assertEquals(false to 2, asking(unknown, notTracked))
+        assertEquals(false to 1, asking(notTracked))
+    }
+
+    @Test
+    fun aCallTelecomKeepsIsStillHeld() {
+        val refused = CallControlResult.Error(CallException.ERROR_CALL_CANNOT_BE_SET_TO_ACTIVE)
+        assertEquals("taken as no change", true to 1, asking(CallControlResult.Success()))
+        assertEquals("refused, twice", true to 2, asking(refused, refused))
     }
 }

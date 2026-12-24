@@ -15,6 +15,7 @@ import app.semaphorechat.android.voice.TelecomAudio
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -125,6 +126,9 @@ data class TelecomInputs(
  *   [answerEnded] says how it ended.
  * - A ring that stops without an answer disconnects the call with the reason core gave; a
  *   Telecom disconnect while ringing declines through core, and after an answer leaves that call.
+ * - Telecom drops a call whose answer took it too long to hear of, and tells nobody: once a system
+ *   answer has joined, it is asked whether it still has the call ([checkStillHeld]). If not, the DM
+ *   call goes on without Telecom, as one it refused does.
  * - A call whose room we were in and no longer are is over.
  * - An outgoing DM call adds an `OUTGOING` call before the room connects; it goes active only once
  *   someone else is in it.
@@ -164,6 +168,9 @@ class TelecomCallController(
 
         /** The system answered it, and [Answering] is joining it: only [answerEnded] ends that. */
         var bySystem: Boolean = false
+
+        /** The system answered it, and Telecom is still to be asked, once joined, whether it has the call. */
+        var askIfHeld: Boolean = false
 
         /** Its room was ours at some point: once it no longer is, the call is over. */
         var entered: Boolean = false
@@ -374,6 +381,11 @@ class TelecomCallController(
                 core.setMuted(false)
             }
             active(slot)
+            // Whoever's press joined it: Answer in the app may have followed the system's.
+            if (slot.askIfHeld) {
+                slot.askIfHeld = false
+                checkStillHeld(slot)
+            }
             return@withLock
         }
         slot.holdWhileAnswering = false
@@ -491,12 +503,41 @@ class TelecomCallController(
             before?.join()
             val call = handle.await() ?: return@enqueue
             val answered = withTimeoutOrNull(TELECOM_MS) { call.answer(video) }
-            if (answered == true || !current(slot) || slot.handle == null) return@enqueue
-            work.launch {
-                withTimeoutOrNull(TELECOM_MS) { call.disconnect(EndCause.ERROR) }
-            }
-            withoutTelecom(slot)
+            if (answered != true) letGo(slot, call)
         }
+    }
+
+    /** Whether Telecom still has the call the system answered; if it dropped it, we go on without it. */
+    private fun checkStillHeld(slot: Slot) {
+        val handle = slot.handle ?: return
+        val before = slot.told
+        slot.told = enqueue {
+            before?.join()
+            val call = handle.await() ?: return@enqueue
+            // Held meanwhile: Telecom has it, and asking would resume it.
+            if (!current(slot) || slot.phase != Phase.ACTIVE) return@enqueue
+            // Twice the bound: Telecom may still be waiting for its answer, and replies only then.
+            when (withTimeoutOrNull(2 * TELECOM_MS) { call.stillHeld() }) {
+                false -> {
+                    runCatching { AppLog.w(TAG, "telecom dropped the answered call; going on without it") }
+                    letGo(slot, call)
+                }
+                // Asking makes the call active: a hold that came meanwhile is said again.
+                true -> if (current(slot) && slot.phase == Phase.HELD) {
+                    withTimeoutOrNull(TELECOM_MS) { call.setInactive() }
+                }
+                null -> Unit
+            }
+        }
+    }
+
+    /** Ends [call] in Telecom, if it is there at all; the DM call goes on without it. */
+    private suspend fun letGo(slot: Slot, call: TelecomCallHandle) {
+        if (!current(slot) || slot.handle == null) return
+        work.launch {
+            withTimeoutOrNull(TELECOM_MS) { call.disconnect(EndCause.ERROR) }
+        }
+        withoutTelecom(slot)
     }
 
     /** Telecom no longer has [slot]'s answered call, which goes on without it. */
@@ -619,12 +660,16 @@ class TelecomCallController(
     }
 
     private suspend fun onSystemAnswer(slot: Slot, video: Boolean): Boolean {
-        if (slot.phase == Phase.ANSWERING) return true
+        if (slot.phase == Phase.ANSWERING) {
+            slot.askIfHeld = true
+            return true
+        }
         val ring = slot.ring
         if (slot.phase != Phase.RINGING || ring == null) return false
         // Marked before the call, so an input saying the ring is gone isn't read as a missed call.
         slot.phase = Phase.ANSWERING
         slot.bySystem = true
+        slot.askIfHeld = true
         publish()
         core.systemAnswered(ring, video)
         return true
@@ -636,7 +681,10 @@ class TelecomCallController(
         if (ringing) {
             // A headset long-press or the car's Decline: core's ring is declined, or the push's
             // token when there is no session holding it (CoreActions.decline decides).
-            core.decline(slot.dmGroupId, slot.ring?.declineToken)
+            // Not awaited: it can take the server's time, and Telecom waits for us to return.
+            work.launch(start = CoroutineStart.UNDISPATCHED) {
+                core.decline(slot.dmGroupId, slot.ring?.declineToken)
+            }
         } else {
             // A hang-up from the headset, car or dialer after the answer: leave it, or stop joining it.
             leaving += slot.dmGroupId
