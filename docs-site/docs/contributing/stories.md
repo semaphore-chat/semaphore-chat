@@ -30,14 +30,14 @@ generated API client) don't need stories.
 
 | Kind | Directory | Helper |
 |------|-----------|--------|
-| A whole screen at a route, with realistic data | `stories/screens/` | `defineScreen` (`fixtures/screenStory.tsx`) |
-| One component on its own | `stories/components/` | `defineComponent` (`fixtures/componentStory.tsx`) |
-| Edge states: long data, empty, loading, errors, offline, theme, permissions | `stories/edge/{chat,nav,states,voice}/` | `edgeScreen` (`fixtures/edge/states.ts`), `defineNavScreen` (`fixtures/edge/nav.ts`), `defineEdgeScreen` (`fixtures/edge/voice.ts`) |
+| A screen or piece of the app, at its route or in its frame | `stories/shell/` | `defineScreen` (`fixtures/screenStory.tsx`) |
+| One component on its own, outside the shell | `stories/components/` | `defineComponent` (`fixtures/componentStory.tsx`) |
+| Edge states: long data, empty, loading, errors, offline, theme, permissions | `stories/shell/Edge*.stories.tsx`, or the area's own file | `edgeScreen` (`fixtures/edge/states.ts`), `defineNavScreen` (`fixtures/edge/nav.ts`), `defineEdgeScreen` (`fixtures/edge/voice.ts`) |
+| Kit components | `stories/kit/` | see [Kit stories](#kit-stories) |
 | README and docs media | `stories/tour/` | `defineShowcase` (`fixtures/showcaseStory.ts`) |
 
-Put a state in the file of the area it belongs to (a new chat loading state
-goes into `edge/states/EdgeStatesLoading.stories.tsx` or next to the other chat
-stories), or start a new file when the area has none.
+Put a state in the file of the area it belongs to (`shell/ChannelChat.stories.tsx`,
+`shell/InboxLeft.stories.tsx`, ...), or start a new file when the area has none.
 
 The `tour--*` stories are the marketing screens the README hero, the screenshot
 grid and the [Tour](../tour.md) page are generated from, rendered against the
@@ -65,8 +65,8 @@ file name up to its first `.`, and the directory isn't part of it:
 - a run of capitals is one word: `DMComposerLoaded` → `dm-composer-loaded`;
 - digits stay on the word before them: `LongNamesNarrow320` → `long-names-narrow320`.
 
-So `edge/nav/EdgeNavNotifications.stories.tsx` with
-`export const LongNamesNarrow320` is `edge-nav-notifications--long-names-narrow320`.
+So `shell/EdgeChatWorstCase.stories.tsx` with
+`export const EverythingAtOnce` is `edge-chat-worst-case--everything-at-once`.
 The UI review's `--stories` option, the screenshot sweep's `UX_SHOTS_FILTER`
 and Ladle's URL (`?story=<id>`) all use these ids. Name exports after the
 state they show (`ChannelList500`, `DmHeader`), and give each one a short doc
@@ -138,7 +138,7 @@ its own containers on the shared `semaphore-test` network and writes full-page
 shots you can open:
 
 ```bash
-frontend/scripts/ui-review/ui-review.sh --base origin/main --stories edge-states-loading--dm-header,edge-states-errors--dm-list500
+frontend/scripts/ui-review/ui-review.sh --base origin/main --stories shell-dock--mentions-and-new,shell-dock--community-menu
 # → .ui-review/shots/head/{phone,tablet,desktop}/<id>.png, plus the before/after composites for any change
 ```
 
@@ -146,7 +146,7 @@ Type-check and lint new story files like any other code:
 
 ```bash
 scripts/test-stack.sh <ticket> run-frontend pnpm run type-check
-scripts/test-stack.sh <ticket> run-frontend pnpm exec eslint src/stories/edge/states/EdgeStatesLoading.stories.tsx
+scripts/test-stack.sh <ticket> run-frontend pnpm exec eslint src/stories/shell/ShellDock.stories.tsx
 ```
 
 ## Data: scenarios, modifiers and handlers
@@ -168,65 +168,64 @@ the app calls.
   `dmGroupCount`, `notificationCount`, `meOverrides`, `instanceName`. The same
   seed and options always give the same data.
 - **Modifiers** return a changed copy: `withLongNames`, `withUnread`,
-  `withVoiceParticipants`, `withThread`, `withAttachments` and `withEmpty`
-  (`fixtures/modifiers.ts`); `withNoChannels`, `withNoDms`, `withNoUnread` and
-  `withBareUser` (`fixtures/edge/states.ts`); `withMembers`, `withChannels`,
-  `withCommunityCount`, `withDmGroups`, `withNotifications`, `withFriends` and
-  `withUserPatch`, plus long values such as `MAX_DISPLAY_NAME`,
-  `NO_SPACES_NAME`, `LONG_CHANNEL_NAME` and `MAX_BIO` (`fixtures/edge/nav.ts`).
+  `withThread`, `withAttachments` and `withEmpty` (`fixtures/modifiers.ts`);
+  `withNotifications` and `withExtraUsers`, plus long values such as
+  `MAX_DISPLAY_NAME`, `NO_SPACES_NAME` and `LONG_CHANNEL_NAME`
+  (`fixtures/edge/nav.ts`).
 - **Ready-made edge data**: `fixtures/edge/chat.ts` has channels for message
   content (`wallOfTextChannel`, `codeChannel`, `reactionsChannel`,
   `mediaChannel`, `historyChannel`, `worstChannel`, ...) in
   `edgeChatScenario`, served by `chatHandlers()`; `fixtures/edge/voice.ts` has
   voice rooms, personas and permission setups.
 - **Handler overrides** go in `extraHandlers`, which MSW tries before the
-  scenario's own: `withErrors(method, path, status)` and
-  `withSlowEndpoint(method, path, ms)` (`fixtures/handlerHelpers.ts`),
-  `withHangingEndpoint(method, path)` and `withStatusForId(id, status, body)`
-  with `FORBIDDEN_BODY`, `NOT_FOUND_BODY` or `INTERNAL_ERROR_BODY`
-  (`fixtures/edge/states.ts`).
+  scenario's own: an `msw` handler of your own, `withHangingEndpoint(method, path)`
+  (`fixtures/edge/states.ts`) or `forbidden(method, path)`
+  (`fixtures/edge/voice.ts`).
 
 Look for an existing helper before writing data by hand; most shapes exist.
 A new, reusable one belongs in the matching fixtures file.
 
 ## A screen story
 
-`defineScreen(scenario, path, options)` renders the real routes and `Layout`
+`defineScreen(scenario, path, options)` renders the real routes and app shell
 at `path`. Options: `extraHandlers`, `overlay` (rendered next to the routes;
 use it for drivers, see below) and `voiceState` (a faked voice connection).
 
 ```tsx
-// frontend/src/stories/screens/ChannelChatBusy.stories.tsx (simplified)
+// frontend/src/stories/shell/TypingIndicator.stories.tsx (simplified)
 import { defineScreen } from '../fixtures/screenStory';
 import { bigCommunityScenario, primaryCommunity, generalChannel } from '../fixtures/scenarios';
 
-/** #general in a busy community: a full page of messages, a thread, a pin and a mention. */
+/** #general in a busy community. */
 export const ChannelChatBusy = defineScreen(
   bigCommunityScenario,
   `/community/${primaryCommunity.id}/channel/${generalChannel.id}`,
 );
 ```
 
+A piece of the shell is often easier to show from its view component with
+sample props, in the frame the app puts it in (`fixtures/LoungePiecesFrame.tsx`,
+`fixtures/kitStory.tsx`); `shell/ShellDock.stories.tsx` does both.
+
 ## A component story
 
 `defineComponent(scenario, render, options)` renders one component inside the
-same providers (query client, router, auth, fake socket) without `Layout`.
+same providers (query client, router, auth, fake socket) without the shell.
 Options: `maxWidth` (the padded wrapper's width, default 640; `false` for
 none), `voiceState`, `isSocketConnected` and `extraHandlers`. The test
 factories from `src/__tests__/test-utils/factories.ts` work here too.
 
 ```tsx
-// frontend/src/stories/components/EmptyState.stories.tsx
-import EmptyState from '../../components/Common/EmptyState';
+// frontend/src/stories/components/LoadFailedScreen.stories.tsx (simplified)
+import { LoadFailedScreen } from '../../components/Common/LoadFailedScreen';
 import { defineComponent } from '../fixtures/componentStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
 
-export const Messages = defineComponent(bigCommunityScenario, () => <EmptyState variant="messages" />);
-export const SearchResults = defineComponent(bigCommunityScenario, () => <EmptyState variant="search" />);
+export const Failed = defineComponent(bigCommunityScenario, () => <LoadFailedScreen />, { maxWidth: false });
 ```
 
 Component stories keep the theme's default accent colour, because nothing
-applies the scenario's appearance settings without `Layout`. A component story
+applies the scenario's appearance settings without the shell. A component story
 and a screen story of the same UI can differ in accent colour; that's
 expected.
 
@@ -240,57 +239,24 @@ for app-level states: `theme` (appearance settings served to the app),
 `overlay`.
 
 ```tsx
-// frontend/src/stories/edge/states/EdgeStates*.stories.tsx (excerpts)
-import {
-  edgeScreen,
-  withHangingEndpoint,
-  withNoDms,
-  withStatusForId,
-  FORBIDDEN_BODY,
-} from '../../fixtures/edge/states';
-import { withErrors } from '../../fixtures/handlerHelpers';
-import { buildScenario } from '../../fixtures/builder';
-import { bigCommunityScenario as s, firstDmGroup } from '../../fixtures/scenarios';
+// frontend/src/stories/shell/EdgeStatesNetwork.stories.tsx (excerpt)
+import { edgeScreen } from '../fixtures/edge/states';
+import { bigCommunityScenario, primaryCommunity, generalChannel } from '../fixtures/scenarios';
 
-/** Loading: the conversation and the DM list never answer, so the header shows its placeholder. */
-export const DmHeader = edgeScreen(s, `/direct-messages/${firstDmGroup.id}`, {
-  extraHandlers: [
-    withHangingEndpoint('get', `/api/direct-messages/${firstDmGroup.id}`),
-    withHangingEndpoint('get', '/api/direct-messages'),
-  ],
+export const WorstCaseInCall = edgeScreen(bigCommunityScenario, `/community/${primaryCommunity.id}/channel/${generalChannel.id}`, {
+  voice: true,
+  isSocketConnected: false,
+  offline: true,
+  installPrompt: true,
 });
-
-/** Error: the DM list request fails. */
-export const DmList500 = edgeScreen(s, '/direct-messages', {
-  extraHandlers: [withErrors('get', '/api/direct-messages', 500)],
-});
-
-/** Empty: no conversations yet. */
-export const DmListEmpty = edgeScreen(withNoDms(s), '/direct-messages');
-
-/** Light theme. */
-export const SettingsLight = edgeScreen(s, '/settings', {
-  theme: { mode: 'light', accentColor: 'teal', intensity: 'minimal' },
-});
-
-/** Permissions: a plain member deep-linking into a private channel they aren't in. */
-const member = buildScenario({ seed: 'busy-community', meOverrides: { role: 'USER' } });
-const PRIVATE_CHANNEL_ID = 'channel-private-leadership';
-export const Forbidden403PrivateChannel = edgeScreen(
-  member,
-  `/community/${member.communities[0].id}/channel/${PRIVATE_CHANNEL_ID}`,
-  { extraHandlers: [withStatusForId(PRIVATE_CHANNEL_ID, 403, FORBIDDEN_BODY)] },
-);
 ```
 
 For permissions, the fixture handlers don't enforce any: a story sets both
 who "me" is and what the API answers. The "me" of `bigCommunityScenario` is
 the instance `OWNER`, who skips RBAC entirely, so a restricted view needs a
 plain `USER` (`meOverrides: { role: 'USER' }`) **and** the answers that user
-would get: 403s for what they can't read (`withStatusForId`, `withErrors`),
-and for a control that depends on a community role, the `/api/roles/my/...`
-answers the UI checks. `asCommunityRole(scenario, communityId, role)` in
-`fixtures/edge/voice.ts` returns both the scenario and those handlers.
+would get: 403s for what they can't read (`forbidden`), and for a control that
+depends on a community role, the `/api/roles/my/...` answers the UI checks.
 
 ### Driving the UI into a state
 
@@ -299,11 +265,10 @@ draft, a scroll position) is set up by an `overlay` that acts on the DOM once
 the screen has rendered:
 
 - `ClickOnMount` (`fixtures/interactions.tsx`) polls for an element and clicks
-  it, e.g. `<ClickOnMount find={() => findButtonByIconTestId('PeopleIcon')} />`,
-  with finders from `fixtures/domQueries.ts` (`findButtonByIconTestId`,
-  `findButtonByText`, `findMenuItemByText`, `findRoleButtonContaining`).
-- `ScrollToBottomOnMount`, `TypeIntoTextareaOnMount` and `AttachFileOnMount`
-  scroll a list to its end, type a draft and attach a file.
+  it, e.g. `<ClickOnMount find={() => findButtonByText(/^Invite$/)} />`, with
+  `findButtonByText` from `fixtures/domQueries.ts`.
+- `ScrollToBottomOnMount` and `TypeIntoTextareaOnMount` scroll a list to its
+  end and type a draft.
 - `useDriver(steps, { pollMs })` (`fixtures/edge/chat.ts`) runs steps in
   order. A step that returns `false` is retried every `pollMs`, so each step
   can wait for what it needs. Chat helpers: `findMessageRow`,
@@ -317,9 +282,9 @@ messages forever, so the list stays in its "loading more" state. Together with
 a driver that scrolls to that edge:
 
 ```tsx
-// frontend/src/stories/edge/chat/EdgeChatHistory.stories.tsx (excerpt)
+// frontend/src/stories/shell/EdgeChatHistory.stories.tsx (excerpt)
 import React from 'react';
-import { defineScreen } from '../../fixtures/screenStory';
+import { defineScreen } from '../fixtures/screenStory';
 import {
   edgeChatScenario,
   chatHandlers,
@@ -329,7 +294,7 @@ import {
   hangingPageLoads,
   messageListSteady,
   scrollMessageListToLoad,
-} from '../../fixtures/edge/chat';
+} from '../fixtures/edge/chat';
 
 /** Scrolled to the top of the latest page, waiting on the next older page. */
 const ScrollToTopAfterLoad: React.FC = () => {
@@ -350,11 +315,10 @@ export const LoadingOlderPage = defineScreen(edgeChatScenario, channelPath(histo
 Stories get a fake Socket.IO client (`fixtures/fakeSocket.ts`). Its
 `receive(event, payload)` delivers an event to the app's handlers as if the
 server had pushed it, which is how a story shows real-time state.
-`useSimulateTyping` (`fixtures/typing.ts`) and `useSimulateReactions`
-(`fixtures/reactions.ts`) are ready-made hooks for typing indicators and
-incoming reactions; see `screens/TypingIndicator.stories.tsx`. A new kind of
-push follows the same pattern: a small hook in `fixtures/` that gets the
-socket with `useSocket()` and calls `receive()` with a typed payload from
+`useSimulateTyping` (`fixtures/typing.ts`) is a ready-made hook for typing
+indicators; see `shell/TypingIndicator.stories.tsx`. A new kind of push follows
+the same pattern: a small hook in `fixtures/` that gets the socket with
+`useSocket()` and calls `receive()` with a typed payload from
 `@semaphore-chat/shared`.
 
 ## Viewports
@@ -389,10 +353,7 @@ the Electron desktop app sees it: `isElectron()` is true and the bridge is
 use. By default the fake has every bridge method with neutral results (no
 update events, no desktop sources, secure storage available). Pass overrides
 to show Electron-only UI: `emitOnSubscribe(value)` fires an event as soon as
-the component subscribes, and `FAKE_DESKTOP_SOURCES`
-(`fixtures/desktopSources.ts`) has screens and windows with generated
-thumbnails for the screen-share picker. Limit these stories to `tablet` and
-`desktop`.
+the component subscribes. Limit these stories to `tablet` and `desktop`.
 
 ```tsx
 // frontend/src/stories/components/AutoUpdater.stories.tsx (excerpt)
@@ -412,10 +373,6 @@ export const UpdateReady = asElectron(updater(), {
 });
 UpdateReady.meta = { viewports: ['tablet', 'desktop'] };
 ```
-
-`screens/ElectronWindow.stories.tsx` shows whole screens in a narrow Electron
-window, and `components/ScreenSourcePicker.stories.tsx` the screen-share
-picker.
 
 ## Determinism rules
 
@@ -465,8 +422,8 @@ make sure a story shows each one that could break:
 
 - [ ] The default, loaded state.
 - [ ] Loading (`withHangingEndpoint`, `hangingPageLoads`).
-- [ ] Empty: no items (`withEmpty`, `withNo*`), and a single item.
-- [ ] Errors: 500, 403 and 404 (`withErrors`, `withStatusForId`).
+- [ ] Empty: no items (`withEmpty`), and a single item.
+- [ ] Errors: 500, 403 and 404 (an `msw` handler in `extraHandlers`).
 - [ ] Long content: maximum-length and unbroken names, long channel and
       community names, multi-line text, wide code blocks and URLs.
 - [ ] Many items: scrolling, overflow, "+N more", counts past 99.

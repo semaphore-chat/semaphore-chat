@@ -238,9 +238,8 @@ if (existsSync(ASSETS_DIR)) {
           `(assets/${chunkFile}) via a <script>/<link rel="modulepreload"> tag. This means the ` +
           `browser eagerly fetches (and the module graph forces evaluation of) livekit-client on ` +
           `every authenticated page load — even for users who never open voice. This happens when ` +
-          `an always-mounted module (a Layout.tsx-reachable provider/hook/component, or anything ` +
-          `statically imported by mobile's MobileChatPanel/MobileScreenContainer, which is NOT ` +
-          `behind a React.lazy() boundary) holds a runtime (non \`import type\`) reference to a ` +
+          `an always-mounted module (a provider/hook/component the app shell reaches without a ` +
+          `React.lazy() boundary) holds a runtime (non \`import type\`) reference to a ` +
           `livekit-client value (RoomEvent, Track, ConnectionQuality, ConnectionState, ` +
           `DisconnectReason, Room, ...). Fix: replace the runtime enum access with the typed string ` +
           `constants in features/voice/livekitEvents.ts and convert the import to \`import type\`.`

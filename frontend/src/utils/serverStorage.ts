@@ -169,26 +169,6 @@ export function addOrActivateServer(name: string, url: string): Server {
 }
 
 /**
- * Update server properties
- */
-export function updateServer(serverId: string, updates: Partial<Omit<Server, 'id'>>): Server {
-  const servers = getServers();
-  const serverIndex = servers.findIndex(s => s.id === serverId);
-
-  if (serverIndex === -1) {
-    throw new Error('Server not found');
-  }
-
-  servers[serverIndex] = {
-    ...servers[serverIndex],
-    ...updates,
-  };
-
-  saveServers(servers);
-  return servers[serverIndex];
-}
-
-/**
  * Check if any servers are configured
  */
 export function hasServers(): boolean {

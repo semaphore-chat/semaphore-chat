@@ -41,7 +41,6 @@ import { soundboardGrantAllows } from "./soundboardGrant";
 import { ErrorCode } from "@semaphore-chat/shared";
 import { getSoundboardVolume } from "./soundboardVolume";
 import { isVoiceTestHookEnabled, type VoiceTestHookWindow } from "./voiceTestHooks.types";
-import { DEVICE_PREFERENCES_CHANGED_EVENT } from './devicePreferencesEvent';
 
 // Storage key must match useDeviceSettings.ts
 const DEVICE_PREFERENCES_KEY = 'semaphore_device_preferences';
@@ -1669,7 +1668,6 @@ export async function switchAudioInputDevice(
     // Persist so the preference survives page refresh
     const saved = getCachedItem<DevicePreferences>(DEVICE_PREFERENCES_KEY);
     setCachedItem(DEVICE_PREFERENCES_KEY, { ...saved, audioInputDeviceId: id });
-    window.dispatchEvent(new Event(DEVICE_PREFERENCES_CHANGED_EVENT));
   };
 
   // With the mic muted or unpublished, LiveKit "switches" to a missing device

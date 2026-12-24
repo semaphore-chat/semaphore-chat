@@ -108,7 +108,6 @@ React contexts provide cross-cutting state:
 |---------|---------|
 | `VoiceContext` | Active voice connection state, join/leave/mute |
 | `AvatarCacheContext` | Authenticated avatar URL caching |
-| `ThreadPanelContext` | Thread panel open/close state |
 | `ReplayBufferContext` | Replay buffer session state |
 | `RoomContext` | LiveKit room instance |
 | `VideoOverlayContext` | Video overlay visibility |

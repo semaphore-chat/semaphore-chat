@@ -8,7 +8,7 @@
  *
  * Everything else here is the same tree AuthGate renders on success:
  * AvatarCacheProvider > NotificationProvider > VoiceProvider > RoomProvider >
- * SpeakingProvider > ThreadPanelProvider > UserProfileProvider.
+ * SpeakingProvider > UserProfileProvider.
  *
  * `voiceState` seeds VoiceProvider's reducer via the small `initialState`
  * seam added to `contexts/VoiceProvider.tsx` for exactly this purpose.
@@ -21,7 +21,6 @@ import { type VoiceState } from '../../contexts/VoiceContext';
 import { VoiceProvider } from '../../contexts/VoiceProvider';
 import { RoomProvider } from '../../contexts/RoomContext';
 import { SpeakingProvider } from '../../contexts/SpeakingContext';
-import { ThreadPanelProvider } from '../../contexts/ThreadPanelProvider';
 import { UserProfileProvider } from '../../contexts/UserProfileProvider';
 import { createFakeSocket } from './fakeSocket';
 import { configureMockAuth } from './auth';
@@ -46,9 +45,7 @@ export const AuthenticatedShell: React.FC<AuthenticatedShellProps> = ({ children
           <VoiceProvider initialState={voiceState}>
             <RoomProvider>
               <SpeakingProvider>
-                <ThreadPanelProvider>
-                  <UserProfileProvider>{children}</UserProfileProvider>
-                </ThreadPanelProvider>
+                <UserProfileProvider>{children}</UserProfileProvider>
               </SpeakingProvider>
             </RoomProvider>
           </VoiceProvider>

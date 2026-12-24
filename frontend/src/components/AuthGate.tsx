@@ -25,7 +25,6 @@ import { VoiceProvider } from "../contexts/VoiceProvider";
 import { ConnectionStatusBanner } from "./ConnectionStatusBanner";
 import { RoomProvider } from "../contexts/RoomContext";
 import { SpeakingProvider } from "../contexts/SpeakingContext";
-import { ThreadPanelProvider } from "../contexts/ThreadPanelProvider";
 import { UserProfileProvider } from "../contexts/UserProfileProvider";
 import { logger } from "../utils/logger";
 import { removeUnobservedQueries } from "../utils/clearSessionCaches";
@@ -312,11 +311,9 @@ export function AuthGate() {
             <ConnectionStatusBanner />
             <RoomProvider>
               <SpeakingProvider>
-                <ThreadPanelProvider>
-                  <UserProfileProvider>
-                    <Outlet />
-                  </UserProfileProvider>
-                </ThreadPanelProvider>
+                <UserProfileProvider>
+                  <Outlet />
+                </UserProfileProvider>
               </SpeakingProvider>
             </RoomProvider>
           </VoiceProvider>

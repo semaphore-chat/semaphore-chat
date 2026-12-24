@@ -27,24 +27,6 @@ export const TABLET_MIN_WIDTH = DEVICE_BREAKPOINTS.PHONE;       // 600px
 export const TABLET_MAX_WIDTH = DEVICE_BREAKPOINTS.DESKTOP - 1; // 1199px
 
 /**
- * Mobile-specific constants
- */
-export const MOBILE_CONSTANTS = {
-  DRAWER_WIDTH: 280,
-  DRAWER_WIDTH_FULL: '85vw',
-  COMMUNITY_AVATAR_SIZE: 64,
-  CHANNEL_ITEM_HEIGHT: 56,
-  MESSAGE_AVATAR_SIZE: 32,
-  SWIPE_THRESHOLD: 50, // pixels
-  EDGE_SWIPE_ZONE: 20, // pixels from edge to trigger drawer
-  // Gestures that START within this many pixels of the left/right screen edge
-  // are ignored, so they don't fight the browser's native edge back-gesture.
-  EDGE_BACK_GESTURE_ZONE: 24, // pixels from edge to ignore navigation swipes
-  LONG_PRESS_DURATION: 500, // milliseconds
-  LONG_PRESS_SLOP: 10, // pixels of movement that cancels a pending long-press
-} as const;
-
-/**
  * Whether the app runs as an installed PWA (`display-mode: standalone`, or the
  * legacy iOS `navigator.standalone` flag). Side-effect free; safe where
  * `matchMedia` is missing (SSR, jsdom).

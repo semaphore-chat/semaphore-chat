@@ -22,39 +22,6 @@ permissions:
   contents: read
 
 jobs:
-  changes:
-    name: Detect changed areas
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      pull-requests: read
-    outputs:
-      voice: ${{ steps.filter.outputs.voice }}
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Filter voice-related paths
-        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
-        id: filter
-        with:
-          filters: |
-            voice:
-              - 'frontend/src/features/voice/**'
-              - 'frontend/src/hooks/useTrackSubscription.ts'
-              - 'frontend/src/hooks/useVoiceEventLog*'
-              - 'frontend/src/hooks/useLocalMediaState.ts'
-              - 'frontend/src/components/Voice/**'
-              - 'frontend/e2e/voice/**'
-              - 'frontend/e2e/fixtures/voice.fixture.ts'
-              - 'backend/src/livekit/**'
-              - 'backend/prisma/seed-e2e.ts'
-              - 'docker-compose.voice-e2e*.yml'
-              - 'livekit-e2e.yaml'
-              - 'scripts/run-voice-e2e.sh'
-              - '.github/workflows/e2e-tests.yml'
-
   # Builds no images. Postgres and Redis run as service containers; the backend
   # and frontend run from the checkout on the runner, as the same processes
   # the backend-test and frontend-test containers in docker-compose.e2e.yml
@@ -343,7 +310,6 @@ jobs:
     name: Voice E2E (real LiveKit)
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    needs: changes
     # Heavy: real LiveKit SFU + 2–4 real browsers per spec. Runs on nightly cron
     # and manual dispatch only — NOT on PRs and NOT on push to main. (The job's
     # WebRTC path on GitHub-hosted runners is still unproven — see
