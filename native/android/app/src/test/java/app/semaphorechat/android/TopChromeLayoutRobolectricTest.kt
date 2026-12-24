@@ -25,6 +25,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -205,6 +207,12 @@ class TopChromeLayoutRobolectricTest {
         assertEquals(0, pageBacks)
     }
 
+    // With the clock held, a write from the test's thread is only seen once it is applied.
+    private fun become(connection: MutableState<ChatConnection>, next: ChatConnection) = rule.runOnUiThread {
+        connection.value = next
+        Snapshot.sendApplyNotifications()
+    }
+
     @Test
     fun aShortReconnectIsNotMentionedAndOfflineIsAtOnce() {
         val connection = mutableStateOf(ChatConnection.Reconnecting)
@@ -215,12 +223,12 @@ class TopChromeLayoutRobolectricTest {
         assertEquals(ChatConnection.Live, said)
         rule.mainClock.advanceTimeBy(RECONNECTING_SHOWN_AFTER_MS)
         assertEquals(ChatConnection.Reconnecting, said)
-        connection.value = ChatConnection.Offline
+        become(connection, ChatConnection.Offline)
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeByFrame()
         assertEquals(ChatConnection.Offline, said)
         // The next reconnect gets its own time.
-        connection.value = ChatConnection.Reconnecting
+        become(connection, ChatConnection.Reconnecting)
         rule.mainClock.advanceTimeByFrame()
         rule.mainClock.advanceTimeByFrame()
         assertEquals(ChatConnection.Live, said)
