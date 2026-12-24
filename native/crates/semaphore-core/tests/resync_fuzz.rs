@@ -517,6 +517,8 @@ impl Run {
             }
             self.server.publish(rig);
             self.log.push(format!("  joining limit={limit} +{many}"));
+            // Seconds pass here: the client has drawn what the last read brought.
+            self.sync(rig);
         }
         rig.core.ingest(subscribed());
     }
@@ -1337,4 +1339,19 @@ async fn interleaved_resyncs_end_with_what_the_server_holds() {
     }
     println!("resync fuzz: {total} sequences");
     assert!(failures.is_empty(), "{failures:?}");
+}
+
+/// The limit's read and the late answer's each brought less than a screen, more than one
+/// together. These failed when the model drew nothing between the two, though seconds pass there:
+/// it then held that the reader never saw what the first one brought.
+#[tokio::test]
+async fn two_catch_ups_on_one_connection_mark_nothing_unseen() {
+    for seed in [5976, 9763, 17133, 19421] {
+        let (wrong, log) = run(seed).await;
+        assert!(
+            wrong.is_empty(),
+            "seed {seed}: {wrong:?}\n{}",
+            log.join("\n")
+        );
+    }
 }

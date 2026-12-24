@@ -427,3 +427,44 @@ async fn an_answer_after_the_limit_catches_up_once_more() {
         assert_eq!(unread_requests(&rig), unread + 1);
     }
 }
+
+/// Each catch-up that adds rows needs the client's word again before anything is marked read.
+#[tokio::test]
+async fn neither_catch_up_marks_what_the_client_has_not_drawn() {
+    let marks = |rig: &Rig| -> Vec<String> {
+        let emitted = rig.realtime.emitted.lock().unwrap();
+        emitted
+            .iter()
+            .filter(|(name, _)| name == "markAsRead")
+            .map(|(_, payload)| payload["lastReadMessageId"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let landing = |events: &[CoreEvent]| {
+        events.iter().rev().find_map(|event| match event {
+            CoreEvent::Landed { id, .. } => Some(*id),
+            _ => None,
+        })
+    };
+    let mut rig = Rig::new()
+        .signed_in()
+        .await
+        .open_channel(history("m", 60))
+        .await;
+    rig.settle().await;
+    rig.core.ingest(dropped());
+    rig.core.ingest(connected());
+    let mut seen = Vec::new();
+    // At the limit, then at the late answer.
+    for count in [84, 86] {
+        rig.backend.set_messages(history("m", count));
+        rig.core.ingest(subscribed());
+        let events = rig.settle().await;
+        assert_eq!(landings(&events), [Landing::Kept]);
+        assert_eq!(marks(&rig), seen, "before the client drew {count}");
+        let id = landing(&events).unwrap();
+        rig.core.set_at_newest(channel(), id, true);
+        rig.settle().await;
+        seen.push(format!("m-{}", count - 1));
+        assert_eq!(marks(&rig), seen);
+    }
+}
