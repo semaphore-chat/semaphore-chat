@@ -127,6 +127,7 @@ const MODERATION_REMOVED_RULE: EventRule = invalidates(&[
     "membershipControllerFindViewersForChannel",
     "moderationControllerGetBanList",
     "moderationControllerGetModerationLogs",
+    "moderationControllerGetTimeoutStatus",
 ]);
 const TIMEOUT_RULE: EventRule = invalidates(&[
     CHANNEL_PERMISSIONS[0],
@@ -150,6 +151,7 @@ const ROLE_ASSIGNMENT_RULE: EventRule = EventRule {
         "membershipControllerFindOne",
         "membershipControllerFindOnline:communityId",
         "membershipControllerFindViewersForChannel",
+        "moderationControllerGetTimeoutStatus",
         "rolesControllerGetCommunityRoles",
         "rolesControllerGetMyRolesForChannel",
         "rolesControllerGetMyRolesForCommunity",
@@ -168,6 +170,7 @@ const ROLE_CHANGE_RULE: EventRule = invalidates(&[
     "membershipControllerFindAllForCommunity",
     "membershipControllerFindOne",
     "membershipControllerFindViewersForChannel",
+    "moderationControllerGetTimeoutStatus",
     "rolesControllerGetCommunityRoles",
     "rolesControllerGetMyRolesForChannel",
     "rolesControllerGetMyRolesForCommunity",
@@ -190,12 +193,14 @@ const FRIENDS_RULE: EventRule = invalidates(&[
 
 /// What a role event's rule names that the reducer reads again more narrowly, or not at all:
 /// presence only for the call I'm in (`reread_moderation`), channel lists only for my own roles,
-/// and the styles and online list of that community alone (`role_styles_event`).
-const ROLE_EVENT_NARROWED: [&str; 4] = [
+/// the styles and online list of that community alone (`role_styles_event`), and only the
+/// timeout statuses of that community that are running (`w5b_reread_timed_out`).
+const ROLE_EVENT_NARROWED: [&str; 5] = [
     keys::VOICE_PRESENCE,
     keys::CHANNELS,
     keys::ROLE_STYLES,
     keys::ONLINE_MEMBERS,
+    crate::commands::moderation::keys::TIMEOUT_STATUS,
 ];
 /// What a timeout's rule names that `w5b_moderated` reads again for that community alone, and
 /// the member list, whose rows show nothing of a timeout.
@@ -238,6 +243,7 @@ pub fn rule(name: &str) -> Option<EventRule> {
             "channelsControllerFindAllForCommunity:communityId",
             "communityControllerFindAllMine",
             "communityControllerFindOne:id",
+            "moderationControllerGetTimeoutStatus",
         ]),
         "communityUpdated" => invalidates(&[
             "communityControllerFindAllMine",
