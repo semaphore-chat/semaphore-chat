@@ -4,15 +4,21 @@ on:
   push:
     branches:
       - main
-    # A push to main that only touches the native apps or documents changes no
-    # image. Tag pushes ignore path filters, so releases always build. Keep in
-    # sync with the `changes` job below.
-    paths-ignore:
-      - 'native/**'
-      - 'docs/**'
-      - 'docs-site/**'
-      - 'design/**/*.md'
-      - '*.md'
+    # A push to main that only touches the native apps, documents, the Helm
+    # chart or other CI config changes no image. Tag pushes ignore path
+    # filters, so releases always build. The last matching pattern wins, so the
+    # files added back come after the '!' lines. Keep in sync with the
+    # `changes` job below.
+    paths:
+      - '**'
+      - '!native/**'
+      - '!docs/**'
+      - '!docs-site/**'
+      - '!design/**/*.md'
+      - '!*.md'
+      - '!helm/**'
+      - '!.github/**'
+      - '.github/workflows/docker-publish.yml'
     tags:
       - 'v*.*.*'        # Full release
       - 'docker-v*.*.*' # Docker-only release
