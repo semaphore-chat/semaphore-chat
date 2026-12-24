@@ -68,6 +68,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.selects.select
 import uniffi.semaphore.CoreEvent
 import uniffi.semaphore.LoadState
@@ -841,6 +843,9 @@ class VoiceStore(
             }
         }
     private var holdJob: Job? = null
+
+    /** Held by the one [refresh] running; the next one reads only once it has reported. */
+    private val refreshing = Mutex()
 
     /** The name of the room the call is in (the sheet's own name is the sheet's, not the call's). */
     @Volatile
@@ -1954,8 +1959,14 @@ class VoiceStore(
     /**
      * Reads core's view, the call in it and the call that ended, and stops the service once no
      * call is up. The notification follows the mute core holds.
+     *
+     * One at a time: a read waits on the platform as it reports, and an older one resuming after a
+     * newer one would report the hold, the camera or the room as they were before (#1614).
      */
-    private suspend fun refresh() {
+    private suspend fun refresh() = refreshing.withLock { readAndReport() }
+
+    /** [refresh]'s body, only under [refreshing]: nothing in it may call [refresh] and wait. */
+    private suspend fun readAndReport() {
         val view = core.view()
         // A call moving into CONNECTING is joining (again): the engine starts with no watches and
         // no demands, so the CONNECTED view hands both over again.
