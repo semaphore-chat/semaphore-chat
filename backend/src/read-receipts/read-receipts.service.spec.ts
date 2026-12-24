@@ -930,6 +930,20 @@ describe('ReadReceiptsService', () => {
         [communityId],
       );
       expect(result).toHaveLength(3);
+      // Every message in a DM counts as a mention
+      expect(mockDatabase.notification.groupBy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          by: ['directMessageGroupId'],
+          where: {
+            ...NOTIFICATION_MESSAGE_NOT_REMOVED,
+            userId,
+            read: false,
+            dismissed: false,
+            directMessageGroupId: { in: [dmGroupId1] },
+            type: { in: ['USER_MENTION', 'SPECIAL_MENTION', 'DIRECT_MESSAGE'] },
+          },
+        }),
+      );
       expect(result).toContainEqual({
         channelId: channelId1,
         communityId,
