@@ -196,8 +196,12 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm
+      # The JVM tests run in debug-apk, not again here. Except on main with a changed set of Gradle
+      # files: then they run, so that the cache saved here holds what they download.
       - name: Run the instrumented test
         id: device-test
+        env:
+          SEMAPHORE_SKIP_JVM_TESTS: ${{ (env.NATIVE_CACHE_SAVE == 'true' && steps.gradle-cache.outputs.cache-hit != 'true') && '0' || '1' }}
         run: scripts/android-device-test.sh
       # Saved only after a run that passed, so the cache holds everything a run downloads. Gradle's
       # lock and GC bookkeeping files are rewritten every run and are not worth caching.
