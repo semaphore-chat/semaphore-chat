@@ -30,6 +30,10 @@ class CallCuesTest {
             SoundCue.CONNECTED to R.raw.cue_connected,
             SoundCue.MIC_MUTED to R.raw.cue_mic_muted,
             SoundCue.MIC_UNMUTED to R.raw.cue_mic_unmuted,
+            SoundCue.UNDEAFENED to R.raw.cue_mic_unmuted,
+            SoundCue.CAMERA_ON to R.raw.cue_mic_unmuted,
+            SoundCue.CAMERA_OFF to R.raw.cue_mic_muted,
+            SoundCue.ERROR to R.raw.cue_error,
         )
         SoundCue.entries.forEach { cue -> assertEquals(cue.name, expected[cue], cueToPlay(cue, on, inCall = true)) }
         // The phone's own ringtone rings; and nothing plays once a call is over (its audio goes
@@ -50,7 +54,15 @@ class CallCuesTest {
         assertNull(cueRow(SoundCue.SCREEN_SHARE_STARTED))
         assertNull(cueRow(SoundCue.SCREEN_SHARE_STOPPED))
         assertNull(cueRow(SoundCue.SCREEN_SHARE_FAILED))
+        assertEquals(CallSoundRow.Undeafened, cueRow(SoundCue.UNDEAFENED))
+        assertEquals(CallSoundRow.Camera, cueRow(SoundCue.CAMERA_ON))
+        assertEquals(CallSoundRow.Camera, cueRow(SoundCue.CAMERA_OFF))
+        assertEquals(CallSoundRow.Errors, cueRow(SoundCue.ERROR))
         assertEquals("connection", CallSoundRow.Connected.key)
+        // Desktop's stored keys.
+        assertEquals(listOf("undeafened", "camera", "errors"), CallSoundRow.entries.takeLast(3).map { it.key })
+        // Each row's play button plays a sound of that row.
+        CallSoundRow.entries.forEach { assertEquals(it, cueRow(previewCue(it))) }
     }
 
     @Test
@@ -109,13 +121,38 @@ class CallCuesTest {
 
     @OptIn(ExperimentalCoroutinesApi::class)
     @Test
+    fun cuesAndPreviewsPlayAtTheVolumeAndAPreviewGoesWhereTheCallIs() = runTest(UnconfinedTestDispatcher()) {
+        val events = MutableSharedFlow<CoreEvent>()
+        val call = MutableStateFlow<String?>(null)
+        var settings = CallSoundsModel(volume = 40, off = setOf(CallSoundRow.Camera))
+        val player = FakeCuePlayer()
+        val cues = CallCues(events, calling(call), backgroundScope, { settings }, player)
+
+        // No call: the preview is the phone's to silence; a row switched off still previews.
+        assertTrue(cues.preview(CallSoundRow.Camera))
+        assertEquals(listOf(R.raw.cue_mic_unmuted to 40), player.previewed)
+        assertEquals(emptyList<Int>(), player.played)
+        player.silenced = true
+        assertFalse(cues.preview(CallSoundRow.Errors))
+
+        call.value = "lounge"
+        assertTrue(cues.preview(CallSoundRow.Errors))
+        events.emit(CoreEvent.Sound(SoundCue.UNDEAFENED))
+        assertEquals(listOf(R.raw.cue_error, R.raw.cue_mic_unmuted), player.played)
+        assertEquals(listOf(40, 40), player.volumes)
+        assertEquals("nothing out of the call's audio", 1, player.previewed.size)
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    @Test
     fun aPlayerThatThrowsIsLoggedNotFatal() = runTest(UnconfinedTestDispatcher()) {
         val events = MutableSharedFlow<CoreEvent>()
         val call = MutableStateFlow<String?>("lounge")
         val player = object : CuePlayer {
             var asked = 0
             override fun preload() = throw IllegalStateException("no audio")
-            override fun play(sound: Int, stillWanted: () -> Boolean) {
+            override fun preview(sound: Int, volume: Int) = throw IllegalStateException("no audio")
+            override fun play(sound: Int, volume: Int, stillWanted: () -> Boolean) {
                 asked++
                 throw IllegalStateException("no audio")
             }
@@ -139,9 +176,20 @@ class CallCuesTest {
             preloads++
         }
 
-        override fun play(sound: Int, stillWanted: () -> Boolean) {
+        val volumes = mutableListOf<Int>()
+        val previewed = mutableListOf<Pair<Int, Int>>()
+        var silenced = false
+
+        override fun play(sound: Int, volume: Int, stillWanted: () -> Boolean) {
             played += sound
+            volumes += volume
             wanted += stillWanted
+        }
+
+        override fun preview(sound: Int, volume: Int): Boolean {
+            if (silenced) return false
+            previewed += sound to volume
+            return true
         }
 
         override fun release() {

@@ -521,6 +521,10 @@ enum class CallSoundRow(val key: String, val label: String) {
     Connected("connection", "You join a call"),
     MicMuted("mic-muted", "Mic muted"),
     MicUnmuted("mic-unmuted", "Mic unmuted"),
+    Undeafened("undeafened", "Undeafened"),
+    Camera("camera", "Camera on and off"),
+    // Desktop's row also has a failed join; on a phone that makes no sound (cues play only in a call).
+    Errors("errors", "Muted by a moderator"),
     ;
 
     companion object {
@@ -529,12 +533,13 @@ enum class CallSoundRow(val key: String, val label: String) {
 }
 
 /**
- * The call sounds on this phone: one switch for all of them ([enabled]) and the rows switched off
- * ([off]). All on by default, as on desktop.
+ * The call sounds on this phone: one switch for all of them ([enabled]), the rows switched off
+ * ([off]) and how loud they are ([volume], 0 to 100). All on and full by default, as on desktop.
  */
 data class CallSoundsModel(
     val enabled: Boolean = true,
     val off: Set<CallSoundRow> = emptySet(),
+    val volume: Int = 100,
 ) {
     /** Whether a row's sound plays: the switch is on and the row is. */
     fun plays(row: CallSoundRow): Boolean = enabled && row !in off
@@ -553,6 +558,9 @@ class VoiceSettingsActions(
     val onInputMode: (InputModeChoice) -> Unit = {},
     val onCallSounds: (Boolean) -> Unit = {},
     val onCallSound: (CallSoundRow, Boolean) -> Unit = { _, _ -> },
+    val onCallSoundsVolume: (Int) -> Unit = {},
+    /** A row's play button. False: the phone's ringer or Do Not Disturb kept it silent. */
+    val onPreviewCallSound: (CallSoundRow) -> Boolean = { true },
     val onTelecom: (Boolean) -> Unit = {},
 )
 
@@ -590,6 +598,11 @@ object VoiceSettingsText {
     const val TELECOM_DESCRIPTION = "Answer from a headset, car or watch. A cellular call puts your DM call on hold."
     const val CALL_SOUNDS = "Call sounds"
     const val PLAY_CALL_SOUNDS = "Play call sounds"
+    const val CALL_SOUNDS_VOLUME = "Call sounds volume"
+    const val PREVIEW_SILENT = "No sound: your phone is on silent, vibrate or Do Not Disturb."
+
+    /** A row's play button, as desktop names it. */
+    fun preview(row: CallSoundRow): String = "Play ${row.label}"
     const val CALL_SOUNDS_DESCRIPTION = "Short sounds in the call's audio, at the call's volume."
 
     fun level(level: Int) = "Mic level $level"
