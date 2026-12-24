@@ -21,7 +21,6 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/onboarding',
   '/join/:inviteCode',
   // Inside AuthGate
-  '/debug/pwa',
   '/desktop-login',
   '/',
   '/direct-messages',
@@ -37,8 +36,6 @@ export const APP_ROUTE_PATHS: readonly string[] = [
   '/admin/roles',
   '/admin/storage',
   '/admin/settings',
-  '/admin/debug',
-  '/debug/notifications',
   '/profile',
   '/profile/edit',
   '/profile/:userId',
