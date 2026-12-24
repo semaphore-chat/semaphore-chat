@@ -2,7 +2,9 @@
 
 use crate::SemaphoreCore;
 use semaphore_core::CoreError;
-use semaphore_core::model::{DmList, DmPreview, DmRow, LoadState, UserView};
+use semaphore_core::model::{
+    DmList, DmPersonPresence, DmPresence, DmPreview, DmRow, LoadState, MentionCandidate, UserView,
+};
 
 #[uniffi::remote(Record)]
 pub struct DmPreview {
@@ -30,6 +32,19 @@ pub struct DmList {
     pub rows: Vec<DmRow>,
 }
 
+#[uniffi::remote(Record)]
+pub struct DmPersonPresence {
+    pub user_id: String,
+    pub online: bool,
+    pub idle: bool,
+}
+
+#[uniffi::remote(Record)]
+pub struct DmPresence {
+    pub state: LoadState,
+    pub people: Vec<DmPersonPresence>,
+}
+
 #[uniffi::export]
 impl SemaphoreCore {
     pub fn dm_list(&self) -> DmList {
@@ -38,6 +53,18 @@ impl SemaphoreCore {
 
     pub fn dm(&self, dm_id: String) -> Option<DmRow> {
         self.sync(move |core| core.dm(dm_id))
+    }
+
+    /// Who in a DM or group is around, this user included; `None` until the list has it.
+    /// Re-read on `DirectMessages`.
+    pub fn dm_presence(&self, dm_id: String) -> Option<DmPresence> {
+        self.sync(move |core| core.dm_presence(dm_id))
+    }
+
+    /// Completions for what's typed after `@` in a DM or group: its members. Re-read on
+    /// `DirectMessages`.
+    pub fn dm_mention_candidates(&self, dm_id: String, query: String) -> Vec<MentionCandidate> {
+        self.sync(move |core| core.dm_mention_candidates(dm_id, query))
     }
 
     /// The other member of a one-to-one DM, if this user blocked them (#1259). `None` for a
