@@ -4,25 +4,26 @@
  * overview; new pictures upload on Save, then one PATCH carries what changed.
  */
 import { useCallback, useState, type JSX } from 'react';
-import { Alert, Button, Stack, Text, TextField, useToasts } from '../../../../kit';
+import { Alert, Button, PictureField, Stack, Text, TextField, useToasts } from '../../../../kit';
 import {
   COMMUNITY_DESCRIPTION_MAX,
   COMMUNITY_NAME_MAX,
   CommunitySaveError,
   communityDescriptionError,
   communityNameError,
+  KEEP_PICTURE,
   draftChanges,
   draftFrom,
   useCommunityDetails,
   useSaveCommunity,
   type CommunityDetails,
   type CommunityDraft,
+  type PictureDraft,
 } from '../../../../data/communitySettings';
 import { useAuthenticatedImage } from '../../../../hooks/useAuthenticatedImage';
 import { logger } from '../../../../utils/logger';
 import { useSettingsChrome, useSettingsFooter } from '../../screen';
 import { SectionHeading, SectionSkeleton, SettingsGroup } from '../settings/parts';
-import { PictureField } from './PictureField';
 
 const unsavedText = (changes: number): string => `${changes} unsaved ${changes === 1 ? 'change' : 'changes'}`;
 
@@ -32,6 +33,14 @@ export function saveFailureText(error: unknown): string {
   if (error instanceof CommunitySaveError && error.step === 'banner') return "Couldn't upload the banner. Try again.";
   return "Couldn't save. Try again.";
 }
+
+/** What a picture's draft shows: the file waiting for Save, nothing once removed, else the saved one. */
+const draftPicture = (draft: PictureDraft, saved: string | null | undefined): string | File | null =>
+  draft.kind === 'replace' ? draft.file : draft.kind === 'remove' ? null : (saved ?? null);
+const hasPicture = (draft: PictureDraft, savedFileId: string | null): boolean =>
+  draft.kind === 'replace' || (draft.kind === 'keep' && savedFileId !== null);
+/** Remove: with no saved picture, dropping the picked file is all it takes. */
+const removed = (savedFileId: string | null): PictureDraft => (savedFileId === null ? KEEP_PICTURE : { kind: 'remove' });
 
 export function OverviewSection({ communityId }: { communityId: string }): JSX.Element {
   const { details, status, refetch, query } = useCommunityDetails(communityId);
@@ -111,25 +120,29 @@ export function OverviewSection({ communityId }: { communityId: string }): JSX.E
     <Stack gap="lg">
       <SectionHeading title="Overview" />
       <PictureField
-        kind="avatar"
         label="Community picture"
+        noun="picture"
         helper="A square image of at least 128 × 128 looks best."
+        shape="rounded"
         name={draft.name}
-        savedSrc={avatarSrc ?? null}
-        hasSaved={details.avatarFileId !== null}
-        value={draft.avatar}
-        onChange={(avatar) => change({ avatar })}
+        picture={draftPicture(draft.avatar, avatarSrc)}
+        hasPicture={hasPicture(draft.avatar, details.avatarFileId)}
+        onPick={(file) => change({ avatar: { kind: 'replace', file } })}
+        onRemove={() => change({ avatar: removed(details.avatarFileId) })}
+        busy={saving && draft.avatar.kind === 'replace'}
         disabled={saving}
       />
       <PictureField
-        kind="banner"
         label="Banner"
+        noun="banner"
         helper="A wide image, about 960 × 320, shows at the top of the community."
+        shape="banner"
         name={draft.name}
-        savedSrc={bannerSrc ?? null}
-        hasSaved={details.bannerFileId !== null}
-        value={draft.banner}
-        onChange={(banner) => change({ banner })}
+        picture={draftPicture(draft.banner, bannerSrc)}
+        hasPicture={hasPicture(draft.banner, details.bannerFileId)}
+        onPick={(file) => change({ banner: { kind: 'replace', file } })}
+        onRemove={() => change({ banner: removed(details.bannerFileId) })}
+        busy={saving && draft.banner.kind === 'replace'}
         disabled={saving}
       />
       <SettingsGroup title="About">

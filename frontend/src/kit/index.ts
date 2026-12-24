@@ -27,6 +27,8 @@ export type { PasswordFieldProps } from './fields/PasswordField';
 export { ColourField } from './fields/ColourField';
 export { parseHex } from './fields/parseHex';
 export type { ColourFieldProps, ColourSwatch } from './fields/ColourField';
+export { PictureField } from './fields/PictureField';
+export type { PictureFieldProps, PictureShape } from './fields/PictureField';
 export { ColourDot } from './display/ColourDot';
 export type { ColourDotProps } from './display/ColourDot';
 export { NameColourPreview } from './display/NameColourPreview';

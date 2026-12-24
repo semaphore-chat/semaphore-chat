@@ -30,7 +30,8 @@ vi.mock('../../hooks/useFileUpload', () => ({
   }),
 }));
 
-import { checkPicture, textChanges, useProfileEditor, validateProfile, PICTURE_MAX_BYTES } from '../../data/profileEdit';
+import { textChanges, useProfileEditor, validateProfile } from '../../data/profileEdit';
+import { checkPicture, PICTURE_MAX_BYTES } from '../../utils/pictureFile';
 
 const API = 'http://localhost:3000/api';
 const ME = {

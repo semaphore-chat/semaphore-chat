@@ -581,6 +581,39 @@ Stories: `kit-colour-field--default`, `kit-colour-field--custom`,
 `kit-colour-field--light`, `kit-colour-field--tinted`,
 `kit-colour-field--none`. Desktop also `--invalid`.
 
+## PictureField
+
+A profile's or a community's picture or banner: how it looks now, Upload (or
+Change) and Remove.
+
+**Use it when** the user sets one of their own pictures or a community's: the
+avatar and banner in Settings > Profile, a community's picture and banner in its
+Overview.
+
+**Do not use it when** the file is a message attachment, a custom emoji or a
+sound: those have their own lists and limits.
+
+It takes JPEG, PNG, GIF and WebP up to 10 MB, and says why it refuses another
+file. It changes nothing itself: the owner keeps the draft and uploads it. Web
+only for now; the native counterpart is a follow-up.
+
+|Prop|Values|Default|Meaning|
+|---|---|---|---|
+|`label`|text|none (required)|Names the field.|
+|`noun`|text|none (required)|What the buttons call it: "Upload `noun`", "Change `noun`", "Remove `noun`".|
+|`helper`|text|none|A line under the label.|
+|`shape`|`round`, `rounded`, `banner`|none (required)|A person's picture, a community's, or a 3:1 banner.|
+|`picture`|an address, a `File`, none|none (required)|What shows now. A `File` is shown through an address the field makes and releases.|
+|`hasPicture`|true, false|none (required)|There is a picture, even while its address loads.|
+|`name`|text|none (required)|For the letters while there is no picture.|
+|`onPick`|a function|none (required)|A file that passed the checks.|
+|`onRemove`|a function|none (required)|Remove was pressed.|
+|`busy`|true, false|false|This picture is uploading.|
+|`disabled`|true, false|false|Nothing can change it.|
+
+Stories: `kit-picture-field--fields`, `kit-picture-field--fields-light`,
+`kit-picture-field--fields-tinted`.
+
 ## ColourDot
 
 The mark of a role's colour, beside the role's name or in an icon's place in a
