@@ -490,14 +490,18 @@ export class LivekitController {
     try {
       await sendPreview(req, res, file);
     } catch (error) {
-      // Nothing sent yet: the usual error answer. Later: the connection
-      // is closed already
-      if (!res.headersSent) throw error;
+      // The reader left: nothing to tell it
+      const { code } = error as NodeJS.ErrnoException;
       if (
-        (error as NodeJS.ErrnoException).code !== 'ERR_STREAM_PREMATURE_CLOSE'
+        code === 'ERR_STREAM_PREMATURE_CLOSE' ||
+        code === 'ERR_STREAM_UNABLE_TO_PIPE'
       ) {
-        this.logger.error(`Error serving snapshot ${snapshotId}:`, error);
+        return;
       }
+      // Nothing sent yet: the usual error answer. Later: the connection is
+      // closed already
+      if (!res.headersSent) throw error;
+      this.logger.error(`Error serving snapshot ${snapshotId}:`, error);
     } finally {
       await release();
     }
