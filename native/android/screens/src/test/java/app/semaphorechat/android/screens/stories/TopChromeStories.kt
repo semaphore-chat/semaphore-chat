@@ -9,7 +9,9 @@ import app.semaphorechat.android.kit.LocalSheetWatch
 import app.semaphorechat.android.kit.Overlay
 import app.semaphorechat.android.kit.SheetWatch
 import app.semaphorechat.android.screens.FullscreenShare
+import app.semaphorechat.android.kit.stories.STORY_SIZES
 import app.semaphorechat.android.kit.stories.Story
+import app.semaphorechat.android.kit.stories.StorySize
 import app.semaphorechat.android.kit.voice.CallBar
 import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.screens.ChatConnection
@@ -36,8 +38,11 @@ private fun Ringing() =
 @Composable
 private fun OverChat(chrome: @Composable () -> Unit) = TopChromeLayout(chrome) { WideChat() }
 
+// The phone on its side too: the rows take a share of the little height there is.
+private val TOP_SIZES = STORY_SIZES + StorySize("phone-landscape", 800, 360)
+
 val TOP_CHROME_STORIES: List<Story> = listOf(
-    Story("screen-top-call-bar") { OverChat { Bar() } },
+    Story("screen-top-call-bar", TOP_SIZES) { OverChat { Bar() } },
     Story("screen-top-call-bar-offline") {
         OverChat {
             Bar()
@@ -50,9 +55,9 @@ val TOP_CHROME_STORIES: List<Story> = listOf(
             UpdateBanner(UpdateState.Available(RELEASE), {}, {}, {}, onClose = {})
         }
     },
-    Story("screen-top-call-bar-ringing") { TopChromeLayout(chrome = { Bar() }, urgent = { Ringing() }) { WideChat() } },
+    Story("screen-top-call-bar-ringing", TOP_SIZES) { TopChromeLayout(chrome = { Bar() }, urgent = { Ringing() }) { WideChat() } },
     // Over a fullscreen share: the ringing call alone, on top of it.
-    Story("screen-top-fullscreen-ringing") {
+    Story("screen-top-fullscreen-ringing", TOP_SIZES) {
         val watch = remember { SheetWatch() }
         val people = sharing(CLEAN(3), 1)
         CompositionLocalProvider(LocalSheetWatch provides watch) {
@@ -72,7 +77,13 @@ val TOP_CHROME_STORIES: List<Story> = listOf(
             }
         }
     },
-    Story("screen-top-new-sign-in") { OverChat { NewSignInNotice(SIGN_IN, none, none) } },
+    Story("screen-top-new-sign-in", TOP_SIZES) { OverChat { NewSignInNotice(SIGN_IN, none, none) } },
+    Story("screen-top-call-bar-new-sign-in", TOP_SIZES) {
+        OverChat {
+            Bar()
+            NewSignInNotice(SIGN_IN, none, none)
+        }
+    },
     Story("screen-top-sign-in-not-saved") { OverChat { SignInNotSavedNotice(onClose = none) } },
     Story("update-banner-closable") { UpdateBanner(UpdateState.Available(RELEASE), {}, {}, {}, onClose = {}) },
 )

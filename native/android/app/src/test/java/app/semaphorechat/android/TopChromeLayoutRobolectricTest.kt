@@ -34,6 +34,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -42,6 +43,7 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.kit.voice.IncomingCallBanner
 import app.semaphorechat.android.screens.ChatConnection
 import app.semaphorechat.android.screens.RECONNECTING_SHOWN_AFTER_MS
 import app.semaphorechat.android.screens.TopChromeLayout
@@ -155,6 +157,40 @@ class TopChromeLayoutRobolectricTest {
         assertEquals(112f, composer.height, 1f)
         assertTrue("composer $composer under header $header", composer.top >= header.bottom)
         assertTrue("composer above the keyboard: $composer", composer.bottom <= 822 - keyboard)
+    }
+
+    // Without the keyboard there is room for a ringing call with its buttons.
+    @Test
+    @Config(qualifiers = "w800dp-h360dp-land-xhdpi")
+    fun aRingingCallShowsWholeOnAPhoneOnItsSide() {
+        show(statusBar = 48) {
+            Themed {
+                TopChromeLayout(
+                    chrome = {},
+                    urgent = { IncomingCallBanner("Priya Raman", isGroup = false, onJoin = {}, onDecline = {}, elsewhere = "Lounge") },
+                ) { Box(Modifier.fillMaxSize()) }
+            }
+        }
+        rule.onNodeWithText("Join").assertIsDisplayed()
+        val join = rule.onNodeWithText("Join").fetchSemanticsNode()
+        assertEquals("not clipped", join.size.height.toFloat(), join.boundsInRoot.height, 1f)
+    }
+
+    // A recreated activity composes the viewer and the rows at once.
+    @Test
+    fun anOverlayUpFromTheStartIsNotShrunk() {
+        show {
+            Themed {
+                val watch = remember { SheetWatch() }
+                CompositionLocalProvider(LocalSheetWatch provides watch) {
+                    TopChromeLayout(chrome = { Text("call bar", Modifier.testTag("bar")) }) {
+                        Overlay(fullscreen = true) { Box(Modifier.fillMaxSize().testTag("video")) }
+                    }
+                }
+            }
+        }
+        rule.onNodeWithTag("bar").assertDoesNotExist()
+        assertEquals(0f, bounds("video").top, 0f)
     }
 
     @Test
