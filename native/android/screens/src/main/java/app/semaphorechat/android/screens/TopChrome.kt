@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -29,28 +31,59 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
+import app.semaphorechat.android.kit.LocalSheetWatch
 import kotlinx.coroutines.delay
 
+/** The most of the height left beside the system bars and the keyboard that the rows take. */
+private const val ROWS_SHARE = 1f / 3
+
 /**
- * The page with the app-wide rows ([chrome]: the call bar, the update row, notices) above it, so
- * they never cover its header. While there is a row, the rows take the status bar's inset and the
- * page is told it is used up; with none, the page is laid out as if this were not here.
+ * The page with the app-wide rows ([urgent]: a ringing call, a join error; then [chrome]: the call
+ * bar, the update row, notices) above it, so they never cover its header. While there is a row, the
+ * rows take the status bar's inset and the page is told it is used up; with none, the page is laid
+ * out as if this were not here. Past [ROWS_SHARE] of the height the rows scroll, so the page keeps
+ * its header and composer. While the page has a fullscreen overlay up ([LocalSheetWatch]), only
+ * [urgent] shows, drawn over the page so what is fullscreen keeps its size.
+ *
+ * [over] (the app's sheets) is drawn over everything and composed after the page, so its Back
+ * handlers come after the page's and win.
  */
 @Composable
-fun TopChromeLayout(chrome: @Composable () -> Unit, content: @Composable () -> Unit) {
+fun TopChromeLayout(
+    chrome: @Composable () -> Unit,
+    urgent: @Composable () -> Unit = {},
+    over: @Composable () -> Unit = {},
+    content: @Composable () -> Unit,
+) {
     val insets = WindowInsets.safeDrawing
+    val watch = LocalSheetWatch.current
     SubcomposeLayout { constraints ->
         val gap = Tokens.Space.Sm.roundToPx()
         val left = insets.getLeft(this, layoutDirection) + gap
         val right = insets.getRight(this, layoutDirection) + gap
+        val overlaid = (watch?.fullscreen ?: 0) > 0
+        val room = (constraints.maxHeight - insets.getTop(this) - insets.getBottom(this)).coerceAtLeast(0)
         val rows = subcompose(TopSlot.Chrome) {
-            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) { chrome() }
-        }.map { it.measure(Constraints(minWidth = 0, maxWidth = (constraints.maxWidth - left - right).coerceAtLeast(0))) }
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm),
+            ) {
+                urgent()
+                if (!overlaid) chrome()
+            }
+        }.map {
+            it.measure(
+                Constraints(
+                    maxWidth = (constraints.maxWidth - left - right).coerceAtLeast(0),
+                    maxHeight = (room * ROWS_SHARE).toInt(),
+                ),
+            )
+        }
         val height = rows.maxOfOrNull { it.height } ?: 0
         val top = if (height > 0) insets.getTop(this) + gap else 0
-        val below = if (height > 0) top + height else 0
+        val below = if (height > 0 && !overlaid) top + height else 0
         val page = subcompose(TopSlot.Page) {
-            val used = if (height > 0) Modifier.consumeWindowInsets(insets.only(WindowInsetsSides.Top)) else Modifier
+            val used = if (below > 0) Modifier.consumeWindowInsets(insets.only(WindowInsetsSides.Top)) else Modifier
             Box(used, propagateMinConstraints = true) { content() }
         }.map {
             it.measure(
@@ -60,14 +93,17 @@ fun TopChromeLayout(chrome: @Composable () -> Unit, content: @Composable () -> U
                 ),
             )
         }
+        // After the page is measured: whatever it composes while measuring is older than this.
+        val sheets = subcompose(TopSlot.Over, over).map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
         layout(constraints.maxWidth, constraints.maxHeight) {
             page.forEach { it.place(0, below) }
             if (height > 0) rows.forEach { it.place(left, top) }
+            sheets.forEach { it.place(0, 0) }
         }
     }
 }
 
-private enum class TopSlot { Chrome, Page }
+private enum class TopSlot { Chrome, Page, Over }
 
 /**
  * The connection as a screen without a chat of its own says it on [route]: chats and threads draw
@@ -105,9 +141,9 @@ object AccountNoticeText {
         "Semaphore Chat can't save your sign-in on this device, so you'll need to sign in each time you open the app."
 }
 
-/** A desktop app signed in to this account: core's [message], with a way to the sessions list. */
+/** This account was signed in to on another device: core's [message], with a way to the sessions list. */
 @Composable
-fun DesktopSignInNotice(message: String, onReview: () -> Unit, onDismiss: () -> Unit) {
+fun NewSignInNotice(message: String, onReview: () -> Unit, onDismiss: () -> Unit) {
     Alert(
         AlertSeverity.Warning,
         message,

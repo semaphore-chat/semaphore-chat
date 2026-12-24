@@ -17,7 +17,7 @@ import kotlinx.coroutines.launch
 import uniffi.semaphore.SessionState
 
 /**
- * What the app has to say about the account, whatever screen is up: a desktop app signed in, or
+ * What the app has to say about the account, whatever screen is up: a sign-in on another device, or
  * the device can't keep the session. Made with the session, because core's notices keep no
  * history: a store made later would miss a sign-in.
  */
@@ -25,15 +25,13 @@ class AccountNoticeStore(
     notices: Flow<CoreNotice>,
     session: Flow<SessionState>,
     scope: CoroutineScope,
-    /** Whose screens these are (`AppModel.account`: server and user). */
-    private val account: () -> String,
     /** Core's secret store failed. */
     private val storeFailed: () -> Boolean,
 ) {
     private val signIns = MutableStateFlow(emptyMap<String, CoreNotice.DesktopSignedIn>())
 
-    /** The latest desktop sign-in not yet closed, by account. */
-    val desktopSignIns: StateFlow<Map<String, CoreNotice.DesktopSignedIn>> = signIns
+    /** The latest sign-in elsewhere not yet closed, by the user it was sent to. */
+    val newSignIns: StateFlow<Map<String, CoreNotice.DesktopSignedIn>> = signIns
 
     private val notSaved = MutableStateFlow(false)
 
@@ -46,7 +44,7 @@ class AccountNoticeStore(
         // Undispatched: listening before this returns.
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             notices.collect { notice ->
-                if (notice is CoreNotice.DesktopSignedIn) signIns.update { it + (account() to notice) }
+                if (notice is CoreNotice.DesktopSignedIn) signIns.update { it + (notice.userId to notice) }
             }
         }
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
@@ -64,7 +62,7 @@ class AccountNoticeStore(
     /** For the sign-in screen: the saved session could not be read. */
     fun storeUnavailable(): Boolean = storeFailed()
 
-    fun dismissSignIn(account: String) = signIns.update { it - account }
+    fun dismissSignIn(userId: String) = signIns.update { it - userId }
 
     fun dismissNotSaved() {
         notSaved.value = false

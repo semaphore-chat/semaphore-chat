@@ -233,7 +233,9 @@ impl AppRoot {
                     | ViewKey::InstancePermissions
                     | ViewKey::CommunityPermissions { .. },
             } => self.refresh_home(cx),
-            CoreEvent::DesktopSignedIn { ip_address, at_ms } => {
+            CoreEvent::DesktopSignedIn {
+                ip_address, at_ms, ..
+            } => {
                 self.account.desktop_sign_in = Some(DesktopSignIn {
                     ip_address: ip_address.clone(),
                     at_ms: *at_ms,
@@ -1801,7 +1803,7 @@ impl AppRoot {
         signed_in: &DesktopSignIn,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let message = semaphore_core::wording::desktop_sign_in(signed_in.ip_address.as_deref());
+        let message = semaphore_core::wording::new_sign_in(signed_in.ip_address.as_deref());
         let review = cx.entity().downgrade();
         let dismiss = review.clone();
         div()

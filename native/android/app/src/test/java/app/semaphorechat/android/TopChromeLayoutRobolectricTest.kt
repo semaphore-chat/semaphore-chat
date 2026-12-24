@@ -4,6 +4,21 @@ package app.semaphorechat.android
 
 import android.app.Application
 import android.view.ViewGroup
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import app.semaphorechat.android.kit.LocalSheetWatch
+import app.semaphorechat.android.kit.Overlay
+import app.semaphorechat.android.kit.Sheet
+import app.semaphorechat.android.kit.SheetWatch
+import app.semaphorechat.android.screens.NewSignInNotice
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +28,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
@@ -66,8 +83,8 @@ class TopChromeLayoutRobolectricTest {
         }
     }
 
-    private fun show() {
-        rule.setContent { Page() }
+    private fun show(statusBar: Int = STATUS_BAR, keyboard: Int = 0, page: @Composable () -> Unit = { Page() }) {
+        rule.setContent { page() }
         rule.waitForIdle()
         rule.runOnUiThread {
             // Straight to Compose's view: the window's own decor would answer with no insets.
@@ -75,7 +92,8 @@ class TopChromeLayoutRobolectricTest {
             ViewCompat.dispatchApplyWindowInsets(
                 (content.getChildAt(0) as ViewGroup).getChildAt(0),
                 WindowInsetsCompat.Builder()
-                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, STATUS_BAR, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, statusBar, 0, 0))
+                    .setInsets(WindowInsetsCompat.Type.ime(), Insets.of(0, 0, 0, keyboard))
                     .build(),
             )
         }
@@ -102,6 +120,90 @@ class TopChromeLayoutRobolectricTest {
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-xhdpi")
     fun landscape() = headerStartsBelowTheBar()
+
+    @Composable
+    private fun Themed(content: @Composable () -> Unit) {
+        SemaphoreTheme(KitPalette.fromPacked(List(16) { 0x808080FFL }, dark = true)) { KitRoot { content() } }
+    }
+
+    // A phone on its side with the keyboard up has little height: the rows scroll in their share.
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land-xhdpi")
+    fun theRowsLeaveTheHeaderAndComposerTheirRoomOverTheKeyboard() {
+        val keyboard = 400
+        show(statusBar = 48, keyboard = keyboard) {
+            Themed {
+                TopChromeLayout(
+                    chrome = {
+                        CallBar("Lounge", "Connected", muted = false, deafened = false, onMute = {}, onDeafen = {}, onLeave = {}, onResume = {})
+                        NewSignInNotice("Your account was signed in to on another device, from 203.0.113.7. If this wasn't you, change your password.", {}, {})
+                    },
+                ) {
+                    Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                        Box(Modifier.fillMaxWidth().height(56.dp).testTag("header"))
+                        Spacer(Modifier.weight(1f))
+                        Box(Modifier.fillMaxWidth().height(56.dp).testTag("composer"))
+                    }
+                }
+            }
+        }
+        val header = bounds("header")
+        val composer = bounds("composer")
+        assertEquals(112f, header.height, 1f)
+        assertEquals(112f, composer.height, 1f)
+        assertTrue("composer $composer under header $header", composer.top >= header.bottom)
+        assertTrue("composer above the keyboard: $composer", composer.bottom <= 822 - keyboard)
+    }
+
+    @Test
+    fun aFullscreenOverlayKeepsItsSizeUnderOnlyTheUrgentRows() {
+        var fullscreen by mutableStateOf(false)
+        show {
+            Themed {
+                val watch = remember { SheetWatch() }
+                CompositionLocalProvider(LocalSheetWatch provides watch) {
+                    TopChromeLayout(
+                        chrome = { Text("call bar", Modifier.testTag("bar")) },
+                        urgent = { Text("Priya is calling", Modifier.testTag("ring")) },
+                    ) {
+                        Box(Modifier.fillMaxSize().testTag("page"))
+                        if (fullscreen) Overlay(fullscreen = true) { Box(Modifier.fillMaxSize().testTag("video")) }
+                    }
+                }
+            }
+        }
+        assertTrue(bounds("page").top >= bounds("bar").bottom)
+        fullscreen = true
+        rule.waitForIdle()
+        rule.onNodeWithTag("bar").assertDoesNotExist()
+        rule.onNodeWithTag("ring").assertIsDisplayed()
+        assertEquals(0f, bounds("video").top, 0f)
+        assertEquals(rule.onRoot().fetchSemanticsNode().boundsInRoot.height, bounds("video").height, 1f)
+        assertTrue("the call is under the status bar", bounds("ring").top >= STATUS_BAR)
+        fullscreen = false
+        rule.waitForIdle()
+        assertTrue(bounds("page").top >= bounds("bar").bottom)
+    }
+
+    // A recreated activity (dark mode with a sheet open) composes page and sheet at once: the
+    // sheet must still take Back first.
+    @Test
+    fun anOpenSheetTakesBackBeforeThePage() {
+        var sheetOpen by mutableStateOf(true)
+        var pageBacks = 0
+        show {
+            Themed {
+                TopChromeLayout(chrome = {}, over = { Sheet(sheetOpen, { sheetOpen = false }, "Members") {} }) {
+                    BackHandler { pageBacks++ }
+                    BoxWithConstraints { BackHandler { pageBacks++ } }
+                }
+            }
+        }
+        rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+        assertEquals(false, sheetOpen)
+        assertEquals(0, pageBacks)
+    }
 
     @Test
     fun aShortReconnectIsNotMentionedAndOfflineIsAtOnce() {

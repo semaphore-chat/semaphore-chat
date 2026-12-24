@@ -98,7 +98,7 @@ private fun Soundboard(model: CallSoundboardModel, width: Int? = null, height: I
 }
 
 /** [people] with person [index] sharing their screen (frames drawn by the story's fake surface). */
-private fun sharing(people: List<VoiceParticipant>, index: Int): List<VoiceParticipant> =
+internal fun sharing(people: List<VoiceParticipant>, index: Int): List<VoiceParticipant> =
     people.mapIndexed { i, p ->
         if (i == index) p.copy(screenTrack = "screen-$i", screenVideo = FakeVideoSurface, screenWatched = true) else p
     }
@@ -124,7 +124,7 @@ private fun LiveCard(live: List<PersonItem>) {
     )
 }
 
-private fun call(
+internal fun call(
     people: List<VoiceParticipant> = voiceRoom(4),
     status: CallStatus = CallStatus.Connected,
     name: String = "Lounge",
@@ -132,7 +132,7 @@ private fun call(
     error: String? = null,
 ) = VoiceCallModel(name, status, people, reconnectAttempt = attempt, error = error, output = AudioOutputKind.Speaker)
 
-private fun CLEAN(n: Int): List<VoiceParticipant> =
+internal fun CLEAN(n: Int): List<VoiceParticipant> =
     voiceRoom(n).map { it.copy(muted = false, deafened = false, serverMuted = false, speaking = false) }
 
 /** A call with the options sheet open on [id], as a moderator when [moderator]. */

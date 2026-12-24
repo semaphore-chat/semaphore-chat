@@ -522,6 +522,26 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
         onCloseNotice = { notice = null },
         onMute = onMute,
         onDmCall = onDmCall,
+        // In the page's own layout, after it: an open sheet takes Back before the page.
+        sheets = {
+            SheetsHost(
+                model = model,
+                voice = voice,
+                frame = frame,
+                sheetRoute = sheetRoute,
+                range = range,
+                topRoute = stack.last(),
+                shown = shown,
+                call = call,
+                prejoin = prejoin,
+                joinError = joinError,
+                onJoin = onJoin,
+                soundboard = soundboard,
+                soundboardState = soundboardState,
+                soundboardShown = soundboardShown,
+                openProfile = openProfile,
+            )
+        },
     ) {
         when (route) {
             Route.Start -> StartRoute(model)
@@ -566,24 +586,6 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
         }
     }
-
-    SheetsHost(
-        model = model,
-        voice = voice,
-        frame = frame,
-        sheetRoute = sheetRoute,
-        range = range,
-        topRoute = stack.last(),
-        shown = shown,
-        call = call,
-        prejoin = prejoin,
-        joinError = joinError,
-        onJoin = onJoin,
-        soundboard = soundboard,
-        soundboardState = soundboardState,
-        soundboardShown = soundboardShown,
-        openProfile = openProfile,
-    )
 }
 
 /** `RECORD_AUDIO` is granted (the microphone can be used now). */

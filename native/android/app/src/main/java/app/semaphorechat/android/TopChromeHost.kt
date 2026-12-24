@@ -15,7 +15,7 @@ import app.semaphorechat.android.screens.pushToTalkButtonEnabled
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import app.semaphorechat.android.screens.DesktopSignInNotice
+import app.semaphorechat.android.screens.NewSignInNotice
 import app.semaphorechat.android.screens.ShellConnectionLine
 import app.semaphorechat.android.screens.SignInNotSavedNotice
 import app.semaphorechat.android.screens.TopChromeLayout
@@ -23,7 +23,7 @@ import app.semaphorechat.android.screens.settledConnection
 import app.semaphorechat.android.screens.shellConnection
 import app.semaphorechat.android.screens.updateRowShown
 import uniffi.semaphore.SessionState
-import uniffi.semaphore.desktopSignInWarning
+import uniffi.semaphore.newSignInWarning
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import app.semaphorechat.android.kit.Alert
@@ -68,8 +68,8 @@ internal fun CallBarRow(current: VoiceCallModel, model: AppModel, voice: VoiceSt
 }
 
 /**
- * The page ([content]) under what is app-wide: the call bar on a phone, the update row, a ringing
- * call, the connection line and notices.
+ * The page ([content]) under what is app-wide: a ringing call, a join error, the call bar on a
+ * phone, the update row, the connection line and notices; [sheets] go over all of it.
  */
 @Composable
 internal fun TopChromeHost(
@@ -87,6 +87,7 @@ internal fun TopChromeHost(
     onCloseNotice: () -> Unit,
     onMute: () -> Unit,
     onDmCall: (String, String, Boolean) -> Unit,
+    sheets: @Composable () -> Unit,
     accountNotices: AccountNoticeStore? = SemaphoreHost.current()?.accountNotices,
     content: @Composable () -> Unit,
 ) {
@@ -121,6 +122,19 @@ internal fun TopChromeHost(
             )
         }
         accountNotices?.let { AccountNotices(model, it, route) }
+        // The mic foreground type was refused after the service started, or the mic could not be
+        // published: the call listens.
+        if (current != null && (downgraded || micUnpublished)) {
+            Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
+        }
+        if (route !is Route.Voice && route !is Route.DmCall) {
+            ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
+        }
+        notice?.let { Alert(AlertSeverity.Warning, it, onClose = onCloseNotice) }
+    }
+    // What still shows over a fullscreen share or the media viewer.
+    val urgent: @Composable () -> Unit = {
+        val current = call
         // A DM call ringing while the app is open: on every screen but its DM (whose header
         // prompt has it) and a call screen.
         ring?.let { ringing ->
@@ -135,15 +149,6 @@ internal fun TopChromeHost(
                 )
             }
         }
-        // The mic foreground type was refused after the service started, or the mic could not be
-        // published: the call listens.
-        if (current != null && (downgraded || micUnpublished)) {
-            Alert(AlertSeverity.Warning, "The microphone isn't available, so you're listening only.")
-        }
-        if (route !is Route.Voice && route !is Route.DmCall) {
-            ended?.let { CallEndedNotice(it.model, onRetry = voice::retry, onDismiss = voice::dismissEnded) }
-        }
-        notice?.let { Alert(AlertSeverity.Warning, it, onClose = onCloseNotice) }
         // A join without the pre-join sheet (a DM call, a ring's Answer) fails here; one from the
         // sheet shows in the sheet.
         if (prejoin == null) {
@@ -152,24 +157,24 @@ internal fun TopChromeHost(
             }
         }
     }
-    TopChromeLayout(chrome, content)
+    TopChromeLayout(chrome, urgent, over = sheets, content = content)
 }
 
 @Composable
 private fun AccountNotices(model: AppModel, notices: AccountNoticeStore, route: Route) {
-    val signIns by notices.desktopSignIns.collectOnMain()
+    val signIns by notices.newSignIns.collectOnMain()
     val notSaved by notices.signInNotSaved.collectOnMain()
     val session by model.store.session.collectOnMain()
-    val account = model.account
-    signIns[account]?.takeIf { session is SessionState.SignedIn }?.let { signIn ->
-        DesktopSignInNotice(
-            message = remember(signIn) { desktopSignInWarning(signIn.ipAddress) },
+    val userId = (session as? SessionState.SignedIn)?.me?.id
+    signIns[userId]?.let { signIn ->
+        NewSignInNotice(
+            message = remember(signIn) { newSignInWarning(signIn.ipAddress) },
             onReview = {
-                notices.dismissSignIn(account)
+                notices.dismissSignIn(signIn.userId)
                 model.openSettings()
                 model.openSettingsSection(SettingsSection.Sessions)
             },
-            onDismiss = { notices.dismissSignIn(account) },
+            onDismiss = { notices.dismissSignIn(signIn.userId) },
         )
     }
     val onSignInScreen = route == Route.Connect || route == Route.SignIn

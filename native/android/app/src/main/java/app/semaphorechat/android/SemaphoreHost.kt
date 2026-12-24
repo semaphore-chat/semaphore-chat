@@ -95,7 +95,7 @@ object SemaphoreHost {
         private val telecom: TelecomSession? = null,
         /** What is still sending, and what that keeps running (#1622). */
         val uploads: UploadWatch,
-        /** Desktop sign-ins and a session that won't be kept, collected from the start. */
+        /** Sign-ins on other devices and a session that won't be kept, collected from the start. */
         val accountNotices: AccountNoticeStore? = null,
     ) {
         /**
@@ -664,7 +664,7 @@ object SemaphoreHost {
         telecom?.started(model)
         // Published with whatever the activity recorded meanwhile: a start that finished in the
         // background is suspended now, and `foregrounded` resumes it.
-        val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope, { model.account }) {
+        val accountNotices = AccountNoticeStore(store.notices, store.session, modelScope) {
             core.sessionStorage() == SessionStorage.UNAVAILABLE
         }
         val startedSession = Session(started, model, modelScope, events, network, connectivity, images, avatars, files, voice, gateway, incoming, viewerPictures, cues, telecom, uploads, accountNotices)

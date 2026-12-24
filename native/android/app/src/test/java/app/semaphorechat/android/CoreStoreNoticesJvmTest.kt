@@ -40,8 +40,8 @@ class CoreStoreNoticesJvmTest {
         val store = CoreStore(SemaphoreCore(Clock, Quiet), scope, pipe.events)
         try {
             val notice = async(start = CoroutineStart.UNDISPATCHED) { store.notices.first() }
-            pipe.onEvent(CoreEvent.DesktopSignedIn("203.0.113.7", 1_000))
-            assertEquals(CoreNotice.DesktopSignedIn("203.0.113.7", 1_000), withTimeout(15_000) { notice.await() })
+            pipe.onEvent(CoreEvent.DesktopSignedIn("u-me", "203.0.113.7", 1_000))
+            assertEquals(CoreNotice.DesktopSignedIn("u-me", "203.0.113.7", 1_000), withTimeout(15_000) { notice.await() })
         } finally {
             pipe.close()
             scope.cancel()

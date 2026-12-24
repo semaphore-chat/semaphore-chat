@@ -14,14 +14,14 @@ pub fn speed_label(speed: f32) -> String {
     format!("{speed}x")
 }
 
-/// The warning that a desktop app signed in to this account, from `ip_address` if the server
-/// knows it.
-pub fn desktop_sign_in(ip_address: Option<&str>) -> String {
+/// The warning that this account was signed in to on another device (a browser approval, by a
+/// desktop or Android app), from `ip_address` if the server knows it.
+pub fn new_sign_in(ip_address: Option<&str>) -> String {
     let from = ip_address
         .map(|ip| format!(" from {ip}"))
         .unwrap_or_default();
     format!(
-        "A desktop app signed in to your account{from}. If this wasn't you, change your password."
+        "Your account was signed in to on another device{from}. If this wasn't you, change your password."
     )
 }
 
@@ -87,14 +87,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_desktop_sign_in_names_the_address_only_when_known() {
+    fn a_new_sign_in_names_the_address_only_when_known() {
         assert_eq!(
-            desktop_sign_in(Some("203.0.113.7")),
-            "A desktop app signed in to your account from 203.0.113.7. If this wasn't you, change your password."
+            new_sign_in(Some("203.0.113.7")),
+            "Your account was signed in to on another device from 203.0.113.7. If this wasn't you, change your password."
         );
         assert_eq!(
-            desktop_sign_in(None),
-            "A desktop app signed in to your account. If this wasn't you, change your password."
+            new_sign_in(None),
+            "Your account was signed in to on another device. If this wasn't you, change your password."
         );
     }
 

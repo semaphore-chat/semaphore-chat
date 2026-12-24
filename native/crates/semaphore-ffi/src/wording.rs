@@ -43,10 +43,10 @@ pub fn speed_label(speed: f32) -> String {
     wording::speed_label(speed)
 }
 
-/// The warning that a desktop app signed in to this account.
+/// The warning that this account was signed in to on another device.
 #[uniffi::export]
-pub fn desktop_sign_in_warning(ip_address: Option<String>) -> String {
-    wording::desktop_sign_in(ip_address.as_deref())
+pub fn new_sign_in_warning(ip_address: Option<String>) -> String {
+    wording::new_sign_in(ip_address.as_deref())
 }
 
 /// Who removed a message and why; null when neither is known.
