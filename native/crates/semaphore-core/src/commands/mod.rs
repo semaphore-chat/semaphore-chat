@@ -959,6 +959,8 @@ impl State {
         visit: bool,
         mut hides_rows: bool,
     ) -> Step {
+        // The window first: one made here is numbered before this load, so it doesn't predate it.
+        self.window_entry(conversation);
         self.next_load += 1;
         let id = self.next_load;
         let window = self.window_entry(conversation);
