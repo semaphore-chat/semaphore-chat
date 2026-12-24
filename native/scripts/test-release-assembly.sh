@@ -71,6 +71,15 @@ assert all(a["arch"] == "x86_64" for a in artifacts if a["kind"] != "apk"), arti
 EOF
 ok "latest.json lists the 5 desktop files and the APK (kind apk, arch arm64)"
 
+python3 - "$release/latest.json" "$VERSION" "https://github.com/$REPO/releases/tag/$TAG" <<'EOF' || fail "the APK entry alone should carry the version and notes link"
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+for artifact in manifest["artifacts"]:
+    own = (artifact.get("version"), artifact.get("notes_url"))
+    assert own == ((sys.argv[2], sys.argv[3]) if artifact["kind"] == "apk" else (None, None)), artifact
+EOF
+ok "the APK entry has its own version and notes_url"
+
 assembled=("$release"/*.AppImage "$release"/*.deb "$release"/*.rpm "$release"/*.zip "$release"/*.exe "$release"/*.apk)
 python3 "$SCRIPTS/check-manifest.py" --base-url "$BASE" \
   --notes-url "https://github.com/$REPO/releases/tag/$TAG" "$release/latest.json" "${assembled[@]}"
@@ -116,6 +125,31 @@ json.dump(manifest, open(sys.argv[2], "w"), indent=2)
 EOF
 refuses "a manifest whose size doesn't match the zip" python3 "$SCRIPTS/check-manifest.py" \
   "$work/edited.json" "${assembled[@]}"
+# `apk_field <field> <json value>`: the manifest with that field of the APK entry replaced.
+apk_field() {
+  python3 - "$release/latest.json" "$work/edited.json" "$1" "$2" <<'EOF'
+import json, sys
+manifest = json.load(open(sys.argv[1]))
+[apk] = [a for a in manifest["artifacts"] if a["kind"] == "apk"]
+apk[sys.argv[3]] = json.loads(sys.argv[4])
+json.dump(manifest, open(sys.argv[2], "w"), indent=2)
+EOF
+}
+apk_field version '"v0.10.0"'
+refuses "a bad version on the APK entry" python3 "$SCRIPTS/check-manifest.py" \
+  "$work/edited.json" "${assembled[@]}"
+apk_field version '"99.0.0"'
+refuses "an APK entry whose version isn't its file's" python3 "$SCRIPTS/check-manifest.py" \
+  "$work/edited.json" "${assembled[@]}"
+apk_field version null
+refuses "an APK entry with no version" python3 "$SCRIPTS/check-manifest.py" \
+  "$work/edited.json" "${assembled[@]}"
+apk_field notes_url '"http://example.org/notes"'
+refuses "a plain-http notes_url on the APK entry" python3 "$SCRIPTS/check-manifest.py" \
+  "$work/edited.json" "${assembled[@]}"
+apk_field notes_url "\"https://github.com/$REPO/releases/tag/v0.9.0\""
+refuses "an APK entry linking another release's notes" python3 "$SCRIPTS/check-manifest.py" \
+  --notes-url "https://github.com/$REPO/releases/tag/$TAG" "$work/edited.json" "${assembled[@]}"
 
 echo "== sign with a throwaway key, verify"
 keys="$work/keys"

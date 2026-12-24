@@ -8,11 +8,13 @@ and version.rs), so a manifest every client would reject is never published: a s
 (no "v", no leading zeros), an https notes URL, at most one artifact of each kind and architecture
 with an https URL, a 64-hex SHA-256 and a positive size, and always the three Linux kinds; and
 each file's hash, size and name must match, with the files and the manifest naming the same kinds.
+An artifact's own "version" and "notes_url", when present, are held to the top-level rules; the
+APK must have a version, the one in its file name.
 
 Files are told apart by suffix: .AppImage, .deb, .rpm, .zip (windows-zip), .exe (windows-nsis) and
 .apk (apk, arm64).
 --base-url requires every artifact URL to be <url>/<file name>, --notes-url the notes link to be
-exactly <url>: the release workflow passes its tag's download and release-page URLs. Run by
+exactly <url> (an artifact's own too): the release workflow passes its tag's download and release-page URLs. Run by
 scripts/test-packages.sh (the Linux manifest), the release workflow and
 scripts/test-release-assembly.sh (the release's); standard library only.
 """
@@ -57,15 +59,23 @@ def fail(problem):
     sys.exit(f"{manifest_path}: {problem}")
 
 
+def check_version(version, what):
+    if not isinstance(version, str) or not SEMVER.fullmatch(version):
+        fail(f"{what} {version!r} is not a semantic version the updater accepts")
+
+
+def check_notes(notes, what):
+    if not isinstance(notes, str) or not notes.startswith("https://"):
+        fail(f"{what} {notes!r} is not an https URL")
+    if "--notes-url" in options and notes != options["--notes-url"]:
+        fail(f"{what} {notes!r} is not {options['--notes-url']!r}")
+
+
 if not isinstance(manifest.get("version"), str) or not manifest["version"]:
     fail("no version")
-if not SEMVER.match(manifest["version"]):
-    fail(f"version {manifest['version']!r} is not a semantic version the updater accepts")
+check_version(manifest["version"], "version")
 notes = manifest.get("notes_url")
-if not isinstance(notes, str) or not notes.startswith("https://"):
-    fail(f"notes_url {notes!r} is not an https URL")
-if "--notes-url" in options and notes != options["--notes-url"]:
-    fail(f"notes_url {notes!r} is not {options['--notes-url']!r}")
+check_notes(notes, "notes_url")
 artifacts = manifest.get("artifacts")
 if not isinstance(artifacts, list):
     fail("no artifacts")
@@ -87,6 +97,16 @@ for artifact in artifacts:
         fail(f"{kind} sha256 is not 64 lowercase hex digits")
     if not isinstance(artifact.get("size"), int) or artifact["size"] <= 0:
         fail(f"{kind} size {artifact.get('size')!r} is not a positive integer")
+    # Android decides by this version: one that isn't the APK's would offer the same file for ever.
+    if kind == "apk":
+        name = f"semaphore-chat-native-{artifact.get('version')}-android-arm64.apk"
+        if artifact.get("url", "").rsplit("/", 1)[-1] != name:
+            fail(f"apk url {artifact['url']!r} is not the file of its version, {name}")
+    # Optional elsewhere; null is the same as absent, as the updater reads it.
+    if artifact.get("version") is not None:
+        check_version(artifact["version"], f"{kind} version")
+    if artifact.get("notes_url") is not None:
+        check_notes(artifact["notes_url"], f"{kind} notes_url")
     by_kind[kind] = artifact
 missing = [kind for kind in REQUIRED if kind not in by_kind]
 if missing:

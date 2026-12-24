@@ -120,6 +120,7 @@ def main():
     if os.listdir(args.out):
         fail(f"{args.out} is not empty")
     base = f"https://github.com/{args.repo}/releases/download/{args.tag}"
+    notes_url = f"https://github.com/{args.repo}/releases/tag/{args.tag}"
     artifacts = []
     sums = []
     for kind in KINDS:
@@ -131,13 +132,16 @@ def main():
         size = os.path.getsize(target)
         sums.append(f"{digest}  {name}\n")
         print(f"  {kind:<13} {size:>10} bytes  {digest[:16]}...  {name}")
-        artifacts.append(
-            {"kind": kind, "arch": KINDS[kind][2], "url": f"{base}/{name}", "sha256": digest, "size": size}
-        )
+        artifact = {"kind": kind, "arch": KINDS[kind][2], "url": f"{base}/{name}", "sha256": digest, "size": size}
+        # The top-level version is the desktop's; Android reads the APK entry's own.
+        if kind == "apk":
+            artifact["version"] = version
+            artifact["notes_url"] = notes_url
+        artifacts.append(artifact)
 
     manifest = {
         "version": version,
-        "notes_url": f"https://github.com/{args.repo}/releases/tag/{args.tag}",
+        "notes_url": notes_url,
         "artifacts": artifacts,
     }
     # These bytes are what gets signed: written once, never reformatted afterwards.
