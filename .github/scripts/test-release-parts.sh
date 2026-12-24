@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Tests release-parts.sh (the `Parts:` line, in temporary git repositories with tags),
-# release-version.sh, the release notes of a partial release, and that no
+# release-version.sh, release-needs-build.sh, the release notes of a partial release, and that no
 # app crate depends on a crate that counts for the other app only.
 #
 #   .github/scripts/test-release-parts.sh
@@ -209,6 +209,34 @@ for bad in 'v1.2.3-rc.1' 'v1.2' 'v01.2.3' 'v1.2.3;echo x' $'v1.2.3\nversion=9'; 
   if version branch main "$bad"; then fail "input $bad was accepted"; fi
 done
 ok "anything else is refused, from a tag or an input"
+
+echo "== release-needs-build.sh"
+needs() {
+  local want="$1"; shift
+  [ "$(printf '%s\n' "$@" | "$SCRIPTS/release-needs-build.sh")" = "$want" ] || fail "needs-build $*: not $want"
+}
+needs false .github/scripts/release-notes.sh native/scripts/release-notes.sh backend/a
+needs false .github/scripts/combine-release.py native/scripts/update-feed.sh
+needs true .github/scripts/release-notes.sh .github/workflows/release.yml
+needs true native/packaging/windows/a
+needs true native/scripts/assemble-release.py
+needs true ""
+ok "script-only changes skip the build; anything else builds"
+listed="$(sed -n "/^  pull_request:/,/^concurrency:/s/^      - '\(.*\)'\$/\1/p" "$ROOT/.github/workflows/release.yml")"
+[ -n "$listed" ] || fail "no paths read from release.yml"
+while IFS= read -r path; do
+  path="${path/\*\*/a}"
+  # A listed path is either built or a script the fixture tests cover: it builds alone, and it
+  # still builds (or not) when a covered script changed too.
+  alone="$(echo "$path" | "$SCRIPTS/release-needs-build.sh")"
+  both="$(printf '%s\n' "$path" .github/scripts/x | "$SCRIPTS/release-needs-build.sh")"
+  case "$path" in
+    .github/scripts/* | native/scripts/release-notes.sh | native/scripts/update-feed.sh)
+      [ "$alone$both" = falsefalse ] || fail "$path: a covered script builds" ;;
+    *) [ "$alone$both" = truetrue ] || fail "$path is on neither list of release-needs-build.sh" ;;
+  esac
+done <<<"$listed"
+ok "every path release.yml starts on is classified"
 
 echo "== app crates"
 python3 -I - "$ROOT/native/crates" <<'PY'

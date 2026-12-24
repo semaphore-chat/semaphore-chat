@@ -23,7 +23,9 @@ name: Release
 # Dry runs: a pull request that touches the release plumbing, and every manual dispatch, build
 # what the release would ship, sign with throwaway keys, use no secret, create no tag or release,
 # and upload the whole release (its assets and notes.md) as the workflow artifact
-# `release-<version>`. A pull request builds the next minor version after the newest v* tag. Publishing is by tag push only:
+# `release-<version>`. A pull request builds the next minor version after the newest v* tag; one
+# that changes only the notes, parts, combine or feed scripts builds no app
+# (.github/scripts/release-needs-build.sh). Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
 # Tags are plain vX.Y.Z: a pre-release tag (v1.0.0-rc.1) still gets images and the chart from
 # docker-publish.yml and helm-publish.yml, but this workflow refuses it, so no GitHub release.
@@ -48,6 +50,7 @@ on:
       - '.github/scripts/test-combine-release.sh'
       - '.github/scripts/release-parts.sh'
       - '.github/scripts/release-version.sh'
+      - '.github/scripts/release-needs-build.sh'
       - '.github/scripts/test-release-parts.sh'
       - 'native/scripts/assemble-release.py'
       - 'native/scripts/release-notes.sh'
@@ -84,6 +87,7 @@ jobs:
       server_tag: ${{ steps.parts.outputs.server_tag }}
       desktop_tag: ${{ steps.parts.outputs.desktop_tag }}
       android_tag: ${{ steps.parts.outputs.android_tag }}
+      build: ${{ steps.build.outputs.build }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -162,11 +166,24 @@ jobs:
             echo "$parts"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Whether a dry run needs to build the apps
+        id: build
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          build=true
+          if [ "$EVENT" = pull_request ]; then
+            # HEAD is the PR's merge commit, HEAD^1 its base.
+            changed="$(git -c core.quotePath=false diff --no-renames --name-only HEAD^1 HEAD)"
+            build="$(.github/scripts/release-needs-build.sh <<<"$changed")"
+          fi
+          echo "build=$build" >> "$GITHUB_OUTPUT"
 
   native:
     name: Native
     needs: prepare
-    if: needs.prepare.outputs.apps == 'true'
+    if: needs.prepare.outputs.apps == 'true' && needs.prepare.outputs.build == 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/native-build-release.yml
@@ -183,14 +200,15 @@ jobs:
       ANDROID_KEY_PASSWORD: ${{ needs.prepare.outputs.publish == 'true' && secrets.ANDROID_KEY_PASSWORD || '' }}
 
   # Read-only: turns the native build into exactly the release's assets and its body. It runs when
-  # the native build succeeded, or was skipped on purpose (no app in this release). A failed or cancelled native build never gets here.
+  # the native build succeeded, or was skipped on purpose (no app in this release, or a dry run of
+  # a script-only change). A failed or cancelled native build never gets here.
   assemble:
     name: Assemble the release
     needs: [prepare, native]
     if: >-
       !cancelled() && needs.prepare.result == 'success' &&
       (needs.native.result == 'success' || (needs.native.result == 'skipped' &&
-      needs.prepare.outputs.apps == 'false'))
+      (needs.prepare.outputs.apps == 'false' || needs.prepare.outputs.build == 'false')))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
