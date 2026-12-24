@@ -379,9 +379,9 @@ internal fun WideLounge(
     selectedChannelId: String? = null,
     phonePane: PhonePane = PhonePane.Left,
     callSlot: (@Composable () -> Unit)? = null,
-    centre: (@Composable () -> Unit)? = null,
     right: (@Composable () -> Unit)? = null,
     rightLabel: String = "",
+    centre: (@Composable () -> Unit)? = null,
 ) = LoungeScreen(
     Load.Ready(COMMUNITIES), home, false, "", ignore, ignore, none, none, ignore, none,
     onOpenMembers = none,
