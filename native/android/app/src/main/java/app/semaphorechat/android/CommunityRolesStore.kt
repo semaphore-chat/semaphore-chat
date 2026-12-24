@@ -20,7 +20,6 @@ import app.semaphorechat.android.screens.RoleText
 import app.semaphorechat.android.screens.RolesInfo
 import app.semaphorechat.android.screens.RolesPageModel
 import app.semaphorechat.android.screens.StoredDisplay
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.movedRoleOrder
 import app.semaphorechat.android.screens.permissionGroups
 import app.semaphorechat.android.screens.roleBlockReason
@@ -124,7 +123,7 @@ private fun colourChange(changed: Boolean, colour: String?): ColourChange = when
 data class RolesRead(val list: Load<RolesInfo>, val failure: String? = null)
 
 /** Core's failed read of the roles, in words, or null. */
-fun rolesFailure(view: RolesView): String? = (view.state as? LoadState.Failed)?.error?.let { errorText(it.code, it.message) }
+fun rolesFailure(view: RolesView): String? = (view.state as? LoadState.Failed)?.error?.let { viewErrorText(it) }
 
 /** Core's roles as the settings name them: what is known is shown, a failure only with nothing. */
 fun rolesInfo(view: RolesView): Load<RolesInfo> {
@@ -136,7 +135,7 @@ fun rolesInfo(view: RolesView): Load<RolesInfo> {
         canResetDefaults = view.canResetDefaults,
     )
     return when (val state = view.state) {
-        is LoadState.Failed -> if (view.roles.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(info)
+        is LoadState.Failed -> if (view.roles.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(info)
         LoadState.Loading -> if (view.roles.isEmpty()) Load.Loading else Load.Ready(info)
         LoadState.Ready -> Load.Ready(info)
     }

@@ -18,7 +18,6 @@ import app.semaphorechat.android.screens.ModerationPageModel
 import app.semaphorechat.android.screens.ModerationSettingsText
 import app.semaphorechat.android.screens.ModerationTab
 import app.semaphorechat.android.screens.TimeoutItem
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.moderationTabs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,7 +71,7 @@ private fun person(user: UserView) = ModPerson(user.id, user.displayName?.takeIf
 
 /** What is known is shown; a failure only with nothing to show. */
 private fun <T> listLoad(state: LoadState, rows: List<T>): Load<List<T>> = when (state) {
-    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(rows)
+    is LoadState.Failed -> if (rows.isEmpty()) Load.Failed(viewErrorText(state.error)) else Load.Ready(rows)
     LoadState.Loading -> if (rows.isEmpty()) Load.Loading else Load.Ready(rows)
     LoadState.Ready -> Load.Ready(rows)
 }

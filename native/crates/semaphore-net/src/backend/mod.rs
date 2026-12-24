@@ -35,7 +35,8 @@ use std::sync::{Arc, Mutex, MutexGuard, mpsc};
 
 use futures_util::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue, USER_AGENT};
-use semaphore_api::{ByteStream, Client, Error, ResponseValue, from_progenitor};
+use semaphore_api::error::from_progenitor_without_page;
+use semaphore_api::{ByteStream, Client, Error, ResponseValue};
 use semaphore_core::backend::{BackendError, BackendResult, SessionStorage};
 use semaphore_core::platform::{CoreError, SecretStore};
 use semaphore_wire::enums::ErrorCode;
@@ -322,7 +323,8 @@ fn timed_out(message: &str) -> BackendError {
 }
 
 async fn convert(error: Error<()>) -> BackendError {
-    let error = from_progenitor(error).await;
+    // A body that isn't the server's own error (a proxy's HTML page) is nothing to show.
+    let error = from_progenitor_without_page(error).await;
     BackendError {
         status: error.status,
         code: error.code,

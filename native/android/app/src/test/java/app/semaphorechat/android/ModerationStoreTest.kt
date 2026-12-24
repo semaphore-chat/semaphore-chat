@@ -249,7 +249,7 @@ class ModerationStoreTest {
         core.gate!!.complete(Unit)
         runCurrent()
         val failed = store.dialog.value!!.model
-        assertEquals("FORBIDDEN (403): Missing permissions", failed.error)
+        assertEquals("Missing permissions", failed.error)
         assertTrue(!failed.busy)
         // The same button tries again.
         core.fails = null

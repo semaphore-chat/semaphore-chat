@@ -12,8 +12,15 @@ use semaphore_core::model::{
     ScreenShareRequest, ShareTracks, UserView, VideoDemand, VideoTrackView, VoiceStatus, VoiceView,
     WatchedStream,
 };
-use semaphore_core::platform::{CoreError, MediaEngine, ScreenShareStarted};
+use semaphore_core::platform::{CoreError, MediaEngine, MicStart, ScreenShareStarted};
 use std::sync::Arc;
+
+#[uniffi::remote(Record)]
+pub struct MicStart {
+    pub muted: bool,
+    pub deafened: bool,
+    pub room_muted: bool,
+}
 
 /// Why a host's voice engine couldn't do what core asked. A callback can't return core's
 /// `CoreError` (it is a remote type), so this is the error it returns instead, mapped into core's
@@ -66,6 +73,13 @@ pub trait MediaEngineHost: Send + Sync {
     fn set_muted(&self, muted: bool) -> Result<(), MediaError>;
     /// Deafening mutes the mic too. Undeafening restores what the mic was.
     fn set_deafened(&self, deafened: bool) -> Result<(), MediaError>;
+    /// Mutes for the room, not the user; see core's `MediaEngine::set_room_muted`.
+    fn set_room_muted(&self) -> Result<(), MediaError>;
+    /// What the call about to `connect` (numbered `call`) starts its mic as; see core's
+    /// `MediaEngine::start_with`.
+    fn start_with(&self, call: u64, start: MicStart) -> Result<(), MediaError>;
+    /// The network came or went, or the phone woke; see core's `MediaEngine`.
+    fn connectivity_changed(&self, available: bool) -> Result<(), MediaError>;
     /// Replaces what's on screen. An SDK that chooses layers by itself can use this for pausing
     /// alone.
     fn set_video_demands(&self, demands: Vec<VideoDemand>) -> Result<(), MediaError>;
@@ -179,6 +193,9 @@ pub struct MediaReport {
     /// The mic is muted: the voice bar's mute button.
     pub muted: bool,
     pub deafened: bool,
+    /// The room muted the mic (a moderator, or no right to speak) and the user hasn't unmuted
+    /// since: a retry of the call starts muted the same way.
+    pub room_muted: bool,
     /// Everyone in the call, the local participant first: their own speaking, camera and screen
     /// share are in their entry like anyone else's.
     pub participants: Vec<MediaParticipant>,
@@ -242,6 +259,7 @@ impl MediaReport {
             status,
             muted: self.muted,
             deafened: self.deafened,
+            server_muted: self.room_muted,
             participants: self
                 .participants
                 .into_iter()
@@ -306,6 +324,21 @@ impl MediaEngine for ForeignMedia {
 
     fn set_deafened(&self, deafened: bool) {
         logged("set_deafened", self.0.set_deafened(deafened));
+    }
+
+    fn set_room_muted(&self) {
+        logged("set_room_muted", self.0.set_room_muted());
+    }
+
+    fn start_with(&self, call: u64, start: MicStart) {
+        logged("start_with", self.0.start_with(call, start));
+    }
+
+    fn connectivity_changed(&self, available: bool) {
+        logged(
+            "connectivity_changed",
+            self.0.connectivity_changed(available),
+        );
     }
 
     fn set_video_demands(&self, demands: Vec<VideoDemand>) {
@@ -423,6 +456,7 @@ mod tests {
         NotifyBackend, OnboardingBackend, ReplayBackend, RolesBackend, SearchBackend,
         SessionBackend, SocialBackend, SoundboardBackend, ThreadsBackend, VoiceBackend,
     };
+    use semaphore_core::lifecycle::NetworkState;
     use semaphore_core::model::{ConnectionQuality, LocalShare};
     use semaphore_core::platform::{Clock, CoreEvent, EventSink};
     use semaphore_core::realtime::{Realtime, RealtimeError};
@@ -453,6 +487,8 @@ mod tests {
         stops: Mutex<u32>,
         /// Each `set_watched_streams`.
         watched: Mutex<Vec<Vec<WatchedStream>>>,
+        /// `start_with`, `set_room_muted` and `connectivity_changed`, in order.
+        told: Mutex<Vec<String>>,
     }
 
     #[async_trait]
@@ -489,6 +525,27 @@ mod tests {
 
         fn set_deafened(&self, deafened: bool) -> Result<(), MediaError> {
             self.deafened.lock().unwrap().push(deafened);
+            Ok(())
+        }
+
+        fn set_room_muted(&self) -> Result<(), MediaError> {
+            self.told.lock().unwrap().push("room muted".into());
+            Ok(())
+        }
+
+        fn start_with(&self, call: u64, start: MicStart) -> Result<(), MediaError> {
+            self.told.lock().unwrap().push(format!(
+                "start {call} muted={} deafened={} room_muted={}",
+                start.muted, start.deafened, start.room_muted
+            ));
+            Ok(())
+        }
+
+        fn connectivity_changed(&self, available: bool) -> Result<(), MediaError> {
+            self.told
+                .lock()
+                .unwrap()
+                .push(format!("network {available}"));
             Ok(())
         }
 
@@ -975,6 +1032,7 @@ mod tests {
             status: MediaStatus::Connected,
             muted: false,
             deafened: false,
+            room_muted: false,
             participants,
             local: MediaLocal {
                 camera_on: true,
@@ -1001,8 +1059,10 @@ mod tests {
                 connects,
                 vec![("wss://livekit.test".to_owned(), "token-1".to_owned(), 1)]
             );
-            assert_eq!(*host.deafened.lock().unwrap(), vec![false]);
-            assert_eq!(*host.muted.lock().unwrap(), vec![false]);
+            assert_eq!(
+                *host.told.lock().unwrap(),
+                ["start 1 muted=false deafened=false room_muted=false"]
+            );
 
             // The engine's report shows in the view a UI reads.
             let mut report = connected(vec![participant("me")]);
@@ -1034,6 +1094,62 @@ mod tests {
                 Some("share-video")
             );
         });
+    }
+
+    /// A retry of a call the room muted says so to the host, apart from the user's own mute.
+    #[test]
+    fn a_retry_after_a_room_mute_reaches_the_host_as_the_rooms() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost::default());
+            let core = core_over(host.clone());
+            core.sign_in("http://server".into(), "me".into(), "pw".into())
+                .await
+                .unwrap();
+            core.join_voice("chan".into()).await.unwrap();
+            let muted = MediaReport {
+                muted: true,
+                room_muted: true,
+                ..connected(vec![participant("me")])
+            };
+            core.ingest_media_report(1, muted.clone());
+            core.ingest_media_report(
+                1,
+                MediaReport {
+                    status: MediaStatus::Disconnected { reason: None },
+                    ..muted
+                },
+            );
+            let options = core.voice().ended.expect("offers Retry").options;
+            host.told.lock().unwrap().clear();
+
+            core.join_voice_with("chan".into(), options).await.unwrap();
+
+            assert_eq!(
+                *host.told.lock().unwrap(),
+                ["start 2 muted=false deafened=false room_muted=true"]
+            );
+        });
+    }
+
+    #[test]
+    fn the_network_coming_and_going_reaches_the_host() {
+        runtime().block_on(async {
+            let host = Arc::new(RecordingHost::default());
+            let core = core_over(host.clone());
+            core.network_changed(NetworkState::Unavailable);
+            core.network_changed(NetworkState::Available);
+            assert_eq!(
+                *host.told.lock().unwrap(),
+                ["network false", "network true"]
+            );
+        });
+    }
+
+    #[test]
+    fn a_room_mute_reaches_the_host() {
+        let host = Arc::new(RecordingHost::default());
+        ForeignMedia::new(host.clone()).set_room_muted();
+        assert_eq!(*host.told.lock().unwrap(), ["room muted"]);
     }
 
     /// Watch and Stop watching reach the host's engine through core, in order.
@@ -1107,6 +1223,7 @@ mod tests {
             status: MediaStatus::Connected,
             muted: false,
             deafened: false,
+            room_muted: false,
             participants: vec![],
             local: MediaLocal {
                 may_speak: true,
@@ -1322,6 +1439,7 @@ mod tests {
                     },
                     muted: false,
                     deafened: false,
+                    room_muted: false,
                     participants: Vec::new(),
                     local: MediaLocal::default(),
                 })),

@@ -20,7 +20,6 @@ import app.semaphorechat.android.screens.ResetState
 import app.semaphorechat.android.screens.ResetText
 import app.semaphorechat.android.screens.Route
 import app.semaphorechat.android.screens.ServerSummary
-import app.semaphorechat.android.screens.errorText
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -159,7 +158,7 @@ internal fun BrowserSignInView.toScreen(): BrowserSignIn = when (this) {
     is BrowserSignInView.Failed -> when (val reason = reason) {
         BrowserSignInFailure.Denied -> BrowserSignIn.Failed(BrowserSignInText.DENIED, cancelled = true)
         BrowserSignInFailure.TimedOut -> BrowserSignIn.Failed(BrowserSignInText.TIMED_OUT)
-        is BrowserSignInFailure.Refused -> BrowserSignIn.Failed(errorText(reason.error.code, reason.error.message))
+        is BrowserSignInFailure.Refused -> BrowserSignIn.Failed(viewErrorText(reason.error))
         is BrowserSignInFailure.ListenFailed -> BrowserSignIn.Failed(BrowserSignInText.FAILED)
         BrowserSignInFailure.NotOffered -> BrowserSignIn.Failed(BrowserSignInText.NOT_OFFERED)
     }
