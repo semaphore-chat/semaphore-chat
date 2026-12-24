@@ -103,6 +103,7 @@ val PUSH_HELP_STORIES: List<Story> = listOf(
     Story("push-setup-connecting-stalled", content = setup(Load.Ready(SetupStage.Connecting("ntfy")), stalled = true)),
     Story("push-setup-done", content = setup(Load.Ready(SetupStage.Done("ntfy")))),
     Story("push-setup-no-server-push", content = setup(Load.Ready(SetupStage.NoServerPush))),
+    Story("push-setup-account-off", content = setup(Load.Ready(SetupStage.AccountOff))),
     Story("push-setup-loading", content = setup(Load.Loading)),
     Story(
         "push-troubleshoot-running",
