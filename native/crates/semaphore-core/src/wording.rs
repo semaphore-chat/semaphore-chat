@@ -1,15 +1,13 @@
 //! Words and formats both native apps show, so that they can't differ.
 
+use crate::model::ErrorView;
+
 /// An invite that reached its maximum number of uses.
 pub const USED_UP: &str = "Used up";
 
-pub const SERVER_ERROR: &str = "The server answered with an error. Try again in a moment.";
-const UNREACHABLE: &str = "Can't reach the server. Check your connection and try again.";
-const UNTRUSTED: &str = "This device doesn't trust the server's certificate.";
-
 /// The code, status and message of a failed backend call, as `BackendError` prints it
 /// (`FORBIDDEN (403): Missing permission`); `None` for any other text.
-pub(crate) fn backend_parts(text: &str) -> Option<(&str, u16, &str)> {
+fn backend_parts(text: &str) -> Option<(&str, u16, &str)> {
     let (code, rest) = text.split_once(" (")?;
     if code.is_empty() || !code.bytes().all(|b| b.is_ascii_uppercase() || b == b'_') {
         return None;
@@ -32,12 +30,21 @@ pub fn shown_failure(text: &str) -> Option<&str> {
     (!words.trim().is_empty()).then_some(words)
 }
 
-/// The line for a failed call with client or server code `code` and nothing of its own to show.
-pub(crate) fn failure_line(code: &str) -> &'static str {
-    match code {
-        "CLIENT_UNREACHABLE" => UNREACHABLE,
-        "CLIENT_TLS" => UNTRUSTED,
-        _ => SERVER_ERROR,
+/// A failed read's `ErrorView`, with a flattened backend failure taken apart again: the server's
+/// code, and its words without the code and status. A 500's words say nothing, so they're left out
+/// for the caller's own line. Anything else is as it was.
+pub fn explained(view: ErrorView) -> ErrorView {
+    let Some((code, status, words)) = backend_parts(&view.message) else {
+        return view;
+    };
+    ErrorView {
+        code: code.into(),
+        message: if status == 500 {
+            String::new()
+        } else {
+            words.into()
+        },
+        ..view
     }
 }
 
@@ -100,6 +107,30 @@ mod tests {
         ] {
             assert_eq!(shown_failure(raw), None, "{raw}");
         }
+    }
+
+    #[test]
+    fn a_failed_reads_view_loses_its_prefix() {
+        let view = |message: &str| ErrorView {
+            code: "FAILED".into(),
+            message: message.into(),
+            retryable: true,
+            retry_after_ms: None,
+        };
+        let shown = |message: &str| {
+            let out = explained(view(message));
+            (out.code, out.message)
+        };
+        let of = |code: &str, message: &str| (code.to_owned(), message.to_owned());
+        assert_eq!(
+            shown("INTERNAL_SERVER_ERROR (500): Internal server error"),
+            of("INTERNAL_SERVER_ERROR", "")
+        );
+        assert_eq!(
+            shown("SERVICE_UNAVAILABLE (503): GIF search is not configured"),
+            of("SERVICE_UNAVAILABLE", "GIF search is not configured")
+        );
+        assert_eq!(shown("the room refused"), of("FAILED", "the room refused"));
     }
 
     #[test]

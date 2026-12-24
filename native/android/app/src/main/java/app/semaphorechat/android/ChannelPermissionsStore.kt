@@ -25,7 +25,6 @@ import app.semaphorechat.android.screens.PresetRole
 import app.semaphorechat.android.screens.ViewRoleRow
 import app.semaphorechat.android.screens.canTurnOffAttach
 import app.semaphorechat.android.screens.choosePreset
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.presetBlock
 import app.semaphorechat.android.screens.togglePoster
 import kotlinx.coroutines.CoroutineScope
@@ -87,7 +86,7 @@ class CoreChannelPermissions(private val core: SemaphoreCoreInterface) : Channel
         val states = listOf(view.state) + others
         val failed = states.firstNotNullOfOrNull { it as? LoadState.Failed }
         val load = when {
-            failed != null -> Load.Failed(errorText(failed.error.code, failed.error.message))
+            failed != null -> Load.Failed(viewErrorText(failed.error))
             states.any { it == LoadState.Loading } -> Load.Loading
             else -> Load.Ready(view)
         }

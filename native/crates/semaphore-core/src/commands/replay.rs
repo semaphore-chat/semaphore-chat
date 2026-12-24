@@ -7,7 +7,6 @@
 //! started again for the same share; `egressSegmentsReady` reads the session again. The start
 //! itself is in `State::w4_replay` (`calls.rs`).
 
-use super::core_error_view;
 use crate::backend::BackendError;
 use crate::cache::keys;
 use crate::client::{Core, State};
@@ -774,7 +773,12 @@ impl Core {
             }
             state.w4.clips_busy.retain(|busy| busy != clip_id);
             if let Err(error) = &result {
-                state.w4.clips_error = Some(core_error_view(error));
+                state.w4.clips_error = Some(ErrorView {
+                    code: "FAILED".into(),
+                    message: error.to_string(),
+                    retryable: true,
+                    retry_after_ms: None,
+                });
             }
             state.view_changed(ViewKey::Clips);
         });

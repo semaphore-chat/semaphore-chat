@@ -20,7 +20,6 @@ import app.semaphorechat.android.screens.RoleChange
 import app.semaphorechat.android.screens.RoleHolderRow
 import app.semaphorechat.android.screens.RoleMembersModel
 import app.semaphorechat.android.screens.RolesInfo
-import app.semaphorechat.android.screens.errorText
 import app.semaphorechat.android.screens.matchPeople
 import app.semaphorechat.android.screens.memberRoleRows
 import app.semaphorechat.android.screens.personRow
@@ -59,11 +58,11 @@ data class MemberRolesRead(val info: Load<MemberRolesInfo>, val failure: String?
 /** A read of a role's holders, and core's last read failing ([failure]) even with people still shown. */
 data class HoldersRead(val people: Load<List<PersonRow>>, val failure: String? = null)
 
-private fun failed(state: LoadState): String? = (state as? LoadState.Failed)?.error?.let { errorText(it.code, it.message) }
+private fun failed(state: LoadState): String? = (state as? LoadState.Failed)?.error?.let { viewErrorText(it) }
 
 private fun <T> shown(state: LoadState, value: T, empty: Boolean): Load<T> = when (state) {
     LoadState.Ready -> Load.Ready(value)
-    is LoadState.Failed -> if (empty) Load.Failed(errorText(state.error.code, state.error.message)) else Load.Ready(value)
+    is LoadState.Failed -> if (empty) Load.Failed(viewErrorText(state.error)) else Load.Ready(value)
     LoadState.Loading -> if (empty) Load.Loading else Load.Ready(value)
 }
 

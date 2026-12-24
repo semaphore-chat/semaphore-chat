@@ -7,7 +7,10 @@
 
 package app.semaphorechat.android
 
+import app.semaphorechat.android.screens.errorText
 import uniffi.semaphore.CoreException
+import uniffi.semaphore.ErrorView
+import uniffi.semaphore.explainedError
 import uniffi.semaphore.shownFailure
 
 /**
@@ -24,3 +27,10 @@ internal fun failureText(failure: CoreException, fallback: String): String {
     }
     return message?.takeIf { it.isNotBlank() } ?: fallback
 }
+
+/**
+ * A failed read's line: [errorText] on the server's code and words, which core's view carries
+ * together in one message ("FORBIDDEN (403): ...").
+ */
+internal fun viewErrorText(error: ErrorView): String =
+    explainedError(error).let { errorText(it.code, it.message) }
