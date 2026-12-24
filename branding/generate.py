@@ -187,29 +187,6 @@ def _ico_with_png_256(data: bytes, png256: bytes) -> bytes:
     return header + directory + blobs
 
 
-def icns_bytes(src: Sources) -> bytes:
-    """A macOS .icns with PNG entries (16 to 1024 px), written by hand: the format is a list of
-    (type, length, PNG) records after an 'icns' header."""
-    types = [
-        (b"icp4", 16),
-        (b"icp5", 32),
-        (b"icp6", 64),
-        (b"ic07", 128),
-        (b"ic08", 256),
-        (b"ic09", 512),
-        (b"ic10", 1024),
-        (b"ic11", 32),
-        (b"ic12", 64),
-        (b"ic13", 256),
-        (b"ic14", 512),
-    ]
-    body = b""
-    for kind, size in types:
-        png = png_bytes(src.mark_at(size))
-        body += kind + (8 + len(png)).to_bytes(4, "big") + png
-    return b"icns" + (8 + len(body)).to_bytes(4, "big") + body
-
-
 def adaptive_xml() -> str:
     return (
         '<?xml version="1.0" encoding="utf-8"?>\n'
@@ -301,14 +278,9 @@ def assets(src: Sources) -> dict[str, bytes]:
     for size in HICOLOR_SIZES:
         png(f"native/packaging/linux/icons/{size}x{size}.png", src.mark_at(size))
 
-    # Windows: the exe's icon resource and the NSIS installer; Electron's installer uses the same.
+    # Windows: the exe's icon resource and the NSIS installer.
     ico = ico_bytes(src, WINDOWS_ICO_SIZES)
     files["native/packaging/windows/semaphore-chat.ico"] = ico
-    files["frontend/build/icon.ico"] = ico
-
-    # Electron.
-    png("frontend/build/icon.png", src.mark_at(512))
-    files["frontend/build/icon.icns"] = icns_bytes(src)
 
     # Web app.
     public = "frontend/public"

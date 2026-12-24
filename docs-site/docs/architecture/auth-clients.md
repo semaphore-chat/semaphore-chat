@@ -110,8 +110,7 @@ rely on it:
   there. Chromium does neither. `frontend/e2e/auth-token-delivery.spec.ts` pins
   this per browser. `Origin: null` passes the check for `electron`, in case
   builds in the field send it; the current packaged app sends no `Origin` at
-  all, and `Sec-Fetch-Site: cross-site` where fetch metadata is sent
-  (`frontend/scripts/electron-smoke/smoke.ts` pins that).
+  all, and `Sec-Fetch-Site: cross-site` where fetch metadata is sent.
 - `Sec-Fetch-Site` catches that case only where browsers send it: HTTPS and
   localhost. On an instance served over plain HTTP, Firefox page script gets
   past the check.

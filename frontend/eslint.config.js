@@ -281,10 +281,10 @@ export default tseslint.config(
       'no-restricted-imports': ['error', { patterns: [reducerStepPattern] }],
     },
   },
-  // Exempt Electron main/preload and service worker from no-console
+  // Exempt the service worker and the logger from no-console
   // (these run outside the browser app context where the logger utility is unavailable)
   {
-    files: ['electron/**/*.ts', 'src/sw-custom.ts', 'src/utils/logger.ts'],
+    files: ['src/sw-custom.ts', 'src/utils/logger.ts'],
     rules: {
       'no-console': 'off',
     },

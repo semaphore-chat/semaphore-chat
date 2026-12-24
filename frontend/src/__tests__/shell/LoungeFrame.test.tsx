@@ -18,7 +18,6 @@ import { RoomContext } from '../../contexts/RoomContextDef';
 import { IncomingCallProvider } from '../../contexts/IncomingCallContext';
 import { useNotification } from '../../contexts/NotificationContext';
 import { VoiceActionType, useVoiceDispatch } from '../../contexts/VoiceContext';
-import { SecureStorageWarning } from '../../components/Electron/SecureStorageWarning';
 import { createFakeElectronAPI, emitOnSubscribe } from '../test-utils/fakeElectronAPI';
 import { connectAppUpdates } from '../../data/appUpdate';
 import { forgetAllAnnouncements } from '../../shell/bannerMemory';
@@ -568,18 +567,6 @@ describe('the global chrome while the new shell is shown', () => {
     await go('/__lounge');
     await screen.findByRole('heading', { name: 'New design preview' });
     expect(counts()).toEqual(bare);
-  });
-});
-
-describe('a notice raised at sign-in (I1)', () => {
-  it('the secure-storage warning raised at sign-in shows on a Lounge start route', async () => {
-    localStorage.setItem('semaphore:secureStorageWarningPending', 'true');
-    renderFrame('/__lounge', { extra: <SecureStorageWarning />, electron: createFakeElectronAPI() });
-    await screen.findByRole('heading', { name: 'New design preview' });
-    expect(
-      await screen.findByText(/Secure credential storage is unavailable/, { selector: '[data-kit-toast-region] *' }),
-    ).toBeInTheDocument();
-    localStorage.clear();
   });
 });
 

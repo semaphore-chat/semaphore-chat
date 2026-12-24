@@ -1,8 +1,6 @@
 {
   "name": "semaphore-chat",
-  "productName": "Semaphore Chat",
   "description": "Self-hosted voice and text chat",
-  "main": "electron/dist/main.cjs",
   "private": true,
   "license": "AGPL-3.0-only",
   "version": "0.0.1",
@@ -16,29 +14,11 @@
   },
   "type": "module",
   "scripts": {
-    "clean": "rimraf dist electron/dist release",
+    "clean": "rimraf dist",
     "build": "vite build",
     "build:analyze": "cross-env ANALYZE=true vite build",
-    "build-electron": "tsc --project electron/tsconfig.electron.json && node -e \"const fs=require('fs');fs.renameSync('electron/dist/main.js','electron/dist/main.cjs');fs.writeFileSync('electron/dist/package.json',JSON.stringify({type:'commonjs'}))\"",
-    "build-preload": "tsc electron/preload.ts --outDir electron/dist --module commonjs --target es2020 --esModuleInterop --skipLibCheck && node -e \"require('fs').renameSync('electron/dist/preload.js','electron/dist/preload.cjs')\"",
-    "build:all": "pnpm run clean && pnpm run build && pnpm run build-electron && pnpm run build-preload && pnpm run verify-electron-build",
-    "verify-electron-build": "node -e \"const fs=require('fs');JSON.parse(fs.readFileSync('electron/dist/package.json','utf8'));for(const f of ['main.cjs','preload.cjs','package.json'])if(!fs.existsSync('electron/dist/'+f))throw new Error('missing electron/dist/'+f);console.log('electron build artifacts OK')\"",
     "build:renderer": "vite build",
-    "package": "pnpm run build:all && electron-builder --dir",
-    "build:win": "pnpm run build:all && electron-builder --win",
-    "build:mac": "pnpm run build:all && electron-builder --mac",
-    "electron-builder:linux": "electron-builder -c.productName=semaphore-chat --linux",
-    "build:linux": "pnpm run build:all && pnpm run electron-builder:linux",
-    "build:linux:appimage": "pnpm run build:all && pnpm run electron-builder:linux AppImage",
-    "build:linux:deb": "pnpm run build:all && pnpm run electron-builder:linux deb",
-    "build:linux:rpm": "pnpm run build:all && pnpm run electron-builder:linux rpm",
-    "build:all-platforms": "pnpm run build:all && electron-builder --win --mac && pnpm run electron-builder:linux",
-    "release": "pnpm run build:all && electron-builder --publish always",
-    "docker:build:win": "docker run --rm -v \"$(pwd)/..\":/project -v ~/.cache/electron:/root/.cache/electron -v ~/.cache/electron-builder:/root/.cache/electron-builder -w /project electronuserland/builder:wine /bin/bash -c 'pnpm install --frozen-lockfile && cd frontend && pnpm exec openapi-ts && pnpm run build:win'",
-    "docker:build:linux": "docker run --rm -v \"$(pwd)/..\":/project -v ~/.cache/electron:/root/.cache/electron -v ~/.cache/electron-builder:/root/.cache/electron-builder -w /project electronuserland/builder /bin/bash -c 'pnpm install --frozen-lockfile && cd frontend && pnpm exec openapi-ts && pnpm run build:linux'",
     "dev": "vite --host 0.0.0.0",
-    "start": "pnpm run build-electron && pnpm run build-preload && electron .",
-    "electron-dev": "concurrently -k \"cross-env NODE_ENV=development vite --host 127.0.0.1 --port 5173 --strictPort\" \"wait-on http://127.0.0.1:5173 && pnpm run build-electron && pnpm run build-preload && cross-env NODE_ENV=development electron .\"",
     "type-check": "tsc -b",
     "lint": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0",
     "lint:fix": "eslint . --ext ts,tsx --report-unused-disable-directives --max-warnings 0 --fix",
@@ -65,10 +45,7 @@
   },
   "dependencies": {
     "@fontsource/bricolage-grotesque": "5.3.0",
-    "@fontsource/figtree": "5.3.0",
-    "electron-audio-loopback": "^1.0.6",
-    "electron-log": "5.4.4",
-    "electron-updater": "^6.8.9"
+    "@fontsource/figtree": "5.3.0"
   },
   "devDependencies": {
     "@emotion/react": "^11.14.0",
@@ -90,15 +67,11 @@
     "@types/node": "^24.19.5",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@types/semver": "^7.8.0",
     "@vitejs/plugin-react": "^6.3.1",
     "@vitest/coverage-v8": "^5.1.2",
     "axios": "^1.22.0",
-    "concurrently": "^10.1.0",
     "cross-env": "^10.1.0",
     "date-fns": "^4.4.0",
-    "electron": "44.13.3",
-    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "eslint-plugin-jsx-a11y": "^6.10.2",
@@ -123,7 +96,6 @@
     "vite-plugin-pwa": "^1.3.0",
     "virtua": "^0.56.0",
     "vitest": "^5.1.2",
-    "vitest-axe": "^0.1.0",
-    "wait-on": "^9.5.1"
+    "vitest-axe": "^0.1.0"
   }
 }
