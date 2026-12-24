@@ -19,6 +19,7 @@ import app.semaphorechat.android.screens.DesktopSignInNotice
 import app.semaphorechat.android.screens.ShellConnectionLine
 import app.semaphorechat.android.screens.SignInNotSavedNotice
 import app.semaphorechat.android.screens.TopChromeLayout
+import app.semaphorechat.android.screens.settledConnection
 import app.semaphorechat.android.screens.shellConnection
 import app.semaphorechat.android.screens.updateRowShown
 import uniffi.semaphore.SessionState
@@ -105,7 +106,7 @@ internal fun TopChromeHost(
         if (!callInSlot && callBarVisible(route, current) && current != null) {
             CallBarRow(current, model, voice, onMute)
         }
-        ShellConnectionLine(shellConnection(route, connection.toChat()))
+        ShellConnectionLine(shellConnection(route, settledConnection(connection.toChat())))
         // A newer release from the signed feed: a non-blocking row, on every screen but the
         // Updates section that has the same controls.
         if (!(route is Route.Settings && route.section == SettingsSection.Updates) &&

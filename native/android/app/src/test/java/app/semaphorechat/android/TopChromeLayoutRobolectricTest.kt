@@ -23,7 +23,10 @@ import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.voice.CallBar
+import app.semaphorechat.android.screens.ChatConnection
+import app.semaphorechat.android.screens.RECONNECTING_SHOWN_AFTER_MS
 import app.semaphorechat.android.screens.TopChromeLayout
+import app.semaphorechat.android.screens.settledConnection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -99,4 +102,25 @@ class TopChromeLayoutRobolectricTest {
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-xhdpi")
     fun landscape() = headerStartsBelowTheBar()
+
+    @Test
+    fun aShortReconnectIsNotMentionedAndOfflineIsAtOnce() {
+        val connection = mutableStateOf(ChatConnection.Reconnecting)
+        var said = ChatConnection.Offline
+        rule.mainClock.autoAdvance = false
+        rule.setContent { said = settledConnection(connection.value) }
+        rule.mainClock.advanceTimeBy(RECONNECTING_SHOWN_AFTER_MS / 2)
+        assertEquals(ChatConnection.Live, said)
+        rule.mainClock.advanceTimeBy(RECONNECTING_SHOWN_AFTER_MS)
+        assertEquals(ChatConnection.Reconnecting, said)
+        connection.value = ChatConnection.Offline
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        assertEquals(ChatConnection.Offline, said)
+        // The next reconnect gets its own time.
+        connection.value = ChatConnection.Reconnecting
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
+        assertEquals(ChatConnection.Live, said)
+    }
 }

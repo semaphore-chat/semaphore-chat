@@ -17,6 +17,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.unit.Constraints
@@ -24,6 +29,7 @@ import app.semaphorechat.android.design.Tokens
 import app.semaphorechat.android.kit.Alert
 import app.semaphorechat.android.kit.AlertAction
 import app.semaphorechat.android.kit.AlertSeverity
+import kotlinx.coroutines.delay
 
 /**
  * The page with the app-wide rows ([chrome]: the call bar, the update row, notices) above it, so
@@ -72,6 +78,20 @@ fun shellConnection(route: Route, connection: ChatConnection): ChatConnection = 
     Route.Start, Route.Connect, Route.SignIn, Route.Register, Route.ForgotPassword, Route.ResetPassword,
     -> ChatConnection.Live
     else -> connection
+}
+
+/** How long a reconnect goes unmentioned: most are over sooner, and the line moves the page. */
+const val RECONNECTING_SHOWN_AFTER_MS = 2_000L
+
+/** [connection], with a reconnect said only once it has lasted [RECONNECTING_SHOWN_AFTER_MS]. */
+@Composable
+fun settledConnection(connection: ChatConnection): ChatConnection {
+    var overdue by remember(connection) { mutableStateOf(false) }
+    LaunchedEffect(connection) {
+        delay(RECONNECTING_SHOWN_AFTER_MS)
+        overdue = true
+    }
+    return if (connection == ChatConnection.Reconnecting && !overdue) ChatConnection.Live else connection
 }
 
 /** The chat's "You're offline" or "Reconnecting" line, for [TopChromeLayout]'s rows. */
