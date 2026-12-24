@@ -9,7 +9,7 @@ name: Frontend Tests
 # to main keep the workflow-level filter; required checks only apply to PRs.
 on:
   pull_request:
-    branches: [main]
+    branches: [electron-classic]
   push:
     branches: [main]
     paths:

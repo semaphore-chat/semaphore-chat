@@ -2,7 +2,7 @@ name: Dependency Audit
 
 on:
   pull_request:
-    branches: [main]
+    branches: [electron-classic]
   schedule:
     - cron: '0 6 * * 1' # weekly, Monday 06:00 UTC
 

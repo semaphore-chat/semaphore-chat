@@ -5,6 +5,8 @@
 
 # Semaphore Chat
 
+> **This is `electron-classic`: the source of the old Electron desktop app, frozen at the old design.** It gets fixes and security updates only. Everything else, the web app and the native apps included, is developed on [`main`](https://github.com/semaphore-chat/semaphore-chat). Releases build the Electron app from here (`ELECTRON_SOURCE_REF` in `main`'s `release.yml`).
+
 Semaphore Chat is a self-hosted, free, open-source communication platform that provides real-time messaging, voice and video calls, screen sharing with audio and replay capture, and community management out of the box. Run it in your browser, with the native apps for Windows, Linux and Android, or on any phone as a PWA with push notification support.
 
 > **Beta Software** — Semaphore Chat is under active development. Expect bugs and occasional breaking changes. If you find a bug please report it as an issue!
