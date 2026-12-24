@@ -196,7 +196,7 @@ impl Core {
             let Some((epoch, gaps, cursor)) = begun else {
                 return Ok(());
             };
-            let page = self.fetch_page(&conversation, cursor).await;
+            let page = self.fetch_page(&conversation, cursor.clone()).await;
             let again = self.write(|state, _| {
                 let Some(window) = state.windows.get_mut(&conversation) else {
                     return false;
@@ -205,8 +205,9 @@ impl Core {
                 if let Ok((rows, token)) = &page
                     && window.epoch == epoch
                 {
-                    // Read before a gap, it could bring back what was changed unheard.
-                    again = window.gaps != gaps;
+                    // Read before a gap, it could bring back what was changed unheard. Read before
+                    // the oldest rows made way for new ones, it would leave a hole.
+                    again = window.gaps != gaps || window.older_cursor() != Some(cursor);
                     if !again {
                         window.apply_older_page(rows.clone(), token.clone());
                     }
@@ -297,6 +298,7 @@ impl Core {
     /// ignored.
     pub fn set_at_newest(&self, conversation: Conversation, landing: u64, at: bool) {
         self.write(|state, _| {
+            let has_divider = state.holds_divider(&conversation);
             let Some(window) = state
                 .windows
                 .get_mut(&conversation)
@@ -305,6 +307,11 @@ impl Core {
                 return;
             };
             window.at_newest = Some(at);
+            let was_up = !std::mem::replace(&mut window.at_end, at);
+            if has_divider && (was_up || !at) {
+                // They have been up among the messages core had put them past.
+                window.passed_unread = false;
+            }
             if at {
                 state.retry_failed_marks();
             }
@@ -443,10 +450,18 @@ impl Core {
                 return;
             };
             window.hold(seq_range);
-            if seq_range.is_none()
-                && let Some(target) = window.reset_deferred.take()
-            {
+            if seq_range.is_some() {
+                return;
+            }
+            let owes_divider = window.passed_unread && window.at_newest == Some(true);
+            if let Some(target) = window.reset_deferred.take() {
                 state.request_reset(&conversation, target);
+            } else if owes_divider {
+                // Messages missed in a gap were added under the selection.
+                let at = state.newest_landing(&conversation);
+                if matches!(at, crate::model::Landing::Unread { .. }) {
+                    state.land(&conversation, at);
+                }
             }
         });
     }

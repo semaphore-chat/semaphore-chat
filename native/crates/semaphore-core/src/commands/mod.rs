@@ -22,6 +22,13 @@
 //! `Kept` sends it instead. A later landing replaces an owed one, except `Kept`, which moves
 //! nothing. `Left`: nothing is owed, as the next open is a new visit.
 //!
+//! After a gap, a reader who was at the newest row and has missed as many messages as make a visit
+//! open at the first unread lands there too, not `Kept`: a list that follows its newest row would
+//! show them past all of it. A reader up in the history, or with a selection, gets `Kept`; the
+//! selection's landing comes when it ends. Where core has to put a reader past unread messages
+//! (the reads around the first unread keep failing), being at the newest row marks nothing until
+//! the rows go back to the divider (`Window::passed_unread`).
+//!
 //! While rows may be missing (`stale`, or a load running) nothing is marked read. A gap during a
 //! load leaves the window stale when it ends, and it is read again.
 
@@ -1009,6 +1016,9 @@ impl State {
         let Some(window) = self.windows.get_mut(conversation) else {
             return;
         };
+        if at != Landing::Kept {
+            window.passed_unread = false;
+        }
         let owed = window.owed.take();
         let at = match at {
             Landing::Kept => owed.unwrap_or(Landing::Kept),
@@ -1026,6 +1036,7 @@ impl State {
         window.sent = Some(at.clone());
         if at != Landing::Kept {
             window.marked = None;
+            window.at_end = !matches!(at, Landing::Message { .. });
         }
         window.retry_on_connect = false;
         self.landings.push(CoreEvent::Landed {
@@ -1072,6 +1083,8 @@ impl State {
             window.owed = None;
             window.sent = None;
             window.followed = false;
+            // A list drawn anew starts at its newest row.
+            window.at_end = true;
         }
         let slot = match conversation {
             Conversation::Thread { .. } => &mut self.thread_conversation,
@@ -1106,6 +1119,7 @@ impl State {
         let Some(conversation) = &self.main_conversation else {
             return;
         };
+        let has_divider = self.marker_after(conversation).is_some();
         let Some(window) = self.windows.get_mut(conversation) else {
             return;
         };
@@ -1116,6 +1130,12 @@ impl State {
             || window.at_newest != Some(true)
         {
             return;
+        }
+        if window.passed_unread {
+            if has_divider {
+                return;
+            }
+            window.passed_unread = false;
         }
         window.unseen = 0;
         let Some(newest) = window.newest_settled_id().map(str::to_owned) else {

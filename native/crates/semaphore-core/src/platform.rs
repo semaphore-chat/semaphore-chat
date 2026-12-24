@@ -58,7 +58,8 @@ pub enum CoreEvent {
     ViewChanged {
         view: ViewKey,
     },
-    /// Apply these to the conversation's list, in order.
+    /// Apply these to the conversation's list, in order. With no `ops`, only
+    /// `Core::at_live_edge` has changed.
     MessagesChanged {
         conversation: Conversation,
         ops: Vec<ListOp>,
