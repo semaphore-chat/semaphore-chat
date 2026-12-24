@@ -1547,6 +1547,9 @@ export class NotificationsService {
     channelId: string,
     dto: UpdateChannelOverrideDto,
   ): Promise<ChannelNotificationOverride> {
+    if (!(await this.channelAccessService.canViewChannel(userId, channelId))) {
+      throw new NotFoundException('Channel not found');
+    }
     const override =
       await this.databaseService.channelNotificationOverride.upsert({
         where: {

@@ -33,8 +33,10 @@ import { WsThrottleGuard } from '@/auth/ws-throttle.guard';
 import { getSocketUserId } from '@/common/utils/socket.utils';
 import { groupReactions } from '@/common/utils/reactions.utils';
 import { RoomName } from '@/common/utils/room-name.util';
+import { isUUID } from 'class-validator';
 import { MessageSendService } from './message-send.service';
 import { toWirePayload } from '@/websocket/websocket-wire.util';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @UseFilters(WsLoggingExceptionFilter)
 @WebSocketGateway({
@@ -185,15 +187,15 @@ export class MessagesGateway
   }
 
   @SubscribeMessage(ClientEvents.TYPING_START)
+  @CheckedElsewhere('the socket must already be in the room')
   handleTypingStart(
     @MessageBody() payload: TypingEventDto,
     @ConnectedSocket() client: Socket,
   ): void {
     const userId = getSocketUserId(client);
-    const roomId = payload.directMessageGroupId
-      ? RoomName.dmGroup(payload.directMessageGroupId)
-      : payload.channelId;
-    if (!roomId) return;
+    const target = this.typingTarget(payload);
+    if (!target) return;
+    const { roomId, ids } = target;
 
     // Only allow typing in rooms the socket has joined (prevents channel probing)
     if (!client.rooms.has(roomId)) return;
@@ -206,23 +208,22 @@ export class MessagesGateway
       ServerEvents.USER_TYPING,
       toWirePayload({
         userId,
-        channelId: payload.channelId,
-        directMessageGroupId: payload.directMessageGroupId,
+        ...ids,
         isTyping: true,
       }),
     );
   }
 
   @SubscribeMessage(ClientEvents.TYPING_STOP)
+  @CheckedElsewhere('the socket must already be in the room')
   handleTypingStop(
     @MessageBody() payload: TypingEventDto,
     @ConnectedSocket() client: Socket,
   ): void {
     const userId = getSocketUserId(client);
-    const roomId = payload.directMessageGroupId
-      ? RoomName.dmGroup(payload.directMessageGroupId)
-      : payload.channelId;
-    if (!roomId) return;
+    const target = this.typingTarget(payload);
+    if (!target) return;
+    const { roomId, ids } = target;
 
     // Only allow typing in rooms the socket has joined (prevents channel probing)
     if (!client.rooms.has(roomId)) return;
@@ -233,10 +234,25 @@ export class MessagesGateway
       ServerEvents.USER_TYPING,
       toWirePayload({
         userId,
-        channelId: payload.channelId,
-        directMessageGroupId: payload.directMessageGroupId,
+        ...ids,
         isTyping: false,
       }),
     );
+  }
+
+  /** The one conversation a typing event names; only that id is passed on. */
+  private typingTarget({ channelId, directMessageGroupId }: TypingEventDto) {
+    if (channelId != null && directMessageGroupId != null) return null;
+    if (directMessageGroupId && isUUID(directMessageGroupId)) {
+      return {
+        roomId: RoomName.dmGroup(directMessageGroupId),
+        ids: { directMessageGroupId },
+      };
+    }
+    // A channel's room is its bare id
+    if (channelId && isUUID(channelId)) {
+      return { roomId: channelId, ids: { channelId } };
+    }
+    return null;
   }
 }

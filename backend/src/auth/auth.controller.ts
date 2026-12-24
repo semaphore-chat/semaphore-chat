@@ -97,6 +97,7 @@ import {
   ResetPasswordRequestDto,
 } from './dto/password-reset-request.dto';
 import { Public } from './public.decorator';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 /** How a refresh ended, decided in its transaction. */
 type RefreshOutcome =
@@ -233,6 +234,7 @@ export class AuthController {
   @Post('desktop/authorize')
   @HttpCode(HttpStatus.OK)
   @ApiOkResponse({ type: AuthorizeDesktopLoginResponseDto })
+  @CheckedElsewhere('own session, bearer header and password')
   async authorizeDesktopLogin(
     @Req() req: AuthenticatedRequest,
     @Body() dto: AuthorizeDesktopLoginRequestDto,
@@ -604,6 +606,7 @@ export class AuthController {
   @ApiCookieAuth('refresh_token')
   @ApiBody({ type: LogoutRequestDto, required: false })
   @ApiCreatedResponse({ type: LogoutResponseDto })
+  @CheckedElsewhere('ends the session of the presented token only')
   async logout(
     @Req() req: Request,
     @Res({ passthrough: true }) res: Response,
@@ -759,6 +762,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Get('sessions')
   @ApiOkResponse({ type: [SessionInfoDto] })
+  @CheckedElsewhere('own user id in every query')
   async getSessions(
     @Req() req: AuthenticatedRequest,
   ): Promise<SessionInfoDto[]> {
@@ -772,6 +776,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Delete('sessions/:sessionId')
   @ApiOkResponse({ type: RevokeSessionResponseDto })
+  @CheckedElsewhere('own user id in every query')
   async revokeSession(
     @Req() req: AuthenticatedRequest,
     @Param('sessionId', ParseUUIDPipe) sessionId: string,
@@ -794,6 +799,7 @@ export class AuthController {
   @UseGuards(JwtAuthGuard)
   @Delete('sessions')
   @ApiOkResponse({ type: RevokeAllSessionsResponseDto })
+  @CheckedElsewhere('own user id in every query')
   async revokeAllOtherSessions(
     @Req() req: AuthenticatedRequest,
   ): Promise<RevokeAllSessionsResponseDto> {

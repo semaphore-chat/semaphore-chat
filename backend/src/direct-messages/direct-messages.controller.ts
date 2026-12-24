@@ -26,6 +26,7 @@ import { AddMembersDto } from './dto/add-members.dto';
 import { DmGroupResponseDto } from './dto/dm-group-response.dto';
 import { MessagesService } from '@/messages/messages.service';
 import { PaginatedMessagesResponseDto } from '@/messages/dto/message-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('direct-messages')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -36,6 +37,7 @@ export class DirectMessagesController {
   ) {}
 
   @Get()
+  @CheckedElsewhere('own memberships only')
   async findUserDmGroups(
     @Req() req: { user: { id: string } },
   ): Promise<DmGroupResponseDto[]> {
@@ -45,6 +47,7 @@ export class DirectMessagesController {
   @Post()
   // No RBAC required - creating DMs is a basic user action available to all authenticated users
   // The JwtAuthGuard already ensures the user is authenticated
+  @CheckedElsewhere('any signed-in user; blocks are checked in both directions')
   async createDmGroup(
     @Body() createDmGroupDto: CreateDmGroupDto,
     @Req() req: { user: { id: string } },

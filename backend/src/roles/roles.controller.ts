@@ -37,6 +37,7 @@ import { AssignInstanceRoleDto } from './dto/assign-instance-role.dto';
 import { CommunityRolesResponseDto } from './dto/community-roles-response.dto';
 import { CommunityRoleStylesDto } from './dto/role-styles.dto';
 import { AuthenticatedRequest } from '@/types';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('roles')
 @UseGuards(JwtAuthGuard)
@@ -48,6 +49,7 @@ export class RolesController {
   ) {}
 
   @Get('my/community/:communityId')
+  @CheckedElsewhere('own user id only')
   async getMyRolesForCommunity(
     @Param('communityId', ParseUUIDPipe) communityId: string,
     @Req() req: AuthenticatedRequest,
@@ -64,6 +66,7 @@ export class RolesController {
     description:
       "Returns the caller's community roles for the channel's community. These do NOT include the channel's permission overwrites: a channel that denies or grants an action is not reflected here. For per-channel decisions (post, attach, react, voice, manage permissions) use GET /api/channels/{id}/permissions/me, which returns the effective channel capabilities.",
   })
+  @CheckedElsewhere('own roles; empty for a channel you cannot see')
   async getMyRolesForChannel(
     @Param('channelId', ParseUUIDPipe) channelId: string,
     @Req() req: AuthenticatedRequest,
@@ -87,6 +90,7 @@ export class RolesController {
   }
 
   @Get('my/instance')
+  @CheckedElsewhere('own user id only')
   async getMyInstanceRoles(
     @Req() req: AuthenticatedRequest,
   ): Promise<UserRolesResponseDto> {

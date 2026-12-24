@@ -28,6 +28,7 @@ import {
 } from '@/common/utils/socket.utils';
 import { SocketSessionService } from './socket-session.service';
 import { ReauthenticateDto } from './dto/reauthenticate.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @UseFilters(WsLoggingExceptionFilter)
 @WebSocketGateway({
@@ -168,6 +169,9 @@ export class RoomsGateway
   }
 
   @SubscribeMessage(ClientEvents.SUBSCRIBE_ALL)
+  @CheckedElsewhere(
+    'joins only rooms worked out from own memberships; no room name from the client',
+  )
   async subscribeAll(@ConnectedSocket() client: Socket) {
     const user = getSocketUser(client);
     this.logger.debug(`User ${user.id} subscribing to all rooms`);
@@ -180,6 +184,7 @@ export class RoomsGateway
    * token it connected with.
    */
   @SubscribeMessage(ClientEvents.REAUTHENTICATE)
+  @CheckedElsewhere('token must belong to the same user')
   async reauthenticate(
     @ConnectedSocket() client: Socket,
     @MessageBody() dto: ReauthenticateDto,

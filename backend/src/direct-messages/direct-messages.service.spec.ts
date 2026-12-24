@@ -485,6 +485,14 @@ describe('DirectMessagesService', () => {
   });
 
   describe('addMembers', () => {
+    beforeEach(() => {
+      // Every id named is a user
+      mockDatabase.user.findMany.mockImplementation(
+        ({ where }: { where: { id: { in: string[] } } }) =>
+          Promise.resolve(where.id.in.map((id) => ({ id }))),
+      );
+    });
+
     it('should add new members to a group DM', async () => {
       const user = UserFactory.build();
       const newUser = UserFactory.build();
@@ -657,9 +665,9 @@ describe('DirectMessagesService', () => {
       };
 
       mockDatabase.directMessageGroup.findFirst.mockResolvedValue(dmGroup);
-      mockDatabase.directMessageGroupMember.create.mockRejectedValue(
-        new Error('Duplicate key'),
-      );
+      mockDatabase.directMessageGroupMember.create.mockRejectedValue({
+        code: 'P2002',
+      });
       mockDatabase.directMessageGroupMember.findFirst.mockResolvedValue({
         groupId,
         userId: user.id,
@@ -676,6 +684,32 @@ describe('DirectMessagesService', () => {
       await expect(
         service.addMembers(groupId, addDto, user.id),
       ).resolves.not.toThrow();
+    });
+
+    it('reports a failed add and announces those who were added', async () => {
+      const user = UserFactory.build();
+      const groupId = 'group-123';
+      mockDatabase.directMessageGroup.findFirst.mockResolvedValue({
+        id: groupId,
+        isGroup: true,
+        members: [{ userId: user.id }],
+      });
+      mockDatabase.directMessageGroupMember.create
+        .mockResolvedValueOnce({})
+        .mockRejectedValueOnce(new Error('connection lost'));
+
+      await expect(
+        service.addMembers(
+          groupId,
+          { userIds: ['added', 'not-added'] },
+          user.id,
+        ),
+      ).rejects.toThrow('connection lost');
+
+      expect(eventEmitter.emit).toHaveBeenCalledWith(
+        RoomEvents.DM_GROUP_MEMBER_ADDED,
+        { groupId, userIds: ['added'] },
+      );
     });
 
     it('should add multiple members at once', async () => {

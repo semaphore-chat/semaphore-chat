@@ -242,8 +242,12 @@ describe('Server mute rank (e2e)', () => {
       return new Map(body.users.map((user) => [user.id, user.canModerate]));
     };
 
+    const makeVoice = (id: string) =>
+      f.db.channel.update({ where: { id }, data: { type: 'VOICE' } });
+
     it('reports whom the caller outranks, never the caller', async () => {
       const c = await scene();
+      await makeVoice(c.generalChannel);
       await presence.joinVoiceChannelDirect(c.generalChannel, f.id.mod);
       await presence.joinVoiceChannelDirect(c.generalChannel, f.id.member);
       await presence.joinVoiceChannelDirect(c.generalChannel, f.id.mod2);
@@ -272,6 +276,7 @@ describe('Server mute rank (e2e)', () => {
 
     it('offers nothing to a member without the mute action', async () => {
       const c = await scene();
+      await makeVoice(c.generalChannel);
       await presence.joinVoiceChannelDirect(c.generalChannel, f.id.mod);
       await presence.joinVoiceChannelDirect(c.generalChannel, f.id.member);
 

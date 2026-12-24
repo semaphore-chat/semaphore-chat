@@ -23,6 +23,7 @@ import { RbacGuard } from '@/auth/rbac.guard';
 import { RequiredActions } from '@/auth/rbac-action.decorator';
 import { RbacResource, RbacResourceType } from '@/auth/rbac-resource.decorator';
 import { AuthenticatedRequest } from '@/types';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('invite')
 export class InviteController {
@@ -33,6 +34,9 @@ export class InviteController {
   @Post()
   @UseGuards(JwtAuthGuard)
   @ApiCreatedResponse({ type: InviteResponseDto })
+  @CheckedElsewhere(
+    'named communities: CREATE_INVITE in each, or full instance authority; none named: CREATE_INSTANCE_INVITE',
+  )
   async createInvite(
     @Req() req: AuthenticatedRequest,
     @Body() dto: CreateInviteDto,
@@ -53,6 +57,9 @@ export class InviteController {
     description: 'Only the invites that include this community',
   })
   @ApiOkResponse({ type: [InviteResponseDto] })
+  @CheckedElsewhere(
+    'no community named: READ_INSTANCE_INVITE, own invites only; one named: full instance authority, or CREATE_INVITE in it and in every community of each invite shown',
+  )
   async getInvites(
     @Req() req: AuthenticatedRequest,
     @Query('communityId') communityId?: string,
@@ -82,6 +89,9 @@ export class InviteController {
   @Delete(':code')
   @HttpCode(204)
   @UseGuards(JwtAuthGuard)
+  @CheckedElsewhere(
+    'creator, DELETE_INSTANCE_INVITE, or DELETE_INVITE in every community of the invite',
+  )
   async deleteInvite(
     @Req() req: AuthenticatedRequest,
     @Param('code') code: string,

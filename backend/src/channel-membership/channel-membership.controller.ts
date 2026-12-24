@@ -25,6 +25,7 @@ import {
 } from '@/auth/rbac-resource.decorator';
 
 import { AuthenticatedRequest } from '@/types';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('channel-membership')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -65,8 +66,7 @@ export class ChannelMembershipController {
   }
 
   @Get('/user/:userId')
-  @RequiredActions(RbacActions.READ_MEMBER)
-  @RbacResource({ type: RbacResourceType.INSTANCE })
+  @CheckedElsewhere('refused unless it is your own id')
   findAllForUser(
     @Param('userId', ParseUUIDPipe) userId: string,
     @Req() req: AuthenticatedRequest,
@@ -83,8 +83,7 @@ export class ChannelMembershipController {
   }
 
   @Get('/my')
-  @RequiredActions(RbacActions.READ_MEMBER)
-  @RbacResource({ type: RbacResourceType.INSTANCE })
+  @CheckedElsewhere('own memberships only')
   findMyChannelMemberships(
     @Req() req: AuthenticatedRequest,
   ): Promise<ChannelMembershipResponseDto[]> {
@@ -127,12 +126,7 @@ export class ChannelMembershipController {
 
   @Delete('/leave/:channelId')
   @HttpCode(204)
-  @RequiredActions(RbacActions.DELETE_MEMBER)
-  @RbacResource({
-    type: RbacResourceType.CHANNEL,
-    idKey: 'channelId',
-    source: ResourceIdSource.PARAM,
-  })
+  @CheckedElsewhere('own membership only')
   leaveChannel(
     @Param('channelId', ParseUUIDPipe) channelId: string,
     @Req() req: AuthenticatedRequest,

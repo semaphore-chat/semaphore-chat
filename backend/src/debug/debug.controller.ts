@@ -13,6 +13,7 @@ import { AuthenticatedRequest } from '@/types';
 import { WebsocketService } from '@/websocket/websocket.service';
 import { RoomName } from '@/common/utils/room-name.util';
 import { DebugEmitDto } from './dto/debug-emit.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @ApiExcludeController()
 @Controller('debug')
@@ -44,6 +45,7 @@ export class DebugController {
   }
 
   @Get('status')
+  @CheckedElsewhere('instance owner, checked in the handler')
   getStatus(@Req() req: AuthenticatedRequest) {
     this.assertOwner(req);
     return { enabled: true };
@@ -51,6 +53,7 @@ export class DebugController {
 
   @Post('emit')
   @HttpCode(200)
+  @CheckedElsewhere('instance owner, checked in the handler')
   emit(@Req() req: AuthenticatedRequest, @Body() dto: DebugEmitDto) {
     this.assertOwner(req);
 

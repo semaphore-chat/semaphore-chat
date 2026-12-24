@@ -18,6 +18,7 @@ import { ClientEvents } from '@semaphore-chat/shared';
 import { WsJwtAuthGuard } from '@/auth/ws-jwt-auth.guard';
 import { WsThrottleGuard } from '@/auth/ws-throttle.guard';
 import { WsLoggingExceptionFilter } from '@/websocket/ws-exception.filter';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @UseFilters(WsLoggingExceptionFilter)
 @WebSocketGateway({
@@ -61,6 +62,7 @@ export class ReadReceiptsGateway
    * Also broadcasts to the channel/DM room for real-time "seen by" updates
    */
   @SubscribeMessage(ClientEvents.MARK_AS_READ)
+  @CheckedElsewhere('the service checks access to the channel or DM')
   async handleMarkAsRead(
     @MessageBody() payload: MarkAsReadDto,
     @ConnectedSocket() client: Socket & { handshake: { user: UserEntity } },

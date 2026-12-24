@@ -30,6 +30,7 @@ import { MimeTypeAwareSizeValidator } from './validators/mime-type-aware-size.va
 import { JwtAuthGuard } from '@/auth/jwt-auth.guard';
 import { AuthenticatedRequest } from '@/types';
 import { FileUploadResponseDto } from './dto/file-upload-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @UseGuards(JwtAuthGuard)
 @UseInterceptors(ClassSerializerInterceptor)
@@ -42,6 +43,7 @@ export class FileUploadController {
   @ApiConsumes('multipart/form-data')
   @ApiBody({ type: UploadFileBodyDto })
   @ApiCreatedResponse({ type: FileUploadResponseDto })
+  @CheckedElsewhere('the service checks who may upload to the named resource')
   uploadFile(
     @UploadedFile(
       new ParseFilePipe({
@@ -64,6 +66,7 @@ export class FileUploadController {
 
   @Delete(':id')
   @ApiOkResponse({ type: FileUploadResponseDto })
+  @CheckedElsewhere('uploader only')
   remove(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: AuthenticatedRequest,

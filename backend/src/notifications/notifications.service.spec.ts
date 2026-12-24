@@ -2778,6 +2778,10 @@ describe('NotificationsService', () => {
   });
 
   describe('setChannelOverride', () => {
+    beforeEach(() => {
+      channelAccessService.canViewChannel.mockResolvedValue(true);
+    });
+
     it('should create new channel override', async () => {
       const userId = 'user-1';
       const channelId = 'channel-1';

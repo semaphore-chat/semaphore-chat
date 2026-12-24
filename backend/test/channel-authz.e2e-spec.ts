@@ -64,9 +64,41 @@ describe('Channel authorization and list limits (e2e)', () => {
           .post(`/api/channels/${foreign.id}/${route}`)
           .set('Authorization', f.bearer('mod'))
           .send({ communityId: c.id })
+          .expect(403);
+        // The instance owner passes the guard: the channel must still be in
+        // the community named
+        await f
+          .http()
+          .post(`/api/channels/${foreign.id}/${route}`)
+          .set('Authorization', f.bearer('owner'))
+          .send({ communityId: c.id })
           .expect(404);
         expect(await positionOf(foreign.id)).toBe(5);
         expect(await positionOf(near.id)).toBe(route === 'move-up' ? 1 : 9);
+      },
+    );
+
+    it.each(['move-up', 'move-down'])(
+      '%s needs the channel to be one the caller can see',
+      async (route) => {
+        const c = await scene();
+        const hidden = await f.db.channel.create({
+          data: {
+            name: unique('hidden'),
+            communityId: c.id,
+            type: 'TEXT',
+            position: 5,
+            isPrivate: true,
+          },
+        });
+
+        await f
+          .http()
+          .post(`/api/channels/${hidden.id}/${route}`)
+          .set('Authorization', f.bearer('mod'))
+          .send({ communityId: c.id })
+          .expect(403);
+        expect(await positionOf(hidden.id)).toBe(5);
       },
     );
 

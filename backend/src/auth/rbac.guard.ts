@@ -9,6 +9,8 @@ import {
 import { Reflector } from '@nestjs/core';
 import { UserEntity } from '@/user/dto/user-response.dto';
 import { RBAC_ACTION_KEY, RBAC_ANY_ACTION_KEY } from './rbac-action.decorator';
+import { CHECKED_ELSEWHERE_KEY } from './checked-elsewhere.decorator';
+import { IS_PUBLIC_KEY } from './public.decorator';
 import { InstanceRole, RbacActions } from '@prisma/client';
 import { PermissionsService } from '@/roles/permissions.service';
 import {
@@ -30,10 +32,12 @@ export class RbacGuard implements CanActivate {
     const requiredRbacActions = this.getRequiredRbacActions(context);
     const resourceOptions = this.getResourceOptions(context);
     const alternativeActions = this.getAlternativeActions(context);
-    if (!requiredRbacActions.length && !alternativeActions.length) return true;
+    if (!requiredRbacActions.length && !alternativeActions.length) {
+      return this.isOpenWithoutActions(context);
+    }
 
     const resourceId = resourceOptions
-      ? this.getResourceId(context, resourceOptions)
+      ? (this.getResourceId(context, resourceOptions) ?? undefined)
       : undefined;
     const resourceType = resourceOptions?.type;
 
@@ -61,6 +65,9 @@ export class RbacGuard implements CanActivate {
       return true;
     }
 
+    // A declared resource is named by a text id
+    if (!this.namesResource(resourceOptions, resourceId)) return false;
+
     // An endpoint declares all-of (RequiredActions) or any-of
     // (RequiredAnyActions): the former decides when both are present.
     if (requiredRbacActions.length) {
@@ -82,6 +89,30 @@ export class RbacGuard implements CanActivate {
       ),
     );
     return verdicts.some(Boolean);
+  }
+
+  /** A handler that declares no action is refused unless it says why not. */
+  private isOpenWithoutActions(context: ExecutionContext): boolean {
+    const handler = context.getHandler();
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      handler,
+      context.getClass(),
+    ]);
+    if (isPublic || this.reflector.get(CHECKED_ELSEWHERE_KEY, handler)) {
+      return true;
+    }
+    this.logger.error(
+      `${context.getClass().name}.${handler.name} declares no permission: refused`,
+    );
+    return false;
+  }
+
+  private namesResource(
+    options: RbacResourceOptions | undefined,
+    resourceId: unknown,
+  ): boolean {
+    if (!options || options.type === RbacResourceType.INSTANCE) return true;
+    return typeof resourceId === 'string' && resourceId !== '';
   }
 
   private getRequiredRbacActions(context: ExecutionContext): RbacActions[] {
@@ -174,7 +205,7 @@ export class RbacGuard implements CanActivate {
         return context.switchToWs().getData();
       } else {
         const data: Record<string, unknown> = context.switchToWs().getData();
-        return data[resourceOptions.idKey!] as string | undefined;
+        return data?.[resourceOptions.idKey!] as string | undefined;
       }
     }
     return undefined;

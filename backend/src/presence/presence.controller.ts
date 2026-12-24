@@ -24,6 +24,7 @@ import {
   BulkPresenceResponseDto,
   CommunityPresenceResponseDto,
 } from './dto/presence-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('presence')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -35,6 +36,7 @@ export class PresenceController {
   // for instance owners/admins.
   @Get('user/:userId')
   @ApiOkResponse({ type: UserPresenceResponseDto })
+  @CheckedElsewhere('only people you share a community, DM or friendship with')
   async getUserPresence(
     @Req() req: AuthenticatedRequest,
     @Param('userId') userId: string,
@@ -54,6 +56,7 @@ export class PresenceController {
 
   @Get('users/bulk')
   @ApiOkResponse({ type: BulkPresenceResponseDto })
+  @CheckedElsewhere('only people you share a community, DM or friendship with')
   async getBulkPresence(
     @Req() req: AuthenticatedRequest,
   ): Promise<BulkPresenceResponseDto> {
@@ -78,6 +81,7 @@ export class PresenceController {
 
   @Get('users/:userIds')
   @ApiOkResponse({ type: BulkPresenceResponseDto })
+  @CheckedElsewhere('only people you share a community, DM or friendship with')
   async getMultipleUserPresence(
     @Req() req: AuthenticatedRequest,
     @Param('userIds') userIds: string,

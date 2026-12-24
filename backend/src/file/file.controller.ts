@@ -30,6 +30,7 @@ import {
   dispositionFor,
   normaliseMimeType,
 } from './file-disposition';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('file')
 export class FileController {
@@ -42,6 +43,7 @@ export class FileController {
   @Get(':id/signed-url')
   @UseGuards(JwtAuthGuard, FileAccessGuard)
   @ApiOkResponse({ type: SignedUrlResponseDto })
+  @CheckedElsewhere('FileAccessGuard decides, by file type')
   async getSignedUrl(
     @Param('id', ParseUUIDPipe) id: string,
     @Req() req: AuthenticatedRequest,

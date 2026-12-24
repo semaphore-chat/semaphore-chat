@@ -321,28 +321,46 @@ export class DirectMessagesService {
     // Nobody adds someone who blocked them, or whom they blocked
     await this.assertNoBlocks(userId, addMembersDto.userIds);
 
+    // An id that names no user is reported and left out; the rest are added
+    const users = await this.databaseService.user.findMany({
+      where: { id: { in: addMembersDto.userIds } },
+      select: { id: true },
+    });
+    const existing = new Set(users.map((user) => user.id));
+
     // Add new members (check for duplicates manually to avoid errors)
-    for (const newUserId of addMembersDto.userIds) {
-      try {
-        await this.databaseService.directMessageGroupMember.create({
-          data: {
-            groupId,
-            userId: newUserId,
-          },
+    const added: string[] = [];
+    try {
+      for (const newUserId of addMembersDto.userIds) {
+        if (!existing.has(newUserId)) {
+          this.logger.warn(`User ${newUserId} does not exist; not added`);
+          continue;
+        }
+        try {
+          await this.databaseService.directMessageGroupMember.create({
+            data: {
+              groupId,
+              userId: newUserId,
+            },
+          });
+        } catch (error) {
+          // A repeated add is not an error
+          if ((error as { code?: string }).code !== 'P2002') throw error;
+          this.logger.warn(
+            `User ${newUserId} is already a member of group ${groupId}`,
+          );
+        }
+        added.push(newUserId);
+      }
+    } finally {
+      // Emit domain event — the RoomSubscriptionHandler will join new members
+      if (added.length) {
+        this.eventEmitter.emit(RoomEvents.DM_GROUP_MEMBER_ADDED, {
+          groupId,
+          userIds: added,
         });
-      } catch {
-        // Ignore duplicate member errors
-        this.logger.warn(
-          `User ${newUserId} is already a member of group ${groupId}`,
-        );
       }
     }
-
-    // Emit domain event — the RoomSubscriptionHandler will join new members
-    this.eventEmitter.emit(RoomEvents.DM_GROUP_MEMBER_ADDED, {
-      groupId,
-      userIds: addMembersDto.userIds,
-    });
 
     return this.findDmGroup(groupId, userId);
   }

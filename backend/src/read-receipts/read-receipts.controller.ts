@@ -33,6 +33,7 @@ import {
   DmPeerReadDto,
   ChannelReadPositionDto,
 } from './dto/read-receipts-response.dto';
+import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 
 @Controller('read-receipts')
 @UseGuards(JwtAuthGuard, RbacGuard)
@@ -46,6 +47,7 @@ export class ReadReceiptsController {
   @Post('mark-read')
   @HttpCode(200)
   @ApiOkResponse({ type: ReadReceiptDto })
+  @CheckedElsewhere('the service checks access to the channel or DM')
   async markAsRead(
     @Req() req: AuthenticatedRequest,
     @Body() markAsReadDto: MarkAsReadDto,
@@ -86,6 +88,7 @@ export class ReadReceiptsController {
    */
   @Get('unread-counts')
   @ApiOkResponse({ type: [UnreadCountDto] })
+  @CheckedElsewhere('own channels and DMs only')
   async getUnreadCounts(
     @Req() req: AuthenticatedRequest,
   ): Promise<UnreadCountDto[]> {
@@ -98,6 +101,7 @@ export class ReadReceiptsController {
    */
   @Get('unread-count')
   @ApiOkResponse({ type: UnreadCountDto })
+  @CheckedElsewhere('the service checks access to the channel or DM')
   async getUnreadCount(
     @Req() req: AuthenticatedRequest,
     @Query('channelId', OptionalParseUUIDPipe) channelId?: string,
@@ -117,6 +121,7 @@ export class ReadReceiptsController {
    */
   @Get('last-read')
   @ApiOkResponse({ type: LastReadResponseDto })
+  @CheckedElsewhere('the service checks access to the channel or DM')
   async getLastReadMessageId(
     @Req() req: AuthenticatedRequest,
     @Query('channelId', OptionalParseUUIDPipe) channelId?: string,
@@ -139,6 +144,7 @@ export class ReadReceiptsController {
    */
   @Get('dm-peer-reads/:directMessageGroupId')
   @ApiOkResponse({ type: [DmPeerReadDto] })
+  @CheckedElsewhere('the service checks DM membership')
   async getDmPeerReads(
     @Req() req: AuthenticatedRequest,
     @Param('directMessageGroupId', ParseUUIDPipe)
@@ -156,6 +162,7 @@ export class ReadReceiptsController {
    */
   @Get('message/:messageId/readers')
   @ApiOkResponse({ type: [MessageReaderDto] })
+  @CheckedElsewhere('the service checks access to the channel or DM')
   async getMessageReaders(
     @Req() req: AuthenticatedRequest,
     @Param('messageId', ParseUUIDPipe) messageId: string,
