@@ -325,7 +325,8 @@ needs() {
   [ "$(printf '%s\n' "$@" | "$SCRIPTS/release-needs-build.sh")" = "$want" ] || fail "needs-build $*: not $want"
 }
 needs false .github/scripts/release-notes.sh native/scripts/release-notes.sh backend/a
-needs false .github/scripts/combine-release.py native/scripts/update-feed.sh
+needs false .github/scripts/release-parts.sh native/scripts/update-feed.sh
+needs true .github/scripts/combine-release.py
 needs true .github/scripts/release-notes.sh .github/workflows/release.yml
 needs true native/packaging/windows/a
 needs true native/scripts/assemble-release.py
@@ -340,6 +341,8 @@ while IFS= read -r path; do
   alone="$(echo "$path" | "$SCRIPTS/release-needs-build.sh")"
   both="$(printf '%s\n' "$path" .github/scripts/x | "$SCRIPTS/release-needs-build.sh")"
   case "$path" in
+    .github/scripts/combine-release.py)
+      [ "$alone$both" = truetrue ] || fail "$path: it shapes the built release" ;;
     .github/scripts/* | native/scripts/release-notes.sh | native/scripts/update-feed.sh)
       [ "$alone$both" = falsefalse ] || fail "$path: a covered script builds" ;;
     *) [ "$alone$both" = truetrue ] || fail "$path is on neither list of release-needs-build.sh" ;;

@@ -24,7 +24,7 @@ name: Release
 # what the release would ship, sign with throwaway keys, use no secret, create no tag or release,
 # and upload the whole release (its assets and notes.md) as the workflow artifact
 # `release-<version>`. A pull request builds the next minor version after the newest v* tag; one
-# that changes only the notes, parts, combine or feed scripts builds no app
+# that changes only the notes, parts or feed scripts builds no app
 # (.github/scripts/release-needs-build.sh). Publishing is by tag push only:
 # a tag pushed by this workflow's token wouldn't start docker-publish.yml and helm-publish.yml.
 # Tags are plain vX.Y.Z: this workflow, docker-publish.yml and helm-publish.yml each refuse a
