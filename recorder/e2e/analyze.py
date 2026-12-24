@@ -17,7 +17,7 @@ OUT = sys.argv[1]
 PUB = json.load(open(f"{OUT}/pub.json"))
 W, H = PUB.get("w", 3440), PUB.get("h", 1440)
 CODEC = PUB.get("codec", "vp8")
-KEYFRAME_MAX_S = 11.0  # the cadence (10 s) plus the sender's answer
+KEYFRAME_MAX_S = 5.0  # the cadence (4 s) plus the sender's answer
 
 
 def run(*a):
