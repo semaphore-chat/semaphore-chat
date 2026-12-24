@@ -48,7 +48,13 @@ parse_parts() {
   for part in "${PARTS[@]}"; do ships[$part]=true; done
   # Also the near misses (`Part:`, `**Parts:**`, `- parts :`): a line meant to limit the release
   # must never be passed over, which would ship everything.
-  lines="$(grep -iE '^[[:space:]*_>#-]*parts?[[:space:]*_]*:' <<<"$1" || true)"
+  # In backticks only a line that is nothing but the setting: notes may mention `Parts:` in prose.
+  local lead='^([[:space:]*_>#+-]|<!--|[0-9]+[.)])*'
+  lines="$(grep -iE \
+    -e "$lead"'parts?[[:space:]*_]*:' \
+    -e "$lead"'`+[[:space:]]*parts?[[:space:]]*:[^`]*`+[[:space:].*_]*(-->)?[[:space:]]*$' \
+    -e "$lead"'`+[[:space:]]*parts?[[:space:]*_`:]*:[[:space:]*_`]*((server|desktop|android|and)[[:space:],.*_`]*)+(-->)?[[:space:]]*$' \
+    <<<"$1" || true)"
   [ -n "$lines" ] || return 0
   [[ "$lines" != *$'\n'* ]] || { problem="more than one Parts line"; return 1; }
   [[ "$lines" =~ ^[Pp][Aa][Rr][Tt][Ss]:(.*)$ ]] \
@@ -68,6 +74,28 @@ parse_parts() {
     [ "${ships[${word,,}]}" = false ] || { problem="'$word' is on the Parts line twice"; return 1; }
     ships[${word,,}]=true
   done
+}
+
+# A heading for version $1 that section_of would not read (`## 1.2.3`, `## [v1.2.3]`), from the
+# CHANGELOG on stdin: its section, and any Parts line in it, would be passed over.
+misheaded() {
+  awk -v version="$1" '
+    BEGIN { v = version; gsub(/\./, "\\.", v) }
+    { sub(/\r$/, "") }
+    !/^[ \t]*#/ { next }
+    /^## \[[0-9]+\.[0-9]+\.[0-9]+\]/ { next }
+    $0 !~ ("(^|[^0-9.])v?" v "($|[^0-9.]|\\.($|[^0-9]))") { next }
+    # Deeper headings may mention a version ("### Upgrading from 1.2.3").
+    /^[ \t]*##?[^#]/ || $0 ~ ("^[ \t]*#+[ \t]*\\[?[vV]?" v) { print; exit }
+  '
+}
+
+# read_parts <X.Y.Z> <CHANGELOG text>: parse_parts of that version's section.
+read_parts() {
+  local heading
+  heading="$(misheaded "$1" <<<"$2")"
+  [ -z "$heading" ] || { problem="the heading '$heading' must be written '## [$1]'"; return 1; }
+  parse_parts "$(section_of "$1" <<<"$2")"
 }
 
 # Does a change to <path> change <part>? A path on no list counts for every part it could affect.
@@ -143,7 +171,7 @@ plain='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$'
 [[ "$version" =~ $plain ]] || die "version $(printf %q "$version") is not X.Y.Z"
 [ -f CHANGELOG.md ] || die "run from the repository root (no CHANGELOG.md)"
 
-parse_parts "$(section_of "$version" <CHANGELOG.md)" || die "CHANGELOG.md, $version: $problem"
+read_parts "$version" "$(<CHANGELOG.md)" || die "CHANGELOG.md, $version: $problem"
 declare -A wanted tag
 partial=false
 for part in "${PARTS[@]}"; do
@@ -180,8 +208,8 @@ if [ "$partial" = true ]; then
   declare -A found unpublished
   while IFS= read -r other; do
     changelog="$(git show "v$other:CHANGELOG.md" 2>/dev/null || true)"
-    # A tag with a bad Parts line was refused by every workflow, so it shipped nothing.
-    parse_parts "$(section_of "$other" <<<"$changelog")" || continue
+    # A tag with a bad heading or Parts line was refused by every workflow, so it shipped nothing.
+    read_parts "$other" "$changelog" || continue
     missing=false
     for part in "${needed[@]}"; do
       [ -z "${found[$part]:-}" ] || continue

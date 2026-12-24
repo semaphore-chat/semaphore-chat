@@ -98,6 +98,31 @@ for bad in "Part: Server" "**Parts:** Server" "- Parts: Server" "  Parts: Server
   newrepo; section 0.17.1 "$bad"
   refuses 0.17.1 "'$bad'" "must be written"
 done
+for bad in '`Parts: Server`' '`Parts`: Server' '`Parts:` Server' '`Parts: Sever`' \
+           '<!-- Parts: Server -->' '1. Parts: Server' '2) Parts: Server'; do
+  newrepo; section 0.17.1 "$bad"
+  refuses 0.17.1 "'$bad'" "must be written"
+done
+newrepo; section 0.17.1 $'- `Parts:` lines can now limit a release.\n- Spare parts: none.\n\n### Upgrading from 0.17.1'
+expect 0.17.1 "prose about parts is not the setting" partial=false
+for bad in '## 0.17.1' '## [v0.17.1] - 2026-12-28' '## v0.17.1' '### [0.17.1]' '##[0.17.1]' '## Release 0.17.1'; do
+  newrepo; printf '\n%s\n\nParts: Server\n' "$bad" >>CHANGELOG.md
+  refuses 0.17.1 "the heading '$bad'" "must be written '## [0.17.1]'"
+done
+newrepo; printf '\n## 10.17.1\n\n## 0.17.10\n' >>CHANGELOG.md
+expect 0.17.1 "another version's odd heading is not this one's" partial=false
+# Every section this repository already has is still accepted.
+cp "$ROOT/CHANGELOG.md" "$work/CHANGELOG.real"
+newrepo; cp "$work/CHANGELOG.real" CHANGELOG.md
+count=0
+while IFS= read -r real; do
+  run "$real" || { cat "$work/err" >&2; fail "CHANGELOG.md section $real is refused"; }
+  grep -qx partial=false "$work/out" || fail "CHANGELOG.md section $real reads as partial"
+  count=$((count + 1))
+done < <(sed -n 's/^## \[\([0-9]*\.[0-9]*\.[0-9]*\)\].*/\1/p' CHANGELOG.md)
+[ "$count" -ge 27 ] || fail "only $count CHANGELOG.md sections read"
+ok "all $count CHANGELOG.md sections are accepted"
+
 newrepo; section 0.18.0 "Parts: Server"
 refuses 0.18.0 "a partial minor release" "not a patch release"
 newrepo; section 0.17.1 "Parts: Server"; git tag v0.18.0
