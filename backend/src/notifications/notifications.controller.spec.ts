@@ -1,20 +1,16 @@
 import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
-import { ForbiddenException } from '@nestjs/common';
 import { NotificationsController } from './notifications.controller';
 import { NotificationsService } from './notifications.service';
-import { PushNotificationsService } from '@/push-notifications/push-notifications.service';
 import { ChannelNotificationOverride, InstanceRole } from '@prisma/client';
 import type { Response } from 'express';
 
 describe('NotificationsController', () => {
   let controller: NotificationsController;
   let notificationsService: Mocked<NotificationsService>;
-  let pushNotificationsService: Mocked<PushNotificationsService>;
 
   const userId = 'user-123';
   const mockReq = { user: { id: userId, role: InstanceRole.USER } } as any;
-  const ownerReq = { user: { id: userId, role: InstanceRole.OWNER } } as any;
 
   beforeEach(async () => {
     const { unit, unitRef } = await TestBed.solitary(
@@ -23,7 +19,6 @@ describe('NotificationsController', () => {
 
     controller = unit;
     notificationsService = unitRef.get(NotificationsService);
-    pushNotificationsService = unitRef.get(PushNotificationsService);
   });
 
   afterEach(() => {
@@ -274,81 +269,6 @@ describe('NotificationsController', () => {
       expect(notificationsService.deleteChannelOverride).toHaveBeenCalledWith(
         userId,
         channelId,
-      );
-    });
-  });
-
-  // ============================================================================
-  // DEBUG ENDPOINTS (Admin only)
-  // ============================================================================
-
-  describe('sendTestNotification', () => {
-    it('should create test notification for owner', async () => {
-      const dto = { type: 'MENTION' };
-      const mockNotification = { id: 'n-test', type: 'MENTION' } as any;
-
-      notificationsService.createTestNotification.mockResolvedValue(
-        mockNotification,
-      );
-
-      const result = await controller.sendTestNotification(
-        ownerReq,
-        dto as any,
-      );
-
-      expect(result.success).toBe(true);
-      expect(result.notification).toEqual(mockNotification);
-    });
-
-    it('should throw ForbiddenException for non-owner', async () => {
-      const dto = { type: 'MENTION' };
-
-      await expect(
-        controller.sendTestNotification(mockReq, dto as any),
-      ).rejects.toThrow(ForbiddenException);
-    });
-  });
-
-  describe('getDebugSubscriptions', () => {
-    it('should return subscriptions for owner', async () => {
-      const mockSubs = [{ id: 'sub-1' }] as any;
-      pushNotificationsService.getUserSubscriptions.mockResolvedValue(mockSubs);
-      pushNotificationsService.isEnabled.mockReturnValue(true);
-
-      const result = await controller.getDebugSubscriptions(ownerReq);
-
-      expect(result.subscriptions).toEqual(mockSubs);
-      expect(result.count).toBe(1);
-      expect(result.pushEnabled).toBe(true);
-    });
-
-    it('should throw ForbiddenException for non-owner', async () => {
-      await expect(controller.getDebugSubscriptions(mockReq)).rejects.toThrow(
-        ForbiddenException,
-      );
-    });
-  });
-
-  describe('clearDebugSettings', () => {
-    it('should clear data for owner', async () => {
-      const mockResult = {
-        notificationsDeleted: 5,
-        settingsDeleted: 1,
-        overridesDeleted: 2,
-      };
-      notificationsService.clearUserNotificationData.mockResolvedValue(
-        mockResult,
-      );
-
-      const result = await controller.clearDebugSettings(ownerReq);
-
-      expect(result.success).toBe(true);
-      expect(result.message).toBe('All notification data cleared');
-    });
-
-    it('should throw ForbiddenException for non-owner', async () => {
-      await expect(controller.clearDebugSettings(mockReq)).rejects.toThrow(
-        ForbiddenException,
       );
     });
   });

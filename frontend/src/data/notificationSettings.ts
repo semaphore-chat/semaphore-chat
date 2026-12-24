@@ -15,6 +15,7 @@ import {
 } from '../api-client/@tanstack/react-query.gen';
 import type { UserNotificationSettingsDto } from '../api-client/types.gen';
 import type { UpdateNotificationSettingsDto } from '../types/notification.type';
+import { byOperation } from '../utils/operationKey';
 
 /** The fields the form edits. Every one is always set (the update DTO's are optional). */
 export type NotificationSettingsValues = Required<
@@ -112,7 +113,7 @@ export function useNotificationSettingsForm(): NotificationSettingsForm {
     ...notificationsControllerUpdateSettingsMutation(),
     // Not awaited: `saving` (the Save button and its row) must end with the request, not the refetch.
     onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: [{ _id: 'notificationsControllerGetSettings' }] });
+      void queryClient.invalidateQueries({ queryKey: byOperation('notificationsControllerGetSettings') });
     },
   });
   const [values, setValues] = useState<NotificationSettingsValues>(DEFAULT_NOTIFICATION_SETTINGS);

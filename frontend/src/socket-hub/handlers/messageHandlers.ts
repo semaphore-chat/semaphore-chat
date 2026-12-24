@@ -33,6 +33,7 @@ import {
 import type { SocketEventHandler } from './types';
 import { applyToMessage, replacedBy, writeFromEvent } from '../messageSync';
 import type { ServerEvents } from '@semaphore-chat/shared';
+import { byOperation } from '../../utils/operationKey';
 
 // Registered for both NEW_MESSAGE and NEW_DM (they share the same payload shape).
 export const handleNewMessage: SocketEventHandler<
@@ -138,7 +139,7 @@ export const handleDeleteMessage: SocketEventHandler<typeof ServerEvents.DELETE_
   // Remove thread replies cache if this was a thread parent.
   // Partial key (no query params) so all paginated variants are removed.
   queryClient.removeQueries({
-    queryKey: [{ _id: 'threadsControllerGetReplies', path: { parentMessageId: messageId } }],
+    queryKey: byOperation('threadsControllerGetReplies', { path: { parentMessageId: messageId } }),
   });
   await applyToMessage(queryClient, { id: messageId, channelId, directMessageGroupId }, null);
 };

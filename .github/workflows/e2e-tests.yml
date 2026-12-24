@@ -1,25 +1,41 @@
 name: E2E Tests
 
-# A change to only the native apps or documents cannot affect this suite, so
-# it is skipped. PRs still start the workflow, so the check is reported and can
-# be required (a workflow-level path filter would leave it unreported and block
-# the PR forever): the `changes` job decides there, and a skipped job counts as
-# passing. Pushes to main are filtered here; keep the two lists in sync.
+# A change to only the native apps, documents, the Helm chart or other CI
+# config cannot affect this suite, so it is skipped. PRs still start the
+# workflow, so the check is reported and can be required (a workflow-level path
+# filter would leave it unreported and block the PR forever): the `changes` job
+# decides there, and a skipped job counts as passing. Pushes to main are
+# filtered here; keep the two lists in sync.
 on:
   push:
     branches: [main]
-    paths-ignore:
-      - 'native/**'
-      - 'docs/**'
-      - 'docs-site/**'
-      - 'design/**/*.md'
-      - '*.md'
+    # The last matching pattern wins: the files added back come last.
+    paths:
+      - '**'
+      - '!native/**'
+      - '!docs/**'
+      - '!docs-site/**'
+      - '!design/**/*.md'
+      - '!*.md'
+      - '!helm/**'
+      - '!.github/**'
+      - '.github/workflows/e2e-tests.yml'
+      - '.github/actions/setup-ffmpeg/**'
   pull_request:
     branches: [main]
   schedule:
     # Daily full suite at 6 AM UTC
     - cron: '0 6 * * *'
   workflow_dispatch:
+    inputs:
+      suite:
+        description: 'Which jobs to run'
+        type: choice
+        default: all
+        options:
+          - all
+          - playwright
+          - voice
 
 # A newer push to a PR cancels that PR's in-flight run. Every other run (push
 # to main, the nightly schedule, manual dispatch) gets its own group (run_id),
@@ -43,6 +59,7 @@ jobs:
       pull-requests: read
     outputs:
       app: ${{ steps.filter.outputs.app }}
+      workflow: ${{ steps.filter.outputs.workflow }}
     steps:
       # Lists the PR's files through the API, so no checkout is needed.
       - name: Filter E2E-relevant paths
@@ -59,6 +76,12 @@ jobs:
               - '!docs-site/**'
               - '!design/**/*.md'
               - '!*.md'
+              - '!helm/**'
+              - '!.github/**'
+            # What of .github/ this workflow runs.
+            workflow:
+              - '.github/workflows/e2e-tests.yml'
+              - '.github/actions/setup-ffmpeg/**'
 
   # Builds no images. Postgres and Redis run as service containers; the backend
   # and frontend run from the checkout on the runner, as the same processes
@@ -72,12 +95,16 @@ jobs:
   e2e:
     name: Playwright E2E Tests
     needs: changes
-    # Skips only when `changes` positively reported nothing relevant ('false')
-    # and the PR has no "e2e-full" label. If `changes` was skipped (not a PR)
-    # or failed, its output is empty and the suite runs.
+    # Skips only when `changes` positively reported nothing relevant ('false',
+    # and no change to this workflow) and the PR has no "e2e-full" label. If
+    # `changes` was skipped (not a PR) or failed, its output is empty and the
+    # suite runs. A dispatch can ask for the voice job alone (`inputs` is empty
+    # on every other event).
     if: >-
       !cancelled() &&
+      inputs.suite != 'voice' &&
       (needs.changes.outputs.app != 'false' ||
+      needs.changes.outputs.workflow == 'true' ||
       contains(github.event.pull_request.labels.*.name, 'e2e-full'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -364,7 +391,7 @@ jobs:
     # voice suite is verified locally via scripts/run-voice-e2e.sh.)
     if: >-
       github.event_name == 'schedule' ||
-      github.event_name == 'workflow_dispatch'
+      (github.event_name == 'workflow_dispatch' && inputs.suite != 'playwright')
 
     env:
       COMPOSE: docker compose -f docker-compose.e2e.yml -f docker-compose.voice-e2e.yml -f docker-compose.voice-e2e.host.yml
@@ -424,6 +451,9 @@ jobs:
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          # The runner is thrown away: don't spend time removing the builder.
+          cleanup: false
 
       # One cache scope per image. With the default shared `buildkit` scope,
       # these two images and every other workflow's buildx builds overwrite

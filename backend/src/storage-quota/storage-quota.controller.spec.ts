@@ -7,9 +7,6 @@ describe('StorageQuotaController', () => {
   let controller: StorageQuotaController;
   let storageQuotaService: Mocked<StorageQuotaService>;
 
-  const userId = 'user-123';
-  const mockReq = { user: { id: userId } } as any;
-
   beforeEach(async () => {
     const { unit, unitRef } = await TestBed.solitary(
       StorageQuotaController,
@@ -25,28 +22,6 @@ describe('StorageQuotaController', () => {
 
   it('should be defined', () => {
     expect(controller).toBeDefined();
-  });
-
-  describe('getMyStorageStats', () => {
-    it('should return current user storage stats', async () => {
-      const mockStats = {
-        userId,
-        username: 'testuser',
-        usedBytes: 5000,
-        quotaBytes: 1000000,
-        percentUsed: 0.5,
-        fileCount: 3,
-      };
-
-      storageQuotaService.getUserStorageStats.mockResolvedValue(mockStats);
-
-      const result = await controller.getMyStorageStats(mockReq);
-
-      expect(result).toEqual(mockStats);
-      expect(storageQuotaService.getUserStorageStats).toHaveBeenCalledWith(
-        userId,
-      );
-    });
   });
 
   describe('getInstanceStorageStats', () => {
@@ -161,25 +136,6 @@ describe('StorageQuotaController', () => {
       expect(result).toEqual(mockStats);
       expect(storageQuotaService.recalculateUserStorage).toHaveBeenCalledWith(
         targetUserId,
-      );
-    });
-  });
-
-  describe('updateStorageSettings', () => {
-    it('should update settings and return success', async () => {
-      const dto = {
-        defaultStorageQuotaBytes: 1000000000,
-        maxFileSizeBytes: 50000000,
-      };
-
-      storageQuotaService.updateStorageSettings.mockResolvedValue(undefined);
-
-      const result = await controller.updateStorageSettings(dto);
-
-      expect(result).toEqual({ success: true });
-      expect(storageQuotaService.updateStorageSettings).toHaveBeenCalledWith(
-        1000000000,
-        50000000,
       );
     });
   });

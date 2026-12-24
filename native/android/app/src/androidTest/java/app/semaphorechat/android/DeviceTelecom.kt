@@ -21,13 +21,18 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
 import app.semaphorechat.android.fakecontrol.fakeControl
 import app.semaphorechat.android.screens.CallStatus
+import app.semaphorechat.android.telecom.CoreTelecomPlatform
+import app.semaphorechat.android.telecom.TelecomPlatform
 import app.semaphorechat.android.telecom.TelecomRuntime
 import java.io.File
+import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Rule
+import org.junit.rules.TestWatcher
+import org.junit.runner.Description
 import org.unifiedpush.android.connector.INSTANCE_DEFAULT
 import org.unifiedpush.android.connector.UnifiedPush
 
@@ -41,6 +46,27 @@ import org.unifiedpush.android.connector.UnifiedPush
 abstract class DeviceTelecom {
     @get:Rule
     val compose = deviceComposeRule()
+
+    /**
+     * A failed test prints the app's own log since its start under [TAG]: android-device-test.sh
+     * prints those lines, so a CI failure can be read from the job's log alone.
+     */
+    @get:Rule
+    val appLogOnFailure = object : TestWatcher() {
+        private var startedAt = ""
+
+        override fun starting(description: Description) {
+            startedAt = String.format(Locale.US, "%.3f", System.currentTimeMillis() / 1000.0)
+        }
+
+        override fun failed(e: Throwable, description: Description) {
+            val lines = shell("logcat -d -v time -T $startedAt -s $APP_TAGS MediaSessionService:D").lines()
+                // Of the media session service, only the headset's key.
+                .filter { it.isNotBlank() && ("MediaSessionService" !in it || "KeyEvent" in it) }
+            Log.i(TAG, "FAILED ${description.methodName}: ${e.message?.lineSequence()?.firstOrNull()}")
+            lines.takeLast(200).forEach { Log.i(TAG, "log: ${it.take(300)}") }
+        }
+    }
 
     protected val instrumentation = InstrumentationRegistry.getInstrumentation()
     protected val context = instrumentation.targetContext
@@ -159,8 +185,38 @@ abstract class DeviceTelecom {
         }
     }
 
+    /**
+     * Our call rings in Telecom, and a headset button would reach it. `dumpsys telecom` shows it
+     * RINGING a moment before Telecom has finished adding it (the app holds the call only then) and
+     * before Telecom's button session is active. Until both, a press is lost without a word: Telecom
+     * drops it, or it goes to the window instead. No answer, and the call rings on.
+     */
+    protected fun untilRinging(dm: String) {
+        until("our call RINGING in dumpsys telecom") { ourCallState(dm) == "RINGING" }
+        until("Telecom to finish adding our call") { dm in checkNotNull(TelecomRuntime.controller).tracked.value }
+        until("Telecom to take the headset button") {
+            shell("dumpsys media_session").lines()
+                .dropWhile { !it.startsWith("Global priority session is com.android.server.telecom/") }
+                .firstOrNull { it.trim().startsWith("active=") }?.trim() == "active=true"
+        }
+    }
+
+    /**
+     * [until] our call is ACTIVE in Telecom. A failure says it when Telecom has the call no more,
+     * which no waiting will change: it drops one whose answer took more than 5 seconds (#1634).
+     */
+    protected fun untilActive(what: String = "our call ACTIVE in dumpsys telecom", dm: String, also: () -> Boolean = { true }) {
+        try {
+            until(what) { ourCallState(dm) == "ACTIVE" && also() }
+        } catch (timedOut: AssertionError) {
+            val state = ourCallState(dm) ?: "gone: Telecom has destroyed or disconnected it (it does so 5 s after an unanswered request)"
+            val events = telecomCalls().takeLast(5).joinToString("\n") { it.trim().take(200) }
+            throw AssertionError("${timedOut.message}\nour call in Telecom: $state\n$events", timedOut)
+        }
+    }
+
     protected fun evidence(label: String) {
-        val log = shell("logcat -d -s SemaphoreTelecom:* SemaphoreRing:* SemaphoreCall:* SemaphoreVoice:* Telecom:W")
+        val log = shell("logcat -d -s $APP_TAGS")
             .lines().filter { it.isNotBlank() }.takeLast(40)
         Log.i(TAG, "== $label")
         log.forEach { Log.i(TAG, "log: $it") }
@@ -175,9 +231,13 @@ abstract class DeviceTelecom {
     /**
      * Resets the previous test's process state and signs in with Telecom [on] or off, with the
      * fake distributor registered so a push ring can be delivered. The caller closes the returned
-     * scenario through [endSession].
+     * scenario through [endSession]. [platform] is the Telecom the app uses.
      */
-    protected fun prepareSession(server: String, telecomOn: Boolean): ActivityScenario<MainActivity> {
+    protected fun prepareSession(
+        server: String,
+        telecomOn: Boolean,
+        platform: (Context) -> TelecomPlatform = { CoreTelecomPlatform(it, TelecomRuntime.scope) },
+    ): ActivityScenario<MainActivity> {
         runBlocking { SemaphoreHost.shutdownForTest() }
         ConnectionService.stop(context)
         until("the previous service stopped") { !ConnectionService.running }
@@ -192,7 +252,7 @@ abstract class DeviceTelecom {
         shell("appops set ${context.packageName} USE_FULL_SCREEN_INTENT allow")
         setRespond(true)
         UnifiedPush.saveDistributor(context, fakePackage)
-        instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = telecomOn) }
+        instrumentation.runOnMainSync { TelecomRuntime.switchForTest(context, on = telecomOn, make = platform) }
         // Whatever the switch says: off, the app is registered too, and must still keep out of Telecom.
         assertTrue("registered with telecom", TelecomRuntime.registered)
 
@@ -254,5 +314,8 @@ abstract class DeviceTelecom {
 
     companion object {
         const val TAG = "SemaphoreTelecomTest"
+
+        /** What the app logs about a call, and what Telecom complains of. */
+        private const val APP_TAGS = "SemaphoreTelecom:* SemaphoreRing:* SemaphoreCall:* SemaphoreVoice:* Telecom:W"
     }
 }

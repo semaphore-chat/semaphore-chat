@@ -1,3 +1,4 @@
+import { replyId, threadReply } from './helpers/thread-reply';
 import { ServerEvents } from '@semaphore-chat/shared';
 import type { Server } from 'http';
 import type { AddressInfo } from 'net';
@@ -259,16 +260,10 @@ describe('Moderator-removed message visibility (e2e)', () => {
 
     // A removed thread reply under a live parent
     threadParentId = await post('author', { spans: spans('thread parent') });
-    const reply = await http()
-      .post(`/api/threads/${threadParentId}/replies`)
-      .set('Authorization', auth('author'))
-      .send({
-        parentMessageId: threadParentId,
-        spans: spans(REPLY_TEXT),
-        attachments: [],
-      })
-      .expect(201);
-    await moderate((reply.body as { id: string }).id);
+    const reply = await threadReply(app, auth('author'), threadParentId, {
+      spans: spans(REPLY_TEXT),
+    });
+    await moderate(replyId(reply));
   });
 
   afterAll(async () => {

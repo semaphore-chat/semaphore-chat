@@ -108,7 +108,17 @@ const pushToTalkEngineSelector = {
   message:
     'usePushToTalk is the push-to-talk engine and is mounted only by VoiceSessionEffects. In UI, use usePushToTalkStatus() (same module).',
 }
-const PUSH_TO_TALK_ENGINE_FILES = ['src/components/Voice/VoiceSessionEffects.tsx', 'src/__tests__/**']
+const PUSH_TO_TALK_ENGINE_FILES = ['src/components/Voice/VoiceSessionEffects.tsx']
+
+// A query key names a server operation as a string. Written by hand, a renamed
+// controller method still compiles and the screen quietly stops refreshing.
+// byOperation() (utils/operationKey) only takes names the generated client has.
+const operationKeySelector = {
+  selector: 'ObjectExpression > Property:matches([key.name="_id"], [key.value="_id"])',
+  message:
+    "Don't write _id by hand: use byOperation() (or byMutation()) from utils/operationKey, which only takes operations the generated client has.",
+}
+const OPERATION_KEY_FILE = 'src/utils/operationKey.ts'
 
 export default tseslint.config(
   { ignores: ['dist', 'build-ladle', 'src/api-client', 'coverage', '.ladle/public', '.ux-shots'] },
@@ -151,21 +161,34 @@ export default tseslint.config(
   // createFakeElectronAPI() instead of assigning the global.
   //
   // The same rule also keeps the push-to-talk engine to its one call site
-  // (pushToTalkEngineSelector above); the second object restates only the
-  // Electron selectors for the files allowed to import the engine, because a
-  // config object replaces a rule's options instead of merging them.
+  // (pushToTalkEngineSelector above) and `_id` to utils/operationKey
+  // (operationKeySelector). A config object replaces a rule's options instead of
+  // merging them, so each later object restates what still applies to its files.
+  // Tests may write raw keys.
   {
     files: ['src/**/*.{ts,tsx}'],
     ignores: ['src/utils/electronBridge.ts', 'src/__tests__/utils/electronBridge.test.ts'],
     rules: {
-      'no-restricted-syntax': ['error', ...electronBridgeSelectors, pushToTalkEngineSelector],
+      'no-restricted-syntax': ['error', ...electronBridgeSelectors, pushToTalkEngineSelector, operationKeySelector],
     },
   },
   {
     files: PUSH_TO_TALK_ENGINE_FILES,
+    rules: {
+      'no-restricted-syntax': ['error', ...electronBridgeSelectors, operationKeySelector],
+    },
+  },
+  {
+    files: ['src/__tests__/**'],
     ignores: ['src/__tests__/utils/electronBridge.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', ...electronBridgeSelectors],
+    },
+  },
+  {
+    files: [OPERATION_KEY_FILE],
+    rules: {
+      'no-restricted-syntax': ['error', ...electronBridgeSelectors, pushToTalkEngineSelector],
     },
   },
   // MUI is the kit's implementation detail: src/kit builds the Lounge design
@@ -258,10 +281,10 @@ export default tseslint.config(
       'no-restricted-imports': ['error', { patterns: [reducerStepPattern] }],
     },
   },
-  // Exempt Electron main/preload and service worker from no-console
+  // Exempt the service worker and the logger from no-console
   // (these run outside the browser app context where the logger utility is unavailable)
   {
-    files: ['electron/**/*.ts', 'src/sw-custom.ts', 'src/utils/logger.ts'],
+    files: ['src/sw-custom.ts', 'src/utils/logger.ts'],
     rules: {
       'no-console': 'off',
     },

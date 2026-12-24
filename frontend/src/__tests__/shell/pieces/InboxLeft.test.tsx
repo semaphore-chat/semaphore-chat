@@ -46,6 +46,7 @@ import { AppFrame, KitProvider, type LoadController } from '../../../kit';
 import { InboxLeft } from '../../../shell/lounge/pieces/InboxLeft';
 import { combineLoads, dmTrailingLabel, inboxRowHref } from '../../../shell/lounge/pieces/inbox/inboxModel';
 import type { DmConversation } from '../../../data/inbox';
+import type { CommunityResponseDto, UserRolesResponseDto } from '../../../api-client/types.gen';
 
 const BASE = 'http://localhost:3000';
 const NOW = Date.now();
@@ -98,6 +99,10 @@ const calls = { markRead: [] as string[], markAll: 0, dismissed: [] as string[] 
 
 function serve({ dms = [dmGracie, dmSquad], notifications = [mentionAiko, dmNotification], counts }: Setup = {}) {
   server.use(
+    http.get(`${BASE}/api/community/mine`, () => HttpResponse.json<CommunityResponseDto[]>([])),
+    http.get(`${BASE}/api/roles/my/instance`, () =>
+      HttpResponse.json<UserRolesResponseDto>({ userId: 'me', resourceId: null, resourceType: null, roles: [] }),
+    ),
     http.get(`${BASE}/api/direct-messages`, () =>
       dms === 'error' ? HttpResponse.json({ message: 'nope' }, { status: 500 }) : HttpResponse.json(dms),
     ),

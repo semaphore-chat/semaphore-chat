@@ -98,7 +98,7 @@ describe('File upload wire contract (e2e)', () => {
       Buffer.from('notes'),
     ],
   ])(
-    'the upload and delete replies for %s match the spec',
+    'the upload reply for %s matches the spec',
     async (name, resourceType, filename, contentType, bytes) => {
       const uploaded = await http()
         .post('/api/file-upload')
@@ -112,12 +112,6 @@ describe('File upload wire contract (e2e)', () => {
         .expect(201);
       recorded[name] = uploaded.body;
       expect(schemaErrors('FileUploadResponseDto', uploaded.body)).toEqual([]);
-
-      const deleted = await http()
-        .delete(`/api/file-upload/${(uploaded.body as { id: string }).id}`)
-        .set('Authorization', auth())
-        .expect(200);
-      expect(schemaErrors('FileUploadResponseDto', deleted.body)).toEqual([]);
     },
   );
 });

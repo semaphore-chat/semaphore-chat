@@ -11,7 +11,12 @@ import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -75,6 +80,34 @@ class CallPushRobolectricTest {
     private fun service() = Robolectric.buildService(SemaphorePushService::class.java).create().get()
 
     private fun posted(tag: String) = manager.activeNotifications.firstOrNull { it.tag == tag }?.notification
+
+    /** A decline's withdraw runs beside it, and may only get to it once the DM rings again. */
+    @Test
+    fun aLateWithdrawOfADeclineLeavesANewerRingOfTheDm() {
+        val now = System.currentTimeMillis()
+        val declined = Ring(dm, "Priya", "u-priya", "Priya", false, now, now + RING_MS, null)
+        val newer = declined.copy(startedAtMs = now + 1)
+        for (ringsAgain in listOf(false, true)) {
+            IncomingCallNotification.show(app, declined, RING_MS, inCall = false)
+            val asked = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val slow = object : ContextWrapper(app) {
+                override fun getSystemService(name: String): Any? {
+                    if (name == NOTIFICATION_SERVICE) {
+                        asked.countDown()
+                        release.await(10, TimeUnit.SECONDS)
+                    }
+                    return super.getSystemService(name)
+                }
+            }
+            val decline = thread { runBlocking { RingDecline.decline(slow, dm, null) } }
+            assertTrue(asked.await(10, TimeUnit.SECONDS))
+            if (ringsAgain) IncomingCallNotification.show(app, newer, RING_MS, inCall = false)
+            release.countDown()
+            decline.join(10_000)
+            assertEquals(ringsAgain, posted(IncomingCallNotification.tag(dm)) != null)
+        }
+    }
 
     @Test
     fun theSameRingIsNotPostedAgainSoItKeepsRinging() {

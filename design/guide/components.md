@@ -2476,9 +2476,9 @@ message menu), so a row on top is one Up away, and Home goes to it. A row's
 items act at once, and the Enter that follows a right-click, or a held Enter
 that opened the menu, must not post a reaction. With no ordinary item to start
 on, focus goes to the menu itself and the arrows lead into it. A held Enter or
-Space chooses nothing anywhere in the menu. The native kit still opens on the
-row and follows later. A row
-never wraps: when it is wider than the menu would be, the menu grows. A row with
+Space chooses nothing anywhere in the menu. The native kit does the same; it
+knows a held key only where GPUI marks repeats (Wayland and Windows, not X11).
+A row never wraps: when it is wider than the menu would be, the menu grows. A row with
 no items draws nothing and is not a stop. On a touch screen the web's squares
 are `layout.touchTarget`. The message menu (a pointer's; a phone's Sheet has
 its own) puts the quick reactions in a row on top.
@@ -2504,6 +2504,7 @@ Stories: `kit-menu--open`, `kit-menu--placements`, `kit-menu--open-light`,
 the row: `kit-menu-reaction-row`,
 `kit-menu-reaction-row-light`, `kit-menu-reaction-row-narrow`,
 `kit-menu-reaction-row-unavailable`, `kit-menu-reaction-row-empty`,
+`kit-menu-reaction-row-opened-focused`, `kit-menu-reaction-row-only`,
 `kit-menu-reaction-row-selected-focused`,
 `kit-menu-reaction-row-selected-focused-light`.
 

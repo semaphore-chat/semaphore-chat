@@ -95,7 +95,6 @@ Components are organized by feature under `components/`:
 | `Thread/` | Thread panel and reply list |
 | `Voice/` | Voice/video UI, controls, participant tiles |
 | `admin/` | Instance admin panel |
-| `Electron/` | Desktop app specific components |
 | `PWA/` | Progressive Web App install prompts |
 
 ---
@@ -137,7 +136,7 @@ React contexts provide cross-cutting state:
 
 ### The shell
 
-The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; the debug pages are the only signed-in routes shown without the shell around them. `main.tsx` starts fetching the shell's chunk before React renders.
+The web and desktop apps show the new design (`shell/lounge/`, built on `src/kit`). `shell/useShellChoice.ts` picks the screen for the route; every signed-in route has one. `main.tsx` starts fetching the shell's chunk before React renders.
 
 ### The shared data layer (`src/data/`)
 

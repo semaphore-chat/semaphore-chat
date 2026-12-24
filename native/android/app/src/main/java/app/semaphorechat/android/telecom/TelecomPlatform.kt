@@ -35,7 +35,11 @@ data class TelecomCallSpec(
 /** Which side started the call. */
 enum class Direction { INCOMING, OUTGOING }
 
-/** What the system (headset, car, watch, dialer) asks the app to do. */
+/**
+ * What the system (headset, car, watch, dialer) asks the app to do. Telecom waits for each to
+ * return, at most 5 seconds and holding its own lock: none may wait for a system service or the
+ * network ([Answering.answer]).
+ */
 interface TelecomCallbacks {
     /** The call was answered outside our UI. False when the app could not start the answer. */
     suspend fun onAnswer(video: Boolean): Boolean
@@ -63,6 +67,12 @@ interface TelecomCallHandle {
     suspend fun setActive(): Boolean
 
     suspend fun setInactive(): Boolean
+
+    /**
+     * For a call that should be active: false when Telecom has dropped it. Android 14 drops one
+     * whose answer took more than 5 seconds to come back, and tells the app nothing (#1634).
+     */
+    suspend fun stillHeld(): Boolean
 
     suspend fun disconnect(cause: EndCause)
 

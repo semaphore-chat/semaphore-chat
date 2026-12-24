@@ -5,12 +5,8 @@ import { AuthGate } from "./components/AuthGate";
 import { PublicRoute } from "./components/PublicRoute";
 import { AuthRoute } from "./shell/AuthRoute";
 
-// The pages that show without the shell. Every other signed-in path is drawn by the shell from its own registry
-// (shell/loungeRoutes), so its route here has no element.
-const AdminDebugPage = React.lazy(() => import("./pages/admin/AdminDebugPage"));
-const NotificationDebugPage = React.lazy(() => import("./pages/debug/NotificationDebugPage"));
-const PWADebugPage = React.lazy(() => import("./pages/debug/PWADebugPage"));
-
+// Every signed-in path under "/" is drawn by the shell from its own registry (shell/loungeRoutes), so its route
+// here has no element.
 export const AppRoutes: React.FC = () => (
   <Routes>
     {/* Public routes */}
@@ -23,8 +19,6 @@ export const AppRoutes: React.FC = () => (
 
     {/* Authenticated routes — AuthGate validates token + mounts providers */}
     <Route element={<AuthGate />}>
-      {/* Debug routes — outside Layout so they render on mobile too */}
-      <Route path="debug/pwa" element={<PWADebugPage />} />
       {/* Sign in with browser for the desktop app: full-page, inside AuthGate (it needs a
           session and the providers), without the shell. */}
       <Route path="desktop-login" element={<AuthRoute screen="desktopLogin" />} />
@@ -44,9 +38,6 @@ export const AppRoutes: React.FC = () => (
         <Route path="admin/roles" element={null} />
         <Route path="admin/storage" element={null} />
         <Route path="admin/settings" element={null} />
-        {/* Debug pages: without the shell, each with its own access check */}
-        <Route path="admin/debug" element={<AdminDebugPage />} />
-        <Route path="debug/notifications" element={<NotificationDebugPage />} />
         <Route path="profile" element={null} />
         <Route path="profile/edit" element={null} />
         <Route path="profile/:userId" element={null} />

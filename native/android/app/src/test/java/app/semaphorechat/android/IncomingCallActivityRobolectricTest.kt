@@ -43,7 +43,7 @@ class IncomingCallActivityRobolectricTest {
     private val result = CompletableDeferred<AnsweredJoin>()
 
     private val actions = object : AnswerActions {
-        override fun openScreen(ring: Ring): Boolean = log.add("open")
+        override suspend fun openScreen(ring: Ring): Boolean = log.add("open")
         override fun closeScreen(ring: Ring) { log += "close" }
         override suspend fun join(ring: Ring, video: Boolean): AnsweredJoin {
             log += "join"

@@ -822,37 +822,6 @@ describe('InstanceRolesService', () => {
       });
     });
 
-    describe('getCommunityCreatorRole', () => {
-      it('should return Community Creator role when it exists', async () => {
-        const creatorRole = RoleFactory.build({
-          name: 'Community Creator',
-          communityId: null,
-          isDefault: true,
-          actions: [RbacActions.CREATE_COMMUNITY, RbacActions.READ_COMMUNITY],
-        });
-
-        mockDatabase.role.findFirst.mockResolvedValue(creatorRole);
-
-        const result = await service.getCommunityCreatorRole();
-
-        expect(result).toBeDefined();
-        expect(result?.name).toBe('Community Creator');
-        expect(result?.isDefault).toBe(true);
-        expect(result?.actions).toContain(RbacActions.CREATE_COMMUNITY);
-        expect(mockDatabase.role.findFirst).toHaveBeenCalledWith({
-          where: { name: 'Community Creator', communityId: null },
-        });
-      });
-
-      it('should return null when Community Creator role does not exist', async () => {
-        mockDatabase.role.findFirst.mockResolvedValue(null);
-
-        const result = await service.getCommunityCreatorRole();
-
-        expect(result).toBeNull();
-      });
-    });
-
     describe('getCommunityCreatorActions', () => {
       it('should return Community Creator actions', () => {
         const actions = service.getCommunityCreatorActions();
@@ -864,75 +833,6 @@ describe('InstanceRolesService', () => {
         expect(actions).toContain(RbacActions.CREATE_MESSAGE);
         expect(actions).toContain(RbacActions.CREATE_ROLE);
         expect(Array.isArray(actions)).toBe(true);
-      });
-    });
-  });
-
-  describe('User Manager Role', () => {
-    describe('getUserManagerRole', () => {
-      it('should return User Manager role when it exists', async () => {
-        const userManagerRole = RoleFactory.build({
-          name: 'User Manager',
-          communityId: null,
-          isDefault: true,
-          actions: [RbacActions.READ_USER, RbacActions.UPDATE_USER],
-        });
-
-        mockDatabase.role.findFirst.mockResolvedValue(userManagerRole);
-
-        const result = await service.getUserManagerRole();
-
-        expect(result).toBeDefined();
-        expect(result?.name).toBe('User Manager');
-        expect(result?.isDefault).toBe(true);
-        expect(result?.actions).toContain(RbacActions.READ_USER);
-        expect(mockDatabase.role.findFirst).toHaveBeenCalledWith({
-          where: { name: 'User Manager', communityId: null },
-        });
-      });
-
-      it('should return null when User Manager role does not exist', async () => {
-        mockDatabase.role.findFirst.mockResolvedValue(null);
-
-        const result = await service.getUserManagerRole();
-
-        expect(result).toBeNull();
-      });
-    });
-  });
-
-  describe('Invite Manager Role', () => {
-    describe('getInviteManagerRole', () => {
-      it('should return Invite Manager role when it exists', async () => {
-        const inviteManagerRole = RoleFactory.build({
-          name: 'Invite Manager',
-          communityId: null,
-          isDefault: true,
-          actions: [
-            RbacActions.READ_INSTANCE_INVITE,
-            RbacActions.CREATE_INSTANCE_INVITE,
-          ],
-        });
-
-        mockDatabase.role.findFirst.mockResolvedValue(inviteManagerRole);
-
-        const result = await service.getInviteManagerRole();
-
-        expect(result).toBeDefined();
-        expect(result?.name).toBe('Invite Manager');
-        expect(result?.isDefault).toBe(true);
-        expect(result?.actions).toContain(RbacActions.READ_INSTANCE_INVITE);
-        expect(mockDatabase.role.findFirst).toHaveBeenCalledWith({
-          where: { name: 'Invite Manager', communityId: null },
-        });
-      });
-
-      it('should return null when Invite Manager role does not exist', async () => {
-        mockDatabase.role.findFirst.mockResolvedValue(null);
-
-        const result = await service.getInviteManagerRole();
-
-        expect(result).toBeNull();
       });
     });
   });

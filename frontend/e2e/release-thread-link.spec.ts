@@ -5,7 +5,7 @@
  * Run: scripts/run-e2e.sh release-thread-link
  */
 import type { APIRequestContext, Browser } from '@playwright/test';
-import { test, expect, API_BASE, sendTestMessage, deleteWorlds } from './fixtures';
+import { test, expect, API_BASE, sendTestMessage, sendThreadReply, deleteWorlds } from './fixtures';
 import { chatPath, loungeWorld } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
@@ -21,11 +21,7 @@ async function closesAndStaysClosed(
 ): Promise<void> {
   const world = await loungeWorld(request);
   const parent = await sendTestMessage(request, world.c1.lobbyId, 'the linked thread parent', world.owner.token);
-  const reply = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-    data: { spans: [{ type: 'PLAINTEXT', text: 'a reply in the linked thread' }], attachments: [] },
-    headers: { Authorization: `Bearer ${world.owner.token}` },
-  });
-  expect(reply.ok()).toBe(true);
+  await sendThreadReply(parent.id, 'a reply in the linked thread', world.owner.token);
   const context = await browser.newContext({
     viewport,
     hasTouch: true,

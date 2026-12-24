@@ -56,6 +56,7 @@ import uniffi.semaphore.ChannelPermissions
 import uniffi.semaphore.ChannelPreset
 import uniffi.semaphore.ChannelRow
 import uniffi.semaphore.CommunityRow
+import uniffi.semaphore.ConnectionState
 import uniffi.semaphore.Conversation
 import uniffi.semaphore.MessageLink
 import uniffi.semaphore.RemovalCause
@@ -629,6 +630,8 @@ class AppFlowJvmTest {
         val url = server!!
         val run = launch(Files.createTempDirectory("semaphore-flow-revoked").toFile(), MemorySecrets(), MemoryLastCommunity())
         signInThroughModel(run.model, url)
+        // The revoke's reason is sent once, over the socket: a socket still connecting never gets it.
+        until("the live connection") { run.host.core().connection() == ConnectionState.CONNECTED }
         // Another device signs in and ends every other session, this running one's included.
         val other = launch(Files.createTempDirectory("semaphore-flow-other").toFile(), MemorySecrets(), MemoryLastCommunity())
         runBlocking { other.host.core().signIn(url, "me", "pw") }

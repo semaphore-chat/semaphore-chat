@@ -26,31 +26,6 @@ describe('ThreadsController', () => {
     expect(controller).toBeDefined();
   });
 
-  describe('createReply', () => {
-    it('should call service with correct args', async () => {
-      const parentMessageId = 'parent-msg-123';
-      const body = {
-        spans: [{ type: 'PLAINTEXT', text: 'Hello' }],
-        attachments: [],
-      };
-      const mockReply = { id: 'reply-123', authorId: userId } as any;
-
-      threadsService.sendThreadReply.mockResolvedValue(mockReply);
-
-      const result = await controller.createReply(
-        parentMessageId,
-        body as any,
-        mockReq,
-      );
-
-      expect(result).toEqual(mockReply);
-      expect(threadsService.sendThreadReply).toHaveBeenCalledWith(
-        { ...body, parentMessageId },
-        userId,
-      );
-    });
-  });
-
   describe('getReplies', () => {
     it('should call service with default limit', async () => {
       const parentMessageId = 'parent-msg-123';

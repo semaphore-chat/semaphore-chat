@@ -34,6 +34,7 @@ import {
 import { anchorsOf, mergeResync, mergeThreadResync, serverIdsOf, type Anchors } from '../utils/mergeResync';
 import { getHttpStatus } from '../utils/httpError';
 import { logger } from '../utils/logger';
+import { byOperation } from '../utils/operationKey';
 
 // Writes go to differently shaped caches (lists and thread replies).
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -284,17 +285,17 @@ export async function applyToMessage(
       .filter(({ state }) => state.data !== undefined || state.fetchStatus !== 'idle');
 
   const around = ref.channelId
-    ? { _id: 'messagesControllerFindAroundForChannel', path: { channelId: ref.channelId } }
-    : { _id: 'messagesControllerFindAroundForGroup', path: { groupId: ref.directMessageGroupId } };
+    ? byOperation('messagesControllerFindAroundForChannel', { path: { channelId: ref.channelId } })
+    : byOperation('messagesControllerFindAroundForGroup', { path: { groupId: ref.directMessageGroupId } });
   if (listKey) {
-    for (const { queryKey } of loaded([around])) {
+    for (const { queryKey } of loaded(around)) {
       writes.push(writeFromEvent<MessagesInfiniteData>(queryClient, queryKey, inPages));
     }
   }
 
   // A delete does not say whether the message was a reply, or to what: every thread is looked at.
   if (ref.parentMessageId || !change) {
-    for (const { queryKey } of loaded([{ _id: 'threadsControllerGetReplies' }])) {
+    for (const { queryKey } of loaded(byOperation('threadsControllerGetReplies'))) {
       const thread = threadFromKey(queryKey);
       // Not a later page's entry.
       if (!thread || (ref.parentMessageId && thread.parentMessageId !== ref.parentMessageId)) continue;

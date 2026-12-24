@@ -7,6 +7,7 @@ import {
 } from '../api-client/sdk.gen';
 import type { ThreadRepliesResponseDto } from '../api-client/types.gen';
 import type { MessagesPage } from './messageCacheUpdaters';
+import type { OperationName } from './operationKey';
 
 export interface MessageList {
   type: 'channel' | 'dm';
@@ -29,7 +30,7 @@ export async function fetchMessagesPage({
 
 /** The list a query key reads, if it is a channel's or DM's message list. */
 export function messageListFromKey(queryKey: QueryKey): MessageList | undefined {
-  const { _id, path } = (queryKey[0] ?? {}) as { _id?: string; path?: { channelId?: string; groupId?: string } };
+  const { _id, path } = (queryKey[0] ?? {}) as { _id?: OperationName; path?: { channelId?: string; groupId?: string } };
   if (_id === 'messagesControllerFindAllForChannel' && path?.channelId) return { type: 'channel', id: path.channelId };
   if (_id === 'messagesControllerFindAllForGroup' && path?.groupId) return { type: 'dm', id: path.groupId };
   return undefined;
@@ -58,7 +59,7 @@ export async function fetchThreadPage({
 /** The thread a query key reads from its start: the entry every writer uses, not a later page's. */
 export function threadFromKey(queryKey: QueryKey): ThreadList | undefined {
   const { _id, path, query } = (queryKey[0] ?? {}) as {
-    _id?: string;
+    _id?: OperationName;
     path?: { parentMessageId?: string };
     query?: { limit?: number; continuationToken?: string };
   };

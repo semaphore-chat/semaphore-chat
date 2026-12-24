@@ -68,14 +68,6 @@ export class UserEntity implements User {
   }
 }
 
-export class UserListResponseDto {
-  @ApiProperty({ type: [UserEntity] })
-  users: UserEntity[];
-
-  @ApiProperty({ required: false })
-  continuationToken?: string;
-}
-
 export class AdminUserListResponseDto {
   @ApiProperty({ type: () => [AdminUserEntity] })
   users: AdminUserEntity[];

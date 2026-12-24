@@ -32,7 +32,6 @@ services:
       - LIVEKIT_API_KEY=devkey
       - LIVEKIT_API_SECRET=secret-that-is-at-least-32-characters-long
       - REPLAY_SEGMENTS_PATH=/app/storage/replay-segments
-      - ADMIN_DEBUG_PANEL=true
     env_file:
       - ./backend/.env
     volumes:

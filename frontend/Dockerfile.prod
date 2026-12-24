@@ -41,7 +41,7 @@ ARG VITE_WS_URL=
 
 ENV VITE_APP_VERSION=__VITE_APP_VERSION__
 
-# Build the web application with Vite (not electron-vite)
+# Build the web application with Vite
 # Uses vite.config.ts and outputs to dist/
 RUN pnpm run build:renderer
 

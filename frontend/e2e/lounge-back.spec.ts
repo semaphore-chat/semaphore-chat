@@ -8,7 +8,7 @@
  * Run: scripts/run-e2e.sh lounge-back
  */
 import type { Browser, Page } from '@playwright/test';
-import { test, expect, API_BASE, sendTestMessage, deleteWorlds, createTestChannel, TEST_USER } from './fixtures';
+import { test, expect, API_BASE, sendTestMessage, sendThreadReply, deleteWorlds, createTestChannel, TEST_USER } from './fixtures';
 import { chatPath, loungePath, loungeWorld, openFixture } from './fixtures/lounge';
 
 test.describe.configure({ timeout: 120_000 });
@@ -135,12 +135,7 @@ test.describe('Android Back closes the top layer (412 px, touch)', () => {
   test('the thread takes one Back, also when it was opened from a sheet that navigated', async ({ browser, request }) => {
     const world = await loungeWorld(request);
     const parent = await sendTestMessage(request, world.c1.lobbyId, 'a thread with a pinned reply', world.owner.token);
-    const reply = await request.post(`${API_BASE}/threads/${parent.id}/replies`, {
-      data: { spans: [{ type: 'PLAINTEXT', text: 'the pinned reply' }], attachments: [] },
-      headers: { Authorization: `Bearer ${world.owner.token}` },
-    });
-    expect(reply.ok()).toBe(true);
-    const replyId = ((await reply.json()) as { id: string }).id;
+    const replyId = await sendThreadReply(parent.id, 'the pinned reply', world.owner.token);
     const pin = await request.post(`${API_BASE}/moderation/pin/${replyId}`, { data: {}, headers: { Authorization: `Bearer ${world.owner.token}` } });
     expect(pin.ok()).toBe(true);
     const { context, page } = await openTouchSession(browser, world.member);

@@ -2,19 +2,13 @@ import { TestBed } from '@suites/unit';
 import type { Mocked } from '@suites/doubles.jest';
 import { DirectMessagesController } from './direct-messages.controller';
 import { DirectMessagesService } from './direct-messages.service';
-import { MessagesService } from '@/messages/messages.service';
-import {
-  DirectMessageGroupFactory,
-  UserFactory,
-  MessageFactory,
-} from '@/test-utils';
+import { DirectMessageGroupFactory, UserFactory } from '@/test-utils';
 import { CreateDmGroupDto } from './dto/create-dm-group.dto';
 import { AddMembersDto } from './dto/add-members.dto';
 
 describe('DirectMessagesController', () => {
   let controller: DirectMessagesController;
   let directMessagesService: Mocked<DirectMessagesService>;
-  let messagesService: Mocked<MessagesService>;
 
   const mockUser = UserFactory.build();
   const mockRequest = {
@@ -28,7 +22,6 @@ describe('DirectMessagesController', () => {
 
     controller = unit;
     directMessagesService = unitRef.get(DirectMessagesService);
-    messagesService = unitRef.get(MessagesService);
   });
 
   afterEach(() => {
@@ -125,47 +118,6 @@ describe('DirectMessagesController', () => {
         dmGroupId,
         mockUser.id,
       );
-    });
-  });
-
-  describe('getDmMessages', () => {
-    it('should return messages for a DM group', async () => {
-      const dmGroupId = 'dm-group-123';
-      const mockDmGroup = DirectMessageGroupFactory.build({ id: dmGroupId });
-      const mockMessages = [MessageFactory.build(), MessageFactory.build()];
-
-      directMessagesService.findDmGroup.mockResolvedValue(mockDmGroup as any);
-      messagesService.findAllForDirectMessageGroup.mockResolvedValue(
-        mockMessages as any,
-      );
-
-      const result = await controller.getDmMessages(dmGroupId, mockRequest);
-
-      expect(result).toEqual(mockMessages);
-      expect(directMessagesService.findDmGroup).toHaveBeenCalledWith(
-        dmGroupId,
-        mockUser.id,
-      );
-      expect(messagesService.findAllForDirectMessageGroup).toHaveBeenCalledWith(
-        dmGroupId,
-      );
-    });
-
-    it('should verify user membership before returning messages', async () => {
-      const dmGroupId = 'dm-group-123';
-      const mockDmGroup = DirectMessageGroupFactory.build({ id: dmGroupId });
-
-      directMessagesService.findDmGroup.mockResolvedValue(mockDmGroup as any);
-      messagesService.findAllForDirectMessageGroup.mockResolvedValue({
-        messages: [],
-        continuationToken: undefined,
-      });
-
-      await controller.getDmMessages(dmGroupId, mockRequest);
-
-      // findDmGroup should be called first (membership verification)
-      expect(directMessagesService.findDmGroup).toHaveBeenCalled();
-      expect(messagesService.findAllForDirectMessageGroup).toHaveBeenCalled();
     });
   });
 

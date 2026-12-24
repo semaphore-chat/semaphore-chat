@@ -1,3 +1,4 @@
+import { FileUploadService } from '@/file-upload/file-upload.service';
 /**
  * Integration test for the S3 storage provider against a REAL S3-compatible
  * server (RustFS).
@@ -402,12 +403,9 @@ describeS3('Storage (S3) e2e', () => {
       Buffer.compare(rangeRes.body as Buffer, PNG_FIXTURE.subarray(0, 10)),
     ).toBe(0);
 
-    // Delete path: soft-delete via the API (physical S3 object cleanup runs
-    // on FileService's cron — covered by file.service.spec.ts unit tests).
-    await request(app.getHttpServer())
-      .delete(`/api/file-upload/${fileId}`)
-      .set('Authorization', `Bearer ${accessToken}`)
-      .expect(200);
+    // Delete path: soft-delete (physical S3 object cleanup runs on
+    // FileService's cron — covered by file.service.spec.ts unit tests).
+    await app.get(FileUploadService).remove(fileId, user.id);
 
     // Post-delete: fetching a soft-deleted file must 404, not 500.
     // file.service.ts's findOne now maps the Prisma P2025 raised by

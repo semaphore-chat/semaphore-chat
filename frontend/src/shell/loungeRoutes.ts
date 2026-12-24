@@ -1,6 +1,5 @@
 /**
- * The registry of routes the shell ("the Lounge") shows, at every width. The only signed-in pages not listed here
- * are the debug pages, which show without the shell (`chooseShell`).
+ * The registry of routes the shell ("the Lounge") shows, at every width: every signed-in page is listed here.
  *
  * Eager and tiny on purpose: it imports types only. Each screen is its own
  * lazy chunk under shell/lounge/screens/, loaded through `load`, so nothing of
@@ -108,9 +107,8 @@ export const CHANNEL_SEARCH_PATH = '/community/:communityId/channel/:channelId/s
 export const COMMUNITIES_PATH = '/communities';
 
 /**
- * The Lounge's not-found screen (the router's `*`). It is only for a path the app does not serve: a route known
- * without a screen here shows without the shell (`chooseShell` checks `src/data/appRoutes`), and the fixtures below
- * stay out.
+ * The Lounge's not-found screen (the router's `*`): any path no other entry matches, and a fixture that was not
+ * asked for.
  */
 export const NOT_FOUND_PATH = '*';
 

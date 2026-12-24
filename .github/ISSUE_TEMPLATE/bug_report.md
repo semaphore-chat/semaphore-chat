@@ -26,7 +26,7 @@ What actually happened.
 
 ## Environment
 
-- **Platform**: Web / Electron / Mobile PWA
+- **Platform**: Web / Desktop app / Android app / Mobile PWA
 - **Browser**: (e.g., Chrome 125, Firefox 128)
 - **OS**: (e.g., Windows 11, macOS 15, Ubuntu 24.04)
 

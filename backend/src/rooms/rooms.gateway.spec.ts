@@ -401,8 +401,6 @@ describe('RoomsGateway', () => {
       const client = createMockSocket();
 
       gateway.handleDisconnect(client);
-
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
 
     it('should handle disconnect for unauthenticated sockets without error', () => {
@@ -412,7 +410,6 @@ describe('RoomsGateway', () => {
       } as Socket;
 
       expect(() => gateway.handleDisconnect(client)).not.toThrow();
-      expect(websocketService.sendToAll).not.toHaveBeenCalled();
     });
   });
 

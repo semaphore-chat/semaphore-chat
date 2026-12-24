@@ -36,6 +36,12 @@ export const handleChannelCreated: SocketEventHandler = (payload, queryClient) =
 };
 ```
 
+To refresh every cached variant of an operation (all channels, all communities), use `byOperation()` from `utils/operationKey`. It only accepts operations the generated client has, so a renamed controller method fails the type-check; ESLint rejects writing `_id` by hand.
+
+```typescript
+queryClient.invalidateQueries({ queryKey: byOperation('channelsControllerFindAllForCommunity') });
+```
+
 ### Pattern 3: Ephemeral UI State (no cache)
 
 The event drives transient component state via `useServerEvent()`. Not registered in `handlerRegistry`. No TanStack Query involvement.
