@@ -70,9 +70,13 @@ export interface NativeMovePackage {
   install: string;
   /** How to remove the old app. */
   remove: string;
+  /** The step that stops this app once the new one runs. */
+  quit: string;
 }
 
-const MOVE: Record<NativePackage, Omit<NativeMovePackage, 'url'> & { file: string }> = {
+const QUIT = 'Quit this app, so you are not notified twice.';
+
+const MOVE: Record<NativePackage, Omit<NativeMovePackage, 'url' | 'quit'> & { file: string; quit?: string }> = {
   appimage: {
     file: 'Semaphore-Chat-Linux.AppImage',
     install: 'Make the AppImage executable, then open it.',
@@ -90,12 +94,18 @@ const MOVE: Record<NativePackage, Omit<NativeMovePackage, 'url'> & { file: strin
   },
   windows: {
     file: FILES.windows,
-    install: "Run the installer. Windows may warn you, because it isn't signed yet.",
-    remove: 'Open Settings > Apps and uninstall the old Semaphore Chat.',
+    install:
+      "Run the installer. It isn't signed yet: if Windows warns you, choose More info, then Run anyway. " +
+      'The new app may be called Semaphore in the Start menu.',
+    remove:
+      'Run Uninstall Semaphore Chat.exe in the folder this app is installed in. ' +
+      'Settings > Apps lists both apps as Semaphore Chat, so use that file.',
+    // Closing the window only hides it in the tray.
+    quit: 'Quit this app from its icon near the clock, so you are not notified twice.',
   },
 };
 
 export function nativeMovePackage(pkg: NativePackage): NativeMovePackage {
-  const { file, ...words } = MOVE[pkg];
-  return { ...words, url: `${RELEASES}/download/${file}` };
+  const { file, quit = QUIT, ...words } = MOVE[pkg];
+  return { ...words, quit, url: `${RELEASES}/download/${file}` };
 }

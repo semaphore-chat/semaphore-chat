@@ -210,6 +210,23 @@ describe('the classic shell', () => {
     expect(screen.queryByRole('button', { name: 'Download' })).toBeNull();
   });
 
+  it('on Windows, warns about the unsigned installer and says how to quit this app', async () => {
+    bridge({ getNativeMove: vi.fn().mockResolvedValue({ package: 'windows', moved: false }) });
+    const user = await shell();
+    await user.click(await screen.findByRole('button', { name: 'Get the new app' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Get the new app' });
+    expect(dialog).toHaveTextContent('choose More info, then Run anyway');
+    expect(dialog).toHaveTextContent('icon near the clock');
+  });
+
+  it('once moved on Windows, the dialog names this app\'s uninstaller', async () => {
+    const uninstaller = 'C:\\Programs\\Semaphore Chat\\Uninstall Semaphore Chat.exe';
+    bridge({ getNativeMove: vi.fn().mockResolvedValue({ package: 'windows', moved: true, uninstaller }) });
+    const user = await shell();
+    await user.click(await screen.findByRole('button', { name: 'How to remove it' }));
+    expect(await screen.findByRole('dialog', { name: 'Remove the old app' })).toHaveTextContent(uninstaller);
+  });
+
   it('settings keep a way to the dialog after Later', async () => {
     localStorage.setItem(NATIVE_MOVE_DISMISS_KEY, String(Date.now()));
     const api = bridge();

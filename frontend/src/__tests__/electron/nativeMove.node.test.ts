@@ -64,11 +64,24 @@ describe('detectNativePackage', () => {
     expect(detectNativePackage(machine({ glibcVersion }))).toBe('appimage');
   });
 
-  it('is on for Linux and off for Windows', () => {
-    expect(NATIVE_MOVE_PLATFORMS).toEqual({ linux: true, windows: false });
-    expect(detectNativePackage(machine({ platform: 'win32', env: {}, glibcVersion: undefined }))).toBeNull();
-    expect(detectNativePackage(machine({ platform: 'win32', env: {}, glibcVersion: undefined }), BOTH)).toBe('windows');
+  it('is on for Linux and Windows', () => {
+    expect(NATIVE_MOVE_PLATFORMS).toEqual({ linux: true, windows: true });
+    const windows = machine({ platform: 'win32', env: {}, glibcVersion: undefined });
+    expect(detectNativePackage(windows)).toBe('windows');
+    expect(detectNativePackage({ ...windows, arch: 'arm64' })).toBeNull();
+    expect(detectNativePackage(windows, { linux: true, windows: false })).toBeNull();
     expect(detectNativePackage(machine(), { linux: false, windows: false })).toBeNull();
+  });
+
+  it('names the uninstaller beside the app on Windows, and nowhere else', () => {
+    const windows = machine({
+      platform: 'win32',
+      env: {},
+      glibcVersion: undefined,
+      resourcesPath: '/programs/Semaphore Chat/resources',
+    });
+    expect(nativeMoveStatus(windows, 0).uninstaller).toBe('/programs/Semaphore Chat/Uninstall Semaphore Chat.exe');
+    expect(nativeMoveStatus(machine(), 0)).not.toHaveProperty('uninstaller');
   });
 });
 
