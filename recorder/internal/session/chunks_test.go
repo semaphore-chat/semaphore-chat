@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,7 +159,8 @@ func TestChunksAreWrittenAndReported(t *testing.T) {
 	if err := record(sink, 75, nil); err != nil {
 		t.Fatal(err)
 	}
-	if got := files(t, dir); len(got) != 3 || got[0] != "c-000000.mkv" || got[2] != "c-000002.mkv" {
+	if got := strings.Join(files(t, dir), " "); got !=
+		"c-000000.idx c-000000.mkv c-000001.idx c-000001.mkv c-000002.idx c-000002.mkv" {
 		t.Fatalf("files %v", got)
 	}
 	if len(st.events) != 4 || st.events[0].Type != control.EventStarted || st.events[3].Seq != 2 ||
@@ -189,7 +191,7 @@ func TestWriteErrorCleansUpTheChunk(t *testing.T) {
 		t.Fatal("no error")
 	}
 	// Chunk 0 (frames 0-29) finished; chunk 1 failed and is gone
-	if got := files(t, dir); len(got) != 1 || got[0] != "c-000000.mkv" {
+	if got := strings.Join(files(t, dir), " "); got != "c-000000.idx c-000000.mkv" {
 		t.Fatalf("files %v", got)
 	}
 	if !w.closed {
@@ -213,7 +215,7 @@ func TestLostLeaseDropsTheLastChunk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := files(t, dir); len(got) != 1 || got[0] != "c-000000.mkv" {
+	if got := strings.Join(files(t, dir), " "); got != "c-000000.idx c-000000.mkv" {
 		t.Fatalf("files %v", got)
 	}
 }
@@ -363,5 +365,27 @@ func TestRecoverAFinishedUnreportedChunk(t *testing.T) {
 	}
 	if len(st.events) != 1 || st.events[0].Seq != 2 || !st.events[0].Recovered {
 		t.Fatalf("events %+v", st.events)
+	}
+}
+
+// Recovery renames the .part only: its index keeps its name and stays valid.
+// With nothing written, a leftover index goes.
+func TestRecoveryKeepsTheIndex(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"c-000003.mkv.part", "c-000003.idx", "c-000005.idx"} {
+		if err := os.WriteFile(filepath.Join(dir, f), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := newStore()
+	sink := newChunkSink(st, testSpec(), dir, quiet())
+	for _, seq := range []int{3, 5} {
+		st.open = &control.OpenChunk{Seq: seq, File: ChunkFile(seq)}
+		if err := sink.recover(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := strings.Join(files(t, dir), " "); got != "c-000003.idx c-000003.mkv" {
+		t.Fatalf("files %v", got)
 	}
 }

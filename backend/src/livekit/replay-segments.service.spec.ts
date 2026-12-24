@@ -400,6 +400,28 @@ describe('ReplaySegmentsService', () => {
       expect(left).toContain(`${name(2)}.part`);
     });
 
+    it("deletes a chunk's index with it, and stray indexes from before", async () => {
+      await chunks(60);
+      const idx = (seq: number) => name(seq).replace('.mkv', '.idx');
+      // Chunk 40 lost its row, chunk 3 too; 60 is being written
+      const rows = await databaseService.replayChunk.findMany();
+      databaseService.replayChunk.findMany.mockResolvedValue(
+        rows.filter((r) => r.id !== 'chunk-3' && r.id !== 'chunk-40'),
+      );
+      await fs.rm(path.join(sessionDir, name(5)));
+      for (const seq of [0, 3, 5, 35, 40, 60]) {
+        await fs.writeFile(path.join(sessionDir, idx(seq)), 'x');
+      }
+
+      await service.trimActiveSessions();
+
+      expect((await onDisk()).filter((f) => f.endsWith('.idx'))).toEqual([
+        idx(35),
+        idx(40),
+        idx(60),
+      ]);
+    });
+
     it('trims even when the rows of ended sessions cannot be deleted', async () => {
       await chunks(60);
       databaseService.replayChunk.deleteMany.mockImplementation(((args: {

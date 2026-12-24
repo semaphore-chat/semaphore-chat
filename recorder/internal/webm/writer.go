@@ -1,11 +1,13 @@
 // Package webm writes one recording chunk: H.264 video and AAC audio, as
 // received, in a Matroska file. The file is written as <name>.part and
 // renamed when it closes, so a finished chunk is never seen half-written; a
-// .part left by a crash still reads up to its last cluster.
+// .part left by a crash still reads up to its last cluster. Beside each chunk
+// goes an index of its frames (index.go).
 package webm
 
 import (
 	"fmt"
+	"log/slog"
 	"os"
 	"sync"
 
@@ -28,6 +30,7 @@ type Writer struct {
 	file  *stickyFile
 	video webm.BlockWriteCloser
 	audio webm.BlockWriteCloser
+	index *chunkIndex
 }
 
 // stickyFile keeps the first write error and then discards writes. The
@@ -38,13 +41,17 @@ type stickyFile struct {
 	f   *os.File
 	mu  sync.Mutex
 	err error
+	// Sees every byte that was written
+	index *chunkIndex
 }
 
 func (s *stickyFile) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.err == nil {
-		_, s.err = s.f.Write(p)
+		if _, s.err = s.f.Write(p); s.err == nil {
+			s.index.feed(p)
+		}
 	}
 	return len(p), nil
 }
@@ -76,8 +83,9 @@ func (s *stickyFile) Err() error {
 // CreateH264 starts a Matroska chunk at path (written to path+PartSuffix)
 // with an H.264 track of the given size (avcC: its decoder configuration;
 // frames are length-prefixed NAL units) and, if audio, an AAC track
-// (asc: its AudioSpecificConfig).
-func CreateH264(path string, width, height int, avcC []byte, audio bool, asc []byte) (*Writer, error) {
+// (asc: its AudioSpecificConfig). The chunk's index goes to IndexPath(path);
+// log gets a warning if it can't be written.
+func CreateH264(path string, width, height int, avcC []byte, audio bool, asc []byte, log *slog.Logger) (*Writer, error) {
 	tracks := []webm.TrackEntry{{
 		Name: "video", TrackNumber: videoTrack, TrackUID: videoTrack, CodecID: "V_MPEG4/ISO/AVC", TrackType: 1,
 		CodecPrivate: avcC,
@@ -92,10 +100,10 @@ func CreateH264(path string, width, height int, avcC []byte, audio bool, asc []b
 	}
 	header := *webm.DefaultEBMLHeader // a copy: the default is shared
 	header.DocType = "matroska"
-	return create(path, tracks, mkvcore.WithEBMLHeader(&header))
+	return create(path, tracks, log, mkvcore.WithEBMLHeader(&header))
 }
 
-func create(path string, tracks []webm.TrackEntry, opts ...mkvcore.BlockWriterOption) (*Writer, error) {
+func create(path string, tracks []webm.TrackEntry, log *slog.Logger, opts ...mkvcore.BlockWriterOption) (*Writer, error) {
 	// Never overwrite a chunk, finished or not (an error wrapping
 	// os.ErrExist if one is there)
 	if _, err := os.Lstat(path); err == nil {
@@ -105,7 +113,8 @@ func create(path string, tracks []webm.TrackEntry, opts ...mkvcore.BlockWriterOp
 	if err != nil {
 		return nil, err
 	}
-	sf := &stickyFile{f: f}
+	idx := &chunkIndex{path: IndexPath(path), log: log}
+	sf := &stickyFile{f: f, index: idx}
 	ws, err := webm.NewSimpleBlockWriter(sf, tracks, append([]mkvcore.BlockWriterOption{
 		// Frames arrive in order already: no reordering buffer
 		mkvcore.WithBlockInterceptor(nil),
@@ -120,7 +129,8 @@ func create(path string, tracks []webm.TrackEntry, opts ...mkvcore.BlockWriterOp
 	if err := sf.Err(); err != nil {
 		return nil, fmt.Errorf("starting %s: %w", path, err)
 	}
-	w := &Writer{path: path, file: sf, video: ws[0]}
+	idx.start(path + PartSuffix)
+	w := &Writer{path: path, file: sf, video: ws[0], index: idx}
 	if len(tracks) > 1 {
 		w.audio = ws[1]
 	}
@@ -148,7 +158,8 @@ func (w *Writer) WriteAudio(ms int64, data []byte) error {
 	return err
 }
 
-// Close finishes the file and renames it to its final name.
+// Close finishes the file and its index, and renames the file to its final
+// name.
 func (w *Writer) Close() error {
 	var err error
 	if w.audio != nil {
@@ -161,10 +172,15 @@ func (w *Writer) Close() error {
 		err = w.file.Err()
 	}
 	if err != nil {
+		w.index.close(false)
 		return fmt.Errorf("writing %s: %w", w.path, err)
 	}
 	if _, err := os.Lstat(w.path); err == nil {
+		w.index.close(false)
 		return fmt.Errorf("finishing %s: %w", w.path, os.ErrExist)
 	}
+	// Before the chunk gets its final name, so a finished chunk's index is
+	// complete
+	w.index.close(true)
 	return os.Rename(w.path+PartSuffix, w.path)
 }
