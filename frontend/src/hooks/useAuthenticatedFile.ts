@@ -108,13 +108,19 @@ export const useAuthenticatedFile = (
       });
     };
 
+    // Held while this component shows it, so the cache does not revoke the URL under it.
+    const releases: Array<() => void> = [];
+    if (fetchThumbnail) releases.push(fileCache.hold(`thumb:${fileId}`));
+    else if (fetchBlob) releases.push(fileCache.hold(fileId));
+
     const fetchData = async () => {
       try {
         if (fetchThumbnail) {
-          const url = await fileCache.fetchThumbnail(fileId).catch(
-            async () =>
-              fileCache.getBlob(fileId) ?? (await fileCache.fetchBlob(fileId))
-          );
+          const url = await fileCache.fetchThumbnail(fileId).catch(async () => {
+            // The original stands in: hold that one too (unless this request is already over).
+            if (!isCancelled) releases.push(fileCache.hold(fileId));
+            return fileCache.getBlob(fileId) ?? (await fileCache.fetchBlob(fileId));
+          });
           update({ blobUrl: url, isLoadingBlob: false });
         } else if (fetchBlob) {
           // Fetch blob using centralized fetchBlob (handles caching and deduplication)
@@ -147,6 +153,7 @@ export const useAuthenticatedFile = (
 
     return () => {
       isCancelled = true;
+      releases.forEach((release) => release());
     };
   }, [key, fileId, fetchBlob, fetchMetadata, fetchThumbnail, fileCache]);
 

@@ -283,6 +283,7 @@ function useVideoPoster(file: AttachmentView): string | undefined {
   useEffect(() => {
     if (!file.hasThumbnail) return;
     let cancelled = false;
+    const release = fileCache.hold(`thumb:${file.id}`);
     fileCache
       .fetchThumbnail(file.id)
       .then((url) => {
@@ -291,6 +292,7 @@ function useVideoPoster(file: AttachmentView): string | undefined {
       .catch(() => undefined);
     return () => {
       cancelled = true;
+      release();
     };
   }, [file.id, file.hasThumbnail, fileCache]);
   return poster;
