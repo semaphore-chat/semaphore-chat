@@ -14,6 +14,7 @@ vi.mock('../../contexts/AvatarCacheContext', () => ({
     getBlob: () => null,
     setBlob: () => undefined,
     hasBlob: () => false,
+    hold: () => () => undefined,
     fetchBlob: async () => 'blob:v',
     fetchThumbnail: async () => 'blob:t',
   }),

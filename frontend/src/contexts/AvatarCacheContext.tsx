@@ -19,6 +19,11 @@ interface FileCacheContextType {
   hasBlob: (fileId: string) => boolean;
   fetchBlob: (fileId: string) => Promise<string>;
   fetchThumbnail: (fileId: string) => Promise<string>;
+  /**
+   * Says this entry (a file id, or `thumb:<id>`) is on screen: its blob URL is not revoked until every holder has
+   * called the returned release. Held entries do not count against the cache's size limit being met.
+   */
+  hold: (cacheKey: string) => () => void;
 }
 
 const FileCacheContext = createContext<FileCacheContextType | null>(null);
@@ -48,19 +53,35 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   const cacheRef = useRef<Map<string, CacheEntry>>(new Map());
   // Track in-flight requests to prevent duplicate fetches (race condition fix)
   const pendingRef = useRef<Map<string, Promise<string>>>(new Map());
+  // How many mounted elements show each entry (see `hold`)
+  const holdersRef = useRef<Map<string, number>>(new Map());
+
+  const hold = useCallback((cacheKey: string) => {
+    const holders = holdersRef.current;
+    holders.set(cacheKey, (holders.get(cacheKey) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (holders.get(cacheKey) ?? 1) - 1;
+      if (left > 0) holders.set(cacheKey, left);
+      else holders.delete(cacheKey);
+    };
+  }, []);
 
   /**
    * Evict least recently used entries when cache exceeds max size.
-   * Revokes blob URLs to free memory.
+   * Revokes blob URLs to free memory. Never one on screen, nor `added`,
+   * whose URL the caller is about to use.
    */
-  const evictIfNeeded = useCallback(() => {
+  const evictIfNeeded = useCallback((added: string) => {
     const cache = cacheRef.current;
     if (cache.size <= maxCacheSize) return;
 
     // Convert to array and sort by lastAccessed (oldest first)
-    const entries = Array.from(cache.entries()).sort(
-      ([, a], [, b]) => a.lastAccessed - b.lastAccessed
-    );
+    const entries = Array.from(cache.entries())
+      .filter(([key]) => key !== added && !holdersRef.current.has(key))
+      .sort(([, a], [, b]) => a.lastAccessed - b.lastAccessed);
 
     // Evict oldest entries until we're at 80% capacity
     const targetSize = Math.floor(maxCacheSize * 0.8);
@@ -94,7 +115,7 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
       blobUrl,
       lastAccessed: Date.now(),
     });
-    evictIfNeeded();
+    evictIfNeeded(fileId);
   }, [evictIfNeeded]);
 
   const hasBlob = useCallback((fileId: string): boolean => {
@@ -141,7 +162,7 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
         });
 
         pendingRef.current.delete(cacheKey);
-        evictIfNeeded();
+        evictIfNeeded(cacheKey);
         return blobUrl;
       } catch (error) {
         pendingRef.current.delete(cacheKey);
@@ -181,8 +202,8 @@ export const FileCacheProvider: React.FC<FileCacheProviderProps> = ({
   // Stable identity: every useAuthenticatedFile effect depends on it, so a
   // new object per provider render would restart every file fetch effect.
   const value = useMemo<FileCacheContextType>(
-    () => ({ getBlob, setBlob, hasBlob, fetchBlob, fetchThumbnail }),
-    [getBlob, setBlob, hasBlob, fetchBlob, fetchThumbnail],
+    () => ({ getBlob, setBlob, hasBlob, fetchBlob, fetchThumbnail, hold }),
+    [getBlob, setBlob, hasBlob, fetchBlob, fetchThumbnail, hold],
   );
 
   return (

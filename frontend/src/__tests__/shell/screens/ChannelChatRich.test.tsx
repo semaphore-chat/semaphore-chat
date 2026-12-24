@@ -129,6 +129,7 @@ const cache = vi.hoisted(() => ({ thumbFails: new Set<string>(), whole: [] as st
 vi.mock('../../../contexts/AvatarCacheContext', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../../contexts/AvatarCacheContext')>();
   const fake = {
+    hold: () => () => undefined,
     fetchThumbnail: (id: string) => (cache.thumbFails.has(id) ? Promise.reject(new Error('no thumbnail')) : Promise.resolve(`blob:${id}-thumb`)),
     fetchBlob: (id: string) => {
       cache.whole.push(id);
