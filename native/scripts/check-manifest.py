@@ -58,8 +58,6 @@ def fail(problem):
     sys.exit(f"{manifest_path}: {problem}")
 
 
-
-
 def check_version(version, what):
     if not isinstance(version, str) or not SEMVER.fullmatch(version):
         fail(f"{what} {version!r} is not a semantic version the updater accepts")

@@ -2,8 +2,9 @@
 //!
 //! The desktop updater does the same selection with [`ReleaseManifest::artifact_for`] and
 //! [`is_newer`]; Android has no desktop artifact, and its update check needs one answer: the APK
-//! for this device's ABI, if that APK's version is newer (its own, else the feed's). Fetching stays with the caller (the
-//! desktop updater's own download machinery; `semaphore-mobile` for Android), so this module is
+//! for this device's ABI, if that APK's version is newer (its own, else the feed's).
+//! Fetching stays with the caller (the desktop updater's own download machinery;
+//! `semaphore-mobile` for Android), so this module is
 //! pure and tested without a server.
 
 use crate::manifest::{Arch, ArtifactKind, ManifestError, ReleaseManifest, Sha256Digest};
