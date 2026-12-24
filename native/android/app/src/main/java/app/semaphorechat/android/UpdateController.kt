@@ -72,6 +72,9 @@ class UpdateController(
             publish()
         } else {
             rememberDismissed(version)
+            // Else checks stay blocked, and a grant given later installs the closed version.
+            machine.stopWaiting()
+            publish()
         }
     }
 
@@ -131,7 +134,7 @@ class UpdateController(
             result.onSuccess { update ->
                 machine.checked(update)
             }.onFailure { failure ->
-                machine.failed(null, failure.message ?: "The update check failed.")
+                machine.checkFailed(failure.message ?: "The update check failed.")
             }
             publish()
         }
