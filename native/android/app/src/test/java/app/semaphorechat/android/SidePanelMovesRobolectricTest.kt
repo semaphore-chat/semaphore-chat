@@ -55,6 +55,7 @@ import uniffi.semaphore.SearchResultsView
 import uniffi.semaphore.SearchScope
 import uniffi.semaphore.SemaphoreCore
 import uniffi.semaphore.SemaphoreCoreInterface
+import uniffi.semaphore.SendState
 import uniffi.semaphore.UserView
 import uniffi.semaphore.WallClock
 
@@ -80,6 +81,9 @@ class SidePanelMovesRobolectricTest {
         seq = n.toLong(), id = "m$n", clientNonce = null, author = UserView("u$n", "user$n", null, null), sentAtMs = 1_000,
         edited = false, mine = false, editPending = false, removed = false, removedBy = null, removedReason = null,
         display = "found $n", segs = emptyList(), attachments = emptyList(), reactions = emptyList(), replyCount = 0u,
+        lastReplyAtMs = null, replyTo = null, linkPreviews = emptyList(), gif = null, pinned = false,
+        pinnedBy = null, pinnedAtMs = null, webhook = null, sendState = SendState.Sent, pendingAttachments = 0u,
+        uploads = emptyList(), revision = 0u, authorName = "user$n", mentionsMe = false,
     )
 
     private val core = object : SemaphoreCoreInterface by SemaphoreCore(Clock, Quiet) {
