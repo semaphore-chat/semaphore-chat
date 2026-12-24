@@ -95,6 +95,11 @@ pub(crate) fn quote_name(author: &str, line: &str, deleted: bool) -> String {
     }
 }
 
+/// A line of the quoted name.
+fn strong(text: SharedString) -> Div {
+    one_line(TEXT_SMALL, text).font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
+}
+
 fn look<E: Styled>(el: E, rail: Hsla, ink: Hsla) -> E {
     el.flex()
         .items_baseline()
@@ -138,11 +143,11 @@ impl RenderOnce for MessageQuote {
                 .min_w_0()
                 .flex_shrink_0()
                 .max_w(relative(0.5))
-                .font_weight(FontWeight(TEXT_BODY_STRONG.weight as f32))
                 .text_color(self.author_colour.unwrap_or(sem.role.text))
-                .child(one_line(TEXT_SMALL, self.author.clone()).min_w_0())
+                // On each text: `one_line` sets the style's own weight, over an inherited one.
+                .child(strong(self.author.clone()).min_w_0())
                 .when(!self.mark.is_empty(), |author| {
-                    author.child(one_line(TEXT_SMALL, self.mark.clone()).flex_shrink_0())
+                    author.child(strong(self.mark.clone()).flex_shrink_0())
                 })
         });
         let line = if self.deleted {
