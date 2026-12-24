@@ -581,7 +581,6 @@ export function defineEdgeScreen(scenario: Scenario, options: EdgeScreenOptions)
   };
   // The classic voice screens.
   Story.msw = makeHandlers(scenario, {
-    newDesign: false,
     extraHandlers: [...(extraHandlers ?? []), ...voiceHeartbeatHandlers],
   });
   Story.path = path;

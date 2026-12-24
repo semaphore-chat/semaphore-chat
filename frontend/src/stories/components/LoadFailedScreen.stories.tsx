@@ -6,11 +6,30 @@ import { useEffect, useRef } from 'react';
 import { LoadFailedScreen } from '../../components/AppErrorFallback';
 import { defineComponent } from '../fixtures/componentStory';
 import { bigCommunityScenario } from '../fixtures/scenarios';
+import { ThemeProvider, useTheme } from '../../contexts/ThemeContext';
 
 const noop = () => undefined;
 const stillFails = () => Promise.reject(new Error('offline'));
 
-export const Failed = defineComponent(bigCommunityScenario, () => <LoadFailedScreen load={stillFails} onLoaded={noop} />);
+export const Failed = defineComponent(bigCommunityScenario, () => <LoadFailedScreen load={stillFails} onLoaded={noop} />, {
+  maxWidth: false,
+});
+
+// A theme provider of its own: Ladle's holds the app's mode to Ladle's toggle (dark).
+function InLightMode() {
+  const { setMode } = useTheme();
+  useEffect(() => setMode('light'), [setMode]);
+  return <LoadFailedScreen load={stillFails} onLoaded={noop} />;
+}
+export const FailedLight = defineComponent(
+  bigCommunityScenario,
+  () => (
+    <ThemeProvider>
+      <InLightMode />
+    </ThemeProvider>
+  ),
+  { maxWidth: false },
+);
 
 export const FailedInCallNarrow320 = defineComponent(
   bigCommunityScenario,
@@ -29,4 +48,4 @@ function RetriedInCall() {
     </div>
   );
 }
-export const StillFailingInCall = defineComponent(bigCommunityScenario, () => <RetriedInCall />);
+export const StillFailingInCall = defineComponent(bigCommunityScenario, () => <RetriedInCall />, { maxWidth: false });
