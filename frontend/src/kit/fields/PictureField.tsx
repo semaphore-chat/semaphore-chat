@@ -9,9 +9,9 @@ import { Icon } from '../display/Icon';
 import { Stack } from '../layout/Stack';
 import { kitTheme } from '../theme/KitProvider';
 import { Text } from '../typography/Text';
-
-/** How the picture is shown: a person's (`round`), a community's (`rounded`), or a 3:1 banner. */
-export type PictureShape = 'round' | 'rounded' | 'banner';
+import type { PictureShape } from './cropMath';
+import { openPicture, type PictureSource } from './openPicture';
+import { PictureCrop } from './PictureCrop';
 
 export interface PictureFieldProps {
   /** Names the field: "Avatar", "Community picture", "Banner". */
@@ -27,7 +27,7 @@ export interface PictureFieldProps {
   hasPicture: boolean;
   /** For the avatar's letters while there is no picture. */
   name: string;
-  /** A file that passed the type and size checks. */
+  /** The file to keep: the cropped picture, or a moving one as picked. */
   onPick(file: File): void;
   onRemove(): void;
   /** This picture is uploading. */
@@ -66,7 +66,8 @@ function useFileUrl(file: File | null): string | null {
 
 /**
  * A profile's or community's picture or banner: how it looks now, Upload (a file input behind a Button) and Remove.
- * A file of the wrong type or too large says why. It changes nothing itself: the owner keeps the draft and uploads.
+ * A picked picture is cropped first (`PictureCrop`); a moving one is taken as it is. A file of the wrong type, too
+ * large or that can't be opened says why. It changes nothing itself: the owner keeps the draft and uploads.
  */
 export function PictureField({
   label,
@@ -85,10 +86,42 @@ export function PictureField({
   const labelId = useId();
   const helperId = useId();
   const [problem, setProblem] = useState<string | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [source, setSource] = useState<PictureSource | null>(null);
+  const [cropping, setCropping] = useState(false);
+  // The pick being opened: a later one, or the field going away, makes an earlier one stale.
+  const latest = useRef(0);
+  useEffect(
+    () => () => {
+      latest.current += 1;
+    },
+    [],
+  );
+  useEffect(() => (source ? () => URL.revokeObjectURL(source.url) : undefined), [source]);
   const file = picture instanceof File ? picture : null;
   const fileUrl = useFileUrl(file);
   const src = file ? (fileUrl ?? undefined) : typeof picture === 'string' ? picture : undefined;
   const blocked = busy || disabled;
+
+  const open = async (next: File) => {
+    const pick = (latest.current += 1);
+    setOpening(true);
+    try {
+      const opened = await openPicture(next);
+      if (pick !== latest.current) {
+        if (opened) URL.revokeObjectURL(opened.url);
+        return;
+      }
+      if (opened === null) onPick(next);
+      else {
+        setSource(opened);
+        setCropping(true);
+      }
+    } catch {
+      if (pick === latest.current) setProblem("Couldn't open that picture. Try another file.");
+    }
+    if (pick === latest.current) setOpening(false);
+  };
 
   const picked = (event: ChangeEvent<HTMLInputElement>) => {
     const next = event.target.files?.[0];
@@ -97,7 +130,7 @@ export function PictureField({
     if (!next) return;
     const refused = checkPicture(next);
     setProblem(refused);
-    if (refused === null) onPick(next);
+    if (refused === null) void open(next);
   };
 
   return (
@@ -127,7 +160,7 @@ export function PictureField({
             variant="soft"
             startIcon={<Icon name="Image" size="sm" />}
             onClick={() => input.current?.click()}
-            loading={busy}
+            loading={busy || opening}
             disabled={disabled}
             aria-describedby={helper !== undefined ? helperId : undefined}
           >
@@ -157,6 +190,21 @@ export function PictureField({
         />
         {problem !== null && <Alert severity="danger">{problem}</Alert>}
       </Stack>
+      {source !== null && (
+        <PictureCrop
+          key={source.url}
+          open={cropping}
+          source={source}
+          shape={shape}
+          noun={noun}
+          onApply={(file) => {
+            setCropping(false);
+            onPick(file);
+          }}
+          onCancel={() => setCropping(false)}
+          onExited={() => setSource(null)}
+        />
+      )}
     </div>
   );
 }

@@ -611,8 +611,42 @@ only for now; the native counterpart is a follow-up.
 |`busy`|true, false|false|This picture is uploading.|
 |`disabled`|true, false|false|Nothing can change it.|
 
+A picked picture is cropped first (PictureCrop). A moving GIF, WebP or PNG is
+taken as it is, and a picture the browser can't decode says so in the field.
+
 Stories: `kit-picture-field--fields`, `kit-picture-field--fields-light`,
-`kit-picture-field--fields-tinted`.
+`kit-picture-field--fields-tinted`, `kit-picture-field--pick`,
+`kit-picture-field--cannot-open`.
+
+## PictureCrop
+
+The crop step of a PictureField: a Sheet (a bottom sheet on phones) with the
+picture under a frame in the shape it will show in. Screens do not use it on
+their own.
+
+**Use it when** a PictureField's pick is a still picture: it opens by itself.
+
+**Do not use it when** the file is uploaded as it is (attachments, emoji) or
+moves (cropping on a canvas would freeze it).
+
+Drag to move; zoom with the slider (up to 400%), the wheel or a pinch. The
+picture takes focus: the arrows move it (Shift: further) and `+` and `-` zoom.
+Reset puts it back, Cancel takes nothing, Apply saves what the frame shows.
+
+|Shape|Frame|Saved at most|
+|---|---|---|
+|`round`|circle|1024 × 1024|
+|`rounded`|rounded square|1024 × 1024|
+|`banner`|3:1|1500 × 500|
+
+A picture is never scaled up. JPEG stays JPEG, PNG and WebP keep their type
+and transparency, a still GIF becomes a PNG. EXIF orientation is applied. Web
+only for now; the native counterpart is a follow-up.
+
+Stories: `kit-picture-field--crop-avatar`,
+`kit-picture-field--crop-avatar-light`,
+`kit-picture-field--crop-community-picture`, `kit-picture-field--crop-banner`,
+`kit-picture-field--crop-banner-light`, `kit-picture-field--crop-zoomed`.
 
 ## ColourDot
 

@@ -24,6 +24,8 @@ import { forgetSettingsReturn } from '../../../shell/settingsReturn';
 import { forgetRouteMemory, notePathname } from '../../../shell/routeMemory';
 import { mockViewport, WIDTH } from '../../kit/layout/matchMedia';
 
+// jsdom can't decode a picture: each pick is taken as a moving one, uploaded as picked (the crop has its own tests).
+vi.mock('../../../kit/fields/openPicture', () => ({ openPicture: vi.fn(async () => null) }));
 vi.mock('../../../api-client/client.gen', async (importOriginal) => {
   const { createClient, createConfig } = await import('../../../api-client/client');
   return {
