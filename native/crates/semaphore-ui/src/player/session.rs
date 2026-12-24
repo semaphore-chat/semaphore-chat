@@ -396,8 +396,9 @@ impl Playback {
         self.open();
     }
 
+    /// While the file is opening the player keeps the seek, and runs it once it has.
     pub fn seek(&mut self, to: Duration) {
-        if !self.phase.is_open() {
+        if !self.phase.is_open() && self.phase != Phase::Loading {
             return;
         }
         let to = self.duration.map_or(to, |d| to.min(d));

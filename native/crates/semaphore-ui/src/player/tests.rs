@@ -307,6 +307,17 @@ fn seeks_clamp_to_the_file_and_wait_for_an_open_player() {
     assert_eq!(fake.calls()[1], Call::Seek(secs(125)));
 }
 
+#[test]
+fn a_seek_while_the_file_opens_reaches_the_player() {
+    let (mut playback, fake) = playback(Script::loading());
+    playback.toggle();
+    playback.drain();
+    fake.clear();
+    playback.seek(secs(30));
+    assert_eq!(fake.calls(), [Call::Seek(secs(30))]);
+    assert_eq!(playback.position, secs(30));
+}
+
 // ---- The video player in a window. ----
 
 type VideoRig = Rig<VideoPlayer, PlayerViewEvent>;

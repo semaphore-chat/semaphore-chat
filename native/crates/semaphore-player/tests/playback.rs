@@ -757,6 +757,46 @@ fn twenty_quick_seeks_land_only_on_the_last() {
 }
 
 #[test]
+fn a_seek_made_while_the_file_opens_is_where_it_opens() {
+    let (release, gate) = mpsc::channel::<()>();
+    let gate = Mutex::new(gate);
+    let opener: Opener = Arc::new(move |_, _, buffered| {
+        gate.lock()
+            .unwrap()
+            .recv_timeout(DEADLINE)
+            .expect("released");
+        buffered.full();
+        Ok(semaphore_player::Opened::Bytes(Box::new(Cursor::new(
+            fixture("h264-aac.mp4"),
+        ))))
+    });
+    let players = DesktopPlayers::new(Arc::new(VirtualIo::new()), opener);
+    let (tx, rx) = mpsc::channel();
+    let tx = Mutex::new(tx);
+    let surface = Arc::new(Surface::default());
+    let player = players.open_with_sink(
+        source("h264-aac.mp4"),
+        Arc::new(move |event| {
+            let _ = tx.lock().unwrap().send(event);
+        }),
+        Some(surface.clone()),
+    );
+    player.seek(Duration::from_millis(500));
+    player.seek(Duration::from_millis(1500));
+    release.send(()).unwrap();
+    let events = until(&rx, "the frame", |e| *e == PlayerEvent::Seeking(false));
+    let positions: Vec<_> = events
+        .iter()
+        .filter_map(|e| match e {
+            PlayerEvent::Position(p) => Some(p.as_millis()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(positions, [1500], "never the start");
+    assert_colour("the second half", surface.last(), BLUE);
+}
+
+#[test]
 fn a_seek_while_playing_flushes_and_plays_on_from_there() {
     let rig = Rig::new();
     let surface = Arc::new(Surface::default());
