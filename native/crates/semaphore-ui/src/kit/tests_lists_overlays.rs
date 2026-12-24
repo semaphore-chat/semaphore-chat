@@ -931,59 +931,77 @@ fn after(cx: &mut TestAppContext, off: &'static [&'static str], keys: &[&str]) -
 }
 
 #[gpui_kit::test]
-fn a_menu_with_a_row_opens_on_its_first_item_and_enter_reacts(cx: &mut TestAppContext) {
-    assert_eq!(after(cx, &[], &[]), ["up", "close Selected"]);
+fn a_menu_with_a_row_opens_on_the_first_ordinary_item(cx: &mut TestAppContext) {
+    assert_eq!(after(cx, &[], &[]), ["reply", "close Selected"]);
+}
+
+#[gpui_kit::test]
+fn up_and_home_reach_the_row(cx: &mut TestAppContext) {
+    assert_eq!(after(cx, &[], &["up"]), ["up", "close Selected"]);
+    assert_eq!(after(cx, &[], &["home"]), ["up", "close Selected"]);
+}
+
+/// [`after`], from the row: Home first.
+fn from_row(cx: &mut TestAppContext, off: &'static [&'static str], keys: &[&str]) -> Vec<String> {
+    let keys: Vec<&str> = ["home"].iter().chain(keys).copied().collect();
+    after(cx, off, &keys)
 }
 
 #[gpui_kit::test]
 fn left_and_right_move_inside_the_row_and_wrap_at_its_ends(cx: &mut TestAppContext) {
-    assert_eq!(after(cx, &[], &["right"]), ["down", "close Selected"]);
+    assert_eq!(from_row(cx, &[], &["right"]), ["down", "close Selected"]);
     assert_eq!(
-        after(cx, &[], &["right", "right", "right"]),
+        from_row(cx, &[], &["right", "right", "right"]),
         ["laugh", "close Selected"]
     );
     assert_eq!(
-        after(cx, &[], &["right", "right", "right", "right"]),
+        from_row(cx, &[], &["right", "right", "right", "right"]),
         ["up", "close Selected"],
         "past the last, back to the first"
     );
-    assert_eq!(after(cx, &[], &["left"]), ["laugh", "close Selected"]);
-    assert_eq!(after(cx, &[], &["right", "left"]), ["up", "close Selected"]);
+    assert_eq!(from_row(cx, &[], &["left"]), ["laugh", "close Selected"]);
+    assert_eq!(
+        from_row(cx, &[], &["right", "left"]),
+        ["up", "close Selected"]
+    );
 }
 
 #[gpui_kit::test]
 fn left_and_right_skip_an_item_that_is_off(cx: &mut TestAppContext) {
     assert_eq!(
-        after(cx, &["down"], &["right"]),
+        from_row(cx, &["down"], &["right"]),
         ["heart", "close Selected"]
     );
     assert_eq!(
-        after(cx, &["up"], &[]),
+        from_row(cx, &["up"], &[]),
         ["down", "close Selected"],
-        "opens on the first that is on"
+        "the row is entered on the first that is on"
     );
-    assert_eq!(after(cx, &["up"], &["left"]), ["laugh", "close Selected"]);
+    assert_eq!(
+        from_row(cx, &["up"], &["left"]),
+        ["laugh", "close Selected"]
+    );
 }
 
 #[gpui_kit::test]
 fn up_and_down_leave_the_row_as_one_stop_and_come_back_to_where_it_was(cx: &mut TestAppContext) {
-    assert_eq!(after(cx, &[], &["down"]), ["reply", "close Selected"]);
+    assert_eq!(from_row(cx, &[], &["down"]), ["reply", "close Selected"]);
     assert_eq!(
-        after(cx, &[], &["down", "down"]),
+        from_row(cx, &[], &["down", "down"]),
         ["copy", "close Selected"]
     );
     assert_eq!(
-        after(cx, &[], &["down", "down", "down"]),
+        from_row(cx, &[], &["down", "down", "down"]),
         ["up", "close Selected"],
         "wrapped round to the row"
     );
     assert_eq!(
-        after(cx, &[], &["up"]),
+        from_row(cx, &[], &["up"]),
         ["copy", "close Selected"],
         "up from the row wraps to the last"
     );
     assert_eq!(
-        after(cx, &[], &["right", "right", "down", "up"]),
+        from_row(cx, &[], &["right", "right", "down", "up"]),
         ["heart", "close Selected"],
         "the row remembers its cursor"
     );
@@ -994,19 +1012,20 @@ fn left_and_right_on_a_plain_item_do_nothing_and_a_row_off_entirely_is_skipped(
     cx: &mut TestAppContext,
 ) {
     assert_eq!(
-        after(cx, &[], &["down", "right", "left"]),
+        from_row(cx, &[], &["down", "right", "left"]),
         ["reply", "close Selected"]
     );
     assert_eq!(
-        after(cx, &["up", "down", "heart", "laugh"], &[]),
+        from_row(cx, &["up", "down", "heart", "laugh"], &[]),
         ["reply", "close Selected"],
-        "opens past a row with nothing usable in it"
+        "Home passes a row with nothing usable in it"
     );
 }
 
 #[gpui_kit::test]
 fn escape_closes_a_menu_with_a_row_without_reacting(cx: &mut TestAppContext) {
     let (rig, log) = host(cx, |log| row_menu(log, &[]));
+    press(&rig, cx, "home");
     press(&rig, cx, "right");
     press(&rig, cx, "escape");
     assert_eq!(*log.borrow(), ["close Escape"]);
@@ -1096,6 +1115,101 @@ fn a_row_with_nothing_in_it_draws_nothing_and_is_not_a_stop(cx: &mut TestAppCont
     );
 }
 
+/// Sends `key` down (held or not) without releasing it.
+fn key_down(rig: &Rig<Host, ()>, cx: &mut TestAppContext, key: &'static str, is_held: bool) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    rig.with(cx, move |_, window, cx| {
+        window.dispatch_event(
+            KeyDownEvent {
+                keystroke,
+                is_held,
+                prefer_character_input: false,
+            }
+            .to_platform_input(),
+            cx,
+        );
+    });
+}
+
+/// Releases `key`: GPUI presses a focused control on the release.
+fn key_up(rig: &Rig<Host, ()>, cx: &mut TestAppContext, key: &'static str) {
+    let keystroke = Keystroke::parse(key).unwrap();
+    rig.with(cx, move |_, window, cx| {
+        window.dispatch_event(KeyUpEvent { keystroke }.to_platform_input(), cx);
+    });
+}
+
+/// The repeats of a key held down since before the menu took the focus, then its release, choose
+/// nothing, on an ordinary item and on a row's.
+#[gpui_kit::test]
+fn a_held_enter_or_space_chooses_nothing(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |log| row_menu(log, &[]));
+    rig.with(cx, |_, window, _| window.activate_window());
+    for moves in [&[][..], &["home"][..]] {
+        for key in moves {
+            press(&rig, cx, key);
+        }
+        for key in ["enter", "space"] {
+            key_down(&rig, cx, key, true);
+            key_down(&rig, cx, key, true);
+            key_up(&rig, cx, key);
+            assert!(log.borrow().is_empty(), "{key} held: {:?}", log.borrow());
+        }
+    }
+}
+
+/// A press that began in the menu chooses once, however long it is held.
+#[gpui_kit::test]
+fn a_press_held_on_an_item_chooses_it_once_on_release(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, |log| row_menu(log, &[]));
+    rig.with(cx, |_, window, _| window.activate_window());
+    key_down(&rig, cx, "enter", false);
+    key_down(&rig, cx, "enter", true);
+    key_down(&rig, cx, "enter", true);
+    key_up(&rig, cx, "enter");
+    assert_eq!(*log.borrow(), ["reply", "close Selected"]);
+}
+
+/// A menu with nothing but a row and a disabled item: focus is the menu's own.
+fn row_only_menu(log: &Log) -> AnyElement {
+    let close = log.clone();
+    let entries: Vec<MenuEntry> = vec![
+        react_row(log, &[]),
+        MenuEntry::divider("d1"),
+        MenuItem::new("pin", "Pin message", record(log, "pin"))
+            .disabled(true)
+            .into(),
+    ];
+    Menu::new("Message options", entries)
+        .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
+        .into_any_element()
+}
+
+#[gpui_kit::test]
+fn with_no_ordinary_item_enter_does_nothing_and_the_arrows_lead_in(cx: &mut TestAppContext) {
+    let keys: [(&str, &str); 4] = [("down", "up"), ("home", "up"), ("up", "up"), ("end", "up")];
+    for (key, reaction) in keys {
+        let (rig, log) = host(cx, row_only_menu);
+        press(&rig, cx, "enter");
+        press(&rig, cx, "space");
+        assert!(
+            log.borrow().is_empty(),
+            "nothing focused: {:?}",
+            log.borrow()
+        );
+        press(&rig, cx, key);
+        press(&rig, cx, "enter");
+        assert_eq!(*log.borrow(), [reaction, "close Selected"], "after {key}");
+    }
+}
+
+#[gpui_kit::test]
+fn escape_closes_a_menu_that_focus_never_left(cx: &mut TestAppContext) {
+    let (rig, log) = host(cx, row_only_menu);
+    press(&rig, cx, "escape");
+    assert_eq!(*log.borrow(), ["close Escape"]);
+}
+
 /// A row of named items, with any named in `off` disabled.
 fn numbered_row(log: &Log, ids: &[&'static str], off: &[&str]) -> MenuEntry {
     MenuEntry::row(
@@ -1156,6 +1270,7 @@ fn a_press_on_another_row_item_keeps_the_keys_working_for_every_button(cx: &mut 
         press_drag_off_release(&rig, cx, "four", button);
         assert!(log.borrow().is_empty(), "{button:?}: {:?}", log.borrow());
     }
+    press(&rig, cx, "home");
     press(&rig, cx, "right");
     press(&rig, cx, "enter");
     assert_eq!(*log.borrow(), ["two", "close Selected"]);
@@ -1228,6 +1343,7 @@ fn a_rows_cursor_follows_its_item_across_insertions(cx: &mut TestAppContext) {
             .on_close(move |reason, _, _| close.borrow_mut().push(format!("close {reason:?}")))
             .into_any_element()
     });
+    press(&rig, cx, "home");
     press(&rig, cx, "right");
     inserted.set(true);
     press(&rig, cx, "enter");

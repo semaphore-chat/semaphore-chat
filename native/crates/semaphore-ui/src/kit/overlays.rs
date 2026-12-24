@@ -189,6 +189,20 @@ pub enum MenuTone {
     Danger,
 }
 
+/// For an element's `capture_key_down`, on a menu item or around several: the repeats of a held
+/// Enter or Space choose nothing. The Enter that opened a menu goes on repeating on whatever now
+/// has the focus, and GPUI presses a control on the release of a key it saw go down, so a repeat
+/// must not count as going down. A press that began on the item still chooses it, once.
+///
+/// It goes by `is_held`, which Wayland and Windows set. GPUI's X11 client reports every repeat as
+/// a first press, so there this does nothing.
+pub(crate) fn ignore_held_activation(event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+    if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
+        window.prevent_default();
+        cx.stop_propagation();
+    }
+}
+
 /// One line of a [`Menu`]. It can stand alone too, for a menu that builds its own list (the
 /// moderation menu's header and dividers), because it is an element of its own.
 #[derive(IntoElement)]
@@ -447,6 +461,7 @@ impl RenderOnce for MenuItem {
                 )
             })
             .children(keys)
+            .capture_key_down(ignore_held_activation)
             .when(!self.disabled, |row| {
                 row.cursor_pointer()
                     .hover(move |style| style.bg(hover))
@@ -556,6 +571,8 @@ fn bind_menu_keys(cx: &mut App) {
 struct MenuKeys {
     list: ListFocusHost,
     focused_once: bool,
+    /// The menu's own focus: where it starts when it has no ordinary item to start on.
+    own: FocusHandle,
     /// Where Left and Right left each row's cursor: its item's id, by the row's id.
     cursors: HashMap<String, String>,
     /// The rows as the last render drew them, for the keys.
@@ -688,8 +705,10 @@ pub(crate) fn menu_key(keystroke: &Keystroke, typing: bool) -> Option<MenuKey> {
 /// A menu of actions on one thing, as the web's Menu: items, dividers, icons, shortcut key caps
 /// and a danger tone, on the overlay surface. Put it where it opens from (the owner anchors it).
 ///
-/// When it is drawn, focus goes to the first item that is not disabled. Up and Down move between
-/// items and wrap; Home and End jump; typing jumps by prefix; Enter or Space (or a press) chooses.
+/// When it is drawn, focus goes to the first ordinary item that is not disabled, never to a row's:
+/// a row's items act at once, and a stray Enter must not choose one. With no such item focus stays
+/// on the menu itself, and the arrows lead in. Up and Down move between items and wrap; Home and
+/// End jump; typing jumps by prefix; Enter or Space (or a press) chooses, a held one nothing.
 /// Escape and Tab ask to close ([`Menu::on_close`]), and so does a choice, after the item's own
 /// action. In a window with a behaviour host the menu is a layer of its overlay stack: Escape, a
 /// press outside and the closing of the layer it is in come from there, and focus goes back to
@@ -756,7 +775,8 @@ impl RenderOnce for Menu {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         bind_menu_keys(cx);
         let sem = cx.sem().clone();
-        let keys = window.use_keyed_state(self.id.clone(), cx, |_, _| MenuKeys {
+        let keys = window.use_keyed_state(self.id.clone(), cx, |_, cx| MenuKeys {
+            own: cx.focus_handle(),
             list: ListFocusHost::new(MENU_PARAMS, MENU_KEYS),
             focused_once: false,
             cursors: HashMap::new(),
@@ -813,6 +833,17 @@ impl RenderOnce for Menu {
             keys.rows = drawn;
             found
         });
+        // The first enabled ordinary item. Without one, the menu's own handle, which the list
+        // then tracks.
+        let start = self.entries.iter().find_map(|entry| match entry {
+            MenuEntry::Item(item) if !item.disabled => handles
+                .iter()
+                .find(|(id, _)| id.as_str() == item.id.as_ref())
+                .map(|(_, handle)| handle.clone()),
+            _ => None,
+        });
+        let own = start.is_none().then(|| keys.read(cx).own.clone());
+        let start = start.or_else(|| own.clone());
         let on_close = self.on_close.clone();
         // A layer of the window's overlay stack, opened before focus moves into the menu, so the
         // element that has focus now is its opener.
@@ -820,9 +851,12 @@ impl RenderOnce for Menu {
             None
         } else {
             on_close.clone().and_then(|close| {
-                let roots: Vec<FocusHandle> =
-                    handles.iter().map(|(_, handle)| handle.clone()).collect();
-                let first = first_enabled(&rows, &handles);
+                let roots: Vec<FocusHandle> = handles
+                    .iter()
+                    .map(|(_, handle)| handle.clone())
+                    .chain(own.clone())
+                    .collect();
+                let first = start.clone();
                 use_layer(
                     ElementId::NamedChild(Arc::new(self.id.clone()), "layer".into()),
                     LayerSpec {
@@ -845,16 +879,15 @@ impl RenderOnce for Menu {
             })
         };
         let hosted = layer.is_some();
-        // Focus starts on the first enabled item, once the items are in the frame.
+        // Focus goes to where the menu starts, once the items are in the frame.
         if !keys.read(cx).focused_once {
-            let first = first_enabled(&rows, &handles);
             let opener = window.focused(cx);
             keys.update(cx, |keys, _| {
                 keys.focused_once = true;
                 keys.opener = opener;
             });
-            if let Some(first) = first {
-                window.focus(&first, cx);
+            if let Some(start) = start {
+                window.focus(&start, cx);
             }
         }
 
@@ -943,6 +976,7 @@ impl RenderOnce for Menu {
                 MENU_CONTEXT
             })
             .map(|list| if hosted { layer_keys(list, cx) } else { list })
+            .when_some(own, |list, own| list.track_focus(&own))
             .on_action({
                 let on_close = on_close.clone();
                 // Tab is reported, then moves focus as anywhere else: a menu that is a dialog's
@@ -986,7 +1020,9 @@ impl RenderOnce for Menu {
                         }
                     }
                     MenuKey::Move(event) => {
-                        if list_key(&key_state, menu_list, event, window, cx).is_some() {
+                        if list_key(&key_state, menu_list, event.clone(), window, cx).is_some()
+                            || lead_in(&key_state, &event, window, cx)
+                        {
                             cx.stop_propagation();
                         }
                     }
@@ -1004,15 +1040,31 @@ impl RenderOnce for Menu {
     }
 }
 
-/// The focus handle of the first item that is not disabled.
-fn first_enabled(
-    rows: &[list_focus::Row],
-    handles: &[(String, FocusHandle)],
-) -> Option<FocusHandle> {
-    rows.iter()
-        .find(|row| !row.disabled)
-        .and_then(|row| handles.iter().find(|(id, _)| *id == row.id))
-        .map(|(_, handle)| handle.clone())
+/// From the menu's own focus, into its stops: Down and Home to the first that is on, Up and End to
+/// the last. True when it moved.
+fn lead_in(
+    keys: &Entity<MenuKeys>,
+    event: &list_focus::Event,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let target = keys.update(cx, |keys, cx| {
+        if !keys.own.is_focused(window) {
+            return None;
+        }
+        let mut on = keys.list.state().rows.iter().filter(|row| !row.disabled);
+        let row = match event {
+            list_focus::Event::Down | list_focus::Event::Home => on.next(),
+            list_focus::Event::Up | list_focus::Event::End => on.next_back(),
+            _ => None,
+        }?;
+        let id = row.id.clone();
+        Some(keys.list.handle(&id, cx))
+    });
+    if let Some(target) = &target {
+        window.focus(target, cx);
+    }
+    target.is_some()
 }
 
 /// Focus back to what had it when the menu opened (the menu's button), while it is still on an
@@ -1022,7 +1074,7 @@ fn return_focus(keys: &Entity<MenuKeys>, window: &mut Window, cx: &mut App) {
     let keys = keys.read(cx);
     let inside = window
         .focused(cx)
-        .is_some_and(|focused| keys.list.has_handle(&focused));
+        .is_some_and(|focused| focused == keys.own || keys.list.has_handle(&focused));
     if inside && let Some(opener) = keys.opener.clone() {
         window.focus(&opener, cx);
     }
