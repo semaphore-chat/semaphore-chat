@@ -49,13 +49,18 @@ describe('CommunitiesSection', () => {
     expect(screen.getByText('12')).toBeInTheDocument();
   });
 
-  it('force-deletes a community after the warning', async () => {
+  it('force-deletes a community once its name is typed', async () => {
     m.remove.mockResolvedValue(undefined);
     m.query.mockReturnValue({ communities: [community()], query: { isPending: false, isError: false, refetch: vi.fn() } });
     const { user } = render();
     await user.click(screen.getByRole('button', { name: 'Delete Couch Co-op' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
-    await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
+    const confirm = within(dialog).getByRole('button', { name: 'Delete community' });
+    const name = within(dialog).getByRole('textbox', { name: /Community name/ });
+    await user.type(name, 'Couch');
+    expect(confirm).toBeDisabled();
+    await user.type(name, ' Co-op');
+    await user.click(confirm);
     expect(m.remove).toHaveBeenCalledWith('c-1');
   });
 
@@ -65,6 +70,7 @@ describe('CommunitiesSection', () => {
     const { user } = render();
     await user.click(screen.getByRole('button', { name: 'Delete Couch Co-op' }));
     const dialog = await screen.findByRole('dialog', { name: 'Delete Couch Co-op?' });
+    await user.type(within(dialog).getByRole('textbox', { name: /Community name/ }), 'Couch Co-op');
     await user.click(within(dialog).getByRole('button', { name: 'Delete community' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Only an instance admin may delete this community.');
   });
