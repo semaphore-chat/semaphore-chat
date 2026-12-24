@@ -91,8 +91,8 @@ private fun Appearance(model: AppearanceModel) = AppearanceScreen(model, Appeara
 private fun Voice(model: VoiceSettingsModel) = VoiceSettingsScreen(model, VoiceSettingsActions(), none)
 
 @Composable
-private fun CallSounds(model: CallSoundsModel) =
-    SettingsFrame(SettingsSection.Voice.title, none) { CallSoundsSettings(model, VoiceSettingsActions()) }
+private fun CallSounds(model: CallSoundsModel, previewSilenced: Boolean = false) =
+    SettingsFrame(SettingsSection.Voice.title, none) { CallSoundsSettings(model, VoiceSettingsActions(), previewSilenced) }
 
 private fun item(id: String, name: String, current: Boolean = false, ip: String? = "203.0.113.${id.length}") =
     SessionItem(id, name, "Active 5 minutes ago" + (ip?.let { " · $it" } ?: ""), current)
@@ -243,6 +243,7 @@ val SETTINGS_STORIES: List<Story> = listOf(
         CallSounds(CallSoundsModel(off = setOf(CallSoundRow.JoinLeave, CallSoundRow.Connected)))
     },
     Story("settings-voice-call-sounds-off") { CallSounds(CallSoundsModel(enabled = false)) },
+    Story("settings-voice-call-sounds-quiet-phone") { CallSounds(CallSoundsModel(volume = 35), previewSilenced = true) },
     Story("settings-voice-changed") {
         Voice(
             VoiceSettingsModel(

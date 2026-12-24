@@ -548,7 +548,9 @@ object SemaphoreHost {
             scope = modelScope,
             settings = { callSounds.settings.value },
             player = SoundPoolCuePlayer(app),
+            joined = { joined(voice.call.value) },
         )
+        callSounds.preview = cues::preview
         // DM rings through the phone's call system (#1008), when it registered; null keeps every ring
         // on the notification path it had before.
         val telecom = TelecomRuntime.platform?.takeIf { TelecomRuntime.registered }?.let { platform ->

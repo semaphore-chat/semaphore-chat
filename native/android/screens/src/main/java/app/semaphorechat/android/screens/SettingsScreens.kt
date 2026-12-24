@@ -727,10 +727,12 @@ fun VoiceSettingsScreen(model: VoiceSettingsModel, actions: VoiceSettingsActions
 /**
  * Settings > Voice & video > Call sounds: one switch for the call's sound cues, then a switch per
  * cue while it is on (desktop's rows, without the ring, which is the phone's ringtone, and without
- * disconnected: nothing plays once a call is over).
+ * disconnected: nothing plays once a call is over), each with a play button, and their volume.
+ * [previewSilenced] is what the last play button found: the phone's ringer kept it silent.
  */
 @Composable
-fun CallSoundsSettings(sounds: CallSoundsModel, actions: VoiceSettingsActions) {
+fun CallSoundsSettings(sounds: CallSoundsModel, actions: VoiceSettingsActions, previewSilenced: Boolean = false) {
+    var silenced by remember { mutableStateOf(previewSilenced) }
     SettingsGroup(VoiceSettingsText.CALL_SOUNDS) {
         Switch(
             checked = sounds.enabled,
@@ -740,12 +742,30 @@ fun CallSoundsSettings(sounds: CallSoundsModel, actions: VoiceSettingsActions) {
         )
         // The rows only while the switch is on, as the notification sound's choice.
         if (sounds.enabled) {
+            Slider(
+                label = VoiceSettingsText.CALL_SOUNDS_VOLUME,
+                value = sounds.volume.toFloat(),
+                onValueChange = { actions.onCallSoundsVolume(Math.round(it)) },
+                max = 100f,
+                formatValue = { VoiceSettingsText.percent(Math.round(it)) },
+            )
+            if (silenced) {
+                Text(VoiceSettingsText.PREVIEW_SILENT, variant = TextVariant.Meta, tone = TextTone.Secondary)
+            }
             CallSoundRow.entries.forEach { row ->
-                Switch(
-                    checked = row !in sounds.off,
-                    onCheckedChange = { actions.onCallSound(row, it) },
-                    label = row.label,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Switch(
+                        checked = row !in sounds.off,
+                        onCheckedChange = { actions.onCallSound(row, it) },
+                        label = row.label,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(
+                        icon = Icons.Play,
+                        label = VoiceSettingsText.preview(row),
+                        onClick = { silenced = !actions.onPreviewCallSound(row) },
+                    )
+                }
             }
         }
     }

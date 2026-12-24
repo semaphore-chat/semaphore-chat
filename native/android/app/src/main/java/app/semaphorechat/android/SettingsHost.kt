@@ -366,6 +366,8 @@ private fun VoiceSettingsHost(model: AppModel) {
             onInputMode = { store.setInputMode(if (it == InputModeChoice.PushToTalk) InputMode.PushToTalk else InputMode.VoiceActivity) },
             onCallSounds = { sounds?.setEnabled(it) },
             onCallSound = { row, on -> sounds?.setRow(row, on) },
+            onCallSoundsVolume = { sounds?.setVolume(it) },
+            onPreviewCallSound = { sounds?.preview?.invoke(it) ?: true },
         )
     }
     VoiceSettingsScreen(voiceSettingsModel(settings, mic).copy(callSounds = callSounds, telecom = telecom), actions, onBack = model::back)

@@ -526,4 +526,27 @@ class SettingsScreensTest {
         }
         rule.onNodeWithText("Downloading update… 50%").assertExists()
     }
+
+    @Test
+    fun eachCallSoundHasAPlayButtonAndASilentPhoneIsSaid() {
+        val played = mutableListOf<CallSoundRow>()
+        var heard = false
+        rule.setContent {
+            SemaphoreTheme(STORY_THEMES.first().palette) {
+                KitRoot {
+                    CallSoundsSettings(
+                        CallSoundsModel(),
+                        VoiceSettingsActions(onPreviewCallSound = { played += it; heard }),
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText(VoiceSettingsText.PREVIEW_SILENT).assertDoesNotExist()
+        rule.onNodeWithContentDescription("Play Muted by a moderator").performClick()
+        rule.onNodeWithText(VoiceSettingsText.PREVIEW_SILENT).assertExists()
+        heard = true
+        rule.onNodeWithContentDescription("Play Camera on and off").performClick()
+        rule.onNodeWithText(VoiceSettingsText.PREVIEW_SILENT).assertDoesNotExist()
+        assertEquals(listOf(CallSoundRow.Errors, CallSoundRow.Camera), played)
+    }
 }

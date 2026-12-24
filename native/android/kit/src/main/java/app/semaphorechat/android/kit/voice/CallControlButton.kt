@@ -4,9 +4,6 @@ package app.semaphorechat.android.kit.voice
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -17,15 +14,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -40,6 +34,8 @@ import app.semaphorechat.android.kit.Text
 import app.semaphorechat.android.kit.TextTone
 import app.semaphorechat.android.kit.TextVariant
 import app.semaphorechat.android.kit.focusRing
+import app.semaphorechat.android.kit.holdClickLabel
+import app.semaphorechat.android.kit.holdGesture
 import app.semaphorechat.android.kit.pressedColour
 import app.semaphorechat.android.kit.standOutFill
 
@@ -67,8 +63,8 @@ fun CallControlButton(
     /** Whether the control is held now, for a press-and-hold control (push to talk). */
     held: Boolean = false,
     /**
-     * Press-and-hold instead of a click: [onHold] gets true on a press and false on the release,
-     * a pointer cancel, or the button leaving the screen. TalkBack's click toggles it.
+     * Press-and-hold instead of a click ([holdGesture]): [onHold] gets true on a press and false
+     * once that finger lifts, wherever it is. TalkBack's click toggles it.
      */
     onHold: ((Boolean) -> Unit)? = null,
 ) {
@@ -84,11 +80,6 @@ fun CallControlButton(
         fill,
         if (style == CallControlStyle.Normal) Tokens.State.Pressed else Tokens.State.PressedOnFill,
     )
-    val latestHold = rememberUpdatedState(onHold)
-    if (onHold != null) {
-        // The bar leaving the screen is a release too: the mic must not stay open behind it.
-        DisposableEffect(Unit) { onDispose { latestHold.value?.invoke(false) } }
-    }
     Column(
         modifier = modifier
             .widthIn(min = 64.dp)
@@ -100,7 +91,7 @@ fun CallControlButton(
                 if (stateDescription != null) this.stateDescription = stateDescription
                 // Cleared semantics would drop the clickable's action and disabled state: say both
                 // here, as the dock item does, so TalkBack can press the button.
-                onClick {
+                onClick(label = if (onHold != null) holdClickLabel(held) else null) {
                     if (!enabled) {
                         false
                     } else if (onHold != null) {
@@ -118,18 +109,7 @@ fun CallControlButton(
                 if (onHold == null) {
                     Modifier.clickable(interaction, indication = null, enabled = enabled, role = Role.Button, onClick = onClick)
                 } else {
-                    Modifier.pointerInput(enabled) {
-                        if (!enabled) return@pointerInput
-                        awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
-                            latestHold.value?.invoke(true)
-                            try {
-                                waitForUpOrCancellation()
-                            } finally {
-                                latestHold.value?.invoke(false)
-                            }
-                        }
-                    }
+                    Modifier.holdGesture(enabled, onHold)
                 },
             ),
         horizontalAlignment = Alignment.CenterHorizontally,
