@@ -808,6 +808,8 @@ for (const c of communities) {
     custom = [mods];
     rolesOf = (id) => (id === U.marcus.id || id === U.grace.id ? [mods] : [member]);
   }
+  // Couch Co-op shows its admin and its mods as their own groups in the member list.
+  if (c.id === COUCH) [admin, ...custom].forEach((r) => (r.hoist = true));
   rolesByCommunity[c.id] = [admin, moderator, ...custom, member];
   membershipsByCommunity[c.id] = c.memberIds.map((id, i) => {
     const user = id === me.id ? me : users.find((u) => u.id === id)!;
@@ -929,11 +931,11 @@ export const showcasePaths = {
   squad: `/community/${COUCH}/channel/${CC.squad.id}`,
   community: `/community/${COUCH}`,
   lumenDev: `/community/${LUMEN}/channel/${C.dev.id}`,
-  lumenSettings: `/community/${LUMEN}/edit`,
+  lumenSettings: `/community/${LUMEN}/settings`,
+  lumenRoles: `/community/${LUMEN}/settings/roles`,
   dms: '/direct-messages',
   dmPri: `/direct-messages/${SHOWCASE_DM_PRI}`,
   dmLaunch: `/direct-messages/${SHOWCASE_DM_LAUNCH}`,
-  notifications: '/notifications',
   settings: '/settings',
   profile: `/profile/${U.priya.id}`,
   home: '/',
