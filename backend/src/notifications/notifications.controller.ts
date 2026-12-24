@@ -34,9 +34,7 @@ import { CheckedElsewhere } from '@/auth/checked-elsewhere.decorator';
 @Controller('notifications')
 @UseGuards(JwtAuthGuard)
 export class NotificationsController {
-  constructor(
-    private readonly notificationsService: NotificationsService,
-  ) {}
+  constructor(private readonly notificationsService: NotificationsService) {}
 
   /**
    * Get notifications for current user with pagination

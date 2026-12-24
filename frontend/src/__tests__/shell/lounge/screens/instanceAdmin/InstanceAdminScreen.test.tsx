@@ -5,7 +5,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import { screen } from '@testing-library/react';
-import { useLocation } from 'react-router-dom';
 import { renderWithProviders } from '../../../../test-utils';
 import { KitProvider } from '../../../../../kit';
 import {
@@ -28,10 +27,6 @@ const render = (ui: ReactNode, path = '/admin') =>
     </KitProvider>,
     { routerProps: { initialEntries: [path] } },
   );
-
-function LocationProbe() {
-  return <p data-testid="location">{useLocation().pathname}</p>;
-}
 
 describe('InstanceAdminScreen', () => {
   it('lists only the pages the user may open', () => {
