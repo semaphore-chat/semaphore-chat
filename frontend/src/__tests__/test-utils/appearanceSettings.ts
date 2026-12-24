@@ -14,7 +14,6 @@ export function createAppearanceSettings(
     intensity: 'minimal',
     baseColor: '#8e75ff',
     matchSystem: false,
-    newDesign: true,
     loadRemoteContent: true,
     createdAt: '2025-01-01T00:00:00Z',
     updatedAt: '2025-01-01T00:00:00Z',
