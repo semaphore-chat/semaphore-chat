@@ -54,9 +54,6 @@ describe('matchGlobalShortcut', () => {
   });
 });
 
-describe('labels', () => {
-});
-
 describe('findNavTarget', () => {
   const items: NavItem[] = [
     { id: 'a', label: '#a', unread: false },

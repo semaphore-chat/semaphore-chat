@@ -3,10 +3,9 @@ import { openStory } from './story.ts';
 
 /**
  * #839: an open thread gets the replies it missed during a disconnect, in above one that came in live. A reader at
- * the end stays there; one who scrolled up is not moved. Both designs: the classic drawer, the Lounge thread.
+ * the end stays there; one who scrolled up is not moved.
  */
 const THREADS = [
-  { design: 'classic', story: 'thread-open--thread-missed-replies', view: { width: 1280, height: 800 } },
   { design: 'Lounge', story: 'channel-chat--thread-missed-replies', view: { width: 390, height: 700 } },
 ];
 
@@ -20,7 +19,7 @@ const scroller = (page: Page) =>
     }
     return el!;
   });
-/** The classic drawer's end marker sits above its bottom padding. */
+/** How close to the end counts as at it (the list's bottom padding). */
 const AT_END = 20;
 const send = (page: Page, event: string) => page.evaluate((name) => window.dispatchEvent(new Event(name)), event);
 
