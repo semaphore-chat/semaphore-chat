@@ -374,6 +374,16 @@ jobs:
       - name: No static OpenH264 in the exe
         shell: bash
         run: scripts/check-no-static-openh264.sh target/release/semaphore-app.exe target
+      # Everything the steps below run or upload, in one build (scripts/windows-tests.sh says why).
+      # The T11 rig is for pushes and manual runs only, as is its upload below.
+      - name: Build the smoke tests, the player's tests and the rigs
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          args=()
+          if [ "$EVENT" != "pull_request" ]; then args+=(--sysaudio); fi
+          scripts/windows-tests.sh build "${args[@]}"
       # The runtime-loaded OpenH264 through the encoder factory, LoadLibrary path included: Cisco's
       # pinned DLL, checked against both pinned hashes.
       - name: OpenH264 encoder smoke test
@@ -382,7 +392,7 @@ jobs:
           set -o pipefail
           export SEMAPHORE_OPENH264_PATH="$(scripts/fetch-openh264.sh windows-x86_64)"
           export SEMAPHORE_OPENH264_REQUIRED=1
-          cargo test --locked --release -p semaphore-media-livekit --test openh264_smoke 2>&1 | tee oh264.log
+          scripts/windows-tests.sh run semaphore-media-livekit openh264_smoke 2>&1 | tee oh264.log
           grep -q ' 1 passed; 0 failed;' oh264.log \
             || { echo "::error title=OpenH264 smoke::the smoke test did not pass"; exit 1; }
       # The Media Foundation H.264 encoder (third_party/vendor/webrtc-sys/src/mediafoundation):
@@ -394,7 +404,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          cargo test --locked --release -p semaphore-media-livekit --test mediafoundation -- --nocapture 2>&1 | tee mf.log
+          scripts/windows-tests.sh run semaphore-media-livekit mediafoundation -- --nocapture 2>&1 | tee mf.log
           grep -q ' 7 passed; 0 failed;' mf.log \
             || { echo "::error title=Media Foundation::expected 7 Media Foundation tests to pass"; exit 1; }
           # A skipped encode test would still say "6 passed"; demand that the MFT actually encoded.
@@ -406,7 +416,6 @@ jobs:
         shell: bash
         run: |
           set +e
-          cargo build --locked --release -p rig-surface-smoke || exit 1
           out="$(timeout 300 target/release/rig-surface-smoke 2>&1)"
           rc=$?
           echo "$out"
@@ -481,13 +490,9 @@ jobs:
           name: semaphore-app-windows
           path: native/target/release/semaphore-app.exe
           if-no-files-found: error
-      # T11: system audio by WASAPI process loopback. Built here, run by hand on a real machine
+      # T11: system audio by WASAPI process loopback. Built above, run by hand on a real machine
       # (scripts/desk/t11-sysaudio-windows.ps1); a hosted runner has no audio device. Not on pull
       # requests: it is run by hand, from a main or dispatched run.
-      - name: Build the T11 system audio rig
-        if: github.event_name != 'pull_request'
-        shell: bash
-        run: cargo build --locked --release -p rig-sysaudio
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
@@ -497,12 +502,9 @@ jobs:
             native/scripts/desk/t11-sysaudio-windows.ps1
           if-no-files-found: error
       # The capture shim: libwebrtc's screen capturers (WGC, DXGI) and its DirectShow camera
-      # module, through our patched webrtc-sys. Building it compiles the shim's C++ for MSVC,
-      # which the Linux image can't. The run is informational: a hosted runner may have no
+      # module, through our patched webrtc-sys. Building it (above) compiles the shim's C++ for
+      # MSVC, which the Linux image can't. The run is informational: a hosted runner may have no
       # capturable desktop and has no camera, so it can't fail the job.
-      - name: Build the capture probe
-        shell: bash
-        run: cargo build --locked --release -p semaphore-media-livekit --example capture_probe
       - name: Capture probe (informational)
         shell: bash
         continue-on-error: true
@@ -522,7 +524,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
         run: |
-          cargo test --locked --release -p semaphore-player
+          scripts/windows-tests.sh run semaphore-player
           # AAC is on by default now; the second run is the same tests without it (refusals).
           # Left to main, as on Linux (verify.sh's main-only part).
           if [ "$EVENT" != "pull_request" ]; then
