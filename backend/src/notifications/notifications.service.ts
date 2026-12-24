@@ -533,6 +533,23 @@ export class NotificationsService {
       })),
     });
 
+    // Already read before this job ran: created read, and not pushed. Asked
+    // after the insert, so that a read that lands in between is caught either
+    // here or by its own markContextNotificationsAsRead.
+    if (!message.parentMessageId) {
+      const readers = await this.readersOf(message, allowedUserIds);
+      if (readers.length > 0) {
+        await this.databaseService.notification.updateMany({
+          where: {
+            userId: { in: readers },
+            read: false,
+            messageId: message.id,
+          },
+          data: { read: true },
+        });
+      }
+    }
+
     // ONE follow-up query to get full records for WS emit + push, mirroring
     // createNotification()'s include shape.
     const createdNotifications =
@@ -551,6 +568,7 @@ export class NotificationsService {
         notification,
       );
 
+      if (notification.read) continue;
       this.sendPushNotification(notification.userId, notification).catch(
         (error) => {
           this.logger.error(
@@ -560,6 +578,27 @@ export class NotificationsService {
         },
       );
     }
+  }
+
+  /**
+   * Which of `userIds` have read their channel or DM up to this message or
+   * further.
+   */
+  private async readersOf(
+    message: Pick<Message, 'channelId' | 'directMessageGroupId' | 'sentAt'>,
+    userIds: string[],
+  ): Promise<string[]> {
+    const { channelId, directMessageGroupId, sentAt } = message;
+    if (!channelId && !directMessageGroupId) return [];
+    const receipts = await this.databaseService.readReceipt.findMany({
+      where: {
+        userId: { in: userIds },
+        ...(channelId ? { channelId } : { directMessageGroupId }),
+        lastReadMessage: { sentAt: { gte: sentAt } },
+      },
+      select: { userId: true },
+    });
+    return receipts.map((r) => r.userId);
   }
 
   /**
@@ -607,17 +646,21 @@ export class NotificationsService {
       return null;
     }
 
-    return this.createNotification({
-      userId,
-      type,
-      messageId: message.id,
-      channelId: message.channelId ?? undefined,
-      directMessageGroupId: message.directMessageGroupId ?? undefined,
-      authorId: message.authorId,
-      // A mention written in a thread reply opens the thread (the reply is
-      // not in the channel's timeline), like THREAD_REPLY notifications.
-      parentMessageId: message.parentMessageId ?? undefined,
-    });
+    return this.createNotification(
+      {
+        userId,
+        type,
+        messageId: message.id,
+        channelId: message.channelId ?? undefined,
+        directMessageGroupId: message.directMessageGroupId ?? undefined,
+        authorId: message.authorId,
+        // A mention written in a thread reply opens the thread (the reply is
+        // not in the channel's timeline), like THREAD_REPLY notifications.
+        parentMessageId: message.parentMessageId ?? undefined,
+      },
+      // Reading a channel or DM says nothing about its threads
+      message.parentMessageId ? undefined : message,
+    );
   }
 
   /**
@@ -660,9 +703,17 @@ export class NotificationsService {
   }
 
   /**
-   * Create a notification record and emit WebSocket event
+   * Create a notification record and emit WebSocket event. With
+   * `readableMessage`, a recipient who has already read it gets the
+   * notification read, and no push.
    */
-  async createNotification(dto: CreateNotificationDto): Promise<Notification> {
+  async createNotification(
+    dto: CreateNotificationDto,
+    readableMessage?: Pick<
+      Message,
+      'channelId' | 'directMessageGroupId' | 'sentAt'
+    >,
+  ): Promise<Notification> {
     const notification = await this.databaseService.notification.create({
       data: {
         userId: dto.userId,
@@ -676,16 +727,31 @@ export class NotificationsService {
       include: NOTIFICATION_INCLUDE,
     });
 
+    // After the insert, so that a read that lands in between is caught either
+    // here or by its own markContextNotificationsAsRead
+    if (
+      readableMessage &&
+      (await this.readersOf(readableMessage, [dto.userId])).length > 0
+    ) {
+      await this.databaseService.notification.updateMany({
+        where: { id: notification.id },
+        data: { read: true },
+      });
+      notification.read = true;
+    }
+
     // Emit WebSocket event to notify the user in real-time
     this.notificationsGateway.emitNotificationToUser(dto.userId, notification);
 
     // Send push notification (fire-and-forget to avoid blocking)
-    this.sendPushNotification(dto.userId, notification).catch((error) => {
-      this.logger.error(
-        `Failed to send push notification to user ${dto.userId}:`,
-        error,
-      );
-    });
+    if (!notification.read) {
+      this.sendPushNotification(dto.userId, notification).catch((error) => {
+        this.logger.error(
+          `Failed to send push notification to user ${dto.userId}:`,
+          error,
+        );
+      });
+    }
 
     return notification;
   }
@@ -1129,15 +1195,20 @@ export class NotificationsService {
   }
 
   /**
-   * Mark all mention-type notifications as read for a specific channel or DM group.
-   * Called when a user marks messages as read in a channel/DM, so that
-   * mentionCount stays consistent with read-receipt state.
+   * Mark the mention-type notifications of a channel or DM group as read, up to
+   * the message that was read: one for a newer message stays unread. Called when
+   * a user marks messages as read, so that mentionCount stays consistent with
+   * read-receipt state.
    */
   async markContextNotificationsAsRead(
     userId: string,
-    channelId?: string | null,
-    directMessageGroupId?: string | null,
+    context: {
+      channelId?: string | null;
+      directMessageGroupId?: string | null;
+      lastReadMessageId: string;
+    },
   ): Promise<number> {
+    const { channelId, directMessageGroupId, lastReadMessageId } = context;
     if (!channelId && !directMessageGroupId) return 0;
 
     const mentionTypes: NotificationType[] = directMessageGroupId
@@ -1148,6 +1219,13 @@ export class NotificationsService {
         ]
       : CHANNEL_READ_TYPES;
 
+    const lastRead = await this.databaseService.message.findUnique({
+      where: { id: lastReadMessageId },
+      select: { sentAt: true },
+    });
+    // Deleted meanwhile: the receipt is being moved to an older message
+    if (!lastRead) return 0;
+
     const result = await this.databaseService.notification.updateMany({
       where: {
         userId,
@@ -1155,6 +1233,10 @@ export class NotificationsService {
         ...(channelId ? { channelId } : { directMessageGroupId }),
         type: { in: mentionTypes },
         parentMessageId: null,
+        OR: [
+          { messageId: null },
+          { message: { sentAt: { lte: lastRead.sentAt } } },
+        ],
       },
       data: { read: true },
     });

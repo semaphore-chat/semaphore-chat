@@ -204,8 +204,10 @@ describe('ReadReceiptsService', () => {
 
       expect(notifications.markContextNotificationsAsRead).toHaveBeenCalledWith(
         'user-1',
-        'ch-1',
-        null,
+        expect.objectContaining({
+          channelId: 'ch-1',
+          directMessageGroupId: null,
+        }),
       );
       expect(websocket.sendToRoom).toHaveBeenCalledTimes(1);
       expect(websocket.sendToRoom).toHaveBeenCalledWith(

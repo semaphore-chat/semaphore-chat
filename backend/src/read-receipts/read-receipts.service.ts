@@ -106,8 +106,7 @@ export class ReadReceiptsService {
     // Keeps mentionCount consistent with the receipt after a refetch or reconnect
     await this.notificationsService.markContextNotificationsAsRead(
       user.id,
-      readReceipt.channelId,
-      readReceipt.directMessageGroupId,
+      readReceipt,
     );
 
     const receiptPayload = {
