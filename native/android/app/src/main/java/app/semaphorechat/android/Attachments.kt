@@ -52,7 +52,10 @@ fun uploadLimitNow(core: SemaphoreCoreInterface): Long =
 fun knownUploadLimit(core: SemaphoreCoreInterface?): Long? =
     core?.takeIf { it.serverInfo() != null }?.let(::uploadLimitNow)
 
-/** The most one shared file may be while it is copied in: before the server has said, what any server could take. */
+/**
+ * The most a file may be when it is taken in (shared, picked or captured): before the server has
+ * said, what any server could take, and the server decides when it is sent.
+ */
 fun shareReceiveLimit(core: SemaphoreCoreInterface?): Long = knownUploadLimit(core) ?: SHARE_TOTAL_BYTES
 
 /**

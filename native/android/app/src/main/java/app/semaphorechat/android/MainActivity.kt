@@ -118,6 +118,7 @@ import uniffi.semaphore.Appearance
 import uniffi.semaphore.SessionState
 
 private const val TAG = "SemaphoreMain"
+private const val SAVED_PLACE = "semaphore.place"
 
 /**
  * The app's one activity. The screens come from the `screens` module, fed by [AppModel] over the
@@ -136,7 +137,14 @@ class MainActivity : ComponentActivity() {
         setContent { AppRoot() }
         // A recreated activity has the tap's intent again: it was opened already.
         if (savedInstanceState == null) openTapped(intent)
+        // After a process death: back to where the app was.
+        SemaphoreHost.restorePlace(savedInstanceState?.getString(SAVED_PLACE))
         joinAnswersWhileResumed()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(SAVED_PLACE, SemaphoreHost.savedPlace())
     }
 
     /** singleTop: a tap while the activity is on top arrives here. */
@@ -696,33 +704,37 @@ private fun Screens(model: AppModel, links: LinkOpener, openWeb: (String) -> Uni
             }
             is Route.Community, Route.Inbox, Route.Friends, is Route.Dm, is Route.Search, is Route.DmCall,
             is Route.Channel, is Route.Thread, is Route.Voice -> (frame as? Frame.Lounge)?.let { loungeFrame ->
-                LoungeHost(
-                    model = model,
-                    frame = loungeFrame,
-                    stack = stack,
-                    inboxCount = inboxCounts.total,
-                    links = links,
-                    calls = loungeCalls,
-                    callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
-                    onNewMessage = { composing = true },
-                    onOpenDmDetails = { dmSheet = DmSheet.Details },
-                    onOpenMembers = { membersOpen = true },
-                    onOpenChannelMenu = { channelMenuFor = it },
-                    onOpenProfile = openProfile,
-                    onAddFriend = { addingFriend = true },
-                )
+                key(model.account) {
+                    LoungeHost(
+                        model = model,
+                        frame = loungeFrame,
+                        stack = stack,
+                        inboxCount = inboxCounts.total,
+                        links = links,
+                        calls = loungeCalls,
+                        callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
+                        onNewMessage = { composing = true },
+                        onOpenDmDetails = { dmSheet = DmSheet.Details },
+                        onOpenMembers = { membersOpen = true },
+                        onOpenChannelMenu = { channelMenuFor = it },
+                        onOpenProfile = openProfile,
+                        onAddFriend = { addingFriend = true },
+                    )
+                }
             }
             is Route.Settings, is Route.CommunitySettings, is Route.InstanceAdmin, is Route.ChannelSettings,
             is Route.MentionGroupSettings, is Route.RoleSettings, is Route.RoleMembers, is Route.MemberRoles,
             Route.PushSetup, Route.PushTroubleshoot, Route.Licences -> (frame as? Frame.SettingsPages)?.let { settingsFrame ->
-                SettingsPagesHost(
-                    model = model,
-                    frame = settingsFrame,
-                    stack = stack,
-                    updates = updates,
-                    openWeb = openWeb,
-                    callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
-                )
+                key(model.account) {
+                    SettingsPagesHost(
+                        model = model,
+                        frame = settingsFrame,
+                        stack = stack,
+                        updates = updates,
+                        openWeb = openWeb,
+                        callSlot = call?.takeIf { callInSlot && callBarVisible(route, it) }?.let { current -> { CallBarRow(current) } },
+                    )
+                }
             }
         }
         Column(

@@ -154,6 +154,27 @@ class AttachmentLimitJvmTest {
         }
     }
 
+    /** After a cold start the conversation is open before the server has said its limit: it decides when the file is sent. */
+    @Test
+    fun aFileIsNotRefusedWhileTheServersLimitIsUnknown() {
+        val mb = 1024L * 1024
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val composer = ComposerStore(Conversation.Channel("c1"), null, null, coreWith { null }, scope)
+            var discarded = false
+            composer.attach(listOf(PickedFile("VID_1.mp4", 400 * mb, "video/mp4", discard = { discarded = true }) { ByteArray(0) }))
+            assertNull(composer.state.value.fileProblem)
+            assertEquals(false, discarded)
+
+            val dir = java.nio.file.Files.createTempDirectory("picked").toFile()
+            composer.prepare(listOf({ ShareSource("big.zip", 40 * mb, "application/zip") { ByteArrayInputStream(ByteArray(9)) } }), dir)
+            until("the pick to be copied") { composer.state.value.files.size == 2 || composer.state.value.fileProblem != null }
+            assertNull(composer.state.value.fileProblem)
+        } finally {
+            scope.cancel()
+        }
+    }
+
     private fun serverInfo(max: Long, caps: AttachmentTypeCaps? = null) = ServerInfo(
         url = "https://chat.example",
         name = "Example",

@@ -273,6 +273,7 @@ class AppFlowJvmTest {
         dispatcher: CoroutineDispatcher = Dispatchers.Default,
         inForeground: () -> Boolean = { true },
         endPush: () -> Unit = {},
+        dropCaptures: () -> Unit = {},
         actionRunning: () -> Boolean = { false },
         recents: RecentConversations? = null,
     ): Run {
@@ -301,7 +302,7 @@ class AppFlowJvmTest {
                     onSignedOut()
                     notifications?.sessionEnded()
                 },
-                onRestoredSignedOut = notifications?.let { restoredSignedOut(endPush, {}, it) } ?: {},
+                onRestoredSignedOut = notifications?.let { restoredSignedOut(endPush, {}, it, dropCaptures) } ?: {},
                 networkDebounceMs = 100,
                 inForeground = inForeground,
                 actionRunning = actionRunning,
@@ -375,6 +376,60 @@ class AppFlowJvmTest {
         model.connect()
         until("the probe of $url") { !model.connect.value.probing }
         return model.connect.value.failure
+    }
+
+    /** A process Android killed: the next one gets the screens the activity saved, and the same data. */
+    @Test
+    fun aKilledProcessComesBackToTheSameScreenForTheSameAccountOnly() {
+        assumeTrue("android.sh passes the fake server", server != null)
+        val url = server!!
+        val dir = Files.createTempDirectory("semaphore-flow-place").toFile()
+        val secrets = MemorySecrets()
+        val last = MemoryLastCommunity()
+        val first = launch(dir, secrets, last)
+        signInThroughModel(first.model, url)
+        val community = (first.model.navigator.top as Route.Community).id!!
+        until("its channels") { (first.model.store.watch(community).value as? Load.Ready) != null }
+        val channel = (first.model.store.watch(community).value as Load.Ready).value.text.last().id
+        first.model.openChannelFromList(channel)
+        first.model.openSettings()
+        val stack = first.model.navigator.stack.value
+        val saved = first.model.savedPlace()!!
+        first.close()
+
+        val second = launch(dir, secrets, last)
+        second.model.restorePlace(saved)
+        until("the saved screens") { second.model.navigator.stack.value == stack }
+        // A channel that is gone by then: the normal start.
+        val gone = saved.replace(channel, "0f6f0c1e-0000-4000-8000-000000000000")
+        second.close()
+        val third = launch(dir, secrets, last)
+        third.model.restorePlace(gone)
+        until("the normal start") { third.model.navigator.stack.value == listOf(Route.Community(community)) && third.model.savedPlace() != null }
+        third.close()
+
+        // So with a community that is gone under a page that isn't its own, and a direct message.
+        val from = SavedPlace.decode(saved)!!
+        val nobodys = "0f6f0c1e-0000-4000-8000-000000000000"
+        for (routes in listOf(
+            listOf(Route.Community(nobodys), Route.Channel(nobodys, channel), Route.Settings()),
+            listOf(Route.Inbox, Route.Dm(nobodys)),
+        )) {
+            val run = launch(dir, secrets, last)
+            run.model.restorePlace(SavedPlace(from.server, from.userId, routes).encode())
+            until("the saved screens", 60_000) { run.model.savedPlace() != null }
+            until("the normal start without $routes") { run.model.navigator.stack.value == listOf(Route.Community(community)) }
+            run.close()
+        }
+
+        // Another account's place is left alone.
+        val other = saved.replace((SavedPlace.decode(saved)!!).userId, "somebody-else")
+        val fourth = launch(dir, secrets, last)
+        fourth.model.restorePlace(other)
+        until("the Lounge") { fourth.model.navigator.top is Route.Community }
+        Thread.sleep(500)
+        assertEquals(listOf(Route.Community(community)), fourth.model.navigator.stack.value)
+        fourth.close()
     }
 
     @Test

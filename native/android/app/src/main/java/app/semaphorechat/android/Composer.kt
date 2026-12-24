@@ -556,7 +556,7 @@ class ComposerStore(
      * Files were picked: they join the tray unless desktop's rules refuse the pick (attaching off
      * here, a file over the server's limit or this phone's, more than 10 in all), in which case
      * none of them do and the tray says why. [maxFileBytes] is the server's limit the picker read
-     * with the file; when null it is read now.
+     * with the file; when null it is read now ([shareReceiveLimit]: one not known refuses nothing).
      */
     fun attach(picks: List<PickedFile>, maxFileBytes: Long? = null) {
         if (picks.isEmpty()) return
@@ -567,7 +567,7 @@ class ComposerStore(
                 return
             }
             newPick()
-            add(picks, maxFileBytes ?: uploadLimitNow(core))
+            add(picks, maxFileBytes ?: shareReceiveLimit(core))
         }
     }
 
@@ -654,7 +654,7 @@ class ComposerStore(
     private suspend fun copyIn(picks: List<() -> ShareSource>, dir: File, maxFileBytes: Long?) {
         val job = currentCoroutineContext().job
         val sources = picks.map { sourceOf(it) }
-        val limit = maxFileBytes ?: uploadLimitNow(core)
+        val limit = maxFileBytes ?: shareReceiveLimit(core)
         synchronized(lock) {
             if (!job.isActive) return
             val queued = (stash?.takeIf { mode is ComposerMode.Editing }?.files ?: files).size
