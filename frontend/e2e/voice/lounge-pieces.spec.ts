@@ -1851,7 +1851,7 @@ test.describe('The Lounge call bar, call surface and room cards', () => {
       .poll(() => p.page.evaluate(() => document.querySelectorAll('audio').length), POLL)
       .toBeGreaterThan(0);
     return p.page.evaluate(() => {
-      (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'shell-switch';
+      (window.__lkRoom as unknown as Record<string, unknown>).__probe = 'call-survives';
       window.__probeAudios = Array.from(document.querySelectorAll('audio'));
       return { gum: window.__gumCount ?? -1, audioCount: window.__probeAudios.length };
     });
