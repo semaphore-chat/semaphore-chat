@@ -8,6 +8,7 @@
 package app.semaphorechat.android.screens
 
 import app.semaphorechat.android.kit.chat.EmojiCell
+import app.semaphorechat.android.kit.chat.displayName
 
 /** The pin action a message offers, if any. */
 enum class PinAction { Pin, Unpin }
@@ -119,6 +120,9 @@ object MessageActionText {
     const val EDIT_GONE = "The message you were editing is no longer here."
     const val COPY = "Copy message content"
     const val COPIED = "Message copied"
+    const val SELECT = "Select text"
+    const val SAVE_FILE = "Save file"
+    fun save(name: String) = "Save ${displayName(name)}"
     const val COPY_LINK = "Copy message link"
     const val LINK_COPIED = "Link copied"
     const val DELETE = "Delete message"

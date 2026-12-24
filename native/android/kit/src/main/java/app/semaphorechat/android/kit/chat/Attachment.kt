@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.StateFlow
 object AttachmentText {
     const val PLAY = "Play"
     const val ATTACH = "Attach files"
+    fun save(name: String) = "Save ${displayName(name)}"
     fun open(name: String) = "Open ${displayName(name)}"
     fun remove(name: String) = "Remove ${displayName(name)}"
     fun uploading(name: String) = "Uploading ${displayName(name)}"
@@ -169,10 +170,13 @@ fun FileTile(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onOpen: () -> Unit,
     modifier: Modifier = Modifier,
+    /** A button that saves the file; null: none. */
+    onSave: (() -> Unit)? = null,
 ) {
     TileFrame(modifier.clickable(role = Role.Button, onClickLabel = AttachmentText.open(name), onClick = onOpen)) {
         Icon(icon, size = IconSize.Md, colour = Kit.palette.textSecondary)
         NameAndSize(name, size, Modifier.weight(1f))
+        onSave?.let { IconButton(Icons.Download, label = AttachmentText.save(name), onClick = it, size = ButtonSize.Sm) }
     }
 }
 

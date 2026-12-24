@@ -106,6 +106,7 @@ fun ThreadScreen(
     var actionId by rememberSaveable { mutableStateOf<String?>(null) }
     var confirming by rememberSaveable { mutableStateOf(false) }
     var reactId by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectId by rememberSaveable { mutableStateOf<String?>(null) }
     var emojiPanel by rememberSaveable { mutableStateOf(false) }
     val messages = remember(chat.messages, parent) { listOfNotNull(parent) + chat.messages }
     val actionMessage = actionId?.let { id -> messages.firstOrNull { it.id == id } }
@@ -193,6 +194,11 @@ fun ThreadScreen(
             actions,
             onMoreReactions = emoji?.let { { key -> reactId = messages.firstOrNull { it.key == key }?.id } },
             emoji = emoji,
+            onSelectText = { selectId = it.id },
+        )
+        SelectTextSheet(
+            selectId?.let { id -> messages.firstOrNull { it.id == id && !it.removed }?.copyText },
+            onClose = { selectId = null },
         )
         ReactionPickerSheet(emoji, reactMessage, onClose = { reactId = null }, actions)
         ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)

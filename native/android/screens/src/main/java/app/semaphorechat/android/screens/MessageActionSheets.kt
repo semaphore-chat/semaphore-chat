@@ -77,6 +77,8 @@ internal fun MessageActionsSheet(
     onReplyInThread: ((ChatMessage) -> Unit)? = null,
     /** The picker's data: the reader's recent emoji lead the quick reactions. */
     emoji: EmojiData? = null,
+    /** "Select text": the message's words in a sheet; null: not offered. */
+    onSelectText: ((ChatMessage) -> Unit)? = null,
 ) {
     val open = message != null && model != null
     // The order is known at once from the recent list (built-in emoji only), on every opening;
@@ -155,6 +157,23 @@ internal fun MessageActionsSheet(
                     ActionRow(MessageActionText.COPY, Icons.Copy) {
                         onClose()
                         actions.onCopy(message.copyText)
+                    }
+                }
+                if (model.canCopy && onSelectText != null) {
+                    ActionRow(MessageActionText.SELECT, Icons.Copy) {
+                        onClose()
+                        onSelectText(message)
+                    }
+                }
+                val save = actions.onSaveAttachment
+                if (save != null) {
+                    // Files and sounds: a picture or video is saved from the viewer.
+                    val files = message.attachments.filter { it.look == AttachmentLook.File }
+                    files.forEach { file ->
+                        ActionRow(if (files.size == 1) MessageActionText.SAVE_FILE else MessageActionText.save(file.name), Icons.Download) {
+                            onClose()
+                            save(file)
+                        }
                     }
                 }
                 val copyLink = actions.onCopyLink

@@ -33,6 +33,7 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
                 if (viewer != null && at >= 0) viewer(media, at) else actions.onOpenAttachment(file)
             }
             val size = fileSizeText(file.sizeBytes)
+            val save = actions.onSaveAttachment?.let { save -> { save(file) } }
             when {
                 // A sound plays in the row (the app's one player); it is not handed to another app.
                 file.look == AttachmentLook.File && file.mimeType.startsWith("audio/") -> AudioTile(
@@ -41,8 +42,10 @@ internal fun Attachments(message: ChatMessage, actions: ChatActions, audio: Audi
                     state = if (audio.fileId == file.fileId) audio else AudioPlayback(fileId = file.fileId, phase = AudioPhase.Idle),
                     onPlayPause = { actions.onAudioPlayPause(file.fileId) },
                     onSeek = { actions.onAudioSeek(file.fileId, it) },
+                    onSpeed = actions.onAudioSpeed?.let { speed -> { speed(file.fileId) } },
+                    onSave = save,
                 )
-                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open)
+                file.look == AttachmentLook.File -> FileTile(file.name, size, Icons.Paperclip, open, onSave = save)
                 else -> MediaTile(
                     file.fileId,
                     file.name,

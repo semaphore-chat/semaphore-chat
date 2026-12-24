@@ -305,6 +305,10 @@ class ChatActions(
     val onOpenThread: (ChatMessage) -> Unit = {},
     /** The thread header's Follow/Unfollow. */
     val onFollowThread: () -> Unit = {},
+    /** Save a sent file or sound where the reader chooses; null: not offered. */
+    val onSaveAttachment: ((AttachmentModel) -> Unit)? = null,
+    /** The audio row's speed button: the next speed, by the file id. Null: no button. */
+    val onAudioSpeed: ((String) -> Unit)? = null,
     /** A reply's quote was tapped: go to the message it quotes, by its id. */
     val onOpenQuote: (String) -> Unit = {},
     /** The list scrolled to the message [ChatModel.focusKey] named: it may be cleared. */
@@ -393,6 +397,7 @@ fun ChatScreen(
     var confirming by rememberSaveable { mutableStateOf(initialConfirming) }
     // The message the reaction picker is for, and whether the composer's emoji panel is open.
     var reactKey by rememberSaveable { mutableStateOf(initialReactFor) }
+    var selectKey by rememberSaveable { mutableStateOf<Long?>(null) }
     var emojiPanel by rememberSaveable { mutableStateOf(initialEmojiPanel) }
     val reactMessage = reactKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
     val actionMessage = actionKey?.let { key -> chat.messages.firstOrNull { it.key == key } }
@@ -551,6 +556,11 @@ fun ChatScreen(
         onMoreReactions = emoji?.let { { key -> reactKey = key } },
         onReplyInThread = { message -> actions.onOpenThread(message) },
         emoji = emoji,
+        onSelectText = { selectKey = it.key },
+    )
+    SelectTextSheet(
+        selectKey?.let { key -> chat.messages.firstOrNull { it.key == key && !it.removed }?.copyText },
+        onClose = { selectKey = null },
     )
     ReactionPickerSheet(emoji, reactMessage, onClose = { reactKey = null }, actions)
     ReactionPeopleSheet(chat.people, onClose = actions.onHidePeople)

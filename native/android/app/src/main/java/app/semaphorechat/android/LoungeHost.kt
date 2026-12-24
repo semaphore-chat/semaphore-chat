@@ -671,7 +671,8 @@ private fun ConversationChat(
     // The chat's one audio player: its rows drive it, and the conversation leaving lets it go.
     val chatAudio = remember(context) { AndroidPlaybackAudio(context.applicationContext, CHAT_AUDIO) }
     val audioEngines = remember(session) { AudioEngines { id -> MediaPlayerAudio(RangeDataSource(session.files.ranges, id)) } }
-    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope) }
+    val speeds = remember { PlaybackSpeeds.core() }
+    val audioPlayer = remember(audioEngines, chatAudio, scope) { AudioPlayer(audioEngines, chatAudio, scope, speeds) }
     val audioState by audioPlayer.model.collectOnMain()
     DisposableEffect(audioPlayer) { onDispose { audioPlayer.stop() } }
     // Joining a call takes the sound: a row that plays would speak over the people in it.
@@ -795,6 +796,14 @@ private fun ConversationChat(
             onGifAllow = { session.model.remoteContent?.set(true) },
             onAudioPlayPause = audioPlayer::toggle,
             onAudioSeek = audioPlayer::seek,
+            onAudioSpeed = audioPlayer::nextSpeed,
+            onSaveAttachment = { file ->
+                // The system's save dialog; the viewer's own save target writes what it picks.
+                if (!saving) {
+                    viewerState.pendingSave = mediaItem(file)
+                    saveTarget.launch(file.name to file.mimeType)
+                }
+            },
         )
     }
     // The composer's GIF tab: offered while the server has GIF search; its notice's Allow follows
@@ -855,6 +864,7 @@ private fun ConversationChat(
                         onSave = saveMedia,
                         saving = saving,
                         audio = playbackAudio,
+                        speeds = speeds,
                     )
                 }
             }

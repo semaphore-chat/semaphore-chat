@@ -195,6 +195,17 @@ val CHAT_KIT_STORIES: List<Story> = listOf(
             }
         }
     },
+    Story("kit-attachments-save") {
+        ChatPage {
+            Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {
+                FileTile("Q3 plan — final.pdf", "2.13 MB", Icons.Paperclip, onOpen = {}, onSave = {})
+                FileTile("a file name long enough that it cannot fit on one phone line at all.tar.gz", "10 MB", Icons.Paperclip, onOpen = {}, onSave = {})
+                AudioTile("theme.ogg", "625 KB", AudioPlayback("a-1", speedLabel = "1x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {})
+                AudioTile("voice memo.ogg", "1.2 MB", AudioPlayback("a-3", AudioPhase.Playing, 42_000, 185_000, speedLabel = "1.25x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {})
+                AudioTile("a paused recording with a very long name indeed.ogg", "2.8 MB", AudioPlayback("a-4", AudioPhase.Paused, 3_612_000, 7_200_000, speedLabel = "0.5x"), onPlayPause = {}, onSeek = {}, onSpeed = {}, onSave = {})
+            }
+        }
+    },
     Story("kit-uploads") {
         ChatPage {
             Column(Modifier.padding(horizontal = Tokens.Space.Md), verticalArrangement = Arrangement.spacedBy(Tokens.Space.Sm)) {

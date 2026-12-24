@@ -7,7 +7,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTouchInput
 import app.semaphorechat.android.kit.KitRoot
 import app.semaphorechat.android.kit.SemaphoreTheme
 import app.semaphorechat.android.kit.chat.ChatKitText
@@ -71,6 +74,29 @@ class ChatScreenMessageFactsTest {
         show(message(QuoteItem("Bo", "the plan", messageId = "m0")), ChatActions(onOpenQuote = { opened += it }))
         rule.onNodeWithTag(ChatKitText.QUOTE_TAG).performClick()
         assertEquals(listOf("m0"), opened)
+    }
+
+    @Test
+    fun selectTextShowsTheWordsInASheet() {
+        show(message().copy(copyText = "hello there"))
+        // The words themselves: the row's merged node has its middle on a tile.
+        rule.onNodeWithText("hello", useUnmergedTree = true).performTouchInput { longClick() }
+        rule.onNodeWithText(MessageActionText.SELECT).performScrollTo().performClick()
+        rule.onNodeWithText("hello there").assertExists()
+    }
+
+    @Test
+    fun aFileIsSavedFromItsTileAndFromTheMessagesActions() {
+        val saved = mutableListOf<String>()
+        val notes = AttachmentModel("f-2", "notes.pdf", "application/pdf", 2000, AttachmentLook.File)
+        val photo = AttachmentModel("f-1", "sunset.png", "image/png", 1000, AttachmentLook.Image)
+        show(message().copy(attachments = listOf(photo, notes)), ChatActions(onSaveAttachment = { saved += it.fileId }))
+        rule.onNodeWithContentDescription("Save notes.pdf").performClick()
+        // The words themselves: the row's merged node has its middle on a tile.
+        rule.onNodeWithText("hello", useUnmergedTree = true).performTouchInput { longClick() }
+        // One file (the picture is saved from the viewer): the row needs no name.
+        rule.onNodeWithText(MessageActionText.SAVE_FILE).performScrollTo().performClick()
+        assertEquals(listOf("f-2", "f-2"), saved)
     }
 
     @Test
