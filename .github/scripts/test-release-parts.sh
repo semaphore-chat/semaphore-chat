@@ -1,0 +1,244 @@
+#!/usr/bin/env bash
+# Tests release-parts.sh (the `Parts:` line, in temporary git repositories with tags),
+# release-version.sh, the release notes of a partial release, and that no
+# app crate depends on a crate that counts for the other app only.
+#
+#   .github/scripts/test-release-parts.sh
+#
+# Needs bash, git, python3 (3.11 or later) and coreutils. No network. Writes only under a
+# temporary directory. release.yml runs it in its prepare job.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPTS="$ROOT/.github/scripts"
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+passed=0
+ok() { passed=$((passed + 1)); echo "ok   $*"; }
+fail() { echo "FAIL $*" >&2; exit 1; }
+
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid
+export GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
+
+n=0
+# A repository whose first release, $1 (default 0.17.0), shipped everything.
+newrepo() {
+  n=$((n + 1)); repo="$work/repo$n"
+  git init -q "$repo"; cd "$repo"
+  printf '# Changelog\n\n## [Unreleased]\n' >CHANGELOG.md
+  change backend/a native/crates/semaphore-core/a
+  release "${1:-0.17.0}" ""
+}
+change() {
+  local path
+  for path in "$@"; do mkdir -p "$(dirname "$path")"; echo "$RANDOM$RANDOM" >>"$path"; done
+}
+# section <version> <Parts line, or nothing>: add it above the older ones and commit.
+section() {
+  local text=$'## ['"$1"$'] - 2026-12-28\n\n'
+  [ -z "$2" ] || text+="$2"$'\n\n'
+  text+=$'### Fixed\n- fixture'
+  TEXT="$text" awk '/^## \[Unreleased\]/ { print; print ""; print ENVIRON["TEXT"]; next } { print }' \
+    CHANGELOG.md >next && mv next CHANGELOG.md
+  git add -A; git commit -qm "release $1"
+}
+release() { section "$1" "$2"; git tag "v$1"; }
+
+run() { "$SCRIPTS/release-parts.sh" "$1" >"$work/out" 2>"$work/err"; }
+# expect <version> <what> <key=value>...
+expect() {
+  local version="$1" what="$2" line; shift 2
+  run "$version" || { cat "$work/err" >&2; fail "$what"; }
+  for line in "$@"; do
+    grep -qxF "$line" "$work/out" || { cat "$work/out" >&2; fail "$what: no line $line"; }
+  done
+  ok "$what"
+}
+# refuses <version> <what> <part of the message>
+refuses() {
+  if run "$1"; then fail "$2 was accepted"; fi
+  grep -qF -- "$3" "$work/err" || { cat "$work/err" >&2; fail "$2 was refused for another reason than '$3'"; }
+  [ ! -s "$work/out" ] || fail "$2 printed outputs although it was refused"
+  ok "$2 is refused: $(tail -1 "$work/err")"
+}
+
+echo "== full releases"
+newrepo
+change backend/a native/android/x
+section 0.17.1 ""
+expect 0.17.1 "no Parts line ships everything" server=true desktop=true android=true apps=true \
+  partial=false server_tag=v0.17.1 desktop_tag=v0.17.1 android_tag=v0.17.1
+expect 0.18.0 "a missing changelog section ships everything" server=true desktop=true android=true \
+  partial=false android_tag=v0.18.0
+newrepo
+section 0.18.0 "parts: android, SERVER , Desktop"
+expect 0.18.0 "all three listed, in any letter case, is a full release" partial=false apps=true
+newrepo
+sed -i 's/$/\r/' CHANGELOG.md
+change native/x; section 0.17.1 "Parts: Android, Desktop"
+expect 0.17.1 "apps only (CRLF in older sections)" server=false desktop=true android=true apps=true \
+  partial=true server_tag=v0.17.0 desktop_tag=v0.17.1 android_tag=v0.17.1
+
+echo "== what the line may say"
+for bad in "Parts: Sever" "Parts: Server, Web" "Parts: Server Desktop"; do
+  newrepo; section 0.17.1 "$bad"
+  refuses 0.17.1 "'$bad'" "is not Server, Desktop or Android"
+done
+newrepo; section 0.17.1 "Parts:"
+refuses 0.17.1 "an empty line" "is empty"
+newrepo; section 0.17.1 "Parts: Server,"
+refuses 0.17.1 "a trailing comma" "ends in a comma"
+newrepo; section 0.17.1 "Parts: Server, server"
+refuses 0.17.1 "a repeated part" "twice"
+newrepo; section 0.17.1 $'Parts: Server\nParts: Android'
+refuses 0.17.1 "two Parts lines" "more than one"
+for bad in "Part: Server" "**Parts:** Server" "- Parts: Server" "  Parts: Server" "Parts : Server"; do
+  newrepo; section 0.17.1 "$bad"
+  refuses 0.17.1 "'$bad'" "must be written"
+done
+newrepo; section 0.18.0 "Parts: Server"
+refuses 0.18.0 "a partial minor release" "not a patch release"
+newrepo; section 0.17.1 "Parts: Server"; git tag v0.18.0
+refuses 0.17.1 "a partial release older than another tag" "v0.18.0 is newer"
+newrepo; section 0.17.1 "Parts: Server"; git tag v0.17.10
+refuses 0.17.1 "a partial release older than v0.17.10 (compared as numbers)" "v0.17.10 is newer"
+newrepo; section 0.17.1 "Parts: Server"; git tag v0.17.1; git tag v0.18.0-rc.1; git tag native-v9.0.0
+expect 0.17.1 "its own tag, a pre-release tag and a native-v tag are not other releases" server=true
+refuses 1.0 "a version that isn't X.Y.Z" "is not X.Y.Z"
+
+echo "== one app only"
+newrepo; change native/android/x; section 0.17.1 "Parts: Android"
+refuses 0.17.1 "Android alone" "can't be released separately yet"
+newrepo; section 0.17.1 "Parts: Server, Desktop"
+refuses 0.17.1 "Desktop without Android" "can't be released separately yet"
+newrepo 0.16.1; section 0.16.2 "Parts: Desktop"
+refuses 0.16.2 "Desktop alone after an Android app older than 0.17.0" "older than 0.17.0"
+
+echo "== left-out parts must not have changed"
+# left_out <Parts line> <path> yes|no: is a release with that line refused after <path> changed?
+left_out() {
+  newrepo; change "$2"; section 0.17.1 "$1"
+  if [ "$3" = yes ]; then
+    refuses 0.17.1 "'$1' with $2 changed" "changed since v0.17.0"
+    grep -qxF "  $2" "$work/err" || fail "the changed file isn't named"
+  else
+    expect 0.17.1 "'$1' with $2 changed" partial=true
+  fi
+}
+apps="Parts: Desktop, Android"
+for path in backend/a frontend/a shared/a docker-compose.yml some-new-file backend/README.md \
+            design/tokens.json .github/workflows/docker-publish.yml .github/workflows/helm-publish.yml; do
+  left_out "$apps" "$path" yes
+done
+for path in native/x docs/a docs-site/a scripts/a README.md design/guide/a.md \
+            .github/workflows/release.yml; do
+  left_out "$apps" "$path" no
+done
+server="Parts: Server"
+for path in native/crates/semaphore-core/a native/crates/semaphore-app/a \
+            native/crates/semaphore-mobile/a native/android/a native/Cargo.lock native/contract/FLOOR \
+            native/scripts/a design/tokens.json native/packaging/windows/a \
+            .github/workflows/native-package.yml .github/workflows/native-build-release.yml; do
+  left_out "$server" "$path" yes
+done
+for path in backend/a native/README.md native/docs/a native/results/a native/rigs/a \
+            design/guide/a.md .github/workflows/native.yml; do
+  left_out "$server" "$path" no
+done
+newrepo; mkdir -p native; git mv backend/a native/a; section 0.17.1 "$apps"
+refuses 0.17.1 "a file moved out of the server" "server is left out"
+
+echo "== chains"
+newrepo
+change native/android/x; release 0.17.1 "Parts: Desktop, Android"
+change backend/a; release 0.17.2 "Parts: Server"
+expect 0.17.2 "server only after apps only" server=true desktop=false android=false apps=false \
+  partial=true server_tag=v0.17.2 desktop_tag=v0.17.1 android_tag=v0.17.1
+change native/x; section 0.17.3 "Parts: Desktop, Android"
+expect 0.17.3 "apps only after server only" server_tag=v0.17.2 android_tag=v0.17.3
+git tag v0.17.3
+change backend/a native/x; section 0.18.0 ""
+expect 0.18.0 "the full release after partial ones" partial=false server_tag=v0.18.0 \
+  desktop_tag=v0.18.0 android_tag=v0.18.0
+
+# A tag whose Parts line was refused published nothing.
+newrepo
+change backend/a; release 0.17.1 "Parts: Sever"
+change native/x; section 0.17.2 "Parts: Desktop, Android"
+refuses 0.17.2 "leaving out a server fix whose only tag was refused" "server is left out"
+newrepo
+change native/x; release 0.17.1 "Parts: Sever"
+change backend/a; section 0.17.2 "Parts: Server"
+refuses 0.17.2 "leaving out an app fix whose only tag was refused" "desktop is left out"
+
+echo "== release notes of a partial release"
+newrepo
+change backend/a; release 0.17.1 "Parts: Server"
+printf 'changes\n' >"$work/changes.md"
+echo "## Desktop and Android apps" >"$work/native.md"
+SERVER_TAG=v0.17.1 DESKTOP_TAG=v0.17.0 ANDROID_TAG=v0.17.0 \
+  "$SCRIPTS/release-notes.sh" 0.17.1 o/r "$work/changes.md" /dev/null >"$work/notes.md"
+[ "$(head -1 "$work/notes.md")" = "| Part | Version |" ] || fail "the table isn't first"
+grep -qx '| Server and web app | 0.17.1 |' "$work/notes.md" || fail "server row"
+grep -qx '| Android app | 0.17.0 |' "$work/notes.md" || fail "Android row"
+grep -qi '^parts:' "$work/notes.md" && fail "the Parts line was copied"
+grep -q '^- fixture' "$work/notes.md" || fail "no changelog section"
+grep -qF "Current apps: [0.17.0](https://github.com/o/r/releases/tag/v0.17.0)." "$work/notes.md" \
+  || fail "no link to the current apps"
+grep -q '^## Desktop and Android apps$' "$work/notes.md" && fail "a server-only release has downloads"
+grep -qF 'Images, tagged `0.17.1`' "$work/notes.md" || fail "server version"
+ok "server only: table, one line about the apps, the server's version"
+SERVER_TAG=v0.17.0 DESKTOP_TAG=v0.17.1 ANDROID_TAG=v0.17.1 \
+  "$SCRIPTS/release-notes.sh" 0.17.1 o/r "$work/changes.md" "$work/native.md" >"$work/notes.md"
+grep -q '^## Desktop and Android apps$' "$work/notes.md" || fail "no native section"
+grep -qF 'Images, tagged `0.17.0`' "$work/notes.md" || fail "server version"
+grep -qF 'version `0.17.0`' "$work/notes.md" || fail "chart version"
+ok "apps only: the download section, the older server's version"
+
+echo "== release-version.sh"
+version() { REF_TYPE="$1" REF_NAME="$2" INPUT_VERSION="$3" "$SCRIPTS/release-version.sh" >"$work/out" 2>"$work/err"; }
+is() { [ "$(tr '\n' ' ' <"$work/out")" = "version=$1 is_release=$2 " ] || fail "got $(cat "$work/out")"; }
+version tag v1.2.3 ""; is 1.2.3 true
+version branch main 1.2.3; is 1.2.3 false
+version branch main v1.2.3; is 1.2.3 false
+version branch main ""; is "" false
+ok "a tag, an input with and without a v, and a branch push"
+for bad in 'v1.2.3-rc.1' 'v1.2' 'v01.2.3' 'v1.2.3;echo x' $'v1.2.3\nversion=9'; do
+  if version tag "$bad" ""; then fail "tag $bad was accepted"; fi
+  if version branch main "$bad"; then fail "input $bad was accepted"; fi
+done
+ok "anything else is refused, from a tag or an input"
+
+echo "== app crates"
+python3 -I - "$ROOT/native/crates" <<'PY'
+import pathlib, sys, tomllib
+
+crates = pathlib.Path(sys.argv[1])
+
+
+def normal(name, seen):
+    manifest = tomllib.loads((crates / name / "Cargo.toml").read_text())
+    for table in [manifest, *manifest.get("target", {}).values()]:
+        for key, spec in table.get("dependencies", {}).items():
+            dep = spec.get("package", key) if isinstance(spec, dict) else key
+            if dep.startswith("semaphore-") and dep not in seen:
+                seen.add(dep)
+                normal(dep, seen)
+    return seen
+
+
+# The same lists as changes_part in release-parts.sh.
+desktop = {"semaphore-" + c for c in ("app", "ui", "platform-desktop", "player", "sysaudio", "media-livekit")}
+android = {"semaphore-ffi", "semaphore-mobile"}
+for root, other in (("semaphore-mobile", desktop), ("semaphore-app", android)):
+    deps = normal(root, set())
+    if not deps:
+        sys.exit(f"FAIL no dependencies read for {root}")
+    if deps & other:
+        sys.exit(f"FAIL {root} depends on {sorted(deps & other)}")
+PY
+ok "semaphore-mobile needs no desktop-only crate, semaphore-app no Android-only one"
+
+echo
+echo "test-release-parts: $passed checks passed"

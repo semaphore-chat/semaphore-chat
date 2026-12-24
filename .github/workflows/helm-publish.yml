@@ -25,8 +25,35 @@ permissions:
   contents: read
 
 jobs:
+  # A release can leave the server out (the `Parts:` line of its CHANGELOG.md section). A wrong
+  # line fails this job, and then nothing is published. Release tags only.
+  parts:
+    name: Release parts
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      server: ${{ steps.parts.outputs.server }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Which parts this release ships
+        id: parts
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          parts="$(.github/scripts/release-parts.sh "${REF_NAME#v}")"
+          echo "$parts" | tee -a "$GITHUB_OUTPUT"
+
   publish-helm-chart:
     name: Publish Helm Chart to GHCR
+    needs: parts
+    if: ${{ !cancelled() && (needs.parts.result == 'skipped' || (needs.parts.result == 'success' && needs.parts.outputs.server == 'true')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
