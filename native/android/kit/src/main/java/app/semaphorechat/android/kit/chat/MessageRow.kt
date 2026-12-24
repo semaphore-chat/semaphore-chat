@@ -297,16 +297,15 @@ fun MessageQuote(quote: MessageQuoteItem, modifier: Modifier = Modifier) {
         } else {
             // The name gets up to 40% of the line, the words the rest.
             val style = kitTextStyle(TextVariant.Small).copy(color = quote.authorColour ?: palette.textSecondary)
-            Row(Modifier.weight(0.4f, fill = false), horizontalArrangement = Arrangement.spacedBy(Tokens.Space.TwoXs)) {
-                BasicText(
-                    quote.author,
-                    modifier = Modifier.weight(1f, fill = false),
-                    style = style,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (quote.mark.isNotEmpty()) BasicText(quote.mark, style = style, maxLines = 1)
-            }
+            BasicText(
+                quote.author,
+                modifier = Modifier.weight(0.4f, fill = false),
+                style = style,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            // Outside the name's share: it takes its own width first, so it is never cut.
+            if (quote.mark.isNotEmpty()) BasicText(quote.mark, style = style, maxLines = 1)
             Text(quote.text, variant = TextVariant.Small, tone = TextTone.Dim, truncate = true, modifier = Modifier.weight(1f))
         }
     }
