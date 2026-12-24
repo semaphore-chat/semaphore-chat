@@ -37,6 +37,17 @@ vi.mock('../../hooks/useCurrentUser', () => ({
   useCurrentUser: () => ({ user: { id: 'u1', username: 'alexk', displayName: 'Alex K' }, isLoading: false, isError: false }),
 }));
 
+const row = vi.hoisted(() => ({ broken: false }));
+vi.mock('../../shell/lounge/pieces/ShellBanners', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../shell/lounge/pieces/ShellBanners')>();
+  return {
+    ShellBanners: (props: Parameters<typeof actual.ShellBanners>[0]) => {
+      if (row.broken) throw new Error('banner crashed');
+      return <actual.ShellBanners {...props} />;
+    },
+  };
+});
+
 /** Mounts of the shell's pieces: the frame must keep them across screens of one template. */
 const pieces = vi.hoisted(() => ({ dock: 0, left: 0, members: 0, leftProps: [] as unknown[] }));
 vi.mock('../../shell/lounge/pieces/ShellDock', async () => {
@@ -287,6 +298,7 @@ beforeEach(() => {
   forgetRouteMemory();
   forgetAllAnnouncements();
   centreRenders.count = 0;
+  row.broken = false;
   document.querySelector('meta[name="theme-color"]')?.remove();
   consoleError.mockClear();
 });
@@ -589,6 +601,21 @@ describe('error boundaries reset on the path (I4)', () => {
     } finally {
       ROUTES.shift();
     }
+    consoleError.mockReset();
+  });
+});
+
+describe('a crash in the banner row', () => {
+  it('leaves the screen under it', async () => {
+    consoleError.mockImplementation(() => undefined);
+    row.broken = true;
+    renderFrame('/fx/community/c-1', { connected: false });
+    await screen.findByRole('heading', { name: 'Home of c-1' });
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+    act(() => void window.dispatchEvent(new Event('offline')));
+    Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
+    expect(screen.getByRole('heading', { name: 'Home of c-1' })).toBeInTheDocument();
+    expect(consoleError).toHaveBeenCalled();
     consoleError.mockReset();
   });
 });

@@ -192,7 +192,6 @@ import { livekitControllerGenerateDmToken } from '../../api-client/sdk.gen';
 import { VoiceActionType, VoiceEndReason, VoiceFailureKind, VoiceSessionType, type VoiceState } from '../../contexts/VoiceContext';
 import { playSound } from '../../hooks/useSound';
 import { setVoiceReconnectCanceller } from '../../features/voice/reconnectControl';
-import { VideoLayoutMode } from '../../types/videoLayout';
 import type { Room } from 'livekit-client';
 import { livekitControllerGenerateToken, voicePresenceControllerJoinPresence, voicePresenceControllerLeavePresence, voicePresenceControllerUpdateDeafenState, dmVoicePresenceControllerUpdateDmDeafenState } from '../../api-client/sdk.gen';
 import { getCachedItem, setCachedItem } from '../../utils/storage';
@@ -247,10 +246,6 @@ function createMockDeps(overrides: Partial<{
       watchingCameras: new Set<string>(),
       watchingScreenShares: new Set<string>(),
       hiddenLocalTiles: new Set<string>(),
-      stageMounted: false,
-      layoutMode: VideoLayoutMode.Grid,
-      pinnedTileId: null,
-      spotlightTileId: null,
       reconnect: null,
       lastEnded: null,
       joinFailure: null,

@@ -2,7 +2,6 @@ import type { QueryClient } from '@tanstack/react-query';
 import type { ServerEvents } from '@semaphore-chat/shared';
 import type { SocketEventHandler } from './types';
 import { invalidateTimedOutStatuses, invalidateViewerQueries } from '../../utils/queryInvalidation';
-import { forgetLastCommunity, readLastCommunity } from '../../utils/lastCommunity';
 import { refreshForReader } from './roleStylesCache';
 
 /**
@@ -28,7 +27,6 @@ export const handleMemberLeftCommunity: SocketEventHandler<typeof ServerEvents.M
     queryKey: [{ _id: 'channelsControllerFindAllForCommunity', path: { communityId: payload.communityId } }],
   });
   if (call?.activeChannelCommunityId === payload.communityId) call.leaveCall();
-  if (readLastCommunity() === payload.communityId) forgetLastCommunity();
 };
 
 export const handleMemberAddedToCommunity: SocketEventHandler<typeof ServerEvents.MEMBER_ADDED_TO_COMMUNITY> = (

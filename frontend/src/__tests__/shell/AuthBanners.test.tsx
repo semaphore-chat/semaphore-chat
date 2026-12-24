@@ -27,6 +27,23 @@ vi.mock('../../hooks/useInstallPrompt', () => ({
   }),
 }));
 
+const announce = vi.hoisted(() => vi.fn());
+vi.mock('../../kit', async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  useAnnounce: () => announce,
+}));
+
+const row = vi.hoisted(() => ({ broken: false }));
+vi.mock('../../shell/lounge/pieces/ShellBanners', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../shell/lounge/pieces/ShellBanners')>();
+  return {
+    ShellBanners: (props: Parameters<typeof actual.ShellBanners>[0]) => {
+      if (row.broken) throw new Error('banner crashed');
+      return <actual.ShellBanners {...props} />;
+    },
+  };
+});
+
 const banner = () => document.querySelector('[data-slot="banner"]');
 const render = () =>
   renderWithProviders(
@@ -45,6 +62,8 @@ beforeEach(() => {
   _resetSwUpdateForTests();
   installPrompt.installable = false;
   installPrompt.dismiss.mockClear();
+  announce.mockClear();
+  row.broken = false;
 });
 
 afterEach(() => {
@@ -63,6 +82,23 @@ describe('the sign-in screens banner row', () => {
     expect(banner()).toHaveTextContent("You're offline.");
     setOnline(true);
     expect(banner()).toBeNull();
+  });
+
+  it('says it again when the network goes a second time', () => {
+    render();
+    setOnline(false);
+    setOnline(true);
+    setOnline(false);
+    expect(announce.mock.calls.filter(([text]) => String(text).startsWith("You're offline."))).toHaveLength(2);
+  });
+
+  it('keeps the form when the banner row crashes', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    row.broken = true;
+    render();
+    setOnline(false);
+    expect(screen.getByRole('textbox')).toBeInTheDocument();
+    vi.restoreAllMocks();
   });
 
   it('starts with the offline banner when the page loads offline', () => {

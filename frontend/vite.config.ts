@@ -21,7 +21,7 @@ export default defineConfig({
         ]
       : []),
     VitePWA({
-      // "prompt": a waiting SW is surfaced via UpdateToast and applied on user
+      // "prompt": a waiting SW is surfaced in the banner row and applied on user
       // consent (SKIP_WAITING message) instead of silently reloading mid-session.
       registerType: "prompt",
       injectRegister: false,

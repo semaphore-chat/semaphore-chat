@@ -6,14 +6,13 @@
 import type { JSX, ReactNode } from 'react';
 import { FrameBannerProvider, useWidthRange } from '../../../kit';
 import { useBrowserOnline } from '../../../data/pwa';
-import { ShellBanners } from '../pieces/ShellBanners';
-import { NO_BANNERS, visibleBanners, type ShellBannersModel } from '../pieces/shellBannersModel';
+import { NO_BANNERS, type ShellBannersModel } from '../pieces/shellBannersModel';
+import { useBannerRow } from '../pieces/useBannerRow';
 import { useBrowserBanners } from '../pieces/useBrowserBanners';
 
 export function AuthBanners({ children }: { children: ReactNode }): JSX.Element {
   const online = useBrowserOnline();
   const range = useWidthRange();
   const model: ShellBannersModel = { ...NO_BANNERS, ...useBrowserBanners(), connection: online ? null : 'offline' };
-  const any = visibleBanners(model, range).length > 0;
-  return <FrameBannerProvider value={any ? <ShellBanners {...model} /> : undefined}>{children}</FrameBannerProvider>;
+  return <FrameBannerProvider value={useBannerRow(model, range)}>{children}</FrameBannerProvider>;
 }

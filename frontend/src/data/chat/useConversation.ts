@@ -157,7 +157,6 @@ export function useConversation({ chatPath, covered = false, ...targetArgs }: Us
   useAnchoredModeTransition({ mode, atBottom, hasNewer, isLoadingNewer, jumpToPresent });
 
   const { handleDetachedJumpToPresent, handleVisibleRangeChange, unreadCount, lastReadIndex, marker, clearMarker } = useReadMarks({
-    keepMarker: true,
     orderedMessages,
     isLoading,
     ...ids,

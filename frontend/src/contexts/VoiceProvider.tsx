@@ -1,5 +1,4 @@
 import React, { useReducer, useRef, useEffect, useMemo } from "react";
-import { VideoLayoutMode } from "../types/videoLayout";
 import {
   VoiceActionType,
   VoiceDispatchContext,
@@ -34,10 +33,6 @@ const initialState: VoiceState = {
   watchingCameras: new Set<string>(),
   watchingScreenShares: new Set<string>(),
   hiddenLocalTiles: new Set<string>(),
-  stageMounted: false,
-  layoutMode: VideoLayoutMode.Grid,
-  pinnedTileId: null,
-  spotlightTileId: null,
   reconnect: null,
   lastEnded: null,
   joinFailure: null,
@@ -190,26 +185,6 @@ function voiceReducer(state: VoiceState, action: VoiceAction): VoiceState {
       const next = new Set(state.hiddenLocalTiles);
       next.delete(action.payload);
       return { ...state, hiddenLocalTiles: next };
-    }
-    case VoiceActionType.SetStageMounted:
-      return { ...state, stageMounted: action.payload };
-    case VoiceActionType.SetLayoutMode:
-      return {
-        ...state,
-        layoutMode: action.payload,
-        ...(action.payload !== VideoLayoutMode.Spotlight ? { spotlightTileId: null } : {}),
-      };
-    case VoiceActionType.TogglePinTile: {
-      if (state.pinnedTileId === action.payload) {
-        return { ...state, pinnedTileId: null };
-      }
-      return { ...state, pinnedTileId: action.payload, layoutMode: VideoLayoutMode.Sidebar };
-    }
-    case VoiceActionType.ToggleSpotlightTile: {
-      if (state.layoutMode === VideoLayoutMode.Spotlight && state.spotlightTileId === action.payload) {
-        return { ...state, spotlightTileId: null, layoutMode: VideoLayoutMode.Grid };
-      }
-      return { ...state, spotlightTileId: action.payload, layoutMode: VideoLayoutMode.Spotlight };
     }
     default:
       return state;

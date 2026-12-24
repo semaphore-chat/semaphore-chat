@@ -126,8 +126,8 @@ export function JoinInviteScreen(): JSX.Element {
     );
   }
 
-  // Registration redeems the code and joins its communities, then signs in,
-  // then joins nothing more here.
+  // Registration redeems the code and joins its communities, then signs in:
+  // there is nothing more to join here.
   const handleRegistered = (outcome: RegisterOutcome) => {
     if (outcome === 'signedIn') {
       navigate('/', { replace: true });

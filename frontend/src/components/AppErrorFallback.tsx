@@ -1,7 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Box, Typography, Button, CircularProgress } from '@mui/material';
 import { Error as ErrorIcon } from '@mui/icons-material';
 import { CALL_RELOAD_WARNING } from '../utils/callReloadWarning';
+import { applyUpdate, isUpdateHeld, shouldShowUpdate, subscribeSwUpdate, UPDATE_HELD_TEXT } from '../utils/swUpdate';
 
 interface AppErrorFallbackProps {
   error?: Error;
@@ -73,6 +74,9 @@ interface LoadFailedScreenProps {
  *
  * A browser can keep a failed dynamic import for the life of the page, so a Retry whose import fails again reloads
  * the page, unless a call would end or the browser is offline (the reload would leave it with no page at all).
+ *
+ * Either reload takes a waiting web update: the banner row that offers it is gone with the shell, and a plain
+ * reload would serve the same precached version again.
  */
 export const LoadFailedScreen: React.FC<LoadFailedScreenProps> = ({ load, onLoaded, inCall = false }) => {
   const [retry, setRetry] = useState<'idle' | 'trying' | 'failed'>('idle');
@@ -81,13 +85,27 @@ export const LoadFailedScreen: React.FC<LoadFailedScreenProps> = ({ load, onLoad
   useLayoutEffect(() => {
     inCallRef.current = inCall;
   }, [inCall]);
+  const held = useSyncExternalStore(subscribeSwUpdate, isUpdateHeld);
+  /** Reloads, through the waiting update if there is one; false when another tab holds it back. */
+  const reload = async (): Promise<boolean> => {
+    // Not while this tab is busy: the new worker would then wait to reload it, and the press would do nothing.
+    if (shouldShowUpdate()) {
+      try {
+        return (await applyUpdate()) === 'applied';
+      } catch {
+        // No worker to hand over to: a plain reload.
+      }
+    }
+    window.location.reload();
+    return true;
+  };
   const tryAgain = async () => {
     setRetry('trying');
     try {
       await load();
     } catch {
-      if (!inCallRef.current && navigator.onLine) window.location.reload();
-      else setRetry('failed');
+      // Stays 'trying' while the page reloads.
+      if (inCallRef.current || !navigator.onLine || !(await reload())) setRetry('failed');
       return;
     }
     setRetry('idle');
@@ -116,12 +134,13 @@ export const LoadFailedScreen: React.FC<LoadFailedScreenProps> = ({ load, onLoad
         {retry === 'failed' ? 'It still could not load. ' : ''}
         Check your connection, then try again.
         {inCall ? ` ${CALL_RELOAD_WARNING}` : ''}
+        {held ? ` ${UPDATE_HELD_TEXT}` : ''}
       </Typography>
       <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', justifyContent: 'center' }}>
         <Button variant="contained" color="primary" disabled={retry === 'trying'} onClick={() => void tryAgain()}>
           Retry
         </Button>
-        <Button variant="outlined" onClick={() => window.location.reload()}>
+        <Button variant="outlined" onClick={() => void reload()}>
           Reload
         </Button>
       </Box>

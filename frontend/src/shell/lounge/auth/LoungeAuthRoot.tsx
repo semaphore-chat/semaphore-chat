@@ -1,8 +1,8 @@
 /**
  * The Lounge's auth screens: the kit's theme fed from the user's appearance settings, around one
  * screen (signing in, registering, asking for a reset link, choosing a new password). Its own lazy
- * chunk (shell/loungeAuthChunk.ts), apart from the signed-in shell's: signing in preloads nothing of
- * the app.
+ * chunk (shell/loungeAuthChunk.ts), apart from the signed-in shell's (which main.tsx starts loading on
+ * every page load).
  *
  * Import boundary (design §2): like shell/lounge/**, this chunk imports the kit through its index,
  * src/data and the router; never components/, pages/ or MUI.

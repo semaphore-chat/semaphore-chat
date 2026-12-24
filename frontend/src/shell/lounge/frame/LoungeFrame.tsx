@@ -13,8 +13,7 @@ import { AppFrame, useWidthRange } from '../../../kit';
 import type { LoungeChoice } from '../../chooseShell';
 import type { LoungeRoute } from '../../loungeRoutes';
 import type { ChannelScreen, LoungeParams, LoungeScreen, StageScreen, UseScreenTitle } from '../screen';
-import { ShellBanners } from '../pieces/ShellBanners';
-import { visibleBanners } from '../pieces/shellBannersModel';
+import { useBannerRow } from '../pieces/useBannerRow';
 import { useShellBannersModel } from '../pieces/useShellBannersModel';
 import { NativeMoveDialogHost } from '../pieces/NativeMoveDialogHost';
 import { ScreenBoundary } from './ScreenBoundary';
@@ -181,10 +180,10 @@ export interface LoungeFrameProps {
 function ShellBannerSlot({ children }: { children: ReactNode }): JSX.Element {
   const banners = useShellBannersModel();
   const range = useWidthRange();
-  const hasAny = visibleBanners(banners, range).length > 0;
+  const banner = useBannerRow(banners, range);
   return (
     <>
-      <AppFrame banner={hasAny ? <ShellBanners {...banners} /> : undefined}>{children}</AppFrame>
+      <AppFrame banner={banner}>{children}</AppFrame>
       <NativeMoveDialogHost />
     </>
   );
