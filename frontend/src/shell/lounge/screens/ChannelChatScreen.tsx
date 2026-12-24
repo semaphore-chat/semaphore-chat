@@ -14,7 +14,7 @@
  * shell has seen (`voiceChannelMemory`) are the stage: the first render of a link to the call you are in is the room,
  * never the chat's loading rows.
  */
-import { lazy, type JSX } from 'react';
+import { lazy, useCallback, useEffect, useRef, type JSX } from 'react';
 import { ChannelType } from '../../../types/channel.type';
 import { useVoice } from '../../../contexts/VoiceContext';
 import { roomMode } from '../../../data/voiceStage';
@@ -28,7 +28,9 @@ import type {
   StageScreen,
   ThreeIslandsScreen,
 } from '../screen';
+import { CentreSkeleton } from '../pieces/CentreSkeleton';
 import { ChannelMembersIsland } from '../pieces/ChannelMembersIsland';
+import { useUrlLeft } from '../useUrlLeft';
 import { useChannelTitle, useRouteChannel } from './chat/channelTitle';
 import { ChannelChat } from './chat/ChannelChat';
 
@@ -57,8 +59,30 @@ function useRoomTitle(params: LoungeParams): string | null {
   return channel === null ? null : channel.name;
 }
 
+/** Tells that the room has been on screen: effects run only once its chunk is in and it has committed. */
+function OnShown({ onShown }: { onShown: () => void }): null {
+  useEffect(onShown, [onShown]);
+  return null;
+}
+
+/**
+ * The room, unless the URL left it while its chunk was loading (#1590). A navigation is a transition: until the next
+ * screen's module is in, this one stays on screen, and the room would appear under the next screen's address.
+ */
 function Stage(props: LoungeScreenProps): JSX.Element {
-  return <VoiceRoom {...props} />;
+  const left = useUrlLeft();
+  const shown = useRef(false);
+  const markShown = useCallback(() => {
+    shown.current = true;
+  }, []);
+  // A room already on screen stays until the next screen is ready, as every other screen does.
+  if (!shown.current && left) return <CentreSkeleton />;
+  return (
+    <>
+      <VoiceRoom {...props} />
+      <OnShown onShown={markShown} />
+    </>
+  );
 }
 
 const roomScreen: StageScreen = {
